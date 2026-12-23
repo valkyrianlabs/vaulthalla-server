@@ -587,10 +587,11 @@ std::string files(const uint64_t n) { return std::to_string(n) + (n == 1 ? " fil
 
 std::string groupText(const ::vh::ops::fs::RestoreGroup& g) { return files(g.files) + " (" + humanSize(g.bytes) + ")"; }
 
-std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::fs::RestoreAsk& ask,
-                        const storage::CloudEngine& engine) {
-    const auto path = ask.path.string();
+std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::fs::RestoreAsk& ask) {
+    const auto path = ask.path.string() + (r.remote ? " in remote " + *r.remote : std::string{});
     std::string out;
+    for (const auto& [name, group] : r.readable_elsewhere)
+        out += "  readable in remote " + name + ", no restore needed: " + groupText(group) + "\n";
     if (r.local) out += "  held here (no restore needed): " + files(r.local) + "\n";
     if (r.readable) out += "  not archived:                  " + files(r.readable) + "\n";
     if (r.restoring.files) out += "  restore under way:             " + groupText(r.restoring) + "\n";
@@ -610,7 +611,7 @@ std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::
         out += "A restore would send " + std::to_string(batch) + " request" + (batch == 1 ? "" : "s") + " now" +
                (batch < wanted.files ? " (run it again for the rest)" : "") + " and retrieve " + humanSize(wanted.bytes) +
                " in total with the " + (ask.bulk ? "bulk" : "standard") + " retrieval tier.\n";
-        for (const auto& tier : engine.onlyRemote().providerProfile()->storageTiers())
+        for (const auto& tier : r.tiers)
             if (tier.wire_class && r.archived.contains(*tier.wire_class) && !tier.immediate_read)
                 out += "  " + *tier.wire_class + " files are readable after " +
                        (ask.bulk ? tier.bulk_retrieval : tier.standard_retrieval) + ", for " +
@@ -637,7 +638,7 @@ CommandResult handleRestore(const CommandCall& call) {
     const auto usage = resolveUsage({"fs", "restore"});
     if (call.positionals.size() != usage->positionals.size())
         return fail(tx::exitcode::kUsage, prefix, "usage: vh fs restore <vault> <path> [--days <n>] "
-                                                  "[--tier standard|bulk] [--yes]");
+                                                  "[--tier standard|bulk] [--remote <remote>] [--yes]");
     std::string error;
     const auto ref = vaultFor(call, usage, prefix, error);
     if (!ref) return {tx::exitcode::kNoInput, "", error};
@@ -659,10 +660,9 @@ CommandResult handleRestore(const CommandCall& call) {
         ask.bulk = *tier == "bulk";
     }
     try {
+        ask.remote = vault::remoteFromOption(call);
         const auto report = ::vh::ops::fs::restore(call.user, ask);
-        const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(ref->engine);
-        if (!cloud) return fail(1, prefix, "this vault has no S3 bucket on this server");
-        const auto text = restoreText(report, ask, *cloud);
+        const auto text = restoreText(report, ask);
         const bool bad = report.stopped || report.failed;
         return bad ? CommandResult{1, "", text} : CommandResult{0, text, ""};
     } catch (const ::vh::ops::Conflict& e) {
@@ -679,8 +679,7 @@ std::string tierLabel(const std::optional<storage::s3::provider::StorageTier>& t
 }
 
 std::string tierText(const tier_ops::View& v) {
-    const auto path = v.path.string();
-    std::string out = path + ":\n";
+    std::string out = v.path.string() + (v.remote ? " in remote " + *v.remote : std::string{}) + ":\n";
     if (v.problem) out += "  " + *v.problem + "\n";
     else
         out += "  storage tier:  " + tierLabel(v.tier) + "\n  set on:        " +
@@ -704,9 +703,8 @@ std::string tierText(const tier_ops::View& v) {
     return out;
 }
 
-std::string applyText(const tier_ops::ApplyReport& r, const std::string& path, const bool sent,
-                      const std::vector<storage::s3::provider::StorageTier>& tiers) {
-    std::string out = path + ":\n";
+std::string applyText(const tier_ops::ApplyReport& r, const std::string& path, const bool sent) {
+    std::string out = path + (r.remote ? " in remote " + *r.remote : std::string{}) + ":\n";
     if (!r.files) return out + "  no files\nNothing to rewrite.\n";
     if (r.matching) out += "  already in their tier:         " + files(r.matching) + "\n";
     if (r.not_uploaded) out += "  not uploaded yet:              " + files(r.not_uploaded) + "\n";
@@ -728,7 +726,7 @@ std::string applyText(const tier_ops::ApplyReport& r, const std::string& path, c
         if (r.keeps_versions)
             out += "The bucket keeps object versions: the replaced objects stay in it, and are billed, until they are "
                    "deleted.\n";
-        for (const auto& tier : tiers)
+        for (const auto& tier : r.tiers)
             if (tier.wire_class && r.rewrite.contains(*tier.wire_class))
                 if (const auto lines = storage::s3::provider::tierConditions(tier); !lines.empty()) {
                     out += "About " + tier.id + ":\n";
@@ -758,7 +756,8 @@ CommandResult handleTier(const CommandCall& call) {
     const auto usage = resolveUsage({"fs", "tier", verb});
     if (subcall.positionals.size() != usage->positionals.size())
         return fail(tx::exitcode::kUsage, prefix, "usage: vh " + prefix + " <vault> <path>" +
-                                                      (verb == "set" ? " <tier>" : verb == "apply" ? " [--yes]" : ""));
+                                                      (verb == "set" ? " <tier>" : verb == "apply" ? " [--yes]" : "") +
+                                                      " [--remote <remote>]");
     std::string error;
     const auto ref = vaultFor(subcall, usage, prefix, error);
     if (!ref) return {tx::exitcode::kNoInput, "", error};
@@ -767,18 +766,17 @@ CommandResult handleTier(const CommandCall& call) {
     const auto path = share::Scope::normalizeVaultPath(subcall.positionals.at(1));
     const auto vaultId = ref->vault->id;
     try {
-        if (verb == "show") return {0, tierText(tier_ops::show(subcall.user, vaultId, path)), ""};
+        const auto remote = vault::remoteFromOption(subcall);
+        if (verb == "show") return {0, tierText(tier_ops::show(subcall.user, vaultId, path, remote)), ""};
         const std::string scope = "New files take it; files already stored keep their storage class (vh fs tier apply "
                                   "rewrites them).\n";
         if (verb == "set")
-            return {0, tierText(tier_ops::set(subcall.user, vaultId, path, subcall.positionals.at(2))) + scope, ""};
-        if (verb == "clear") return {0, tierText(tier_ops::clear(subcall.user, vaultId, path)) + scope, ""};
+            return {0, tierText(tier_ops::set(subcall.user, vaultId, path, subcall.positionals.at(2), remote)) + scope, ""};
+        if (verb == "clear") return {0, tierText(tier_ops::clear(subcall.user, vaultId, path, remote)) + scope, ""};
 
         const bool send = hasFlag(subcall, "yes");
-        const auto report = tier_ops::apply(subcall.user, vaultId, path, send);
-        const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(ref->engine);
-        const auto text = applyText(report, path, send, cloud ? cloud->onlyRemote().providerProfile()->storageTiers()
-                                                              : std::vector<storage::s3::provider::StorageTier>{});
+        const auto report = tier_ops::apply(subcall.user, vaultId, path, send, remote);
+        const auto text = applyText(report, path, send);
         return report.stopped || report.failed ? CommandResult{1, "", text} : CommandResult{0, text, ""};
     } catch (const ::vh::ops::Conflict& e) {
         return fail(1, prefix, e.what());   // the bucket is out of reach or a pass is running, not "already exists"

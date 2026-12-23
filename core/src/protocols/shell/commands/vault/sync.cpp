@@ -42,6 +42,7 @@
 #include <cctype>
 #include <chrono>
 #include <filesystem>
+#include <fmt/format.h>
 #include <fstream>
 #include <nlohmann/json.hpp>
 #include <vl/keykit/uid.hpp>
@@ -397,11 +398,27 @@ static CommandResult handle_vault_sync(const CommandCall& call) {
     const auto vault = vLkp.ptr;
     const auto label = "'" + vault->name + "' (ID: " + std::to_string(vault->id) + ")";
 
-    return runOp("vault sync", [&] { return ops::vaults::triggerSync(call.user, vault->id); },
+    return runOp("vault sync", [&] { return ops::vaults::triggerSync(call.user, vault->id, remoteFromOption(call)); },
         [&](const auto started) {
             if (started == ops::vaults::SyncStart::Started) return "Vault sync initiated for " + label;
             return "Vault sync already running for " + label + "; queued an immediate rerun after it finishes";
         });
+}
+
+// The bucket a command that changes or replaces what is known of one works with (vault::remotes::resolve). Throws
+// ops::Error, also for a paused one: it gets no request.
+static const Remote& remoteToWork(const CommandCall& call, const CloudEngine& cloud) {
+    const auto which = remoteFromOption(call);
+    const auto& remote = vh::vault::remotes::resolve(cloud, which);
+    if (!remote.syncs())
+        throw vh::ops::Conflict(fmt::format("remote {} is {}: it gets no request", remote.row().name,
+                                            vh::vault::model::to_string(remote.state())));
+    return remote;
+}
+
+// " of remote b2" when the vault has several.
+static std::string ofRemote(const CloudEngine& cloud, const Remote& remote) {
+    return cloud.remotes().size() > 1 ? " of remote " + remote.row().name : std::string{};
 }
 
 static CommandResult handle_vault_sync_update(const CommandCall& call) {
@@ -442,7 +459,13 @@ static CommandResult handle_vault_sync_reconcile(const CommandCall& call) {
         return invalid("vault sync reconcile: remote reconciliation is only available for S3 vaults");
 
     const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
-    const auto& remote = cloud->onlyRemote();
+    const Remote* bucket = nullptr;
+    try {
+        bucket = &remoteToWork(call, *cloud);
+    } catch (const ops::Error& e) {
+        return invalid("vault sync reconcile: " + std::string(e.what()));
+    }
+    const auto& remote = *bucket;
     const auto policy = cloud->remote_policy();
     const auto priorIndexedObjects = db::query::sync::RemoteObjectIndex::count(remote.ref());
     const auto estimatedListRequests = priorIndexedObjects > 0 ? ((priorIndexedObjects + 999) / 1000) : uint64_t{0};
@@ -479,7 +502,7 @@ static CommandResult handle_vault_sync_reconcile(const CommandCall& call) {
         const auto metrics = s3Budget.metrics();
 
         return ok(
-            "Remote index reconciled for '" + engine->vault->name + "' (ID: " + std::to_string(engine->vault->id) + ")\n"
+            "Remote index" + ofRemote(*cloud, remote) + " reconciled for '" + engine->vault->name + "' (ID: " + std::to_string(engine->vault->id) + ")\n"
             "  Pre-run LIST estimate: " + (
                 priorIndexedObjects > 0
                     ? std::to_string(estimatedListRequests) + " based on " + std::to_string(priorIndexedObjects) + " indexed objects"
@@ -525,7 +548,13 @@ static CommandResult handle_vault_sync_inventory(const CommandCall& call) {
         return invalid("vault sync inventory: file does not exist: " + inventoryPath.string());
 
     const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
-    const auto& remote = cloud->onlyRemote();
+    const Remote* bucket = nullptr;
+    try {
+        bucket = &remoteToWork(call, *cloud);
+    } catch (const ops::Error& e) {
+        return invalid("vault sync inventory: " + std::string(e.what()));
+    }
+    const auto& remote = *bucket;
     const auto policy = cloud->remote_policy();
 
     const IndexLease lease(engine->vault->id);
@@ -548,7 +577,7 @@ static CommandResult handle_vault_sync_inventory(const CommandCall& call) {
         const auto metrics = s3Budget.metrics();
 
         return ok(
-            "S3 inventory imported for '" + engine->vault->name + "' (ID: " + std::to_string(engine->vault->id) + ")\n"
+            "S3 inventory" + ofRemote(*cloud, remote) + " imported for '" + engine->vault->name + "' (ID: " + std::to_string(engine->vault->id) + ")\n"
             "  Objects indexed: " + std::to_string(files.size()) + "\n"
             "  Rows skipped: " + std::to_string(skippedRows) + "\n"
             "  Manifest PUT requests: " + std::to_string(metrics.put_requests) + "\n"
@@ -611,13 +640,14 @@ static CommandResult handle_vault_sync_events(const CommandCall& call) {
 
 // The encrypted manifest of an opaque_v1 vault (db::query::sync::ManifestApply::status): the recorded root, the
 // writers, an apply in progress, entries waiting for a file to close, and the last apply of another writer's root.
-static std::string manifestStatusString(const std::shared_ptr<vh::storage::Engine>& engine) {
+static std::string manifestStatusString(const std::shared_ptr<vh::storage::Engine>& engine,
+                                        const vh::vault::model::RemoteRef remote) {
     const auto s3 = std::dynamic_pointer_cast<vh::vault::model::S3Vault>(engine->vault);
     if (!s3 || s3->storage_layout != vh::vault::model::StorageLayout::OpaqueV1) return {};
     const auto st = engine->vault->uid
                         ? vh::ops::cloud_storage::describeReplicas(vl::keykit::toBase32(*engine->vault->uid),
-                                                                   db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote())))
-                        : db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote()));
+                                                                   db::query::sync::ManifestApply::status(remote))
+                        : db::query::sync::ManifestApply::status(remote);
     const auto num = [](const nlohmann::json& v) { return v.is_null() ? std::string("none") : std::to_string(v.get<uint64_t>()); };
     std::ostringstream out;
     out << "\nManifest:\n  root epoch: " << num(st["epoch"]) << " (last own: " << num(st["own_epoch"]) << ")\n";
@@ -692,12 +722,118 @@ static CommandResult handle_vault_sync_info(const CommandCall& call) {
 
     if (engine->vault->type == VaultType::S3) {
         const auto rsync = std::static_pointer_cast<RemotePolicy>(policy);
-        const auto summary = db::query::sync::RemoteObjectIndex::summary(std::static_pointer_cast<CloudEngine>(engine)->onlyRemote().ref());
-        return ok(to_string(rsync) + remoteIndexSummaryString(summary, rsync->max_remote_index_age) +
-                  manifestStatusString(engine));
+        const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
+        auto out = to_string(rsync);
+        for (const auto& remote : cloud->remotes()) {
+            if (cloud->remotes().size() > 1)
+                out += fmt::format("\n\nRemote {} (bucket {}, {}):", remote->row().name, remote->row().bucket,
+                                   vh::vault::model::to_string(remote->state()));
+            out += remoteIndexSummaryString(db::query::sync::RemoteObjectIndex::summary(remote->ref()),
+                                            rsync->max_remote_index_age) +
+                   manifestStatusString(engine, remote->ref());
+        }
+        return ok(out);
     }
 
     return ok(to_string(policy));
+}
+
+// What the next pass of one bucket would do. Throws why it can't be told.
+static std::string dryRunText(const std::shared_ptr<CloudEngine>& cloud, const Remote& remote, const bool refreshIndex,
+                              const bool refreshPricing, const bool noPricing) {
+    const auto policy = cloud->remote_policy();
+    if (refreshIndex && !remote.syncs())
+        throw std::runtime_error(fmt::format("remote {} is {}: it gets no request; leave out --refresh-index",
+                                             remote.row().name, vh::vault::model::to_string(remote.state())));
+    const ScopedS3RequestBudget s3Budget(remote, policy->s3_request_budget);
+    const bool manifestRefreshed = refreshIndex
+        ? remote.refreshRemoteIndexFromManifestIfChanged()
+        : false;
+    const auto summary = db::query::sync::RemoteObjectIndex::summary(remote.ref());
+
+    // A bucket that is still filling is planned from nothing before its first listing.
+    if (!hasUsableLocalRemoteIndex(summary) && remote.state() != RemoteState::Filling)
+        throw std::runtime_error("no remote index is available; run reconcile, inventory import, event ingestion, or dry-run --refresh-index.");
+
+    if (!manifestRefreshed && summary.isStale(policy->max_remote_index_age))
+        throw std::runtime_error("remote index is stale; run dry-run --refresh-index, reconcile, inventory import, or event ingestion.");
+
+    auto ctx = std::make_shared<sync::Cloud>(cloud, remote);
+    ctx->event = std::make_shared<Event>();
+    ctx->event->vault_id = cloud->vault->id;
+    ctx->initPreviewBins();
+
+    S3CostEstimate planningNotes;
+    const auto plan = vh::sync::Planner::build(ctx, policy, &planningNotes);
+    auto estimate = vh::sync::Planner::estimateS3Cost(plan, cloud->opaqueLayout(), cloud.get());
+    estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
+    const auto priceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(
+        remote,
+        estimate,
+        {.force_refresh = refreshPricing, .disabled = noPricing});
+    const auto budgetPriceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(
+        remote,
+        estimate,
+        {
+            .force_refresh = refreshPricing,
+            .disabled = noPricing,
+            .mode = vh::storage::s3::pricing::PriceEstimateMode::BudgetConservative
+        });
+    const auto profile = remote.providerProfile();
+    const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
+    const auto providerKey = costProfileId
+        ? *costProfileId
+        : (profile ? profile->id() : std::string{"unknown"});
+    const bool providerSupported = costProfileId &&
+        vh::storage::s3::pricing::isSupportedPriceBudgetProvider(*costProfileId);
+    const vh::storage::s3::pricing::PriceBudgetService priceBudgetService;
+    const auto priceBudgetDecision = priceBudgetService.preflight({
+        .vault_id = cloud->vault->id,
+        .run_uuid = ctx->event->run_uuid,
+        .provider_key = providerKey,
+        .provider_supported = providerSupported,
+        .estimate = budgetPriceEstimate,
+        .dry_run = true,
+        .override_policy_ids = {},
+        .gateway_credential_id = {},
+        .request_uuid = {},
+        .operation = {},
+        .object_key = {},
+        .gateway_scopes_only = false,
+        .synthetic = false,
+        .usage_source = {}
+    });
+
+    const auto metrics = s3Budget.metrics();
+    std::ostringstream out;
+    out << "S3 sync dry-run" << ofRemote(*cloud, remote) << " for '" << cloud->vault->name << "' (ID: " << cloud->vault->id
+        << ")\n";
+    if (refreshIndex)
+        out << "  Note: --refresh-index may refresh the remote index manifest before planning.\n";
+    if (refreshPricing)
+        out << "  Note: --refresh-pricing asked for a price catalog fetch in the background; these figures use the "
+               "catalog already cached.\n";
+    out << "  Plan actions:\n"
+        << "    Upload: " << countPlanActions(plan, ActionType::Upload) << "\n"
+        << "    Download: " << countPlanActions(plan, ActionType::Download) << "\n"
+        << "    Index remote-only: " << countPlanActions(plan, ActionType::IndexRemoteOnly) << "\n"
+        << "    Delete remote: " << countPlanActions(plan, ActionType::DeleteRemote) << "\n"
+        << "    Delete local: " << countPlanActions(plan, ActionType::DeleteLocal) << "\n"
+        << s3CostEstimateString(estimate) << "\n"
+        << "  Planning S3 requests used:\n"
+        << "    HEAD: " << metrics.head_requests << "\n"
+        << "    GET: " << metrics.get_requests << "\n"
+        << "    LIST: " << metrics.list_requests << "\n"
+        << vh::storage::s3::pricing::formatPriceEstimateForDryRun(
+            priceEstimate,
+            "Reporting estimate") << "\n"
+        << vh::storage::s3::pricing::formatPriceEstimateForDryRun(
+            budgetPriceEstimate,
+            "Budget-safe estimate") << "\n"
+        << vh::storage::s3::pricing::formatPriceBudgetDecisionForDryRun(priceBudgetDecision) << "\n"
+        << remoteIndexSummaryString(summary, policy->max_remote_index_age);
+
+    return out.str();
 }
 
 static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
@@ -721,8 +857,6 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
         return invalid("vault sync dry-run: S3 cost dry-run is only available for S3 vaults");
 
     const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
-    const auto& remote = cloud->onlyRemote();
-    const auto policy = cloud->remote_policy();
     const bool refreshIndex = hasFlag(call, std::vector<std::string>{"refresh-index", "refresh-remote-index"});
     const bool refreshPricing = hasFlag(call, "refresh-pricing");
     const bool noPricing = hasFlag(call, "no-pricing");
@@ -737,96 +871,20 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
     }
 
     try {
-        const ScopedS3RequestBudget s3Budget(remote, policy->s3_request_budget);
-        const bool manifestRefreshed = refreshIndex
-            ? remote.refreshRemoteIndexFromManifestIfChanged()
-            : false;
-        const auto summary = db::query::sync::RemoteObjectIndex::summary(remote.ref());
-
-        if (!hasUsableLocalRemoteIndex(summary))
-            return invalid("vault sync dry-run: no remote index is available; run reconcile, inventory import, event ingestion, or dry-run --refresh-index.");
-
-        if (!manifestRefreshed && summary.isStale(policy->max_remote_index_age))
-            return invalid("vault sync dry-run: remote index is stale; run dry-run --refresh-index, reconcile, inventory import, or event ingestion.");
-
-        auto ctx = std::make_shared<sync::Cloud>(cloud, remote);
-        ctx->event = std::make_shared<Event>();
-        ctx->event->vault_id = engine->vault->id;
-        ctx->localFiles = db::query::fs::File::listFilesInDir(engine->vault->id);
-        ctx->localMap = vh::fs::model::groupEntriesByPath(ctx->localFiles);
-        ctx->s3Files = db::query::sync::RemoteObjectIndex::listFiles(remote.ref());
-        ctx->s3Map = vh::fs::model::groupEntriesByPath(ctx->s3Files);
-
-        S3CostEstimate planningNotes;
-        const auto plan = vh::sync::Planner::build(ctx, policy, &planningNotes);
-        auto estimate = vh::sync::Planner::estimateS3Cost(plan, cloud->opaqueLayout(), cloud.get());
-        estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
-        const auto priceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(
-            remote,
-            estimate,
-            {.force_refresh = refreshPricing, .disabled = noPricing});
-        const auto budgetPriceEstimate = vh::storage::s3::pricing::estimatePlannedS3Sync(
-            remote,
-            estimate,
-            {
-                .force_refresh = refreshPricing,
-                .disabled = noPricing,
-                .mode = vh::storage::s3::pricing::PriceEstimateMode::BudgetConservative
-            });
-        const auto profile = remote.providerProfile();
-        const auto costProfileId = profile ? profile->costProfileId() : std::optional<std::string>{};
-        const auto providerKey = costProfileId
-            ? *costProfileId
-            : (profile ? profile->id() : std::string{"unknown"});
-        const bool providerSupported = costProfileId &&
-            vh::storage::s3::pricing::isSupportedPriceBudgetProvider(*costProfileId);
-        const vh::storage::s3::pricing::PriceBudgetService priceBudgetService;
-        const auto priceBudgetDecision = priceBudgetService.preflight({
-            .vault_id = engine->vault->id,
-            .run_uuid = ctx->event->run_uuid,
-            .provider_key = providerKey,
-            .provider_supported = providerSupported,
-            .estimate = budgetPriceEstimate,
-            .dry_run = true,
-            .override_policy_ids = {},
-            .gateway_credential_id = {},
-            .request_uuid = {},
-            .operation = {},
-            .object_key = {},
-            .gateway_scopes_only = false,
-            .synthetic = false,
-            .usage_source = {}
-        });
-
-        const auto metrics = s3Budget.metrics();
-        std::ostringstream out;
-        out << "S3 sync dry-run for '" << engine->vault->name << "' (ID: " << engine->vault->id << ")\n";
-        if (refreshIndex)
-            out << "  Note: --refresh-index may refresh the remote index manifest before planning.\n";
-        if (refreshPricing)
-            out << "  Note: --refresh-pricing asked for a price catalog fetch in the background; these figures use the "
-                   "catalog already cached.\n";
-        out << "  Plan actions:\n"
-            << "    Upload: " << countPlanActions(plan, ActionType::Upload) << "\n"
-            << "    Download: " << countPlanActions(plan, ActionType::Download) << "\n"
-            << "    Index remote-only: " << countPlanActions(plan, ActionType::IndexRemoteOnly) << "\n"
-            << "    Delete remote: " << countPlanActions(plan, ActionType::DeleteRemote) << "\n"
-            << "    Delete local: " << countPlanActions(plan, ActionType::DeleteLocal) << "\n"
-            << s3CostEstimateString(estimate) << "\n"
-            << "  Planning S3 requests used:\n"
-            << "    HEAD: " << metrics.head_requests << "\n"
-            << "    GET: " << metrics.get_requests << "\n"
-            << "    LIST: " << metrics.list_requests << "\n"
-            << vh::storage::s3::pricing::formatPriceEstimateForDryRun(
-                priceEstimate,
-                "Reporting estimate") << "\n"
-            << vh::storage::s3::pricing::formatPriceEstimateForDryRun(
-                budgetPriceEstimate,
-                "Budget-safe estimate") << "\n"
-            << vh::storage::s3::pricing::formatPriceBudgetDecisionForDryRun(priceBudgetDecision) << "\n"
-            << remoteIndexSummaryString(summary, policy->max_remote_index_age);
-
-        return ok(out.str());
+        const auto which = remoteFromOption(call);
+        if (cloud->remotes().size() == 1 || !std::holds_alternative<std::monostate>(which))
+            return ok(dryRunText(cloud, vh::vault::remotes::resolve(*cloud, which), refreshIndex, refreshPricing, noPricing));
+        // Every bucket has a pass of its own; one that can't be planned says why beside the others.
+        std::string out;
+        for (const auto& remote : cloud->remotes()) {
+            if (!out.empty()) out += "\n\n";
+            try {
+                out += dryRunText(cloud, *remote, refreshIndex, refreshPricing, noPricing);
+            } catch (const std::exception& e) {
+                out += "S3 sync dry-run" + ofRemote(*cloud, *remote) + ": " + e.what();
+            }
+        }
+        return ok(out);
     } catch (const std::exception& e) {
         return invalid("vault sync dry-run: " + std::string(e.what()));
     }

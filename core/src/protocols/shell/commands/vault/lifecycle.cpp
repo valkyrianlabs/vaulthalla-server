@@ -47,6 +47,10 @@ CommandResult handle_vault_update(const CommandCall& call) {
         if (hasFlag(call, "interactive") && vault->type == ::vh::vault::model::VaultType::S3) {
             if (!call.io) return invalid("vault update --interactive: requires an interactive terminal");
             const auto s3 = std::static_pointer_cast<::vh::vault::model::S3Vault>(vault);
+            // Several buckets: each has its tier with `vh vault remote set`.
+            if (s3->remotes.size() > 1)
+                return invalid("vault update --interactive: the vault has several buckets; use: vh vault remote set " +
+                               std::to_string(vault->id) + " <remote> --tier <tier>");
             const auto current = s3->onlyRemote().storage_tier_id.value_or("provider default");
             req.storage_tier = std::optional<std::string>{call.io->prompt("Storage tier [provider default]:", current)};
         }
@@ -60,7 +64,7 @@ CommandResult handle_vault_update(const CommandCall& call) {
         return ops::vaults::update(call.user, attempt);
     }, [chosen = req.storage_tier.has_value()](const auto& v) {
         std::string notes;
-        if (const auto s3 = std::dynamic_pointer_cast<::vh::vault::model::S3Vault>(v); chosen && s3)
+        if (const auto s3 = std::dynamic_pointer_cast<::vh::vault::model::S3Vault>(v); chosen && s3 && s3->remotes.size() == 1)
             notes = storageTierNotes(s3->onlyRemote().api_key_id, s3->onlyRemote().storage_tier_id) +
                     "The tier applies to files uploaded from now on. Files already in the bucket keep the storage class "
                     "they have.\n";
@@ -118,6 +122,11 @@ bool askHowToDelete(const CommandCall& call, const ops::vaults::RemovalPlan& pla
                           ::vh::config::durationToString(plan.key_retention_window) + ".\n";
     io.print(summary);
 
+    if (const auto* s3 = dynamic_cast<const ::vh::vault::model::S3Vault*>(&v);
+        s3 && s3->remotes.size() > 1 && !req.delete_upstream) {
+        io.print("Its buckets keep their objects: a vault is only deleted together with its bucket when it has one.\n");
+        req.delete_upstream = false;
+    }
     if (isS3 && !req.delete_upstream)
         req.delete_upstream = io.confirm("You are deleting an S3-backed vault on " + (plan.provider.empty() ? std::string("S3") : plan.provider) +
                                          ". Also delete every object in bucket '" + plan.bucket +

@@ -38,6 +38,11 @@ struct VaultKeys {
     // vault.remote.detach: an S3 vault becomes a local vault in place (vault/RemoteDetach.hpp), with a keys step-up.
     static json remoteDetach(const json& payload, const std::shared_ptr<Session>& session);
     static json remoteStatus(const json& payload, const std::shared_ptr<Session>& session);
+    // The further buckets of a vault (design/storage/several-buckets.md §3). add only estimates until `start`, which
+    // asks a keys step-up.
+    static json remoteAdd(const json& payload, const std::shared_ptr<Session>& session);
+    static json remoteList(const json& payload, const std::shared_ptr<Session>& session);
+    static json remoteSet(const json& payload, const std::shared_ptr<Session>& session);
     // cloud.key.* and cloud.link.status (ops::cloud_keys, ops::cloud; design/cloud/key-manager.md): the linked
     // account's recovery key. status and link status read the database only; refresh asks the background service for
     // a check and answers at once (no cloud call on a ws thread); confirm only on a paired device's session

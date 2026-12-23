@@ -46,7 +46,8 @@ std::string when(const std::time_t t) {
 
 std::string probeText(const vsops::ProbeAnswer& a) {
     const auto& p = a.probe;
-    std::string out = fmt::format("vault {} ({}): layout {}\n", a.vault_id, a.vault_name, a.layout);
+    std::string out = fmt::format("vault {} ({}){}: layout {}\n", a.vault_id, a.vault_name,
+                                  a.several ? ", remote " + a.remote : std::string{}, a.layout);
     out += fmt::format("  capability:        {}{}\n", vl::vaultfmt::manifest::to_string(p.capability),
                        a.previous != p.capability || a.previously_changed
                            ? fmt::format(" (was {}{})", vl::vaultfmt::manifest::to_string(a.previous),
@@ -86,7 +87,7 @@ CommandResult handle_vault_storage(const CommandCall& call) {
     try {
         const auto lookup = resolveVault(subcall, subcall.positionals[0], book, "vault storage probe");
         if (!lookup || !lookup.ptr) return invalid(lookup.error);
-        const auto answer = d::vsops::probe(subcall.user, lookup.ptr->id);
+        const auto answer = d::vsops::probe(subcall.user, lookup.ptr->id, remoteFromOption(subcall));
         if (json) return ok(d::vsops::toJson(answer).dump(4));
         return ok(d::probeText(answer));
     } catch (const vh::ops::Error& e) {

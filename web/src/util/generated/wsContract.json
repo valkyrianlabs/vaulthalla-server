@@ -19316,6 +19316,22 @@
               ]
             },
             {
+              "description": "The remote's name when the vault has several; \"\" otherwise.",
+              "name": "remote",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Paused (vault.remote.set) rather than restricted.",
+              "name": "paused",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
               "description": "\"\" when none was given.",
               "name": "reason",
               "required": true,
@@ -19324,7 +19340,7 @@
               ]
             },
             {
-              "description": "user:<name> or system:<service>.",
+              "description": "user:<name> or system:<service>; \"\" for a paused one.",
               "name": "set_by",
               "required": true,
               "types": [
@@ -19348,7 +19364,7 @@
           ]
         },
         {
-          "description": "S3 vaults whose remote access is none: no request reaches the bucket; files without a local copy are unavailable. Any entry makes the node at least degraded.",
+          "description": "Buckets whose remote access is none, or that are paused: no request reaches them; files without another copy are unavailable. Any entry makes the node at least degraded.",
           "fields": [
             {
               "minimum": 0,
@@ -19366,6 +19382,22 @@
               ]
             },
             {
+              "description": "The remote's name when the vault has several; \"\" otherwise.",
+              "name": "remote",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Paused (vault.remote.set) rather than restricted.",
+              "name": "paused",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
               "description": "\"\" when none was given.",
               "name": "reason",
               "required": true,
@@ -19374,7 +19406,7 @@
               ]
             },
             {
-              "description": "user:<name> or system:<service>.",
+              "description": "user:<name> or system:<service>; \"\" for a paused one.",
               "name": "set_by",
               "required": true,
               "types": [
@@ -21610,7 +21642,7 @@
           ]
         },
         {
-          "description": "S3 vaults.",
+          "description": "S3 vaults: the first bucket's; see remotes.",
           "minimum": 0,
           "name": "api_key_id",
           "required": false,
@@ -21619,7 +21651,7 @@
           ]
         },
         {
-          "description": "S3 vaults.",
+          "description": "S3 vaults: the first one; see remotes.",
           "name": "bucket",
           "required": false,
           "types": [
@@ -21627,12 +21659,22 @@
           ]
         },
         {
-          "description": "S3 vaults.",
+          "description": "S3 vaults: the first bucket's; see remotes.",
           "name": "storage_tier_id",
           "required": false,
           "types": [
             "string",
             "null"
+          ]
+        },
+        {
+          "description": "S3 vaults: every bucket, in the order they were added. list: what the vault records of each; get: as vault.remote.list.",
+          "items": "object",
+          "model": "VaultRemoteInfo",
+          "name": "remotes",
+          "required": false,
+          "types": [
+            "array"
           ]
         },
         {
@@ -21682,7 +21724,7 @@
           ]
         },
         {
-          "description": "storage.vault.get of an opaque_v1 S3 vault: its encrypted manifest.",
+          "description": "storage.vault.get of an opaque_v1 S3 vault: its encrypted manifest (with several buckets, the first one's).",
           "model": "VaultManifestStatus",
           "name": "manifest",
           "required": false,
@@ -26122,6 +26164,288 @@
       "name": "VaultRemoteAccess"
     },
     {
+      "description": "ops::vault_remote::toJson(AddResult): what filling another bucket sends and costs, and the remote once started.",
+      "fields": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "For display.",
+          "name": "provider",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "storage_tier",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "false: the vault's sync is off, and nothing fills the bucket until it is on.",
+          "name": "sync_enabled",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "List prices without any free tier; monthly storage is not included.",
+          "fields": [
+            {
+              "description": "The vault's files.",
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Uploaded from the server's disk.",
+              "minimum": 0,
+              "name": "disk_files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "disk_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk: downloaded from another bucket first, which its provider bills.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "remote_id",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "name": "remote",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "bucket",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "name": "estimated_cost",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "fetched",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Everything sent to the new bucket.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "name": "estimated_cost",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "upload",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Read back from the new bucket at the end, at most.",
+              "minimum": 0,
+              "name": "check_files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "check_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Archived wherever there is a copy: sent once restored.",
+              "minimum": 0,
+              "name": "waiting_for_restore",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "waiting_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The bucket that has it can't be read now.",
+              "minimum": 0,
+              "name": "source_unavailable",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk and in no bucket.",
+              "minimum": 0,
+              "name": "missing",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "currency",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Why a price is missing.",
+              "name": "unpriced",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "estimate",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "null until started.",
+          "model": "VaultRemoteInfo",
+          "name": "remote",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "name": "VaultRemoteAdd"
+    },
+    {
       "description": "A vault's remote attach (vault_remote_attach).",
       "fields": [
         {
@@ -26892,6 +27216,256 @@
       "name": "VaultRemoteEstimate"
     },
     {
+      "description": "One of a vault's buckets (design/storage/several-buckets.md): ops::vault_remote::toJson(RemoteInfo). Rows of storage.vault.list have the fields up to active_at that the vault itself records.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "api_key_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "storage_tier",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "filling: files are still being sent there; active: it holds them all; paused: no request goes to it; removing: it is being taken out of the vault.",
+          "enum": [
+            "filling",
+            "active",
+            "paused",
+            "removing"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The lowest is read first; null: by price.",
+          "name": "read_rank",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Unix seconds.",
+          "minimum": 0,
+          "name": "added_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "When it first held every file.",
+          "minimum": 0,
+          "name": "active_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The API key's provider; \"\" when the key is gone.",
+          "name": "provider",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "How the vault's manifest is published there; null: not probed yet.",
+          "enum": [
+            "conditional",
+            "version_log",
+            "insufficient"
+          ],
+          "name": "publish",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "model": "VaultRemoteAccess",
+          "name": "access",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Its last sync pass.",
+          "fields": [
+            {
+              "name": "status",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "minimum": 0,
+              "name": "started_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "minimum": 0,
+              "name": "finished_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "name": "error",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "last_pass",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "What it still lacks; null for a vault with one bucket, or one that isn't loaded.",
+          "fields": [
+            {
+              "description": "The vault's files.",
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Sent in the next passes.",
+              "minimum": 0,
+              "name": "pending_files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "pending_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk, and archived wherever there is a copy.",
+              "minimum": 0,
+              "name": "waiting_for_restore",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "waiting_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk, and the bucket that has it can't be read now.",
+              "minimum": 0,
+              "name": "source_unavailable",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk and in no bucket.",
+              "minimum": 0,
+              "name": "missing",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "fill",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "Why its last pass did not succeed.",
+          "name": "last_error",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "VaultRemoteInfo"
+    },
+    {
       "description": "vault::remote::toJson(Progress): rendered as is by clients, for the attach or, while one is unfinished, the detach.",
       "fields": [
         {
@@ -27033,13 +27607,68 @@
           ]
         },
         {
-          "description": "null for a local vault.",
+          "description": "null for a local vault. With several remotes the first one's: see remotes.",
           "model": "VaultRemoteAccess",
           "name": "access",
           "required": true,
           "types": [
             "object",
             "null"
+          ]
+        },
+        {
+          "description": "Each remote's access (the one remote_id named); empty for a local vault.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "bucket",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "filling: files are still being sent there; active: it holds them all; paused: no request goes to it; removing: it is being taken out of the vault.",
+              "enum": [
+                "filling",
+                "active",
+                "paused",
+                "removing"
+              ],
+              "name": "state",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "model": "VaultRemoteAccess",
+              "name": "access",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "remotes",
+          "required": false,
+          "types": [
+            "array"
           ]
         },
         {
@@ -27862,6 +28491,23 @@
           ]
         },
         {
+          "description": "The remote that was probed.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its name.",
+          "name": "remote",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
           "enum": [
             "transparent",
             "path_v0",
@@ -28669,7 +29315,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "3452e742c2aaabf946cb953a2dca571bfb13587d7e49411f1eb3267170a2a3e4",
+  "models_hash": "0bf792275c28d40cfc3f066b98a62c487599b19dcfdd292579f081e4d5ffd38d",
   "protocol": {
     "min": 1,
     "version": 1
@@ -76488,7 +77134,7 @@
       "client_timeout_ms": 60000,
       "command": "pricing.budget.preflight",
       "confirmations": [],
-      "description": "Dry-run budget decision for the next sync of an S3 vault: plans the sync from the remote index (refused when it is missing or stale) and prices it. Needs view access to the vault's budgets.",
+      "description": "Dry-run budget decision for the next sync of an S3 vault: plans the sync from the remote index (refused when it is missing or stale) and prices it. With several buckets for the sync of remote_id's. Needs view access to the vault's budgets.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -76511,6 +77157,16 @@
           ]
         },
         {
+          "description": "One of the vault's remotes (vault.remote.list).",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
           "description": "Default \"web-preflight\".",
           "name": "run_uuid",
           "required": false,
@@ -76524,14 +77180,18 @@
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "remote_required",
+        "remote_not_found"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "remote_required",
+        "remote_not_found"
       ],
       "response": [
         {
@@ -90045,7 +90705,7 @@
       "client_timeout_ms": 15000,
       "command": "storage.vault.sync",
       "confirmations": [],
-      "description": "Run the vault's sync now, or queue a rerun when one is already running.",
+      "description": "Run the vault's sync now, or queue a rerun when one is already running. With several buckets: every one's pass, or that of remote_id.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -90066,6 +90726,16 @@
           "types": [
             "integer"
           ]
+        },
+        {
+          "description": "One of the vault's remotes (vault.remote.list).",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
@@ -90073,14 +90743,16 @@
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "remote_not_found"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "remote_not_found"
       ],
       "response": [
         {
@@ -90240,7 +90912,7 @@
           ]
         },
         {
-          "description": "S3 vaults; null clears it.",
+          "description": "S3 vaults; null clears it. With several buckets another api_key_id, bucket or storage_tier_id than the first one's is refused (remote_required): vault.remote.set.",
           "name": "storage_tier_id",
           "required": false,
           "types": [
@@ -90435,6 +91107,7 @@
         "conflict",
         "unauthorized",
         "bucket_capability_insufficient",
+        "remote_required",
         "encryption_waiver"
       ],
       "refusal_kinds": [
@@ -90443,7 +91116,8 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "bucket_capability_insufficient"
+        "bucket_capability_insufficient",
+        "remote_required"
       ],
       "response": [
         {
@@ -95690,13 +96364,68 @@
           ]
         },
         {
-          "description": "null for a local vault.",
+          "description": "null for a local vault. With several remotes the first one's: see remotes.",
           "model": "VaultRemoteAccess",
           "name": "access",
           "required": true,
           "types": [
             "object",
             "null"
+          ]
+        },
+        {
+          "description": "Each remote's access (the one remote_id named); empty for a local vault.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "bucket",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "filling: files are still being sent there; active: it holds them all; paused: no request goes to it; removing: it is being taken out of the vault.",
+              "enum": [
+                "filling",
+                "active",
+                "paused",
+                "removing"
+              ],
+              "name": "state",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "model": "VaultRemoteAccess",
+              "name": "access",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "remotes",
+          "required": false,
+          "types": [
+            "array"
           ]
         },
         {
@@ -95788,6 +96517,436 @@
         }
       ],
       "response_model": "VaultRemoteStatus",
+      "step_up": "keys",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 120000,
+      "command": "vault.remote.add",
+      "confirmations": [],
+      "description": "Give a vault that has a bucket another one (design/storage/several-buckets.md §3). Without start it only checks and estimates: files and bytes to upload from the server's disk, what must be downloaded from another bucket first (its provider bills that), what is archived and waits until it is restored, and list prices; the new bucket is listed and nothing is written. With start the bucket is probed and added, and the vault's ordinary sync passes fill it while the vault stays in use (vault.remote.list follows them). With a keys step-up bound to the vault (#359) to start. The permissions of vault.remote.attach. A refusal names the first thing in the way.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The API key that reaches the bucket.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "api_key",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 1,
+          "name": "api_key_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "An empty bucket no vault holds.",
+          "generator": {
+            "kind": "pattern",
+            "pattern": "vh-test-{a}{a}{a}{9}{9}"
+          },
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What to call the remote: ^[a-z0-9][a-z0-9_-]{0,31}$ and not only digits. Default: the provider's short name (b2, b2-2).",
+          "name": "name",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Provider-local storage tier for the uploads. None is set by default.",
+          "name": "storage_tier",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Add the bucket. Default false: only the estimate.",
+          "name": "start",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "no_remote",
+        "layout_not_opaque",
+        "too_many_remotes",
+        "mirror_not_local",
+        "key_rotation_running",
+        "key_salvage_running",
+        "layout_migration_running",
+        "attach_running",
+        "detach_running",
+        "vault_replicated",
+        "event_sync_active",
+        "provider_versioning",
+        "version_backlog",
+        "managed_storage",
+        "read_grants",
+        "sync_conflicts_open",
+        "bucket_protected",
+        "bucket_in_use",
+        "bucket_listing_failed",
+        "bucket_not_empty",
+        "bucket_holds_this_vault",
+        "bucket_probe_failed",
+        "bucket_capability_insufficient",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "no_remote",
+        "layout_not_opaque",
+        "too_many_remotes",
+        "mirror_not_local",
+        "key_rotation_running",
+        "key_salvage_running",
+        "layout_migration_running",
+        "attach_running",
+        "detach_running",
+        "vault_replicated",
+        "event_sync_active",
+        "provider_versioning",
+        "version_backlog",
+        "managed_storage",
+        "read_grants",
+        "sync_conflicts_open",
+        "bucket_protected",
+        "bucket_in_use",
+        "bucket_listing_failed",
+        "bucket_not_empty",
+        "bucket_holds_this_vault",
+        "bucket_probe_failed",
+        "bucket_capability_insufficient",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "response": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "For display.",
+          "name": "provider",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "storage_tier",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "false: the vault's sync is off, and nothing fills the bucket until it is on.",
+          "name": "sync_enabled",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "List prices without any free tier; monthly storage is not included.",
+          "fields": [
+            {
+              "description": "The vault's files.",
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Uploaded from the server's disk.",
+              "minimum": 0,
+              "name": "disk_files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "disk_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk: downloaded from another bucket first, which its provider bills.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "remote_id",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "name": "remote",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "bucket",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "name": "estimated_cost",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "fetched",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "Everything sent to the new bucket.",
+              "fields": [
+                {
+                  "minimum": 0,
+                  "name": "files",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "name": "estimated_cost",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "upload",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Read back from the new bucket at the end, at most.",
+              "minimum": 0,
+              "name": "check_files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "check_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Archived wherever there is a copy: sent once restored.",
+              "minimum": 0,
+              "name": "waiting_for_restore",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "waiting_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The bucket that has it can't be read now.",
+              "minimum": 0,
+              "name": "source_unavailable",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Not on disk and in no bucket.",
+              "minimum": 0,
+              "name": "missing",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "currency",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Why a price is missing.",
+              "name": "unpriced",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "estimate",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "null until started.",
+          "model": "VaultRemoteInfo",
+          "name": "remote",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "response_model": "VaultRemoteAdd",
       "step_up": "keys",
       "untyped_refusals": [],
       "variants": []
@@ -95965,13 +97124,68 @@
           ]
         },
         {
-          "description": "null for a local vault.",
+          "description": "null for a local vault. With several remotes the first one's: see remotes.",
           "model": "VaultRemoteAccess",
           "name": "access",
           "required": true,
           "types": [
             "object",
             "null"
+          ]
+        },
+        {
+          "description": "Each remote's access (the one remote_id named); empty for a local vault.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "bucket",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "filling: files are still being sent there; active: it holds them all; paused: no request goes to it; removing: it is being taken out of the vault.",
+              "enum": [
+                "filling",
+                "active",
+                "paused",
+                "removing"
+              ],
+              "name": "state",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "model": "VaultRemoteAccess",
+              "name": "access",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "remotes",
+          "required": false,
+          "types": [
+            "array"
           ]
         },
         {
@@ -96190,13 +97404,68 @@
           ]
         },
         {
-          "description": "null for a local vault.",
+          "description": "null for a local vault. With several remotes the first one's: see remotes.",
           "model": "VaultRemoteAccess",
           "name": "access",
           "required": true,
           "types": [
             "object",
             "null"
+          ]
+        },
+        {
+          "description": "Each remote's access (the one remote_id named); empty for a local vault.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "bucket",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "filling: files are still being sent there; active: it holds them all; paused: no request goes to it; removing: it is being taken out of the vault.",
+              "enum": [
+                "filling",
+                "active",
+                "paused",
+                "removing"
+              ],
+              "name": "state",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "model": "VaultRemoteAccess",
+              "name": "access",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "remotes",
+          "required": false,
+          "types": [
+            "array"
           ]
         },
         {
@@ -96295,6 +97564,183 @@
     {
       "auth": "human",
       "client_timeout_ms": 15000,
+      "command": "vault.remote.list",
+      "confirmations": [],
+      "description": "A vault's buckets in the order they were added: state, settings, access, the last sync pass and, with several, what each still lacks. Sends no request to any bucket. The vault's admin View permission. Empty for a local vault.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "VaultRemoteInfo",
+          "name": "remotes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "vault.remote.set",
+      "confirmations": [],
+      "description": "Change one remote's settings; absent fields stay. A paused remote gets no request at all: its uploads and deletes wait, the trash keeps what it could not delete there, reads go to the vault's other buckets, and health reports it. Resuming starts its pass. The permissions of vault.remote.detach, without a step-up.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "One of the vault's remotes (vault.remote.list).",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "0 to 1000, the lowest is read first; null: by price.",
+          "name": "read_rank",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "paused",
+          "required": false,
+          "types": [
+            "boolean",
+            "null"
+          ]
+        },
+        {
+          "description": "For what is uploaded from now on; \"default\" clears it.",
+          "name": "storage_tier",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "managed_storage",
+        "remote_required",
+        "remote_not_found"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "managed_storage",
+        "remote_required",
+        "remote_not_found"
+      ],
+      "response": [
+        {
+          "model": "VaultRemoteInfo",
+          "name": "remote",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
       "command": "vault.remote.status",
       "confirmations": [],
       "description": "Where attaching (or detaching) a remote stands for vault_id, or for every vault with an attach or detach the caller may view: state, bucket, publish mode, progress (files and bytes, rate, time left), the estimate and usage, the last error, and after an attach's cutover the first sync pass's result. The vault's admin View permission. Read-only; safe for any session.",
@@ -96319,19 +97765,31 @@
             "integer",
             "null"
           ]
+        },
+        {
+          "description": "With vault_id: the access of this remote only. Absent: every one's.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
         "denied",
         "invalid",
         "not_found",
-        "unauthorized"
+        "unauthorized",
+        "remote_not_found"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
         "not_found",
-        "unauthorized"
+        "unauthorized",
+        "remote_not_found"
       ],
       "response": [
         {
@@ -96353,7 +97811,7 @@
       "client_timeout_ms": 60000,
       "command": "vault.storage.probe",
       "confirmations": [],
-      "description": "Probe what the vault's bucket supports for writes that must never overwrite another writer's object (design/encryption/06-publish-without-preconditions.md §7): conditional PUT honoured, rejected or ignored, object versions, GET If-Match. About ten requests under .vaulthalla/probe/, whose versions are deleted by id afterwards. Records the verdict, which replaces a bucket_capability_changed mark. The vault's admin Edit permission; refused (denied) on a protected bucket, bucket_probe_failed when the bucket can't be reached.",
+      "description": "Probe what the vault's bucket supports for writes that must never overwrite another writer's object (design/encryption/06-publish-without-preconditions.md §7): conditional PUT honoured, rejected or ignored, object versions, GET If-Match. About ten requests under .vaulthalla/probe/, whose versions are deleted by id afterwards. Records the verdict, which replaces a bucket_capability_changed mark. The vault's admin Edit permission; refused (denied) on a protected bucket, bucket_probe_failed when the bucket can't be reached, conflict while the remote is paused.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -96374,21 +97832,37 @@
           "types": [
             "integer"
           ]
+        },
+        {
+          "description": "One of the vault's remotes (vault.remote.list).",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
         "denied",
         "invalid",
         "not_found",
+        "conflict",
         "unauthorized",
-        "bucket_probe_failed"
+        "bucket_probe_failed",
+        "remote_required",
+        "remote_not_found"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
         "not_found",
+        "conflict",
         "unauthorized",
-        "bucket_probe_failed"
+        "bucket_probe_failed",
+        "remote_required",
+        "remote_not_found"
       ],
       "response": [
         {
@@ -96411,6 +97885,23 @@
         {
           "name": "vault_name",
           "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The remote that was probed.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its name.",
+          "name": "remote",
+          "required": false,
           "types": [
             "string"
           ]
@@ -96578,5 +98069,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "cebe6570cba354e502d7342ad433d475341c51660dd96881afbd674f11bcb5d0"
+  "ws_hash": "8b881b6e0f1b753b6194985d1232e9cffc1b8d35b9fd39b224a3346e1de6c8b0"
 }

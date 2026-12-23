@@ -1,12 +1,10 @@
 #include "protocols/ws/handler/Pricing.hpp"
+#include "protocols/ws/handler/vault/RemoteId.hpp"
 #include "ops/Error.hpp"
 
-#include "db/query/fs/File.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "fs/model/Entry.hpp"
-#include "fs/model/File.hpp"
 #include "ops/Pricing.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/permission/admin/Vaults.hpp"
@@ -22,7 +20,8 @@
 #include "sync/Planner.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
-#include "vault/model/Vault.hpp"
+#include "vault/Remotes.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -156,10 +155,11 @@ std::shared_ptr<vh::storage::CloudEngine> requireCloudEngine(const std::uint32_t
 json buildPreflight(const json& payload) {
     const auto vaultId = payload.at("vault_id").get<std::uint32_t>();
     const auto cloud = requireCloudEngine(vaultId);
-    const auto& remote = cloud->onlyRemote();
+    const auto which = remoteFromPayload(payload);
+    const auto& remote = ::vh::vault::remotes::resolve(*cloud, which);
     const auto policy = cloud->remote_policy();
     const auto summary = vh::db::query::sync::RemoteObjectIndex::summary(remote.ref());
-    if (summary.object_count == 0)
+    if (summary.object_count == 0 && remote.state() != ::vh::vault::model::RemoteState::Filling)
         throw ::vh::ops::Conflict("No remote index is available for S3 price budget preflight.");
     if (summary.isStale(policy->max_remote_index_age))
         throw ::vh::ops::Conflict("Remote index is stale; refresh it before S3 price budget preflight.");
@@ -168,10 +168,7 @@ json buildPreflight(const json& payload) {
     ctx->event = std::make_shared<vh::sync::model::Event>();
     ctx->event->vault_id = vaultId;
     ctx->event->run_uuid = payload.value("run_uuid", "web-preflight");
-    ctx->localFiles = vh::db::query::fs::File::listFilesInDir(vaultId);
-    ctx->localMap = vh::fs::model::groupEntriesByPath(ctx->localFiles);
-    ctx->s3Files = vh::db::query::sync::RemoteObjectIndex::listFiles(remote.ref());
-    ctx->s3Map = vh::fs::model::groupEntriesByPath(ctx->s3Files);
+    ctx->initPreviewBins();
 
     vh::sync::model::S3CostEstimate planningNotes;
     const auto plan = vh::sync::Planner::build(ctx, policy, &planningNotes);

@@ -18,6 +18,14 @@ WsField statsUint(std::string name, std::string description = {}) {
 
 WsField statsCheckedAt() { return uinteger("checked_at").desc("When the figures were taken (epoch seconds)."); }
 
+std::vector<WsField> remoteAccessHealth() {
+    return {uinteger("vault_id"), str("vault_name"),
+            str("remote").opt().desc("The remote's name when the vault has several; \"\" otherwise."),
+            boolean("paused").opt().desc("Paused (vault.remote.set) rather than restricted."),
+            str("reason").desc("\"\" when none was given."),
+            str("set_by").desc("user:<name> or system:<service>; \"\" for a paused one."), statsUint("since")};
+}
+
 const std::vector<std::string> kStatsTriStatus{"healthy", "warning", "critical"};
 
 std::vector<WsModel> statsVaultModels() {
@@ -448,18 +456,16 @@ std::vector<WsModel> statsSystemModels() {
              .opt()
              .desc("Vaults whose remote detach is still running. Never degrades health by itself."),
          objectArray("vault_remote_restricted", "",
-                     {uinteger("vault_id"), str("vault_name"), str("reason").desc("\"\" when none was given."),
-                      str("set_by").desc("user:<name> or system:<service>."), statsUint("since")})
+                     remoteAccessHealth())
              .opt()
              .desc("S3 vaults whose remote access is read_only: no upload, delete or manifest publish reaches the "
                    "bucket and their sync passes are skipped; local changes wait. Any entry makes the node at least "
                    "degraded."),
          objectArray("vault_remote_unavailable", "",
-                     {uinteger("vault_id"), str("vault_name"), str("reason").desc("\"\" when none was given."),
-                      str("set_by").desc("user:<name> or system:<service>."), statsUint("since")})
+                     remoteAccessHealth())
              .opt()
-             .desc("S3 vaults whose remote access is none: no request reaches the bucket; files without a local copy "
-                   "are unavailable. Any entry makes the node at least degraded."),
+             .desc("Buckets whose remote access is none, or that are paused: no request reaches them; files without "
+                   "another copy are unavailable. Any entry makes the node at least degraded."),
          object("cloud_account_key", "",
                 {str("issue").oneOf({"cloud_account_key_tampered", "cloud_account_key_change_pending",
                                      "cloud_recovery_policy_pending"}),

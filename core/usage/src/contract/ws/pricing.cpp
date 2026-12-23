@@ -102,13 +102,14 @@ std::vector<WsCommandUsage> pricingCommands() {
     // ---- preflight and overrides (PriceBudgetService) ----
     out.push_back(pricingCommand("pricing.budget.preflight",
         "Dry-run budget decision for the next sync of an S3 vault: plans the sync from the remote index (refused when "
-        "it is missing or stale) and prices it. Needs view access to the vault's budgets.",
-        {vaultId(), str("run_uuid").opt().desc("Default \"web-preflight\".")},
+        "it is missing or stale) and prices it. With several buckets for the sync of remote_id's. Needs view access to the "
+        "vault's budgets.",
+        {vaultId(), remoteId(), str("run_uuid").opt().desc("Default \"web-preflight\".")},
         {object("decision", "PriceBudgetDecision"), object("estimate", "PriceEstimateReport"),
          object("plan", "", {uinteger("upload"), uinteger("download"), uinteger("index_remote_only"),
                              uinteger("delete_remote"), uinteger("delete_local")})
              .desc("Planned action counts.")},
-        {"denied", "invalid", "not_found", "conflict", "unauthorized"}, {}, 60s));
+        {"denied", "invalid", "not_found", "conflict", "unauthorized", "remote_required", "remote_not_found"}, {}, 60s));
 
     out.push_back(pricingCommand("pricing.budget.override.request",
         "Ask for a one-time override of exceeded enforce policies on a vault (vault sync Trigger permission).",

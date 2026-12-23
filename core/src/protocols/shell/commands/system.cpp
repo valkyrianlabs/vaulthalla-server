@@ -123,10 +123,14 @@ CommandResult handleStatus(const CommandCall& call) {
         out << (list == &health.vaultsRemoteRestricted
                     ? "vaults whose remote is read-only (nothing is uploaded, deleted or published; local changes wait):\n"
                     : "vaults whose remote is unavailable (no request to the bucket; remote-only files fail):\n");
-        for (const auto& v : *list)
-            out << "  - " << v.vaultName << " (ID " << v.vaultId << ")" << (v.reason.empty() ? "" : ": " + v.reason)
-                << " — set by " << v.setBy << "\n";
-        out << "  lift: vh vault remote access <vault> --set full\n";
+        bool lift = false, resume = false;
+        for (const auto& v : *list) {
+            (v.paused ? resume : lift) = true;
+            out << "  - " << v.vaultName << " (ID " << v.vaultId << (v.remote.empty() ? "" : ", remote " + v.remote) << ")"
+                << (v.reason.empty() ? "" : ": " + v.reason) << (v.setBy.empty() ? "" : " — set by " + v.setBy) << "\n";
+        }
+        if (lift) out << "  lift: vh vault remote access <vault> --set full\n";
+        if (resume) out << "  resume a paused one: vh vault remote set <vault> <remote> --resume\n";
     }
     if (health.cloudAccountKey)
         out << "account recovery key (" << health.cloudAccountKey->issue << "): " << health.cloudAccountKey->detail << "\n";

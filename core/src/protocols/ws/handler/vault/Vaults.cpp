@@ -1,4 +1,5 @@
 #include "protocols/ws/handler/vault/Vaults.hpp"
+#include "protocols/ws/handler/vault/RemoteId.hpp"
 #include "ops/Pricing.hpp"
 #include "vault/model/APIKey.hpp"
 #include "identities/Manager.hpp"
@@ -273,6 +274,9 @@ json Vaults::detailsJson(const vh::ops::vaults::Details& details) {
         out = *std::static_pointer_cast<S3Vault>(details.vault);
         if (const auto remote = std::dynamic_pointer_cast<RemotePolicy>(details.sync)) out["sync"] = *remote;
         if (details.manifest) out["manifest"] = *details.manifest;
+        auto remotes = json::array();
+        for (const auto& remote : details.remotes) remotes.push_back(vh::ops::vault_remote::toJson(remote));
+        out["remotes"] = std::move(remotes);
     } else out = *details.vault;
     out["owner"] = details.owner_name;
     out["remote"] = details.remote;
@@ -304,6 +308,7 @@ json Vaults::listAccessible(const std::shared_ptr<Session> &session) {
 }
 
 json Vaults::sync(const json &payload, const std::shared_ptr<Session> &session) {
-    const auto started = vh::ops::vaults::triggerSync(session->user, payload.at("id").get<unsigned int>());
+    const auto started = vh::ops::vaults::triggerSync(session->user, payload.at("id").get<unsigned int>(),
+                                                       remoteFromPayload(payload));
     return {{"status", started == vh::ops::vaults::SyncStart::Started ? "started" : "rerun_queued"}};
 }

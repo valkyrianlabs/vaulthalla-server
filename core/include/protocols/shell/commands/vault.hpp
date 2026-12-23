@@ -10,6 +10,7 @@
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
 #include "vault/Fwd.hpp"
+#include "vault/Remotes.hpp"
 
 #include <functional>
 #include <string_view>
@@ -131,6 +132,9 @@ namespace vh::protocols::shell::commands::vault {
 
     // --api-key by name or id.
     std::optional<unsigned int> apiKeyIdFromOption(const CommandCall &call);
+
+    // --remote, by name, id or bucket (vault::remotes::resolve); empty without it.
+    ::vh::vault::remotes::Selector remoteFromOption(const CommandCall &call);
 
     // --encrypt / --no-encrypt (mutually exclusive).
     std::optional<bool> encryptFromFlags(const CommandCall &call);

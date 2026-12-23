@@ -22,6 +22,12 @@ WsField vaultKeyReason() {
 
 WsField vaultKeyTime(std::string name) { return uinteger(std::move(name)).desc("Unix seconds."); }
 
+WsField vaultRemoteState() {
+    return str("state").oneOf({"filling", "active", "paused", "removing"})
+        .desc("filling: files are still being sent there; active: it holds them all; paused: no request goes to it; "
+              "removing: it is being taken out of the vault.");
+}
+
 // Import document members (VaultKeyImportDocument): optional, and null reads as absent.
 WsField importKeyCheck(const std::string& what) {
     return vaultKeyCheck("key_check").opt().nullable().desc("32 lowercase hex digits. " + what);
@@ -478,7 +484,12 @@ std::vector<WsModel> vaultKeyModels() {
         "ops::vault_remote::toJson(Status): a vault's remote storage, its access, its attach and its detach.",
         {vaultId(), str("vault_name"), str("type").oneOf({"local", "s3"}),
          str("remote").desc("none, attaching:<state>, attached or detaching:<state>."),
-         object("access", "VaultRemoteAccess").nullable().desc("null for a local vault."),
+         object("access", "VaultRemoteAccess").nullable().desc("null for a local vault. With several remotes the first "
+                                                               "one's: see remotes."),
+         objectArray("remotes", "",
+                     {uinteger("id"), str("name"), str("bucket"), vaultRemoteState(), object("access", "VaultRemoteAccess")})
+             .opt()
+             .desc("Each remote's access (the one remote_id named); empty for a local vault."),
          object("attach", "VaultRemoteAttach").nullable().desc("null until an operator starts one."),
          object("detach", "VaultRemoteDetach").nullable().desc("null until an operator starts one."),
          object("progress", "VaultRemoteProgress").nullable(),
@@ -486,10 +497,57 @@ std::vector<WsModel> vaultKeyModels() {
                               uinteger("envelopes"), uinteger("metadata_objects"), uinteger("orphans")})
              .desc("What the attach recorded in the bucket.")}));
 
+    out.push_back(model("VaultRemoteInfo",
+        "One of a vault's buckets (design/storage/several-buckets.md): ops::vault_remote::toJson(RemoteInfo). Rows of "
+        "storage.vault.list have the fields up to active_at that the vault itself records.",
+        {uinteger("id"), str("name"), uinteger("api_key_id"), str("bucket"), str("storage_tier").nullable(),
+         vaultRemoteState(), integer("read_rank").nullable().desc("The lowest is read first; null: by price."),
+         vaultKeyTime("added_at"), vaultKeyTime("active_at").nullable().desc("When it first held every file."),
+         str("provider").opt().desc("The API key's provider; \"\" when the key is gone."),
+         str("publish").opt().nullable().oneOf({"conditional", "version_log", "insufficient"})
+             .desc("How the vault's manifest is published there; null: not probed yet."),
+         object("access", "VaultRemoteAccess").opt(),
+         object("last_pass", "",
+                {str("status"), vaultKeyTime("started_at"), vaultKeyTime("finished_at").nullable(), str("error").nullable()})
+             .opt().nullable().desc("Its last sync pass."),
+         object("fill", "",
+                {uinteger("files").desc("The vault's files."), uinteger("bytes"),
+                 uinteger("pending_files").desc("Sent in the next passes."), uinteger("pending_bytes"),
+                 uinteger("waiting_for_restore").desc("Not on disk, and archived wherever there is a copy."),
+                 uinteger("waiting_bytes"),
+                 uinteger("source_unavailable").desc("Not on disk, and the bucket that has it can't be read now."),
+                 uinteger("missing").desc("Not on disk and in no bucket.")})
+             .opt().nullable().desc("What it still lacks; null for a vault with one bucket, or one that isn't loaded."),
+         str("last_error").opt().nullable().desc("Why its last pass did not succeed.")}));
+
+    out.push_back(model("VaultRemoteAdd",
+        "ops::vault_remote::toJson(AddResult): what filling another bucket sends and costs, and the remote once started.",
+        {vaultId(), str("vault_name"), str("bucket"), str("provider").desc("For display."), str("storage_tier").nullable(),
+         boolean("started"),
+         boolean("sync_enabled").desc("false: the vault's sync is off, and nothing fills the bucket until it is on."),
+         object("estimate", "",
+                {uinteger("files").desc("The vault's files."), uinteger("bytes"),
+                 uinteger("disk_files").desc("Uploaded from the server's disk."), uinteger("disk_bytes"),
+                 objectArray("fetched", "",
+                             {uinteger("remote_id"), str("remote"), str("bucket"), uinteger("files"), uinteger("bytes"),
+                              str("estimated_cost").nullable()})
+                     .desc("Not on disk: downloaded from another bucket first, which its provider bills."),
+                 object("upload", "", {uinteger("files"), uinteger("bytes"), str("estimated_cost").nullable()})
+                     .desc("Everything sent to the new bucket."),
+                 uinteger("check_files").desc("Read back from the new bucket at the end, at most."), uinteger("check_bytes"),
+                 uinteger("waiting_for_restore").desc("Archived wherever there is a copy: sent once restored."),
+                 uinteger("waiting_bytes"),
+                 uinteger("source_unavailable").desc("The bucket that has it can't be read now."),
+                 uinteger("missing").desc("Not on disk and in no bucket."),
+                 str("currency").nullable(), str("unpriced").nullable().desc("Why a price is missing.")})
+             .desc("List prices without any free tier; monthly storage is not included."),
+         object("remote", "VaultRemoteInfo").nullable().desc("null until started.")}));
+
     out.push_back(model("VaultStorageProbe",
         "ops::vault_storage::toJson(ProbeAnswer): what the vault's bucket supports for writes that must never overwrite "
         "(design/encryption/06-publish-without-preconditions.md §7), probed now and recorded.",
-        {vaultId(), str("vault_name"), str("layout").oneOf({"transparent", "path_v0", "opaque_v1"}),
+        {vaultId(), str("vault_name"), uinteger("remote_id").opt().desc("The remote that was probed."),
+         str("remote").opt().desc("Its name."), str("layout").oneOf({"transparent", "path_v0", "opaque_v1"}),
          str("previous").oneOf({"unknown", "conditional", "version_log", "insufficient"})
              .desc("What was recorded before this probe (unknown: never probed)."),
          boolean("previously_changed").desc("The recorded verdict had been marked bucket_capability_changed."),

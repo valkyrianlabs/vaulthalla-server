@@ -331,6 +331,9 @@ void Handler::registerVaultKeyHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("vault.remote.detach", &handler::VaultKeys::remoteDetach);
     r->registerPayload("vault.remote.status", &handler::VaultKeys::remoteStatus);
     r->registerPayload("vault.remote.abort", &handler::VaultKeys::remoteAbort);
+    r->registerPayload("vault.remote.add", &handler::VaultKeys::remoteAdd);
+    r->registerPayload("vault.remote.list", &handler::VaultKeys::remoteList);
+    r->registerPayload("vault.remote.set", &handler::VaultKeys::remoteSet);
     // design/cloud/key-manager.md: the linked account's recovery key (confirm: a paired device only).
     r->registerPayload("cloud.key.status", &handler::VaultKeys::cloudKeyStatus);
     r->registerPayload("cloud.key.confirm", &handler::VaultKeys::cloudKeyConfirm);

@@ -71,6 +71,19 @@ std::vector<std::string> capabilityRefusals() {
     return out;
 }
 
+std::vector<std::string> remoteRefusals() {
+    auto out = opsRefusals();
+    out.emplace_back("remote_not_found");
+    return out;
+}
+
+// Of an update: a client that doesn't know a vault may have several buckets changes "the" bucket.
+std::vector<std::string> updateRefusals() {
+    auto out = capabilityRefusals();
+    out.emplace_back("remote_required");
+    return out;
+}
+
 }
 
 std::vector<WsCommandUsage> vaultCommands() {
@@ -225,12 +238,14 @@ std::vector<WsCommandUsage> vaultCommands() {
                     boolean("is_active").opt().nullable(),
                     uinteger("api_key_id").opt().nullable().gen(gen::ref("api_key", {"id"})).desc("S3 vaults."),
                     str("bucket").opt().nullable().desc("S3 vaults."),
-                    str("storage_tier_id").opt().nullable().desc("S3 vaults; null clears it."),
+                    str("storage_tier_id").opt().nullable().desc("S3 vaults; null clears it. With several buckets another "
+                                                                 "api_key_id, bucket or storage_tier_id than the first "
+                                                                 "one's is refused (remote_required): vault.remote.set."),
                     boolean("encrypt_upstream").opt().nullable().desc("S3 vaults."),
                     vaultSyncPatch(),
                     boolean("accept_encryption_waiver").opt()},
         .response = {vaultObject()},
-        .refusal_codes = capabilityRefusals(),
+        .refusal_codes = updateRefusals(),
         .confirmations = {{.code = "encryption_waiver",
                            .accept_field = "accept_encryption_waiver",
                            .description = "The bucket already holds data Vaulthalla did not write (or encryption "
@@ -269,10 +284,11 @@ std::vector<WsCommandUsage> vaultCommands() {
 
     out.push_back({
         .command = "storage.vault.sync",
-        .description = "Run the vault's sync now, or queue a rerun when one is already running.",
-        .payload = {vaultIdPayload()},
+        .description = "Run the vault's sync now, or queue a rerun when one is already running. With several buckets: "
+                       "every one's pass, or that of remote_id.",
+        .payload = {vaultIdPayload(), remoteId()},
         .response = {str("status").oneOf({"started", "rerun_queued"})},
-        .refusal_codes = opsRefusals(),
+        .refusal_codes = remoteRefusals(),
         .client_timeout = kDefaultTimeout,
     });
 

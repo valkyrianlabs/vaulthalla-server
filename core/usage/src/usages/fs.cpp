@@ -24,6 +24,9 @@ static const auto owner = Optional::Multi("owner", "User ID or username of the v
                                           {"owner"}, {"id", "name"})
                              .withGen("id", contract::gen::ref("user", {"id"}))
                              .withGen("name", contract::gen::ref("user", {"name"}));
+static const auto remoteOpt = Optional::Single(
+    "remote", "Which of the vault's buckets, by its remote's name or ID or the bucket's name (vh vault remote list); needed "
+              "only when several could be meant", "remote", "remote");
 static const auto output = Optional::ManyToOne(
     "output", "Write to this local file (written by vh, atomically, only if the whole file arrived intact); - for stdout",
     {"output", "o"}, "file");
@@ -150,10 +153,11 @@ static std::shared_ptr<CommandUsage> restoreCmd(const std::weak_ptr<CommandUsage
                        "at the path are archived, their size and how long the provider takes, and how earlier requests are "
                        "doing. With --yes it requests up to 1,000 files per run (run it again for the rest); the provider "
                        "bills the requests, the retrieval and the temporary copy. Restored files are read like any other "
-                       "until the copy expires. Needs the Read permission on each file and, with --yes, the vault's sync "
+                       "until the copy expires. In a vault with several buckets, a file that can be read from one of them "
+                       "is only reported, unless --remote names the bucket to restore it in. Needs the Read permission on each file and, with --yes, the vault's sync "
                        "trigger permission. Exit status: 66 not found, 77 permission denied, 1 a request failed.";
     cmd->positionals = {vaultPos, pathPos};
-    cmd->optional = {owner, restoreDays, restoreTier};
+    cmd->optional = {owner, remoteOpt, restoreDays, restoreTier};
     cmd->optional_flags = {restoreYes};
     cmd->examples = {
         {"vh fs restore 42 /tapes", "Show what is archived in /tapes and what restoring it would request."},
@@ -177,7 +181,7 @@ static std::shared_ptr<CommandUsage> tierSetCmd(const std::weak_ptr<CommandUsage
                        "directory when that is renamed or moved. Files already stored keep their storage class. Needs "
                        "the permission to edit the vault.";
     cmd->positionals = {vaultPos, pathPos, tierName};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->examples = {{"vh fs tier set 42 /tapes deep_archive", "Store what is added to /tapes in S3 Glacier Deep Archive."}};
     return cmd;
 }
@@ -189,7 +193,7 @@ static std::shared_ptr<CommandUsage> tierClearCmd(const std::weak_ptr<CommandUsa
     cmd->description = "Remove a directory's own storage tier: new files under it take the tier of the next directory up "
                        "that has one, else the vault's. Needs the permission to edit the vault.";
     cmd->positionals = {vaultPos, pathPos};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->examples = {{"vh fs tier clear 42 /tapes", "Let /tapes take the vault's storage tier again."}};
     return cmd;
 }
@@ -203,7 +207,7 @@ static std::shared_ptr<CommandUsage> tierShowCmd(const std::weak_ptr<CommandUsag
                        "a file it shows the storage class its object has now and whether that differs. It sends no "
                        "request to the bucket.";
     cmd->positionals = {vaultPos, pathPos};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->examples = {{"vh fs tier show 42 /tapes", "Show the storage tier of /tapes."},
                      {"vh fs tier show 42 /tapes/1987.mkv", "Show the storage class that file has now."}};
     return cmd;
@@ -220,7 +224,7 @@ static std::shared_ptr<CommandUsage> tierApplyCmd(const std::weak_ptr<CommandUsa
                        "and counted. Needs the permission to edit the vault and, with --yes, the vault's sync trigger "
                        "permission. Exit status: 66 not found, 77 permission denied, 1 stopped or a file failed.";
     cmd->positionals = {vaultPos, pathPos};
-    cmd->optional = {owner};
+    cmd->optional = {owner, remoteOpt};
     cmd->optional_flags = {applyYes};
     cmd->examples = {{"vh fs tier apply 42 /tapes", "Show what rewriting /tapes to its storage tier would send."},
                      {"vh fs tier apply 42 /tapes --yes", "Do it."}};
@@ -230,7 +234,8 @@ static std::shared_ptr<CommandUsage> tierApplyCmd(const std::weak_ptr<CommandUsa
 static std::shared_ptr<CommandUsage> tierCmd(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"tier"};
-    cmd->description = "Storage tiers by directory: keep part of an S3 vault in another storage class than the rest.";
+    cmd->description = "Storage tiers by directory: keep part of an S3 vault in another storage class than the rest. "
+                       "With several buckets they act on the one whose provider has tiers, or on that of --remote.";
     cmd->subcommands = {tierSetCmd(cmd->weak_from_this()), tierClearCmd(cmd->weak_from_this()),
                         tierShowCmd(cmd->weak_from_this()), tierApplyCmd(cmd->weak_from_this())};
     cmd->examples = {{"vh fs tier set 42 /tapes deep_archive", "Store what is added to /tapes in S3 Glacier Deep Archive."},

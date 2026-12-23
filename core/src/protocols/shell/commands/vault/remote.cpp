@@ -1,22 +1,28 @@
 // `vh vault remote attach | detach | status | abort`: the CLI adapter for ops::vault_remote, turning a local vault into
 // an S3/R2 vault in place and back (vault/RemoteAttach.hpp, vault/RemoteDetach.hpp, design/storage/attach-remote.md).
+// `add | list | set | access`: its buckets, one by one (design/storage/several-buckets.md).
 
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/commands/helpers.hpp"
+#include "protocols/shell/Table.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/lineHelpers.hpp"
 #include "CommandUsage.hpp"
 
 #include "fs/ops/file.hpp"
 #include "ops/Error.hpp"
 #include "ops/VaultRemote.hpp"
 #include "vault/model/Vault.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <ctime>
 #include <string>
+#include <vector>
 
 namespace vh::protocols::shell::commands::vault {
 
@@ -87,12 +93,9 @@ std::string detachText(const vrops::Status& s) {
     return out;
 }
 
-std::string accessText(const vrops::Status& s) {
-    if (!s.access) return {};
+std::string accessText(const vh::storage::remote_access::State& a) {
     namespace rac = vh::storage::remote_access;
-    const auto& a = *s.access;
-    if (a.mode == rac::Mode::Full && !a.set_by) return {};
-    std::string out = fmt::format("  access:        {}", a.mode == rac::Mode::Full       ? "full"
+    std::string out = fmt::format("{}", a.mode == rac::Mode::Full       ? "full"
                                                          : a.mode == rac::Mode::ReadOnly ? "read-only (no uploads, "
                                                                                            "deletes or manifest "
                                                                                            "publish; local changes wait)"
@@ -101,12 +104,19 @@ std::string accessText(const vrops::Status& s) {
                                                                                            "are unavailable)");
     if (a.reason) out += " — " + *a.reason;
     if (a.set_by) out += fmt::format(" (set by {}{})", *a.set_by, a.set_at ? ", " + when(*a.set_at) : std::string{});
-    return out + "\n";
+    return out;
 }
 
-std::string statusText(const vrops::Status& s) {
-    std::string out = fmt::format("vault {} ({}): {} vault, remote {}\n", s.vault_id, s.vault_name, s.type, s.remote) +
-                      accessText(s);
+// `named`: the caller asked about one of several buckets.
+std::string statusText(const vrops::Status& s, const bool named = false) {
+    std::string out = fmt::format("vault {} ({}): {} vault, remote {}\n", s.vault_id, s.vault_name, s.type, s.remote);
+    if (named || s.remotes.size() > 1) {
+        for (const auto& r : s.remotes)
+            out += fmt::format("  remote {}: bucket {}, {}, access {}\n", r.remote.name, r.remote.bucket,
+                               vh::vault::model::to_string(r.remote.state), accessText(r.access));
+    } else if (s.access && (s.access->mode != vh::storage::remote_access::Mode::Full || s.access->set_by)) {
+        out += "  access:        " + accessText(*s.access) + "\n";
+    }
     // An unfinished detach is what matters now; a finished one is shown after the attach it undid.
     const bool detachFirst = s.detach && (rd::running(s.detach->state) || s.detach->state == rd::State::Failed);
     if (detachFirst) return out + detachText(s);
@@ -233,9 +243,181 @@ CommandResult accessCmd(const CommandCall& call) {
         const auto mode = vh::storage::remote_access::modeFromString(*text);
         if (!mode) return invalid(std::string(ERR) + ": --set takes full, read-only or none");
         const auto status = vrops::setAccess(call.user, {.vault_id = lookup.ptr->id, .mode = *mode,
-                                                         .reason = optVal(call, "reason")});
+                                                         .reason = optVal(call, "reason"),
+                                                         .remote = remoteFromOption(call), .all = hasFlag(call, "all")});
         if (json) return ok(vrops::toJson(status).dump(4));
         return ok("Remote access set.\n" + statusText(status));
+    } catch (const vh::ops::Error& e) {
+        return invalid(std::string(ERR) + ": " + e.what());
+    }
+}
+
+std::string counted(const uint64_t files, const uint64_t bytes) {
+    return fmt::format("{} file(s) ({})", files, vh::fs::ops::bytesToSize(bytes));
+}
+
+std::string priced(const vh::vault::remotes::FillEstimate& e, const std::optional<std::string>& cost) {
+    return cost ? fmt::format("; about {} {}", *cost, e.currency) : std::string("; not priced");
+}
+
+std::string estimateText(const vrops::AddResult& r) {
+    const auto& e = r.estimate;
+    std::string out = fmt::format("  bucket:        {} ({}{}), empty\n  vault holds:   {}\n", r.bucket, r.provider,
+                                  r.storage_tier ? ", storage tier " + *r.storage_tier : std::string{},
+                                  counted(e.files, e.bytes));
+    out += fmt::format("  upload:        {}{}\n", counted(e.upload.files, e.upload.bytes), priced(e, e.upload.cost));
+    out += fmt::format("    from disk:   {}\n", counted(e.disk.files, e.disk.bytes));
+    for (const auto& s : e.fetched)
+        out += fmt::format("    download:    {} from remote {} (bucket {}) first, which its provider bills{}\n",
+                           counted(s.part.files, s.part.bytes), s.name, s.bucket, priced(e, s.part.cost));
+    if (e.check.files)
+        out += fmt::format("  read back:     up to {} from the new bucket, to check it\n", counted(e.check.files, e.check.bytes));
+    if (e.waiting_for_restore.files)
+        out += fmt::format("  archived:      {} wait: restore them first (vh fs restore); the bucket stays filling until "
+                           "then\n", counted(e.waiting_for_restore.files, e.waiting_for_restore.bytes));
+    if (e.source_unavailable)
+        out += fmt::format("  unreadable:    {} file(s): the bucket that has them can't be read now\n", e.source_unavailable);
+    if (e.missing) out += fmt::format("  missing:       {} file(s) are neither on disk nor in a bucket\n", e.missing);
+    if (e.unpriced) out += "  not priced:    " + *e.unpriced + "\n";
+    else out += "  Prices are list prices for requests and transfer, without any free tier. Keeping the files in a "
+                "second bucket is billed by its provider every month on top.\n";
+    return out;
+}
+
+CommandResult addCmd(const CommandCall& call) {
+    constexpr const auto* ERR = "vault remote add";
+    const auto book = resolveUsage({"vault", "remote", "add"});
+    validatePositionals(call, book);
+    // As attach: where a vault's data goes is decided by a person.
+    if (AgentCallScope::active())
+        return invalid(std::string(ERR) + ": adding a bucket to a vault is not available to agents");
+    const bool json = hasFlag(call, book->resolveFlag("json_output")->aliases);
+    try {
+        const auto lookup = resolveVault(call, call.positionals[0], book, ERR);
+        if (!lookup || !lookup.ptr) return invalid(lookup.error);
+        const auto keyId = apiKeyIdFromOption(call);
+        if (!keyId) return invalid(std::string(ERR) + ": --api-key is required");
+        const auto bucket = optVal(call, "bucket");
+        if (!bucket || bucket->empty()) return invalid(std::string(ERR) + ": --bucket is required");
+        const auto result = vrops::add(
+            call.user, {.vault_id = lookup.ptr->id, .api_key_id = *keyId, .bucket = *bucket, .name = optVal(call, "name"),
+                        .storage_tier = optVal(call, std::vector<std::string>{"storage-tier", "storage-class"}),
+                        .start = hasFlag(call, "yes")});
+        if (json) return ok(vrops::toJson(result).dump(4));
+        const auto subject = fmt::format("vault '{}' (ID {})", result.vault_name, result.vault_id);
+        const auto syncOff = result.sync_enabled ? std::string{}
+                                                 : "The vault's sync is turned off: the bucket is not filled until it is on.\n";
+        if (!result.added)
+            return ok("Adding a bucket to " + subject + ":\n" + estimateText(result) + syncOff +
+                      "Nothing was changed. Add --yes to start.\n");
+        return ok(fmt::format("Added remote '{}' to {}. The vault's sync fills it in the background while the vault stays "
+                              "in use.\n", result.added->remote.name, subject) +
+                  estimateText(result) + storageTierNotes(*keyId, result.storage_tier) + syncOff +
+                  "Follow it with: vh vault remote list " + std::to_string(result.vault_id) + "\n");
+    } catch (const vh::ops::Error& e) {
+        return invalid(std::string(ERR) + ": " + e.what());
+    }
+}
+
+uint64_t lacking(const vh::vault::remotes::FillStatus& f) {
+    return f.pending_files + f.waiting_for_restore + f.source_unavailable + f.missing;
+}
+
+// How many of the vault's files the bucket holds.
+std::string filesText(const vrops::RemoteInfo& info) {
+    if (!info.fill) return "-";
+    const auto lacks = lacking(*info.fill);
+    return lacks ? fmt::format("{} of {}", info.fill->files - lacks, info.fill->files) : fmt::format("all {}", info.fill->files);
+}
+
+// What it doesn't hold yet, and what that waits for.
+std::string lacksText(const vh::vault::remotes::FillStatus& f) {
+    std::vector<std::string> parts;
+    if (f.pending_files) parts.push_back(counted(f.pending_files, f.pending_bytes) + " to send");
+    if (f.waiting_for_restore) parts.push_back(counted(f.waiting_for_restore, f.waiting_bytes) + " wait for a restore");
+    if (f.source_unavailable) parts.push_back(fmt::format("{} file(s) can't be read from another bucket now", f.source_unavailable));
+    if (f.missing) parts.push_back(fmt::format("{} file(s) have no copy", f.missing));
+    return fmt::format("{}", fmt::join(parts, "; "));
+}
+
+std::string remotesText(const vrops::RemoteList& list) {
+    if (list.remotes.empty())
+        return fmt::format("vault '{}' (ID {}) is a local vault: it has no remote.\n", list.vault_name, list.vault_id);
+    Table tbl({{"ID", Align::Right, 2, 8, false, false},
+               {"NAME", Align::Left, 4, 32, false, false},
+               {"PROVIDER", Align::Left, 8, 24, false, false},
+               {"BUCKET", Align::Left, 6, 64, false, false},
+               {"TIER", Align::Left, 4, 24, false, false},
+               {"STATE", Align::Left, 5, 10, false, false},
+               {"READ", Align::Left, 4, 8, false, false},
+               {"FILES", Align::Left, 5, 24, false, false}}, term_width());
+    std::string notes;
+    for (const auto& info : list.remotes) {
+        const auto& r = info.remote;
+        tbl.add_row({std::to_string(r.id), r.name, info.provider.empty() ? "-" : info.provider, r.bucket,
+                     r.storage_tier_id.value_or("default"), std::string(vh::vault::model::to_string(r.state)),
+                     r.read_rank ? std::to_string(*r.read_rank) : std::string("by price"), filesText(info)});
+        if (info.fill && lacking(*info.fill)) notes += fmt::format("{}: {}\n", r.name, lacksText(*info.fill));
+        if (info.access.mode != vh::storage::remote_access::Mode::Full)
+            notes += fmt::format("{}: access {}\n", r.name, accessText(info.access));
+        if (info.fill && info.fill->last_error) notes += fmt::format("{}: last pass: {}\n", r.name, *info.fill->last_error);
+        if (r.state == vh::vault::model::RemoteState::Paused)
+            notes += fmt::format("{0}: paused, no request goes to it; its uploads and deletes wait. Resume it with: vh vault "
+                                 "remote set {1} {0} --resume\n", r.name, list.vault_id);
+    }
+    return fmt::format("vault '{}' (ID {}):\n", list.vault_name, list.vault_id) + tbl.render() + notes;
+}
+
+CommandResult listCmd(const CommandCall& call) {
+    constexpr const auto* ERR = "vault remote list";
+    const auto book = resolveUsage({"vault", "remote", "list"});
+    validatePositionals(call, book);
+    try {
+        const auto lookup = resolveVault(call, call.positionals[0], book, ERR);
+        if (!lookup || !lookup.ptr) return invalid(lookup.error);
+        const auto list = vrops::list(call.user, lookup.ptr->id);
+        if (hasFlag(call, book->resolveFlag("json_output")->aliases)) return ok(vrops::toJson(list).dump(4));
+        return ok(remotesText(list));
+    } catch (const vh::ops::Error& e) {
+        return invalid(std::string(ERR) + ": " + e.what());
+    }
+}
+
+CommandResult setCmd(const CommandCall& call) {
+    constexpr const auto* ERR = "vault remote set";
+    const auto book = resolveUsage({"vault", "remote", "set"});
+    validatePositionals(call, book);
+    if (AgentCallScope::active())
+        return invalid(std::string(ERR) + ": changing a vault's buckets is not available to agents");
+    try {
+        const auto lookup = resolveVault(call, call.positionals[0], book, ERR);
+        if (!lookup || !lookup.ptr) return invalid(lookup.error);
+        const bool pause = hasFlag(call, "pause"), resume = hasFlag(call, "resume");
+        if (pause && resume) return invalid(std::string(ERR) + ": --pause and --resume are mutually exclusive");
+        vrops::SetRequest request{.vault_id = lookup.ptr->id, .remote = call.positionals[1], .read_rank = {}, .paused = {},
+                                  .storage_tier = optVal(call, "tier")};
+        if (pause || resume) request.paused = pause;
+        if (const auto text = optVal(call, "read-rank")) {
+            const auto rank = parseUInt(*text);
+            if (*text != "auto" && (!rank || *rank > 1000))
+                return invalid(std::string(ERR) + ": --read-rank takes 0 to 1000 (the lowest is read first) or auto");
+            request.read_rank = *text == "auto" ? std::optional<int>{} : std::make_optional(static_cast<int>(*rank));
+        }
+        const auto info = vrops::set(call.user, request);
+        if (hasFlag(call, book->resolveFlag("json_output")->aliases)) return ok(vrops::toJson(info).dump(4));
+        std::string notes;
+        if (request.paused)
+            notes += pause ? "No request goes to the bucket until it is resumed: its uploads and deletes wait, and files are "
+                             "read from this server or the vault's other buckets. vh status lists it.\n"
+                           : "Its pass was started: it catches up on what waited.\n";
+        if (request.storage_tier)
+            notes += storageTierNotes(info.remote.api_key_id, info.remote.storage_tier_id) +
+                     fmt::format("The tier applies to files uploaded from now on; vh fs tier apply {} / --remote {} rewrites "
+                                 "the ones already there.\n", lookup.ptr->id, info.remote.name);
+        return ok(fmt::format("Remote '{}' of vault '{}' (ID {}): {}, storage tier {}, read {}.\n", info.remote.name,
+                              lookup.ptr->name, lookup.ptr->id, vh::vault::model::to_string(info.remote.state),
+                              info.remote.storage_tier_id.value_or("provider default"),
+                              info.remote.read_rank ? "rank " + std::to_string(*info.remote.read_rank) : "by price") + notes);
     } catch (const vh::ops::Error& e) {
         return invalid(std::string(ERR) + ": " + e.what());
     }
@@ -253,7 +435,9 @@ CommandResult statusCmd(const CommandCall& call) {
             if (!lookup || !lookup.ptr) return invalid(lookup.error);
             vaultId = lookup.ptr->id;
         }
-        const auto statuses = vrops::status(call.user, vaultId);
+        const auto which = remoteFromOption(call);
+        const bool named = !std::holds_alternative<std::monostate>(which);
+        const auto statuses = vrops::status(call.user, vaultId, which);
         if (json) {
             nlohmann::json out = nlohmann::json::array();
             for (const auto& s : statuses) out.push_back(vrops::toJson(s));
@@ -261,7 +445,7 @@ CommandResult statusCmd(const CommandCall& call) {
         }
         if (statuses.empty()) return ok("No vault has a remote attach or detach.");
         std::string out;
-        for (const auto& s : statuses) out += statusText(s);
+        for (const auto& s : statuses) out += statusText(s, named);
         return ok(out);
     } catch (const vh::ops::Error& e) {
         return invalid(std::string(ERR) + ": " + e.what());
@@ -300,6 +484,9 @@ CommandResult handle_vault_remote(const CommandCall& call) {
     const auto [sub, subcall] = descend(call);
     const bool known = isCommandMatch({"vault", "remote", "attach"}, sub) ||
                        isCommandMatch({"vault", "remote", "detach"}, sub) ||
+                       isCommandMatch({"vault", "remote", "add"}, sub) ||
+                       isCommandMatch({"vault", "remote", "list"}, sub) ||
+                       isCommandMatch({"vault", "remote", "set"}, sub) ||
                        isCommandMatch({"vault", "remote", "access"}, sub) ||
                        isCommandMatch({"vault", "remote", "status"}, sub) ||
                        isCommandMatch({"vault", "remote", "abort"}, sub);
@@ -307,6 +494,9 @@ CommandResult handle_vault_remote(const CommandCall& call) {
     if (subcall.positionals.empty()) return usage(subcall.constructFullArgs());
     if (isCommandMatch({"vault", "remote", "attach"}, sub)) return d::attachCmd(subcall);
     if (isCommandMatch({"vault", "remote", "detach"}, sub)) return d::detachCmd(subcall);
+    if (isCommandMatch({"vault", "remote", "add"}, sub)) return d::addCmd(subcall);
+    if (isCommandMatch({"vault", "remote", "list"}, sub)) return d::listCmd(subcall);
+    if (isCommandMatch({"vault", "remote", "set"}, sub)) return d::setCmd(subcall);
     if (isCommandMatch({"vault", "remote", "access"}, sub)) return d::accessCmd(subcall);
     if (isCommandMatch({"vault", "remote", "status"}, sub)) return d::statusCmd(subcall);
     return d::abortCmd(subcall);
