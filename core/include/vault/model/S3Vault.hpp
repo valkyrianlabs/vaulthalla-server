@@ -5,6 +5,7 @@
 #include <string>
 #include <nlohmann/json_fwd.hpp>
 #include <cstdint>
+#include <ctime>
 #include <optional>
 #include <string_view>
 #include <vector>
@@ -33,13 +34,28 @@ enum class StorageLayout { Transparent, PathV0, OpaqueV1 };
 // plane, which existing vaults still use until WS1-c, keep exercising it. nullopt restores the product's default.
 void setNewEncryptingLayoutForTesting(std::optional<StorageLayout> layout);
 
-// One bucket of a vault: its vault_remote row (migration 203).
+// Where a remote is in its life (vault_remote.state, migration 204):
+//   Filling   added, and not holding everything yet: its passes send what is missing
+//   Active    holds everything, as far as its last pass knows
+//   Paused    no pass runs and nothing is read from it
+//   Removing  being taken away: no pass runs
+enum class RemoteState { Filling, Active, Paused, Removing };
+[[nodiscard]] std::string_view to_string(RemoteState state);              // "filling", "active", "paused", "removing"
+[[nodiscard]] RemoteState remoteStateFromString(std::string_view text);   // throws std::invalid_argument
+
+// One bucket of a vault: its vault_remote row (migrations 203 and 204).
 struct VaultRemote {
     // Set from the row and by Vault::upsertVault, never taken from a request or shown. 0: not stored yet.
     uint32_t id{};
     uint32_t api_key_id{};
     std::string bucket{};
     std::optional<std::string> storage_tier_id{};
+    // Unique within the vault. Empty: the database gives a new remote its provider's short name.
+    std::string name{};
+    std::optional<int> read_rank{};   // lowest first; nullopt: by price, then by age
+    RemoteState state{RemoteState::Active};
+    std::time_t added_at{};
+    std::optional<std::time_t> active_at{};
 };
 
 struct S3Vault : Vault {
@@ -57,7 +73,7 @@ struct S3Vault : Vault {
     // that was there first; an empty one for a vault without any.
     [[nodiscard]] const VaultRemote& firstRemote() const noexcept;
     // For what works with one bucket only (design/storage/several-buckets.md, group D) and for a request that can't say
-    // which bucket it means: throws std::runtime_error unless the vault has exactly one.
+    // which bucket it means: throws (remotes::requireSingle, vault/Remotes.hpp) unless the vault has exactly one.
     [[nodiscard]] const VaultRemote& onlyRemote() const;
     [[nodiscard]] VaultRemote& onlyRemote();
     [[nodiscard]] RemoteRef refOf(const VaultRemote& remote) const noexcept { return {.vault_id = id,

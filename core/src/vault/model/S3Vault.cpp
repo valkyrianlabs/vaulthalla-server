@@ -2,12 +2,14 @@
 
 #include <paths.h>
 #include "db/encoding/has.hpp"
+#include "vault/Remotes.hpp"
 
 #include <nlohmann/json.hpp>
 #include <pqxx/row>
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace vh::vault::model {
@@ -75,6 +77,22 @@ S3Vault::S3Vault(pqxx::row_ref row)
                          .transform([](const std::string& text) { return storageLayoutFromString(text); })
                          .value_or(layoutFor(encrypt_upstream))) {}
 
+std::string_view to_string(const RemoteState state) {
+    switch (state) {
+    case RemoteState::Filling: return "filling";
+    case RemoteState::Active: return "active";
+    case RemoteState::Paused: return "paused";
+    case RemoteState::Removing: return "removing";
+    }
+    return "active";
+}
+
+RemoteState remoteStateFromString(const std::string_view text) {
+    for (const auto s : {RemoteState::Filling, RemoteState::Active, RemoteState::Paused, RemoteState::Removing})
+        if (to_string(s) == text) return s;
+    throw std::invalid_argument("unknown remote state: " + std::string(text));
+}
+
 const VaultRemote& S3Vault::firstRemote() const noexcept {
     static const VaultRemote none;
     return remotes.empty() ? none : remotes.front();
@@ -82,8 +100,8 @@ const VaultRemote& S3Vault::firstRemote() const noexcept {
 
 const VaultRemote& S3Vault::onlyRemote() const {
     if (remotes.size() == 1) return remotes.front();
-    throw std::runtime_error("vault " + std::to_string(id) + (remotes.empty() ? " has no remote"
-                                                              : " has several remotes"));
+    vault::remotes::requireAtMostOne(id, remotes.size());
+    throw std::runtime_error("vault " + std::to_string(id) + " has no remote");
 }
 
 VaultRemote& S3Vault::onlyRemote() { return const_cast<VaultRemote&>(std::as_const(*this).onlyRemote()); }

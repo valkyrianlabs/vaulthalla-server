@@ -9,10 +9,10 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
-// vault_remote (migration 203): the buckets of a vault, one row each. A vault has at most one for now (the unique index
-// vault_remote_one_per_vault).
+// vault_remote (migrations 203 and 204): the buckets of a vault, one row each.
 namespace vh::db::query::vault {
 
 // A vault row with its s3 row, as Vault and S3Vault read them; Remote::load adds an S3 vault's remotes. `v` and `s` name
@@ -27,16 +27,29 @@ public:
     [[nodiscard]] static std::vector<RemoteRef> list(pqxx::work& txn, uint32_t vaultId);
     // Reads the remotes of every S3 vault among these into its model.
     static void load(pqxx::work& txn, const std::vector<std::shared_ptr<::vh::vault::model::Vault>>& vaults);
-    // For what works with one bucket only (design/storage/several-buckets.md, group D): throws std::runtime_error
-    // unless the vault has exactly one remote.
+    // For what works with one bucket only (design/storage/several-buckets.md, group D): throws unless the vault has
+    // exactly one remote (vault::remotes::Several when it has more).
     [[nodiscard]] static RemoteRef only(uint32_t vaultId);
     [[nodiscard]] static RemoteRef only(pqxx::work& txn, uint32_t vaultId);
 
-    // Binds the vault to a bucket. A vault that has a remote keeps its row (and everything recorded for it): a key or
-    // bucket change edits it, and forgets the capability probe, which was another bucket's. Another vault's
-    // (api_key_id, bucket) fails the unique constraint; ops refuse it first.
+    // A new remote of the vault: its key, bucket, tier, name, read rank and state. Without a name it gets its provider's
+    // short one ("b2"; "b2-2" when the vault has a b2). A bucket another remote is bound to with the same key fails the
+    // unique constraint; whoever adds one refuses it first, also through another key (vault::remotes::requireAddable).
+    static RemoteRef insert(pqxx::work& txn, uint32_t vaultId, const ::vh::vault::model::VaultRemote& remote);
+    // A key, bucket or tier change of an existing remote. It keeps its row and everything recorded for it, except the
+    // capability probe when the key or bucket changed: that was another bucket's.
+    static void update(pqxx::work& txn, RemoteRef remote, uint32_t apiKeyId, const std::string& bucket,
+                       const std::optional<std::string>& storageTierId);
+    // The one bucket of a vault: updates its remote, or makes its first. Throws when it has several.
     static RemoteRef bind(pqxx::work& txn, uint32_t vaultId, uint32_t apiKeyId, const std::string& bucket,
                           const std::optional<std::string>& storageTierId);
+
+    // Every use of a bucket of that name, by a remote or a running attach: the vault and the API key.
+    [[nodiscard]] static std::vector<std::pair<uint32_t, uint32_t>> holdersOf(const std::string& bucket);
+
+    // Active also records when it became so, the first time.
+    static void setState(RemoteRef remote, ::vh::vault::model::RemoteState state);
+    static void setReadRank(RemoteRef remote, std::optional<int> rank);
 
     // Removes a remote with everything that describes its bucket: index, manifest state, baselines, access, directory
     // tiers. Its history stays with the vault, without a remote: object versions (key retirement asks for them), usage

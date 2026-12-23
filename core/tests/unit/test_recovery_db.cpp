@@ -793,7 +793,7 @@ TEST_F(RecoveryDbTest, PlansMoveThroughTheirStates) {
     EXPECT_FALSE(rq::Plan::get(id));
 }
 
-// Thrown out of a transaction to undo it: what only a schema that allows several buckets can show.
+// Thrown out of a transaction to undo it.
 struct RolledBack : std::runtime_error {
     RolledBack() : std::runtime_error("rolled back (test)") {}
 };
@@ -803,9 +803,8 @@ TEST_F(RecoveryDbTest, AnUploadReplacesVersionsInItsOwnBucketOnly) {
     const auto vaultId = addVault();
     const auto first = giveRemote(vaultId);
     EXPECT_THROW(db::Transactions::exec("test::twoRemotes", [&](pqxx::work& txn) {
-        txn.exec("DROP INDEX vault_remote_one_per_vault");
-        const auto second = txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket) SELECT vault_id, api_key_id, "
-                                     "bucket || '-second' FROM vault_remote WHERE id = $1 RETURNING id",
+        const auto second = txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket, name) SELECT vault_id, "
+                                     "api_key_id, bucket || '-second', 'second' FROM vault_remote WHERE id = $1 RETURNING id",
                                      pqxx::params{first.id}).one_field_ref().as<uint32_t>();
         for (const auto remote : {first.id, second})
             for (const std::string version : {"v1", "v2"})

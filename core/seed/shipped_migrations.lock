@@ -155,3 +155,4 @@ current    05969d7a1e1789c7b7e09ea008e70fd1effea43a169dc75cd91d92475343c2dc  200
 current    3f922ed94a1d520c5001786477d3eb3e66fa62fe77fa555c0605e0013d87d728  201_aws_roles_anywhere.sql  unreleased
 current    f0b82fc36fb3dc120aa80b6050dc0b7ee105b3fd09fb6ef9948b988b9048efe2  202_directory_storage_tiers.sql  unreleased
 current    d264997c1f804c04db8e6e128a76230e6c2d953aff3d7a922aeab73f88d7272b  203_vault_remotes.sql  unreleased
+current    0f4a137e64ce86bf43156d451b6bae1633656b99148619484d2162944031db3f  204_several_remotes.sql  unreleased

@@ -72,7 +72,7 @@ int remoteRow(pqxx::work& txn, const int owner, const int vault) {
     const auto key = txn.exec("INSERT INTO api_keys (user_id, name, provider, access_key, encrypted_secret_access_key, iv, "
                               "region) VALUES ($1, $2, 'AWS', 'x', '\\x00', '\\x00', 'us-east-1') RETURNING id",
                               pqxx::params{owner, "claude_test_key_" + std::to_string(vault)}).one_field_ref().as<int>();
-    return txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket) VALUES ($1, $2, $3) RETURNING id",
+    return txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket, name) VALUES ($1, $2, $3, 'aws') RETURNING id",
                     pqxx::params{vault, key, "claude-test-" + std::to_string(vault)}).one_field_ref().as<int>();
 }
 
@@ -130,12 +130,15 @@ TEST(SqlDeployerHistory, EveryEntryNamesAnExistingFileAndForwardMigration) {
     }
 }
 
-// ---- 203 (remotes)
+// ---- 203 and 204 (remotes)
 
-// The schema before 203, without any vault that has a bucket (all in the test's rolled-back transaction).
+// The schema before both, without any vault that has a bucket (all in the test's rolled-back transaction).
 void undoVaultRemotes(pqxx::work& txn) {
     txn.exec("DELETE FROM s3");
     txn.exec("TRUNCATE vault_remote CASCADE");
+    txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge");
+    txn.exec("DROP FUNCTION vh_remote_short_name(TEXT)");
+    txn.exec("ALTER TABLE remote_object_index DROP COLUMN verified");
     for (const auto* t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root", "remote_manifest_gc",
                           "remote_manifest_base", "remote_manifest_pending", "sync_file_baseline", "vault_remote_access",
                           "directory_storage_tier", "upstream_object_version", "vault_upstream_usage_daily", "sync_event"})
@@ -164,7 +167,7 @@ void undoVaultRemotes(pqxx::work& txn) {
             ADD CONSTRAINT s3_manifest_publish_check CHECK (manifest_publish IS NULL
                 OR (manifest_publish IN ('conditional', 'version_log') AND bucket_probe IS NOT NULL))
     )SQL");
-    txn.exec("DELETE FROM schema_migrations WHERE filename = '203_vault_remotes.sql'");
+    txn.exec("DELETE FROM schema_migrations WHERE filename IN ('203_vault_remotes.sql', '204_several_remotes.sql')");
 }
 
 // Vaults in every state a node can be upgraded in, as rows of the schema before 203.
@@ -3980,7 +3983,7 @@ TEST_F(SqlDeployerHistoryDb, VaultRemotes203KeepsEveryRowOfAVaultInAnyState) {
     inRolledBackTxn([](pqxx::work& txn) {
         undoVaultRemotes(txn);
         const auto v = vaultsBefore203(txn);
-        // Every value of every row, remote_id aside: the tables whose keys change, and those that must not change.
+        // Every value of every row, the new columns aside: the tables whose keys change, and those that must not change.
         const auto contents = [&] {
             std::map<std::string, std::string> out;
             for (const std::string t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root",
@@ -3988,8 +3991,8 @@ TEST_F(SqlDeployerHistoryDb, VaultRemotes203KeepsEveryRowOfAVaultInAnyState) {
                                         "sync_file_baseline", "vault_remote_access", "directory_storage_tier",
                                         "upstream_object_version", "vault_upstream_usage_daily", "sync_event",
                                         "files_trashed", "vault_remote_attach", "vault_deletion", "vault"})
-                out[t] = txn.exec("SELECT COALESCE(string_agg((to_jsonb(t) - 'remote_id')::text, E'\n' ORDER BY "
-                                  "(to_jsonb(t) - 'remote_id')::text), '') FROM " + t + " t" +
+                out[t] = txn.exec("SELECT COALESCE(string_agg((to_jsonb(t) - 'remote_id' - 'verified')::text, "
+                                  "E'\n' ORDER BY (to_jsonb(t) - 'remote_id' - 'verified')::text), '') FROM " + t + " t" +
                                   (t == "remote_manifest_pending" ? " WHERE vault_id <> " + std::to_string(v.detached) : ""))
                              .one_field_ref().as<std::string>();
             return out;
@@ -4004,7 +4007,7 @@ TEST_F(SqlDeployerHistoryDb, VaultRemotes203KeepsEveryRowOfAVaultInAnyState) {
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
-        EXPECT_EQ(report.applied, std::vector<std::string>{"203_vault_remotes.sql"});
+        EXPECT_EQ(report.applied, (std::vector<std::string>{"203_vault_remotes.sql", "204_several_remotes.sql"}));
         EXPECT_EQ(contents(), before);
         EXPECT_EQ(bindings("vault_remote"), buckets);
         EXPECT_FALSE(columnExists(txn, "s3", "bucket"));
@@ -4023,8 +4026,14 @@ TEST_F(SqlDeployerHistoryDb, VaultRemotes203KeepsEveryRowOfAVaultInAnyState) {
         };
         violates("DELETE FROM api_keys WHERE id = (SELECT api_key_id FROM vault_remote WHERE vault_id = $1)",
                  static_cast<pqxx::foreign_key_violation*>(nullptr));
-        violates("INSERT INTO vault_remote (vault_id, api_key_id, bucket) SELECT vault_id, api_key_id, 'second' "
-                 "FROM vault_remote WHERE vault_id = $1", static_cast<pqxx::unique_violation*>(nullptr));
+        // 204: another remote may follow, under a name of its own.
+        EXPECT_EQ(count("SELECT count(*) FROM vault_remote WHERE name = 'aws' AND state = 'active' AND read_rank IS NULL "
+                        "AND active_at = added_at"), 2);
+        violates("INSERT INTO vault_remote (vault_id, api_key_id, bucket, name) SELECT vault_id, api_key_id, 'second', "
+                 "'aws' FROM vault_remote WHERE vault_id = $1", static_cast<pqxx::unique_violation*>(nullptr));
+        EXPECT_NO_THROW(txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket, name) SELECT vault_id, "
+                                 "api_key_id, 'second', 'aws-2' FROM vault_remote WHERE vault_id = $1",
+                                 pqxx::params{v.bound}));
         violates("UPDATE sync_event SET remote_id = (SELECT id FROM vault_remote WHERE vault_id <> $1) "
                  "WHERE vault_id = $1", static_cast<pqxx::foreign_key_violation*>(nullptr));
 
