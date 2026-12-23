@@ -1,0 +1,41 @@
+name: Docs
+# Publishes docs/ to vaulthalla.io/docs/server (the docs set `server`) by hand, without a release. release.yml does it for
+# every release tag; this is for docs that were wrong or that the site refused then. The docs are those of the chosen
+# ref: run it on main only while main documents nothing that isn't released. GitHub OIDC authenticates the push. With
+# --strict the site writes nothing when a page has a warning, an error or a broken link.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: docs-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish docs
+    environment: Production
+    runs-on: [self-hosted, Linux, X64, vps-ci]
+    timeout-minutes: 20
+    env:
+      DOCS_SYNC_ENDPOINT: ${{ vars.DOCS_SYNC_ENDPOINT || 'https://vaulthalla.io/api/documentation/sync' }}
+      PMDOCS_SKILL_CHECK: '0'
+    defaults:
+      run:
+        shell: bash ./ci/run-ci bash -euo pipefail {0}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate and push docs
+        run: |
+          pmdocs validate --source server
+          timeout 300 pmdocs push \
+            --endpoint "${DOCS_SYNC_ENDPOINT}" \
+            --source server \
+            --github-oidc \
+            --strict \
+            --publish

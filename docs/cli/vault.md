@@ -787,7 +787,7 @@ downloaded from another of the vault's buckets, and what that costs.
 Without `--confirm` nothing changes: the command shows what only this bucket holds, and what is in the way. The bucket
 itself is never changed. See [Taking A Bucket Away](/vaults/s3-r2-vaults#taking-a-bucket-away).
 
-:::docs-table[vh vault remote remove]{kind="options" from="cli:vault remote remove" complete}
+::docs-table[vh vault remote remove]{kind="options" from="cli:vault remote remove" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--confirm` |  | `name` |  | The vault's name, confirming that it stops using the bucket; without it the command only reports. |
