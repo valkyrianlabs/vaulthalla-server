@@ -64,6 +64,7 @@
 #include <mutex>
 #include <ranges>
 #include <set>
+#include <system_error>
 #include <tuple>
 
 #include <nlohmann/json.hpp>
@@ -237,7 +238,7 @@ Source deletedSource(const vault::model::Deletion& d) {
 }
 
 // The versions still needed, current first: the outgoing key of an unfinished rotation, then retired versions
-// recovery data references.
+// recovery data or one of the vault's buckets references.
 std::vector<std::pair<unsigned int, NeedReason>> neededVersions(const Source& s) {
     std::vector<std::pair<unsigned int, NeedReason>> out{{s.current, NeedReason::Current}};
     const auto add = [&](const unsigned int v, const NeedReason reason) {
@@ -251,6 +252,11 @@ std::vector<std::pair<unsigned int, NeedReason>> neededVersions(const Source& s)
     for (const auto v : KeyQ::liveFileKeyVersions(s.vault_id))
         if (v < s.current && std::ranges::find(salvaged, v) == salvaged.end()) add(v, NeedReason::Rotation);
     for (const auto v : KeyQ::recoveryReferencedKeyVersions(s.vault_id)) add(v, NeedReason::Recovery);
+    // What a bucket still holds under an older key: recovering the vault from that bucket needs it.
+    for (const auto v : KeyQ::bucketKeyVersions(s.vault_id)) add(v, NeedReason::Recovery);
+    // Once a deleted vault's rows are gone nothing here says what a bucket that was left in place uses.
+    if (s.deleted)
+        for (const auto& [v, _] : s.sealed) add(v, NeedReason::Recovery);
     std::sort(out.begin() + 1, out.end());
     return out;
 }
@@ -1206,6 +1212,23 @@ sync::rotation::Deps salvageDeps(const EnginePtr& engine, const std::shared_ptr<
         file->encrypted_with_key_version = keys->fresh_version;
         return sealed;
     };
+    deps.crypto.resealFile = [keys, bindingOf](const std::filesystem::path& from, const std::filesystem::path& to,
+                                               const FileSP& file) {
+        const auto key = keys->keyFor(file->encrypted_with_key_version);
+        if (!key || file->encrypted_with_key_version == keys->fresh_version)
+            throw std::runtime_error("no supplied key for key version " + std::to_string(file->encrypted_with_key_version));
+        if (!file->object_uid) file->object_uid = crypto::id::newObjectUid();
+        try {
+            file->encryption_iv = vh::vault::content::resealFile(
+                from, bindingOf(file->encryption_iv, file->encrypted_with_key_version), *key, to, *keys->fresh,
+                keys->fresh_version, *file->object_uid);
+        } catch (const std::system_error&) {
+            throw;   // the disk, not the key
+        } catch (const std::exception& e) {
+            throw SalvageAuthFailure(std::string("does not authenticate under the supplied key: ") + e.what());
+        }
+        file->encrypted_with_key_version = keys->fresh_version;
+    };
     deps.crypto.seal = [keys, vaultUid](const std::vector<uint8_t>& plaintext, const FileSP& file) {
         if (!file->object_uid) file->object_uid = crypto::id::newObjectUid();
         auto sealed = vh::vault::content::sealBuffer(plaintext, *keys->fresh, keys->fresh_version, vaultUid,
@@ -1239,6 +1262,7 @@ sync::rotation::Deps salvageDeps(const EnginePtr& engine, const std::shared_ptr<
     if (deps.remote) {
         const auto cloud = std::static_pointer_cast<storage::CloudEngine>(engine);
         // The object must still be what the row says (fetchSealedObject checks its HEAD), so its state is the row's.
+        deps.remote->fetch = nullptr;   // a daemon key doesn't open these: the supplied one does, in memory
         auto states = std::make_shared<std::map<std::string, sync::rotation::EncryptionState>>();
         deps.remote->download = [cloud, states](const FileSP& file) {
             const auto key = cloud->objectKeyOf(*file);

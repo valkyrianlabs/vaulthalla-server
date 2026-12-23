@@ -12,7 +12,9 @@
 #include "ops/RecoveryRecipients.hpp"
 #include "ops/VaultKeys.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
+#include "fs/ops/file.hpp"
 #include "vault/RemoteAttach.hpp"
+#include "vault/RemoteFill.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "vault/Retention.hpp"
@@ -40,6 +42,7 @@
 
 #include "rbac/permission/admin/Keys.hpp"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <vector>
@@ -339,6 +342,41 @@ static CommandResult handle_inspect_vault_key(const CommandCall& call) {
 }
 
 
+// What a rotation will send, fetch and rewrite (vault::remotes::estimateRotation).
+static std::string rotation_estimate_text(const ::vh::vault::remotes::RotationEstimate& e) {
+    using Part = ::vh::vault::remotes::RotationEstimate::Part;
+    const auto counted = [](const Part& p) {
+        return fmt::format("{} file(s) ({})", p.files, ::vh::fs::ops::bytesToSize(p.bytes));
+    };
+    const auto priced = [&](const Part& p) {
+        return p.cost ? fmt::format("; about {} {}", *p.cost, e.currency) : std::string("; not priced");
+    };
+    std::string out = fmt::format("  vault holds:   {}\n", counted({.files = e.files, .bytes = e.bytes, .cost = {}}));
+    for (const auto& b : e.buckets) {
+        out += fmt::format("  remote {} (bucket {}, {}):\n    upload:      {}{}\n", b.name, b.bucket, b.state, counted(b.upload),
+                           priced(b.upload));
+        if (b.download.files)
+            out += fmt::format("    download:    {} download(s) ({}) of files not on this server's disk, which its provider bills{}\n",
+                               b.download.files, ::vh::fs::ops::bytesToSize(b.download.bytes), priced(b.download));
+        if (b.archived.files) out += fmt::format("    archived:    {} are replaced by new objects\n", counted(b.archived));
+        for (const auto& early : b.early)
+            out += fmt::format("    early:       {} in {}: objects replaced before {} days are billed for the rest of them\n",
+                               counted(early.part), early.storage_class, early.days);
+        if (b.closed)
+            out += "    waits:       it takes nothing now. The old key stays in use until it has caught up or is removed\n";
+    }
+    if (e.waiting_for_restore.files)
+        out += fmt::format("  archived only: {} keep the old key until they are restored (vh fs restore)\n",
+                           counted(e.waiting_for_restore));
+    if (e.source_unavailable)
+        out += fmt::format("  unreadable:    {} file(s): the bucket that has them can't be read now; they keep the old key until "
+                           "it can\n", e.source_unavailable);
+    if (e.missing) out += fmt::format("  missing:       {} file(s) are neither on disk nor in a bucket\n", e.missing);
+    if (e.unpriced) out += "  not priced:    " + *e.unpriced + "\n";
+    else out += "  Prices are list prices for requests and transfer, without any free tier, and without early-deletion charges.\n";
+    return out;
+}
+
 static CommandResult handle_rotate_vault_keys(const CommandCall& call) {
     constexpr const auto* ERR = "vault keys rotate";
 
@@ -356,11 +394,12 @@ static CommandResult handle_rotate_vault_keys(const CommandCall& call) {
     validatePositionals(call, usage);
 
     const auto syncNow = hasFlag(call, usage->resolveFlag("now")->aliases);
+    const auto confirmed = hasFlag(call, "yes");
 
     // Reports what actually happened per vault: prepare_key_rotation() is a silent no-op while a rotation is
     // already pending, so that case must not be announced as a fresh rotation.
     bool refused = false;   // a mirrored vault's rotation was refused (the single-vault form fails with it)
-    const auto rotateKey = [&syncNow, &refused](const std::shared_ptr<storage::Engine>& engine) -> std::string {
+    const auto rotateKey = [&syncNow, &refused, &confirmed](const std::shared_ptr<storage::Engine>& engine) -> std::string {
         const auto label = "'" + engine->vault->name + "' (ID: " + std::to_string(engine->vault->id) + ")";
         const bool alreadyPending = db::query::vault::Key::keyRotationInProgress(engine->vault->id);
         if (!alreadyPending && ::vh::sync::replicas::replicated(engine->vault->id))
@@ -371,11 +410,16 @@ static CommandResult handle_rotate_vault_keys(const CommandCall& call) {
         // A new key version must not seal content before its recovery envelopes reach the bucket a remote attach is
         // filling: the rotation waits for the attach (vault/RemoteAttach.hpp) and starts when it ends.
         // A vault whose remote is read-only or unavailable can't put the new version's envelopes or re-sealed objects
-        // in its bucket (storage/RemoteAccess.hpp): the rotation waits until access is full again.
+        // in its bucket (storage/RemoteAccess.hpp): the rotation waits until access is full again. Of several, one that
+        // takes them is enough to start; the others follow.
+        const auto cloud = std::dynamic_pointer_cast<::vh::storage::CloudEngine>(engine);
         auto access = ::vh::storage::remote_access::Mode::Full;
-        if (const auto cloud = std::dynamic_pointer_cast<::vh::storage::CloudEngine>(engine))
-            for (const auto& remote : cloud->remotes())
-                if (access == ::vh::storage::remote_access::Mode::Full) access = remote->access().mode;
+        if (cloud && std::ranges::none_of(cloud->remotes(), [](const auto& r) { return r->syncs() && r->allowsWrites(); })) {
+            if (cloud->remotes().size() > 1 && !alreadyPending)
+                return "Key rotation for " + label + " waits: none of the vault's remotes takes uploads now (vh vault remote "
+                       "list " + std::to_string(engine->vault->id) + ").\n";
+            access = cloud->remotes().front()->access().mode;
+        }
         if (!alreadyPending && access != ::vh::storage::remote_access::Mode::Full)
             return "Key rotation for " + label + " waits: the vault's remote storage is " +
                    std::string(access == ::vh::storage::remote_access::Mode::ReadOnly ? "read-only" : "unavailable") +
@@ -383,7 +427,15 @@ static CommandResult handle_rotate_vault_keys(const CommandCall& call) {
         if (!alreadyPending && ::vh::vault::remote::queueRotation(engine->vault->id))
             return "Key rotation for " + label + " is queued: a remote is being attached to this vault, and the "
                    "rotation starts once the attach has finished (vh vault remote status " +
-                   std::to_string(engine->vault->id) + ").\n";
+                   std::to_string(engine->vault->id) + "). If the bucket then holds archived objects it doesn't start by "
+                   "itself: run this command again to see what replacing them costs.\n";
+        std::string estimate;
+        if (!alreadyPending && cloud)
+            if (const auto e = ::vh::vault::remotes::estimateRotation(*cloud); e.needs_confirmation) {
+                estimate = rotation_estimate_text(e);
+                if (!confirmed)
+                    return "Rotating the key of " + label + ":\n" + estimate + "Nothing was changed. Add --yes to start.\n";
+            }
         if (!alreadyPending) {
             try {
                 engine->encryptionManager->prepare_key_rotation();
@@ -408,7 +460,7 @@ static CommandResult handle_rotate_vault_keys(const CommandCall& call) {
         } else {
             line += " Existing data is re-encrypted by the next scheduled sync (use --now to sync immediately).";
         }
-        return line + "\n";
+        return line + "\n" + estimate;
     };
 
     const auto vaultArg = call.positionals[0];

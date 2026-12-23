@@ -15,6 +15,7 @@
 
 #include "concurrency/ThreadPoolManager.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/vault/Key.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
@@ -265,6 +266,22 @@ TEST_F(LivePair, AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile) {
     EXPECT_TRUE(inB2(later));
     EXPECT_FALSE(inB2(gone));
     EXPECT_EQ(readOnlyFrom("b2", "/later.txt"), "written while B2 was paused");
+
+    // A new key: the report first, then each bucket gets every file again. The large one isn't on disk.
+    evict("/large.bin");
+    const auto report = cli("vault keys rotate " + id());
+    ASSERT_EQ(report.first, 0) << report.second;
+    std::cout << report.second << std::flush;
+    EXPECT_FALSE(db::query::vault::Key::keyRotationInProgress(vault));
+    ASSERT_EQ(cli("vault keys rotate " + id() + " --yes").first, 0);
+    for (int i = 0; i < 4 && db::query::vault::Key::keyRotationInProgress(vault); ++i)
+        for (const auto* remote : {"r2", "b2"}) ASSERT_NO_FATAL_FAILURE(pass(remote));
+    ASSERT_FALSE(db::query::vault::Key::keyRotationInProgress(vault));
+    EXPECT_EQ(row("/large.bin")->encrypted_with_key_version, 2u);
+    for (const auto* remote : {"r2", "b2"}) {
+        EXPECT_EQ(readOnlyFrom(remote, "/later.txt"), "written while B2 was paused") << remote;
+        EXPECT_TRUE(readOnlyFrom(remote, "/large.bin") == content) << remote;
+    }
 
     // R2 is taken away: it keeps every object, and B2 goes on alone.
     auto& r2 = live::RunBucket::get().admin();

@@ -99,14 +99,16 @@ struct Material {
     unsigned recipients{};                  // usable grants
     std::vector<uint32_t> uncovered;        // needed versions no usable grant has an envelope for (with recipients)
     bool export_current{false};             // the recorded export is of the current version
-    bool rotation_needed{false};            // a revoked grant still holds an envelope of a needed version
+    // A revoked grant still holds an envelope of a version the vault itself uses (not one only a bucket still names).
+    bool rotation_needed{false};
     std::string detail;                     // what to do, when missing (or a revocation needs a rotation)
 };
 
 // `needed` = the versions the vault still needs (current first), `current` its current version.
 [[nodiscard]] Material material(uint32_t vaultId, const std::vector<uint32_t>& needed, uint32_t current);
 // The same with the needed versions read from the database (health): the current version, a pending rotation's
-// outgoing key, older versions live files are sealed under (except salvaged ones) and versions recovery data references.
+// outgoing key, older versions live files are sealed under (except salvaged ones), and versions recovery data or one of
+// the vault's buckets references.
 [[nodiscard]] Material material(uint32_t vaultId);
 
 }

@@ -383,6 +383,33 @@ unsigned ensure(const uint32_t vaultId, const std::vector<uint32_t>& versions,
     return written;
 }
 
+namespace envelopes_detail {
+
+// The versions the vault itself needs: the current one, an unfinished rotation's, and those of live files and of recovery
+// data.
+std::vector<uint32_t> versionsInUse(const uint32_t vaultId, const uint32_t current) {
+    using KeyQ = db::query::vault::Key;
+    std::vector<uint32_t> out;
+    const auto add = [&](const uint32_t v) {
+        if (v != 0 && std::ranges::find(out, v) == out.end()) out.push_back(v);
+    };
+    add(current);
+    for (const auto v : KeyQ::rotationPendingKeyVersions(vaultId)) add(v);
+    const auto salvaged = KeyQ::salvageVersions(vaultId);
+    for (const auto v : KeyQ::liveFileKeyVersions(vaultId))
+        if (v < current && std::ranges::find(salvaged, v) == salvaged.end()) add(v);
+    for (const auto v : KeyQ::recoveryReferencedKeyVersions(vaultId)) add(v);
+    return out;
+}
+
+std::vector<uint32_t> onlyInBuckets(const uint32_t vaultId, const std::vector<uint32_t>& needed, const uint32_t current) {
+    auto out = needed;
+    for (const auto v : versionsInUse(vaultId, current)) std::erase(out, v);
+    return out;
+}
+
+}
+
 Material material(const uint32_t vaultId, const std::vector<uint32_t>& needed, const uint32_t current) {
     using db::query::vault::RecoveryGrants;
     Material m;
@@ -390,7 +417,11 @@ Material material(const uint32_t vaultId, const std::vector<uint32_t>& needed, c
     m.required = s3 && s3->encrypt_upstream;
     m.recipients = static_cast<unsigned>(RecoveryGrants::usable(vaultId).size());
     if (m.recipients > 0) m.uncovered = RecoveryGrants::uncovered(vaultId, needed);
-    m.rotation_needed = RecoveryGrants::revokedWithAccess(vaultId, needed);
+    // Not for a version only a bucket still names: the part of a manifest that never changes keeps its key, and another
+    // rotation wouldn't take it from anyone.
+    auto inUse = needed;
+    for (const auto v : envelopes_detail::onlyInBuckets(vaultId, needed, current)) std::erase(inUse, v);
+    m.rotation_needed = RecoveryGrants::revokedWithAccess(vaultId, inUse);
     const auto exported = db::query::vault::Key::exportRecord(vaultId);
     m.export_current = current != 0 && exported.version && *exported.version == current;
 
@@ -422,16 +453,9 @@ Material material(const uint32_t vaultId) {
     uint32_t current = 0;
     if (const auto rec = KeyQ::getVaultKey(vaultId)) current = rec->version;
     else if (const auto refs = KeyQ::referencedKeyVersions(vaultId); !refs.empty()) current = refs.back();
-    std::vector<uint32_t> needed;
-    const auto add = [&](const uint32_t v) {
-        if (v != 0 && std::ranges::find(needed, v) == needed.end()) needed.push_back(v);
-    };
-    add(current);
-    for (const auto v : KeyQ::rotationPendingKeyVersions(vaultId)) add(v);
-    const auto salvaged = KeyQ::salvageVersions(vaultId);
-    for (const auto v : KeyQ::liveFileKeyVersions(vaultId))
-        if (v < current && std::ranges::find(salvaged, v) == salvaged.end()) add(v);
-    for (const auto v : KeyQ::recoveryReferencedKeyVersions(vaultId)) add(v);
+    auto needed = envelopes_detail::versionsInUse(vaultId, current);
+    for (const auto v : KeyQ::bucketKeyVersions(vaultId))
+        if (std::ranges::find(needed, v) == needed.end()) needed.push_back(v);
     return material(vaultId, needed, current);
 }
 

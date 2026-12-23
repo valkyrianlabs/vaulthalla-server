@@ -12,11 +12,15 @@
 //  - Both the old and the new local ciphertext exist until the row commits: the new bytes go to
 //    `<backing>.vh-rotate`, the row is updated (compare-and-set on the old IV/version), then the sidecar is renamed
 //    over the backing file and the directory fsynced.
+//  - A vault with several buckets: one of them takes the new generation before the row moves, and one that can be read at
+//    once whenever the file had such a copy. The others keep the old object, its index row and their manifest until
+//    their own sync passes send the new generation.
 //  - Recovery is decided by authentication, not by guessing which step ran: a sidecar is promoted iff it
 //    authenticates under the row's current (IV, version); it is discarded iff the backing file does (or the row
 //    says the bytes are not encrypted); otherwise both are kept and the rotation stays in progress.
 //  - A rotation finishes only when nothing is unresolved, no file failed, and re-querying the files still on an
-//    older key version comes back empty. Until then the old key stays loaded, so every file remains decryptable.
+//    older key version comes back empty. Until then the old key stays loaded, so every file remains decryptable. With
+//    several buckets, no bucket (whatever its state) may still use an older key in its index or its manifest either.
 
 #include "fs/Fwd.hpp"
 
@@ -28,6 +32,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
@@ -57,6 +62,8 @@ struct Crypto {
     // Re-seals ciphertext written under the file's (IV, version) with the current key and records the new IV and
     // version on `file`. Throws when the input does not authenticate.
     std::function<std::vector<uint8_t>(const std::vector<uint8_t>& ciphertext, const FileSP& file)> reseal;
+    // The same from file to file, a chunk at a time: `to` is replaced when it exists, and removed again on a failure.
+    std::function<void(const std::filesystem::path& from, const std::filesystem::path& to, const FileSP& file)> resealFile;
     // Seals plaintext with the current key and records the new IV and version on `file`.
     std::function<std::vector<uint8_t>(const std::vector<uint8_t>& plaintext, const FileSP& file)> seal;
     // Decrypts in memory (legacy remote objects in a vault that stores plaintext upstream).
@@ -70,8 +77,9 @@ struct Crypto {
 struct Catalog {
     // Moves the file's row from `expected` to the file's (IV, version), only if the row (same vault and path) still
     // says `expected`. False when it changed meanwhile (rewritten, moved, deleted): the caller backs out. `published`:
-    // the remote now holds the new generation (uploaded by this rotation).
-    std::function<bool(const fs::model::File& file, const EncryptionState& expected, bool published)> commit;
+    // the remote that now holds the new generation (uploaded by this rotation).
+    std::function<bool(const fs::model::File& file, const EncryptionState& expected, std::optional<uint32_t> published)>
+        commit;
     // After a commit took effect on disk: refresh in-memory copies of the row (fs cache). Optional.
     std::function<void(const FileSP& file)> committed;
     // A writer holds the file open (FUSE working copy); its seal would race the rename. Optional.
@@ -83,10 +91,24 @@ struct Catalog {
     std::function<std::optional<EncryptionState>(const FileSP& file)> current;
 };
 
+// A file without a local copy, as fetched from a bucket.
+struct Fetched {
+    std::filesystem::path sealed;      // its sealed bytes; the file's (IV, version) now says what they are
+    std::optional<uint32_t> stored;    // the remote that holds exactly these already, and whose index says so
+    bool stayReadable{};               // the file had a copy that can be read at once: it must keep one
+};
+
 // Cloud vaults only.
 struct Remote {
     bool encryptUpstream{true};
+    // opaque_v1: the sealed object of a file without a local copy, whole and authenticated, in a temporary file.
+    // Unset for the older layouts, which use download, objectState and upload below.
+    std::function<Fetched(const FileSP& file)> fetch;
+    // Uploads the sealed file `sealed` as the file's object, records it in the bucket's index where the layout does that
+    // here, and says which remote took it.
+    std::function<uint32_t(const FileSP& file, const std::filesystem::path& sealed, bool stayReadable)> store;
     std::function<std::vector<uint8_t>(const FileSP& file)> download;
+    uint32_t id{};   // of the bucket those three are about
     // The object's own encryption metadata (x-amz-meta-vh-iv / vh-key-version); nullopt when the object says it is
     // plaintext or carries no metadata.
     std::function<std::optional<EncryptionState>(const FileSP& file)> objectState;
@@ -100,6 +122,11 @@ enum class Step { SidecarWritten, Published, Committed, Renamed };
 // protocol rethrows it without running any cleanup, so the files are left exactly as a crash would leave them.
 struct SimulatedCrash {
     Step at;
+};
+
+// This file can't be rotated now, and nothing is wrong: its bucket is paused or restricted. Retried next pass.
+struct Waiting : std::runtime_error {
+    using std::runtime_error::runtime_error;
 };
 
 struct Deps {
@@ -155,8 +182,10 @@ struct BatchResult {
     std::size_t deferred{};
     std::size_t conflicts{};
     std::size_t archived{};  // the only copy is an archived object: it keeps its key version until it is restored
+    std::size_t waiting{};   // no bucket that has it can be read, or none that could take it can be written, now
     std::vector<Failure> failures;
     bool aborted{};  // stopped early (S3 request budget exhausted); the rest of the range was not attempted
+    std::string abortReason;
 
     void merge(const BatchResult& other);
 };
@@ -167,6 +196,16 @@ BatchResult rotateRange(const std::vector<FileSP>& files, std::size_t begin, std
 // Splits n items into at most maxParts contiguous, non-empty [begin, end) ranges (none when n is 0).
 std::vector<std::pair<std::size_t, std::size_t>> splitRanges(std::size_t n, std::size_t maxParts);
 
+// A bucket that still uses an older key version, by what this server recorded about it.
+struct Behind {
+    std::string remote;        // its name
+    std::string state;         // filling | active | paused | removing | restricted
+    std::uint64_t objects{};   // in its index: of files it lacks the new generation of, or in the trash
+    bool manifest{};           // its last manifest is sealed under an older key
+
+    bool operator==(const Behind&) const = default;
+};
+
 struct PassDeps {
     std::function<bool()> inProgress;
     std::function<unsigned int()> keyVersion;
@@ -174,6 +213,7 @@ struct PassDeps {
     std::function<std::vector<FileSP>(unsigned int keyVersion)> pending;  // encrypted rows on an older key version
     std::function<BatchResult(const std::vector<FileSP>& files)> rotateAll;
     std::function<void()> reconcile;                                    // optional; throws when it could not
+    std::function<std::vector<Behind>(unsigned int keyVersion)> behind;  // optional: several buckets
     std::function<void()> finish;
     // optional: after a pass that re-sealed any file (rotated, or a sidecar promoted), finished or not. The daemon's
     // tells the journal's observer (db::query::fs::ChangeLog::notifyResealed): the vault's opaque copies follow.
@@ -189,11 +229,12 @@ struct PassResult {
     std::size_t attempted{};
     BatchResult batch;
     std::size_t remaining{};
+    std::vector<Behind> behind;  // asked once no file remains
     std::string reconcileError;
 };
 
 // One rotation pass: recover sidecars, rotate what is still on an older key, reconcile, re-query, and finish only
-// when nothing failed and nothing remains.
+// when nothing failed, nothing remains and no bucket still needs an older key.
 PassResult runPass(const PassDeps& deps);
 
 }

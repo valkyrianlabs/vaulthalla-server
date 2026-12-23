@@ -90,6 +90,7 @@ An export carries every key version the vault still needs, not only the current 
 
 - **The outgoing key of an unfinished rotation.** `vh vault keys rotate` switches new writes to a new key at once, but the sync pass re-encrypts existing files gradually. Until it has finished, the previous key still decrypts the files it hasn't reached.
 - **Retired keys that recovery data references.** A rotation re-encrypts a vault's live files, but never its recovery data: snapshots, local versions and provider object versions keep the key version they were sealed with. Vaulthalla keeps every retired key version sealed by the host, and refuses to delete one while recoverable data still references it.
+- **Keys a bucket still uses.** A bucket that hasn't got the latest version of a file yet holds the one before, and its encrypted index is written under the new key only by the next sync. The export carries the keys of everything the vault's buckets are known to hold, so that it opens each of them as it is now.
 
 Those versions are listed under `historical_keys`, in the same encoding as the current key, each with its [key check](#key-checks), its [attestation](#key-attestations) and the reason it is needed (`rotation` or `recovery`):
 

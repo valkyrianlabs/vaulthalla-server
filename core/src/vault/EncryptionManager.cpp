@@ -1,6 +1,5 @@
 #include "vault/EncryptionManager.hpp"
 
-#include "vault/Remotes.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "mirror/rotate/Rotate.hpp"
 #include "mirror/start/Guard.hpp"
@@ -255,7 +254,6 @@ void EncryptionManager::prepare_key_rotation() {
     if (!sealed_) throw std::logic_error("prepare_key_rotation requires a TPM-backed EncryptionManager");
     // Only a solo vault mints key versions (design/cloud/mirrors.md, as amended: no replica keys yet).
     sync::replicas::refuseIfReplicated(vault_id_, "a key rotation", sync::replicas::kRotateHow);
-    remotes::requireSingle(vault_id_, "a key rotation");
     // A copy of another server's vault never rotates here; a mirrored core delivers the new version to its mirror
     // before committing it (below).
     if (const auto row = db::query::mirror::MirrorVaults::get(vault_id_); row && row->role != "core")

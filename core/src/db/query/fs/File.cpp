@@ -390,13 +390,16 @@ bool File::compareAndSetEncryptionIVAndVersion(const F& f, const std::string& ex
         const auto fileId = before[0][0].as<uint32_t>();
         const auto oldHash = before[0][1].as<std::string>();
         if (oldHash == *contentHash) return moved;
-        // Every bucket's sync baseline that agreed on the old generation agrees on its re-seal.
-        txn.exec("UPDATE sync_file_baseline SET content_hash = $2 WHERE file_id = $1 AND content_hash = $3",
-                 pqxx::params{fileId, *contentHash, oldHash});
+        // The sync baseline that agreed on the old generation agrees on its re-seal. Of several buckets only the one that
+        // got it: the others still hold the old generation, and a baseline that said otherwise would hide that.
+        txn.exec("UPDATE sync_file_baseline SET content_hash = $2 WHERE file_id = $1 AND content_hash = $3 "
+                 "AND ($4::int IS NULL OR remote_id = $4)",
+                 pqxx::params{fileId, *contentHash, oldHash,
+                              published ? std::optional(published->id) : std::nullopt});
         if (published) {
-            txn.exec("UPDATE sync_file_baseline SET remote_content_hash = $2 WHERE file_id = $1 AND "
-                     "remote_content_hash = $3 AND remote_id = $4",
-                     pqxx::params{fileId, *contentHash, oldHash, published->id});
+            txn.exec("UPDATE sync_file_baseline SET remote_content_hash = $2, remote_etag = COALESCE($5, remote_etag) "
+                     "WHERE file_id = $1 AND remote_content_hash = $3 AND remote_id = $4",
+                     pqxx::params{fileId, *contentHash, oldHash, published->id, f.remote_etag});
             txn.exec("UPDATE remote_object_index SET content_hash = $2 WHERE remote_id = $1 AND content_hash = $3 AND "
                      "encryption_iv = $4", pqxx::params{published->id, *contentHash, oldHash, expectedIv});
         }

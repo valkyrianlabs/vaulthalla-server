@@ -78,6 +78,15 @@ public:
     // transaction. Throws std::runtime_error for a vault without a uid or a tree without one root.
     [[nodiscard]] static vl::vaultfmt::manifest::Content collect(RemoteRef remote);
 
+    // The key versions the bucket's recorded manifest is sealed under, from the headers of its local copy: a segment whose
+    // content didn't change keeps the key it was sealed under when the root moves on to a newer one.
+    struct KeyVersions {
+        bool published{};               // a root is recorded
+        std::optional<uint32_t> root;   // of the recorded root; none when there is no local copy of it
+        std::set<uint32_t> all;         // that, the roots being published and every segment and snapshot
+    };
+    [[nodiscard]] static KeyVersions keyVersions(RemoteRef remote);
+
     // Attach-remote (vault/RemoteAttach.hpp) publishes a still-local vault's manifest before its cutover: the objects
     // the bucket already holds, which the remote index doesn't name until the cutover commits, and the sync strategy
     // the vault will have then.

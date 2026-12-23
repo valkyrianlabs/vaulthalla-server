@@ -1,11 +1,14 @@
 #include "db/query/vault/Key.hpp"
 #include "db/Transactions.hpp"
+#include "db/query/sync/Manifest.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "vault/model/Key.hpp"
 #include "db/encoding/bytea.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "fs/model/File.hpp"
 #include "ops/Error.hpp"
 
+#include <set>
 #include <string>
 
 namespace vh::db::query::vault {
@@ -568,6 +571,22 @@ std::vector<unsigned int> Key::recoveryReferencedKeyVersions(const unsigned int 
             out.push_back(row[0].as<unsigned int>());
         return out;
     });
+}
+
+std::vector<unsigned int> Key::bucketKeyVersions(const unsigned int vaultId) {
+    std::set<unsigned int> found;
+    std::vector<RemoteRef> remotes;
+    Transactions::exec("Key::bucketKeyVersions", [&](pqxx::work& txn) {
+        for (const auto& row : txn.exec("SELECT DISTINCT encrypted_with_key_version FROM remote_object_index WHERE vault_id = $1 "
+                                        "AND encrypted IS TRUE AND encrypted_with_key_version > 0 AND size_bytes > 0",
+                                        pqxx::params{vaultId}))
+            found.insert(row[0].as<unsigned int>());
+        remotes = Remote::list(txn, vaultId);
+    });
+    for (const auto& remote : remotes)
+        for (const auto v : sync::Manifest::keyVersions(remote).all) found.insert(v);
+    for (const auto v : salvageVersions(vaultId)) found.erase(v);
+    return {found.begin(), found.end()};
 }
 
 }

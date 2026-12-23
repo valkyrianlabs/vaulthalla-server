@@ -5,11 +5,13 @@
 #include "log/Registry.hpp"
 #include "recovery/Store.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/RemoteAttach.hpp"
 #include "vault/RemoteDetach.hpp"
+#include "vault/RemoteFill.hpp"
 
 #include <filesystem>
 #include <system_error>
@@ -28,6 +30,13 @@ void startQueuedRotation(const uint32_t vaultId) {
     if (!engine || !engine->encryptionManager) {
         log::Registry::crypto()->warn("[RemoteAttach] Vault {}: the queued key rotation was not started (the vault's "
                                       "keys are not loaded); run vh vault keys rotate {}", vaultId, vaultId);
+        return;
+    }
+    if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine);
+        cloud && remotes::estimateRotation(*cloud).needs_confirmation) {
+        log::Registry::audit()->warn("[RemoteAttach] Vault {}: the queued key rotation was not started: it would replace "
+                                     "archived objects. vh vault keys rotate {} shows what that costs and starts it", vaultId,
+                                     vaultId);
         return;
     }
     engine->encryptionManager->prepare_key_rotation();

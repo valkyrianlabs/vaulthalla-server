@@ -3,10 +3,14 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "db/query/sync/Event.hpp"
+#include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
+#include "db/query/sync/TrashPurge.hpp"
+#include "db/query/vault/Key.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
+#include "fs/model/file/Trashed.hpp"
 #include "log/Registry.hpp"
 #include "recovery/Store.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -217,6 +221,140 @@ FillEstimate estimateFill(const storage::CloudEngine& engine, const storage::s3:
                                .part = part});
     }
     std::ranges::sort(out.fetched, {}, &FillEstimate::Source::remote_id);
+    return out;
+}
+
+std::vector<OlderKeyUse> olderKeyUse(const storage::CloudEngine& engine, const uint32_t keyVersion) {
+    const auto vaultId = engine.vault->id;
+    std::unordered_map<std::string, FilePtr> live;
+    for (auto& f : db::query::fs::File::listFilesInDir(vaultId))
+        if (f && f->object_uid) live.emplace(engine.objectKeyOf(*f), std::move(f));
+    std::unordered_map<std::string, uint32_t> trash;
+    for (const auto& t : db::query::fs::File::listTrashedFiles(vaultId))
+        if (t && t->object_uid) trash.emplace(engine.objectKeyOf(*t), t->id);
+    const auto salvaged = db::query::vault::Key::salvageVersions(vaultId);   // nothing re-seals what is under these
+
+    std::vector<OlderKeyUse> out;
+    for (const auto& remote : engine.remotes()) {
+        OlderKeyUse use{.remote = remote.get(), .objects = 0, .manifest = false};
+        const auto deleted = db::query::sync::TrashPurge::deletedIn(remote->ref());
+        const auto old = [&](const std::string& key, const fs::model::File& row) {
+            if (const auto version = row.encrypted_with_key_version; version && !row.encryption_iv.empty())
+                return version < keyVersion && std::ranges::find(salvaged, version) == salvaged.end();
+            // Known from a listing only, which doesn't say what it is sealed under: old unless it is proven to be the
+            // file's current content. An object of no file the vault has is nobody's.
+            if (const auto it = live.find(key); it != live.end()) {
+                const auto base = db::query::sync::Conflict::baseline(remote->ref(), it->second->id);
+                return !sync::model::holdsGeneration(*it->second, row, base ? &*base : nullptr);
+            }
+            const auto it = trash.find(key);
+            return it != trash.end() && !deleted.contains(it->second);
+        };
+        for (const auto& row : Index::listFiles(remote->ref()))
+            if (const auto key = row ? keyOf(*row) : std::string{};
+                row && row->size_bytes && vl::vaultfmt::keys::classify(key) == vl::vaultfmt::keys::KeyClass::Content && old(key, *row))
+                ++use.objects;
+        const auto manifest = db::query::sync::Manifest::keyVersions(remote->ref());
+        use.manifest = manifest.published && (!manifest.root || *manifest.root < keyVersion);
+        if (use.objects || use.manifest) out.push_back(use);
+    }
+    return out;
+}
+
+RotationEstimate estimateRotation(const storage::CloudEngine& engine) {
+    using sync::model::S3CostEstimate;
+    using storage::s3::archive::State;
+    using Elsewhere = storage::CloudEngine::Elsewhere;
+    namespace pricing = storage::s3::pricing;
+    RotationEstimate out;
+    const auto add = [](RotationEstimate::Part& part, const uint64_t bytes) {
+        ++part.files;
+        part.bytes += bytes;
+    };
+    const auto& remotes = engine.remotes();
+    out.needs_confirmation = remotes.size() > 1;
+    std::vector<S3CostEstimate> sent(remotes.size());
+    for (const auto& remote : remotes)
+        out.buckets.push_back({.remote_id = remote->ref().id, .name = remote->row().name, .bucket = remote->row().bucket,
+                               .state = std::string(model::to_string(remote->state())),
+                               .closed = !remote->syncs() || !remote->allowsWrites(), .upload = {}, .download = {},
+                               .archived = {}, .early = {}});
+    const auto at = [&](const storage::Remote* remote) {
+        return static_cast<std::size_t>(std::ranges::find(remotes, remote, [](const auto& r) { return r.get(); }) - remotes.begin());
+    };
+
+    const auto indexed = indexReadOnce();
+    for (const auto& f : db::query::fs::File::listFilesInDir(engine.vault->id)) {
+        if (!f || vh::fs::isUploadStagingName(f->name) || f->encryption_iv.empty() || !f->size_bytes) continue;
+        const auto bytes = content::newSealedSize(f->size_bytes);
+        ++out.files;
+        out.bytes += bytes;
+        const bool opaque = engine.opaqueLayout();
+        const auto key = opaque && !f->object_uid ? std::string{} : engine.objectKeyOf(*f);
+        bool archived = false;
+        for (const auto& remote : remotes)
+            if (const auto row = indexed(*remote, key))
+                archived |= storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status).state !=
+                            State::Readable;
+        out.needs_confirmation |= archived;
+
+        if (!engine.onDisk(f)) {
+            const auto [where, from] = engine.elsewhere(*f, nullptr, indexed, false);
+            if (where != Elsewhere::Readable) {
+                if (where == Elsewhere::Archived) add(out.waiting_for_restore, bytes);
+                else if (where == Elsewhere::HeldBack) ++out.source_unavailable;
+                else ++out.missing;
+                continue;
+            }
+            add(out.buckets[at(from)].download, bytes);
+            // The other buckets get it from the one that took it first.
+            if (const auto first = engine.storeOrder(*f, true); remotes.size() > 1 && !first.empty())
+                for (std::size_t i = 1; i < remotes.size(); ++i) add(out.buckets[at(first.front())].download, bytes);
+        }
+        for (std::size_t i = 0; i < remotes.size(); ++i) {
+            add(out.buckets[i].upload, bytes);
+            sent[i].put_requests += storage::CloudEngine::uploadPutRequests(bytes, true);
+            const auto row = indexed(*remotes[i], key);
+            if (!row || !row->remote_storage_class) continue;
+            const auto archive = storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status);
+            if (archive.state != State::Readable) add(out.buckets[i].archived, bytes);
+            if (!remotes[i]->providerProfile()) continue;
+            for (const auto& tier : remotes[i]->providerProfile()->storageTiers()) {
+                if (tier.wire_class != row->remote_storage_class || !tier.minimum_storage_duration_days) continue;
+                auto& early = out.buckets[i].early;
+                auto it = std::ranges::find(early, *tier.wire_class, &RotationEstimate::Early::storage_class);
+                if (it == early.end())
+                    it = early.insert(early.end(), {.storage_class = *tier.wire_class,
+                                                    .days = *tier.minimum_storage_duration_days, .part = {}});
+                add(it->part, bytes);
+                break;
+            }
+        }
+    }
+
+    const auto priced = [&](const storage::Remote& remote, const S3CostEstimate& estimate) -> std::optional<std::string> {
+        const auto report = pricing::estimatePlannedS3Sync(remote, estimate,
+                                                           {.mode = pricing::PriceEstimateMode::BudgetConservative});
+        if (!report.available) {
+            if (!out.unpriced) out.unpriced = report.unavailable_reason;
+            return std::nullopt;
+        }
+        out.currency = report.currency;
+        return report.estimated_cost;
+    };
+    for (std::size_t i = 0; i < remotes.size(); ++i) {
+        auto& bucket = out.buckets[i];
+        if (bucket.upload.files) {
+            sent[i].planned_upload_bytes = bucket.upload.bytes;
+            bucket.upload.cost = priced(*remotes[i], sent[i]);
+        }
+        if (bucket.download.files) {
+            S3CostEstimate egress;
+            egress.get_requests = bucket.download.files;
+            egress.planned_body_download_bytes = bucket.download.bytes;
+            bucket.download.cost = priced(*remotes[i], egress);
+        }
+    }
     return out;
 }
 

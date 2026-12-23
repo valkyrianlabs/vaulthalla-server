@@ -1753,6 +1753,16 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `active` in `finishFilling`, with the checks it shares with attach (`vault/BucketProof.hpp`). Trash:
   `trash_remote_purge` per bucket (`Local::purgeTrashIn`). Envelopes: `remote_key_envelope`, wrapped once and copied to
   the other buckets by `envelopes::copyMissing`. A paused remote's pass does nothing and records nothing.
+- **Rotation with several remotes** (`sync/rotation/Runtime.cpp`; design "Key rotation"): a file's new generation goes to
+  the first remote of `CloudEngine::storeOrder` before the row moves (`storeObject`), the others get it as something they
+  lack. The rotation stays in progress while `vault::remotes::olderKeyUse` names any remote, whatever its state (index rows,
+  undeleted trash, the root of the last manifest). `vh vault keys rotate` shows `vault::remotes::estimateRotation` and needs
+  `--yes` with several remotes or archived objects. `remote add`, detach and salvage are refused meanwhile, `remote remove`
+  and pausing aren't. Tests: `test_vault_rotation.cpp` (fixture `tests/helpers/vault_buckets.hpp`).
+- **Which old keys a bucket needs:** `db::query::vault::Key::bucketKeyVersions` (index rows, and the headers of the pending
+  and last manifest's objects through `Manifest::keyVersions`: vl-vaultfmt reuses unchanged segments, so those stay under
+  the key they were sealed with). The export (`neededVersions`) and `envelopes::material` include them. A manifest file entry
+  takes its key version from the bucket's index row, never from the `files` row, which can be ahead.
 - **Upload proof** (`storage/s3/ETagProof.hpp`): every upload compares the provider's ETag with the MD5 of what was
   sent; the result is `remote_object_index.verified`, kept while the ETag is the same. A mismatch fails the upload only
   where the ETag is known to be a checksum (`PutOutcome::checksum`, provider, multipart).
@@ -2167,11 +2177,13 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   records reference; anything else is salvaged under a fresh key, never stored (`key-backup.md`, revision 3).
 - **Vault key rotation is failure- and crash-safe (`sync/rotation/`).** `vh vault keys rotate` only prepares a new
   key; the sync pass re-encrypts. Per file: new ciphertext → `<backing>.vh-rotate` (O_EXCL, fsync file + dir) →
-  (cloud, encrypt upstream) PUT with its own IV/version metadata → compare-and-set the `files` row on the old
-  IV/version → rename over the backing file + dir fsync → fs cache refreshed. Recovery (each pass, and once per vault
+  (cloud, encrypt upstream) PUT to one remote (path_v0: with its own IV/version metadata) → compare-and-set the `files`
+  row on the old IV/version → rename over the backing file + dir fsync → fs cache refreshed. Recovery (each pass, and once per vault
   per start before `repairAtRest`) keeps whichever of sidecar/backing authenticates under the row (streaming GCM
-  verify, no plaintext written) and leaves both if neither does. Remote-only files are re-encrypted remotely, never
-  written locally; an uploaded-but-uncommitted object is adopted from its metadata. The rotation finishes (old key
+  verify, no plaintext written) and leaves both if neither does. A file that isn't on disk is fetched into
+  `<store>/.vh-relay/<vault>-rotate/`, re-sealed beside it and uploaded, one at a time (`rotateStoredObject`, opaque_v1); the
+  older layouts and a salvage do it in memory (`rotateRemoteObject`). An uploaded-but-uncommitted object is adopted: from the
+  index row or its own header (opaque_v1), else from its metadata. The rotation finishes (old key
   dropped) only when no file failed, no sidecar is unresolved and re-querying `getFilesOlderThanKeyVersion` (rows
   with an IV only: empty/legacy-plaintext files are excluded) is empty; otherwise both keys stay loaded and the next
   pass retries. Files open in FUSE are deferred. `fs::ops::replaceFileAtomic`/`writeFileAtomic` (temp + fsync +

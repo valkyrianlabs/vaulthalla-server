@@ -18,3 +18,13 @@
   degrades health.
 - `storage.vault.update` and `vh vault update` refuse a mirror policy that a vault with several buckets can't have, as
   `vh vault sync set` does.
+- `vh vault keys rotate` rotates vaults with several buckets. With several buckets or archived objects it only reports until
+  `--yes`: add the flag to scripts that rotate such a vault, `all` included. Other vaults start at once, as before.
+- A key rotation of an S3 vault with opaque object names no longer holds a whole file in memory: a file that isn't on disk
+  goes through a temporary file, so the disk needs room for it twice.
+- Fix: a key export, and the recovery envelopes in the bucket, now also cover key versions that only a bucket's objects or
+  its manifest still use. Until the next sync after a finished rotation, and longer for unchanged parts of the manifest, an
+  export could lack the key the bucket's manifest was sealed under. Export the keys of rotated S3 vaults again.
+- Fix: a manifest names the key version of the object the bucket holds. A file edited after a rotation and not uploaded yet
+  was listed under the new key, and a recovery from the bucket couldn't open it.
+- Fix: the export of a deleted vault carries every key version the server still holds.

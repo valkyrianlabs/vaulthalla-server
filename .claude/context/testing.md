@@ -600,8 +600,10 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
   the Store seam; CLI ↔ ws:
   `VaultStorageParityTest.*` (`test_ops_parity_vault_storage.cpp`, db-only); attach-remote CLI ↔ ws:
   `VaultRemoteParityTest.*` (`test_ops_parity_vault_remote.cpp`, db-only; attach, detach, abort). Several buckets, from
-  the commands down to ordinary passes, removal, and recovery from each bucket alone: `VaultBuckets*` (`test_vault_buckets.cpp`; `Fixture::engine()` puts the fake
-  buckets behind the storage manager's engine again after an engine swap); the engine and sync: `SyncRemotesDb.*`.
+  the commands down to ordinary passes, removal, and recovery from each bucket alone: `VaultBuckets*`
+  (`test_vault_buckets.cpp`); their key rotation: `VaultRotationTest.*` (`test_vault_rotation.cpp`). Both use
+  `tests/helpers/vault_buckets.hpp` (`Fixture::engine()` puts the fake buckets behind the storage manager's engine again
+  after an engine swap); the engine and sync: `SyncRemotesDb.*`.
 - opaque_v1 data plane (#369, `test_opaque_layout.cpp`): `OpaqueObjectKeys.*`, `OpaqueRequestPolicy.*` and
   `OpaqueMultipart.*` are DB-free (the 60 GiB object is a sparse file behind a part-counting controller: ~20 s);
   `OpaqueLayoutTest.*` (db) makes a vault opaque_v1 before it holds anything (test mode; `UPDATE s3 SET
@@ -708,7 +710,7 @@ Two hard rules, enforced by `tests/helpers/live_bucket.hpp` (the only way a test
   - **R2** (`AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile`; the R2 run bucket): a new opaque vault (small, 12 MiB
     multipart and evicted files), `vault remote add` estimate and `--yes`, ordinary passes until B2 is active, every file
     read from each bucket with the other paused and nothing on disk, a write and a delete that wait while B2 is
-    paused, then R2 taken away again with everything in it. **Passes live** (2026-12-22, dev). Its first run found that the bucket probe failed on R2, which answers PUT
+    paused, a key rotation across both, then R2 taken away again with everything in it. **Passes live** (2026-12-22, dev). Its first run found that the bucket probe failed on R2, which answers PUT
     with a version id but doesn't implement ListObjectVersions.
   - **AWS** (`WhatAwsArchivesIsReadFromBackblazeWithoutARestore`): one directory in Deep Archive is read from B2, no restore
     is asked for, and with B2 paused it is unavailable, not archived. No AWS credential is kept: whoever runs it makes a

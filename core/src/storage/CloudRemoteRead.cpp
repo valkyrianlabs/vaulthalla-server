@@ -265,19 +265,40 @@ std::vector<CloudEngine::Copy> CloudEngine::currentCopies(const vh::fs::model::F
         out.push_back({.remote = remote.get(),
                        .archive = s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status)});
     }
-    if (out.size() < 2) return out;
+    std::vector<const Remote*> order;
+    for (const auto& copy : out) order.push_back(copy.remote);
+    sortForReading(order);
+    std::ranges::stable_sort(out, {}, [&](const Copy& c) { return std::ranges::find(order, c.remote) - order.begin(); });
+    return out;
+}
 
+void CloudEngine::sortForReading(std::vector<const Remote*>& remotes) const {
+    if (remotes.size() < 2) return;
     // The price is only asked for when it decides something. An unknown one comes after every known one.
-    const auto ranked = [](const Copy& c) { return c.remote->row().read_rank.has_value(); };
+    const auto ranked = [](const Remote* r) { return r->row().read_rank.has_value(); };
     std::unordered_map<const Remote*, double> prices;
-    if (std::ranges::count_if(out, std::not_fn(ranked)) > 1)
-        for (const auto& c : out)
-            if (!ranked(c))
-                prices[c.remote] = downloadPrice(*c.remote).value_or(std::numeric_limits<double>::infinity());
-    std::ranges::stable_sort(out, [&](const Copy& a, const Copy& b) {
+    if (std::ranges::count_if(remotes, std::not_fn(ranked)) > 1)
+        for (const auto* r : remotes)
+            if (!ranked(r)) prices[r] = downloadPrice(*r).value_or(std::numeric_limits<double>::infinity());
+    std::ranges::stable_sort(remotes, [&](const Remote* a, const Remote* b) {
         if (ranked(a) || ranked(b))
-            return ranked(a) && (!ranked(b) || *a.remote->row().read_rank < *b.remote->row().read_rank);
-        return prices[a.remote] < prices[b.remote];
+            return ranked(a) && (!ranked(b) || *a->row().read_rank < *b->row().read_rank);
+        return prices[a] < prices[b];
+    });
+}
+
+std::vector<const Remote*> CloudEngine::storeOrder(const vh::fs::model::File& f, const bool readableOnly) const {
+    const auto immediate = [&](const Remote* r) {
+        const auto tier = r->contentTierFor(f.path);
+        return !tier || tier->immediate_read;
+    };
+    std::vector<const Remote*> out;
+    for (const auto& remote : remotes_)
+        if (remote->syncs() && remote->allowsWrites() && (!readableOnly || immediate(remote.get()))) out.push_back(remote.get());
+    if (out.size() < 2) return out;
+    sortForReading(out);
+    std::ranges::stable_sort(out, std::ranges::greater{}, [&](const Remote* r) {
+        return std::pair(immediate(r), r->state() == vault::model::RemoteState::Active);
     });
     return out;
 }
@@ -350,17 +371,42 @@ std::pair<CloudEngine::Elsewhere, const Remote*> CloudEngine::elsewhere(const vh
     return found;
 }
 
+namespace cloud_remote_read_detail {
+
+// A private directory with room for `copies` sealed copies of the file.
+void requireRoom(const std::filesystem::path& dir, const FileModel& f, const unsigned copies) {
+    std::filesystem::create_directories(dir);
+    std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
+    const auto needed = copies * vh::vault::content::newSealedSize(f.size_bytes);
+    if (const auto space = std::filesystem::space(dir); space.available < needed + CloudEngine::MIN_FREE_SPACE)
+        throw std::runtime_error(fmt::format("no room to fetch {} from a remote: {} bytes needed, {} available",
+                                             f.path.string(), needed, space.available));
+}
+
+}
+
+std::pair<std::string, unsigned int> CloudEngine::fetchForRekey(const vh::fs::model::File& f, ReadSources sources,
+                                                                const std::filesystem::path& target) const {
+    namespace detail = cloud_remote_read_detail;
+    if (!opaqueLayout()) throw std::logic_error("only an opaque_v1 object is fetched whole to be sealed again");
+    detail::requireRoom(target.parent_path(), f, 2);   // this one, and beside it the one sealed again
+    std::optional<detail::StagedFile> staged;
+    auto held = readFrom(std::move(sources), [&](const Remote& from) {
+        return fetchSealedCopy(from, f, target, [&] {
+            staged.emplace(target);
+            return staged->fd();
+        }, true);
+    });
+    if (!staged->publish()) throw std::runtime_error("a temporary file is in the way: " + target.string());
+    return held;
+}
+
 void CloudEngine::relay(const Remote& to, const std::shared_ptr<vh::fs::model::File>& f,
                         const std::filesystem::path& dir) const {
     namespace detail = cloud_remote_read_detail;
     if (!opaqueLayout()) throw std::logic_error("only an opaque_v1 object can be copied between buckets");
     to.requireWrite("upload");
-    std::filesystem::create_directories(dir);
-    std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
-    const auto needed = vh::vault::content::newSealedSize(f->size_bytes);
-    if (const auto space = std::filesystem::space(dir); space.available < needed + MIN_FREE_SPACE)
-        throw std::runtime_error(fmt::format("no room to fetch {} from another remote: {} bytes needed, {} available",
-                                             f->path.string(), needed, space.available));
+    detail::requireRoom(dir, *f, 1);
 
     const auto target = dir / vl::keykit::toBase32(*f->object_uid);
     struct Gone {
@@ -560,7 +606,8 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
 
 std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& remote, const vh::fs::model::File& f,
                                                                   const std::filesystem::path& target,
-                                                                  const std::function<int()>& open) const {
+                                                                  const std::function<int()>& open,
+                                                                  const bool orCurrentKey) const {
     namespace detail = cloud_remote_read_detail;
     if (!remote.controller()) throw std::runtime_error("Cloud engine has no S3 controller");
     if (!encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
@@ -671,12 +718,23 @@ std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& 
         //    and final flag, the header against this vault, generation and key version; legacy GCM: the tag).
         if (sealer) {
             sealer->finish();
-        } else if (!vh::vault::content::verifyFd(fd, f.size_bytes,
-                                             {.vaultUid = encryptionManager->vaultUid(), .generation = ivB64,
-                                              .keyVersion = keyVersion,
-                                              .objectUid = opaque ? f.object_uid : std::nullopt},
-                                             *key)) {
-            throw IntegrityError("Remote object failed authentication; nothing was stored: " + f.path.string());
+        } else {
+            const auto authentic = [&](const crypto::SecretKey& with) {
+                return vh::vault::content::verifyFd(fd, f.size_bytes,
+                                                    {.vaultUid = encryptionManager->vaultUid(), .generation = ivB64,
+                                                     .keyVersion = keyVersion,
+                                                     .objectUid = opaque ? f.object_uid : std::nullopt}, with);
+            };
+            bool ok = authentic(*key);
+            if (const auto current = encryptionManager->currentKey();
+                !ok && orCurrentKey && opaque && current.version != keyVersion) {
+                std::array<uint8_t, vl::vaultfmt::vhf1::kHeaderSize> header{};
+                if (::pread(fd, header.data(), header.size(), 0) == static_cast<ssize_t>(header.size())) {
+                    std::tie(ivB64, keyVersion) = opaqueHeaderGeneration(header, *f.object_uid);
+                    ok = keyVersion == current.version && authentic(*current.key);
+                }
+            }
+            if (!ok) throw IntegrityError("Remote object failed authentication; nothing was stored: " + f.path.string());
         }
 
         settle();
