@@ -81,6 +81,50 @@ struct FillEstimate {
 [[nodiscard]] FillEstimate estimateFill(const storage::CloudEngine& engine,
                                         const storage::s3::pricing::PriceSubject& bucket);
 
+// ---- key rotation ("Key rotation") ---------------------------------------------------------------------------------------
+
+// A bucket that still uses a key version older than `keyVersion`, by its index and its recorded manifest, whatever state
+// it is in: a rotation doesn't finish before every one of them is through with it.
+struct OlderKeyUse {
+    const storage::Remote* remote{};
+    uint64_t objects{};   // of files whose new generation it lacks, and of trashed files not deleted there yet
+    bool manifest{};      // its last manifest was sealed under an older key (or isn't known here)
+};
+[[nodiscard]] std::vector<OlderKeyUse> olderKeyUse(const storage::CloudEngine& engine, uint32_t keyVersion);
+
+// What rotating the vault's key will send, fetch and rewrite in each bucket, from the database, the disk and the price
+// catalogue: no request. Prices as in FillEstimate.
+struct RotationEstimate {
+    using Part = FillEstimate::Part;
+    // Objects of a storage class with a minimum duration: replacing one sooner is billed as if it had stayed.
+    struct Early {
+        std::string storage_class;
+        unsigned int days{};
+        Part part;
+    };
+    struct Bucket {
+        uint32_t remote_id{};
+        std::string name;
+        std::string bucket;
+        std::string state;
+        bool closed{};           // paused or restricted: gets nothing until that is over, and the old key stays till then
+        Part upload;
+        Part download;           // for this rotation and for the other buckets' copies, which its provider bills
+        Part archived;           // archived objects that are replaced by new ones
+        std::vector<Early> early;
+    };
+    uint64_t files{}, bytes{};   // the vault's files, sealed
+    std::vector<Bucket> buckets;
+    Part waiting_for_restore;    // archived wherever there is a copy: keep the old key until they are restored
+    uint64_t source_unavailable{};
+    uint64_t missing{};
+    std::string currency;
+    std::optional<std::string> unpriced{};
+    // Several buckets, or archived objects: a rotation starts only once someone has seen this.
+    bool needs_confirmation{};
+};
+[[nodiscard]] RotationEstimate estimateRotation(const storage::CloudEngine& engine);
+
 // The end of a filling remote's pass that had nothing left to send: what an attach checks before its cutover. A complete
 // listing shows every file's object with its recorded ETag and size and nothing that isn't the vault's; the bucket holds
 // the vault's recovery envelopes; its manifest loads back and names every file as it was stored; what no checksum proved

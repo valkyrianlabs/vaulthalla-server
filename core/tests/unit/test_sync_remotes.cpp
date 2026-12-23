@@ -208,7 +208,6 @@ protected:
     struct Setup {
         std::optional<std::string> tierA{};                                           // the storage tier of bucket A
         vault::model::RemoteState stateB = vault::model::RemoteState::Active;
-        std::function<void(const CloudVault&)> whileSingle{};                         // before the vault gets bucket B
     };
 
     static vault::model::VaultRemote remoteRow(const uint32_t keyId, const std::string& bucket,
@@ -225,7 +224,6 @@ protected:
         TwoRemotes t;
         t.first = test_support::versioned::makeCloudVault(superUser, "sr", Versioning::Enabled, true);
         t.a = t.first.bucket;
-        if (setup.whileSingle) setup.whileSingle(t.first);
         auto key = std::make_shared<vault::model::APIKey>(
             superUser->id, "sr_b2_" + vh::test::uniqueTag('c'), vault::model::S3Provider::BackblazeB2,
             "0044testkeyid0000000000", "K004secret-value-000000000000000", "us-west-004", "https://s3.us-west-004.backblazeb2.com");
@@ -929,7 +927,6 @@ TEST_F(SyncRemotesDb, WhatWorksWithOneBucketRefusesTheVaultWithOneCodeAndSentenc
     const auto id = t.id();
     const auto name = t.engine->vault->name;
     runtime::Deps::get().storageManager->reloadEngine(id);   // the ops ask the manager's engine
-    refused("key rotation", [&] { t.engine->encryptionManager->prepare_key_rotation(); });
     refused("scoped pass", [&] {
         (void)runtime::Deps::get().syncController->runScoped(id, std::make_shared<sync::model::PassScope>());
     });
@@ -953,19 +950,6 @@ TEST_F(SyncRemotesDb, WhatWorksWithOneBucketRefusesTheVaultWithOneCodeAndSentenc
     EXPECT_NO_THROW((void)ops::vaults::update(superUser, {.id = id, .description = "two buckets"}));
     EXPECT_FALSE(ops::recovery::status(superUser, id, false).provider.supported);
     EXPECT_NO_THROW((void)ops::vault_remote::status(superUser, id));
-}
-
-// A vault can't get a second bucket during a rotation; one that is there all the same must not fail the passes.
-TEST_F(SyncRemotesDb, APassLeavesAPendingRotationAlone) {
-    const auto t = twoRemotes({.whileSingle = [](const CloudVault& v) {
-        v.engine->encryptionManager->prepare_key_rotation();
-    }});
-    ASSERT_TRUE(db::query::vault::Key::keyRotationInProgress(t.id()));
-    write(t, "/a.txt", "alpha");
-    (void)pass(t, t.remoteA());
-    (void)pass(t, t.remoteB());
-    EXPECT_TRUE(db::query::vault::Key::keyRotationInProgress(t.id())) << "it waits";
-    EXPECT_NO_THROW((void)t.engine->hydrate(withoutLocalCopy(t, "/a.txt")));
 }
 
 TEST_F(SyncRemotesDb, WhatIsRefusedWithSeveralIsInTheWayOfTheSecond) {

@@ -485,19 +485,27 @@ void Local::handleVaultKeyRotation() {
         if (!em || !em->rotation_in_progress()) return;
 
         const auto vaultId = engine->vault->id;
-        if (engine->type() == StorageType::Cloud &&
-            std::static_pointer_cast<CloudEngine>(engine)->remotes().size() > 1) {
-            static std::mutex mutex;
-            static std::set<unsigned int> said;
-            std::scoped_lock lock(mutex);
-            if (said.insert(vaultId).second)
-                log::Registry::sync()->warn("[FSTask] Vault '{}' has several remotes: its key rotation waits, both keys stay "
-                                            "loaded and every file stays readable", vaultId);
-            return;
-        }
+        // Every bucket the rotation may ask gets the pass's budget; the pass's own remote is on it already.
+        std::vector<std::unique_ptr<ScopedS3RequestBudget>> budgets;
+        const auto cloud = std::dynamic_pointer_cast<CloudEngine>(engine);
+        if (cloud && cloud->remotes().size() > 1)
+            for (const auto& remote : cloud->remotes())
+                if (remote.get() != passRemote())
+                    budgets.push_back(std::make_unique<ScopedS3RequestBudget>(*remote, cloud->remote_policy()->s3_request_budget));
+
         const auto deps = std::make_shared<const rotation::Deps>(rotation::runtimeDeps(engine));
-        const auto pass = rotation::passDeps(engine, deps, [deps](const std::vector<std::shared_ptr<File>>& files) {
-            return rotateFilesOnSyncPool(deps, files);
+        const auto pass = rotation::passDeps(engine, deps, [deps](std::vector<std::shared_ptr<File>> files) {
+            if (!deps->remote || !deps->remote->fetch) return rotateFilesOnSyncPool(deps, files);
+            // A file that has to be fetched takes room on the disk twice: one at a time, after the others.
+            const auto fetched = std::ranges::stable_partition(files, [](const auto& f) {
+                std::error_code ec;
+                return f && std::filesystem::is_regular_file(f->backing_path, ec);
+            });
+            const std::vector<std::shared_ptr<File>> away(fetched.begin(), fetched.end());
+            files.erase(fetched.begin(), fetched.end());
+            auto total = rotateFilesOnSyncPool(deps, files);
+            if (!total.aborted) total.merge(rotation::rotateRange(away, 0, away.size(), *deps));
+            return total;
         });
 
         const auto result = rotation::runPass(pass);
@@ -521,18 +529,32 @@ void Local::handleVaultKeyRotation() {
             return;
         }
 
+        const auto& batch = result.batch;
+        const bool clean = batch.failures.empty() && result.recovery.unresolved == 0 && result.reconcileError.empty();
+        if (clean && !result.behind.empty()) {
+            // Every file is on the new key; the old one stays for what these buckets still hold.
+            std::string waiting;
+            for (const auto& b : result.behind)
+                waiting += fmt::format("{}remote {} ({}): {}{}{}", waiting.empty() ? "" : "; ", b.remote, b.state,
+                                       b.objects ? fmt::format("{} object(s)", b.objects) : std::string{},
+                                       b.objects && b.manifest ? " and " : "", b.manifest ? "its manifest" : "");
+            log::Registry::sync()->info("[FSTask] Vault '{}': every file is on key version {}. The previous key stays until no "
+                                        "bucket needs it any more: {}", vaultId, result.keyVersion, waiting);
+            return;
+        }
+
         const auto message = fmt::format(
             "Vault key rotation for vault '{}' is not finished (key version {}): {} of {} file(s) re-encrypted, {} "
             "failed, {} deferred (open), {} changed mid-rotation, {} archived (each needs a restore first: vh fs "
-            "restore), {} still on an older key, {} unresolved rotation "
+            "restore), {} waiting for a paused or restricted remote, {} still on an older key, {} unresolved rotation "
             "sidecar(s){}{}. The previous key stays loaded, so every file remains readable; the next sync pass retries.",
-            vaultId, result.keyVersion, result.batch.rotated, result.attempted, result.batch.failures.size(),
-            result.batch.deferred, result.batch.conflicts, result.batch.archived, result.remaining, result.recovery.unresolved,
-            result.batch.aborted ? ", stopped early (S3 request budget)" : "",
+            vaultId, result.keyVersion, batch.rotated, result.attempted, batch.failures.size(), batch.deferred, batch.conflicts,
+            batch.archived, batch.waiting, result.remaining, result.recovery.unresolved,
+            batch.aborted ? ", stopped early (" + batch.abortReason + ")" : "",
             result.reconcileError.empty() ? "" : ", remote index not updated: " + result.reconcileError);
 
-        if (result.batch.failures.empty() && result.recovery.unresolved == 0 && result.reconcileError.empty() &&
-            !result.batch.aborted) {
+        if (clean) {
+            // Also when the budget ended it: where this pass's own is used up, the pass stops on that by itself.
             log::Registry::sync()->warn("[FSTask] {}", message);
             return;
         }

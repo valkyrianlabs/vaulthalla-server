@@ -118,6 +118,11 @@ CloudEngine::opaqueObjectGeneration(const Remote& remote, const crypto::id::Obje
                                             [&](const std::span<const uint8_t> bytes) {
         header.insert(header.end(), bytes.begin(), bytes.end());
     });
+    return opaqueHeaderGeneration(header, uid);
+}
+
+std::pair<std::string, unsigned int>
+CloudEngine::opaqueHeaderGeneration(const std::span<const uint8_t> header, const crypto::id::ObjectUid& uid) const {
     try {
         const auto opened = vl::vaultfmt::vhf1::openHeader(
             header, {.kind = vl::vaultfmt::vhf1::Kind::FileContent, .vaultUid = encryptionManager->vaultUid(),

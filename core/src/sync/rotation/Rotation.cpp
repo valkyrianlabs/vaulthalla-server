@@ -52,7 +52,8 @@ mode_t sidecarMode(const std::filesystem::path& backing) {
     return 0600;
 }
 
-bool commitRow(const Deps& deps, const FileSP& file, const EncryptionState& expected, const bool published) {
+bool commitRow(const Deps& deps, const FileSP& file, const EncryptionState& expected,
+               const std::optional<uint32_t> published) {
     if (!deps.catalog.commit) throw std::logic_error("key rotation: no catalog commit");
     return deps.catalog.commit(*file, expected, published);
 }
@@ -67,9 +68,22 @@ void notifyCommitted(const Deps& deps, const FileSP& file) {
     }
 }
 
+// The next generation of the sealed file `from` (written under `before`) in the file `to`, recorded on `file` with the
+// hash of its bytes (files.content_hash, what a mirror checks the bytes it fetches against).
+void resealInto(const FileSP& file, const EncryptionState& before, const std::filesystem::path& from,
+                const std::filesystem::path& to, const Deps& deps) {
+    deps.crypto.resealFile(from, to, file);
+    // The same plaintext: whatever the formats, both sizes must hold the same plaintext length.
+    const auto size = vh::vault::content::plaintextSizeOfGeneration(std::filesystem::file_size(from), before.iv_b64);
+    if (!size || *size != vh::vault::content::plaintextSizeOfGeneration(std::filesystem::file_size(to), file->encryption_iv))
+        failRotation(file, "re-encrypted size differs from the original's plaintext size");
+    if (stateOf(*file) == before) failRotation(file, "re-encryption did not produce a new IV");
+    file->content_hash = crypto::hash::blake2b(to);
+}
+
 // Local copy (local vaults, and cloud vaults' local copies in every strategy, Cache included):
 //   1. new ciphertext -> <backing>.vh-rotate (O_EXCL, fsync file + directory)
-//   2. (cloud, encrypt upstream) PUT the same ciphertext with its IV/version as object metadata
+//   2. (cloud, encrypt upstream) PUT the same ciphertext to one bucket (path_v0: its IV/version as object metadata)
 //   3. compare-and-set the row from the old to the new (IV, version)
 //   4. rename the sidecar over the backing file, fsync the directory
 // A crash before 3 leaves the row on the old ciphertext (still in place, old key still loaded): recovery discards
@@ -80,30 +94,21 @@ Outcome rotateLocalCopy(const FileSP& file, const EncryptionState& expected, con
     const auto dir = backing.parent_path();
     const auto sidecar = sidecarPathFor(backing);
 
-    const auto ciphertext = fs::ops::readFileToVector(backing);
-    if (ciphertext.size() < crypto::util::AES_TAG_SIZE)
-        failRotation(file, fmt::format("backing file is {} bytes, shorter than an AES-GCM tag", ciphertext.size()));
-
-    const auto next = deps.crypto.reseal(ciphertext, file);
-    // A re-seal is a new generation (VHF1 for the daemon's crypto) of the same plaintext: whatever the formats, both
-    // sizes must hold the same plaintext length.
-    const auto before = vh::vault::content::plaintextSizeOfGeneration(ciphertext.size(), expected.iv_b64);
-    if (!before || *before != vh::vault::content::plaintextSizeOfGeneration(next.size(), file->encryption_iv))
-        failRotation(file, "re-encrypted size differs from the original's plaintext size");
-    if (stateOf(*file) == expected) failRotation(file, "re-encryption did not produce a new IV");
+    if (const auto size = std::filesystem::file_size(backing); size < crypto::util::AES_TAG_SIZE)
+        failRotation(file, fmt::format("backing file is {} bytes, shorter than an AES-GCM tag", size));
 
     bool created = false;
+    std::optional<uint32_t> published;
     try {
-        fs::ops::writeFileExclusive(sidecar, next, sidecarMode(backing));
+        fs::ops::writeFileExclusive(sidecar, {}, sidecarMode(backing));   // never over someone else's file
         created = true;
+        resealInto(file, expected, backing, sidecar, deps);
+        fs::ops::fsyncFile(sidecar);
         fs::ops::fsyncDirectory(dir);
-        // The row records the sealed bytes' hash (files.content_hash, what a mirror checks the bytes it fetches
-        // against): the new generation's, committed with it.
-        file->content_hash = crypto::hash::blake2b(sidecar);
         reachedStep(deps, Step::SidecarWritten, file);
 
         if (publish) {
-            deps.remote->upload(file, next, true);
+            published = deps.remote->store(file, sidecar, false);
             reachedStep(deps, Step::Published, file);
         }
 
@@ -120,7 +125,7 @@ Outcome rotateLocalCopy(const FileSP& file, const EncryptionState& expected, con
 
     // If the commit throws, whether it took effect is unknown: the sidecar is kept, and recovery keeps whichever
     // copy authenticates under what the row says.
-    if (!commitRow(deps, file, expected, publish)) {
+    if (!commitRow(deps, file, expected, published)) {
         removeSidecarQuietly(sidecar);
         return Outcome::Conflict;
     }
@@ -135,7 +140,53 @@ Outcome rotateLocalCopy(const FileSP& file, const EncryptionState& expected, con
     return Outcome::Rotated;
 }
 
-// Remote object only (cloud vault, no local copy, e.g. Cache strategy after eviction). Nothing is written locally.
+// Remote object only, opaque_v1: as below, but the bytes go through temporary files, never whole through memory.
+//   1. GET the object into a file; its own header says what it is
+//   2. re-seal it into a second file, PUT that, and record it in the bucket's index
+//   3. compare-and-set the row
+// An object that is on the current key already (a crash after 2) is adopted; the bucket whose index names it is not
+// sent anything again.
+Outcome rotateStoredObject(const FileSP& file, const EncryptionState& expected, const unsigned int current, const Deps& deps) {
+    const auto& remote = *deps.remote;
+    const auto held = remote.fetch(file);
+    auto next = held.sealed;
+    next += kSidecarSuffix;
+    const auto gone = [&] {
+        for (const auto& path : {held.sealed, next}) {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    };
+    try {
+        auto published = held.stored;
+        if (const auto object = stateOf(*file); object.key_version == current) {
+            file->content_hash = crypto::hash::blake2b(held.sealed);
+            if (!published) published = remote.store(file, held.sealed, held.stayReadable);
+        } else {
+            resealInto(file, object, held.sealed, next, deps);
+            std::filesystem::remove(held.sealed);
+            reachedStep(deps, Step::SidecarWritten, file);
+            published = remote.store(file, next, held.stayReadable);
+        }
+        reachedStep(deps, Step::Published, file);
+        if (!commitRow(deps, file, expected, published)) {
+            gone();
+            return Outcome::Conflict;
+        }
+        reachedStep(deps, Step::Committed, file);
+    } catch (const SimulatedCrash&) {
+        throw;
+    } catch (...) {
+        gone();
+        throw;
+    }
+    gone();
+    notifyCommitted(deps, file);
+    return Outcome::Rotated;
+}
+
+// Remote object only, in the older layouts (cloud vault, no local copy, e.g. Cache strategy after eviction). Nothing is
+// written locally.
 //   1. GET the object; its metadata says which (IV, version) it is sealed with
 //   2. PUT the re-encrypted object (atomic replace, new IV/version as metadata)
 //   3. compare-and-set the row
@@ -188,7 +239,7 @@ Outcome rotateRemoteObject(const FileSP& file, const EncryptionState& expected, 
         reachedStep(deps, Step::Published, file);
     }
 
-    if (!commitRow(deps, file, expected, true)) return Outcome::Conflict;
+    if (!commitRow(deps, file, expected, remote.id)) return Outcome::Conflict;
     reachedStep(deps, Step::Committed, file);
     notifyCommitted(deps, file);
     return Outcome::Rotated;
@@ -258,6 +309,7 @@ Outcome rotateFile(const FileSP& file, const Deps& deps) {
 
     // A vault that stores plaintext upstream has nothing under the vault key remotely: only the local copy changes.
     if (hasLocalCopy) return rotateLocalCopy(file, expected, deps, deps.remote->encryptUpstream);
+    if (deps.remote->fetch) return rotateStoredObject(file, expected, current, deps);
     return rotateRemoteObject(file, expected, current, deps);
 }
 
@@ -363,8 +415,10 @@ void BatchResult::merge(const BatchResult& other) {
     deferred += other.deferred;
     conflicts += other.conflicts;
     archived += other.archived;
+    waiting += other.waiting;
     failures.insert(failures.end(), other.failures.begin(), other.failures.end());
     aborted = aborted || other.aborted;
+    if (abortReason.empty()) abortReason = other.abortReason;
 }
 
 BatchResult rotateRange(const std::vector<FileSP>& files, const std::size_t begin, const std::size_t end,
@@ -396,8 +450,8 @@ BatchResult rotateRange(const std::vector<FileSP>& files, const std::size_t begi
         } catch (const SimulatedCrash&) {
             throw;
         } catch (const storage::s3::RequestBudgetExceeded& e) {
-            result.failures.push_back({file->path, e.what()});
             result.aborted = true;
+            result.abortReason = e.what();
             log::Registry::sync()->warn("[KeyRotation] S3 request budget exhausted at {}: {}", log::file(file->id, file->path),
                                         e.what());
             break;
@@ -405,6 +459,9 @@ BatchResult rotateRange(const std::vector<FileSP>& files, const std::size_t begi
             // Its only copy can't be read until someone restores it: not a failure, and one summary line per pass
             // (Local::handleVaultKeyRotation) instead of an error per file.
             ++result.archived;
+            log::Registry::sync()->debug("[KeyRotation] {} waits: {}", log::file(file->id, file->path), e.what());
+        } catch (const Waiting& e) {
+            ++result.waiting;
             log::Registry::sync()->debug("[KeyRotation] {} waits: {}", log::file(file->id, file->path), e.what());
         } catch (const std::exception& e) {
             result.failures.push_back({file->path, e.what()});
@@ -474,6 +531,8 @@ PassResult runPass(const PassDeps& deps) {
 
     if (result.recovery.unresolved == 0 && result.batch.failures.empty() && !result.batch.aborted &&
         result.reconcileError.empty() && result.remaining == 0) {
+        if (deps.behind) result.behind = deps.behind(result.keyVersion);
+        if (!result.behind.empty()) return result;
         deps.finish();
         result.status = PassStatus::Finished;
     }

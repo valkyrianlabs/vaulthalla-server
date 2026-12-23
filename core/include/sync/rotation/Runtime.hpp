@@ -15,9 +15,9 @@ namespace vh::sync::rotation {
 [[nodiscard]] Deps runtimeDeps(const std::shared_ptr<storage::Engine>& engine);
 
 // The pass a sync pass runs for the vault (sync::Local): sidecar recovery, the files on an older key version, the
-// remote index for a cloud vault, finish, and `resealed` telling the journal's observer that the vault's ciphertext was
-// re-sealed (db::query::fs::ChangeLog::notifyResealed; rotation is not journaled). `rotateAll`: the daemon's runs the
-// files on the sync pool; tests run them inline.
+// remote index for a cloud vault, the buckets that still use an older key when there are several, finish, and `resealed`
+// telling the journal's observer that the vault's ciphertext was re-sealed (db::query::fs::ChangeLog::notifyResealed;
+// rotation is not journaled). `rotateAll`: the daemon's runs the files on the sync pool; tests run them inline.
 [[nodiscard]] PassDeps passDeps(const std::shared_ptr<storage::Engine>& engine, std::shared_ptr<const Deps> deps,
                                 std::function<BatchResult(const std::vector<FileSP>&)> rotateAll);
 
@@ -25,10 +25,10 @@ namespace vh::sync::rotation {
 // every rotation pass and once per vault per daemon start.
 RecoveryReport recoverVault(const std::shared_ptr<storage::Engine>& engine, const Deps& deps);
 
-// Cloud vaults that encrypt upstream: remote-index entries still recording an older key version for an object that
-// rotation re-encrypted (same content hash as its files row, row on keyVersion) are updated to the row's IV and
-// version, and the manifest is republished. Without this a later index-only download would copy the stale IV back
-// into the files row. Throws when the manifest could not be published.
+// Cloud vaults that encrypt upstream, in the older layouts (an opaque_v1 upload records its own row): remote-index
+// entries still recording an older key version for an object that rotation re-encrypted (same content hash as its files
+// row, row on keyVersion) are updated to the row's IV and version, and the manifest is republished. Without this a later
+// index-only download would copy the stale IV back into the files row. Throws when the manifest could not be published.
 void reconcileRemoteIndex(const std::shared_ptr<storage::Engine>& engine, unsigned int keyVersion);
 
 }

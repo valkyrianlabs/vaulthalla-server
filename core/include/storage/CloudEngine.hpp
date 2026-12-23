@@ -138,6 +138,17 @@ namespace vh::storage {
         // the price preflight of every remote read), through a file in `dir` that is gone afterwards. Refused when the
         // disk has no room for it. Throws what a read throws, and what an upload throws.
         void relay(const Remote &to, const std::shared_ptr<vh::fs::model::File> &f, const std::filesystem::path &dir) const;
+        // A key rotation's download of a file that is not on disk: its sealed object from one of `sources` (the price
+        // preflight of every remote read) in the file `target`, whole and authenticated. Returns the generation and key
+        // version it has: the row's, or one of the current key when an interrupted rotation had stored that already and
+        // nothing recorded it (the object's header, bound to the vault and the file, says so). Refused when the disk
+        // has no room for two of it. Throws what a read throws.
+        [[nodiscard]] std::pair<std::string, unsigned int> fetchForRekey(const vh::fs::model::File &f, ReadSources sources,
+                                                                         const std::filesystem::path &target) const;
+        // Where a file's next generation goes first: the buckets that take writes and are synced now, those whose tier
+        // for it can be read at once before the others (`readableOnly`: only those), active before filling ones, then in
+        // the order reads try them.
+        [[nodiscard]] std::vector<const Remote *> storeOrder(const vh::fs::model::File &f, bool readableOnly) const;
         // Reads the file's object of `from` back, whole, and authenticates it as the file's current generation (through a
         // temporary file in `dir`; nothing is kept). Throws IntegrityError when it isn't, and what a read throws.
         void readBack(const Remote &from, const vh::fs::model::File &f, const std::filesystem::path &dir) const;
@@ -315,11 +326,14 @@ namespace vh::storage {
             const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f) const;
         // Steps 1 to 5 of a hydrate: the file's object of `remote` as sealed bytes, whole and authenticated, in the
         // descriptor `open` returns (called once, after the price preflight and the HEAD). Returns their generation and
-        // key version.
+        // key version. `orCurrentKey`: fetchForRekey's.
         [[nodiscard]] std::pair<std::string, unsigned int> fetchSealedCopy(const Remote &remote,
                                                                            const vh::fs::model::File &f,
                                                                            const std::filesystem::path &target,
-                                                                           const std::function<int()> &open) const;
+                                                                           const std::function<int()> &open,
+                                                                           bool orCurrentKey = false) const;
+        // By read_rank, then the lowest catalogue price of a download, then as they are.
+        void sortForReading(std::vector<const Remote *> &remotes) const;
         // With several remotes: the object the index names is gone from the bucket, or isn't what was stored there. Its
         // row and baseline go, so the remote's next pass sends the file again.
         void noteCopyLost(const Remote &remote, const vh::fs::model::File &f, const char *why) const;
@@ -382,6 +396,9 @@ namespace vh::storage {
         // header, authenticated against this vault and the uid). Throws IntegrityError when it doesn't authenticate.
         [[nodiscard]] std::pair<std::string, unsigned int> opaqueObjectGeneration(
             const Remote &remote, const crypto::id::ObjectUid &uid) const;
+        // The same from the header's bytes.
+        [[nodiscard]] std::pair<std::string, unsigned int> opaqueHeaderGeneration(
+            std::span<const uint8_t> header, const crypto::id::ObjectUid &uid) const;
         // opaque_v1: what goes up as o/<uid> must be readable as o/<uid>: its header (the first 120 bytes) must
         // authenticate as this vault's, this generation's and this file's (storage::IntegrityError otherwise, before
         // any request).

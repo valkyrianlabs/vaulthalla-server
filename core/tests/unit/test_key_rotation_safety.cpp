@@ -209,6 +209,10 @@ protected:
             if (failReseal.contains(f->path.string())) throw std::runtime_error("injected re-encryption failure");
             return keys.reseal(ciphertext, f);
         };
+        d.crypto.resealFile = [this](const stdfs::path& from, const stdfs::path& to, const FileSP& f) {
+            if (failReseal.contains(f->path.string())) throw std::runtime_error("injected re-encryption failure");
+            spit(to, keys.reseal(slurp(from), f));
+        };
         d.crypto.seal = [this](const Bytes& plaintext, const FileSP& f) { return keys.seal(plaintext, f); };
         d.crypto.open = [this](const Bytes& ciphertext, const EncryptionState& s) { return keys.open(ciphertext, s); };
         d.crypto.fileAuthenticates = [this](const stdfs::path& p, const EncryptionState& s) {
@@ -217,7 +221,7 @@ protected:
         d.crypto.bufferAuthenticates = [this](const Bytes& b, const EncryptionState& s) {
             return keys.bufferAuthenticates(b, s);
         };
-        d.catalog.commit = [this](const fs::model::File& f, const EncryptionState& expected, bool) {
+        d.catalog.commit = [this](const fs::model::File& f, const EncryptionState& expected, std::optional<uint32_t>) {
             auto& row = rows.at(f.path.string());
             if (!(row == expected)) return false;
             row = rotation::stateOf(f);
@@ -238,6 +242,11 @@ protected:
                 ++uploads;
                 objects[f->path.string()] = {bytes, isCiphertext ? std::make_optional(rotation::stateOf(*f))
                                                                  : std::nullopt};
+            };
+            remote.store = [this](const FileSP& f, const stdfs::path& sealed, bool) {
+                ++uploads;
+                objects[f->path.string()] = {slurp(sealed), rotation::stateOf(*f)};
+                return 1u;
             };
             d.remote = remote;
         }
