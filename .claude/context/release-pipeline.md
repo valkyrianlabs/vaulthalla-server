@@ -162,6 +162,10 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
 - A failed `publish-debian`/`github-release`/`finalize`/`docs-publish`: **Re-run failed jobs**, within 7 days (the
   run's cache entries are evicted after that). The artifact is
   reused, `publish-deb` and `github-release` skip what is already live with identical bytes.
+- `docs-publish` failed on the docs themselves (the site rejects a sync with a warning, a broken link or an unclosed block,
+  which `pmdocs validate` doesn't all find): a re-run fails again, as it takes the tag's docs. Fix them on `main` and run
+  `docs.yml` by hand (`gh workflow run docs.yml`). Only while `main` documents nothing unreleased; otherwise run it on a
+  branch cut from the tag, if the site accepts that branch.
 - Never "Re-run all jobs" after `publish-debian` uploaded: a rebuild may produce different bytes, which publication
   refuses by design (exit 3). Cut a new patch version instead.
 - Until `finalize` succeeds, `main` keeps the populated `_NEXT` files and the old history, so a failed release changes

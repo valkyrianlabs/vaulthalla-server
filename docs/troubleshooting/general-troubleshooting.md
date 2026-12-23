@@ -169,8 +169,8 @@ site: add this line to its `location /download` block, then run `sudo nginx -t &
 proxy_read_timeout 3600s;
 ```
 
-Another proxy or a CDN in front has a limit of its own. [Keeping the folder on the
-server](/vaults/s3-r2-vaults#what-stays-on-this-servers-disk) avoids the wait.
+Another proxy or a CDN in front has a limit of its own.
+[Keeping the folder on the server](/vaults/s3-r2-vaults#what-stays-on-this-servers-disk) avoids the wait.
 
 ## S3 Or R2 Vault Cannot Connect
 
