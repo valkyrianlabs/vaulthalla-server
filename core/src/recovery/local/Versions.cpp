@@ -333,7 +333,9 @@ Pending retain(const storage::Engine& engine, const fs::model::File& prior, cons
     }
 
     bool upstream = options.upstream && engine.type() == storage::StorageType::Cloud &&
-                    reason != Reason::Download && reason != Reason::Conflict;
+                    reason != Reason::Download && reason != Reason::Conflict &&
+                    // The backlog has one bucket's history to keep in order; with several the version stays local.
+                    static_cast<const storage::CloudEngine&>(engine).remotes().size() < 2;
     if (upstream && reason == Reason::Delete) upstream = deletePropagatesUpstream(engine);
 
     auto& g = p.generation_;

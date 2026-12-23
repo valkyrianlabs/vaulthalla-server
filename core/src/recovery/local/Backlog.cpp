@@ -427,7 +427,7 @@ SettleReport settleOrphaned(const storage::CloudEngine& engine, const std::size_
     SettleReport report;
     if (!engine.vault || maxRows == 0) return report;
     const auto vaultId = engine.vault->id;
-    if (!mayHaveBacklog(vaultId)) return report;
+    if (!mayHaveBacklog(vaultId) || engine.remotes().size() > 1) return report;   // no backlog forms with several
 
     const auto versioning = provider::bucketVersioningForVault(vaultId, now);
     const bool keepsHistory = versioning.keepsHistory();

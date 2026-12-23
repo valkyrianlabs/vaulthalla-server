@@ -1,4 +1,5 @@
 #include "recovery/provider/Restore.hpp"
+#include "vault/Remotes.hpp"
 #include "crypto/SecretKey.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "recovery/local/Backlog.hpp"
@@ -33,6 +34,7 @@
 #include "storage/PlaintextReader.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/Controller.hpp"
 #include "sync/events/Subscriptions.hpp"
@@ -81,13 +83,8 @@ constexpr uint64_t kRestoreGcmTag = 16;
 constexpr uint64_t kRestoreErrorSlack = 64 * 1024;
 constexpr const char* kRestoreOperation = "recovery_restore";
 
-std::string unquoted(std::string etag) {
-    if (etag.size() >= 2 && etag.front() == '"' && etag.back() == '"') etag = etag.substr(1, etag.size() - 2);
-    return etag;
-}
-
 bool sameEtag(const std::optional<std::string>& a, const std::optional<std::string>& b) {
-    return a && b && !a->empty() && unquoted(*a) == unquoted(*b);
+    return a && b && !a->empty() && storage::s3::etag::unquoted(*a) == storage::s3::etag::unquoted(*b);
 }
 
 std::string isoTime(const std::time_t t) {
@@ -654,6 +651,7 @@ PlanItem planFor(const std::shared_ptr<storage::CloudEngine>& engine, const db::
 Plan planOne(const std::shared_ptr<storage::CloudEngine>& engine, const uint64_t versionRowId,
              const std::optional<std::filesystem::path>& destination) {
     if (!engine || !engine->vault) throw std::invalid_argument("a restore plan needs a cloud vault engine");
+    vault::remotes::requireAtMostOne(engine->vault->id, engine->remotes().size(), "a restore from provider versions");
     const auto row = db::query::recovery::ObjectVersion::get(static_cast<int64_t>(versionRowId));
     if (!row || row->remote_id != engine->onlyRemote().ref().id || versions::isInternalKey(row->object_key))
         throw std::invalid_argument("no such provider version in this vault");
@@ -672,6 +670,8 @@ Plan planOne(const std::shared_ptr<storage::CloudEngine>& engine, const uint64_t
 
 Plan planAt(const std::shared_ptr<storage::CloudEngine>& engine, const std::filesystem::path& path, const std::time_t at,
             const std::optional<std::filesystem::path>& destination, const bool prune, const unsigned int limit) {
+    if (engine && engine->vault)
+        vault::remotes::requireAtMostOne(engine->vault->id, engine->remotes().size(), "a restore from provider versions");
     const restore_detail::PlanContext ctx(engine);
     const auto vaultId = engine->vault->id;
     const auto root = path.empty() ? std::filesystem::path("/") : path.lexically_normal();
@@ -761,6 +761,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
     namespace d = restore_detail;
     namespace s3 = storage::s3;
     if (!engine || !engine->vault) throw std::invalid_argument("a provider restore needs a cloud vault engine");
+    vault::remotes::requireAtMostOne(engine->vault->id, engine->remotes().size(), "a restore from provider versions");
     const auto vaultId = engine->vault->id;
     const auto hooks = d::defaultedHooks(options.hooks);
     RestoreOutcome out;

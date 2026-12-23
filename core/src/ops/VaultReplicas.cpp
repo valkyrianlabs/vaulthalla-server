@@ -1,5 +1,6 @@
 #include "ops/VaultReplicas.hpp"
 
+#include "vault/Remotes.hpp"
 #include "audit/Trail.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/sync/Manifest.hpp"
@@ -40,6 +41,7 @@ std::shared_ptr<storage::CloudEngine> manifestEngine(const unsigned int vaultId,
     if (!engine->opaqueLayout())
         throw Conflict(fmt::format("{}: vault {} has no encrypted manifest (opaque_v1); only such a vault is replicated",
                                    what, vaultId));
+    vault::remotes::requireAtMostOne(vaultId, engine->remotes().size(), what);
     return engine;
 }
 

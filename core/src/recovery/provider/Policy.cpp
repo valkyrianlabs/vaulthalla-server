@@ -1,5 +1,6 @@
 #include "recovery/provider/Policy.hpp"
 
+#include "vault/Remotes.hpp"
 #include "db/query/vault/APIKey.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Manager.hpp"
@@ -122,6 +123,7 @@ std::optional<VaultBucket> bucketForVault(const uint32_t vaultId) {
     if (!deps.storageManager) return std::nullopt;
     const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(deps.storageManager->getVault(vaultId));
     if (!s3) return std::nullopt;
+    vault::remotes::requireAtMostOne(vaultId, s3->remotes.size(), "provider versioning");
     VaultBucket out;
     out.vault_id = vaultId;
     out.bucket = s3->onlyRemote().bucket;

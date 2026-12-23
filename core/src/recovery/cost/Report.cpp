@@ -1,5 +1,6 @@
 #include "recovery/cost/Report.hpp"
 
+#include "vault/Remotes.hpp"
 #include "config/Registry.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/recovery/ObjectVersion.hpp"
@@ -131,6 +132,7 @@ Inputs gather(const uint32_t vaultId, const GatherOptions& options, const std::t
         in.unpriced_reason = "provider versioning applies to S3 vaults only";
         return in;
     }
+    vault::remotes::requireAtMostOne(vaultId, s3->remotes.size(), "the cost of provider versioning");
     in.bucket = s3->onlyRemote().bucket;
     in.history = db::query::recovery::ObjectVersion::noncurrentSummary(s3->refOf(s3->onlyRemote()));
 

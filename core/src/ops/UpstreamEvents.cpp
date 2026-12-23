@@ -25,6 +25,7 @@
 #include "sync/events/Event.hpp"
 #include "sync/events/Ingest.hpp"
 #include "sync/events/Subscriptions.hpp"
+#include "vault/Remotes.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -58,6 +59,7 @@ std::shared_ptr<vault::model::S3Vault> authorizeVault(const Actor& actor, const 
     auto vault = requireS3Vault(vaultId);
     if (!rbac::resolver::Admin::has<EvVaultPerm>({.user = actor, .permission = vaultPerm, .vault_id = vaultId}))
         throw Denied("you do not have permission to manage vault '" + vault->name + "'");
+    vault::remotes::requireSingle(*vault, "event-driven sync");
     if (!rbac::resolver::Admin::has<EvKeyPerm>({.user = actor, .permission = keyPerm, .api_key_id = vault->onlyRemote().api_key_id}))
         throw Denied("you do not have permission to use the API key of vault '" + vault->name + "'");
     return vault;
@@ -224,7 +226,7 @@ std::vector<EventStatus> eventStatus(const Actor& actor, const std::optional<uns
     std::vector<EventStatus> out;
     for (const auto& engine : runtime::Deps::get().storageManager->getEngines()) {
         const auto s3 = engine ? std::dynamic_pointer_cast<vault::model::S3Vault>(engine->vault) : nullptr;
-        if (!s3) continue;
+        if (!s3 || s3->remotes.size() > 1) continue;   // several remotes: refused, and there is no bucket to name
         if (!rbac::resolver::Admin::has<EvVaultPerm>({.user = actor, .permission = EvVaultPerm::View, .vault_id = s3->id}))
             continue;
         try {

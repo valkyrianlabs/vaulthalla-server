@@ -616,8 +616,8 @@ static std::string manifestStatusString(const std::shared_ptr<vh::storage::Engin
     if (!s3 || s3->storage_layout != vh::vault::model::StorageLayout::OpaqueV1) return {};
     const auto st = engine->vault->uid
                         ? vh::ops::cloud_storage::describeReplicas(vl::keykit::toBase32(*engine->vault->uid),
-                                                                   db::query::sync::ManifestApply::status(s3->refOf(s3->onlyRemote())))
-                        : db::query::sync::ManifestApply::status(s3->refOf(s3->onlyRemote()));
+                                                                   db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote())))
+                        : db::query::sync::ManifestApply::status(s3->refOf(s3->firstRemote()));
     const auto num = [](const nlohmann::json& v) { return v.is_null() ? std::string("none") : std::to_string(v.get<uint64_t>()); };
     std::ostringstream out;
     out << "\nManifest:\n  root epoch: " << num(st["epoch"]) << " (last own: " << num(st["own_epoch"]) << ")\n";
