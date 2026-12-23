@@ -7,10 +7,13 @@
 #include "audit/Trail.hpp"
 #include "config/Registry.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/sync/TrashPurge.hpp"
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/RecoveryGrants.hpp"
+#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
+#include "db/query/vault/Vault.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
@@ -19,12 +22,17 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "storage/Remote.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "storage/s3/ManifestStore.hpp"
+#include "storage/upstream/Guard.hpp"
 #include "sync/Controller.hpp"
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
+#include "vault/RemoteFill.hpp"
+#include "vault/RemoteRemoval.hpp"
+#include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -34,6 +42,7 @@
 #include <cerrno>
 #include <chrono>
 #include <fcntl.h>
+#include <filesystem>
 #include <map>
 #include <set>
 #include <sys/stat.h>
@@ -117,6 +126,17 @@ nlohmann::json toJson(const Estimate& e) {
             {"trash_without_local_copy", e.trash_without_local_copy}};
 }
 
+nlohmann::json toJson(const Removal& r) {
+    return {{"remote_id", r.remote_id}, {"name", r.name}, {"fetch_first", r.fetch_first}, {"archived_ok", r.archived_ok}};
+}
+
+std::optional<Removal> Row::removal() const {
+    if (!estimate || !estimate->contains("removal")) return std::nullopt;
+    const auto& j = estimate->at("removal");
+    return Removal{.remote_id = j.at("remote_id").get<uint32_t>(), .name = j.at("name").get<std::string>(),
+                   .fetch_first = j.at("fetch_first").get<bool>(), .archived_ok = j.at("archived_ok").get<bool>()};
+}
+
 Estimate estimateFromJson(const nlohmann::json& j) {
     Estimate e;
     const auto u = [&](const char* name) { return j.contains(name) ? j.at(name).get<uint64_t>() : uint64_t{0}; };
@@ -166,6 +186,8 @@ struct Ctx {
     Row row;
     std::shared_ptr<storage::CloudEngine> cloud;    // the vault's live engine until the cutover
     std::shared_ptr<EncryptionManager> em;
+    std::optional<Removal> removal;                 // one of several buckets goes
+    const storage::Remote* removing{};              // that one, in `cloud`
     const RunDeps* deps{};
     std::chrono::steady_clock::time_point lastAbortCheck{};
 
@@ -202,7 +224,24 @@ bool localCopyExists(const storage::Engine& engine, const fs::model::File& file)
     return std::filesystem::exists(backingOf(engine, file), ec);
 }
 
-// Brings the content items in line with the vault's live files: an item per file with content; an item whose file's
+// The files to hold here before the switch: a detach needs every live one with content, a removal those no other bucket
+// has. Throws when a removal must not go on.
+std::vector<std::shared_ptr<fs::model::File>> filesToHold(const Ctx& ctx) {
+    if (!ctx.removal) {
+        auto files = AttachQ::liveFiles(ctx.vaultId);
+        std::erase_if(files, [](const auto& f) { return !hasContent(*f); });   // an empty file has no backing bytes
+        return files;
+    }
+    auto plan = remotes::planRemoval(*ctx.cloud, *ctx.removing);
+    auto remote = ctx.removing->row();
+    remote.state = ctx.removing->state();
+    const auto blockers = remotes::removalBlockers(plan, remote, {.fetch_first = ctx.removal->fetch_first,
+                                                                  .archived_ok = ctx.removal->archived_ok});
+    if (!blockers.empty()) throw Refusal(blockers.front().code, blockers.front().text);
+    return std::move(plan.needed);
+}
+
+// Brings the content items in line with filesToHold: an item per file; an item whose file's
 // generation moved (or whose local copy went) is pending again; an item whose file is gone or emptied goes. Returns how
 // many items need work.
 uint64_t planItems(Ctx& ctx) {
@@ -212,8 +251,7 @@ uint64_t planItems(Ctx& ctx) {
 
     uint64_t pending = 0;
     std::set<uint32_t> live;
-    for (const auto& f : AttachQ::liveFiles(ctx.vaultId)) {
-        if (!hasContent(*f)) continue;   // an empty file has no backing bytes
+    for (const auto& f : filesToHold(ctx)) {
         if (!f->object_uid) throw DetachFailed(fmt::format("file {} has no object uid", f->id));
         live.insert(f->id);
         const auto it = current.find(f->id);
@@ -245,7 +283,7 @@ uint64_t planItems(Ctx& ctx) {
 
 // One file held here: fetched from the bucket when it has no local copy, then its local copy authenticated end to end
 // against the generation the catalog records. False when the file moved under the check (a newer generation, or gone):
-// the next pass takes it as it is then.
+// the next pass takes it as it is then. A removal fetches only when that was asked for; the next pass refuses otherwise.
 bool holdLocally(Ctx& ctx, Item& it) {
     auto file = db::query::fs::File::getFileById(*it.file_id);
     if (!file || !hasContent(*file)) return false;
@@ -260,6 +298,7 @@ bool holdLocally(Ctx& ctx, Item& it) {
         return false;
     }
     if (!localCopyExists(*ctx.cloud, *file)) {
+        if (ctx.removal && !ctx.removal->fetch_first) return false;
         file = ctx.cloud->hydrate(file);   // price-preflighted, metered, authenticated before it becomes visible
         if (!file) return false;
         it.hydrated = true;
@@ -398,8 +437,7 @@ unsigned copyEnvelopes(Ctx& ctx) {
 
 Estimate estimateOf(const Ctx& ctx) {
     Estimate e;
-    for (const auto& f : AttachQ::liveFiles(ctx.vaultId)) {
-        if (!hasContent(*f)) continue;
+    for (const auto& f : filesToHold(ctx)) {
         const auto sealed = content::sealedSizeOf(f->size_bytes, f->encryption_iv);
         ++e.files;
         e.bytes += sealed;
@@ -408,6 +446,7 @@ Estimate estimateOf(const Ctx& ctx) {
             e.bytes_remote_only += sealed;
         }
     }
+    if (ctx.removal) return e;   // the rest stays with the vault or is refused
     for (const auto& env : AttachQ::envelopes(ctx.vaultId)) {
         ++e.envelopes;
         if (env.bytes.empty()) ++e.envelopes_to_copy;
@@ -430,8 +469,7 @@ bool localCopiesIntact(Ctx& ctx) {
         if (it.kind == ItemKind::Content && it.file_id && it.state == ItemState::Verified)
             verified.emplace(*it.file_id, std::move(it));
     bool intact = true;
-    for (const auto& f : AttachQ::liveFiles(ctx.vaultId)) {
-        if (!hasContent(*f)) continue;
+    for (const auto& f : filesToHold(ctx)) {
         const auto it = verified.find(f->id);
         std::error_code ec;
         const auto size = std::filesystem::file_size(backingOf(*ctx.cloud, *f), ec);
@@ -459,7 +497,53 @@ Ctx makeCtx(const Row& row, const RunDeps& deps) {
     if (!ctx.cloud) throw Refusal("not_s3", "the vault is not an S3 vault: only an S3 vault detaches its remote");
     ctx.em = ctx.cloud->encryptionManager;
     if (!ctx.em) throw DetachFailed("the vault's encryption key is not loaded");
+    ctx.removal = row.removal();
+    if (!ctx.removal) return ctx;
+    for (const auto& remote : ctx.cloud->remotes())
+        if (remote->ref().id == ctx.removal->remote_id) ctx.removing = remote.get();
+    if (!ctx.removing || ctx.cloud->remotes().size() < 2)
+        throw DetachFailed("the vault no longer has that bucket beside another one");
+    if (ctx.removing->syncs()) ctx.removing->setState(model::RemoteState::Removing);   // no pass starts any more
     return ctx;
+}
+
+// A removal that failed or was aborted: the bucket's passes go on. A paused one was never set to removing.
+void resumePasses(const uint32_t vaultId, const Removal& removal) {
+    const auto& manager = runtime::Deps::get().storageManager;
+    const auto engine = manager ? std::dynamic_pointer_cast<storage::CloudEngine>(manager->getEngine(vaultId)) : nullptr;
+    const auto vault = std::dynamic_pointer_cast<model::S3Vault>(db::query::vault::Vault::getVault(vaultId));
+    if (!vault) return;
+    for (const auto& row : vault->remotes) {
+        if (row.id != removal.remote_id || row.state != model::RemoteState::Removing) continue;
+        const auto before = row.active_at ? model::RemoteState::Active : model::RemoteState::Filling;
+        bool live = false;
+        if (engine)
+            for (const auto& remote : engine->remotes())
+                if (remote->ref().id == row.id) {
+                    remote->setState(before);
+                    live = true;
+                }
+        if (!live) db::query::vault::Remote::setState(vault->refOf(row), before);
+    }
+}
+
+// What the audit trail and the log call it.
+std::string actionOf(const std::optional<Removal>& removal) {
+    return removal ? "vault.remote.remove" : "vault.remote.detach";
+}
+
+// After the cutover: the gate of what is gone, and the engine without it.
+void switchOver(const uint32_t vaultId, const std::optional<Removal>& removal, const RunDeps& deps) {
+    if (!removal) {
+        storage::remote_access::forgetVault(vaultId);   // its row went with the S3 binding
+    } else {
+        const model::RemoteRef gone{.vault_id = vaultId, .id = removal->remote_id};
+        storage::remote_access::close(gone);
+        std::error_code ec;
+        std::filesystem::remove_all(remotes::stagingDir(gone), ec);
+    }
+    if (deps.swapEngine) deps.swapEngine(vaultId);
+    if (removal) db::query::sync::TrashPurge::finish(vaultId);   // what waited for this bucket only
 }
 
 struct DetachLease {
@@ -483,7 +567,7 @@ bool rotationOrSalvageRunning(const Ctx& ctx) {
 }
 
 // After the cutover committed (also after a restart found the row in cutover): the engine swap, then done.
-void finishCutover(const uint32_t vaultId, const RunDeps& deps, RunResult& result) {
+void finishCutover(const uint32_t vaultId, const std::optional<Removal>& removal, const RunDeps& deps, RunResult& result) {
     result.state = State::Cutover;
     try {
         const DetachLease lease(deps, vaultId);
@@ -491,15 +575,15 @@ void finishCutover(const uint32_t vaultId, const RunDeps& deps, RunResult& resul
             result.busy = true;
             return;
         }
-        storage::remote_access::forgetVault(vaultId);
-        if (deps.swapEngine) deps.swapEngine(vaultId);
+        switchOver(vaultId, removal, deps);
         if (deps.afterStep) deps.afterStep("swapped");
         Q::markDone(vaultId);
         result.state = State::Done;
-        log::Registry::cloud()->info("[RemoteDetach] Vault {}: detached; it is a local vault from here on, and its "
-                                     "bucket was left in place", vaultId);
+        log::Registry::cloud()->info("[RemoteDetach] Vault {}: {}, and the bucket was left in place", vaultId,
+                                     removal ? "remote " + removal->name + " is removed"
+                                             : "detached; it is a local vault from here on");
     } catch (const std::exception& e) {
-        // The vault is a local vault already: the swap is retried, never rolled back.
+        // The database has switched already: the swap is retried, never rolled back.
         try {
             Q::setError(vaultId, std::string("after the cutover: ") + e.what());
         } catch (const std::exception&) {
@@ -508,16 +592,17 @@ void finishCutover(const uint32_t vaultId, const RunDeps& deps, RunResult& resul
     }
 }
 
-void recordFailure(const uint32_t vaultId, const std::string& what, RunResult& result) {
+void recordFailure(const uint32_t vaultId, const std::optional<Removal>& removal, const std::string& what, RunResult& result) {
     Q::setState(vaultId, State::Failed, what);
     result.state = State::Failed;
     result.error = what;
-    vh::audit::record({.action = "vault.remote.detach.failed", .outcome = vh::audit::Outcome::Failure,
+    if (removal) resumePasses(vaultId, *removal);
+    vh::audit::record({.action = actionOf(removal) + ".failed", .outcome = vh::audit::Outcome::Failure,
                        .actor_id = std::nullopt, .actor = "RemoteAttachService", .vault_id = vaultId,
                        .entry_id = std::nullopt, .details = nlohmann::json::object()},
-                      fmt::format("[RemoteDetach] Vault {}: detaching the remote failed before the cutover; the vault "
-                                  "is still an S3 vault and syncs as before (vh vault remote status {} names the reason)",
-                                  vaultId, vaultId));
+                      fmt::format("[RemoteDetach] Vault {}: {} failed before the cutover; the vault keeps its bucket and "
+                                  "syncs as before (vh vault remote status {} names the reason)", vaultId,
+                                  removal ? "removing remote " + removal->name : "detaching the remote", vaultId));
 }
 
 }
@@ -597,8 +682,9 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
     if (!row) throw std::invalid_argument("the vault has no remote detach");
     result.state = row->state;
     if (row->state == State::Done || row->state == State::Failed || row->state == State::Aborted) return result;
+    const auto removal = row->removal();
     if (row->state == State::Cutover) {
-        d::finishCutover(vaultId, deps, result);
+        d::finishCutover(vaultId, removal, deps, result);
         return result;
     }
     if (row->abort_requested_at) return result;   // the service aborts it
@@ -611,9 +697,9 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
             if (round == 4) throw d::DetachFailed("the vault kept changing under the detach (files changed or lost "
                                                   "their local copy between the checks)");
             if (!verified) {
-                requireVaultReady(*ctx->cloud);
+                if (!removal) requireVaultReady(*ctx->cloud);
                 (void)d::planItems(*ctx);
-                (void)d::copyEnvelopes(*ctx);
+                if (!removal) (void)d::copyEnvelopes(*ctx);
                 if (ctx->row.state == State::Preparing) d::Q::setEstimate(vaultId, toJson(d::estimateOf(*ctx)));
                 ctx->step("prepared");
 
@@ -626,7 +712,7 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
                     d::hydratePending(*ctx);
                     ctx->step("pass:" + std::to_string(pass));
                 }
-                (void)d::copyEnvelopes(*ctx);   // versions wrapped meanwhile
+                if (!removal) (void)d::copyEnvelopes(*ctx);   // versions wrapped meanwhile
                 ctx->step("hydrated");
                 d::Q::setState(vaultId, State::Verifying);
                 d::Q::markVerified(vaultId);
@@ -636,13 +722,13 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
             // The final check, the cutover and the engine swap: one hold of the vault's pass lease, so no sync pass
             // can evict, index or fetch anything in between.
             const d::DetachLease lease(deps, vaultId);
-            if (!lease.held || d::rotationOrSalvageRunning(*ctx)) {
+            if (!lease.held || (!removal && d::rotationOrSalvageRunning(*ctx))) {
                 result.state = State::Verifying;
                 result.busy = true;
                 return result;
             }
             ctx->checkpoint();
-            requireVaultReady(*ctx->cloud);
+            if (!removal) requireVaultReady(*ctx->cloud);
             const auto moved = d::planItems(*ctx);
             if (moved > 0 || !d::localCopiesIntact(*ctx)) {
                 d::Q::clearVerified(vaultId);
@@ -651,24 +737,28 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
                 verified = false;
                 continue;
             }
-            (void)d::copyEnvelopes(*ctx);
+            if (!removal) (void)d::copyEnvelopes(*ctx);
             ctx->step("checked");
-            const auto outcome = d::Q::cutover(vaultId);
+            const auto outcome = !removal
+                ? d::Q::cutover(vaultId)
+                : d::Q::cutoverRemoval(ctx->removing->ref(), storage::upstream::identityFor(*ctx->removing->apiKey(),
+                                                                                            ctx->row.bucket).provider);
             if (!outcome.done) throw d::DetachFailed("cutover refused: " + outcome.refused);
-            vh::audit::record({.action = "vault.remote.detach.cutover", .outcome = vh::audit::Outcome::Success,
+            vh::audit::record({.action = d::actionOf(removal) + ".cutover", .outcome = vh::audit::Outcome::Success,
                                .actor_id = std::nullopt, .actor = "RemoteAttachService", .vault_id = vaultId,
                                .entry_id = std::nullopt,
                                .details = {{"bucket", ctx->row.bucket},
                                            {"gateway_local", outcome.gateway_flipped},
                                            {"bucket_unbound", outcome.bucket_unbound},
                                            {"backlog_skipped", static_cast<int64_t>(outcome.backlog_skipped)}}},
-                              fmt::format("[RemoteDetach] Vault {} cut over to local storage: every file is held here; "
-                                          "bucket '{}' was left in place", vaultId, ctx->row.bucket));
-            storage::remote_access::forgetVault(vaultId);   // its row went with the S3 binding
+                              fmt::format("[RemoteDetach] Vault {} {}; bucket '{}' was left in place", vaultId,
+                                          removal ? "no longer uses remote " + removal->name + ": every file is held here or "
+                                                    "in its other buckets"
+                                                  : "cut over to local storage: every file is held here", ctx->row.bucket));
             ctx->step("cutover");
             result.state = State::Cutover;
             try {
-                if (deps.swapEngine) deps.swapEngine(vaultId);
+                d::switchOver(vaultId, removal, deps);
                 ctx->step("swapped");
                 d::Q::markDone(vaultId);
                 result.state = State::Done;
@@ -683,7 +773,7 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
         result.state = d::Q::get(vaultId).value_or(*row).state;
         return result;
     } catch (const Refusal& e) {
-        d::recordFailure(vaultId, e.code() + ": " + e.what(), result);
+        d::recordFailure(vaultId, removal, e.code() + ": " + e.what(), result);
         return result;
     } catch (const std::exception& e) {
         if (const auto now = d::Q::get(vaultId); now && !beforeCutover(now->state)) {
@@ -691,7 +781,7 @@ RunResult run(const uint32_t vaultId, const RunDeps& deps) {
             result.error = e.what();
             return result;
         }
-        d::recordFailure(vaultId, e.what(), result);
+        d::recordFailure(vaultId, removal, e.what(), result);
         return result;
     }
 }
@@ -723,6 +813,8 @@ AbortResult runAbort(const uint32_t vaultId) {
     if (!row) throw std::invalid_argument("the vault has no remote detach");
     if (!beforeCutover(row->state)) throw std::runtime_error("the detach has cut over (or was aborted): nothing to abort");
     d::Q::setState(vaultId, State::Failed, "abort in progress");
+    const auto removal = row->removal();
+    if (removal) d::resumePasses(vaultId, *removal);
 
     // Envelope bytes this detach copied into the database: cleared again where the bucket's copy reads back equal.
     std::shared_ptr<storage::CloudEngine> cloud;
@@ -750,13 +842,14 @@ AbortResult runAbort(const uint32_t vaultId) {
     }
     d::Q::finishAbort(vaultId);
     out.state = State::Aborted;
-    vh::audit::record({.action = "vault.remote.detach.aborted", .outcome = vh::audit::Outcome::Success,
+    vh::audit::record({.action = d::actionOf(removal) + ".aborted", .outcome = vh::audit::Outcome::Success,
                        .actor_id = row->abort_requested_by, .actor = "RemoteAttachService", .vault_id = vaultId,
                        .entry_id = std::nullopt,
                        .details = {{"envelopes_cleared", static_cast<int64_t>(out.envelopes_cleared)},
                                    {"envelopes_kept", static_cast<int64_t>(out.envelopes_kept)}}},
-                      fmt::format("[RemoteDetach] Vault {}: detach aborted; the vault is still an S3 vault, the local "
-                                  "copies it fetched stay", vaultId));
+                      fmt::format("[RemoteDetach] Vault {}: {} aborted; the vault keeps its bucket, and the local copies "
+                                  "that were fetched stay", vaultId,
+                                  removal ? "the removal of remote " + removal->name : "detach"));
     return out;
 }
 

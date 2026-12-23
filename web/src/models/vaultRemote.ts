@@ -81,5 +81,6 @@ export const remoteSummaryLabel = (remote: string | null | undefined): string =>
   if (remote === 'attached') return 'Remote storage attached'
   if (remote.startsWith('attaching:')) return `Attaching remote storage (${phaseLabel(remote.slice(10)).toLowerCase()})`
   if (remote.startsWith('detaching:')) return `Detaching remote storage (${phaseLabel(remote.slice(10)).toLowerCase()})`
+  if (remote.startsWith('removing:')) return 'Taking one of the buckets away'
   return remote
 }

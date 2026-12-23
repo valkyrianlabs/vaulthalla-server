@@ -1,5 +1,6 @@
 // The buckets of a vault for operators (design/storage/several-buckets.md §3 to §6): `vh vault remote add | list | set`
-// and ws vault.remote.add | .list | .set, how every command names one of several buckets, and what pausing one means.
+// and ws vault.remote.add | .list | .set, how every command names one of several buckets, what pausing one means, and taking
+// one away again (`vh vault remote remove`, vault.remote.remove).
 // Bucket A is AWS-like, bucket B Backblaze-like (no conditional PUTs, no storage tiers).
 
 #include "../helpers/db_suite.hpp"
@@ -15,6 +16,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/rbac/role/Admin.hpp"
+#include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/Filesystem.hpp"
@@ -34,6 +36,7 @@
 #include "stats/model/SystemHealth.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
+#include "storage/PlaintextReader.hpp"
 #include "storage/Remote.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "sync/Cloud.hpp"
@@ -41,6 +44,7 @@
 #include "sync/model/Event.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/RemoteAttach.hpp"
+#include "vault/RemoteDetach.hpp"
 #include "vault/Remotes.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -267,6 +271,44 @@ protected:
             return txn.exec(sql, params).one_field_ref().as<uint64_t>();
         });
     }
+    // `vh vault remote remove … --confirm`, and the background run it hands over to.
+    static vault::remote::detach::RunResult take(const Fixture& f, const std::string& remote, const std::string& more = "") {
+        const auto engine = f.engine();
+        const auto [code, text] = cli("vault remote remove " + f.id() + " " + remote + " --confirm " + f.name + more);
+        EXPECT_EQ(code, 0) << text;
+        return code ? vault::remote::detach::RunResult{} : removal(f);
+    }
+    static vault::remote::detach::RunResult removal(const Fixture& f, const std::function<void(std::string_view)>& step = {}) {
+        const auto engine = f.engine();
+        auto deps = vault::remote::detach::runtimeRunDeps();
+        deps.afterStep = step;
+        return vault::remote::detach::run(f.vault, deps);
+    }
+    static std::string refusal(const Fixture& f, const std::string& remote, const std::string& more = "") {
+        const auto [code, text] = cli("vault remote remove " + f.id() + " " + remote + " --confirm " + f.name + more);
+        EXPECT_NE(code, 0) << text;
+        EXPECT_EQ(rows(f), 2u);
+        return text;
+    }
+    static void evict(const Fixture& f, const std::string& path) {
+        ASSERT_TRUE(std::filesystem::remove(row(f, path)->backing_path)) << path;
+    }
+    static std::string read(const Fixture& f, const std::string& path) {
+        const auto reader = f.engine()->openPlaintextReader(row(f, path), {.remote = storage::RemoteFetchPolicy::Hydrate});
+        const auto bytes = storage::readAll(*reader, 1 << 20);
+        return {bytes.begin(), bytes.end()};
+    }
+    // Rows that name a remote, in whatever table.
+    static uint64_t mentions(const uint32_t remoteId) {
+        return db::Transactions::exec("test_vault_buckets::mentions", [&](pqxx::work& txn) {
+            uint64_t out = 0;
+            for (const auto& r : txn.exec("SELECT table_name FROM information_schema.columns WHERE table_schema = 'public' "
+                                          "AND column_name = 'remote_id'"))
+                out += txn.exec("SELECT count(*) FROM " + txn.quote_name(r[0].as<std::string>()) + " WHERE remote_id = $1",
+                                pqxx::params{remoteId}).one_field_ref().as<uint64_t>();
+            return out;
+        });
+    }
     static std::size_t rows(const Fixture& f) { return db::query::vault::Remote::list(f.vault).size(); }
     static uint64_t audited(const std::string& action, const Fixture& f) {
         EXPECT_TRUE(audit::Trail::instance()->flushNow());
@@ -392,13 +434,16 @@ TEST_F(VaultBucketsTest, BothSurfacesAskTheSamePermissions) {
         same("set", "vault remote set " + f.id() + " b2 --read-rank 3", [&] {
             (void)WsKeys::remoteSet(json{{"vault_id", f.vault}, {"remote_id", remoteId}, {"read_rank", 3}}, session);
         });
+        same("remove", "vault remote remove " + f.id() + " b2", [&] {
+            (void)WsKeys::remoteRemove(json{{"vault_id", f.vault}, {"remote_id", remoteId}}, session);
+        });
     }
-    EXPECT_GE(allowed, 3u);
-    EXPECT_GE(refused, 3u);
+    EXPECT_GE(allowed, 4u);
+    EXPECT_GE(refused, 4u);
 }
 
 TEST_F(VaultBucketsTest, OnlyStartingAsksForAStepUpAndAgentsNeverChangeBuckets) {
-    const auto f = fixture();
+    const auto f = fixture(), g = withTwo();
     const auto session = test::parity::ws(superUser);
     session->tokens->refreshToken = std::make_shared<auth::model::RefreshToken>();
     session->tokens->refreshToken->jti = "vb-jti-" + tag();
@@ -411,12 +456,18 @@ TEST_F(VaultBucketsTest, OnlyStartingAsksForAStepUpAndAgentsNeverChangeBuckets) 
         const auth::stepup::Scope scope(session);
         EXPECT_FALSE(WsKeys::remoteAdd(f.payload(), session).at("started").get<bool>());
         EXPECT_THROW((void)WsKeys::remoteAdd(start, session), ops::StepUpRequired);
+        json take{{"vault_id", g.vault}, {"remote_id", g.remote("b2").id}};
+        EXPECT_FALSE(WsKeys::remoteRemove(take, session).at("started").get<bool>());
+        take["confirm"] = g.name;
+        EXPECT_THROW((void)WsKeys::remoteRemove(take, session), ops::StepUpRequired);
     }
     EXPECT_EQ(rows(f), 1u);
+    EXPECT_EQ(g.remote("b2").state, RemoteState::Active);
     {
         const protocols::shell::AgentCallScope agent;
         EXPECT_NE(cli(f.addLine()).second.find("not available to agents"), std::string::npos);
         EXPECT_NE(cli("vault remote set " + f.id() + " aws --pause").second.find("not available to agents"), std::string::npos);
+        EXPECT_NE(cli("vault remote remove " + g.id() + " b2").second.find("not available to agents"), std::string::npos);
         EXPECT_EQ(cli("vault remote list " + f.id()).first, 0);
     }
     EXPECT_EQ(f.remote("aws").state, RemoteState::Active);
@@ -668,6 +719,210 @@ TEST_F(VaultBucketsTest, SettingsAreCheckedAndKept) {
                   .at("remote").at("read_rank"), 2);
     EXPECT_TRUE(WsKeys::remoteSet(json{{"vault_id", f.vault}, {"remote_id", id}, {"read_rank", nullptr}}, session)
                     .at("remote").at("read_rank").is_null());
+}
+
+// ---- taking one away ------------------------------------------------------------------------------------------------
+
+TEST_F(VaultBucketsTest, RemovingReportsFirstAndThenForgetsTheBucketWithoutTouchingIt) {
+    const auto f = withTwo({"/a.txt", "/b.txt"});
+    const auto id = f.remote("b2").id;
+    const auto kept = f.b->keys();
+    ASSERT_GT(mentions(id), 0u);
+    const auto report = cli("vault remote remove " + f.id() + " b2");
+    EXPECT_EQ(report.first, 0) << report.second;
+    EXPECT_NE(report.second.find("Add --confirm " + f.name), std::string::npos) << report.second;
+    EXPECT_NE(report.second.find("Nothing was changed."), std::string::npos) << report.second;
+    EXPECT_NE(cli("vault remote remove " + f.id() + " b2 --confirm someone-else").first, 0);
+    EXPECT_NE(cli("vault remote detach " + f.id() + " --confirm " + f.name).second.find("remove all but one first"),
+              std::string::npos);
+    EXPECT_EQ(f.remote("b2").state, RemoteState::Active);
+    EXPECT_EQ(audited("vault.remote.remove", f), 0u);
+
+    const auto done = take(f, "b2");
+    EXPECT_EQ(done.state, vault::remote::detach::State::Done) << done.error.value_or("");
+    EXPECT_EQ(rows(f), 1u);
+    EXPECT_EQ(mentions(id), 0u);
+    EXPECT_EQ(audited("vault.remote.remove", f), 1u);
+    EXPECT_EQ(audited("vault.remote.remove.cutover", f), 1u);
+    const auto status = cli("vault remote status " + f.id()).second;
+    EXPECT_NE(status.find("removal of remote b2"), std::string::npos) << status;
+    EXPECT_NE(status.find("left in place"), std::string::npos) << status;
+    EXPECT_EQ(status.find("local vault"), std::string::npos) << status;
+
+    write(f, "/c.txt", "later");
+    (void)pass(f, "aws");
+    EXPECT_TRUE(f.a->current(keyOf(f, "/c.txt")));
+    EXPECT_TRUE(f.b->requests().empty()) << "not even a listing";
+    EXPECT_EQ(f.b->keys(), kept);
+    EXPECT_THROW((void)f.b->listObjectKeysPage("", 10), storage::remote_access::Restricted) << "what still knows it, too";
+
+    const auto last = cli("vault remote remove " + f.id() + " aws --confirm " + f.name);
+    EXPECT_NE(last.first, 0);
+    EXPECT_NE(last.second.find("vh vault remote detach"), std::string::npos) << last.second;
+}
+
+// What a vault shows as "its bucket" is the one that is left, and what waited for the other one only is finished.
+TEST_F(VaultBucketsTest, RemovingTheFirstBucketPutsTheOtherInItsPlace) {
+    const auto f = withTwo({"/a.txt", "/gone.txt"});
+    evict(f, "/a.txt");
+    ASSERT_EQ(cli("vault remote set " + f.id() + " aws --pause").first, 0);
+    ASSERT_EQ(cli("fs rm " + f.id() + " /gone.txt").first, 0);
+    for (int i = 0; i < 2; ++i) (void)pass(f, "b2");
+    const auto trashed = [&] {
+        return count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL", pqxx::params{f.vault});
+    };
+    ASSERT_EQ(trashed(), 1u) << "the paused bucket still has it";
+    forget(f);
+
+    const auto done = take(f, "aws");
+    ASSERT_EQ(done.state, vault::remote::detach::State::Done) << done.error.value_or("");
+    EXPECT_EQ(trashed(), 0u);
+    EXPECT_TRUE(f.a->requests().empty()) << "paused or not, it is not asked";
+    const auto seen = WsVaults::get(json{{"id", f.vault}}, test::parity::ws(superUser)).at("vault");
+    EXPECT_EQ(seen.at("bucket"), f.bucketB);
+    EXPECT_EQ(seen.at("api_key_id"), f.keyB);
+    EXPECT_EQ(read(f, "/a.txt"), "content of /a.txt") << "from the bucket that is left";
+    write(f, "/new.txt", "alone");
+    (void)pass(f, "b2");
+    EXPECT_TRUE(f.b->current(keyOf(f, "/new.txt")));
+}
+
+TEST_F(VaultBucketsTest, TheOnlyCopyOfAFileKeepsItsBucketUntilItIsFetched) {
+    const auto f = fixture();
+    write(f, "/only.txt", "in the first bucket alone");
+    write(f, "/here.txt", "on disk too");
+    (void)pass(f, "aws");
+    ASSERT_EQ(cli(f.addLine(" --name b2 --yes")).first, 0);
+    evict(f, "/only.txt");
+    forget(f);
+    const auto text = refusal(f, "aws");
+    EXPECT_NE(text.find("1 file(s)"), std::string::npos) << text;
+    EXPECT_NE(text.find("/only.txt"), std::string::npos) << text;
+    EXPECT_EQ(text.find("/here.txt"), std::string::npos) << text;
+    EXPECT_NE(text.find("--fetch-first"), std::string::npos) << text;
+    EXPECT_EQ(f.remote("aws").state, RemoteState::Active);
+    ASSERT_EQ(cli("vault remote set " + f.id() + " aws --pause").first, 0);
+    EXPECT_NE(refusal(f, "aws", " --fetch-first").find("--resume"), std::string::npos);
+    ASSERT_EQ(cli("vault remote set " + f.id() + " aws --resume").first, 0);
+
+    const auto done = take(f, "aws", " --fetch-first");
+    ASSERT_EQ(done.state, vault::remote::detach::State::Done) << done.error.value_or("");
+    ASSERT_EQ(f.a->requests().size(), 1u);
+    EXPECT_EQ(f.a->requests().front().op, VersionedBucket::Op::Get) << "read once, never written to";
+    EXPECT_EQ(read(f, "/only.txt"), "in the first bucket alone");
+    EXPECT_FALSE(f.b->current(keyOf(f, "/only.txt")));
+
+    // The bucket that is left was still being filled: it goes on, and a mirror it could win is refused until then.
+    EXPECT_NE(codeOf([&] {
+        (void)ops::vaults::update(superUser, {.id = f.vault, .sync = {.strategy = "mirror", .conflict_policy = "keep_remote"}});
+    }).find("still being filled"), std::string::npos);
+    fill(f);
+    EXPECT_TRUE(f.b->current(keyOf(f, "/only.txt")));
+}
+
+TEST_F(VaultBucketsTest, TheOnlyCopyOfATrashedFileOrAnEarlierVersionKeepsItsBucketToo) {
+    const auto f = withTwo({"/a.txt", "/old.txt"});
+    const auto b2 = f.remote("b2").id;
+    evict(f, "/old.txt");
+    const auto key = keyOf(f, "/old.txt");
+    ASSERT_EQ(cli("fs rm " + f.id() + " /old.txt").first, 0);
+    EXPECT_EQ(cliJson("vault remote remove " + f.id() + " b2").at("blockers").size(), 0u) << "the other bucket has it too";
+    db::query::sync::RemoteObjectIndex::deleteKey({.vault_id = f.vault, .id = b2}, key);
+    EXPECT_NE(refusal(f, "aws").find("in the trash"), std::string::npos);
+    for (const auto* remote : {"aws", "b2"}) (void)pass(f, remote);   // the trash is emptied
+    EXPECT_EQ(cliJson("vault remote remove " + f.id() + " aws").at("blockers").size(), 0u);
+
+    db::Transactions::exec("test_vault_buckets::version", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO file_versions (vault_id, file_id, version_number, size_bytes, path, rel_path, origin, "
+                 "upstream_state, upstream_key, upstream_version_id) VALUES ($1, $2, 99, 5, '/a.txt', 'a.txt', 'version', "
+                 "'sent', 'o/x', 'v1')", pqxx::params{f.vault, row(f, "/a.txt")->id});
+    });
+    EXPECT_NE(refusal(f, "aws", " --fetch-first").find("earlier version"), std::string::npos);
+    EXPECT_EQ(cliJson("vault remote remove " + f.id() + " b2").at("blockers").size(), 0u) << "it was sent before b2 was there";
+}
+
+TEST_F(VaultBucketsTest, OnlyArchivedCopiesLeftIsConfirmedByName) {
+    const auto f = withTwo({"/tapes.mkv"}, "deep_archive");
+    ASSERT_TRUE(f.a->current(keyOf(f, "/tapes.mkv"))->archived());
+    EXPECT_EQ(cliJson("vault remote remove " + f.id() + " b2").at("blockers").size(), 0u) << "it is on disk";
+    evict(f, "/tapes.mkv");
+    const auto report = cliJson("vault remote remove " + f.id() + " b2");
+    ASSERT_EQ(report.at("blockers").size(), 1u);
+    EXPECT_EQ(report.at("blockers").at(0).at("code"), "only_archived_copies");
+    EXPECT_EQ(report.at("plan").at("only_archived").at("paths"), json::array({"/tapes.mkv"}));
+    EXPECT_NE(refusal(f, "b2").find("--archived-ok"), std::string::npos);
+    EXPECT_EQ(cliJson("vault remote remove " + f.id() + " aws").at("blockers").size(), 0u) << "B2 can be read";
+    EXPECT_EQ(take(f, "b2", " --archived-ok").state, vault::remote::detach::State::Done);
+    EXPECT_TRUE(f.b->requests().empty());
+}
+
+// Whatever state it is in, and whether it answers or not.
+TEST_F(VaultBucketsTest, AMistakenAddCanAlwaysBeUndone) {
+    for (const std::string how : {"filling", "paused", "restricted"}) {
+        SCOPED_TRACE(how);
+        const auto f = fixture();
+        write(f, "/a.txt", "alpha");
+        (void)pass(f, "aws");
+        ASSERT_EQ(cli(f.addLine(" --name b2 --yes")).first, 0);
+        if (how == "paused") {
+            ASSERT_EQ(cli("vault remote set " + f.id() + " b2 --pause").first, 0);
+        } else if (how == "restricted") {
+            ASSERT_EQ(cli("vault remote access " + f.id() + " --set none --remote b2").first, 0);
+        }
+        forget(f);
+        f.b->failNext(VersionedBucket::Op::Any, VersionedBucket::Failure::Http503, 200);
+        const auto done = take(f, "b2");
+        EXPECT_EQ(done.state, vault::remote::detach::State::Done) << done.error.value_or("");
+        EXPECT_EQ(rows(f), 1u);
+        EXPECT_TRUE(f.b->requests().empty());
+    }
+}
+
+TEST_F(VaultBucketsTest, ARemovalWaitsForPassesAndGoesOnAfterACrashOrAFailure) {
+    namespace rd = vault::remote::detach;
+    const auto f = fixture();
+    write(f, "/a.txt", "alpha");
+    (void)pass(f, "aws");
+    ASSERT_EQ(cli(f.addLine(" --name b2 --yes")).first, 0);   // /a.txt is on disk and in aws only
+    const auto aws = f.engine()->s3Vault()->refOf(f.remote("aws")), b2 = f.engine()->s3Vault()->refOf(f.remote("b2"));
+    const auto& controller = runtime::Deps::get().syncController;
+    const auto backing = row(f, "/a.txt")->backing_path;
+    const auto good = std::filesystem::temp_directory_path() / ("vb_copy_" + tag());
+    std::filesystem::copy_file(backing, good);
+    std::filesystem::resize_file(backing, std::filesystem::file_size(backing) - 1);
+
+    // The copy that would be the only one is damaged: nothing goes, and the bucket is used as before.
+    const auto damaged = take(f, "aws");
+    EXPECT_EQ(damaged.state, rd::State::Failed);
+    EXPECT_EQ(f.remote("aws").state, RemoteState::Active);
+    EXPECT_EQ(storage::remote_access::mode(aws), storage::remote_access::Mode::Full);
+    EXPECT_NE(cli("vault remote status " + f.id()).second.find("syncs as before"), std::string::npos);
+    std::filesystem::copy_file(good, backing, std::filesystem::copy_options::overwrite_existing);
+    std::filesystem::remove(good);
+
+    // Started again beside a running pass: it waits, and writes to the bucket have stopped already.
+    ASSERT_TRUE(controller->tryAcquirePass(b2));
+    EXPECT_TRUE(take(f, "aws").busy);
+    EXPECT_EQ(f.remote("aws").state, RemoteState::Removing);
+    EXPECT_EQ(storage::remote_access::mode(aws), storage::remote_access::Mode::ReadOnly);
+    EXPECT_NE(cli("vault remote set " + f.id() + " aws --resume").second.find("is being removed"), std::string::npos);
+    controller->releasePass(b2);
+
+    // Aborted: it is used again.
+    ASSERT_EQ(cli("vault remote abort " + f.id() + " --confirm " + f.name).first, 0);
+    (void)rd::runAbort(f.vault);
+    EXPECT_EQ(f.remote("aws").state, RemoteState::Active);
+    EXPECT_EQ(audited("vault.remote.remove.aborted", f), 1u);
+
+    // A crash right after the database switched: the next run brings the engine in line.
+    ASSERT_EQ(cli("vault remote remove " + f.id() + " aws --confirm " + f.name).first, 0);
+    const auto crashed = removal(f, [](const std::string_view step) {
+        if (step == "cutover") throw std::runtime_error("crash");
+    });
+    EXPECT_EQ(crashed.state, rd::State::Cutover);
+    EXPECT_EQ(removal(f).state, rd::State::Done);
+    EXPECT_EQ(rows(f), 1u);
+    EXPECT_EQ(f.engine()->remotes().size(), 1u);
 }
 
 }

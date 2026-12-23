@@ -1,6 +1,6 @@
 // `vh vault remote attach | detach | status | abort`: the CLI adapter for ops::vault_remote, turning a local vault into
 // an S3/R2 vault in place and back (vault/RemoteAttach.hpp, vault/RemoteDetach.hpp, design/storage/attach-remote.md).
-// `add | list | set | access`: its buckets, one by one (design/storage/several-buckets.md).
+// `add | list | set | remove | access`: its buckets, one by one (design/storage/several-buckets.md).
 
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/commands/helpers.hpp"
@@ -41,7 +41,8 @@ std::string when(const std::time_t t) {
 
 std::string detachText(const vrops::Status& s) {
     const auto& r = *s.detach;
-    std::string out = "  detach\n";
+    const auto removal = r.removal();
+    std::string out = removal ? "  removal of remote " + removal->name + "\n" : "  detach\n";
     out += fmt::format("  state:         {}\n", rd::to_string(r.state));
     out += fmt::format("  bucket:        {} (left in place)\n", r.bucket);
     out += fmt::format("  started:       {} (attempt {})\n", when(r.started_at), r.attempts + 1);
@@ -73,6 +74,21 @@ std::string detachText(const vrops::Status& s) {
     if (r.abort_requested_at && !r.aborted_at) out += fmt::format("  abort asked:   {}\n", when(*r.abort_requested_at));
     if (r.aborted_at) out += fmt::format("  aborted:       {}\n", when(*r.aborted_at));
     if (r.last_error) out += "  last error:    " + *r.last_error + "\n";
+    if (removal) {
+        const auto name = "remote " + removal->name;
+        switch (r.state) {
+        case rd::State::Failed:
+            return out + "  Nothing was removed: the vault still uses " + name + ", which syncs as before. Start the removal "
+                         "again to resume it, or abort it.\n";
+        case rd::State::Aborted:
+            return out + "  The removal was aborted: the vault still uses " + name + "; the local copies it fetched stay.\n";
+        case rd::State::Done:
+        case rd::State::Cutover:
+            return out + "  The vault no longer uses " + name + ". The bucket and the objects in it were left in place.\n";
+        default:
+            return out + "  Until it is removed, " + name + " only serves the files that are read from it.\n";
+        }
+    }
     switch (r.state) {
     case rd::State::Failed:
         out += "  The vault is still an S3 vault and syncs as before. Start the detach again to resume it, or abort "
@@ -423,6 +439,58 @@ CommandResult setCmd(const CommandCall& call) {
     }
 }
 
+std::string planText(const vrops::RemoveResult& r) {
+    using Part = vh::vault::remotes::RemovalPlan::Part;
+    const auto& p = r.plan;
+    const auto part = [](const Part& x) {
+        return fmt::format("{}: {}{}", counted(x.files, x.bytes), fmt::join(x.paths, ", "),
+                           x.files > x.paths.size() ? ", ..." : "");
+    };
+    std::string out = fmt::format("  bucket:        {}, left as it is with everything in it\n  vault holds:   {}, {} of them "
+                                  "in this bucket\n", r.remote.bucket, counted(p.files, p.bytes), p.held);
+    if (p.disk_only.files)
+        out += fmt::format("  on disk only:  {} until the other buckets have them\n", counted(p.disk_only.files, p.disk_only.bytes));
+    if (p.only_copy.files) {
+        out += "  only here:     " + part(p.only_copy) + "\n";
+        out += fmt::format("    download:    {}{}\n", counted(p.only_copy.files, p.only_copy.bytes),
+                           p.fetch_cost ? fmt::format(", which its provider bills; about {} {} (list price)", *p.fetch_cost, p.currency)
+                                        : "; not priced: " + p.unpriced.value_or("the price isn't known"));
+    }
+    if (p.only_archived.files) out += "  archived only: " + part(p.only_archived) + "\n";
+    if (p.trash.files) out += "  trash:         " + part(p.trash) + "\n";
+    if (p.versions) out += fmt::format("  history:       {} earlier version(s) only this bucket has\n", p.versions);
+    return out;
+}
+
+CommandResult removeCmd(const CommandCall& call) {
+    constexpr const auto* ERR = "vault remote remove";
+    const auto book = resolveUsage({"vault", "remote", "remove"});
+    validatePositionals(call, book);
+    // As detach: where a vault's data is kept is decided by a person.
+    if (AgentCallScope::active())
+        return invalid(std::string(ERR) + ": taking a bucket away from a vault is not available to agents");
+    try {
+        const auto lookup = resolveVault(call, call.positionals[0], book, ERR);
+        if (!lookup || !lookup.ptr) return invalid(lookup.error);
+        const auto result = vrops::remove(call.user, {.vault_id = lookup.ptr->id, .remote = call.positionals[1],
+                                                      .fetch_first = hasFlag(call, "fetch-first"),
+                                                      .archived_ok = hasFlag(call, "archived-ok"),
+                                                      .confirm = optVal(call, "confirm")});
+        if (hasFlag(call, book->resolveFlag("json_output")->aliases)) return ok(vrops::toJson(result).dump(4));
+        const auto subject = fmt::format("remote '{}' from vault '{}' (ID {})", result.remote.name, result.vault_name,
+                                         result.vault_id);
+        if (result.started)
+            return ok("Removing " + subject + ". The bucket gets no more uploads or deletes, and is left as it is.\n" +
+                      planText(result) + "Follow it with: vh vault remote status " + std::to_string(result.vault_id) + "\n");
+        auto out = "Removing " + subject + ":\n" + planText(result);
+        for (const auto& b : result.blockers) out += "Not possible like this: " + b.text + ".\n";
+        if (result.blockers.empty()) out += "Add --confirm " + result.vault_name + " to remove it.\n";
+        return ok(out + "Nothing was changed.\n");
+    } catch (const vh::ops::Error& e) {
+        return invalid(std::string(ERR) + ": " + e.what());
+    }
+}
+
 CommandResult statusCmd(const CommandCall& call) {
     constexpr const auto* ERR = "vault remote status";
     const auto book = resolveUsage({"vault", "remote", "status"});
@@ -467,8 +535,8 @@ CommandResult abortCmd(const CommandCall& call) {
         const auto status = vrops::abort(call.user, {.vault_id = lookup.ptr->id, .confirm = *confirm});
         if (json) return ok(vrops::toJson(status).dump(4));
         if (status.detach && status.detach->abort_requested_at && !status.detach->aborted_at)
-            return ok("Abort requested: the detach stops and the vault stays an S3 vault; the local copies it fetched "
-                      "stay.\n" + statusText(status));
+            return ok(fmt::format("Abort requested: the {} stops and the vault keeps its bucket; the local copies it fetched "
+                                  "stay.\n", status.detach->removal() ? "removal" : "detach") + statusText(status));
         return ok("Abort requested: the objects the attach uploaded are deleted from the bucket in the background; "
                   "the vault was never changed.\n" + statusText(status));
     } catch (const vh::ops::Error& e) {
@@ -487,6 +555,7 @@ CommandResult handle_vault_remote(const CommandCall& call) {
                        isCommandMatch({"vault", "remote", "add"}, sub) ||
                        isCommandMatch({"vault", "remote", "list"}, sub) ||
                        isCommandMatch({"vault", "remote", "set"}, sub) ||
+                       isCommandMatch({"vault", "remote", "remove"}, sub) ||
                        isCommandMatch({"vault", "remote", "access"}, sub) ||
                        isCommandMatch({"vault", "remote", "status"}, sub) ||
                        isCommandMatch({"vault", "remote", "abort"}, sub);
@@ -497,6 +566,7 @@ CommandResult handle_vault_remote(const CommandCall& call) {
     if (isCommandMatch({"vault", "remote", "add"}, sub)) return d::addCmd(subcall);
     if (isCommandMatch({"vault", "remote", "list"}, sub)) return d::listCmd(subcall);
     if (isCommandMatch({"vault", "remote", "set"}, sub)) return d::setCmd(subcall);
+    if (isCommandMatch({"vault", "remote", "remove"}, sub)) return d::removeCmd(subcall);
     if (isCommandMatch({"vault", "remote", "access"}, sub)) return d::accessCmd(subcall);
     if (isCommandMatch({"vault", "remote", "status"}, sub)) return d::statusCmd(subcall);
     return d::abortCmd(subcall);

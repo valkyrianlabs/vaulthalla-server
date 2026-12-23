@@ -351,13 +351,15 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
                            "and every recovery envelope is copied from the bucket into the database, before the vault "
                            "switches in one transaction. The bucket and its objects are left in place. "
                            "vault.remote.status follows it; a failed detach started again resumes. confirm must be "
-                           "the vault's name. With a keys step-up bound to the vault (#359); the vault's admin Edit "
+                           "the vault's name. A vault with several buckets is refused until all but one are removed "
+                           "(vault.remote.remove). With a keys step-up bound to the vault (#359); the vault's admin Edit "
                            "and sync config Edit permissions and the encryption-key Rotate permission.",
             .payload = {vaultId(), str("confirm").gen(gen::ref("vault", {"name"})).desc("The vault's name.")},
             .response = modelFields("VaultRemoteStatus"),
             .refusal_codes = remoteRefusals({"attach_running", "layout_migration_running", "key_rotation_running",
                                              "key_salvage_running", "legacy_content", "key_version_missing",
-                                             "event_sync_active", "sync_conflicts_open"}),
+                                             "event_sync_active", "sync_conflicts_open",
+                                             "several_remotes_unsupported"}),
             .response_model = "VaultRemoteStatus",
             .client_timeout = std::chrono::milliseconds(60'000),
         });
@@ -433,13 +435,38 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         });
 
         out.push_back({
+            .command = "vault.remote.remove",
+            .description = "Take one of a vault's several buckets away (design/storage/several-buckets.md, \"Removing a "
+                           "remote\"). Without confirm it only reports what that would mean and what is in the way. With "
+                           "confirm (the vault's name) the bucket's sync passes stop, files no other bucket has are "
+                           "checked on the server's disk, and then what the server recorded about the bucket is "
+                           "forgotten, in the background; vault.remote.status follows it and vault.remote.abort ends it. "
+                           "The bucket and everything in it stay as they are: nothing is written or deleted there. "
+                           "Refused (only_copy) while a file, a file in the trash or an earlier version has its only copy "
+                           "there; fetch_first first downloads such files to the server's disk. Refused "
+                           "(only_archived_copies) while files that are not on disk would be left only in archived "
+                           "copies, unless archived_ok. The last bucket is detached instead (last_remote). With a keys "
+                           "step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.",
+            .payload = {vaultId(), remoteId(),
+                        str("confirm").opt().nullable().gen(gen::ref("vault", {"name"}))
+                            .desc("The vault's name: starts it. Absent: only the report."),
+                        boolean("fetch_first").opt().desc("Download files only this bucket has to the server's disk first."),
+                        boolean("archived_ok").opt().desc("Accept files whose other bucket copies are all archived.")},
+            .response = modelFields("VaultRemoteRemoval"),
+            .refusal_codes = remoteRefusals({"last_remote", "only_copy", "only_archived_copies", "fetch_no_space",
+                                             "managed_storage", "remote_required", "remote_not_found"}),
+            .response_model = "VaultRemoteRemoval",
+            .client_timeout = std::chrono::milliseconds(60'000),
+        });
+
+        out.push_back({
             .command = "vault.remote.abort",
-            .description = "Abort an attach or a detach before its cutover. An attach's abort deletes everything it "
+            .description = "Abort an attach, a detach or a bucket's removal before its cutover. An attach's abort deletes everything it "
                            "uploaded from the bucket, each object by the version the attach recorded, in the "
                            "background, and releases the bucket (state aborted); nothing the attach did not write is "
                            "deleted, the vault itself was never changed, and a delete the provider refuses is retried "
-                           "and stays listed. A detach's abort leaves the vault an S3 vault; the local copies it "
-                           "fetched stay. confirm must be the vault's name. With a keys step-up bound to the vault "
+                           "and stays listed. A detach's or removal's abort leaves the vault its bucket; the local copies "
+                           "it fetched stay. confirm must be the vault's name. With a keys step-up bound to the vault "
                            "(#359); the same permissions as vault.remote.attach, without the API key's.",
             .payload = {vaultId(), str("confirm").gen(gen::ref("vault", {"name"})).desc("The vault's name.")},
             .response = modelFields("VaultRemoteStatus"),

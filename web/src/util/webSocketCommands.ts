@@ -1304,6 +1304,8 @@ export interface WebSocketCommandMap {
   'vault.remote.add': WsContract['vault.remote.add']
   'vault.remote.list': WsContract['vault.remote.list']
   'vault.remote.set': WsContract['vault.remote.set']
+  // One of them goes; the bucket is left as it is. Only a report until `confirm` (a keys step-up).
+  'vault.remote.remove': WsContract['vault.remote.remove']
   // The linked account's recovery key (design/cloud/key-manager.md), behind the cloud.account_key capability. Status and
   // link status read the server's database; confirm answers only a paired device's session (cloud_key_requires_device
   // elsewhere) with a keys step-up; refresh asks the server's background check. No console page uses them yet.

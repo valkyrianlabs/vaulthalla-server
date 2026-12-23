@@ -128,22 +128,28 @@ RemoteDetach::Started RemoteDetach::start(const StartRequest& request) {
         Started out;
         (void)txn.exec("SELECT 1 FROM vault WHERE id = $1 FOR UPDATE", pqxx::params{request.vault_id});
         const auto existing = rdRowIn(txn, request.vault_id);
-        if (!existing || existing->state == State::Aborted || existing->state == State::Done) {
+        const auto estimate = request.removal ? std::make_optional(nlohmann::json{{"removal", rd::toJson(*request.removal)}}.dump())
+                                              : std::nullopt;
+        const auto removed = [](const std::optional<rd::Removal>& r) { return r ? r->remote_id : 0u; };
+        if (!existing || existing->state == State::Aborted || existing->state == State::Done ||
+            (existing->state == State::Failed && removed(existing->removal()) != removed(request.removal))) {
             if (existing) {
                 txn.exec("DELETE FROM vault_remote_detach_item WHERE vault_id = $1", pqxx::params{request.vault_id});
                 txn.exec("DELETE FROM vault_remote_detach WHERE vault_id = $1", pqxx::params{request.vault_id});
             }
-            txn.exec("INSERT INTO vault_remote_detach (vault_id, api_key_id, bucket, state, started_by, mode) "
-                     "VALUES ($1, $2, $3, 'preparing', $4, $5)",
+            txn.exec("INSERT INTO vault_remote_detach (vault_id, api_key_id, bucket, state, started_by, mode, estimate) "
+                     "VALUES ($1, $2, $3, 'preparing', $4, $5, $6::JSONB)",
                      pqxx::params{request.vault_id, request.api_key_id, request.bucket, request.started_by,
-                                  std::string(rd::to_string(request.mode))});
+                                  std::string(rd::to_string(request.mode)), estimate});
             out.outcome = StartOutcome::Started;
         } else if (existing->state == State::Failed) {
             // A resumed detach takes the mode asked now: in place when the bucket became unusable meanwhile.
             txn.exec("UPDATE vault_remote_detach SET state = 'preparing', started_by = $2, attempts = attempts + 1, "
                      "  passes = 0, verified_at = NULL, last_error = NULL, abort_requested_at = NULL, "
-                     "  abort_requested_by = NULL, mode = $3, updated_at = now() WHERE vault_id = $1",
-                     pqxx::params{request.vault_id, request.started_by, std::string(rd::to_string(request.mode))});
+                     "  abort_requested_by = NULL, mode = $3, estimate = COALESCE($4::JSONB, estimate), "
+                     "  updated_at = now() WHERE vault_id = $1",
+                     pqxx::params{request.vault_id, request.started_by, std::string(rd::to_string(request.mode)),
+                                  estimate});
             txn.exec("UPDATE vault_remote_detach_item SET state = 'pending', error = NULL, updated_at = now() "
                      "WHERE vault_id = $1 AND state = 'failed'",
                      pqxx::params{request.vault_id});
@@ -168,7 +174,8 @@ void RemoteDetach::setState(const uint32_t vaultId, const State state, const std
 }
 
 void RemoteDetach::setEstimate(const uint32_t vaultId, const nlohmann::json& estimate) {
-    rdUpdate("RemoteDetach::setEstimate", "estimate = $2::JSONB", pqxx::params{vaultId, estimate.dump()});
+    rdUpdate("RemoteDetach::setEstimate", "estimate = CASE WHEN estimate ? 'removal' THEN $2::JSONB || jsonb_build_object('removal', estimate->'removal') "
+             "ELSE $2::JSONB END", pqxx::params{vaultId, estimate.dump()});
 }
 
 void RemoteDetach::setPasses(const uint32_t vaultId, const unsigned int passes) {
@@ -257,6 +264,20 @@ uint64_t RemoteDetach::historyInBucketOnly(const uint32_t vaultId) {
         return txn.exec("SELECT count(*) FROM file_versions WHERE vault_id = $1 AND upstream_state = 'sent' "
                         "AND blob_id IS NULL",
                         pqxx::params{vaultId})
+            .one_field_ref()
+            .as<uint64_t>();
+    });
+}
+
+uint64_t RemoteDetach::historyInBucketOnly(const RemoteRef remote) {
+    return Transactions::read("RemoteDetach::historyInBucketOnly", [&](pqxx::transaction_base& txn) {
+        return txn.exec("SELECT count(*) FROM file_versions f WHERE f.vault_id = $1 AND f.upstream_state = 'sent' "
+                        "AND f.blob_id IS NULL AND $2 = COALESCE("
+                        "  (SELECT v.remote_id FROM upstream_object_version v WHERE v.vault_id = f.vault_id "
+                        "   AND v.object_key = f.upstream_key AND v.version_id = f.upstream_version_id "
+                        "   AND v.remote_id IS NOT NULL ORDER BY v.remote_id LIMIT 1), "
+                        "  (SELECT min(id) FROM vault_remote WHERE vault_id = $1))",
+                        pqxx::params{remote.vault_id, remote.id})
             .one_field_ref()
             .as<uint64_t>();
     });
@@ -416,6 +437,52 @@ RemoteDetach::CutoverOutcome RemoteDetach::cutover(const uint32_t vaultId) {
         txn.exec("UPDATE vault_remote_detach SET state = 'cutover', cutover_at = now(), last_error = NULL, "
                  "  updated_at = now() WHERE vault_id = $1",
                  pqxx::params{vaultId});
+        out.done = true;
+        return out;
+    });
+}
+
+RemoteDetach::CutoverOutcome RemoteDetach::cutoverRemoval(const RemoteRef remote, const std::string& provider) {
+    return Transactions::exec("RemoteDetach::cutoverRemoval", [&](pqxx::work& txn) {
+        CutoverOutcome out;
+        const pqxx::params vault{remote.vault_id};
+        if (txn.exec("SELECT 1 FROM vault WHERE id = $1 AND deleted_at IS NULL AND type = 's3' FOR UPDATE", vault).empty()) {
+            out.refused = "the vault no longer exists";
+            return out;
+        }
+        if (txn.exec("SELECT 1 FROM vault_remote_detach WHERE vault_id = $1 AND state = 'verifying' "
+                     "AND verified_at IS NOT NULL AND abort_requested_at IS NULL FOR UPDATE", vault).empty()) {
+            out.refused = "the removal is not verified, or an abort was requested";
+            return out;
+        }
+        const auto row = txn.exec("SELECT api_key_id, bucket FROM vault_remote WHERE id = $1 AND vault_id = $2",
+                                  pqxx::params{remote.id, remote.vault_id});
+        if (row.empty() || Remote::list(txn, remote.vault_id).size() < 2) {
+            out.refused = "it is the vault's only remote, or no longer one of them";
+            return out;
+        }
+        if (!txn.exec("SELECT 1 FROM vault_remote_detach_item WHERE vault_id = $1 AND state <> 'verified' LIMIT 1", vault)
+                 .empty()) {
+            out.refused = "a file it holds is not verified here";
+            return out;
+        }
+        const auto apiKeyId = row[0][0].as<uint32_t>();
+        const auto bucket = row[0][1].as<std::string>();
+        Remote::remove(txn, remote);
+        out.bucket_unbound = txn.exec("UPDATE upstream_bucket SET vault_id = NULL, updated_at = now() "
+                                      "WHERE vault_id = $1 AND bucket = $2 AND provider = $3",
+                                      pqxx::params{remote.vault_id, bucket, provider})
+                                 .affected_rows() > 0;
+        // The attach that brought this bucket, if one did.
+        if (txn.exec("DELETE FROM vault_remote_attach WHERE vault_id = $1 AND bucket = $2 AND api_key_id = $3",
+                     pqxx::params{remote.vault_id, bucket, apiKeyId})
+                .affected_rows() > 0)
+            txn.exec("DELETE FROM vault_remote_attach_item WHERE vault_id = $1", vault);
+        txn.exec("DELETE FROM vault_key_envelope e WHERE e.vault_id = $1 AND e.envelope IS NULL AND NOT EXISTS "
+                 "(SELECT 1 FROM remote_key_envelope h JOIN vault_remote r ON r.id = h.remote_id "
+                 " WHERE r.vault_id = e.vault_id AND h.kid = e.kid)", vault);
+        txn.exec("UPDATE vault_remote_detach SET state = 'cutover', cutover_at = now(), last_error = NULL, "
+                 "  updated_at = now() WHERE vault_id = $1", vault);
         out.done = true;
         return out;
     });

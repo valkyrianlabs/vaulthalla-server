@@ -449,12 +449,12 @@ std::vector<WsModel> statsSystemModels() {
          objectArray("remote_detach_failed", "",
                      {uinteger("vault_id"), str("vault_name"), str("detail").desc("The detach's last error.")})
              .opt()
-             .desc("S3 vaults whose remote detach failed before its cutover (vault.remote.status): the vault is still "
-                   "an S3 vault and syncs as before; an operator resumes or aborts the detach. Any entry makes the "
-                   "node at least degraded."),
+             .desc("S3 vaults whose remote detach, or the removal of one of whose buckets, failed before its cutover "
+                   "(vault.remote.status): the vault keeps the bucket and syncs as before; an operator resumes or aborts "
+                   "it. Any entry makes the node at least degraded."),
          intArray("remote_detaches_unfinished")
              .opt()
-             .desc("Vaults whose remote detach is still running. Never degrades health by itself."),
+             .desc("Vaults whose remote detach or bucket removal is still running. Never degrades health by itself."),
          objectArray("vault_remote_restricted", "",
                      remoteAccessHealth())
              .opt()

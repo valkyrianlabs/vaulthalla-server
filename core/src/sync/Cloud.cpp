@@ -272,7 +272,8 @@ void Cloud::operator()() {
     const bool paused = !scope && bucket && !bucket->syncs();
     if (paused && (event->num_failed_ops > 0 || event->status == Event::Status::ERROR)) {
         event->status = Event::Status::STALLED;
-        event->stall_reason = "stopped: the remote was paused";
+        event->stall_reason = bucket->state() == vh::vault::model::RemoteState::Removing
+                                  ? "stopped: the remote is being removed" : "stopped: the remote was paused";
         event->error_code.clear();
         event->error_message.clear();
     }

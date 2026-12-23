@@ -1,6 +1,7 @@
 #pragma once
 
 #include "vault/model/RemoteRef.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <cstdint>
 #include <ctime>
@@ -38,14 +39,17 @@ struct State {
     std::optional<std::time_t> set_at;
 };
 
-// What holds for the remote now (Full when nothing is held in memory; None while it is paused): never blocks on the
-// database.
+// What holds for the remote now (Full when nothing is held in memory; less while its state allows less): never blocks on
+// the database.
 [[nodiscard]] Mode mode(vault::model::RemoteRef remote) noexcept;
 // What was set for it, whether it is paused or not.
 [[nodiscard]] State state(vault::model::RemoteRef remote);
-// A paused remote (storage::Remote::setState) gets no request, whatever is set for it. In memory only: vault_remote has
-// the state, and an engine that is built takes it from there.
-void setPaused(vault::model::RemoteRef remote, bool paused);
+// What a remote's state allows, whatever is set for it (storage::Remote): paused no request, and one being removed only
+// reads, for the files that are fetched from it first. In memory only: vault_remote has the state, and an engine that is
+// built takes it from there.
+void follow(vault::model::RemoteRef remote, vault::model::RemoteState state);
+// The remote was removed: what was set for it is forgotten, and nothing that still knows it can send it a request.
+void close(vault::model::RemoteRef remote) noexcept;
 
 // Reads the remote's row into memory (a CloudEngine does this when it is built: at start, on reload and after an
 // attach's cutover). A database failure keeps what memory held.
@@ -62,7 +66,8 @@ State set(vault::model::RemoteRef remote, Mode mode, const std::optional<std::st
 // The gate refused a request: the remote's access does not allow it. Not a provider error, never retried.
 class Restricted final : public std::runtime_error {
 public:
-    Restricted(uint32_t vaultId, Mode mode, std::string_view operation, bool paused = false);
+    // `held`: the remote's state is the reason ("paused").
+    Restricted(uint32_t vaultId, Mode mode, std::string_view operation, std::string_view held = {});
     [[nodiscard]] uint32_t vaultId() const noexcept { return vaultId_; }
     [[nodiscard]] Mode mode() const noexcept { return mode_; }
     // remote_read_only | remote_unavailable

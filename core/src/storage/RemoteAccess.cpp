@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <map>
 #include <mutex>
 #include <shared_mutex>
@@ -17,10 +18,17 @@ namespace vh::storage::remote_access {
 
 namespace remote_access_detail {
 
+// What a remote's state allows, and how a refusal names it.
+struct Hold {
+    uint32_t vault_id{};
+    Mode mode{Mode::None};
+    std::string_view why;
+};
+
 struct Held {
     std::shared_mutex mutex;
     std::map<uint32_t, State> states;   // by remote; only those whose row says something: no entry = full
-    std::map<uint32_t, uint32_t> paused;   // remote -> its vault
+    std::map<uint32_t, Hold> holds;     // by remote
 };
 
 Held& held() {
@@ -37,7 +45,8 @@ void remember(const vault::model::RemoteRef remote, const State& s) {
 [[noreturn]] void refuse(const vault::model::RemoteRef remote, const Mode mode, const std::string_view operation) {
     auto& h = held();
     std::shared_lock lock(h.mutex);
-    throw Restricted(remote.vault_id, mode, operation, h.paused.contains(remote.id));
+    const auto hold = h.holds.find(remote.id);
+    throw Restricted(remote.vault_id, mode, operation, hold == h.holds.end() ? std::string_view{} : hold->second.why);
 }
 
 }
@@ -60,9 +69,10 @@ std::optional<Mode> modeFromString(const std::string_view text) {
 Mode mode(const vault::model::RemoteRef remote) noexcept {
     auto& h = remote_access_detail::held();
     std::shared_lock lock(h.mutex);
-    if (h.paused.contains(remote.id)) return Mode::None;
     const auto it = h.states.find(remote.id);
-    return it == h.states.end() ? Mode::Full : it->second.mode;
+    const auto set = it == h.states.end() ? Mode::Full : it->second.mode;
+    const auto hold = h.holds.find(remote.id);
+    return hold == h.holds.end() ? set : std::max(set, hold->second.mode);   // the stricter of the two
 }
 
 State state(const vault::model::RemoteRef remote) {
@@ -74,12 +84,23 @@ State state(const vault::model::RemoteRef remote) {
     return it->second;
 }
 
-void setPaused(const vault::model::RemoteRef remote, const bool paused) {
+void follow(const vault::model::RemoteRef remote, const vault::model::RemoteState state) {
+    using vault::model::RemoteState;
     if (remote.id == 0) return;   // not stored yet
     auto& h = remote_access_detail::held();
     std::unique_lock lock(h.mutex);
-    if (paused) h.paused[remote.id] = remote.vault_id;
-    else h.paused.erase(remote.id);
+    if (state == RemoteState::Paused)
+        h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::None, .why = "paused"};
+    else if (state == RemoteState::Removing)
+        h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::ReadOnly, .why = "being removed"};
+    else h.holds.erase(remote.id);
+}
+
+void close(const vault::model::RemoteRef remote) noexcept {
+    auto& h = remote_access_detail::held();
+    std::unique_lock lock(h.mutex);
+    h.states.erase(remote.id);
+    h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::None, .why = "removed"};
 }
 
 void refresh(const vault::model::RemoteRef remote) {
@@ -102,14 +123,14 @@ void forgetVault(const uint32_t vaultId) noexcept {
     auto& h = remote_access_detail::held();
     std::unique_lock lock(h.mutex);
     std::erase_if(h.states, [vaultId](const auto& entry) { return entry.second.vault_id == vaultId; });
-    std::erase_if(h.paused, [vaultId](const auto& entry) { return entry.second == vaultId; });
+    std::erase_if(h.holds, [vaultId](const auto& entry) { return entry.second.vault_id == vaultId; });
 }
 
 void clear() noexcept {
     auto& h = remote_access_detail::held();
     std::unique_lock lock(h.mutex);
     h.states.clear();
-    h.paused.clear();
+    h.holds.clear();
 }
 
 State set(const vault::model::RemoteRef remote, const Mode newMode, const std::optional<std::string>& reason,
@@ -140,10 +161,11 @@ State set(const vault::model::RemoteRef remote, const Mode newMode, const std::o
     return *stored;
 }
 
-Restricted::Restricted(const uint32_t vaultId, const Mode mode, const std::string_view operation, const bool paused)
+Restricted::Restricted(const uint32_t vaultId, const Mode mode, const std::string_view operation,
+                       const std::string_view held)
     : std::runtime_error(fmt::format("{}: vault {}'s remote is {} ({} refused before any request)",
                                      mode == Mode::None ? "remote_unavailable" : "remote_read_only", vaultId,
-                                     paused ? "paused" : mode == Mode::None ? "unavailable" : "read-only", operation)),
+                                     !held.empty() ? held : mode == Mode::None ? "unavailable" : "read-only", operation)),
       vaultId_(vaultId), mode_(mode) {}
 
 std::string_view Restricted::code() const noexcept {

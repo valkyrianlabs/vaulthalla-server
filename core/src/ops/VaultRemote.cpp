@@ -96,7 +96,8 @@ bool unfinished(const std::optional<rd::Row>& row) {
 }
 
 std::string summaryOf(const bool s3Vault, const std::optional<ra::Row>& row, const std::optional<rd::Row>& detach) {
-    if (unfinished(detach)) return "detaching:" + std::string(rd::to_string(detach->state));
+    if (unfinished(detach))
+        return (detach->removal() ? "removing:" : "detaching:") + std::string(rd::to_string(detach->state));
     if (row && row->state != ra::State::Done && row->state != ra::State::Aborted)
         return "attaching:" + std::string(ra::to_string(row->state));
     return s3Vault ? "attached" : "none";
@@ -161,6 +162,30 @@ nlohmann::json accessJson(const storage::remote_access::State& access) {
             {"reason", opt(access.reason)},
             {"set_by", opt(access.set_by)},
             {"set_at", optTime(access.set_at)}};
+}
+
+nlohmann::json removalJson(const rd::Row& row) {
+    const auto removal = row.removal();
+    return removal ? rd::toJson(*removal) : nlohmann::json(nullptr);
+}
+
+// A removal or a detach that runs: neither starts beside it.
+void refuseWhileDetaching(const vault::model::Vault& vault) {
+    const auto existing = DQ::get(vault.id);
+    if (!existing || !rd::running(existing->state)) return;
+    if (const auto removal = existing->removal())
+        throw Conflict(fmt::format("remote {} of vault '{}' is being removed ({})", removal->name, vault.name,
+                                   rd::to_string(existing->state)));
+    throw Conflict(fmt::format("vault '{}' already has a remote detach ({})", vault.name, rd::to_string(existing->state)));
+}
+
+// A detach is for the last bucket.
+void requireOneToDetach(const vault::model::Vault& vault) {
+    const auto* s3 = dynamic_cast<const vault::model::S3Vault*>(&vault);
+    if (s3 && s3->remotes.size() > 1)
+        throw Refused(std::string(vault::remotes::kSeveralCode),
+                      fmt::format("vault '{}' has several remotes ({}): remove all but one first (vh vault remote remove), "
+                                  "then detach the last", vault.name, s3->bucketNames()));
 }
 
 nlohmann::json partJson(const vault::remotes::FillEstimate::Part& part) {
@@ -237,6 +262,7 @@ nlohmann::json toJson(const Status& s) {
         const auto& r = *s.detach;
         detach = {{"state", std::string(vault::remote::detach::to_string(r.state))},
                   {"mode", std::string(vault::remote::detach::to_string(r.mode))},
+                  {"removal", d::removalJson(r)},
                   {"lost", r.lost ? *r.lost : nlohmann::json(nullptr)},
                   {"api_key_id", d::opt(r.api_key_id)},
                   {"bucket", r.bucket},
@@ -378,10 +404,8 @@ Status detach(const Actor& actor, const DetachRequest& request) {
     d::refuseManaged(*vault);
     if (vault->type != vault::model::VaultType::S3)
         throw Conflict("vault '" + vault->name + "' is a local vault: only an S3 vault detaches its remote");
-    vault::remotes::requireSingle(*vault, "a detach");
-    if (const auto existing = d::DQ::get(vault->id); existing && d::rd::running(existing->state))
-        throw Conflict(fmt::format("vault '{}' already has a remote detach ({})", vault->name,
-                                   d::rd::to_string(existing->state)));
+    d::refuseWhileDetaching(*vault);
+    d::requireOneToDetach(*vault);
     if (request.confirm != vault->name)
         throw Invalid("the confirmation must be the vault's name exactly ('" + vault->name + "')");
 
@@ -452,10 +476,11 @@ Status abort(const Actor& actor, const AbortRequest& request) {
             throw Conflict("vault '" + vault->name + "' cut over meanwhile: nothing was aborted");
         vh::audit::record({.action = "vault.remote.abort", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                            .actor = actor->name(), .vault_id = vault->id,
-                           .details = {{"operation", "detach"},
+                           .details = {{"operation", detaching->removal() ? "remove" : "detach"},
                                        {"state", std::string(d::rd::to_string(detaching->state))}}},
-                          fmt::format("[ops::vault_remote] {} asked to abort the remote detach of vault {} ({}); the "
-                                      "vault stays an S3 vault", actor->name(), vault->id,
+                          fmt::format("[ops::vault_remote] {} asked to abort the {} of vault {} ({}); the vault keeps its "
+                                      "bucket", actor->name(),
+                                      detaching->removal() ? "removal of a bucket" : "remote detach", vault->id,
                                       d::rd::to_string(detaching->state)));
         return d::statusOf(*vault);
     }
@@ -689,7 +714,9 @@ RemoteInfo set(const Actor& actor, const SetRequest& request) {
     if (!request.read_rank && !request.paused && !request.storage_tier) throw Invalid("no setting to change");
     const auto& remote = vault::remotes::resolve(*s3, request.remote);
     const auto ref = s3->refOf(remote);
-    if (remote.state == RemoteState::Removing) throw Conflict("remote " + remote.name + " is being removed");
+    if (const auto detaching = d::DQ::get(vault->id); detaching && d::rd::running(detaching->state))
+        if (const auto removal = detaching->removal(); removal && removal->remote_id == remote.id)
+            throw Conflict("remote " + remote.name + " is being removed");
 
     // Everything is checked before the first change.
     if (request.read_rank && *request.read_rank && (**request.read_rank < 0 || **request.read_rank > 1000))
@@ -739,6 +766,89 @@ RemoteInfo set(const Actor& actor, const SetRequest& request) {
     return d::infoOf(*now, after, d::engineOf(vault->id).get());
 }
 
+namespace vault_remote_detail {
+
+nlohmann::json partJson(const vault::remotes::RemovalPlan::Part& part) {
+    return {{"files", part.files}, {"bytes", part.bytes}, {"paths", part.paths}};
+}
+
+}
+
+RemoveResult remove(const Actor& actor, const RemoveRequest& request) {
+    namespace d = vault_remote_detail;
+    requireActor(actor);
+    const auto vault = d::liveVault(request.vault_id);
+    d::requireAttach(actor, vault, std::nullopt);
+    vh::mirror::access::refuseIfHeld(vault->id, "vault.remote.remove");
+    d::refuseManaged(*vault);
+    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
+    if (!s3) throw Conflict("vault '" + vault->name + "' is a local vault: it has no remote");
+    const auto& remote = vault::remotes::resolve(*s3, request.remote);
+    if (s3->remotes.size() == 1)
+        throw Refused("last_remote", fmt::format(
+            "remote {} is the only bucket of vault '{}': detach it, which makes the vault a local one (vh vault remote "
+            "detach)", remote.name, vault->name));
+    d::refuseWhileDetaching(*vault);
+    const auto engine = d::engineOf(vault->id);
+    if (!engine) throw Conflict("vault '" + vault->name + "' is not loaded on this host");
+
+    const vault::remotes::RemovalChoices choices{.fetch_first = request.fetch_first, .archived_ok = request.archived_ok};
+    const vault::remotes::Selector which{remote.id};
+    const auto& live = vault::remotes::resolve(*engine, which);
+    RemoveResult out{.vault_id = vault->id, .vault_name = vault->name, .remote = remote,
+                     .plan = vault::remotes::planRemoval(*engine, live)};
+    out.blockers = vault::remotes::removalBlockers(out.plan, remote, choices);
+    if (!request.confirm) return out;
+    if (*request.confirm != vault->name)
+        throw Invalid("the confirmation must be the vault's name exactly ('" + vault->name + "')");
+    if (!out.blockers.empty()) throw Refused(out.blockers.front().code, out.blockers.front().text);
+    auth::stepup::require(auth::stepup::Family::Keys, "vault.remote.remove:" + std::to_string(vault->id));
+
+    const auto started = d::DQ::start({.vault_id = vault->id, .api_key_id = remote.api_key_id, .bucket = remote.bucket,
+                                       .started_by = actor->id,
+                                       .removal = d::rd::Removal{.remote_id = remote.id, .name = remote.name,
+                                                                 .fetch_first = request.fetch_first,
+                                                                 .archived_ok = request.archived_ok}});
+    if (started.outcome == d::DQ::StartOutcome::Busy)
+        throw Conflict("vault '" + vault->name + "' already has a remote detach or removal");
+    if (live.syncs()) live.setState(vault::model::RemoteState::Removing);   // a pass under way stops writing now
+    out.started = true;
+    const bool resumed = started.outcome == d::DQ::StartOutcome::Resumed;
+    vh::audit::record({.action = "vault.remote.remove", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                       .actor = actor->name(), .vault_id = vault->id,
+                       .details = {{"remote_id", static_cast<int64_t>(remote.id)}, {"bucket", remote.bucket},
+                                   {"fetch_first", request.fetch_first}, {"archived_ok", request.archived_ok},
+                                   {"resumed", resumed}}},
+                      fmt::format("[ops::vault_remote] {} {} removing remote {} (bucket '{}') from vault {}; the bucket is left "
+                                  "in place", actor->name(), resumed ? "resumed" : "started", remote.id, remote.bucket,
+                                  vault->id));
+    return out;
+}
+
+nlohmann::json toJson(const RemoveResult& r) {
+    namespace d = vault_remote_detail;
+    const auto& p = r.plan;
+    auto blockers = nlohmann::json::array();
+    for (const auto& b : r.blockers) blockers.push_back({{"code", b.code}, {"message", b.text}});
+    return {{"vault_id", r.vault_id},
+            {"vault_name", r.vault_name},
+            {"remote_id", r.remote.id},
+            {"remote", r.remote.name},
+            {"bucket", r.remote.bucket},
+            {"started", r.started},
+            {"blockers", std::move(blockers)},
+            {"plan", {{"files", p.files}, {"bytes", p.bytes}, {"held", p.held},
+                      {"disk_only", d::partJson(p.disk_only)},
+                      {"only_copy", d::partJson(p.only_copy)},
+                      {"unreadable", p.unreadable},
+                      {"only_archived", d::partJson(p.only_archived)},
+                      {"trash", d::partJson(p.trash)},
+                      {"versions", p.versions},
+                      {"fetch_cost", d::opt(p.fetch_cost)},
+                      {"currency", p.currency.empty() ? nlohmann::json(nullptr) : nlohmann::json(p.currency)},
+                      {"unpriced", d::opt(p.unpriced)}}}};
+}
+
 void attachForCloud(const unsigned int vaultId, const unsigned int apiKeyId, const std::string& bucket) {
     namespace d = vault_remote_detail;
     namespace ra = vault::remote;
@@ -779,7 +889,7 @@ void detachForCloud(const unsigned int vaultId, const bool inPlace) {
     namespace d = vault_remote_detail;
     const auto vault = d::liveVault(vaultId);
     if (vault->type != vault::model::VaultType::S3) throw Conflict("vault '" + vault->name + "' is a local vault");
-    vault::remotes::requireSingle(*vault, "a detach");
+    d::requireOneToDetach(*vault);
     if (const auto existing = d::DQ::get(vault->id); existing && d::rd::running(existing->state)) return;   // runs
     const auto& manager = runtime::Deps::get().storageManager;
     const auto engine = manager ? manager->getEngine(vault->id) : nullptr;

@@ -54,6 +54,7 @@ test('labels', () => {
   assert.equal(phaseLabel('hydrating'), 'Fetching and verifying the files on this server')
   assert.equal(phaseLabel('something-new'), 'something-new')
   assert.equal(remoteSummaryLabel('none'), 'Local storage only')
+  assert.equal(remoteSummaryLabel('removing:hydrating'), 'Taking one of the buckets away')
   assert.equal(remoteSummaryLabel('detaching:hydrating'), 'Detaching remote storage (fetching and verifying the files on this server)')
 })
 

@@ -47,7 +47,7 @@ namespace {
 
 Remote::Remote(const CloudEngine& engine, const std::size_t position)
     : engine_(engine), position_(position), state_(row().state) {
-    remote_access::setPaused(ref(), state() == vault::model::RemoteState::Paused);
+    remote_access::follow(ref(), state());
 }
 
 Remote::Remote(const CloudEngine& engine, const std::size_t position, std::shared_ptr<s3::Controller> controller)
@@ -59,7 +59,7 @@ Remote::Remote(const CloudEngine& engine, const std::size_t position, std::share
     controller_->setUsageRemote(ref());   // feeds the local usage ledger (recovery cost estimates)
     applyLayout();
     remote_access::refresh(ref());        // the access gate as the database says (storage/RemoteAccess.hpp)
-    remote_access::setPaused(ref(), state() == vault::model::RemoteState::Paused);
+    remote_access::follow(ref(), state());
 }
 
 Remote::~Remote() = default;
@@ -79,7 +79,7 @@ remote_access::State Remote::access() const { return remote_access::state(ref())
 void Remote::setState(const vault::model::RemoteState state) const {
     db::query::vault::Remote::setState(ref(), state);
     state_.store(state);
-    remote_access::setPaused(ref(), state == vault::model::RemoteState::Paused);
+    remote_access::follow(ref(), state);
 }
 
 bool Remote::finishFilling() const {

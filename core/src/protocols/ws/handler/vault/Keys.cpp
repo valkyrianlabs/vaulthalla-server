@@ -307,6 +307,14 @@ json VaultKeys::remoteDetach(const json& payload, const std::shared_ptr<Session>
         actorOf(session), {.vault_id = vaultId, .confirm = payload.at("confirm").get<std::string>()}));
 }
 
+json VaultKeys::remoteRemove(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::vault_remote::toJson(ops::vault_remote::remove(
+        actorOf(session), {.vault_id = requiredVaultId(payload), .remote = remoteFromPayload(payload),
+                           .fetch_first = optionalFlag(payload, "fetch_first"),
+                           .archived_ok = optionalFlag(payload, "archived_ok"),
+                           .confirm = optionalText(payload, "confirm")}));
+}
+
 json VaultKeys::remoteStatus(const json& payload, const std::shared_ptr<Session>& session) {
     std::optional<unsigned int> vaultId;
     if (payload.is_object() && payload.contains("vault_id") && !payload.at("vault_id").is_null())

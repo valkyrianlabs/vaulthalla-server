@@ -37,6 +37,8 @@ struct VaultKeys {
     static json remoteAttach(const json& payload, const std::shared_ptr<Session>& session);
     // vault.remote.detach: an S3 vault becomes a local vault in place (vault/RemoteDetach.hpp), with a keys step-up.
     static json remoteDetach(const json& payload, const std::shared_ptr<Session>& session);
+    // vault.remote.remove: one of several buckets goes, as a detach of that one alone; without confirm only a report.
+    static json remoteRemove(const json& payload, const std::shared_ptr<Session>& session);
     static json remoteStatus(const json& payload, const std::shared_ptr<Session>& session);
     // The further buckets of a vault (design/storage/several-buckets.md §3). add only estimates until `start`, which
     // asks a keys step-up.

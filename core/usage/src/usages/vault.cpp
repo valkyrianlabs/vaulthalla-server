@@ -1174,8 +1174,9 @@ static std::shared_ptr<CommandUsage> remote_detach(const std::weak_ptr<CommandUs
         "and syncs as before. The bucket and every object in it are left in place: nothing is deleted. Earlier "
         "versions whose bodies only the bucket holds stay in the bucket's history (the status counts them). Refused "
         "while an attach, a layout migration, a key rotation or a salvage runs, while legacy content remains, while "
-        "event-driven sync is on or while sync conflicts are open. If anything fails before the switch, run the "
-        "command again to resume, or abort it.";
+        "event-driven sync is on or while sync conflicts are open, and for a vault with several buckets: take all but one "
+        "away first (vh vault remote remove). If anything fails before the switch, run the command again to resume, or "
+        "abort it.";
     cmd->positionals = {vaultPos};
     cmd->required = {Option::Single("confirm", "The vault's name, confirming that it stops using its bucket",
                                     "confirm", "name")
@@ -1226,8 +1227,8 @@ static std::shared_ptr<CommandUsage> remote_status(const std::weak_ptr<CommandUs
         "actually sent, the last error, and after the switch the result of the vault's first sync pass. A failed "
         "attach left the vault local and untouched. For a detach: its state (preparing, hydrating, verifying, cutover, "
         "done, failed or aborted), the files held and verified locally, those fetched from the bucket, the recovery "
-        "envelopes copied into the database, and what stays only in the bucket. With several buckets it shows the access "
-        "of each (vh vault remote list says how full each is).";
+        "envelopes copied into the database, and what stays only in the bucket; the same for taking one of several buckets "
+        "away. With several buckets it shows the access of each (vh vault remote list says how full each is).";
     cmd->positionals = {vaultOrAll};
     cmd->optional = {owner, remoteOpt};
     cmd->optional_flags = {jsonFlag};
@@ -1243,12 +1244,13 @@ static std::shared_ptr<CommandUsage> remote_abort(const std::weak_ptr<CommandUsa
     cmd->aliases = {"abort"};
     cmd->effect = CommandEffect::Destructive;
     cmd->description =
-        "Abort attaching a remote to a vault, or detaching it, before the vault has switched. An attach's abort "
+        "Abort attaching a remote to a vault, detaching it or taking one of its buckets away, before the vault has switched. "
+        "An attach's abort "
         "deletes everything the attach uploaded (file objects, recovery envelopes, the manifest) from the bucket, each "
         "object by the version the attach recorded, and releases the bucket for other use. Nothing the attach did not "
         "write is deleted, and the vault itself was never changed. A delete the provider refuses is retried and stays "
-        "listed in the status until it succeeds. A detach's abort leaves the vault an S3 vault; the local copies it "
-        "fetched stay. Not possible once the vault has switched over.";
+        "listed in the status until it succeeds. A detach's or a removal's abort leaves the vault its bucket; the local "
+        "copies it fetched stay. Not possible once the vault has switched over.";
     cmd->positionals = {vaultPos};
     cmd->required = {Option::Single("confirm", "The vault's name, confirming the abort", "confirm", "name")
                          .withGen("name", contract::gen::ref("vault", {"name"}))};
@@ -1275,7 +1277,7 @@ static std::shared_ptr<CommandUsage> remote_add(const std::weak_ptr<CommandUsage
         "encrypt under opaque names, sync alone (no replicas, no event-driven sync, no read grants) and have no key "
         "rotation, migration or open conflict; a mirror vault needs the conflict policy keep_local. The bucket must be "
         "empty and used by no vault. No storage tier is set unless you name one. A vault with several buckets can't yet "
-        "rotate its key, give up a bucket, be detached, or use event-driven sync; at most four buckets.";
+        "rotate its key or use event-driven sync; at most four buckets. vh vault remote remove undoes it.";
     cmd->positionals = {vaultPos};
     cmd->required = {Option::OneToMany("s3_api_key", "Name or ID of the API key that reaches the bucket", "api-key",
                                        {"name", "id"})
@@ -1342,16 +1344,51 @@ static std::shared_ptr<CommandUsage> remote_set(const std::weak_ptr<CommandUsage
     return cmd;
 }
 
+static std::shared_ptr<CommandUsage> remote_remove(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"remove"};
+    cmd->effect = CommandEffect::Destructive;
+    cmd->description =
+        "Take one of a vault's several buckets away. The bucket is left as it is, with everything in it: nothing is written "
+        "or deleted there, and only this server forgets it. Without --confirm nothing is changed: it shows what the bucket "
+        "holds that no other copy has, and what is in the way. With --confirm the bucket's sync passes stop, files that no "
+        "other bucket has yet are checked on this server's disk, and then the bucket is gone from the vault, in the "
+        "background. It works for a bucket that is still filling, paused or restricted, so an add can always be undone. "
+        "Refused while a file, a file in the trash or an earlier version has its only copy in that bucket: wait until the "
+        "other buckets have it, or use --fetch-first to download such files to this server's disk first, which is checked "
+        "against the price budget. Refused also while files that are not on this server's disk would be left only in "
+        "archived copies, which can't be opened without a restore: --archived-ok accepts that. The last bucket is not "
+        "removed but detached (vh vault remote detach). If anything fails the vault keeps the bucket: run the command again "
+        "to resume, or abort it. Make recovery kits again afterwards: a kit names the manifest of the vault's first bucket.";
+    cmd->positionals = {vaultPos, Positional::Alias("remote", "The remote's name or ID, or the bucket's name", "remote",
+                                                    contract::gen::ref("vault.remote", {"name"}))};
+    cmd->optional = {owner,
+                     Optional::Single("confirm", "The vault's name, confirming that it stops using the bucket; without it the "
+                                                 "command only reports", "confirm", "name")
+                         .withGen("name", contract::gen::ref("vault", {"name"}))};
+    cmd->optional_flags = {jsonFlag,
+                           Flag::Alias("fetch_first", "Download the files only this bucket has to this server's disk first",
+                                       "fetch-first"),
+                           Flag::Alias("archived_ok", "Accept that some files are left only in archived copies", "archived-ok")};
+    cmd->examples = {
+        {"vh vault remote remove finance b2", "Show what taking the bucket 'b2' away from vault 'finance' would mean."},
+        {"vh vault remote remove finance b2 --confirm finance", "Do it; the bucket keeps everything in it."},
+        {"vh vault remote remove finance aws --fetch-first --confirm finance",
+         "Bring what only 'aws' has to this server's disk first, then stop using that bucket."}
+    };
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> vault_remote(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"remote"};
     cmd->description = "Attach a bucket to an existing local vault, or detach it again; add further buckets to a vault that "
-                       "has one, list them and change their settings.";
+                       "has one, list them, change their settings and take them away.";
     cmd->examples = {{"vh vault remote status all", "Every vault with an attach or detach."},
                      {"vh vault remote list finance", "The buckets of vault 'finance'."}};
     cmd->subcommands = {remote_attach(cmd->weak_from_this()), remote_detach(cmd->weak_from_this()),
                         remote_add(cmd->weak_from_this()), remote_list(cmd->weak_from_this()),
-                        remote_set(cmd->weak_from_this()),
+                        remote_set(cmd->weak_from_this()), remote_remove(cmd->weak_from_this()),
                         remote_access(cmd->weak_from_this()), remote_status(cmd->weak_from_this()),
                         remote_abort(cmd->weak_from_this())};
     return cmd;

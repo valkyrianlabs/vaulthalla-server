@@ -623,7 +623,7 @@ TEST(S3MultipartPaused, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
     namespace access = vh::storage::remote_access;
     constexpr vh::vault::model::RemoteRef kRemote{.vault_id = 987'001, .id = 987'002};
     CaptureServer server([&](const Captured& r) {
-        if (r.method == "PUT") access::setPaused(kRemote, true);   // while the first part is on its way
+        if (r.method == "PUT") access::follow(kRemote, vh::vault::model::RemoteState::Paused);   // while the first part is on its way
         return answerLikeS3(r);
     });
     vh::storage::upstream::guard::setForTesting({});
@@ -641,7 +641,7 @@ TEST(S3MultipartPaused, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
     EXPECT_THROW(controller.deleteObject("big.bin"), access::Restricted);
     EXPECT_TRUE(server.take().empty());
 
-    access::setPaused(kRemote, false);
+    access::follow(kRemote, vh::vault::model::RemoteState::Active);
     EXPECT_NO_THROW(controller.deleteObject("big.bin"));
     EXPECT_EQ(server.take().size(), 1u);
     vh::recovery::usage::resetForTesting();

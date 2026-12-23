@@ -2,6 +2,7 @@
 
 #include "db/Fwd.hpp"
 #include "vault/RemoteDetach.hpp"
+#include "vault/model/RemoteRef.hpp"
 
 #include <cstdint>
 #include <optional>
@@ -31,6 +32,7 @@ public:
         std::string bucket;
         std::optional<uint32_t> started_by;
         ::vh::vault::remote::detach::Mode mode{::vh::vault::remote::detach::Mode::Hydrate};
+        std::optional<::vh::vault::remote::detach::Removal> removal{};   // one of several buckets goes, not the last
     };
     enum class StartOutcome { Started, Resumed, Busy };
     struct Started {
@@ -38,8 +40,8 @@ public:
         std::optional<Row> row;
     };
     // A new row (preparing); a done or aborted one started afresh (its items go); a failed one resumed (preparing,
-    // attempts + 1, last_error cleared, failed items pending again, verified ones kept); Busy for a row in any other
-    // state.
+    // attempts + 1, last_error cleared, failed items pending again, verified ones kept) unless it was about something
+    // else (another bucket, or a detach and now a removal), which starts afresh; Busy for a row in any other state.
     [[nodiscard]] static Started start(const StartRequest& request);
 
     // state (and last_error: nullopt clears it). Only states before the cutover move here.
@@ -65,6 +67,9 @@ public:
     // ---- what the estimate and the preconditions read
     // Local versions of the vault whose body was released because the provider holds it (sent, no local blob).
     [[nodiscard]] static uint64_t historyInBucketOnly(uint32_t vaultId);
+    // The same for one bucket. A version whose bucket isn't recorded was sent before the vault had several, so to its
+    // first one.
+    [[nodiscard]] static uint64_t historyInBucketOnly(RemoteRef remote);
     // Trashed files (not purged) of the vault, with their backing paths.
     [[nodiscard]] static std::vector<std::string> trashedBackingPaths(uint32_t vaultId);
     // A live (not removed) event-driven sync subscription of the vault.
@@ -92,6 +97,11 @@ public:
     // In place: the cutover also drops the records of envelopes only the bucket held once the database holds an
     // envelope of the same grant and version (or the grant is revoked), and counts them in lost.
     [[nodiscard]] static CutoverOutcome cutover(uint32_t vaultId);
+    // The cutover of a removal: one of several buckets goes (`provider` as upstream_bucket names it), the vault stays an S3
+    // vault. In the same kind of transaction: the detach is verified, no abort was asked, another remote stays, and every
+    // file the detach recorded is verified. Then Remote::remove, its bucket row unbound, the attach that brought it
+    // forgotten, and the records of recovery envelopes no remaining bucket holds, so the next pass writes new ones.
+    [[nodiscard]] static CutoverOutcome cutoverRemoval(RemoteRef remote, const std::string& provider);
     // In place: a file held only in the bucket ({file_id, path, size_bytes}), appended to the row's lost list before it
     // is moved to the trash.
     static void addLost(uint32_t vaultId, const nlohmann::json& file);

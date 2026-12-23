@@ -177,7 +177,8 @@ std::vector<Blocker> addBlockers(const uint32_t vaultId) {
         out.push_back({"layout_migration_running", "a bucket layout migration of the vault has not completed"});
     if (const auto attach = db::query::vault::RemoteAttach::get(vaultId); attach && remote::running(attach->state))
         out.push_back({"attach_running", "a remote attach of the vault is still finishing"});
-    if (remote::detach::inProgress(vaultId)) out.push_back({"detach_running", "the vault is being detached from its remote"});
+    if (remote::detach::inProgress(vaultId))
+        out.push_back({"detach_running", "the vault is being detached from its remote, or one of its remotes is being removed"});
 
     if (sync::replicas::replicated(vaultId))
         out.push_back({"vault_replicated", "other servers write to the vault's bucket; only a vault this server alone "

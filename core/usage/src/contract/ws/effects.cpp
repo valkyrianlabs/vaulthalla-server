@@ -468,6 +468,7 @@ std::vector<WsEffect> effectTable() {
         {"vault.remote.attach", "write"},
         {"vault.remote.detach", "destructive"},
         {"vault.remote.list", "read"},
+        {"vault.remote.remove", "destructive"},
         {"vault.remote.set", "write"},
         {"vault.remote.status", "read"},
         {"vault.identity.set", "write"},

@@ -277,6 +277,7 @@ nlohmann::json recoverResult(const bool written) {
         {"blind", !written},
         {"epoch", written ? nlohmann::json(812) : nlohmann::json(nullptr)},
         {"root_sha256", written ? nlohmann::json(std::string(64, 'a')) : nlohmann::json(nullptr)},
+        {"published_at", written ? nlohmann::json("2026-12-22T10:00:00Z") : nlohmann::json(nullptr)},
         {"freshness", written ? "verified" : "unverified"},
         {"freshness_report", "freshness unverified: no checkpoint supplied"},
         {"issues", nlohmann::json::array({"segment x: segment_missing (blind)"})},
@@ -631,12 +632,31 @@ void checkVaultKeyModels(Checker& c) {
     added.added = b2;
     added.storage_tier = "glacier_ir";
     c.check(vr::toJson(added), "VaultRemoteAdd", "vault.remote.add (started, not priced)");
+    vr::RemoveResult report{.vault_id = 4, .vault_name = "photos", .remote = b2.remote, .plan = {}};
+    report.plan = {.files = 4, .bytes = 400, .held = 3, .disk_only = {.files = 1, .bytes = 100, .paths = {"/a.txt"}},
+                   .only_copy = {.files = 1, .bytes = 100, .paths = {"/b.txt"}}, .versions = 2, .fetch_cost = "0.01",
+                   .currency = "USD"};
+    report.blockers = {{.code = "only_copy", .text = "1 file(s) are only there"}};
+    c.check(vr::toJson(report), "VaultRemoteRemoval", "vault.remote.remove (report)");
+    report.plan = {.files = 4, .bytes = 400, .held = 4, .unpriced = "no price for this provider"};
+    report.blockers.clear();
+    report.started = true;
+    c.check(vr::toJson(report), "VaultRemoteRemoval", "vault.remote.remove (started)");
     vr::Status two = untouched;
     two.type = "s3";
     two.remote = "attached";
     two.access = aws.access;
     two.remotes = {{.remote = aws.remote, .access = aws.access}, {.remote = b2.remote, .access = b2.access}};
     c.check(vr::toJson(two), "VaultRemoteStatus", "vault.remote.status (two buckets)");
+    two.remote = "removing:preparing";
+    vault::remote::detach::Row removal;
+    removal.vault_id = 4;
+    removal.api_key_id = 3;
+    removal.bucket = "photos-b2";
+    removal.started_at = 1'766'000'000;
+    removal.estimate = json{{"removal", {{"remote_id", 8}, {"name", "b2"}, {"fetch_first", true}, {"archived_ok", false}}}};
+    two.detach = removal;
+    c.check(vr::toJson(two), "VaultRemoteStatus", "vault.remote.status (one of two is removed)");
 
     ra::Row attaching;
     attaching.vault_id = 4;
