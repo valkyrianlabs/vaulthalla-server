@@ -2158,6 +2158,9 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
     would outlive a revoked grant, a delete and the handle, and can't be wiped (#328). No kernel read-ahead and no
     shared mmap (ENODEV; a private mapping works and is the one thing that does put pages of a file in the page
     cache, as it did before streams); a read is one round trip (measured for #628: 2 to 5 ms for a seek + 1 MiB on a quiet machine, 270 to 570 MiB/s sequential).
+    A stream holds two 64 KiB chunks (`Vhf1FileReader`: one sealed, the last authenticated one) and nothing else:
+    no read-ahead, no cache to size. A bucket upload reads the backing file without the content lock, so it and
+    the streams of that file don't wait for each other (measured: reads at 1.4 ms median during a 41 s upload).
   - *`read` still resolves per call*, as for every handle: a delete (or a rename over the file through the mount)
     ends a stream at its next read (EINVAL: the inode no longer resolves; hence the deferred removals above), a
     revoked role with ENOENT until it is back. A failed read of the sealed bytes is EIO with nothing returned, logged once per stream (the reader's

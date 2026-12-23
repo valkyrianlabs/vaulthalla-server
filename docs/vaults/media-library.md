@@ -1,7 +1,7 @@
 ---
 title: Serve A Media Library From A Vault
-navTitle: Media Library (Jellyfin)
-description: Use a vault as the library of Jellyfin or another media server on the same Linux host - how the mount streams films without copying them, the read-only service account, keeping the library on the server's disk, what a freed or archived film means, and the Jellyfin settings worth changing.
+navTitle: Media Library (Jellyfin, Plex)
+description: Use a vault as the library of Jellyfin or another media server on the same Linux host - how the mount streams films without copying them, the read-only service account, keeping the library on the server's disk, what a freed or archived film means, and the Jellyfin and Plex settings worth changing.
 order: 207
 status: published
 tags:
@@ -9,11 +9,12 @@ tags:
   - fuse
   - media
   - jellyfin
+  - plex
 ---
 
 # Serve A Media Library From A Vault
 
-A media server on the same Linux host can use a vault as its library: point it at `/mnt/vaulthalla/<vault>` (the folder carries the vault's FUSE name, which `vh vault info <vault>` shows) and the films exist once, encrypted on disk and, for an S3 vault, archived in its bucket. This page uses Jellyfin as the example. Everything in it holds for any program that only reads files, such as Plex, Emby, Kodi, `mpv` or `ffmpeg`.
+A media server on the same Linux host can use a vault as its library: point it at `/mnt/vaulthalla/<vault>` (the folder carries the vault's FUSE name, which `vh vault info <vault>` shows) and the films exist once, encrypted on disk and, for an S3 vault, archived in its bucket. This page uses Jellyfin as the example and has the settings for Plex as well; both were run against the mount. Everything in it holds for any program that only reads files, such as Emby, Kodi, `mpv` or `ffmpeg`.
 
 :::toc[On this page]{depth="2" theme="compact"}
 :::
@@ -23,8 +24,10 @@ A media server on the same Linux host can use a vault as its library: point it a
 Opening a file to read it copies nothing. The mount reads the encrypted file in place, in chunks of 64 KiB, and each chunk is authenticated before any byte of it is handed out. So:
 
 - the first byte comes at once, whatever the file's size, and a seek anywhere costs the same as a read;
+- a file whose index is at its end, as in many MP4 files straight from a camera or a capture device, opens as fast as any other: the jump to the end is one more read;
 - a library scan reads only what the scanner asks for, typically a few megabytes at the start and end of each film;
 - nothing is written to the server's disk for a reader, and what it reads is not kept in the kernel's cache;
+- an open film costs the server about 130 KiB of memory, whatever the film's size: the mount reads nothing ahead and caches nothing, so there is no cache to size;
 - every read is checked against the reader's permissions, so taking a role away ends playback at the next read.
 
 Opening a file to **write** it is different: the mount decrypts the whole file into a private working copy first, as it always did. Programs that only read never pay for that. A file that is still in the format older versions stored (see [Content Format And Conversion](/vaults/encryption#content-format-and-conversion)) also gets a working copy when read, because it can only be verified whole. The server converts such files in the background, except in an S3 vault that still needs `vh vault migrate-layout`; `vh vault format status all` shows what is left and why.
@@ -41,6 +44,8 @@ Opening a file to **write** it is different: the mount decrypts the whole file i
 | Four films at 120 Mbit/s each, jumping every 5 s | each starts after 6 min 36 s | all four at full rate from the first second |
 
 The numbers are from a test machine with generated media (HEVC 1440x1080 at 80 Mbit/s with FLAC in MKV). With the server held to four CPU cores, the four films together took about a sixth of one core, and the server used under 140 MiB of memory.
+
+A whole library costs a scan little. Jellyfin 12.4 scanned 70 film folders (54 GB, each film with an `.nfo`, a poster and a fanart file beside it) in under a minute and read 1 GB of them to do so; 47 MP4 recordings took 8 seconds. A later scan with nothing changed read 12 MB.
 
 ## Give The Media Server Its Own Account
 
@@ -102,6 +107,10 @@ When some files are not on the disk yet, `keep set` changes nothing and says wha
 
 A film that is being read is never freed either; that it is open counts.
 
+`vh fs keep` needs the permission to edit the vault (see [vh fs](/cli/fs)); the media server's account never has it.
+
+The server's own upload of a film to the bucket reads the same encrypted file a player reads, and neither waits for the other. While the bucket cannot be reached, films that are on the disk play as usual.
+
 ### What A Freed Film Means
 
 A freed film is still in the vault and still listed with its name and size, so a scan sees it. Only its content is no longer on this disk:
@@ -145,6 +154,18 @@ These are the settings that matter for a library on the mount, under the names J
 - **Transcode path**, **Cache path** and **Metadata path**: outside the vault, as by default.
 
 Playback and scans need no special settings: direct play, remuxing and transcoding all read the file like any other.
+
+## Plex Settings Worth Changing
+
+Plex Media Server reads a library on the mount the same way. Give its Linux user (`plex`) the read-only account and bind `plexmediaserver.service` to Vaulthalla as shown for Jellyfin. The settings, under the names Plex Media Server 1.43 shows them:
+
+- **Empty trash automatically after every scan: off** (Library; on by default). A film that a scan could not find, because the mount was away, is then only marked unavailable and comes back with the next scan, instead of being dropped from the library with what Plex knew of it.
+- **Scan my library automatically: off**, **Run a partial scan when changes are detected: off** (Library; both off by default). They rely on the kernel announcing changes, which it does only for what local programs do through the mount. Use **Scan my library periodically**, or start a scan after an upload.
+- **Allow media deletion: off** (Library; on by default). The role refuses a deletion anyway.
+- **Generate video preview thumbnails**, **Analyze audio tracks for loudness** (Library) and **Perform extensive media analysis during maintenance** (Scheduled Tasks): each reads through every film once. That costs CPU for decrypting and decoding and nothing on disk; turn them off, or leave them to the scheduled maintenance.
+- Keep Plex's data directory, with its database, on a normal disk outside the vault, as it is by default.
+
+For films of your own, a library of the type **Other Videos** (agent **Plex Personal Media**) looks nothing up online. In a container, the account belongs to the uid the Plex process has on the host, not to the root user the container starts as.
 
 ## Limits
 

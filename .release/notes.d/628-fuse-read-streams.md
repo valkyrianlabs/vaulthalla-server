@@ -8,7 +8,7 @@ file.
 
 That makes a vault usable as the library of a media server on the same host. The new page
 [Serve A Media Library From A Vault](/vaults/media-library) covers the read-only service account, keeping the library
-on the server's disk, and the Jellyfin settings worth changing.
+on the server's disk, and the Jellyfin and Plex settings worth changing.
 
 What changes for programs that use the mount:
 
