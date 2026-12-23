@@ -55,6 +55,8 @@ TRASH_WRITERS: dict[str, dict[str, int]] = {
     # mark_file_trashed(_by_id): the trash statement (with the entry's delete, folded into one `trash` row);
     # mark_trashed_file_deleted_by_*: `purge`.
     "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 2, "UPDATE": 2},
+    # finish (every bucket of the vault has deleted the object): `purge`.
+    "core/src/db/query/sync/TrashPurge.cpp": {"UPDATE": 1},
     # markRemoteFileAsTrashed (the S3 gateway's delete of an object it never held as a file): `trash`.
     "core/src/db/query/fs/File.cpp": {"INSERT INTO": 1},
     # createTrashed (another writer's trashed file): `trash`.
