@@ -237,7 +237,7 @@ Source deletedSource(const vault::model::Deletion& d) {
 }
 
 // The versions still needed, current first: the outgoing key of an unfinished rotation, then retired versions
-// recovery data references.
+// recovery data or one of the vault's buckets references.
 std::vector<std::pair<unsigned int, NeedReason>> neededVersions(const Source& s) {
     std::vector<std::pair<unsigned int, NeedReason>> out{{s.current, NeedReason::Current}};
     const auto add = [&](const unsigned int v, const NeedReason reason) {
@@ -251,6 +251,11 @@ std::vector<std::pair<unsigned int, NeedReason>> neededVersions(const Source& s)
     for (const auto v : KeyQ::liveFileKeyVersions(s.vault_id))
         if (v < s.current && std::ranges::find(salvaged, v) == salvaged.end()) add(v, NeedReason::Rotation);
     for (const auto v : KeyQ::recoveryReferencedKeyVersions(s.vault_id)) add(v, NeedReason::Recovery);
+    // What a bucket still holds under an older key: recovering the vault from that bucket needs it.
+    for (const auto v : KeyQ::bucketKeyVersions(s.vault_id)) add(v, NeedReason::Recovery);
+    // Once a deleted vault's rows are gone nothing here says what a bucket that was left in place uses.
+    if (s.deleted)
+        for (const auto& [v, _] : s.sealed) add(v, NeedReason::Recovery);
     std::sort(out.begin() + 1, out.end());
     return out;
 }

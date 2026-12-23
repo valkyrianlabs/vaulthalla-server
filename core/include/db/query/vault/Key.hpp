@@ -92,6 +92,10 @@ public:
     // Key versions recoverable data still references (recovery_blob, live upstream_object_version rows), ascending:
     // the same set trigger recovery_guard_retired_vault_key protects. Unencrypted data (version 0/NULL) is left out.
     [[nodiscard]] static std::vector<unsigned int> recoveryReferencedKeyVersions(unsigned int vaultId);
+    // Key versions the vault's buckets still use as this server recorded them, whatever state a bucket is in: objects in
+    // its index, and its manifest (whose unchanged parts keep an older key). An export has to have their keys too.
+    // Ascending, without the versions a key salvage took over.
+    [[nodiscard]] static std::vector<unsigned int> bucketKeyVersions(unsigned int vaultId);
     // Export tracking (#162): `vh vault keys export` records the version it exported. A rotation makes the current
     // version a new one, so an older export no longer counts.
     static void markExported(unsigned int vaultId, unsigned int version);

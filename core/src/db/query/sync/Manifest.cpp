@@ -331,6 +331,58 @@ void Manifest::markCollected(const RemoteRef remote) {
     });
 }
 
+namespace manifest_query_detail {
+
+// The key version in the header of a sealed manifest object. Nothing is opened: the header is all that is read.
+std::optional<uint32_t> sealedUnder(const std::vector<uint8_t>& header, const crypto::id::ObjectUid& vaultUid,
+                                    const vl::vaultfmt::vhf1::Kind kind, const crypto::id::ObjectUid& objectUid) {
+    std::optional<uint32_t> version;
+    try {
+        (void)vl::vaultfmt::vhf1::openHeader(
+            header, {.kind = kind, .vaultUid = vaultUid, .objectUid = objectUid, .generation = std::nullopt},
+            [&](const uint32_t v) -> vl::vaultfmt::vhf1::KeyPtr {
+                version = v;
+                return nullptr;
+            });
+    } catch (const vl::vaultfmt::vhf1::Error&) {   // key_unavailable once the version was read
+    }
+    return version;
+}
+
+}
+
+Manifest::KeyVersions Manifest::keyVersions(const RemoteRef remote) {
+    using namespace manifest_query_detail;
+    using vl::vaultfmt::vhf1::Kind;
+    return Transactions::exec("Manifest::keyVersions", [&](pqxx::work& txn) {
+        KeyVersions out;
+        const auto vault = txn.exec("SELECT uid::text FROM vault WHERE id = $1 AND uid IS NOT NULL",
+                                    pqxx::params{remote.vault_id});
+        if (vault.empty()) return out;
+        const auto uid = crypto::id::fromUuid(vault[0][0].as<std::string>());
+        constexpr const char* kHeader = "from 1 for 120)";   // vhf1::kHeaderSize
+        static_assert(vl::vaultfmt::vhf1::kHeaderSize == 120);
+        for (const auto row : txn.exec(fmt::format("SELECT substring(base_root {} FROM remote_manifest_state WHERE remote_id = $1 "
+                                                   "AND manifest_key = $2 AND epoch IS NOT NULL", kHeader),
+                                       pqxx::params{remote.id, kRootStateKey})) {
+            out.published = true;
+            if (!row[0].is_null())
+                out.root = sealedUnder(encoding::from_hex_bytea(row[0].as<std::string>()), uid, Kind::ManifestRoot, uid);
+        }
+        if (out.root) out.all.insert(*out.root);
+        for (const auto row : txn.exec(fmt::format("SELECT substring(bytes {} FROM remote_manifest_pending WHERE remote_id = $1",
+                                                   kHeader), pqxx::params{remote.id}))
+            if (const auto v = sealedUnder(encoding::from_hex_bytea(row[0].as<std::string>()), uid, Kind::ManifestRoot, uid))
+                out.all.insert(*v);
+        for (const auto row : txn.exec(fmt::format("SELECT sid, substring(bytes {} FROM remote_manifest_base WHERE remote_id = $1",
+                                                   kHeader), pqxx::params{remote.id}))
+            if (const auto v = sealedUnder(encoding::from_hex_bytea(row[1].as<std::string>()), uid, Kind::ManifestSegment,
+                                           mf::parseUid(row[0].as<std::string>(), "bad_sid", "sid")))
+                out.all.insert(*v);
+        return out;
+    });
+}
+
 vl::vaultfmt::manifest::Content Manifest::collect(const RemoteRef remote) {
     CollectOptions options;
     options.remote = remote;
@@ -501,7 +553,7 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         // ---- the current object of each file (remote_object_index under its o/<uid> key). A row Vaulthalla's own
         //      upload wrote (#369) names the object's generation (its size is then the plaintext's: the object's is
         //      the sealed size of that generation); a listed row has the object's size and no generation.
-        //      Such a row also says what the object holds (plaintext size, content hash): the entry takes
+        //      Such a row also says what the object holds (plaintext size, content hash, key version): the entry takes
         //      those, not the files row's, so a local edit not uploaded yet never names the object (it would read as
         //      a change of ours against a root that names another writer's new generation, and hide theirs).
         std::map<std::string, mf::ObjectRef> objects;
@@ -509,6 +561,7 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         struct ObjectContent {
             uint64_t size{};
             std::optional<std::string> content_hash;
+            std::optional<uint32_t> key_version;
         };
         std::map<std::string, ObjectContent> objectContents;    // uid → what the current generation holds
         // The vault's own files (CollectOptions::local_files): the backing file of each VHF1 generation is the object.
@@ -524,14 +577,15 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
                             std::nullopt};
         }
         if (options.remote) for (const auto row : txn.exec("SELECT object_key, size_bytes, etag, version_id, storage_class, encryption_iv, "
-                                       "       content_hash "
+                                       "       content_hash, encrypted_with_key_version "
                                        "FROM remote_object_index WHERE remote_id = $1 AND object_key LIKE 'o/%'",
                                        pqxx::params{options.remote->id})) {
             const auto uid = mf::uidOfObjectKey(row["object_key"].as<std::string>());
             if (!uid) continue;
             auto size = row["size_bytes"].as<uint64_t>();
             if (const auto iv = optText(row["encryption_iv"]); iv && vault::content::isVhf1(*iv)) {
-                objectContents[mf::uidText(*uid)] = {size, optText(row["content_hash"])};
+                objectContents[mf::uidText(*uid)] = {size, optText(row["content_hash"]),
+                                                      optNum<uint32_t>(row["encrypted_with_key_version"])};
                 size = vault::content::sealedSizeOf(size, *iv);
                 objectGenerations[mf::uidText(*uid)] = manifest_query_detail::hexOf(crypto::util::b64_decode(*iv));
             }
@@ -616,6 +670,10 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
                     if (const auto oc = objectContents.find(e.uid); oc != objectContents.end()) {
                         e.size = oc->second.size;
                         e.content_hash = oc->second.content_hash;
+                        // Its own key too: while a key rotation runs, the files row may be on the next one already. (An
+                        // empty file's row names no key, and neither does its entry.)
+                        if (oc->second.size && oc->second.key_version && *oc->second.key_version > 0)
+                            e.key_version = oc->second.key_version;
                     }
                 }
                 if (const auto v = versionsByUid.find(e.uid); v != versionsByUid.end()) e.versions = v->second;

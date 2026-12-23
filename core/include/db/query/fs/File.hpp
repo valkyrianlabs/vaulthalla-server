@@ -93,9 +93,10 @@ public:
     // expectedIv / expectedVersion. False when it no longer does (rewritten, moved or deleted meanwhile). With
     // `contentHash`, the sealed bytes' new BLAKE2b goes in the same update (a key rotation's new generation: a mirror
     // checks the bytes it fetches against it); without, the recorded one stays. A new hash moves a cloud vault's sync
-    // baseline with it (the same plaintext, re-sealed: no local change), and with `published` (the bucket the
-    // rotation uploaded the new generation to) the baseline's remote hash and the remote index entry of the old generation (by its IV)
-    // too, so neither side reads as changed and the index is brought to the new key version (reconcileRemoteIndex).
+    // baseline with it (the same plaintext, re-sealed: no local change). With `published` (the bucket the rotation
+    // uploaded the new generation to) that is this bucket's baseline only, with its remote hash and ETag and the remote
+    // index entry of the old generation (by its IV): neither side reads as changed there, and the index is brought to the
+    // new key version (reconcileRemoteIndex). The vault's other buckets still hold the old generation and read as behind.
     [[nodiscard]] static bool compareAndSetEncryptionIVAndVersion(const F& f,
                                                                   const std::string& expectedIv,
                                                                   unsigned int expectedVersion,
