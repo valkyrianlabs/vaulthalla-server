@@ -158,6 +158,20 @@ Either way, once a file version has failed, the daemon refuses it until the file
 
 The managed Nginx site on fresh installs sets `proxy_buffering off` and `proxy_max_temp_file_size 0` on `/preview` and `/download`. Upgrades never rewrite an existing site, so older sites don't have those lines; streaming still works because the daemon sends `X-Accel-Buffering: no` on every streamed response, which tells Nginx not to buffer it. If you run a hand-written site or a different proxy, make sure it doesn't buffer `/download` and `/preview` responses to disk, since those contain decrypted file content.
 
+### Downloads Of Freed Files Break Off
+
+A file that is only in the vault's bucket is downloaded to the server whole before the first byte is sent. Nginx gives up
+after 60 seconds without an answer (`504`), which is too short for a large file behind a share link or in a zipped folder. The
+server goes on downloading, so the same link works a little later. New sites allow an hour. Upgrades never rewrite an existing
+site: add this line to its `location /download` block, then run `sudo nginx -t && sudo systemctl reload nginx`:
+
+```nginx
+proxy_read_timeout 3600s;
+```
+
+Another proxy or a CDN in front has a limit of its own. [Keeping the folder on the
+server](/vaults/s3-r2-vaults#what-stays-on-this-servers-disk) avoids the wait.
+
 ## S3 Or R2 Vault Cannot Connect
 
 Inspect the API key and vault:

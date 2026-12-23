@@ -603,8 +603,11 @@ The limit counts the files of the vault, not its snapshots or previews. It is ab
   20 GB before the first second plays, from a mount as well as from the web console, a share or the S3 gateway. The
   provider bills the download, and the vault's [price budget](/cost-control/price-budgets) can refuse it. The web console says
   so while you wait, and asks first when the file is larger than 100 MB.
-- **A zip of a folder waits for each file.** Downloading a folder with large freed files can break off while the server gets
-  one of them, since browsers and proxies give up on a silent download. Keep the folder on the server first.
+- **Zips and share links wait for it too.** Nothing is sent while the server downloads a freed file, and a proxy in front may
+  give up on such a silent answer. The Nginx site that `sudo vh setup nginx` writes waits up to an hour on `/download`. Sites
+  made before this version give up after a minute: see [Downloads Of Freed Files Break
+  Off](/troubleshooting/general-troubleshooting#downloads-of-freed-files-break-off). For large files, keep the folder on the
+  server first.
 - **It needs room.** If the disk is too full, opening it fails with an error that says so, and nothing is lost.
 - **Anything that reads every file downloads every file.** A backup program, a virus scanner or `grep -r` on the mount would
   bring the whole vault back to the disk and to the bill. Leave the mount out of such programs, or set a
