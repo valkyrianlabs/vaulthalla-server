@@ -16,6 +16,7 @@ import { notify } from '@/components/ui/Toast'
 import { ArrowsRotateIcon } from '@/components/ui/icons'
 import { eventStateTone, useEventStatus, useUpstreamPerms } from '@/features/credentials/upstream/hooks'
 import type { VaultDetail } from '@/features/vaults/model'
+import { hasSeveralBuckets } from '@/models/vaultBuckets'
 import type { EventStatus, ForeignObjects } from '@/models/upstream'
 
 const refresh = () => invalidate('upstream.events.status', 'upstream.bucket.list')
@@ -27,12 +28,16 @@ const LIVE = new Set(['pending', 'active', 'failed', 'removing'])
 // daemon's, unknown ones stay "—".
 const EventSyncPanel = ({ vault }: { vault: VaultDetail }) => {
   const perms = useUpstreamPerms()
-  const status = useEventStatus(vault.id, perms.view || perms.configure)
+  const several = hasSeveralBuckets(vault)
+  const status = useEventStatus(vault.id, !several && (perms.view || perms.configure))
 
   if (!perms.view && !perms.configure) return null
+  // The server refuses it for a vault with several buckets: they sync on the schedule.
+  if (several) return null
 
   return (
     <Panel
+      id="event-sync"
       title="Event-driven sync"
       description="Changes made directly in the bucket sync within seconds, without listing it. A scheduled full sync still runs as the safety net."
       actions={status.data ? <StateBadge state={status.data.state} /> : null}>

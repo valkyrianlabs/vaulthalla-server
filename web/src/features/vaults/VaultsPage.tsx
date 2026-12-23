@@ -14,6 +14,7 @@ import { formatDate } from '@/lib/format'
 import { titleCase } from '@/lib/format'
 import { useCredentials, useStorageOverview, useUserNames, useVaultList, VAULT_CREATE, VAULT_REMOVE } from '@/features/vaults/hooks'
 import { providerLabel, vaultTypeLabel, type VaultRow } from '@/features/vaults/model'
+import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
 import { UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
@@ -62,9 +63,14 @@ export const VaultsPage = () => {
       hideBelow: 'sm',
       sortValue: v => providerLabel(v, credentials.data),
       cell: v => (
-        <span className="text-fg-muted">
+        <span className="block py-1.5 text-fg-muted">
           {providerLabel(v, credentials.data)}
-          {v.type === 's3' && v.bucket ? <span className="block font-mono text-xs text-fg-subtle">{v.bucket}</span> : null}
+          {vaultBuckets(v).map(b => (
+            <span key={`${b.api_key_id}:${b.bucket}`} className="block font-mono text-xs text-fg-subtle">
+              {b.bucket}
+              {b.state === 'active' ? null : <span className="font-sans"> · {bucketState(b).label.toLowerCase()}</span>}
+            </span>
+          ))}
         </span>
       ),
     },
@@ -127,7 +133,7 @@ export const VaultsPage = () => {
               rowHref={v => `/vaults/${v.id}`}
               initialSort={{ key: 'name', dir: 'asc' }}
               filter={(v, q) =>
-                [v.name, v.description, v.slug, v.bucket, vaultTypeLabel(v.type), names.get(v.owner_id)]
+                [v.name, v.description, v.slug, ...vaultBuckets(v).map(b => b.bucket), vaultTypeLabel(v.type), names.get(v.owner_id)]
                   .filter(Boolean)
                   .some(text => String(text).toLowerCase().includes(q))
               }

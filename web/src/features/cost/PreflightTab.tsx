@@ -94,10 +94,12 @@ const Decision = ({ result }: { result: PreflightResult }) => {
 
 const OverrideRequest = ({
   vault,
+  bucketId,
   result,
   onDone,
 }: {
   vault: VaultLite
+  bucketId: number | null
   result: PreflightResult
   onDone: () => void
 }) => {
@@ -130,7 +132,7 @@ const OverrideRequest = ({
 
   const retry = async () => {
     try {
-      const res = await api.send('storage.vault.sync', { id: vault.id })
+      const res = await api.send('storage.vault.sync', { id: vault.id, ...(bucketId ? { remote_id: bucketId } : {}) })
       notify.success(res.status === 'rerun_queued' ? 'Sync queued after the current run' : 'Sync started', vault.name)
     } catch (err) {
       notify.error(err, 'Could not start the sync')
@@ -167,10 +169,14 @@ const OverrideRequest = ({
 
 export const PreflightTab = ({ s3Vaults, vaultsPending }: { s3Vaults: VaultLite[]; vaultsPending: boolean }) => {
   const [vaultId, setVaultId] = useState<number | null>(null)
-  const [result, setResult] = useState<{ vaultId: number; data: PreflightResult } | null>(null)
+  const [result, setResult] = useState<{ vaultId: number; bucketId: number | null; data: PreflightResult } | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const selected = s3Vaults.find(v => v.id === (vaultId ?? s3Vaults[0]?.id)) ?? null
+  // Each bucket of a vault syncs on its own, so a dry run is one bucket's.
+  const buckets = selected && selected.buckets.length > 1 ? selected.buckets : []
+  const [chosenBucket, setChosenBucket] = useState<number | null>(null)
+  const bucketId = buckets.length ? (buckets.find(b => b.id === chosenBucket) ?? buckets[0]).id : null
 
   const run = async () => {
     if (!selected) return
@@ -178,8 +184,11 @@ export const PreflightTab = ({ s3Vaults, vaultsPending }: { s3Vaults: VaultLite[
     setError(null)
     setResult(null)
     try {
-      const res = await api.send('pricing.budget.preflight', { vault_id: selected.id })
-      setResult({ vaultId: selected.id, data: toPreflight(res) })
+      const res = await api.send('pricing.budget.preflight', {
+        vault_id: selected.id,
+        ...(bucketId ? { remote_id: bucketId } : {}),
+      })
+      setResult({ vaultId: selected.id, bucketId, data: toPreflight(res) })
     } catch (err) {
       setError(err)
     } finally {
@@ -197,7 +206,7 @@ export const PreflightTab = ({ s3Vaults, vaultsPending }: { s3Vaults: VaultLite[
       />
     )
 
-  const current = result && result.vaultId === selected?.id ? result.data : null
+  const current = result && result.vaultId === selected?.id && result.bucketId === bucketId ? result.data : null
   const est = current?.estimate
 
   return (
@@ -221,6 +230,23 @@ export const PreflightTab = ({ s3Vaults, vaultsPending }: { s3Vaults: VaultLite[
               ))}
             </Select>
           </Field>
+          {buckets.length ?
+            <Field label="Bucket" htmlFor="preflight-bucket" className="w-full sm:w-72">
+              <Select
+                id="preflight-bucket"
+                value={bucketId ?? ''}
+                onChange={event => {
+                  setChosenBucket(Number(event.target.value))
+                  setError(null)
+                }}>
+                {buckets.map(b => (
+                  <option key={b.id} value={b.id}>
+                    {b.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          : null}
           <Button variant="primary" onClick={run} loading={busy} disabled={!selected}>
             <FlaskIcon aria-hidden />
             Run dry run
@@ -276,7 +302,7 @@ export const PreflightTab = ({ s3Vaults, vaultsPending }: { s3Vaults: VaultLite[
           </Panel>
           <ChecksTable checks={current.decision.checks} />
           {current.decision.stalled || current.decision.allowed === false ?
-            <OverrideRequest vault={selected} result={current} onDone={() => undefined} />
+            <OverrideRequest vault={selected} bucketId={bucketId} result={current} onDone={() => undefined} />
           : null}
         </>
       : null}

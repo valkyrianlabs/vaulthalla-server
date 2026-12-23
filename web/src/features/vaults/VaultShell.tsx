@@ -23,6 +23,7 @@ import {
 import { formatDate, titleCase } from '@/lib/format'
 import { useCredentials, useUserNames, useVault, useVaultId } from '@/features/vaults/hooks'
 import { providerLabel, type VaultDetail } from '@/features/vaults/model'
+import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
 import { UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
@@ -146,9 +147,15 @@ const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
             )}
             <Badge tone="accent">{providerLabel(vault, credentials.data)}</Badge>
             <IdentityLockState check={vault.identity_check} />
-            {vault.type === 's3' && vault.bucket ? (
-              <Badge className="font-mono">{vault.bucket}</Badge>
-            ) : null}
+            {vaultBuckets(vault).map(b => {
+              const state = bucketState(b)
+              const quiet = b.state === 'active'
+              return (
+                <Badge key={`${b.api_key_id}:${b.bucket}`} tone={quiet ? 'neutral' : state.tone} className="font-mono">
+                  {quiet ? b.bucket : `${b.bucket} · ${state.label.toLowerCase()}`}
+                </Badge>
+              )
+            })}
             <span className="text-xs text-fg-subtle">
               Owner{' '}
               {owner ? (
