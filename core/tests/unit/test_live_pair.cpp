@@ -32,6 +32,7 @@
 #include "sync/model/Event.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/RemoteAttach.hpp"
+#include "vault/RemoteDetach.hpp"
 #include "vault/Remotes.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -264,6 +265,21 @@ TEST_F(LivePair, AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile) {
     EXPECT_TRUE(inB2(later));
     EXPECT_FALSE(inB2(gone));
     EXPECT_EQ(readOnlyFrom("b2", "/later.txt"), "written while B2 was paused");
+
+    // R2 is taken away: it keeps every object, and B2 goes on alone.
+    auto& r2 = live::RunBucket::get().admin();
+    const auto kept = r2.objectsUnder(live::RunBucket::get().ensure(), "").size();
+    const auto removed = cli("vault remote remove " + id() + " r2 --confirm live_pair");
+    ASSERT_EQ(removed.first, 0) << removed.second;
+    std::cout << removed.second << std::flush;
+    const auto run = vault::remote::detach::run(vault, vault::remote::detach::runtimeRunDeps());
+    ASSERT_EQ(run.state, vault::remote::detach::State::Done) << run.error.value_or("");
+    write("/last.txt", "in B2 alone");
+    ASSERT_NO_FATAL_FAILURE(pass("b2"));
+    EXPECT_EQ(fetched("/last.txt"), "in B2 alone");
+    EXPECT_TRUE(fetched("/large.bin") == content);
+    EXPECT_GT(kept, 0u);
+    EXPECT_EQ(r2.objectsUnder(live::RunBucket::get().ensure(), "").size(), kept);
 }
 
 // AWS archives one directory, by IAM Roles Anywhere without an access key. (AWS bills an archived object for 180 days even

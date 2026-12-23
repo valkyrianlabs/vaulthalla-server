@@ -707,8 +707,8 @@ Two hard rules, enforced by `tests/helpers/live_bucket.hpp` (the only way a test
 - **A vault in two buckets** (`test_live_pair.cpp`, `LivePair.*`): needs the B2 credential, and uses the B2 run bucket beside
   - **R2** (`AVaultOnR2GetsABackblazeBucketAndEachAloneServesEveryFile`; the R2 run bucket): a new opaque vault (small, 12 MiB
     multipart and evicted files), `vault remote add` estimate and `--yes`, ordinary passes until B2 is active, every file
-    read from each bucket with the other paused and nothing on disk, then a write and a delete that wait while B2 is
-    paused. **Passes live** (2026-12-22, dev). Its first run found that the bucket probe failed on R2, which answers PUT
+    read from each bucket with the other paused and nothing on disk, a write and a delete that wait while B2 is
+    paused, then R2 taken away again with everything in it. **Passes live** (2026-12-22, dev). Its first run found that the bucket probe failed on R2, which answers PUT
     with a version id but doesn't implement ListObjectVersions.
   - **AWS** (`WhatAwsArchivesIsReadFromBackblazeWithoutARestore`): one directory in Deep Archive is read from B2, no restore
     is asked for, and with B2 paused it is unavailable, not archived. No AWS credential is kept: whoever runs it makes a

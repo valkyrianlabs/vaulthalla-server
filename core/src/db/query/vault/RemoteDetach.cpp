@@ -174,8 +174,10 @@ void RemoteDetach::setState(const uint32_t vaultId, const State state, const std
 }
 
 void RemoteDetach::setEstimate(const uint32_t vaultId, const nlohmann::json& estimate) {
-    rdUpdate("RemoteDetach::setEstimate", "estimate = CASE WHEN estimate ? 'removal' THEN $2::JSONB || jsonb_build_object('removal', estimate->'removal') "
-             "ELSE $2::JSONB END", pqxx::params{vaultId, estimate.dump()});
+    rdUpdate("RemoteDetach::setEstimate",
+             "estimate = CASE WHEN estimate ? 'removal' "
+             "THEN $2::JSONB || jsonb_build_object('removal', estimate->'removal') ELSE $2::JSONB END",
+             pqxx::params{vaultId, estimate.dump()});
 }
 
 void RemoteDetach::setPasses(const uint32_t vaultId, const unsigned int passes) {

@@ -333,9 +333,10 @@ bucket's index was last published, and the command says when that was: use the b
 archived in the bucket come back as archived files.
 
 A recovery kit holds the index position of the vault's first bucket only. Recovering from another bucket with that kit is
-refused as a rollback or a contradiction, although nothing is wrong. Use a key export instead (`--export`), or a copy of the
-kit without its `"checkpoint"`. The restore then can't tell whether someone put the bucket back to an older state, and says
-"freshness unverified".
+refused as a rollback or a contradiction, although nothing is wrong; or, when that bucket's index has a higher number, it
+says "freshness verified", which means nothing there. Use a key export instead (`--export`), or a copy of the kit without its
+`"checkpoint"`. The restore then can't tell whether someone put the bucket back to an older state, and says "freshness
+unverified".
 
 The recovered vault has the one bucket it was recovered from. The other buckets still hold the vault too, and connecting
 them again isn't possible yet: `vh vault remote add` refuses them and changes nothing there. Add an empty bucket if you want

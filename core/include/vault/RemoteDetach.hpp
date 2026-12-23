@@ -158,8 +158,8 @@ struct RunDeps {
     // Test seam, optional: called after each named step ("prepared", "item:<id>", "envelope:<kid>", "pass:<n>",
     // "hydrated", "checked", "cutover", "swapped"); throwing from it leaves the state a crash there would.
     std::function<void(std::string_view step)> afterStep;
-    // After the cutover committed: the vault's engine rebuilt from its row (a local Engine now, unless buckets remain) and the sync task
-    // replaced. Default: storage::Manager::reloadEngine + sync::Controller::refreshEngines.
+    // After the cutover committed: the vault's engine rebuilt from its row (a local Engine now, unless buckets remain)
+    // and the sync task replaced. Default: storage::Manager::reloadEngine + sync::Controller::refreshEngines.
     std::function<void(uint32_t)> swapEngine;
     unsigned int maxPasses{3};                                    // vaults.remote_attach.max_passes
 };
@@ -184,8 +184,9 @@ struct AbortResult {
 };
 
 // Before the cutover only. Nothing in the bucket is touched; the local copies fetched stay (cached copies of an S3
-// vault). A removal's bucket syncs again. Envelope bytes this detach copied into the database are cleared again only where the bucket's copy reads back
-// byte for byte (kept otherwise: an envelope is never dropped without a verified copy). Then the row is aborted.
+// vault). A removal's bucket syncs again. Envelope bytes this detach copied into the database are cleared again only where
+// the bucket's copy reads back byte for byte (kept otherwise: an envelope is never dropped without a verified copy). Then
+// the row is aborted.
 AbortResult runAbort(uint32_t vaultId);
 
 // A detach of the vault, or the removal of one of its buckets, is between its start and its end (not failed, aborted or

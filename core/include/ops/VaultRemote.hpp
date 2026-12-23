@@ -78,8 +78,8 @@ struct Status {
                                          const vault::remotes::Selector& remote = {});
 [[nodiscard]] nlohmann::json toJson(const Status& status);
 
-// "none" | "attaching:<state>" | "attached" | "detaching:<state>" | "removing:<state>", for storage.vault.get and vault lists: what the
-// vault's type and its attach and detach rows (if any) say together.
+// "none" | "attaching:<state>" | "attached" | "detaching:<state>" | "removing:<state>", for storage.vault.get and vault
+// lists: what the vault's type and its attach and detach rows (if any) say together.
 [[nodiscard]] std::string remoteSummary(unsigned int vaultId, bool s3Vault);
 
 struct AttachRequest {
