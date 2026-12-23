@@ -14,7 +14,7 @@ encrypted bucket reconstructs files, names, versions and layout after the old se
 | [04 Opaque vaults](04-opaque-vaults.md) | 4 (replaced by #552) | one node owns a vault's keys; a node downstream holds it as an opaque vault: a flat ciphertext store with read-outs and a dump, generations accepted only in order, deletion and retention driven by the key owner; the opaque copy between two servers (server half built, #553, #554; Desktop halves not). Supersedes the sealed-vault design |
 | [05 Claims and custody](05-claims-and-custody.md) | 5 | provider-blind vs operator-blind vs device E2EE by deployment model, opaque copies, support-access rules, allowed wording |
 | [06 Publishing without conditional writes](06-publish-without-preconditions.md) | E (managed storage plan, 2026-11-12) | design for review; work items 2-5 implemented: a `version_log` publish path for versioned buckets that reject `If-Match` / `If-None-Match` (B2, confirmed live 2026-11-12), a per-bucket probe, and the root's `writers`. B2 orders versions by upload start (live 2026-11-16): one writer per such bucket, several refused; §11 proposes one root log per writer |
-| [`vectors/`](vectors/) | 2, 3 | `vh_crypto_vectors.py` (reference implementation) and `vectors.json` (72 vectors: object ids, VHF1, range reads, negatives, KEV1, recovery seed, manifest objects and chain). `python3 vectors/vh_crypto_vectors.py --check` |
+| [`vectors/`](vectors/) | 2, 3 | `vh_crypto_vectors.py` (reference implementation) and `vectors.json` (72 vectors: object ids, VHF1, range reads, negatives, KEV1, recovery seed, manifest objects and chain). `python3 vectors/vh_crypto_vectors.py --check`. `recovery_kit_vectors.py` and `recovery_kit.json`: the recovery kit document (03 §5.3) |
 
 ## Dependencies
 
