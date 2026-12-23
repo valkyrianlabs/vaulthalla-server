@@ -92,7 +92,7 @@ export const identityPausedText = (seconds: number): string => {
 // (data.destroy, mirror.cancel:<vault>), as may ending an opaque copy (data.destroy, mirror.opaque.end:<link>) or
 // removing one held here (mirror.opaque.remove:<link>); taking over as a vault's core may leave the old core's last changes behind
 // (data.destroy, mirror.takeover:<vault>); relinking decides which server's data is the vault's truth (keys,
-// mirror.relink:<vault>).
+// mirror.relink:<vault>); a vault's buckets change with vault.remote.add|remove|attach|detach|abort:<vault> (keys).
 export const stepUpAction = (request: Pick<StepUpRequest, 'family' | 'target'>, command?: string): string => {
   const target = request.target ?? ''
   if (request.family === 'identity' && !identityOpensVault(command)) return 'Change a protected vault’s identity check'
@@ -101,6 +101,13 @@ export const stepUpAction = (request: Pick<StepUpRequest, 'family' | 'target'>, 
     if (target.endsWith(':upgrade')) return 'Upgrade this API-only link to full trust'
     if (target.endsWith(':api')) return 'Link this server for read-only prices'
     return 'Link this server with another server'
+  }
+  if (request.family === 'keys' && target.startsWith('vault.remote.')) {
+    if (target.startsWith('vault.remote.add:')) return 'Add a bucket to this vault'
+    if (target.startsWith('vault.remote.remove:')) return 'Remove a bucket from this vault'
+    if (target.startsWith('vault.remote.attach:')) return 'Move this vault to a bucket'
+    if (target.startsWith('vault.remote.detach:')) return 'Stop using this vault’s bucket'
+    return 'Stop a change of this vault’s buckets' // vault.remote.abort
   }
   if (request.family === 'keys' && target.startsWith('mirror.add:')) return 'Give a linked server this vault’s keys'
   if (request.family === 'keys' && target.startsWith('mirror.opaque.offer:')) return 'Offer this vault to a linked server as an opaque copy'
