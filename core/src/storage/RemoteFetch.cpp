@@ -126,9 +126,9 @@ std::unique_ptr<RemoteFetchReservation> priceBudgetRemoteFetchGate(const CloudEn
         log::Registry::cloud()->warn("[RemoteFetch] S3 price budget warning for vault {} ({} {}): {}",
                                      engine.vault->id, request.operation, log::path(request.path), warning);
     if (!decision.allowed)
-        throw ContentUnavailable(fmt::format("S3 price budget refused {} of {}: {}", request.operation,
-                                             request.path.string(),
-                                             decision.reason.empty() ? "budget would be exceeded" : decision.reason));
+        throw FetchRefused("fetch_budget", fmt::format(
+            "S3 price budget refused {} of {}: {}", request.operation, request.path.string(),
+            decision.reason.empty() ? "budget would be exceeded" : decision.reason));
 
     return std::make_unique<remote_fetch_detail::PriceBudgetFetchReservation>(remote, decision.reservations,
                                                                              request.path.string());

@@ -94,6 +94,10 @@ ScopedCancellation::~ScopedCancellation() { cancelFlag = previous_; }
 
 bool cancellationRequested() { return cancelFlag && cancelFlag->load(std::memory_order_acquire); }
 
+void throwIfCancelled() {
+    if (cancellationRequested()) throw Cancelled();
+}
+
 bool cancellationActive() { return cancelFlag != nullptr; }
 
 int cancellationProgressHook(void*, long long, long long, long long, long long) { return cancellationRequested() ? 1 : 0; }

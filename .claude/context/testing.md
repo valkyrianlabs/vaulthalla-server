@@ -602,7 +602,9 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
   `VaultRemoteParityTest.*` (`test_ops_parity_vault_remote.cpp`, db-only; attach, detach, abort). Several buckets, from
   the commands down to ordinary passes, removal, and recovery from each bucket alone: `VaultBuckets*`
   (`test_vault_buckets.cpp`); their key rotation: `VaultRotationTest.*` (`test_vault_rotation.cpp`); what may leave the
-  server's disk, one test per rule, and what every job does with a freed file: `LocalSpaceTest.*` (`test_local_space.cpp`). All use
+  server's disk, one test per rule, what every job does with a freed file, and the background jobs that keep and free: `LocalSpaceTest.*`
+  (`test_local_space.cpp`; `VersionedBucket::blockHeads` and `blockBodies` hold a request until it is released or
+  cancelled). All use
   `tests/helpers/vault_buckets.hpp` (`Fixture::engine()` puts the fake buckets behind the storage manager's engine again
   after an engine swap); the engine and sync: `SyncRemotesDb.*`.
 - opaque_v1 data plane (#369, `test_opaque_layout.cpp`): `OpaqueObjectKeys.*`, `OpaqueRequestPolicy.*` and

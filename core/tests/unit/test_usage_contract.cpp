@@ -453,7 +453,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         // Taking one of them away (vault/RemoteRemoval.hpp).
         {"last_remote", {"vault.remote.remove"}}, {"only_copy", {"vault.remote.remove"}},
         {"only_archived_copies", {"vault.remote.remove"}}, {"fetch_no_space", {"fs.keep.set", "vault.remote.remove"}},
-        {"not_releasable", {"fs.free"}},
+        {"not_releasable", {"fs.free"}}, {"local_job_running", {"fs.free", "fs.keep.set"}},
+        {"local_job_not_running", {"fs.local.job.stop"}},
         {"already_signed_in", {"auth.login", "auth.passkey.options", "auth.passkey.login"}},
         // #357: the pending-MFA sign-in and the enrollment commands.
         {"mfa_required", {"auth.login", "auth.mfa.verify"}},

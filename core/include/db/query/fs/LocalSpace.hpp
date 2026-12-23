@@ -37,6 +37,13 @@ public:
     static void setLimit(uint32_t vaultId, std::optional<uint64_t> bytes);
     // `stays` null: the limit is met.
     static void recordMeasured(uint32_t vaultId, uint64_t bytes, std::time_t at, const nlohmann::json& stays);
+    struct Measured {
+        uint64_t bytes{};
+        std::time_t at{};
+        nlohmann::json stays;   // null, or {reason: {files, bytes}} when the limit wasn't met
+    };
+    // The last check since the limit was set.
+    [[nodiscard]] static std::optional<Measured> measured(uint32_t vaultId);
 
     // The vaults whose last check found more on disk than their limit, with nothing left that may be freed.
     struct Unmet {

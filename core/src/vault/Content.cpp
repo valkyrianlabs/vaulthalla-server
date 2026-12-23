@@ -312,7 +312,8 @@ void openFileTo(const std::filesystem::path& path, const Binding& binding, const
     opener.finish(sink);
 }
 
-bool verifyFd(const int fd, const uint64_t plaintextSize, const Binding& binding, const crypto::SecretKey& key) {
+bool verifyFd(const int fd, const uint64_t plaintextSize, const Binding& binding, const crypto::SecretKey& key,
+              const std::function<void()>& between) {
     const auto format = formatOf(binding.generation);
     const auto size = content_detail::fdSize(fd);
     if (size != sealedSize(plaintextSize, format)) return false;
@@ -327,6 +328,7 @@ bool verifyFd(const int fd, const uint64_t plaintextSize, const Binding& binding
         std::vector<uint8_t> buf(content_detail::kIoChunk);
         const Sink discard = [](std::span<const uint8_t>) {};
         for (uint64_t pos = 0; pos < size;) {
+            if (between) between();
             const auto want = static_cast<std::size_t>(std::min<uint64_t>(buf.size(), size - pos));
             const auto got = content_detail::preadSome(fd, {buf.data(), want}, pos);
             if (got == 0) return false;

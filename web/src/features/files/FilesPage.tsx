@@ -1,10 +1,10 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
 import { useWs } from '@/lib/query'
 import { Button } from '@/components/ui/Button'
-import { DropdownMenu } from '@/components/ui/Menu'
+import { DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
 import { EmptyState, ErrorState } from '@/components/ui/State'
 import { PageSpinner } from '@/components/ui/Spinner'
 import { ChevronDownIcon, CloudIcon, HardDriveIcon, VaultIcon, CheckIcon } from '@/components/ui/icons'
@@ -13,11 +13,13 @@ import { authSource } from '@/features/files/source'
 import { normalizePath, type Entry } from '@/features/files/entries'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 import type { VaultIdentityCheck } from '@/features/vaults/model'
+import type { ServerAction } from '@/features/files/server/ServerSpaceDialog'
 import dynamic from 'next/dynamic'
 
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
 const DownloadLinkDialog = dynamic(() => import('@/features/shares/DownloadLinkDialog').then(m => m.DownloadLinkDialog), { ssr: false })
 const RecoveryHistorySheet = dynamic(() => import('@/features/recovery/RecoveryHistorySheet'), { ssr: false })
+const ServerSpaceDialog = dynamic(() => import('@/features/files/server/ServerSpaceDialog').then(m => m.ServerSpaceDialog), { ssr: false })
 import { useCan } from '@/lib/permissions'
 import { useSharingPolicy } from '@/features/shares/policy'
 import Link from 'next/link'
@@ -47,6 +49,24 @@ export function FilesPage() {
   const [shareTarget, setShareTarget] = useState<Entry | null>(null)
   const [linkTarget, setLinkTarget] = useState<Entry | null>(null)
   const [historyTarget, setHistoryTarget] = useState<Entry | null>(null)
+  const canEditVault = useCan({ anyOf: ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.vaults.admin.edit'] })
+  const [space, setSpace] = useState<{ action: ServerAction; entries: Entry[] } | null>(null)
+  // `kept` is listed only where files may leave the server's disk (an S3 vault with the sync strategy cache).
+  const serverActions = useCallback(
+    (targets: Entry[]): MenuEntry[] =>
+      !canEditVault || targets.some(t => t.kept === undefined) ?
+        []
+      : (
+          [
+            ['keep', 'Keep on server…', targets.some(t => !t.kept)],
+            ['unkeep', 'Stop keeping on server…', targets.some(t => t.kept)],
+            ['free', 'Free server space…', targets.some(t => !t.kept && t.onServer !== false)],
+          ] as [ServerAction, string, boolean][]
+        ).flatMap(([key, label, offered]) =>
+          offered ? [{ key, label, icon: HardDriveIcon, onSelect: () => setSpace({ action: key, entries: targets }) }] : [],
+        ),
+    [canEditVault],
+  )
   // No "Share link…" while the operator allows no kind of link (sharing.*); the daemon would refuse it.
   const modes = useSharingPolicy().modes
   const canShare = modes.length > 0
@@ -133,7 +153,9 @@ export function FilesPage() {
         onShare={canShare ? setShareTarget : undefined}
         onDownloadLink={modes.includes('public') ? setLinkTarget : undefined}
         onRecoveryHistory={setHistoryTarget}
+        serverActions={serverActions}
       />
+      {space ? <ServerSpaceDialog {...space} vault={vault} onClose={() => setSpace(null)} /> : null}
       {shareTarget ? <ShareDialog vaultId={vault.id} target={shareTarget} onClose={() => setShareTarget(null)} /> : null}
       {linkTarget ? <DownloadLinkDialog vaultId={vault.id} target={linkTarget} onClose={() => setLinkTarget(null)} /> : null}
       {historyTarget ? (

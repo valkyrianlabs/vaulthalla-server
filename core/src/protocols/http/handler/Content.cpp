@@ -10,6 +10,7 @@
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -25,6 +26,16 @@ namespace {
     return it->second != "attachment";
 }
 
+using Presence = storage::CloudEngine::Presence;
+
+// On a HEAD: whether the bytes come at once ("yes"), or only after this server downloaded the file from a bucket ("no",
+// "arriving" while it does). The console asks before it opens or downloads a file, and says so.
+template <class Response>
+void sayPresence(Response& res, const Presence presence) {
+    res.set("X-Vaulthalla-On-Server",
+            presence == Presence::Here ? "yes" : presence == Presence::Arriving ? "arriving" : "no");
+}
+
 [[nodiscard]] model::preview::Response directory(const request& req, const access::Caller& caller,
                                                  const access::Target& target) {
     const auto name = target.entry->name.empty() ? std::string{"download"} : target.entry->name;
@@ -34,12 +45,16 @@ namespace {
     // The walk authorizes every entry and fixes names and sizes; no file byte is read until the body is pulled.
     // HEAD stops here, with the exact length (STORE + known plaintext sizes) and the same refusals as GET.
     auto members = archive::plan(caller, target);
+    auto presence = Presence::Here;
     // An archived file would break the ZIP off in the middle: refuse before the first byte.
     if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(target.engine)) {
         std::vector<std::shared_ptr<fs::model::File>> files;
         for (const auto& member : members)
             if (member.file) files.push_back(member.file);
         if (const auto archived = cloud->firstArchived(files)) throw *archived;
+        if (req.method() == verb::head &&
+            std::ranges::any_of(files, [&](const auto& f) { return cloud->presence(f) != Presence::Here; }))
+            presence = Presence::Absent;
     }
 
     model::preview::StreamResponse res;
@@ -55,6 +70,7 @@ namespace {
     res.length = archive::archiveSize(members);  // Range is ignored: an archive is always served whole
     if (req.method() == verb::head) {
         res.headOnly = true;
+        if (!target.share) sayPresence(res, presence);
         return res;
     }
 
@@ -88,9 +104,12 @@ namespace {
 
     const auto engine = resolved.engine;
     // A HEAD opens no reader, and the console asks with one before it starts a download: same refusal as the GET.
+    auto presence = Presence::Here;
     if (req.method() == verb::head)
-        if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine))
+        if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine)) {
             if (const auto archived = cloud->firstArchived({file})) throw *archived;
+            presence = cloud->presence(file);
+        }
     spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
         return engine->openPlaintextReader(file);
     };
@@ -101,7 +120,10 @@ namespace {
         access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
         return true;
     };
-    return serve(req, std::move(spec));
+    auto response = serve(req, std::move(spec));
+    if (req.method() == verb::head && !resolved.share)
+        std::visit([&](auto& res) { sayPresence(res, presence); }, response);
+    return response;
 }
 
 // What someone who was sent a link sees in their browser when there is nothing to download.

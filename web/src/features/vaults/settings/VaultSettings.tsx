@@ -27,6 +27,7 @@ const DeleteVaultDialog = dynamic(() => import('@/features/vaults/DeleteVaultDia
 const EventSyncPanel = dynamic(() => import('@/features/vaults/settings/EventSyncPanel'), { ssr: false })
 const RecoveryPanel = dynamic(() => import('@/features/recovery/RecoveryPanel'), { ssr: false })
 const RemoteStoragePanel = dynamic(() => import('@/features/vaults/settings/RemoteStoragePanel'), { ssr: false })
+const ServerSpacePanel = dynamic(() => import('@/features/vaults/settings/ServerSpacePanel'), { ssr: false })
 const IdentityCheckPanel = dynamic(() => import('@/features/vaults/identity/IdentityCheckPanel'), { ssr: false })
 
 export const VaultSettings = () => {
@@ -37,6 +38,7 @@ export const VaultSettings = () => {
       <IdentityCheckPanel vault={vault} />
       {vault.type === 's3' && !hasSeveralBuckets(vault) ? <BucketForm vault={vault} /> : null}
       <RemoteStoragePanel vault={vault} />
+      {vault.type === 's3' ? <ServerSpacePanel vault={vault} /> : null}
       {vault.type === 's3' ? <EventSyncPanel vault={vault} /> : null}
       <RecoveryPanel vault={vault} />
       <DangerZone vault={vault} />

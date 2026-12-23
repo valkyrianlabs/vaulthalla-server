@@ -925,6 +925,8 @@ def render_managed_nginx_config(
                 "        proxy_http_version 1.1;",
                 "        proxy_buffering off;",
                 "        proxy_max_temp_file_size 0;",
+                # A file that is only in the vault's bucket is downloaded whole before the first byte of the answer.
+                "        proxy_read_timeout 3600s;",
                 "        proxy_set_header Host $host;",
                 "        proxy_set_header X-Real-IP $remote_addr;",
                 "        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;",

@@ -47,6 +47,17 @@ struct HttpResponse {
     bool ok() const { return curl == CURLE_OK && http / 100 == 2; }
 };
 
+// A thread that installed an http::ScopedCancellation (the upstream event service, the runs of ops::fs::local::Jobs) gets
+// its S3 requests aborted on shutdown too; every other caller is unchanged.
+inline void abortWhenCancelled(CURL* h) {
+    if (!vh::storage::s3::curl::http::cancellationActive()) return;
+    curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION,
+                     +[](void* p, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un) -> int {
+                         return vh::storage::s3::curl::http::cancellationProgressHook(p, dt, dn, ut, un);
+                     });
+}
+
 template <class SetupFn>
 static HttpResponse performCurl(SetupFn&& setup) {
     const CurlEasy h;                    // RAII handle
@@ -63,15 +74,7 @@ static HttpResponse performCurl(SetupFn&& setup) {
 
     setup(static_cast<CURL*>(h));                      // caller-specific tweaks
 
-    // A thread that installed an http::ScopedCancellation (the upstream event service) gets its S3 requests aborted on
-    // shutdown too; every other caller is unchanged.
-    if (vh::storage::s3::curl::http::cancellationActive()) {
-        curl_easy_setopt(static_cast<CURL*>(h), CURLOPT_NOPROGRESS, 0L);
-        curl_easy_setopt(static_cast<CURL*>(h), CURLOPT_XFERINFOFUNCTION,
-                         +[](void* p, curl_off_t dt, curl_off_t dn, curl_off_t ut, curl_off_t un) -> int {
-                             return vh::storage::s3::curl::http::cancellationProgressHook(p, dt, dn, ut, un);
-                         });
-    }
+    abortWhenCancelled(static_cast<CURL*>(h));
 
     HttpResponse r;
     r.curl = curl_easy_perform(static_cast<CURL*>(h));

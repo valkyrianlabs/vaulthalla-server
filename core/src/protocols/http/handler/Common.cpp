@@ -108,6 +108,14 @@ model::preview::Response errorFor(const request& req, const std::exception& e) {
                              (archived->storageClass().empty() ? std::string{} : " (" + archived->storageClass() + ")") +
                              (archived->restoring() ? ": its restore has not finished yet, try again later"
                                                     : ": it must be restored before it can be read"));
+    // Nor does this one name it. No retry helps until somebody makes room or raises the limit.
+    if (const auto* refused = dynamic_cast<const storage::FetchRefused*>(&e))
+        return refused->code() == "fetch_no_space"
+                   ? jsonError(req, status::insufficient_storage, refused->code(),
+                               "This file is only in the vault's bucket, and this server's disk has no room to download it")
+                   : jsonError(req, status::service_unavailable, refused->code(),
+                               "This file is only in the vault's bucket, and a limit on cost or requests stopped the "
+                               "download");
     if (dynamic_cast<const storage::ContentUnavailable*>(&e)) {
         // A mirror's file that has not arrived from its core (design/peers/mirror.md "Contents") says why.
         const auto mirrorCode = ::vh::mirror::contents::reasonCodeIn(e.what());

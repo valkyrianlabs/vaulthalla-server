@@ -143,7 +143,14 @@ struct Count {
 using Stays = std::map<Why, Count>;
 [[nodiscard]] nlohmann::json toJson(const Stays& stays);   // {code: {files, bytes}}
 
-// Frees these files in their order, within the vault's request and price budgets.
+// Who watches a run over many files.
+struct Watch {
+    std::function<std::optional<std::string>()> stop{};   // asked before each file: why it must not begin another one
+    std::function<void(const Count&)> progress{};         // after each file: what it got to so far
+};
+
+// Frees these files in their order, within the vault's request and price budgets. `seconds`: it begins no further file after
+// that; none: until it is through. On a thread with an http::ScopedCancellation it also ends within a file.
 inline constexpr std::size_t kReservedFiles = 100;   // whose requests are reserved in the price budget at once
 struct FreeRun {
     Count freed;
@@ -154,7 +161,8 @@ struct FreeRun {
 };
 [[nodiscard]] FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider,
                               const std::vector<std::shared_ptr<fs::model::File>>& files, std::optional<uint64_t> enough,
-                              unsigned int seconds, const std::string& operation, const std::string& path);
+                              std::optional<unsigned int> seconds, const std::string& operation, const std::string& path,
+                              const Watch& watch = {});
 
 // The background step of a vault with a limit (the end of its sync pass): while more is on this disk than the limit, the
 // least recently used files that may go are freed, for at most kLimitRunSeconds. Nothing waits for it. What it found is

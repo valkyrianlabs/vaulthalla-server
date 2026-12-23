@@ -1,6 +1,7 @@
 #include "ops/FsLocal.hpp"
 
 #include "audit/Trail.hpp"
+#include "db/encoding/timestamp.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/LocalSpace.hpp"
 #include "db/query/sync/Conflict.hpp"
@@ -15,6 +16,7 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
+#include "ops/FsLocalJobs.hpp"
 #include "rbac/fs/CacheTree.hpp"
 #include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/Vaults.hpp"
@@ -27,6 +29,7 @@
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Archive.hpp"
+#include "storage/s3/curl/Http.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "storage/s3/provider/Provider.hpp"
 #include "sync/model/Action.hpp"
@@ -121,20 +124,50 @@ bool isHere(const vh::storage::Engine& engine, const FilePtr& f) {
     return std::filesystem::is_regular_file(f->backing_path, ec);
 }
 
-// Path rules may hide a file below a folder the caller sees.
+// Path rules may hide a file below a folder the caller sees. Reports carry every name until somebody reads them.
 struct Names {
+    static constexpr std::string_view kHidden = "a file you can't see";
     vh::rbac::fs::tree::Judge judge;
     Names(const Actor& actor, const uint32_t vaultId) : judge(vh::rbac::fs::cache_tree::forAccount(actor, vaultId)) {}
-    [[nodiscard]] std::string of(const std::filesystem::path& file) const {
-        const auto name = vh::rbac::fs::cache_tree::pathOf(file);
-        return judge.allows(Action::Lookup, name, true, false) ? name : std::string("a file you can't see");
+    [[nodiscard]] bool sees(const std::filesystem::path& path, const bool folder) const {
+        return judge.allows(Action::Lookup, vh::rbac::fs::cache_tree::pathOf(path), true, folder);
     }
-    void add(std::vector<std::string>& to, const std::filesystem::path& file) const {
-        if (to.size() < kFilesNamed) to.push_back(of(file));
+    [[nodiscard]] KeepView in(KeepView view) const {
+        std::erase_if(view.below, [&](const KeepView::Below& b) { return !sees(b.path, true); });
+        return view;
+    }
+    [[nodiscard]] KeepReport in(KeepReport report) const {
+        report.view = in(std::move(report.view));
+        hide(report.archived_files);
+        for (auto& [path, error] : report.failures) {
+            if (sees(path, false)) continue;
+            for (std::size_t at = 0; (at = error.find(path, at)) != std::string::npos; at += kHidden.size())
+                error.replace(at, path.size(), kHidden);
+            path = kHidden;
+        }
+        return report;
+    }
+    [[nodiscard]] FreeReport in(FreeReport report) const {
+        for (auto& group : report.stays) hide(group.files);
+        return report;
+    }
+    [[nodiscard]] Job in(Job job) const {
+        if (job.keep) job.keep = in(std::move(*job.keep));
+        if (job.free) job.free = in(std::move(*job.free));
+        return job;
+    }
+
+private:
+    void hide(std::vector<std::string>& files) const {
+        for (auto& file : files)
+            if (!sees(file, false)) file = kHidden;
     }
 };
+void name(std::vector<std::string>& to, const std::filesystem::path& file) {
+    if (to.size() < kFilesNamed) to.push_back(vh::rbac::fs::cache_tree::pathOf(file));
+}
 
-KeepView viewOf(const Actor& actor, const Target& t, const std::filesystem::path& path) {
+KeepView viewOf(const Target& t, const std::filesystem::path& path) {
     namespace rules = vh::rbac::fs::cache_tree;
     KeepView view{.path = path, .folder = t.entry->isDirectory(), .everything_stays = t.everything_stays};
     const space::Pins pins(t.any->vault->id);
@@ -143,12 +176,10 @@ KeepView viewOf(const Actor& actor, const Target& t, const std::filesystem::path
         view.from = setting->from;
     }
     if (view.folder) {
-        const auto judge = rules::forAccount(actor, t.any->vault->id);
         const auto top = rules::pathOf(path);
         for (const auto& pin : pins.all())
-            if (const auto name = rules::pathOf(pin.path);
-                name != top && name.starts_with(top == "/" ? top : top + "/") && judge.allows(Action::Lookup, name, true, true))
-                view.below.push_back({.path = name, .keep = pin.keep});
+            if (const auto at = rules::pathOf(pin.path); at != top && at.starts_with(top == "/" ? top : top + "/"))
+                view.below.push_back({.path = at, .keep = pin.keep});
     }
     for (const auto& f : filesAt(t, path)) {
         view.files.add(space::sealedSize(*f));
@@ -243,26 +274,62 @@ std::vector<BucketCopy> copiesOf(const storage::CloudEngine& engine, const vh::f
 }
 
 KeepView show(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
-    return fs_local_detail::viewOf(actor, fs_local_detail::target(actor, vaultId, path), path);
+    namespace d = fs_local_detail;
+    return d::Names(actor, vaultId).in(d::viewOf(d::target(actor, vaultId, path), path));
 }
 
-KeepReport set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep,
-               const bool send, const unsigned int seconds) {
-    namespace d = fs_local_detail;
-    const auto t = d::target(actor, vaultId, path);
-    d::requireEdit(actor, vaultId, "fs.keep");
+namespace fs_local_detail {
+
+// The vault's engine now: every change of the vault's settings replaces it. Null: it has no bucket any more.
+std::shared_ptr<vh::storage::CloudEngine> engineNow(const uint32_t vaultId) {
+    const auto& manager = vh::runtime::Deps::get().storageManager;
+    auto engine = std::dynamic_pointer_cast<vh::storage::CloudEngine>(manager ? manager->getEngine(vaultId) : nullptr);
+    return engine && !engine->remotes().empty() ? engine : nullptr;
+}
+
+constexpr const char* kTimeIsUp = "the time for one run is up";
+constexpr const char* kVaultChanged = "the vault was changed: its files stay on this server's disk now";
+
+// The vault for this run, or the refusal that names the one under way.
+Jobs::RunPtr claim(const Actor& actor, const uint32_t vaultId, const Target& t, const std::filesystem::path& path,
+                   const Job::Kind kind, const Count& total) {
+    const auto [run, busy] = Jobs::instance()->claim(vaultId, {.kind = kind, .path = path, .folder = t.entry->isDirectory(),
+                                                               .by = actor->name(), .total = total});
+    if (run) return run;
+    const bool seen = Names(actor, vaultId).sees(busy->path, busy->folder);
+    throw Refused("local_job_running", fmt::format(
+        "{} is already {} {} ({} of {} files done), and a vault does one such thing at a time. Try again when it has ended",
+        busy->by, busy->kind == Job::Kind::Free ? "freeing this server's disk of" : "downloading files to keep",
+        seen ? busy->path.string() : std::string("something you can't see"), busy->done.files, busy->total.files));
+}
+
+struct KeepPlan {
+    Target at;
+    KeepReport report;
+    std::vector<FilePtr> missing;
+    Jobs::RunPtr run{};   // files have to be downloaded, and it is to happen
+};
+
+enum class Go {
+    Report,             // change nothing
+    UnlessItDownloads,  // `vh fs keep set` without --yes
+    Yes
+};
+
+KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep, const Go go) {
+    KeepPlan plan{.at = target(actor, vaultId, path), .report = {}, .missing = {}};
+    const auto& t = plan.at;
+    auto& report = plan.report;
+    requireEdit(actor, vaultId, "fs.keep");
     if (t.everything_stays) throw Invalid(*t.everything_stays);
     const auto& engine = *t.engine;
 
-    KeepReport report;
     report.free_space = engine.freeSpace();
-    std::vector<d::FilePtr> missing;
-    const d::Names names(actor, vaultId);
     if (keep) {
         // What a folder below lets go stays let go.
-        const d::space::Pins pins(vaultId);
+        const space::Pins pins(vaultId);
         const auto top = vh::rbac::fs::cache_tree::pathOf(path);
-        const auto letGo = [&](const d::File& f) {
+        const auto letGo = [&](const File& f) {
             const auto setting = pins.at(f.path);
             if (!setting || setting->keep) return false;
             const auto from = setting->from.string();
@@ -270,115 +337,148 @@ KeepReport set(const Actor& actor, const uint32_t vaultId, const std::filesystem
         };
         const auto indexed = vault::remotes::indexReadOnce();
         std::map<const vh::storage::Remote*, Count> from;
-        for (const auto& f : d::filesAt(t, path)) {
+        for (const auto& f : filesAt(t, path)) {
             if (engine.onDisk(f) || letGo(*f)) continue;
-            const auto size = d::space::sealedSize(*f);
+            const auto size = space::sealedSize(*f);
             const auto [where, remote] = engine.elsewhere(*f, nullptr, indexed, false);
-            if (where == d::Elsewhere::Readable) {
+            if (where == Elsewhere::Readable) {
                 report.wanted.add(size);
                 from[remote].add(size);
-                missing.push_back(f);
-            } else if (where == d::Elsewhere::Archived) {
+                plan.missing.push_back(f);
+            } else if (where == Elsewhere::Archived) {
                 report.archived.add(size);
-                names.add(report.archived_files, f->path);
+                name(report.archived_files, f->path);
             } else {
                 report.unavailable.add(size);
             }
         }
         for (const auto& [remote, part] : from)
             report.sources.push_back({.bucket = remote->row().name, .part = part,
-                                      .cost = d::downloadCost(*remote, part, report.currency, report.unpriced)});
+                                      .cost = downloadCost(*remote, part, report.currency, report.unpriced)});
         if (report.wanted.bytes > report.free_space)
             throw Refused("fetch_no_space", fmt::format(
                 "{} file(s), {}, would have to be downloaded to keep {} on this server, and the vault may only store {} more "
                 "here. Nothing was changed", report.wanted.files, vh::fs::ops::bytesToSize(report.wanted.bytes), path.string(),
                 vh::fs::ops::bytesToSize(report.free_space)));
-        if (!missing.empty() && send && !d::mayFetch(actor, vaultId))
+        if (!plan.missing.empty() && go == Go::Yes && !mayFetch(actor, vaultId))
             throw Denied("Permission denied: downloading the missing files spends money on the vault's bucket and needs the "
                          "vault's sync trigger permission");
     }
-    if (missing.empty() || send) {
-        const auto before = d::settingOf(t);
-        if (!d::Settings::setPin(vaultId, t.entry->id, keep)) throw NotFound("no such entry: " + path.string());
-        d::auditSetting(actor, t, "fs.keep.set", before, keep);
+    if (go == Go::Yes || (go == Go::UnlessItDownloads && plan.missing.empty())) {
+        if (!plan.missing.empty()) plan.run = claim(actor, vaultId, t, path, Job::Kind::Keep, report.wanted);
+        try {
+            const auto before = settingOf(t);
+            if (!Settings::setPin(vaultId, t.entry->id, keep)) throw NotFound("no such entry: " + path.string());
+            auditSetting(actor, t, "fs.keep.set", before, keep);
+        } catch (...) {
+            if (plan.run) Jobs::instance()->release(plan.run);
+            throw;
+        }
         report.set = true;
     }
-    if (report.set && !missing.empty()) {
-        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
-        std::size_t next = 0;
-        for (; next < missing.size() && !report.stopped; ++next) {
-            const auto& f = missing[next];
-            if (next && std::chrono::steady_clock::now() >= deadline) {
-                report.stopped = "the time for one run is up";
-                break;
-            }
+    report.view = viewOf(t, path);
+    return plan;
+}
+
+// The run of a KeepPlan. No permission is asked here, and nothing depends on the request that started it.
+void fetch(const KeepPlan& plan, Jobs::Run& run, const std::optional<unsigned int> seconds) {
+    const auto vaultId = plan.at.any->vault->id;
+    auto report = plan.report;
+    const auto begun = std::chrono::steady_clock::now();
+    std::size_t next = 0;
+    Count done;
+    for (; next < plan.missing.size() && !report.stopped; ++next) {
+        const auto size = space::sealedSize(*plan.missing[next]);
+        if ((report.stopped = run.stopped())) break;
+        if (seconds && next && std::chrono::steady_clock::now() - begun >= std::chrono::seconds(*seconds)) {
+            report.stopped = kTimeIsUp;
+            break;
+        }
+        // Hours may have passed since the plan: the vault, the setting and the file are taken as they are now.
+        const auto engine = engineNow(vaultId);
+        if (!engine) {
+            report.stopped = kVaultChanged;
+            break;
+        }
+        if (settingOf(plan.at) != true) {
+            report.stopped = "the setting that asked for it was changed";
+            break;
+        }
+        // Deleted since: there is nothing to keep.
+        if (const auto f = vh::db::query::fs::File::getFileById(plan.missing[next]->id)) {
             try {
-                (void)engine.hydrate(f);
-                report.fetched.add(d::space::sealedSize(*f));
+                const Jobs::Run::Arriving arriving(run, *engine, size);
+                (void)engine->hydrate(f);
+                report.fetched.add(size);
             } catch (const std::exception& e) {
+                if (vh::storage::s3::curl::http::cancellationRequested()) {
+                    report.stopped = run.stopped();
+                    break;
+                }
                 ++report.failed;
-                if (report.failures.size() < kFilesNamed) report.failures.push_back(names.of(f->path) + ": " + e.what());
+                if (report.failures.size() < kFilesNamed)
+                    report.failures.push_back({.path = vh::rbac::fs::cache_tree::pathOf(f->path), .error = e.what()});
                 if (std::string_view(e.what()).starts_with("fetch_no_space")) report.stopped = "the disk is full";
             }
         }
-        for (; next < missing.size(); ++next) report.left.add(d::space::sealedSize(*missing[next]));
+        done.add(size);
+        run.advance(done);
     }
-    report.view = d::viewOf(actor, t, path);
-    return report;
+    for (; next < plan.missing.size(); ++next) report.left.add(space::sealedSize(*plan.missing[next]));
+    report.view = viewOf(plan.at, report.view.path);
+    run.finish(std::move(report));
 }
 
-KeepView clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
-    namespace d = fs_local_detail;
-    const auto t = d::target(actor, vaultId, path);
-    d::requireEdit(actor, vaultId, "fs.keep");
-    if (const auto before = d::settingOf(t)) {
-        d::Settings::clearPin(t.entry->id);
-        d::auditSetting(actor, t, "fs.keep.clear", before, std::nullopt);
-    }
-    return d::viewOf(actor, t, path);
+struct FreePlan {
+    Target at;
+    std::filesystem::path path;
+    space::Choices choices;
+    FreeReport report;
+    std::vector<FilePtr> candidates;
+    Actor actor;           // for the audit record
+    Jobs::RunPtr run{};    // something may go, and is to
+};
+
+void addStay(FreeReport& report, const File& f, const space::Stay& stay) {
+    auto it = std::ranges::find(report.stays, stay, &FreeReport::Group::stay);
+    if (it == report.stays.end()) it = report.stays.insert(report.stays.end(), {.stay = stay});
+    it->count.add(space::sealedSize(f));
+    name(it->files, f.path);
 }
 
-FreeReport free(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
-    namespace d = fs_local_detail;
+FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
     using vh::storage::s3::provider::tierConditions;
-    const auto t = d::target(actor, vaultId, path);
-    d::requireEdit(actor, vaultId, "fs.free");
+    FreePlan plan{.at = target(actor, vaultId, path), .path = path, .choices = {}, .report = {}, .candidates = {}, .actor = actor};
+    const auto& t = plan.at;
+    auto& report = plan.report;
+    requireEdit(actor, vaultId, "fs.free");
     if (t.everything_stays) throw Invalid(*t.everything_stays);
     if (ask.send && ask.archived_ok && ask.confirm != t.any->vault->name)
         throw NeedsConfirmation("archived_only", "Files whose only other copies are archived can't be opened until a restore "
                                                  "has finished, which takes hours and is billed. Confirm it with the vault's "
                                                  "name (--archived-ok --confirm " + t.any->vault->name + ")");
 
-    d::space::Decider decider(t.engine, {.archived_ok = ask.archived_ok, .read_back = d::mayFetch(actor, vaultId)});
-    const d::space::Decider strict(t.engine);
+    plan.choices = {.archived_ok = ask.archived_ok, .read_back = mayFetch(actor, vaultId)};
+    const space::Decider decider(t.engine, plan.choices);
+    const space::Decider strict(t.engine);
     const auto whole = decider.vault();
-    const d::Names names(actor, vaultId);
-    FreeReport report;
-    const auto stays = [&](const d::FilePtr& f, const d::space::Stay& stay) {
-        auto it = std::ranges::find(report.stays, stay, &FreeReport::Group::stay);
-        if (it == report.stays.end()) it = report.stays.insert(report.stays.end(), {.stay = stay});
-        it->count.add(d::space::sealedSize(*f));
-        names.add(it->files, f->path);
-    };
-
-    std::vector<d::FilePtr> candidates;
     std::map<const vh::storage::Remote*, Count> readBack;
     std::set<std::string> classes;
-    for (const auto& f : d::filesAt(t, path)) {
-        const auto size = d::space::sealedSize(*f);
+    for (const auto& f : filesAt(t, path)) {
+        const auto size = space::sealedSize(*f);
         report.files.add(size);
         if (!t.engine->onDisk(f)) continue;
         report.here.add(size);
         if (const auto stay = whole ? whole : decider.file(*f)) {
-            stays(f, *stay);
+            addStay(report, *f, *stay);
             continue;
         }
-        candidates.push_back(f);
+        plan.candidates.push_back(f);
         report.goes.add(size);
         const auto unproven = decider.unproven(*f);
         if (!unproven.empty()) report.read_back.add(size);
         for (const auto* remote : unproven) readBack[remote].add(size);
-        if (ask.archived_ok && strict.file(*f) == d::space::Stay{d::space::Why::Archived}) {
+        if (ask.archived_ok && strict.file(*f) == space::Stay{space::Why::Archived}) {
             report.archived_only.add(size);
             for (const auto& copy : t.engine->currentCopies(*f))
                 for (const auto& tier : copy.remote->providerProfile() ? copy.remote->providerProfile()->storageTiers()
@@ -390,31 +490,182 @@ FreeReport free(const Actor& actor, const uint32_t vaultId, const std::filesyste
     std::optional<std::string> unpriced;
     double cost = 0;
     for (const auto& [remote, part] : readBack)
-        if (const auto one = d::downloadCost(*remote, part, report.currency, unpriced)) cost += std::strtod(one->c_str(), nullptr);
+        if (const auto one = downloadCost(*remote, part, report.currency, unpriced)) cost += std::strtod(one->c_str(), nullptr);
     if (!readBack.empty() && !unpriced) report.read_back_cost = fmt::format("{:.2f}", cost);
-    if (!ask.send) return report;
+    if (!ask.send) return plan;
 
-    if (candidates.empty()) {
-        if (!t.entry->isDirectory() && !report.stays.empty())
-            throw Refused("not_releasable", path.string() + " stays on this server: " + d::space::text(report.stays.front().stay));
-        return report;
+    if (!plan.candidates.empty()) plan.run = claim(actor, vaultId, t, path, Job::Kind::Free, report.goes);
+    else if (!t.entry->isDirectory() && !report.stays.empty())
+        throw Refused("not_releasable", path.string() + " stays on this server: " + space::text(report.stays.front().stay));
+    return plan;
+}
+
+// The run of a FreePlan. Every decision is the Decider's. A vault's engine is replaced whenever its settings change, and a
+// Decider knows only its own: the rest of the files goes on with a new one.
+void freeThem(const FreePlan& plan, Jobs::Run& run, const std::optional<unsigned int> seconds) {
+    const auto vaultId = plan.at.any->vault->id;
+    auto report = plan.report;
+    const auto begun = std::chrono::steady_clock::now();
+    std::size_t next = 0, stayed = 0;
+    Count before;
+    while (next < plan.candidates.size() && !report.stopped) {
+        const auto engine = engineNow(vaultId);
+        if (!engine) {
+            report.stopped = kVaultChanged;
+            break;
+        }
+        space::Decider decider(engine, plan.choices);
+        if (const auto whole = decider.vault(); whole && engineNow(vaultId) == engine) {
+            report.stopped = space::text(*whole);
+            break;
+        }
+        std::optional<unsigned int> left;
+        if (seconds) {
+            const auto gone = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - begun).count();
+            left = gone >= *seconds ? 0u : *seconds - static_cast<unsigned int>(gone);
+        }
+        const std::vector<FilePtr> rest(plan.candidates.begin() + static_cast<std::ptrdiff_t>(next), plan.candidates.end());
+        const auto part = space::freeAll(*engine, decider, rest, std::nullopt, left, "fs.free", plan.path.string(), {
+            .stop = [&]() -> std::optional<std::string> {
+                if (auto why = run.stopped()) return why;
+                return engineNow(vaultId) == engine ? std::nullopt : std::make_optional(std::string(kVaultChanged));
+            },
+            .progress = [&](const Count& looked) {
+                run.advance({.files = before.files + looked.files, .bytes = before.bytes + looked.bytes});
+            }});
+        const bool replaced = engineNow(vaultId) != engine && !run.stopped();
+        report.freed.files += part.freed.files;
+        report.freed.bytes += part.freed.bytes;
+        auto got = part.looked_at;
+        for (const auto& [f, stay] : part.stayed) {
+            if (replaced && f == part.stayed.back().first && stay.why == space::Why::BucketsChanging) {
+                --got;   // it was looked at just when the engine went: the new one decides
+                continue;
+            }
+            addStay(report, *f, stay);
+            ++stayed;
+        }
+        for (std::size_t i = 0; i < got; ++i) before.add(space::sealedSize(*rest[i]));
+        next += got;
+        if (!replaced) report.stopped = part.stopped;
     }
-    const auto run = d::space::freeAll(*t.engine, decider, candidates, std::nullopt, ask.seconds, "fs.free", path.string());
-    report.freed = run.freed;
-    report.stopped = run.stopped;
-    report.left = candidates.size() - run.looked_at;
-    for (const auto& [f, stay] : run.stayed) stays(f, stay);
+    report.left = plan.candidates.size() - next;
     vh::audit::record({.action = "fs.free",
                        .outcome = report.freed.files ? vh::audit::Outcome::Success : vh::audit::Outcome::Failure,
-                       .actor_id = actor->id, .actor = actor->name(), .vault_id = vaultId, .entry_id = t.entry->id,
-                       .details = {{"freed", report.freed.files}, {"bytes", report.freed.bytes},
-                                   {"stayed", run.stayed.size()}, {"left", report.left}, {"archived_ok", ask.archived_ok}}},
+                       .actor_id = plan.actor->id, .actor = plan.actor->name(), .vault_id = vaultId, .entry_id = plan.at.entry->id,
+                       .details = {{"freed", report.freed.files}, {"bytes", report.freed.bytes}, {"stayed", stayed},
+                                   {"left", report.left}, {"archived_ok", plan.choices.archived_ok}}},
                       fmt::format("[fs] {} freed {} file(s) ({} bytes) below entry {} of vault {} from this server's disk{}",
-                                  actor->name(), report.freed.files, report.freed.bytes, t.entry->id, vaultId,
-                                  ask.archived_ok ? ", archived copies accepted" : ""));
-    if (!t.entry->isDirectory() && !run.stayed.empty())
-        throw Refused("not_releasable", path.string() + " stays on this server: " + d::space::text(run.stayed.front().second));
+                                  plan.actor->name(), report.freed.files, report.freed.bytes, plan.at.entry->id, vaultId,
+                                  plan.choices.archived_ok ? ", archived copies accepted" : ""));
+    run.finish(std::move(report));
+}
+
+}
+
+KeepReport set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep,
+               const bool send) {
+    namespace d = fs_local_detail;
+    const auto plan = d::planSet(actor, vaultId, path, keep, send ? d::Go::Yes : d::Go::UnlessItDownloads);
+    const d::Names names(actor, vaultId);
+    if (!plan.run) return names.in(plan.report);
+    Jobs::here(*plan.run, [&](Jobs::Run& run) { d::fetch(plan, run, kMaxRunSeconds); });
+    return names.in(*plan.run->snapshot().keep);
+}
+
+Begun<KeepReport> beginSet(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep,
+                           const bool apply) {
+    namespace d = fs_local_detail;
+    auto plan = d::planSet(actor, vaultId, path, keep, apply ? d::Go::Yes : d::Go::Report);
+    const auto run = plan.run;
+    Begun<KeepReport> out{.report = d::Names(actor, vaultId).in(plan.report), .job = {}};
+    if (!run) return out;
+    out.job = run->snapshot();
+    Jobs::instance()->start(run, [plan = std::move(plan)](Jobs::Run& r) { d::fetch(plan, r, std::nullopt); });
+    return out;
+}
+
+KeepView clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
+    namespace d = fs_local_detail;
+    const auto t = d::target(actor, vaultId, path);
+    d::requireEdit(actor, vaultId, "fs.keep");
+    if (const auto before = d::settingOf(t)) {
+        d::Settings::clearPin(t.entry->id);
+        d::auditSetting(actor, t, "fs.keep.clear", before, std::nullopt);
+    }
+    return d::Names(actor, vaultId).in(d::viewOf(t, path));
+}
+
+FreeReport free(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
+    namespace d = fs_local_detail;
+    const auto plan = d::planFree(actor, vaultId, path, ask);
+    const d::Names names(actor, vaultId);
+    if (!plan.run) return names.in(plan.report);
+    Jobs::here(*plan.run, [&](Jobs::Run& run) { d::freeThem(plan, run, kMaxRunSeconds); });
+    auto report = names.in(*plan.run->snapshot().free);
+    if (!plan.at.entry->isDirectory() && !report.stays.empty())
+        throw Refused("not_releasable", path.string() + " stays on this server: " + d::space::text(report.stays.front().stay));
     return report;
+}
+
+Begun<FreeReport> beginFree(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
+    namespace d = fs_local_detail;
+    auto plan = d::planFree(actor, vaultId, path, ask);
+    const auto run = plan.run;
+    Begun<FreeReport> out{.report = d::Names(actor, vaultId).in(plan.report), .job = {}};
+    if (!run) return out;
+    out.job = run->snapshot();
+    Jobs::instance()->start(run, [plan = std::move(plan)](Jobs::Run& r) { d::freeThem(plan, r, std::nullopt); });
+    return out;
+}
+
+std::optional<Job> job(const Actor& viewer, const uint32_t vaultId) {
+    namespace d = fs_local_detail;
+    requireActor(viewer);
+    const auto run = Jobs::instance()->of(vaultId);
+    if (!run) return std::nullopt;
+    const d::Names names(viewer, vaultId);
+    auto now = run->snapshot();
+    if (!names.sees(now.path, now.folder)) return std::nullopt;
+    return names.in(std::move(now));
+}
+
+Job stopJob(const Actor& actor, const uint32_t vaultId, const uint64_t id) {
+    namespace d = fs_local_detail;
+    requireActor(actor);
+    const d::Names names(actor, vaultId);
+    const auto run = Jobs::instance()->of(vaultId);
+    const auto now = run ? run->snapshot() : Job{};
+    if (!run || !names.sees(now.path, now.folder) || now.id != id || now.finished_at)
+        throw Refused("local_job_not_running", "that isn't running any more");
+    d::requireEdit(actor, vaultId, "fs.free");
+    run->stop(actor->name());
+    vh::audit::record({.action = "fs.local.stop", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                       .actor = actor->name(), .vault_id = vaultId, .details = {{"job", id}, {"started_by", now.by}}},
+                      fmt::format("[fs] {} stopped what {} started in vault {}", actor->name(), now.by, vaultId));
+    return names.in(run->snapshot());
+}
+
+Status status(const Actor& actor, const uint32_t vaultId) {
+    namespace d = fs_local_detail;
+    const auto t = d::target(actor, vaultId, "/");
+    Status out;
+    if (t.engine) {
+        out.cannot = d::space::Decider(t.engine).vault();
+        out.limit = d::Settings::limit(vaultId);
+        if (out.limit) out.checked = d::Settings::measured(vaultId);
+    } else {
+        out.cannot = d::space::Stay{d::space::Why::NotCache};
+    }
+    const d::space::Pins pins(vaultId);
+    for (const auto& f : d::filesAt(t, "/")) {
+        const auto size = d::space::sealedSize(*f);
+        out.files.add(size);
+        if (!d::isHere(*t.any, f)) continue;
+        out.on_disk.add(size);
+        if (pins.keeps(f->path)) out.kept.add(size);
+    }
+    return out;
 }
 
 // ---- wire ------------------------------------------------------------------------------------------------------------------
@@ -436,6 +687,8 @@ nlohmann::json toJson(const KeepView& v) {
 
 nlohmann::json toJson(const KeepReport& r) {
     namespace d = fs_local_detail;
+    auto failures = nlohmann::json::array();
+    for (const auto& f : r.failures) failures.push_back({{"path", f.path}, {"error", f.error}});
     auto sources = nlohmann::json::array();
     for (const auto& s : r.sources)
         sources.push_back({{"name", s.bucket}, {"files", s.part.files}, {"bytes", s.part.bytes}, {"cost", d::orNull(s.cost)}});
@@ -451,7 +704,7 @@ nlohmann::json toJson(const KeepReport& r) {
             {"unavailable", d::countJson(r.unavailable)},
             {"fetched", d::countJson(r.fetched)},
             {"failed", r.failed},
-            {"failures", r.failures},
+            {"failures", std::move(failures)},
             {"stopped", d::orNull(r.stopped)},
             {"left", d::countJson(r.left)}};
 }
@@ -480,24 +733,63 @@ nlohmann::json toJson(const FreeReport& r) {
             {"left", r.left}};
 }
 
+nlohmann::json toJson(const Job& j) {
+    namespace d = fs_local_detail;
+    using vh::db::encoding::timestampToString;
+    return {{"id", j.id},
+            {"kind", j.kind == Job::Kind::Free ? "free" : "keep"},
+            {"path", j.path.string()},
+            {"folder", j.folder},
+            {"started_by", j.by},
+            {"started_at", timestampToString(j.started_at)},
+            {"finished_at", j.finished_at ? nlohmann::json(timestampToString(*j.finished_at)) : nlohmann::json(nullptr)},
+            {"done", d::countJson(j.done)},
+            {"total", d::countJson(j.total)},
+            {"stopping", j.stopping},
+            {"error", d::orNull(j.error)},
+            {"keep", j.keep ? toJson(*j.keep) : nlohmann::json(nullptr)},
+            {"free", j.free ? toJson(*j.free) : nlohmann::json(nullptr)}};
+}
+
+nlohmann::json toJson(const Status& s) {
+    namespace d = fs_local_detail;
+    auto stays = nlohmann::json::array();
+    if (s.checked && s.checked->stays.is_object())
+        for (const auto& [reason, count] : s.checked->stays.items())
+            stays.push_back({{"reason", reason}, {"files", count.at("files")}, {"bytes", count.at("bytes")}});
+    return {{"cannot", s.cannot ? nlohmann::json{{"reason", std::string(d::space::code(s.cannot->why))},
+                                                 {"text", d::space::text(*s.cannot)}}
+                                : nlohmann::json(nullptr)},
+            {"files", d::countJson(s.files)},
+            {"on_disk", d::countJson(s.on_disk)},
+            {"kept", d::countJson(s.kept)},
+            {"limit_bytes", d::orNull(s.limit)},
+            {"checked", s.checked ? nlohmann::json{{"at", vh::db::encoding::timestampToString(s.checked->at)},
+                                                   {"on_disk_bytes", s.checked->bytes},
+                                                   {"stays", std::move(stays)}}
+                                  : nlohmann::json(nullptr)}};
+}
+
 // ---- listings -----------------------------------------------------------------------------------------------------------------
 
 Listing::Listing(const uint32_t vaultId) {
     const auto& manager = vh::runtime::Deps::get().storageManager;
     engine_ = std::dynamic_pointer_cast<vh::storage::CloudEngine>(manager ? manager->getEngine(vaultId) : nullptr);
     if (engine_ && engine_->remotes().empty()) engine_ = nullptr;
-    if (engine_) pins_.emplace(vaultId);
+    using vh::sync::model::RemotePolicy;
+    const auto policy = engine_ ? std::dynamic_pointer_cast<RemotePolicy>(vh::db::query::sync::Policy::getSync(vaultId)) : nullptr;
+    if (policy && policy->strategy == RemotePolicy::Strategy::Cache) pins_.emplace(vaultId);
 }
 
 std::string Listing::word(const vh::fs::model::Entry& of) const {
     if (!engine_ || of.isDirectory() || of.isSymlink() || of.size_bytes == 0) return {};
     if (!engine_->onDisk(std::make_shared<vh::fs::model::File>(static_cast<const vh::fs::model::File&>(of)))) return "no";
-    return pins_->keeps(of.path) ? "kept" : "yes";
+    return pins_ && pins_->keeps(of.path) ? "kept" : "yes";
 }
 
 void Listing::annotate(nlohmann::json& entry, const vh::fs::model::Entry& of) const {
     if (!engine_ || of.isSymlink()) return;
-    entry["kept"] = pins_->keeps(of.path);
+    if (pins_) entry["kept"] = pins_->keeps(of.path);
     if (!of.isDirectory()) entry["on_disk"] = of.size_bytes == 0 || word(of) != "no";
 }
 

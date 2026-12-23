@@ -841,7 +841,7 @@ std::string keepReportText(const local_ops::KeepReport& r) {
     if (r.unavailable.files) out += "  can't be downloaded now: " + countText(r.unavailable) + "\n";
     if (r.fetched.files) out += "  downloaded:           " + countText(r.fetched) + "\n";
     if (r.failed) out += "  failed:               " + files(r.failed) + "\n";
-    for (const auto& line : r.failures) out += "    " + line + "\n";
+    for (const auto& [path, error] : r.failures) out += "    " + path + ": " + error + "\n";
     if (r.stopped) out += "Stopped: " + *r.stopped + "\n";
     if (r.left.files) out += countText(r.left) + " still to download: run the same command again.\n";
     if (!r.set) out += "Nothing was changed. Add --yes to keep it and download them.\n";

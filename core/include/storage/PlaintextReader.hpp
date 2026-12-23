@@ -68,6 +68,18 @@ private:
     bool restoring_{false};
 };
 
+// A file that is only in the vault's buckets, and what stops this server from downloading it: no room on its disk
+// ("fetch_no_space") or a limit on requests or cost ("fetch_budget").
+class FetchRefused final : public ContentUnavailable {
+public:
+    FetchRefused(std::string code, const std::string& message) : ContentUnavailable(message), code_(std::move(code)) {}
+
+    [[nodiscard]] const std::string& code() const noexcept { return code_; }
+
+private:
+    std::string code_;
+};
+
 enum class IntegrityPolicy {
     FromConfig,  // preview.media.integrity
     Optimistic,  // serve immediately, verify the whole GCM message once in the background, abort on failure
