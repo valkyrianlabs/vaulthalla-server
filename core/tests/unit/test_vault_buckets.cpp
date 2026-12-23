@@ -5,6 +5,8 @@
 
 #include "../helpers/vault_buckets.hpp"
 
+#include <vl/vaultfmt/manifest/Objects.hpp>
+
 namespace vh::test_vault_buckets {
 
 using namespace vh::test_buckets;
@@ -737,9 +739,14 @@ protected:
         unsigned int keyA{};
         uint64_t aws{}, b2{};   // the epochs the buckets are at
     };
-    // A vault with two buckets, its kit and export, and then its server is gone.
-    static Two lost() {
+    // A vault with two buckets, its kit and export, and then its server is gone. `more`: with another root published in
+    // each bucket before that.
+    static Two lost(const bool more = false) {
         Two t{.f = withTwo({"/a.txt"}), .exported = {}, .kit = {}};
+        if (more) {
+            write(t.f, "/later.txt", "later");
+            for (const auto* remote : {"aws", "b2"}) (void)pass(t.f, remote);
+        }
         t.keyA = t.f.remote("aws").api_key_id;
         t.aws = *db::query::sync::Manifest::state(t.f.engine()->s3Vault()->refOf(t.f.remote("aws"))).epoch;
         t.b2 = *db::query::sync::Manifest::state(t.f.engine()->s3Vault()->refOf(t.f.remote("b2"))).epoch;
@@ -747,6 +754,13 @@ protected:
         t.kit = kitOf(t.f);
         lose(t.f.vault);
         return t;
+    }
+    static void dropNewestRoot(const std::shared_ptr<VersionedBucket>& bucket) {
+        const auto key = std::string(vl::vaultfmt::manifest::kRootKey);
+        const auto newest = bucket->current(key);
+        ASSERT_TRUE(newest);
+        bucket->purgeVersion(key, newest->version_id);
+        ASSERT_TRUE(bucket->current(key)) << "an older root is left";
     }
     static json& entryOf(json& kit) { return kit.at("vaults").at(0); }
     // The kit of a server that knew one position, of whichever bucket.
@@ -813,22 +827,25 @@ TEST_F(VaultBucketsKitTest, KeyStatusGivesEveryBucketsPositionAndOneWithoutAName
 }
 
 TEST_F(VaultBucketsKitTest, AKitBoundsRollbackForEveryBucket) {
-    auto t = lost();
+    const auto t = lost(true);
     for (const bool first : {true, false}) {
         SCOPED_TRACE(first ? "AWS-like" : "B2-like");
         EXPECT_EQ(from(t, first, t.kit).outcome, "verified");
-        // The kit knows a newer state of this bucket than the bucket shows.
-        auto newer = t.kit;
-        auto& own = entryOf(newer).at("bucket_checkpoints").at(first ? 0 : 1);
-        own["epoch"] = own.at("epoch").get<uint64_t>() + 1;
-        EXPECT_EQ(from(t, first, newer).outcome, "rollback");
-        EXPECT_EQ(from(t, first, newer, true).outcome, "rollback_accepted");
-        EXPECT_EQ(from(t, !first, newer).outcome, "verified") << "it says nothing about the other bucket";
         // A contradiction in this bucket's own chain is never accepted.
         auto forked = t.kit;
         entryOf(forked).at("bucket_checkpoints").at(first ? 0 : 1)["root_sha256"] = std::string(64, '7');
         EXPECT_EQ(from(t, first, forked).outcome, "fork");
         EXPECT_EQ(from(t, first, forked, true).outcome, "fork");
+        EXPECT_EQ(from(t, !first, forked).outcome, first ? "verified" : "rollback") << "it is about one bucket only";
+        // The bucket goes back to the state before the one the kit knows.
+        dropNewestRoot(first ? t.f.a : t.f.b);
+        const auto refused = from(t, first, t.kit);
+        EXPECT_EQ(refused.outcome, "rollback") << refused.text;
+        EXPECT_EQ(refused.text.find("another one's"), std::string::npos) << refused.text;
+        EXPECT_EQ(from(t, first, t.kit, true).outcome, "rollback_accepted");
+        if (first) {
+            EXPECT_EQ(from(t, false, t.kit).outcome, "verified") << "the other bucket is as it was";
+        }
     }
 }
 
