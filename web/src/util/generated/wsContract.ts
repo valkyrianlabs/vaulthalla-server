@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'a27bd990dbc5dd543fd589828dc1e1aa5c4fa875ec5c84fae53b18c7a050ce46'
+export const WS_CONTRACT_HASH = '985f25dce1909e6bdfe2ec2c5405c639d82e68211de0e2dff8e560bf24fdc5a1'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '894ba6f5d0e996e20a382dc500416e980ae8f757b38c3f250908ab2769f3df4b'
+export const WS_MODELS_HASH = '05fe15a2c824fbf75f330dcf64af837bb1ab5c4351ac59c2a7501ab03b4f357a'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3573,6 +3573,11 @@ export interface WsModels {
    */
   'VaultKeyAttestationKey': { key_id: number; public_key: string; retired_at: number | null }
   /**
+   * The manifest v2 chain position of one of the vault's buckets, and which bucket that is: an entry of a
+   * recovery kit's bucket_checkpoints (spec 03 §5.3), which takes every member but remote.
+   */
+  'VaultKeyBucketCheckpoint': { remote: string; bucket: string; endpoint: string; epoch: number; root_sha256: string; at: string | null }
+  /**
    * The vault's manifest v2 chain position (opaque_v1 vaults): a recovery kit's checkpoint bounds rollback
    * (spec 03 §4.5).
    */
@@ -3738,6 +3743,7 @@ export interface WsModels {
     node_id?: string
     attestation_public_keys?: WsModels['VaultKeyAttestationKey'][]
     checkpoint?: WsModels['VaultKeyCheckpoint'] | null
+    bucket_checkpoints?: WsModels['VaultKeyBucketCheckpoint'][]
     recovery?: WsModels['VaultRecoveryMaterial']
   }
   /**
