@@ -404,6 +404,9 @@ RecoverResult Recover::apply(const RecoverInput& in) {
             txn.exec("INSERT INTO vault_key_envelope (vault_id, grant_id, key_version, kid) VALUES ($1, $2, $3, $4) "
                      "ON CONFLICT DO NOTHING",
                      pqxx::params{vid, g->second, e.version, e.kid});
+            if (remote)
+                txn.exec("INSERT INTO remote_key_envelope (remote_id, kid) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+                         pqxx::params{remote->id, e.kid});
         }
 
         // ---- a salvage the restore hands over (its rows name the versions it re-keys)

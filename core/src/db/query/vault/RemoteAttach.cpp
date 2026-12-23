@@ -1,4 +1,5 @@
 #include "db/query/vault/RemoteAttach.hpp"
+#include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/vault/Remote.hpp"
 
 #include "db/Transactions.hpp"
@@ -529,6 +530,7 @@ RemoteAttach::CutoverOutcome RemoteAttach::cutover(const uint32_t vaultId, const
             indexed->size_bytes = f.plaintext_bytes;
             indexed->content_hash = f.content_hash;
             indexed->remote_etag = f.etag;
+            indexed->remote_verified = true;   // the attach proved every object (its ETag, else a read-back)
             indexed->remote_version_id = f.version_id;
             indexed->remote_storage_class = f.storage_class;
             indexed->remote_encrypted = true;
@@ -536,17 +538,7 @@ RemoteAttach::CutoverOutcome RemoteAttach::cutover(const uint32_t vaultId, const
             indexed->encrypted_with_key_version = f.key_version;
             indexed->updated_at = std::time(nullptr);
             const ::vh::sync::model::RemoteObject object(vaultId, indexed, "manifest");
-            txn.exec(pqxx::prepped{"remote_object_index.upsert"},
-                     pqxx::params{object.vault_id, encoding::to_utf8_string(object.object_key.u8string()),
-                                  object.size_bytes, encoding::timestampToString(object.last_modified), object.etag,
-                                  object.storage_class, object.restore_status, object.version_id,
-                                  object.event_sequencer, object.content_hash, object.encrypted,
-                                  object.encryption_iv.empty() ? std::optional<std::string>{}
-                                                               : std::make_optional(object.encryption_iv),
-                                  object.encrypted_with_key_version == 0
-                                      ? std::optional<unsigned int>{}
-                                      : std::make_optional(object.encrypted_with_key_version),
-                                  object.source, remote.id});
+            sync::RemoteObjectIndex::upsert(txn, remote, object);
             txn.exec("INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag, "
                      "  remote_size_bytes, remote_content_hash, remote_id, synced_at) "
                      "VALUES ($1, $2, $3, $4, $5, $4, $3, $6, now()) "
@@ -565,10 +557,13 @@ RemoteAttach::CutoverOutcome RemoteAttach::cutover(const uint32_t vaultId, const
         // The envelopes live in the bucket from here on, as for every S3 vault (their rows stay: the manifest names them).
         // Only rows with a verified copy there: one that committed after the check above keeps its bytes (the
         // attach copies it into the bucket right after the cutover).
-        txn.exec("UPDATE vault_key_envelope e SET envelope = NULL WHERE e.vault_id = $1 AND e.envelope IS NOT NULL "
-                 "AND EXISTS (SELECT 1 FROM vault_remote_attach_item i WHERE i.vault_id = e.vault_id "
-                 "  AND i.kind = 'envelope' AND i.state = 'verified' AND i.object_key = '.vaulthalla/key/' || e.kid)",
-                 pqxx::params{vaultId});
+        txn.exec("WITH stored AS (UPDATE vault_key_envelope e SET envelope = NULL WHERE e.vault_id = $1 "
+                 "  AND e.envelope IS NOT NULL AND EXISTS (SELECT 1 FROM vault_remote_attach_item i "
+                 "    WHERE i.vault_id = e.vault_id AND i.kind = 'envelope' AND i.state = 'verified' "
+                 "      AND i.object_key = '.vaulthalla/key/' || e.kid) RETURNING e.kid) "
+                 "INSERT INTO remote_key_envelope (remote_id, kid) SELECT DISTINCT $2::int, kid FROM stored "
+                 "ON CONFLICT DO NOTHING",
+                 pqxx::params{vaultId, remote.id});
 
         // A gateway bucket on an S3 vault is a remote_cache bucket (ops::s3_gateway).
         out.gateway_flipped = txn.exec("UPDATE s3_gateway_bucket SET mode = 'remote_cache' WHERE vault_id = $1 "

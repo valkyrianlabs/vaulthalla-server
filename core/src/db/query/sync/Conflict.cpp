@@ -161,24 +161,49 @@ void writeArtifact(pqxx::work& txn, const uint32_t conflictId, const vh::sync::m
 
 }
 
+namespace {
+
+constexpr const char* kSelectBaseline =
+    "SELECT file_id, content_hash, size_bytes, remote_etag, remote_size_bytes, remote_content_hash "
+    "FROM sync_file_baseline WHERE remote_id = $1";
+
+Baseline baselineFrom(const pqxx::row_ref row) {
+    Baseline b;
+    b.file_id = row["file_id"].as<uint32_t>();
+    b.content_hash = opt<std::string>(row["content_hash"]);
+    b.size_bytes = static_cast<uint64_t>(row["size_bytes"].as<int64_t>());
+    b.remote_etag = opt<std::string>(row["remote_etag"]);
+    b.remote_content_hash = opt<std::string>(row["remote_content_hash"]);
+    if (const auto size = opt<int64_t>(row["remote_size_bytes"])) b.remote_size_bytes = static_cast<uint64_t>(*size);
+    return b;
+}
+
+}
+
 std::unordered_map<uint32_t, Baseline> Conflict::baselines(const RemoteRef remote) {
     return Transactions::exec("SyncConflict::baselines", [&](pqxx::work& txn) {
         std::unordered_map<uint32_t, Baseline> out;
-        const auto res = txn.exec(
-            "SELECT file_id, content_hash, size_bytes, remote_etag, remote_size_bytes, remote_content_hash "
-            "FROM sync_file_baseline WHERE remote_id = $1", pqxx::params{remote.id});
+        const auto res = txn.exec(kSelectBaseline, pqxx::params{remote.id});
         out.reserve(res.size());
         for (const auto& row : res) {
-            Baseline b;
-            b.file_id = row["file_id"].as<uint32_t>();
-            b.content_hash = opt<std::string>(row["content_hash"]);
-            b.size_bytes = static_cast<uint64_t>(row["size_bytes"].as<int64_t>());
-            b.remote_etag = opt<std::string>(row["remote_etag"]);
-            b.remote_content_hash = opt<std::string>(row["remote_content_hash"]);
-            if (const auto size = opt<int64_t>(row["remote_size_bytes"])) b.remote_size_bytes = static_cast<uint64_t>(*size);
+            auto b = baselineFrom(row);
             out.emplace(b.file_id, std::move(b));
         }
         return out;
+    });
+}
+
+std::optional<Baseline> Conflict::baseline(const RemoteRef remote, const uint32_t fileId) {
+    return Transactions::exec("SyncConflict::baseline", [&](pqxx::work& txn) -> std::optional<Baseline> {
+        const auto res = txn.exec(std::string(kSelectBaseline) + " AND file_id = $2", pqxx::params{remote.id, fileId});
+        if (res.empty()) return std::nullopt;
+        return baselineFrom(res[0]);
+    });
+}
+
+void Conflict::dropBaseline(const RemoteRef remote, const uint32_t fileId) {
+    Transactions::exec("SyncConflict::dropBaseline", [&](pqxx::work& txn) {
+        txn.exec("DELETE FROM sync_file_baseline WHERE remote_id = $1 AND file_id = $2", pqxx::params{remote.id, fileId});
     });
 }
 

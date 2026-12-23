@@ -495,7 +495,8 @@ protected:
             return !probeFails_;
         });
         // A managed vault's envelopes go to its bucket (the fake), through the same ManifestStore as any S3 vault's.
-        vault::envelopes::setStoreFactoryForTesting([](const uint32_t vaultId) -> std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> {
+        vault::envelopes::setStoreFactoryForTesting([](const vault::model::RemoteRef bucket) -> std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> {
+            const auto vaultId = bucket.vault_id;
             const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(db::query::vault::Vault::getVault(vaultId));
             if (!s3) throw std::runtime_error("not an S3 vault");
             return std::make_shared<storage::s3::ManifestStore>(buckets.at(s3->onlyRemote().bucket),

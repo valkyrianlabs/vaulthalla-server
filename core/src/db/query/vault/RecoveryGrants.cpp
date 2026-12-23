@@ -9,6 +9,9 @@ namespace vh::db::query::vault {
 
 namespace recovery_grants_detail {
 
+constexpr const char* kNoteStored =
+    "INSERT INTO remote_key_envelope (remote_id, kid) VALUES ($1, $2) ON CONFLICT DO NOTHING";
+
 constexpr const char* kColumns =
     "vault_id, grant_id, recipient_id, public_key, suite, class, label, "
     "EXTRACT(EPOCH FROM added_at)::bigint AS added_at, authorized_by, "
@@ -120,15 +123,47 @@ std::vector<KeyEnvelope> RecoveryGrants::envelopes(const uint32_t vaultId) {
 }
 
 void RecoveryGrants::recordEnvelopes(const uint32_t vaultId, const uint32_t keyVersion,
-                                     const std::vector<KeyEnvelope>& written) {
+                                     const std::vector<KeyEnvelope>& written,
+                                     const std::optional<::vh::vault::model::RemoteRef> bucket) {
     if (written.empty()) return;
     Transactions::exec("RecoveryGrants::recordEnvelopes", [&](pqxx::work& txn) {
-        for (const auto& e : written)
+        for (const auto& e : written) {
             txn.exec("INSERT INTO vault_key_envelope (vault_id, grant_id, key_version, kid, envelope) "
                      "VALUES ($1, $2, $3, $4, $5) ON CONFLICT (vault_id, grant_id, key_version) DO NOTHING",
                      pqxx::params{vaultId, e.grant_id, keyVersion, e.kid,
                                   e.envelope.empty() ? std::optional<std::string>{}
                                                      : std::make_optional(encoding::to_hex_bytea(e.envelope))});
+            if (bucket && bucket->id) txn.exec(recovery_grants_detail::kNoteStored, pqxx::params{bucket->id, e.kid});
+        }
+    });
+}
+
+void RecoveryGrants::noteStored(const ::vh::vault::model::RemoteRef bucket, const std::string& kid) {
+    Transactions::exec("RecoveryGrants::noteStored", [&](pqxx::work& txn) {
+        txn.exec(recovery_grants_detail::kNoteStored, pqxx::params{bucket.id, kid});
+    });
+}
+
+std::vector<std::string> RecoveryGrants::missingIn(const ::vh::vault::model::RemoteRef bucket) {
+    return Transactions::exec("RecoveryGrants::missingIn", [&](pqxx::work& txn) {
+        std::vector<std::string> out;
+        for (const auto row : txn.exec("SELECT DISTINCT e.kid FROM vault_key_envelope e JOIN remote_key_envelope h "
+                                       "ON h.kid = e.kid JOIN vault_remote r ON r.id = h.remote_id "
+                                       "WHERE e.vault_id = $1 AND r.vault_id = $1 AND NOT EXISTS (SELECT 1 FROM "
+                                       "remote_key_envelope m WHERE m.remote_id = $2 AND m.kid = e.kid) ORDER BY 1",
+                                       pqxx::params{bucket.vault_id, bucket.id}))
+            out.push_back(row[0].as<std::string>());
+        return out;
+    });
+}
+
+std::vector<::vh::vault::model::RemoteRef> RecoveryGrants::holdersOf(const uint32_t vaultId, const std::string& kid) {
+    return Transactions::exec("RecoveryGrants::holdersOf", [&](pqxx::work& txn) {
+        std::vector<::vh::vault::model::RemoteRef> out;
+        for (const auto row : txn.exec("SELECT r.id FROM remote_key_envelope h JOIN vault_remote r ON r.id = h.remote_id "
+                                       "WHERE r.vault_id = $1 AND h.kid = $2 ORDER BY r.id", pqxx::params{vaultId, kid}))
+            out.push_back({.vault_id = vaultId, .id = row[0].as<uint32_t>()});
+        return out;
     });
 }
 

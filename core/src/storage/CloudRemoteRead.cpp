@@ -13,6 +13,8 @@
 #include "crypto/util/Gcm.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/sync/Conflict.hpp"
+#include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
@@ -24,6 +26,9 @@
 #include "storage/RemoteRangedReader.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/pricing/PriceEstimate.hpp"
+#include "sync/model/Action.hpp"
+#include "sync/model/Baseline.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/Content.hpp"
 #include "vault/APIKeyManager.hpp"
@@ -31,11 +36,15 @@
 
 #include <fmt/format.h>
 #include <sodium.h>
+#include <vl/keykit/uid.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
+#include <functional>
+#include <limits>
 #include <system_error>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -192,7 +201,7 @@ std::unique_ptr<PlaintextReader> CloudEngine::openMissingReader(const std::share
         throw ContentUnavailable("File content is not stored locally and remote reads are off "
                                  "(preview.media.remote): " + f->path.string());
     case RemoteFetchPolicy::Ranged:
-        return readFrom(requireReadable("HEAD"), [&](const Remote& remote) { return openRangedReader(remote, f); });
+        return readFrom(readSources(*f, "HEAD"), [&](const Remote& remote) { return openRangedReader(remote, f); });
     case RemoteFetchPolicy::Hydrate:
     case RemoteFetchPolicy::FromConfig:
         break;
@@ -213,43 +222,265 @@ std::unique_ptr<RemoteFetchReservation> CloudEngine::reserveRemoteFetch(const Re
     }
 }
 
+std::optional<double> CloudEngine::downloadPrice(const Remote& remote) const {
+    if (downloadPrice_) return downloadPrice_(remote);
+    constexpr auto kKept = std::chrono::hours(1);
+    const auto now = std::chrono::steady_clock::now();
+    {
+        std::scoped_lock lock(downloadPricesMutex_);
+        if (const auto it = downloadPrices_.find(remote.ref().id);
+            it != downloadPrices_.end() && now - it->second.first < kKept)
+            return it->second.second;
+    }
+    std::optional<double> price;
+    try {
+        sync::model::S3CostEstimate gibibyte;
+        gibibyte.get_requests = 1;
+        gibibyte.planned_body_download_bytes = uint64_t{1} << 30;
+        const auto report = s3::pricing::estimatePlannedS3Sync(
+            remote, gibibyte, {.mode = s3::pricing::PriceEstimateMode::BudgetConservative});   // list price, no free tier
+        if (report.supported && report.available) price = std::strtod(report.estimated_cost.c_str(), nullptr);
+    } catch (const std::exception& e) {
+        log::Registry::cloud()->debug("[CloudStorageEngine] Vault {}: no download price for remote {}: {}",
+                                      remote.ref().vault_id, remote.ref().id, e.what());
+    }
+    std::scoped_lock lock(downloadPricesMutex_);
+    downloadPrices_[remote.ref().id] = {now, price};
+    return price;
+}
+
+std::vector<CloudEngine::Copy> CloudEngine::currentCopies(const vh::fs::model::File& f, const IndexLookup& indexed) const {
+    using Index = db::query::sync::RemoteObjectIndex;
+    const auto key = objectKeyOf(f);
+    const bool several = remotes_.size() > 1;
+    std::vector<Copy> out;
+    for (const auto& remote : remotes_) {
+        const auto row = indexed ? indexed(*remote, key) : Index::getFile(remote->ref(), key);
+        if (!row) continue;
+        if (several) {
+            const auto base = row->encryption_iv.empty() ? db::query::sync::Conflict::baseline(remote->ref(), f.id)
+                                                         : std::nullopt;
+            if (!sync::model::holdsGeneration(f, *row, base ? &*base : nullptr)) continue;
+        }
+        out.push_back({.remote = remote.get(),
+                       .archive = s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status)});
+    }
+    if (out.size() < 2) return out;
+
+    // The price is only asked for when it decides something. An unknown one comes after every known one.
+    const auto ranked = [](const Copy& c) { return c.remote->row().read_rank.has_value(); };
+    std::unordered_map<const Remote*, double> prices;
+    if (std::ranges::count_if(out, std::not_fn(ranked)) > 1)
+        for (const auto& c : out)
+            if (!ranked(c))
+                prices[c.remote] = downloadPrice(*c.remote).value_or(std::numeric_limits<double>::infinity());
+    std::ranges::stable_sort(out, [&](const Copy& a, const Copy& b) {
+        if (ranked(a) || ranked(b))
+            return ranked(a) && (!ranked(b) || *a.remote->row().read_rank < *b.remote->row().read_rank);
+        return prices[a.remote] < prices[b.remote];
+    });
+    return out;
+}
+
+std::optional<ContentArchived> CloudEngine::stillArchived(const Copy& copy, const vh::fs::model::File& f) const {
+    auto status = copy.archive;
+    if (copy.remote->allowsReads()) {
+        const auto key = objectKeyOf(f);
+        if (const auto head = copy.remote->headObjectKey(key)) {
+            status = head->archive;
+            noteArchiveState(*copy.remote, key, status);
+        }
+    }
+    if (!status.blocksRead()) return std::nullopt;
+    return s3::archive::blocked(status, remotes_.size() > 1
+                                            ? fmt::format("{} (remote {})", f.path.string(), copy.remote->row().name)
+                                            : f.path.string());
+}
+
+ReadSources CloudEngine::readSources(const vh::fs::model::File& f, const char* method, const Remote* except) const {
+    ReadSources out;
+    if (remotes_.size() < 2) {
+        out.remotes = requireReadable(method);
+        return out;
+    }
+    out.several = true;
+    std::vector<Copy> archived;
+    for (const auto& copy : currentCopies(f)) {
+        if (copy.remote == except) continue;
+        if (copy.archive.state != s3::archive::State::Readable) archived.push_back(copy);
+        else if (copy.remote->allowsReads()) out.remotes.push_back(copy.remote);
+        else out.held_back = true;
+    }
+    if (!out.remotes.empty()) return out;
+
+    for (const auto& copy : archived) {
+        const bool asked = copy.remote->allowsReads();
+        if (asked) {
+            // Refused a moment ago: the bucket isn't asked again for every read.
+            std::scoped_lock lock(hydrateMutex_);
+            if (auto known = recentFailureLocked(*copy.remote, f)) {
+                out.failures.push_back(std::move(known));
+                continue;
+            }
+        }
+        if (const auto blocked = stillArchived(copy, f)) {
+            out.failures.push_back(std::make_exception_ptr(*blocked));
+            if (asked) rememberFailure(*copy.remote, f, out.failures.back());
+        } else if (asked) {
+            out.remotes.push_back(copy.remote);
+        } else {
+            out.held_back = true;   // restored, behind a closed gate
+        }
+    }
+    return out;
+}
+
+CloudEngine::Elsewhere CloudEngine::elsewhere(const vh::fs::model::File& f, const Remote& except,
+                                              const IndexLookup& indexed, const bool ask) const {
+    using enum s3::archive::State;
+    auto found = Elsewhere::Nowhere;
+    for (const auto& copy : currentCopies(f, indexed)) {
+        if (copy.remote == &except) continue;
+        const bool readable = copy.archive.state == Readable || (!ask && copy.archive.state == Restored) ||
+                              (ask && copy.archive.state != Archived && !stillArchived(copy, f));
+        if (readable && copy.remote->allowsReads()) return Elsewhere::Readable;
+        if (readable) found = Elsewhere::HeldBack;
+        else if (found == Elsewhere::Nowhere) found = Elsewhere::Archived;
+    }
+    return found;
+}
+
+void CloudEngine::relay(const Remote& to, const std::shared_ptr<vh::fs::model::File>& f,
+                        const std::filesystem::path& dir) const {
+    namespace detail = cloud_remote_read_detail;
+    if (!opaqueLayout()) throw std::logic_error("only an opaque_v1 object can be copied between buckets");
+    to.requireWrite("upload");
+    std::filesystem::create_directories(dir);
+    std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace);
+    const auto needed = vh::vault::content::newSealedSize(f->size_bytes);
+    if (const auto space = std::filesystem::space(dir); space.available < needed + MIN_FREE_SPACE)
+        throw std::runtime_error(fmt::format("no room to fetch {} from another remote: {} bytes needed, {} available",
+                                             f->path.string(), needed, space.available));
+
+    const auto target = dir / vl::keykit::toBase32(*f->object_uid);
+    struct Gone {
+        const std::filesystem::path& path;
+        ~Gone() {
+            std::error_code ec;
+            std::filesystem::remove(path, ec);
+        }
+    } const gone{target};
+
+    std::optional<detail::StagedFile> staged;
+    if (f->size_bytes) {
+        readFrom(readSources(*f, "GET", &to), [&](const Remote& from) {
+            return fetchSealedCopy(from, *f, target, [&] {
+                staged.emplace(target);
+                return staged->fd();
+            });
+        });
+    } else {
+        staged.emplace(target);   // an empty file is empty here too; the upload seals it
+    }
+    if (!staged->publish()) throw std::runtime_error("a temporary file is in the way: " + target.string());
+
+    auto copy = std::make_shared<vh::fs::model::File>(*f);
+    copy->backing_path = target;
+    upload(to, copy);
+    copy->backing_path = f->backing_path;
+    *f = *copy;   // the ETag and version the PUT returned
+}
+
+void CloudEngine::readBack(const Remote& from, const vh::fs::model::File& f, const std::filesystem::path& dir) const {
+    std::filesystem::create_directories(dir);
+    const auto target = dir / vl::keykit::toBase32(*f.object_uid);
+    std::optional<cloud_remote_read_detail::StagedFile> staged;   // never published: it goes with this object
+    (void)fetchSealedCopy(from, f, target, [&] {
+        staged.emplace(target);
+        return staged->fd();
+    });
+}
+
+void CloudEngine::noteCopyLost(const Remote& remote, const vh::fs::model::File& f, const char* why) const {
+    if (remotes_.size() < 2) return;
+    log::Registry::cloud()->error("[CloudStorageEngine] Vault {}: remote {} no longer holds {} as it was stored ({}); its "
+                                  "next sync pass sends it again", vault->id, remote.row().name, log::file(f.id, f.path), why);
+    try {
+        // The baseline too: a listing that shows the same ETag again would pass for the file's content.
+        db::query::sync::Conflict::dropBaseline(remote.ref(), f.id);
+        db::query::sync::RemoteObjectIndex::deleteKey(remote.ref(), objectKeyOf(f));
+    } catch (const std::exception& e) {
+        log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the index of remote {} still names {}: {}", vault->id,
+                                     remote.row().name, log::file(f.id, f.path), e.what());
+    }
+}
+
+namespace cloud_remote_read_detail {
+
+std::string failureKey(const Remote& remote, const FileModel& f) {
+    return f.backing_path.lexically_normal().string() + "|" + f.encryption_iv + "|" +
+           std::to_string(f.encrypted_with_key_version) + "|" + std::to_string(remote.ref().id);
+}
+
+}
+
+std::exception_ptr CloudEngine::recentFailureLocked(const Remote& remote, const vh::fs::model::File& f) const {
+    constexpr auto kHydrateFailureBackoff = std::chrono::minutes(2);
+    const auto now = std::chrono::steady_clock::now();
+    std::erase_if(hydrateFailures_, [&](const auto& item) { return now - item.second.at > kHydrateFailureBackoff; });
+    const auto it = hydrateFailures_.find(cloud_remote_read_detail::failureKey(remote, f));
+    return it == hydrateFailures_.end() ? nullptr : it->second.error;
+}
+
+void CloudEngine::rememberFailure(const Remote& remote, const vh::fs::model::File& f, std::exception_ptr error) const {
+    auto objectKey = objectKeyOf(f);
+    std::scoped_lock lock(hydrateMutex_);
+    hydrateFailures_[cloud_remote_read_detail::failureKey(remote, f)] = HydrateFailure{
+        .at = std::chrono::steady_clock::now(), .error = std::move(error), .remote = remote.ref(),
+        .object_key = std::move(objectKey)};
+}
+
 std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<vh::fs::model::File>& f) const {
     if (!f) throw std::invalid_argument("Cannot hydrate a null file");
     if (f->backing_path.empty()) throw std::runtime_error("File has no backing path: " + f->path.string());
-    // The access gate (storage/RemoteAccess.hpp): a vault without remote access fetches nothing. A local copy still
-    // serves; only a remote-only file fails, before any request is made.
-    const auto readable = readableRemotes();
-    if (readable.empty()) {
-        std::error_code present;
-        if (std::filesystem::exists(f->backing_path, present))
-            return cloud_remote_read_detail::currentRowOf(std::make_shared<vh::fs::model::File>(*f));
-        if (!remotes_.empty())
-            throw ContentUnavailable("remote_unavailable: the vault's remote storage is unavailable, and this file has "
-                                     "no local copy: " + f->path.string());
+    const auto localCopy = [&]() -> std::shared_ptr<vh::fs::model::File> {
+        std::error_code ec;
+        if (!std::filesystem::exists(f->backing_path, ec)) return nullptr;
+        return cloud_remote_read_detail::currentRowOf(std::make_shared<vh::fs::model::File>(*f));
+    };
+    ReadSources sources;
+    if (remotes_.size() > 1) {
+        if (auto here = localCopy()) return here;
+        sources = readSources(*f, "GET");
+    } else {
+        // The access gate (storage/RemoteAccess.hpp): a vault without remote access fetches nothing. A local copy still
+        // serves; only a remote-only file fails, before any request is made.
+        sources.remotes = readableRemotes();
+        if (sources.remotes.empty()) {
+            if (auto here = localCopy()) return here;
+            if (!remotes_.empty())
+                throw ContentUnavailable("remote_unavailable: the vault's remote storage is unavailable, and this file has "
+                                         "no local copy: " + f->path.string());
+        }
     }
 
-    constexpr auto kHydrateFailureBackoff = std::chrono::minutes(2);
     const auto key = f->backing_path.lexically_normal().string();
-    const auto failureKey = [&](const Remote& remote) {
-        return key + "|" + f->encryption_iv + "|" + std::to_string(f->encrypted_with_key_version) + "|" +
-               std::to_string(remote.ref().id);
-    };
     std::promise<std::shared_ptr<vh::fs::model::File>> promise;
     std::shared_future<std::shared_ptr<vh::fs::model::File>> outcome;
-    std::vector<const Remote*> candidates;   // the readable remotes that did not just fail for this file
     bool leader = false;
     {
         std::scoped_lock lock(hydrateMutex_);
-        const auto now = std::chrono::steady_clock::now();
-        std::erase_if(hydrateFailures_,
-                      [&](const auto& item) { return now - item.second.at > kHydrateFailureBackoff; });
-        std::exception_ptr failed;
-        for (const auto* remote : readable) {
-            const auto it = hydrateFailures_.find(failureKey(*remote));
-            if (it == hydrateFailures_.end()) candidates.push_back(remote);
-            else if (!failed) failed = it->second.error;
+        // Only the remotes that did not just fail for this file.
+        std::erase_if(sources.remotes, [&](const Remote* remote) {
+            auto known = recentFailureLocked(*remote, *f);
+            if (!known) return false;
+            sources.failures.push_back(std::move(known));
+            return true;
+        });
+        if (sources.remotes.empty() && !sources.failures.empty()) {
+            if (!sources.several) std::rethrow_exception(sources.failures.front());
+            throwUnread(sources);
         }
-        if (candidates.empty() && failed) std::rethrow_exception(failed);
         if (const auto it = hydrating_.find(key); it != hydrating_.end()) {
             outcome = it->second;
         } else {
@@ -261,14 +492,11 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     if (!leader) return outcome.get();  // one fetch per file: share the leader's result or failure
 
     try {
-        promise.set_value(readFrom(candidates, [&](const Remote& remote) {
+        promise.set_value(readFrom(std::move(sources), [&](const Remote& remote) {
             try {
                 return hydrateNow(remote, f);
             } catch (...) {
-                std::scoped_lock lock(hydrateMutex_);
-                hydrateFailures_[failureKey(remote)] = HydrateFailure{
-                    .at = std::chrono::steady_clock::now(), .error = std::current_exception(),
-                    .remote = remote.ref(), .object_key = objectKeyOf(*f)};
+                rememberFailure(remote, *f, std::current_exception());
                 throw;
             }
         }));
@@ -292,19 +520,53 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
 
     std::error_code ec;
     if (std::filesystem::exists(f->backing_path, ec)) return detail::currentRowOf(f);  // stored meanwhile
+
+    std::optional<detail::StagedFile> staged;   // an unnamed file next to the backing path, visible once published
+    const auto [ivB64, keyVersion] = fetchSealedCopy(remote, *f, f->backing_path, [&] {
+        staged.emplace(f->backing_path);
+        return staged->fd();
+    });
+
+    // 6. Record a changed IV first, then link the copy in. A crash between the two leaves the row on the new IV
+    //    and no local copy, which the next read hydrates again; the reverse order could leave a copy the row
+    //    cannot decrypt.
+    auto hydrated = std::make_shared<FileModel>(*f);
+    hydrated->encryption_iv = ivB64;
+    hydrated->encrypted_with_key_version = keyVersion;
+    {
+        // Always conditional, even when the IV is unchanged: the row must still be the generation this hydrate
+        // fetched (rotation may have re-keyed the object and moved the row on meanwhile).
+        const auto& commit = catalogCommit_ ? catalogCommit_ : HydrateCatalogCommit(detail::commitHydratedEncryption);
+        if (!commit(*hydrated, f->encryption_iv, f->encrypted_with_key_version))
+            throw ContentUnavailable("File changed while it was being fetched; retry: " + f->path.string());
+    }
+
+    // 7. Never replace a file a writer stored meanwhile: its bytes and its row win.
+    const bool stored = staged->publish();
+    if (!stored) return detail::currentRowOf(f);
+
+    log::Registry::cloud()->info("[CloudStorageEngine] Hydrated {} ({} bytes) for vault {}", log::file(f->id, f->path),
+                                 f->size_bytes, vault ? vault->id : 0);
+    return hydrated;
+}
+
+std::pair<std::string, unsigned int> CloudEngine::fetchSealedCopy(const Remote& remote, const vh::fs::model::File& f,
+                                                                  const std::filesystem::path& target,
+                                                                  const std::function<int()>& open) const {
+    namespace detail = cloud_remote_read_detail;
     if (!remote.controller()) throw std::runtime_error("Cloud engine has no S3 controller");
     if (!encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
 
-    const auto objectKey = objectKeyOf(*f);
+    const auto objectKey = objectKeyOf(f);
     // opaque_v1: one GET and nothing else (spec 01 §5): the row holds the generation, key version and size, and the
     // object authenticates against them and the file's uid (its header binds both); there is no metadata to HEAD.
     const bool opaque = opaqueLayout();
     // The most a generation of this size can take upstream (VHF1 ≥ legacy GCM ≥ plaintext).
-    const auto maxStored = vh::vault::content::newSealedSize(f->size_bytes);
+    const auto maxStored = vh::vault::content::newSealedSize(f.size_bytes);
 
     // 1. Price preflight before anything upstream (HEAD + one GET of the whole object).
     auto reservation = reserveRemoteFetch({
-        .remote = remote.ref(), .path = f->path, .operation = detail::kHydrateOperation,
+        .remote = remote.ref(), .path = f.path, .operation = detail::kHydrateOperation,
         .head_requests = opaque ? 0u : 1u, .get_requests = 1, .download_bytes = maxStored});
 
     // 2. Request cap for this hydrate alone, on top of the engine-wide budget and any outer capture.
@@ -328,36 +590,36 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
                                                                          .encrypted = true, .iv_b64 = {},
                                                                          .key_version = 0, .requires_restore = false,
                                                                          .content_hash = std::nullopt, .archive = {}})
-                                 : headRemoteObject(remote, f->path);
-        if (!head) throw ContentUnavailable("Remote object not found: " + f->path.string());
+                                 : headRemoteObject(remote, f.path);
+        if (!head) throw ContentUnavailable("Remote object not found: " + f.path.string());
         if (head->requires_restore)
-            throw s3::archive::blocked(head->archive, f->path.string());
+            throw s3::archive::blocked(head->archive, f.path.string());
 
         std::string ivB64;
         unsigned int keyVersion = 0;
         crypto::SecretKeyPtr key;
         bool sealOnTheWayIn = false;
-        const bool rowEncrypted = !f->encryption_iv.empty();
+        const bool rowEncrypted = !f.encryption_iv.empty();
         if (!head->encrypted && rowEncrypted && !vh::sync::events::subscriptions::importsForeignObjects(vault->id))
             // A bucket that now claims plaintext for a file whose row records its encryption (an IV) is a downgrade,
             // not a format we accept, unless the vault's event subscription explicitly imports foreign objects (the
             // same rule as CloudEngine's download path). A row without an IV was indexed from an object that was
             // plaintext to begin with (an adopted bucket's or a waivered bucket's existing data, another tool's
             // upload): it is sealed below on the way in, whatever the vault's upstream encryption setting says.
-            throw IntegrityError("Remote object is unencrypted but the file is stored encrypted: " + f->path.string());
+            throw IntegrityError("Remote object is unencrypted but the file is stored encrypted: " + f.path.string());
         if (head->encrypted && rowEncrypted && !head->iv_b64.empty() &&
-            (head->iv_b64 != f->encryption_iv || head->key_version != f->encrypted_with_key_version))
+            (head->iv_b64 != f.encryption_iv || head->key_version != f.encrypted_with_key_version))
             // Index-only rows carry the remote object's IV. A different one is another object version (a rollback, a
             // copied object, or a change sync hasn't indexed yet): never serve it under this row.
-            throw ContentUnavailable("Remote object no longer matches the index; sync the vault: " + f->path.string());
+            throw ContentUnavailable("Remote object no longer matches the index; sync the vault: " + f.path.string());
         if (head->encrypted) {
             // Index-only rows carry the remote IV (indexAndDeleteFile); the object's own metadata wins when present.
-            ivB64 = head->iv_b64.empty() ? f->encryption_iv : head->iv_b64;
-            keyVersion = head->iv_b64.empty() ? f->encrypted_with_key_version : head->key_version;
+            ivB64 = head->iv_b64.empty() ? f.encryption_iv : head->iv_b64;
+            keyVersion = head->iv_b64.empty() ? f.encrypted_with_key_version : head->key_version;
             if (ivB64.empty() || keyVersion == 0)
-                throw ContentUnavailable("Remote object has no encryption context: " + f->path.string());
-            if (detail::formatOf(ivB64, f->path) == vh::vault::content::Format::Plain)
-                throw ContentUnavailable("Remote object has no encryption context: " + f->path.string());
+                throw ContentUnavailable("Remote object has no encryption context: " + f.path.string());
+            if (detail::formatOf(ivB64, f.path) == vh::vault::content::Format::Plain)
+                throw ContentUnavailable("Remote object has no encryption context: " + f.path.string());
             key = encryptionManager->keySnapshot(keyVersion);
         } else {
             // Plaintext upstream: sealed on the way in as a new VHF1 generation under the current key.
@@ -369,19 +631,19 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
         if (!key) throw std::runtime_error("No vault key for key version " + std::to_string(keyVersion));
 
         // What the object must be: its sealed size in the format its generation names (plaintext: the plain size).
-        const uint64_t expected = head->encrypted ? vh::vault::content::sealedSizeOf(f->size_bytes, ivB64) : f->size_bytes;
+        const uint64_t expected = head->encrypted ? vh::vault::content::sealedSizeOf(f.size_bytes, ivB64) : f.size_bytes;
         if (head->content_length && *head->content_length != expected)
             throw ContentUnavailable(fmt::format("Remote object {} is {} bytes but the index expects {}; sync the vault",
-                                                 f->path.string(), *head->content_length, expected));
+                                                 f.path.string(), *head->content_length, expected));
 
-        // 4. One GET bound to the HEAD's version, streamed into an unnamed file next to the backing path.
-        detail::StagedFile staged(f->backing_path);
+        // 4. One GET bound to the HEAD's version, streamed into the caller's file.
+        const int fd = open();
         std::optional<vh::vault::content::Sealer> sealer;
         if (sealOnTheWayIn) {
             sealer.emplace(*key, keyVersion, encryptionManager->vaultUid(),
-                           f->object_uid ? *f->object_uid : crypto::id::newObjectUid(),
+                           f.object_uid ? *f.object_uid : crypto::id::newObjectUid(),
                            [&](const std::span<const uint8_t> bytes) {
-                               detail::writeAllTo(staged.fd(), bytes, f->backing_path);
+                               detail::writeAllTo(fd, bytes, target);
                            });
             ivB64 = sealer->generation();
         }
@@ -391,59 +653,44 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
         const auto result = remote.controller()->streamObject(objectKey, options,
                                                               [&](const std::span<const uint8_t> bytes) {
             if (sealer) sealer->write(bytes);
-            else detail::writeAllTo(staged.fd(), bytes, f->backing_path);
+            else detail::writeAllTo(fd, bytes, target);
         });
         if (result.body_bytes != expected)
-            throw std::runtime_error(fmt::format("Remote object {} returned {} of {} bytes", f->path.string(),
+            throw std::runtime_error(fmt::format("Remote object {} returned {} of {} bytes", f.path.string(),
                                                  result.body_bytes, expected));
 
         // 5. Seal or authenticate the whole object before anything becomes visible (VHF1: every chunk with its index
         //    and final flag, the header against this vault, generation and key version; legacy GCM: the tag).
         if (sealer) {
             sealer->finish();
-        } else if (!vh::vault::content::verifyFd(staged.fd(), f->size_bytes,
+        } else if (!vh::vault::content::verifyFd(fd, f.size_bytes,
                                              {.vaultUid = encryptionManager->vaultUid(), .generation = ivB64,
                                               .keyVersion = keyVersion,
-                                              .objectUid = opaque ? f->object_uid : std::nullopt},
+                                              .objectUid = opaque ? f.object_uid : std::nullopt},
                                              *key)) {
-            throw IntegrityError("Remote object failed authentication; nothing was stored: " + f->path.string());
+            throw IntegrityError("Remote object failed authentication; nothing was stored: " + f.path.string());
         }
 
-        // 6. Record a changed IV first, then link the copy in. A crash between the two leaves the row on the new IV
-        //    and no local copy, which the next read hydrates again; the reverse order could leave a copy the row
-        //    cannot decrypt.
-        auto hydrated = std::make_shared<FileModel>(*f);
-        hydrated->encryption_iv = ivB64;
-        hydrated->encrypted_with_key_version = keyVersion;
-        {
-            // Always conditional, even when the IV is unchanged: the row must still be the generation this hydrate
-            // fetched (rotation may have re-keyed the object and moved the row on meanwhile).
-            const auto& commit = catalogCommit_ ? catalogCommit_ : HydrateCatalogCommit(detail::commitHydratedEncryption);
-            if (!commit(*hydrated, f->encryption_iv, f->encrypted_with_key_version))
-                throw ContentUnavailable("File changed while it was being fetched; retry: " + f->path.string());
-        }
-
-        // 7. Never replace a file a writer stored meanwhile: its bytes and its row win.
-        const bool stored = staged.publish();
         settle();
-        if (!stored) return detail::currentRowOf(f);
-
-        log::Registry::cloud()->info("[CloudStorageEngine] Hydrated {} ({} bytes) for vault {}", log::file(f->id, f->path),
-                                     f->size_bytes, vault ? vault->id : 0);
-        return hydrated;
+        return {std::move(ivB64), keyVersion};
     } catch (const s3::RequestBudgetExceeded& e) {
         settle();
-        throw ContentUnavailable(fmt::format("S3 request budget refused hydrating {}: {}", f->path.string(), e.what()));
+        throw ContentUnavailable(fmt::format("S3 request budget refused hydrating {}: {}", f.path.string(), e.what()));
     } catch (const s3::ConditionalRequestFailed&) {
         settle();
-        throw ContentUnavailable("Remote object changed while it was being fetched; sync the vault: " + f->path.string());
-    } catch (const s3::ObjectNotFound&) {
+        throw ContentUnavailable("Remote object changed while it was being fetched; sync the vault: " + f.path.string());
+    } catch (const s3::ObjectNotFound& e) {
         settle();
-        throw ContentUnavailable("Remote object not found: " + f->path.string());
+        noteCopyLost(remote, f, e.what());
+        throw ContentUnavailable("Remote object not found: " + f.path.string());
     } catch (const ContentArchived& e) {
         settle();
         // opaque_v1 learns it from the GET (there is no HEAD), which names the object's key: name the file instead.
-        if (opaque) throw s3::archive::refused(e.storageClass(), f->path.string());
+        if (opaque) throw s3::archive::refused(e.storageClass(), f.path.string());
+        throw;
+    } catch (const IntegrityError& e) {
+        settle();
+        noteCopyLost(remote, f, e.what());
         throw;
     } catch (...) {
         settle();

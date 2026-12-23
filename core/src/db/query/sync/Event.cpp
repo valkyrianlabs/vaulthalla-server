@@ -171,6 +171,18 @@ Event::EventPtr Event::getLatest(unsigned int vaultId) {
     });
 }
 
+std::optional<std::string> Event::lastFailure(const ::vh::vault::model::RemoteRef remote) {
+    return Transactions::exec("SyncQueries::lastFailure", [&](pqxx::work& txn) -> std::optional<std::string> {
+        const auto res = txn.exec("SELECT status, COALESCE(NULLIF(error_message, ''), NULLIF(stall_reason, ''), "
+                                  "       'the pass ended with status ' || status) FROM sync_event "
+                                  "WHERE vault_id = $1 AND remote_id = $2 AND status IN ('success', 'stalled', 'error') "
+                                  "ORDER BY timestamp_begin DESC, id DESC LIMIT 1",
+                                  pqxx::params{remote.vault_id, remote.id});
+        if (res.empty() || res[0][0].as<std::string>() == "success") return std::nullopt;
+        return res[0][1].as<std::string>();
+    });
+}
+
 void Event::heartbeat(const EventPtr& event) {
     requireRecordedEvent(event);
     Transactions::exec("SyncQueries::heartbeat", [&](pqxx::work& txn) {

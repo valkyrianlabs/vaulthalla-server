@@ -5,6 +5,7 @@
 #include "sync/Controller.hpp"
 #include "storage/Engine.hpp"
 #include "storage/CloudEngine.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "storage/ScopedS3RequestBudget.hpp"
 #include "sync/model/Policy.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -31,14 +32,17 @@
 #include "storage/s3/Controller.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/sync/ManifestApply.hpp"
+#include "db/query/sync/TrashPurge.hpp"
 #include "preview/cache/Store.hpp"
 
 #include <algorithm>
-#include <list>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <set>
+#include <string>
 #include <thread>
+#include <vector>
 
 using namespace vh::sync;
 using namespace vh::sync::model;
@@ -481,6 +485,16 @@ void Local::handleVaultKeyRotation() {
         if (!em || !em->rotation_in_progress()) return;
 
         const auto vaultId = engine->vault->id;
+        if (engine->type() == StorageType::Cloud &&
+            std::static_pointer_cast<CloudEngine>(engine)->remotes().size() > 1) {
+            static std::mutex mutex;
+            static std::set<unsigned int> said;
+            std::scoped_lock lock(mutex);
+            if (said.insert(vaultId).second)
+                log::Registry::sync()->warn("[FSTask] Vault '{}' has several remotes: its key rotation waits, both keys stay "
+                                            "loaded and every file stays readable", vaultId);
+            return;
+        }
         const auto deps = std::make_shared<const rotation::Deps>(rotation::runtimeDeps(engine));
         const auto pass = rotation::passDeps(engine, deps, [deps](const std::vector<std::shared_ptr<File>>& files) {
             return rotateFilesOnSyncPool(deps, files);
@@ -533,106 +547,108 @@ void Local::handleVaultKeyRotation() {
     }
 }
 
+// One remote's part of the trash: its own DELETEs and publish, recorded in trash_remote_purge, so a bucket that fails
+// holds up nothing but its own part and what it did is not asked for again. Only the pass's own remote can fail the pass.
+void Local::purgeTrashIn(const vh::storage::Remote& remote,
+                         const std::vector<std::shared_ptr<vh::fs::model::file::Trashed>>& files, const bool shared) {
+    using Purge = db::query::sync::TrashPurge;
+    const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
+    const bool own = &remote == passRemote();
+    const auto deleted = Purge::deletedIn(remote.ref());
+    std::vector<std::shared_ptr<vh::fs::model::file::Trashed>> todo;
+    bool unpublished = false;   // deleted by an earlier pass that couldn't publish
+    for (const auto& file : files) {
+        const auto done = file ? deleted.find(file->id) : deleted.end();
+        if (done == deleted.end()) todo.push_back(file);
+        else if (!done->second) unpublished = true;
+    }
+    if (todo.empty() && !unpublished) return;
+
+    // The pass's own remote is on the pass's request budget already.
+    std::optional<ScopedS3RequestBudget> budget;
+    if (!own) budget.emplace(remote, cloud->remote_policy()->s3_request_budget);
+
+    const auto name = [](const auto& file) { return file ? log::file(file->id, file->path) : std::string{"<null>"}; };
+    std::vector<std::shared_ptr<ScopedOp>> purged;
+    std::size_t failed = 0;
+    for (const auto& file : todo) {
+        const auto scoped = own ? op(Throughput::Metric::DELETE) : nullptr;
+        std::string error;
+        try {
+            if (!file) throw std::runtime_error("null trashed file");
+            if (scoped) scoped->start(file->size_bytes);
+            const auto key = cloud->objectKeyOf(*file);   // o/<uid> under opaque_v1, else the path
+            if (shared) {
+                cloud->removeLocally(file);
+                db::query::sync::ManifestApply::notePurgedLocally(file->vault_id, key);   // collected later
+            } else {
+                // Before anything goes locally: a purge the bucket can't take leaves the local copy as it is.
+                remote.requireWrite("delete");
+                cloud->removeLocally(file);
+                cloud->removeRemotely(remote, file);
+            }
+            db::query::sync::RemoteObjectIndex::deleteKey(remote.ref(), key);
+            Purge::noteDeleted(remote.ref(), file->id);
+            if (scoped) purged.push_back(scoped);
+            unpublished = true;
+            continue;
+        } catch (const std::exception& e) {
+            error = e.what();
+        } catch (...) {
+            error = "unknown error";
+        }
+        if (scoped) scoped->stop();
+        ++failed;
+        if (own) {
+            log::Registry::sync()->error("[FSTask] Failed to purge trashed file {}: {}", name(file), error);
+            continue;
+        }
+        log::Registry::sync()->warn("[FSTask] Vault '{}': remote {} did not delete trashed file {}, and is asked again in "
+                                    "a later pass: {}", engine->vault->id, remote.row().name, name(file), error);
+        break;   // the bucket is down or refuses: not every file's DELETE is tried
+    }
+
+    bool published = false;
+    if (unpublished) {
+        std::string error;
+        try {
+            remote.publishRemoteIndexManifestWithRetry();
+            Purge::notePublished(remote.ref());
+            published = true;
+        } catch (const std::exception& e) {
+            error = e.what();
+        } catch (...) {
+            error = "unknown error";
+        }
+        if (!published) {
+            ++failed;
+            if (own) log::Registry::sync()->error("[FSTask] Failed to publish remote index manifest after trash purge: {}",
+                                                  error);
+            else log::Registry::sync()->warn("[FSTask] Vault '{}': remote {} did not publish its manifest after the trash "
+                                             "purge: {}", engine->vault->id, remote.row().name, error);
+        }
+    }
+    for (const auto& scoped : purged) {
+        scoped->success = published;
+        scoped->stop();
+    }
+    if (failed > 0 && own) handleError(fmt::format("{} trashed cloud file purge(s) failed", failed));
+}
+
 void Local::removeTrashedFiles() {
     const auto files = db::query::fs::File::listTrashedFiles(engine->vault->id);
     if (files.empty()) return;
 
     if (engine->type() == StorageType::Cloud) {
         const auto cloud = std::static_pointer_cast<CloudEngine>(engine);
-        struct PurgedTrash {
-            std::shared_ptr<vh::fs::model::file::Trashed> file;
-            std::shared_ptr<ScopedOp> scoped;
-        };
-
-        std::vector<PurgedTrash> purged;
-        purged.reserve(files.size());
-        bool remoteIndexMutated = false;
-        std::size_t failed = 0;
         // Another writer names this vault (design/sync/manifest-applier.md, "Trash with another writer"): it may
         // restore the file and name the same object live again, so the purge stays local and no remote DELETE goes
         // out. A vault this server alone writes keeps purging remotely (its own restore ends the trash row first).
         const bool shared = std::ranges::any_of(cloud->remotes(),
                                                 [](const auto& r) { return r->manifestNamesOtherWriters(); });
-        // The pass's own remote is on the pass's request budget already; each other one gets its own for the purge.
-        std::list<ScopedS3RequestBudget> budgets;
         for (const auto& remote : cloud->remotes())
-            if (remote.get() != passRemote()) budgets.emplace_back(*remote, cloud->remote_policy()->s3_request_budget);
-
-        for (const auto& file : files) {
-            auto scoped = op(Throughput::Metric::DELETE);
-            bool purgeSucceeded = false;
-            try {
-                if (!file) throw std::runtime_error("null trashed file");
-                scoped->start(file->size_bytes);
-                const auto key = cloud->objectKeyOf(*file);   // o/<uid> under opaque_v1, else the path
-                if (shared) {
-                    cloud->removeLocally(file);
-                    db::query::sync::ManifestApply::notePurgedLocally(file->vault_id, key);   // collected later
-                } else {
-                    cloud->purge(file);
-                }
-                for (const auto& remote : cloud->remotes())
-                    db::query::sync::RemoteObjectIndex::deleteKey(remote->ref(), key);
-                purged.push_back({file, scoped});
-                remoteIndexMutated = true;
-                purgeSucceeded = true;
-            } catch (const std::exception& e) {
-                ++failed;
-                log::Registry::sync()->error(
-                    "[FSTask] Failed to purge trashed file {}: {}",
-                    file ? log::file(file->id, file->path) : std::string{"<null>"},
-                    e.what());
-            } catch (...) {
-                ++failed;
-                log::Registry::sync()->error(
-                    "[FSTask] Failed to purge trashed file {}: unknown error",
-                    file ? log::file(file->id, file->path) : std::string{"<null>"});
-            }
-            if (!purgeSucceeded) scoped->stop();
-        }
-
-        bool manifestPublished = true;   // by every remote: a file is done when none of them names it any more
-        for (const auto& remote : cloud->remotes()) {
-            if (!remoteIndexMutated) break;
-            try {
-                remote->publishRemoteIndexManifestWithRetry();
-            } catch (const std::exception& e) {
-                ++failed;
-                manifestPublished = false;
-                log::Registry::sync()->error(
-                    "[FSTask] Failed to publish remote index manifest after trash purge: {}",
-                    e.what());
-            } catch (...) {
-                ++failed;
-                manifestPublished = false;
-                log::Registry::sync()->error(
-                    "[FSTask] Failed to publish remote index manifest after trash purge: unknown error");
-            }
-        }
-
-        for (const auto& done : purged) {
-            if (manifestPublished) {
-                try {
-                    db::query::fs::File::markTrashedFileDeleted(done.file->id);
-                    done.scoped->success = true;
-                } catch (const std::exception& e) {
-                    ++failed;
-                    log::Registry::sync()->error(
-                        "[FSTask] Failed to mark trashed file {} deleted: {}",
-                        done.file ? log::file(done.file->id, done.file->path) : std::string{"<null>"},
-                        e.what());
-                } catch (...) {
-                    ++failed;
-                    log::Registry::sync()->error(
-                        "[FSTask] Failed to mark trashed file {} deleted: unknown error",
-                        done.file ? log::file(done.file->id, done.file->path) : std::string{"<null>"});
-                }
-            }
-            done.scoped->stop();
-        }
-
-        if (failed > 0) handleError(fmt::format("{} trashed cloud file purge(s) failed", failed));
-
+            if (remote->syncs()) purgeTrashIn(*remote, files, shared);   // a paused one's part waits
+        db::query::sync::TrashPurge::finish(engine->vault->id);
         return;
     }
 

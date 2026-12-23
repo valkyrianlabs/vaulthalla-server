@@ -67,10 +67,38 @@ namespace vh::storage {
         // For what works with one bucket only (group D of the design): throws std::runtime_error unless the vault has
         // exactly one.
         [[nodiscard]] const Remote &onlyRemote() const;
-        // Those content may be read from now (the access gate), in the order reads try them.
+        // Those content may be read from now (the access gate, not paused).
         [[nodiscard]] std::vector<const Remote *> readableRemotes() const;
         // The same, where a read needs one: when none may be read, the gate's refusal of `method` (remote_access::Restricted).
         [[nodiscard]] std::vector<const Remote *> requireReadable(const char *method) const;
+
+        // ---- which bucket serves a file (design/storage/several-buckets.md §3 "Read", §4) ---------------------------
+        // A bucket whose index names the file's current generation.
+        struct Copy {
+            const Remote *remote{};
+            s3::archive::Status archive;   // as the index has it
+        };
+        // Finds the index row of an object key; the default asks the index for that one.
+        using IndexLookup = std::function<std::shared_ptr<vh::fs::model::File>(const Remote &, const std::string &key)>;
+        // Every copy in the order reads try them: by read_rank, then the lowest catalogue price of a download, then the
+        // order the remotes were added. With one remote its index row, whatever generation it names. No request.
+        [[nodiscard]] std::vector<Copy> currentCopies(const vh::fs::model::File &f, const IndexLookup &indexed = {}) const;
+        // The buckets to read the file from now, for readFrom. The one rule of a vault with several remotes: a file is
+        // archived only when no bucket has a readable copy of its current generation and one has an archived one; while a
+        // bucket that has a readable copy is paused, unreachable or over its budget, it is unavailable, never archived.
+        // A restore is never requested. Only when nothing else can serve it, an archived copy is asked (one HEAD)
+        // whether its restore has finished. With one remote: requireReadable(method). `except` is left out.
+        [[nodiscard]] ReadSources readSources(const vh::fs::model::File &f, const char *method,
+                                              const Remote *except = nullptr) const;
+        // Whether another bucket than `except` can supply the file now, by the same rule. Only a copy whose restore was
+        // requested is asked about (one HEAD), so a plan over many archived files makes no requests.
+        enum class Elsewhere { Readable, HeldBack, Archived, Nowhere };
+        // `ask` false: no request at all, a restore under way counts as archived.
+        [[nodiscard]] Elsewhere elsewhere(const vh::fs::model::File &f, const Remote &except,
+                                          const IndexLookup &indexed = {}, bool ask = true) const;
+        // The catalogue price of downloading 1 GiB from a remote (tests; default: the price catalogue).
+        using DownloadPrice = std::function<std::optional<double>(const Remote &)>;
+        void setDownloadPriceForTesting(DownloadPrice price) { downloadPrice_ = std::move(price); }
 
         [[nodiscard]] std::shared_ptr<vault::model::S3Vault> s3Vault() const;
 
@@ -105,6 +133,15 @@ namespace vh::storage {
         void removeRemoteKey(const Remote &remote, const std::string &key, const std::filesystem::path &rel_path) const;
 
         void upload(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f) const;
+        // Uploads a file that is not on disk to `to`: its sealed bytes from another of the vault's buckets (readSources,
+        // the price preflight of every remote read), through a file in `dir` that is gone afterwards. Refused when the
+        // disk has no room for it. Throws what a read throws, and what an upload throws.
+        void relay(const Remote &to, const std::shared_ptr<vh::fs::model::File> &f, const std::filesystem::path &dir) const;
+        // Reads the file's object of `from` back, whole, and authenticates it as the file's current generation (through a
+        // temporary file in `dir`; nothing is kept). Throws IntegrityError when it isn't, and what a read throws.
+        void readBack(const Remote &from, const vh::fs::model::File &f, const std::filesystem::path &dir) const;
+        // The file's sealed bytes are here.
+        [[nodiscard]] bool onDisk(const std::shared_ptr<vh::fs::model::File> &f) const;
         [[nodiscard]] static uint64_t uploadPutRequests(uint64_t storedSize, bool encryptedUpstream);
         [[nodiscard]] uint64_t uploadPutRequests(const std::shared_ptr<vh::fs::model::File> &f) const;
         // Recover a transparent upload whose recorded version is absent from the cached remote index.
@@ -164,12 +201,14 @@ namespace vh::storage {
         // Intelligent-Tiering one, whose answer the index then keeps.
         [[nodiscard]] std::optional<ContentArchived> selectedDownloadBlocked(const Remote &remote,
             const std::shared_ptr<vh::fs::model::File>& remoteFile) const;
-        // The first of these files that is held only in the bucket and archived there, or nullopt: asked before a
+        // The first of these files that is not on disk and archived (the rule of readSources), or nullopt: asked before a
         // download of many files starts, which could only break off at it, and for a HEAD, which reads nothing. Files the
         // index has in an immediate class cost nothing; each other one costs a HEAD, as its restore may have finished
         // or expired since.
         [[nodiscard]] std::optional<ContentArchived> firstArchived(
             const std::vector<std::shared_ptr<vh::fs::model::File>>& files) const;
+        // An archived copy's own HEAD: why it still can't be read, or nullopt when it can. The index keeps the answer.
+        [[nodiscard]] std::optional<ContentArchived> stillArchived(const Copy &copy, const vh::fs::model::File &f) const;
         // Records what the provider said about an object's restore on its index row (a failure is only logged).
         void noteArchiveState(const Remote &remote, const std::string &objectKey,
                               const s3::archive::Status &status) const;
@@ -273,6 +312,17 @@ namespace vh::storage {
     private:
         [[nodiscard]] std::shared_ptr<vh::fs::model::File> hydrateNow(
             const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f) const;
+        // Steps 1 to 5 of a hydrate: the file's object of `remote` as sealed bytes, whole and authenticated, in the
+        // descriptor `open` returns (called once, after the price preflight and the HEAD). Returns their generation and
+        // key version.
+        [[nodiscard]] std::pair<std::string, unsigned int> fetchSealedCopy(const Remote &remote,
+                                                                           const vh::fs::model::File &f,
+                                                                           const std::filesystem::path &target,
+                                                                           const std::function<int()> &open) const;
+        // With several remotes: the object the index names is gone from the bucket, or isn't what was stored there. Its
+        // row and baseline go, so the remote's next pass sends the file again.
+        void noteCopyLost(const Remote &remote, const vh::fs::model::File &f, const char *why) const;
+        [[nodiscard]] std::optional<double> downloadPrice(const Remote &remote) const;
         [[nodiscard]] std::unique_ptr<PlaintextReader> openRangedReader(const Remote &remote,
             const std::shared_ptr<vh::fs::model::File> &f) const;
         [[nodiscard]] std::unique_ptr<RemoteFetchReservation> reserveRemoteFetch(const RemoteFetchRequest &request) const;
@@ -300,6 +350,14 @@ namespace vh::storage {
             std::string object_key;   // noteArchiveState forgets it when the object's restore state is learned
         };
         mutable std::unordered_map<std::string, HydrateFailure> hydrateFailures_;
+        // That failure, while it is remembered (hydrateMutex_ held).
+        [[nodiscard]] std::exception_ptr recentFailureLocked(const Remote &remote, const vh::fs::model::File &f) const;
+        void rememberFailure(const Remote &remote, const vh::fs::model::File &f, std::exception_ptr error) const;
+
+        DownloadPrice downloadPrice_;
+        mutable std::mutex downloadPricesMutex_;
+        mutable std::unordered_map<uint32_t, std::pair<std::chrono::steady_clock::time_point, std::optional<double>>>
+            downloadPrices_;   // by remote
         // What an upload of a content object sends: the provider's mutation and, except under opaque_v1, the file's
         // x-amz-meta-* (opaque_v1 sends none, spec 01 §4.3).
         [[nodiscard]] s3::RequestOptions uploadOptionsFor(const Remote &remote,

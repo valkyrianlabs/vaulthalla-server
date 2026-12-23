@@ -408,12 +408,17 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         // And other writers' envelopes (manifest_foreign_envelope, migration 147) for a recipient one of this vault's
         // grants has, revoked or not, as this server lists its own: every writer names the same kids, so the root is
         // the same whoever publishes it.
-        for (const auto row : txn.exec("SELECT key_version, kid FROM vault_key_envelope WHERE vault_id = $1 "
+        // Of several buckets, each names the envelopes it holds itself.
+        for (const auto row : txn.exec("SELECT e.key_version, e.kid FROM vault_key_envelope e WHERE e.vault_id = $1 "
+                                       "  AND ($2::int IS NULL OR (SELECT count(*) FROM vault_remote r WHERE r.vault_id = $1) < 2 "
+                                       "       OR EXISTS (SELECT 1 FROM remote_key_envelope h WHERE h.remote_id = $2 "
+                                       "                  AND h.kid = e.kid)) "
                                        "UNION SELECT f.key_version, f.kid FROM manifest_foreign_envelope f "
                                        "WHERE f.vault_id = $1 AND EXISTS (SELECT 1 FROM vault_recovery_grant g "
                                        "  WHERE g.vault_id = $1 AND g.recipient_id = f.recipient_id) "
                                        "ORDER BY 1, 2",
-                                       pqxx::params{vaultId}))
+                                       pqxx::params{vaultId, options.remote ? std::optional(options.remote->id)
+                                                                            : std::nullopt}))
             envelopesByVersion[row[0].as<uint32_t>()].push_back(row[1].as<std::string>());
 
         // ---- key history: the current version and every retired one still held

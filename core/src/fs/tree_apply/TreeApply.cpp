@@ -58,8 +58,10 @@ std::optional<Located> locate(pqxx::work& txn, const uint32_t vaultId, const std
         out.key_version = r["key_version"].as<uint32_t>();
         return out;
     }
-    const auto trashed = txn.exec("SELECT id, path, base32_alias FROM files_trashed "
+    // Once a bucket has deleted the object the file can't come back, though another bucket still has to delete its own.
+    const auto trashed = txn.exec("SELECT id, path, base32_alias FROM files_trashed t "
                                   "WHERE vault_id = $1 AND object_uid = $2::uuid AND deleted_at IS NULL "
+                                  "AND NOT EXISTS (SELECT 1 FROM trash_remote_purge p WHERE p.trash_id = t.id) "
                                   "ORDER BY id DESC LIMIT 1",
                                   pqxx::params{vaultId, uuid});
     if (trashed.empty()) return std::nullopt;
