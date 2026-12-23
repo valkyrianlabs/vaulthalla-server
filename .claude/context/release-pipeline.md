@@ -31,10 +31,14 @@ target: it is published history, extended only by `vlr prepare`. Tags are `vX.Y.
 ## Cutting a release
 
 ```bash
+tools/dev/release-compile.sh    # on a Linux box: the package's -O3 -Werror compile, which no other build does
 vlr status                      # version, phase, staged-doc state, release title
 vlr cut 1.8.0 --push            # explicit version (VERSION already 1.8.0, never released)
 vlr cut patch|minor|major --push
 ```
+
+Compile first: v1.41.0 was tagged without it, failed on a warning that GCC gives only at -O3, and was never published
+(1.41.1 took its place). A pushed tag is never moved: a fix gets the next patch version.
 
 `vlr cut` runs `release.toml` `test_command` (`bash tools/dev/verify.sh release packaging lifecycle shell`), bumps
 (when given a part), commits `chore(release): vX.Y.Z`, tags, and with `--push` pushes `main` + the tag; the tag push
