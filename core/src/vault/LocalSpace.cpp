@@ -32,6 +32,7 @@
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ETagProof.hpp"
+#include "storage/s3/curl/Http.hpp"
 #include "sync/Controller.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
@@ -95,6 +96,7 @@ std::string etagOf(const int fd, const uint64_t size, const uint64_t partSize) {
     std::vector<uint8_t> buffer(1 << 20);
     uint64_t at = 0;
     while (at < size) {
+        storage::s3::curl::http::throwIfCancelled();
         const auto got = ::pread(fd, buffer.data(), std::min<uint64_t>(buffer.size(), size - at), static_cast<off_t>(at));
         if (got < 0 && errno == EINTR) continue;
         if (got <= 0) throw std::system_error(got < 0 ? errno : EIO, std::generic_category(), "read the local copy");
@@ -446,7 +448,8 @@ std::optional<Stay> Decider::free(const fs::model::File& f) {
     const auto vaultKey = engine_->encryptionManager->keySnapshot(f.encrypted_with_key_version);
     if (!vaultKey || !content::verifyFd(copy.fd, f.size_bytes,
                                         {.vaultUid = engine_->encryptionManager->vaultUid(), .generation = f.encryption_iv,
-                                         .keyVersion = f.encrypted_with_key_version, .objectUid = f.object_uid}, *vaultKey)) {
+                                         .keyVersion = f.encrypted_with_key_version, .objectUid = f.object_uid}, *vaultKey,
+                                        storage::s3::curl::http::throwIfCancelled)) {
         log::Registry::storage()->error("[LocalSpace] Vault {}: the copy of {} on this disk isn't what its record says; it "
                                         "stays, and so do the buckets' copies", vaultId, log::file(f.id, f.path));
         return Stay{Damaged};
@@ -597,8 +600,8 @@ Uses& uses() {
 }
 
 FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std::vector<d::FilePtr>& files,
-                const std::optional<uint64_t> enough, const unsigned int seconds, const std::string& operation,
-                const std::string& path) {
+                const std::optional<uint64_t> enough, const std::optional<unsigned int> seconds, const std::string& operation,
+                const std::string& path, const Watch& watch) {
     using recovery::provider::metering::PriceReservation;
     const auto vaultId = engine.vault->id;
     FreeRun run;
@@ -630,11 +633,14 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
     const auto policy = engine.remote_policy();
     const storage::ScopedS3RequestUsageCapture budget(engine,
                                                       policy ? std::make_optional(policy->s3_request_budget) : std::nullopt);
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+    const auto begun = std::chrono::steady_clock::now();
+    Count looked;
     for (std::size_t i = 0; i < files.size(); ++i, --reserved) {
         const auto& f = files[i];
         if (enough && run.freed.bytes >= *enough) break;
-        if (run.looked_at && std::chrono::steady_clock::now() >= deadline) {
+        if (watch.stop)
+            if ((run.stopped = watch.stop())) break;
+        if (seconds && run.looked_at && std::chrono::steady_clock::now() - begun >= std::chrono::seconds(*seconds)) {
             run.stopped = "the time for one run is up";
             break;
         }
@@ -645,7 +651,13 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
         }
         std::optional<Stay> stay;
         try {
-            stay = decider.free(*f);
+            // A long run gets to a file hours after the list was made: what was written or deleted since isn't what the
+            // buckets are asked about.
+            const auto now = db::query::fs::File::getFileById(f->id);
+            stay = !now || now->encryption_iv != f->encryption_iv ? std::make_optional(Stay{Why::Changed}) : decider.free(*f);
+        } catch (const storage::s3::curl::http::Cancelled&) {
+            run.stopped = "this server is shutting down";
+            break;
         } catch (const storage::s3::RequestBudgetExceeded& e) {
             run.stopped = e.what();
             break;
@@ -659,12 +671,15 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
             break;
         }
         ++run.looked_at;
+        looked.add(sealedSize(*f));
+        if (watch.progress) watch.progress(looked);
         if (!stay) {
             run.freed.add(sealedSize(*f));
             continue;
         }
         run.stayed.emplace_back(f, *stay);
-        if (stay->why == Why::Unreachable || stay->why == Why::Busy) {   // the next one would find the same
+        // The next one would find the same: these are about a bucket or, up to Rotating, about the whole vault.
+        if (stay->why == Why::Unreachable || stay->why == Why::Busy || stay->why <= Why::Rotating) {
             run.stopped = text(*stay);
             break;
         }

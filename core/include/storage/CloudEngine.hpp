@@ -252,6 +252,11 @@ namespace vh::storage {
         // the disk has no room for it.
         std::shared_ptr<vh::fs::model::File> hydrate(const std::shared_ptr<vh::fs::model::File> &f) const;
 
+        // Whether a read of the file starts at once: Arriving and Absent wait until all of it was downloaded. Asks no
+        // bucket.
+        enum class Presence { Here, Arriving, Absent };
+        [[nodiscard]] Presence presence(const std::shared_ptr<vh::fs::model::File> &f) const;
+
         // Key salvage (ops::vault_keys): the whole sealed object at `objectKey` (sealed under `keyVersion`, `ivB64`),
         // in memory, through the metered remote-read path: price preflight (`operation`, one HEAD + one GET + the
         // object's bytes), a usage capture with those caps, the HEAD (which must still name that key version and IV),

@@ -396,7 +396,19 @@ page, accounts with a vault remove permission) lists `storage.vault.deleted.list
   `PreviewSheet`. Inside them, CodeMirror (`TextEditor.tsx`, per-extension language chunks), react-markdown
   (`MarkdownView.tsx`) and the 3D engine (`ModelViewer.tsx`, the only module allowed to import `@babylonjs/*`)
   are lazy again. Nothing under `preview/` may be imported statically from `FileBrowser`, `entries.ts`, `FileIcon`
-  or the share page (first-load headroom is 0.8 KB on `/files`, 231.2 of 232, and 2.7 KB on `/share` as of the Linked servers page).
+  or the share page (first-load headroom is 0.1 KB on `/files`, 231.9 of 232, and 2.3 KB on `/share`, since "Keep on server").
+  `transfers.ts` is in every page: what only a download needs is in `features/files/download.ts`, loaded on the first one.
+- **Files that are in the buckets only** (`Entry.onServer === false`, S3 vaults): a renderer that needs the original bytes is
+  preceded by `features/files/server/GetFirst.tsx`, which asks for one byte (that makes the daemon download the whole file)
+  and then follows `X-Vaulthalla-On-Server` on `HEAD` (`features/files/onServer.ts`), as nginx gives up on a silent answer
+  after 60 s while the daemon goes on. Over 100 MB it asks first. A download from the transfer list waits the same way.
+  Refusals are told by the `code` in the body (`fetch_no_space`, `fetch_budget`, `content_archived`).
+- **What stays on the server** (`features/files/server/**`, lazy; texts and pure rules in `models/localSpace.ts`): `Entry.kept`
+  is listed only for the strategy `cache`, and its presence is what offers "Keep on server" and "Free server space"
+  (`FilesPage`, with `VAULT_EDIT`). `ServerSpaceDialog` asks for the report, then runs the items one after the other
+  (`run.ts`), since the daemon has one job per vault. `JobProgress` shows the job there and in the vault settings
+  (`ServerSpacePanel`). Say "on this server", never "offline" or "downloaded": Finder's "Keep Downloaded" is about a Mac.
+  Spec: `tests/e2e/server-space.spec.ts` (offline, scripted).
 - **HTTP per renderer** (all same-origin with the cookie; `FsSource` builds the URLs, `share=1&path=` on links):
   image `GET /preview?size=1024`; PDF `GET /preview?page=N&size=1536|2048` → blob URL, page count from
   `X-Vaulthalla-Page-Count`; SVG/WebP/video/audio `src=/download/content?disposition=inline` (Range is the

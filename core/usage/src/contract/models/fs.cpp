@@ -42,8 +42,16 @@ WsField fsOnDisk() {
     return boolean("on_disk").opt().desc("Files of an S3 vault: the content is on this server's disk. false: opening it "
                                          "downloads it from a bucket first.");
 }
+// vault::local_space::Why.
+WsField localReason() {
+    return str("reason").oneOf({"not_cache", "readable_names", "mirrored", "local_versioning", "buckets_changing",
+                                "key_rotation", "kept", "unfinished_upload", "open", "conflict", "version_backlog",
+                                "not_uploaded", "bucket_filling", "bucket_paused", "bucket_restricted", "not_published",
+                                "archived", "changed_in_bucket", "unproven", "unreachable", "budget", "snapshot", "damaged",
+                                "changed", "busy"});
+}
 WsField fsKept() {
-    return boolean("kept").opt().desc("S3 vaults: a setting (fs.keep.set) keeps it on this server's disk.");
+    return boolean("kept").opt().desc("S3 vaults with the sync strategy cache: a setting (fs.keep.set) keeps it on this server's disk.");
 }
 
 }
@@ -143,9 +151,9 @@ std::vector<WsModel> fsModels() {
              .desc("Why settings mean nothing in this vault: its files are all on this server's disk anyway.")}));
 
     out.push_back(model("FsKeepSet",
-        "fs.keep.set (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what was done.",
+        "fs.keep.set and its job (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what was done.",
         {object("view", "FsKeepView"),
-         boolean("set").desc("false: only reported, as files have to be downloaded and `fetch` was not given."),
+         boolean("set").desc("false: only reported, as `apply` was not given."),
          object("to_fetch", "FsFileCount").desc("Files to keep that aren't on this disk and can be downloaded now."),
          objectArray("sources", "", {str("name"), uinteger("files"), uinteger("bytes"),
                                      str("cost").nullable().desc("At list prices; null when not known.")})
@@ -155,22 +163,19 @@ std::vector<WsModel> fsModels() {
          object("archived", "FsFileCount").desc("Only in archived copies: never downloaded or restored by this."),
          strArray("archived_files").desc("The first few."),
          object("unavailable", "FsFileCount").desc("Can't be read from any bucket now."),
-         object("fetched", "FsFileCount"), uinteger("failed"), strArray("failures").desc("The first few."),
+         object("fetched", "FsFileCount"), uinteger("failed"),
+         objectArray("failures", "", {str("path"), str("error")}).desc("The first few."),
          str("stopped").nullable().desc("Why it ended early."),
-         object("left", "FsFileCount").desc("Still to download: send the same request again.")}));
+         object("left", "FsFileCount").desc("Still to download.")}));
 
     out.push_back(model("FsFree",
-        "fs.free (ops::fs::local::toJson(FreeReport)): what may leave this server's disk, what stays and why, and what was "
+        "fs.free and its job (ops::fs::local::toJson(FreeReport)): what may leave this server's disk, what stays and why, and what was "
         "freed.",
         {object("files", "FsFileCount").desc("At the path."), object("on_disk", "FsFileCount"),
          object("goes", "FsFileCount").desc("May be freed as far as the server's records tell. The buckets are asked with "
                                             "`apply`, so fewer may go."),
          objectArray("stays", "",
-                     {str("reason").oneOf({"not_cache", "readable_names", "mirrored", "local_versioning", "buckets_changing",
-                                           "key_rotation", "kept", "unfinished_upload", "open", "conflict", "version_backlog",
-                                           "not_uploaded", "bucket_filling", "bucket_paused", "bucket_restricted",
-                                           "not_published", "archived", "changed_in_bucket", "unproven", "unreachable",
-                                           "budget", "snapshot", "damaged", "changed", "busy"}),
+                     {localReason(),
                       str("text").desc("For display."), str("remote").nullable().desc("The bucket it is about."),
                       uinteger("files"), uinteger("bytes"), strArray("paths").desc("The first few.")}),
          object("read_back", "FsFileCount").desc("Of goes: may be downloaded once first, as no checksum proves a copy yet."),
@@ -178,7 +183,33 @@ std::vector<WsModel> fsModels() {
          object("archived_only", "FsFileCount").desc("Of goes, with archived_ok: only archived copies are left."),
          strArray("archived_conditions").desc("What reading those again takes and costs."),
          object("freed", "FsFileCount"), str("stopped").nullable().desc("Why it ended early."),
-         uinteger("left").desc("Files this request didn't get to: send it again.")}));
+         uinteger("left").desc("Files it didn't get to.")}));
+
+    out.push_back(model("FsLocalJob",
+        "A job that downloads files to this server's disk (fs.keep.set) or frees it of them (fs.free) "
+        "(ops::fs::local::toJson(Job)).",
+        {uinteger("id"), str("kind").oneOf({"keep", "free"}), str("path"), boolean("folder"),
+         str("started_by").desc("The account's name."), str("started_at").desc("ISO-8601 UTC."),
+         str("finished_at").nullable().desc("null while it runs."),
+         object("done", "FsFileCount").desc("What it got to; the bytes include what of the next file has arrived."),
+         object("total", "FsFileCount"),
+         boolean("stopping").desc("It ends after the file it is at."),
+         str("error").nullable().desc("Why it broke off, without a report. What it did before that stays done."),
+         object("keep", "FsKeepSet").nullable().desc("The final report of a finished \"keep\"."),
+         object("free", "FsFree").nullable().desc("The final report of a finished \"free\".")}));
+
+    out.push_back(model("FsLocalStatus",
+        "What of a vault is on this server's disk (ops::fs::local::toJson(Status)).",
+        {object("cannot", "", {localReason(), str("text").desc("For display.")}).nullable()
+             .desc("Why nothing in this vault can be freed now."),
+         object("files", "FsFileCount").desc("The vault's."), object("on_disk", "FsFileCount"),
+         object("kept", "FsFileCount").desc("Of on_disk: what settings keep."),
+         uinteger("limit_bytes").nullable().desc("null: no limit."),
+         object("checked", "",
+                {str("at").desc("ISO-8601 UTC."), uinteger("on_disk_bytes"),
+                 objectArray("stays", "", {localReason(), uinteger("files"), uinteger("bytes")})
+                     .desc("Why the limit can't be met; empty when it is, or while files are still on their way.")})
+             .nullable().desc("The last check against the limit; null: none, or not checked yet.")}));
 
     return out;
 }

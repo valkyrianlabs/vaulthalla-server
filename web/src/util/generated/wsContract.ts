@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'e494081671dc753b08aeb6098af5bfad86fc7169db302737794d081783f9e67e'
+export const WS_CONTRACT_HASH = 'a27bd990dbc5dd543fd589828dc1e1aa5c4fa875ec5c84fae53b18c7a050ce46'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'b291d19c7634bb560718d63e9da5934828dc91e0e16d7ab03567fe30ae7f3341'
+export const WS_MODELS_HASH = '894ba6f5d0e996e20a382dc500416e980ae8f757b38c3f250908ab2769f3df4b'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -857,8 +857,8 @@ export interface WsModels {
    */
   'FsFileCount': { files: number; bytes: number }
   /**
-   * fs.free (ops::fs::local::toJson(FreeReport)): what may leave this server's disk, what stays and why, and
-   * what was freed.
+   * fs.free and its job (ops::fs::local::toJson(FreeReport)): what may leave this server's disk, what stays
+   * and why, and what was freed.
    */
   'FsFree': {
     files: WsModels['FsFileCount']
@@ -882,7 +882,8 @@ export interface WsModels {
     left: number
   }
   /**
-   * fs.keep.set (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what was done.
+   * fs.keep.set and its job (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what
+   * was done.
    */
   'FsKeepSet': {
     view: WsModels['FsKeepView']
@@ -897,7 +898,7 @@ export interface WsModels {
     unavailable: WsModels['FsFileCount']
     fetched: WsModels['FsFileCount']
     failed: number
-    failures: string[]
+    failures: { path: string; error: string }[]
     stopped: string | null
     left: WsModels['FsFileCount']
   }
@@ -914,6 +915,47 @@ export interface WsModels {
     on_disk: WsModels['FsFileCount']
     remotes: WsModels['FsRemoteCopy'][]
     everything_stays: string | null
+  }
+  /**
+   * A job that downloads files to this server's disk (fs.keep.set) or frees it of them (fs.free)
+   * (ops::fs::local::toJson(Job)).
+   */
+  'FsLocalJob': {
+    id: number
+    kind: 'keep' | 'free'
+    path: string
+    folder: boolean
+    started_by: string
+    started_at: string
+    finished_at: string | null
+    done: WsModels['FsFileCount']
+    total: WsModels['FsFileCount']
+    stopping: boolean
+    error: string | null
+    keep: WsModels['FsKeepSet'] | null
+    free: WsModels['FsFree'] | null
+  }
+  /**
+   * What of a vault is on this server's disk (ops::fs::local::toJson(Status)).
+   */
+  'FsLocalStatus': {
+    cannot: {
+      reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
+      text: string
+    } | null
+    files: WsModels['FsFileCount']
+    on_disk: WsModels['FsFileCount']
+    kept: WsModels['FsFileCount']
+    limit_bytes: number | null
+    checked: {
+      at: string
+      on_disk_bytes: number
+      stays: {
+        reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
+        files: number
+        bytes: number
+      }[]
+    } | null
   }
   /**
    * A file's copy in one of the vault's buckets (ops::fs::local::BucketCopy), from what the server recorded:
@@ -6430,9 +6472,10 @@ export interface WsContract {
    * Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that the
    * vault's buckets can give them back; the files stay in the vault. Without `apply` it only reports what
    * would go, what stays and why. archived_ok also frees files whose other copies are all archived, confirmed
-   * with the vault's name. A request begins no further file after 20 seconds: send it again while `left`
-   * isn't 0. A single file that has to stay is refused (not_releasable). For S3 vaults with the sync strategy
-   * cache. Needs vault Edit and Lookup on the path.
+   * with the vault's name. With `apply` a job does it: this answers at once, and fs.local.job.get says how
+   * far it is. A vault runs one such job at a time, fs.keep.set's included (local_job_running). A single file
+   * that has to stay is refused (not_releasable) where the server's records say so already. For S3 vaults
+   * with the sync strategy cache. Needs vault Edit and Lookup on the path.
    */
   'fs.free': {
     payload: {
@@ -6442,27 +6485,7 @@ export interface WsContract {
       archived_ok?: boolean | null
       confirm?: string | null
     }
-    response: {
-      files: WsModels['FsFileCount']
-      on_disk: WsModels['FsFileCount']
-      goes: WsModels['FsFileCount']
-      stays: {
-        reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
-        text: string
-        remote: string | null
-        files: number
-        bytes: number
-        paths: string[]
-      }[]
-      read_back: WsModels['FsFileCount']
-      read_back_cost: string | null
-      currency: string | null
-      archived_only: WsModels['FsFileCount']
-      archived_conditions: string[]
-      freed: WsModels['FsFileCount']
-      stopped: string | null
-      left: number
-    }
+    response: { report: WsModels['FsFree']; job: WsModels['FsLocalJob'] | null }
   }
   /**
    * Remove a path's own setting; the next one above it holds. Frees nothing. Needs vault Edit and Lookup on
@@ -6475,31 +6498,16 @@ export interface WsContract {
   /**
    * Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's
    * disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it stays
-   * with the entry through renames and moves. When files have to be downloaded nothing changes without
-   * `fetch`: the answer says how many, how much and at what price. Refused (fetch_no_space) when they don't
-   * fit. Archived files are named, never restored. A request begins no further file after 20 seconds: send it
-   * again while `left` isn't 0. Needs vault Edit and Lookup on the path, with `fetch` also vault sync
-   * Trigger.
+   * with the entry through renames and moves. Without `apply` it only reports what would have to be
+   * downloaded, from where and at what price. Refused (fetch_no_space) when it doesn't fit. Archived files
+   * are named, never restored. With `apply` the setting is made and a job downloads what is missing: this
+   * answers at once, and fs.local.job.get says how far it is. A vault runs one such job at a time, fs.free's
+   * included (local_job_running). Needs vault Edit and Lookup on the path, and vault sync Trigger to
+   * download.
    */
   'fs.keep.set': {
-    payload: { vault_id: number; path: string; keep?: boolean | null; fetch?: boolean | null }
-    response: {
-      view: WsModels['FsKeepView']
-      set: boolean
-      to_fetch: WsModels['FsFileCount']
-      sources: { name: string; files: number; bytes: number; cost: string | null }[]
-      currency: string | null
-      unpriced: string | null
-      free_space: number
-      archived: WsModels['FsFileCount']
-      archived_files: string[]
-      unavailable: WsModels['FsFileCount']
-      fetched: WsModels['FsFileCount']
-      failed: number
-      failures: string[]
-      stopped: string | null
-      left: WsModels['FsFileCount']
-    }
+    payload: { vault_id: number; path: string; keep?: boolean | null; apply?: boolean | null }
+    response: { report: WsModels['FsKeepSet']; job: WsModels['FsLocalJob'] | null }
   }
   /**
    * Whether a path is kept on this server's disk, by which setting, and how much of it is there. Needs Lookup
@@ -6515,6 +6523,33 @@ export interface WsContract {
   'fs.list': {
     payload: { vault_id: number; path?: string } | { vault_id?: number | null; path?: string }
     response: { vault: string; path: string; entry: WsModels['FsEntryBase']; files: WsModels['FsEntry'][] } | { path: string; entry: WsModels['ShareEntry']; files: WsModels['ShareEntry'][] }
+  }
+  /**
+   * The vault's job of fs.keep.set or fs.free (one that vh runs too): how far it is or how it ended. The last
+   * one stays until the next begins or the server restarts, which ends a running one: start it again then.
+   * null: none, or one about a path the caller can't Lookup. File names in it that the caller can't Lookup
+   * are left out.
+   */
+  'fs.local.job.get': {
+    payload: { vault_id: number }
+    response: { job: WsModels['FsLocalJob'] | null }
+  }
+  /**
+   * End a running job after the file it is at. What it did stays done. Needs vault Edit and Lookup on the
+   * job's path. Audited fs.local.stop.
+   */
+  'fs.local.job.stop': {
+    payload: { vault_id: number; id: number }
+    response: { job: WsModels['FsLocalJob'] }
+  }
+  /**
+   * How much of a vault is on this server's disk, why nothing of it can be freed if that is so, and its limit
+   * (storage.vault.update local_limit_bytes) with the last check. Needs Lookup on the vault's top folder. No
+   * request goes to a bucket.
+   */
+  'fs.local.status': {
+    payload: { vault_id: number }
+    response: { status: WsModels['FsLocalStatus'] }
   }
   /**
    * One entry's metadata (Lookup on the path). A folder's size covers only what the caller can Lookup, as in
@@ -13097,6 +13132,9 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'fs.keep.set',
   'fs.keep.show',
   'fs.list',
+  'fs.local.job.get',
+  'fs.local.job.stop',
+  'fs.local.status',
   'fs.metadata',
   'fs.upload.cancel',
   'fs.upload.finish',
@@ -13614,9 +13652,10 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'fs.entry.duplicate.check': 30000,
   'fs.entry.move': 180000,
   'fs.entry.rename': 60000,
-  'fs.free': 360000,
-  'fs.keep.set': 360000,
+  'fs.free': 180000,
+  'fs.keep.set': 180000,
   'fs.list': 30000,
+  'fs.local.status': 180000,
   'fs.upload.finish': 180000,
   'fs.upload.start': 30000,
   'mirror.relink.apply': 180000,

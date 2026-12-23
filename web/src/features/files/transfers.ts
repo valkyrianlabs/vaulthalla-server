@@ -4,10 +4,8 @@ import { create } from 'zustand'
 import { queryClient } from '@/lib/query'
 import { onSessionReset } from '@/lib/session'
 import { randomId } from '@/lib/randomId'
-import { formatBytes } from '@/lib/format'
 import { normalizePath, parentOf } from '@/features/files/paths'
-import { ARCHIVED_TEXT } from '@/features/files/archivedText'
-import type { EntryRef, FsSource } from '@/features/files/source'
+import type { FsSource } from '@/features/files/source'
 import { RESUME_STORAGE_KEY } from '@/features/files/upload/resumeStore'
 import { ensureVaultIdentity } from '@/features/vaults/identity/ensure'
 
@@ -55,15 +53,15 @@ export const useTransfers = create<TransferState>(set => ({
 
 export const isActive = (task: TransferTask) => task.status === 'queued' || task.status === 'running' || task.status === 'finishing'
 
-const patch = (id: string, update: Partial<TransferTask> | ((task: TransferTask) => Partial<TransferTask>)) =>
+export const patch = (id: string, update: Partial<TransferTask> | ((task: TransferTask) => Partial<TransferTask>)) =>
   useTransfers.setState(state => ({
     tasks: state.tasks.map(task => (task.id === id ? { ...task, ...(typeof update === 'function' ? update(task) : update) } : task)),
   }))
 
-const addTask = (task: TransferTask) =>
+export const addTask = (task: TransferTask) =>
   useTransfers.setState(state => ({ tasks: [task, ...state.tasks.filter(t => isActive(t) || Date.now() - (t.finishedAt ?? 0) < 30 * 60_000)].slice(0, 50) }))
 
-const controllers = new Map<string, AbortController>()
+export const controllers = new Map<string, AbortController>()
 
 export const cancelTask = (id: string) => controllers.get(id)?.abort()
 
@@ -93,7 +91,7 @@ const RETRIES = 3
 // A message already written for the user (a resumable batch's summary): shown as is.
 class UploadReport extends Error {}
 
-class HttpError extends Error {
+export class HttpError extends Error {
   constructor(
     public status: number,
     message: string,
@@ -107,18 +105,7 @@ const readError = async (response: Response, fallback: string) => {
   return new HttpError(response.status, text.length && text.length < 400 ? text : fallback)
 }
 
-const headRefusal = (status: number, isDir: boolean) => {
-  if (status === 401) return 'Your session has ended. Sign in again to download.'
-  if (status === 403) return isDir ? 'You don’t have permission to download everything in this folder.' : 'You don’t have permission to download this.'
-  if (status === 404) return 'This item no longer exists.'
-  if (status === 409) return isDir ? 'This folder holds files archived in cloud storage. They must be restored first (vh fs restore), which takes hours.' : ARCHIVED_TEXT
-  // Folder archives have no size cap, only an entry-count limit for the up-front listing.
-  if (status === 413) return isDir ? 'This folder has too many items to download as one archive. Download its subfolders instead.' : 'This is too large to download.'
-  if (status === 429 || status === 503) return 'The server is busy. Try again in a moment.'
-  return `Download failed (HTTP ${status})`
-}
-
-const friendly = (error: unknown) => {
+export const friendly = (error: unknown) => {
   if (error instanceof UploadReport) return error.message
   const message = error instanceof Error ? error.message : String(error)
   const lower = message.toLowerCase()
@@ -344,55 +331,6 @@ export const startUpload = (source: FsSource, targetDir: string, files: PickedFi
   return id
 }
 
-// Asks the server first with a HEAD (same URL, same authorization, no body), so a refusal (too many entries, gone, no
-// permission) becomes a failed task instead of the browser navigating to an error page; then hands the URL to the
-// browser's own download manager, which the server streams to. Files and folder ZIPs have no size cap, and both
-// answer HEAD with their exact length (a folder's is computed from its listing, without reading any file).
-export const startDownload = async (source: FsSource, target: EntryRef, label: string, isDir: boolean) => {
-  // A protected vault's HTTP lanes need this sign-in identity verified (design/core/identity-gates.md): ask first; a
-  // dismissed check starts nothing (the dialog has said so).
-  if (source.mode === 'auth' && source.vaultId && !(await ensureVaultIdentity(source.vaultId, 'download').catch(() => false))) return
-  const id = randomId()
-  const url = source.downloadUrl(target)
-  addTask({
-    id,
-    kind: 'download',
-    label: isDir ? `${label}.zip` : label,
-    detail: isDir ? 'Listing folder' : 'Starting',
-    status: 'running',
-    bytesTotal: 0,
-    bytesDone: 0,
-    filesTotal: 1,
-    filesDone: 0,
-    startedAt: Date.now(),
-    finishedAt: null,
-    error: null,
-    sourceKey: source.key,
-  })
-  try {
-    const probe = await fetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' })
-    // A HEAD carries no body: name the refusal from the status alone.
-    if (!probe.ok) throw new HttpError(probe.status, headRefusal(probe.status, isDir))
-    const size = Number(probe.headers.get('content-length') ?? '')
-    const anchor = document.createElement('a')
-    anchor.href = url
-    anchor.download = isDir ? `${label}.zip` : label
-    anchor.rel = 'noopener'
-    document.body.appendChild(anchor)
-    anchor.click()
-    anchor.remove()
-    patch(id, {
-      status: 'done',
-      finishedAt: Date.now(),
-      filesDone: 1,
-      detail:
-        Number.isFinite(size) && size > 0 ?
-          `${formatBytes(size)}${isDir ? ' ZIP' : ''} · handed to your browser`
-        : 'Handed to your browser',
-    })
-  } catch (error) {
-    if (error instanceof DOMException && error.name === 'AbortError') return
-    patch(id, { status: 'failed', finishedAt: Date.now(), error: friendly(error), detail: '' })
-    useTransfers.getState().setOpen(true)
-  }
-}
+// The code comes when the first download starts: every page loads this module.
+export const startDownload = async (...args: Parameters<typeof import('@/features/files/download').download>) =>
+  (await import('@/features/files/download')).download(...args)

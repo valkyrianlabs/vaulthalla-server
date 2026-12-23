@@ -109,7 +109,7 @@ void checkFsModels(Checker& c) {
                                                         {.bucket = "b2", .part = {1, 1}, .cost = {}}},
                                             .currency = "USD", .unpriced = "no price", .free_space = 100, .archived = {1, 5},
                                             .archived_files = {"/docs/a"}, .fetched = {1, 10}, .failed = 1,
-                                            .failures = {"/docs/b: no answer"}, .stopped = "time", .left = {1, 10}}),
+                                            .failures = {{.path = "/docs/b", .error = "no answer"}}, .stopped = "time", .left = {1, 10}}),
             "FsKeepSet", "fs.keep.set");
     c.check(local::toJson(local::KeepReport{}), "FsKeepSet", "fs.keep.set (nothing to download)");
     local::FreeReport freed{.files = {30, 300}, .here = {30, 300}, .goes = {2, 20}, .read_back = {1, 10},
@@ -118,6 +118,19 @@ void checkFsModels(Checker& c) {
     for (auto why = static_cast<int>(Why::NotCache); why <= static_cast<int>(Why::Busy); ++why)
         freed.stays.push_back({.stay = Stay{static_cast<Why>(why), why % 2 ? "b2" : ""}, .count = {1, 10}, .files = {"/a"}});
     c.check(local::toJson(freed), "FsFree", "fs.free");
+    local::Job run{.id = 1766400000001, .kind = local::Job::Kind::Keep, .path = "/docs", .by = "ann", .started_at = 1760000000,
+                   .done = {1, 10}, .total = {2, 20}, .stopping = true};
+    c.check(local::toJson(run), "FsLocalJob", "fs.local.job.get (running)");
+    run.finished_at = 1760000060;
+    run.error = "something failed";
+    run.keep.emplace();
+    run.free.emplace();
+    c.check(local::toJson(run), "FsLocalJob", "fs.local.job.get (ended)");
+    c.check(local::toJson(local::Status{.cannot = Stay{Why::Mirrored}, .files = {2, 20}, .on_disk = {1, 10}, .kept = {1, 10},
+                                        .limit = 5, .checked = {{.bytes = 10, .at = 1760000000,
+                                                                 .stays = {{"kept", {{"files", 1}, {"bytes", 10}}}}}}}),
+            "FsLocalStatus", "fs.local.status");
+    c.check(local::toJson(local::Status{}), "FsLocalStatus", "fs.local.status (no limit)");
     c.check(local::toJson(local::FreeReport{}), "FsFree", "fs.free (nothing there)");
 
     db::query::fs::Change created{.revision = 12, .kind = "create", .vault_id = 3, .entry_id = 42, .parent_id = 7,

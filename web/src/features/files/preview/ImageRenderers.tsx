@@ -4,6 +4,8 @@ import React, { useState } from 'react'
 import { Spinner } from '@/components/ui/Spinner'
 import { CircleExclamationIcon } from '@/components/ui/icons'
 import { Notice, Stage } from '@/features/files/preview/Frame'
+import { describeStatus } from '@/features/files/preview/http'
+import { refusalIn } from '@/features/files/onServer'
 import type { RendererProps } from '@/features/files/preview/types'
 
 // Small enough to ship with the sheet itself: no nested chunk for the common case.
@@ -17,7 +19,16 @@ export const NativeImageRenderer = ({ source, entry }: RendererProps) => <Img sr
 
 const Img = ({ src, alt }: { src: string; alt: string }) => {
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading')
-  if (state === 'error') return <Notice icon={CircleExclamationIcon} title="This image could not be loaded" description="It may have been moved, or the server refused it." />
+  const [reason, setReason] = useState<string | null>(null)
+  const failed = async () => {
+    // An <img> says nothing about why: ask again and read the answer.
+    const response = await fetch(src, { credentials: 'same-origin', cache: 'no-store' }).catch(() => null)
+    if (response && !response.ok) setReason((await refusalIn(response)) ?? describeStatus(response.status, 'this image'))
+    else void response?.body?.cancel().catch(() => undefined)
+    setState('error')
+  }
+  if (state === 'error')
+    return <Notice icon={CircleExclamationIcon} title="This image could not be loaded" description={reason ?? 'It may have been moved, or the server refused it.'} />
   return (
     <Stage>
       {state === 'loading' ? <Spinner className="absolute" label="Loading image" /> : null}
@@ -26,7 +37,7 @@ const Img = ({ src, alt }: { src: string; alt: string }) => {
         src={src}
         alt={alt}
         onLoad={() => setState('ready')}
-        onError={() => setState('error')}
+        onError={() => void failed()}
         className="max-h-[60dvh] w-full object-contain"
         data-testid="preview-image"
       />

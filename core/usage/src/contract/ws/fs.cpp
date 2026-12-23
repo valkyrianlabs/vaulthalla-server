@@ -25,6 +25,10 @@ std::vector<WsField> fsMovePayload() { return {vaultId(), vaultPath("from"), vau
 
 WsField fsTransferId() { return str("transfer_id").gen(gen::ref("transfer", {"id"}, "own")).desc("From fs.download.start."); }
 
+WsField localJob() {
+    return object("job", "FsLocalJob").nullable().desc("null: there is nothing to do, or none was started.");
+}
+
 WsField shareRelativePath() {
     return str("path").opt().desc("Share-relative path (the share root when absent).");
 }
@@ -149,16 +153,17 @@ std::vector<WsCommandUsage> fsCommands() {
         .command = "fs.keep.set",
         .description = "Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's "
                        "disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it "
-                       "stays with the entry through renames and moves. When files have to be downloaded nothing changes "
-                       "without `fetch`: the answer says how many, how much and at what price. Refused (fetch_no_space) when "
-                       "they don't fit. Archived files are named, never restored. A request begins no further file "
-                       "after 20 seconds: send it again while `left` isn't 0. Needs vault Edit and Lookup on the path, with `fetch` also vault sync Trigger.",
+                       "stays with the entry through renames and moves. Without `apply` it only reports what would have to be "
+                       "downloaded, from where and at what price. Refused (fetch_no_space) when it doesn't fit. Archived "
+                       "files are named, never restored. With `apply` the setting is made and a job downloads what is "
+                       "missing: this answers at once, and fs.local.job.get says how far it is. A vault runs one such "
+                       "job at a time, fs.free's included (local_job_running). Needs vault Edit and Lookup on the path, "
+                       "and vault sync Trigger to download.",
         .payload = {vaultId(), vaultPath("path"), boolean("keep").opt().nullable().desc("Default true."),
-                    boolean("fetch").opt().nullable().desc("Set it and download what is missing.")},
-        .response = modelFields("FsKeepSet"),
-        .refusal_codes = localRefusals({"fetch_no_space"}),
-        .response_model = "FsKeepSet",
-        .client_timeout = 360s,
+                    boolean("apply").opt().nullable().desc("Set it and download what is missing.")},
+        .response = {object("report", "FsKeepSet").desc("Before the job; the job has the final one."), localJob()},
+        .refusal_codes = localRefusals({"conflict", "fetch_no_space", "local_job_running"}),
+        .client_timeout = 180s,
     });
 
     out.push_back({
@@ -186,20 +191,54 @@ std::vector<WsCommandUsage> fsCommands() {
         .description = "Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that "
                        "the vault's buckets can give them back; the files stay in the vault. Without `apply` it only reports "
                        "what would go, what stays and why. archived_ok also frees files whose other copies are all archived, "
-                       "confirmed with the vault's name. A request begins no further file after 20 seconds: send it again while "
-                       "`left` isn't 0. A single file that has to stay is refused (not_releasable). For S3 vaults with the sync strategy cache. Needs vault Edit and "
-                       "Lookup on the path.",
+                       "confirmed with the vault's name. With `apply` a job does it: this answers at once, and "
+                       "fs.local.job.get says how far it is. A vault runs one such job at a time, fs.keep.set's included "
+                       "(local_job_running). A single file that has to stay is refused (not_releasable) where the server's "
+                       "records say so already. For S3 vaults with the sync strategy cache. Needs vault Edit and Lookup on "
+                       "the path.",
         .payload = {vaultId(), vaultPath("path"), boolean("apply").opt().nullable(),
                     boolean("archived_ok").opt().nullable(),
                     str("confirm").opt().nullable().desc("The vault's name: with archived_ok and apply.")},
-        .response = modelFields("FsFree"),
-        .refusal_codes = localRefusals({"not_releasable"}),
+        .response = {object("report", "FsFree").desc("Before the job; the job has the final one."), localJob()},
+        .refusal_codes = localRefusals({"conflict", "not_releasable", "local_job_running"}),
         .confirmations = {{.code = "archived_only",
                            .accept_field = "confirm",
                            .description = "The files' other copies are all archived, so opening one needs a paid restore that "
                                           "takes hours: resend with the vault's name in confirm once the person accepts."}},
-        .response_model = "FsFree",
-        .client_timeout = 360s,
+        .client_timeout = 180s,
+    });
+
+    out.push_back({
+        .command = "fs.local.status",
+        .description = "How much of a vault is on this server's disk, why nothing of it can be freed if that is so, and its "
+                       "limit (storage.vault.update local_limit_bytes) with the last check. Needs Lookup on the vault's top "
+                       "folder. No request goes to a bucket.",
+        .payload = {vaultId()},
+        .response = {object("status", "FsLocalStatus")},
+        .refusal_codes = localRefusals({}),
+        .client_timeout = 180s,
+    });
+
+    out.push_back({
+        .command = "fs.local.job.get",
+        .description = "The vault's job of fs.keep.set or fs.free (one that vh runs too): how far it is or how it ended. The "
+                       "last one stays until the next begins or the server restarts, which ends a running one: start it again "
+                       "then. null: none, or one about a path the caller can't Lookup. File names in it that the caller can't "
+                       "Lookup are left out.",
+        .payload = {vaultId()},
+        .response = {localJob()},
+        .refusal_codes = localRefusals({}),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "fs.local.job.stop",
+        .description = "End a running job after the file it is at. What it did stays done. Needs vault Edit and Lookup on the "
+                       "job's path. Audited fs.local.stop.",
+        .payload = {vaultId(), uinteger("id").gen(gen::intRange(1, 1)).desc("From the job.")},
+        .response = {object("job", "FsLocalJob")},
+        .refusal_codes = localRefusals({"local_job_not_running"}),
+        .client_timeout = kDefaultTimeout,
     });
 
     out.push_back({

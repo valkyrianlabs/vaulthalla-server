@@ -11,6 +11,13 @@ one of these:
   that. `off` is the default.
 - `vh fs ls` shows for S3 vaults whether each file is on the disk.
 
+**In the web console** the file browser has **Free server space** and **Keep on server** in the menu of each item and for a
+selection. Each first shows what would go or what has to be downloaded, at what price and whether it fits. The work then goes
+on in the background, with its progress. The list marks files that are in the buckets only and files that are kept, and a
+file's details show what each bucket has of it. The vault's settings have a new part, **Space on this server**, with how much
+of the vault is there and the limit. Opening a file that isn't on the server says that it is downloaded first, asks before a
+large one, and says why when it can't be: no room on the disk, a cost limit, or an archived file.
+
 **When a copy goes.** Only after every bucket of the vault was asked and proven to have the file's current content, and at
 least one can give it back at once. If a bucket is paused, filling, out of reach or was changed by another program, the file
 stays. Files whose only other copies are archived stay too, unless you name them with `--archived-ok --confirm <vault>`.

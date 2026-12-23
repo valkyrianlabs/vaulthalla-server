@@ -1765,7 +1765,13 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `enforceLimit` runs at the end of a maintenance pass (`sync::Cloud`), least recently used first (`file_local_use`, by
   `noteUse` in `openPlaintextReader` and the working copies). Settings: `local_pin`, the nearest at or above a path
   (`Pins`). Only `cache` + `opaque_v1`, no mirror or open opaque copy, local versioning off. Surfaces: `ops::fs::local`
-  (`vh fs keep|free`, ws `fs.keep.*`, `fs.free`), `ops::vaults::update` `local_limit`. A rename of a file without local
+  (`vh fs keep|free`, ws `fs.keep.*`, `fs.free`, `fs.local.*`), `ops::vaults::update` `local_limit`. Downloading and freeing
+  are runs of `ops::fs::local::Jobs` (`FsLocalJobs.hpp`, the runtime service `LocalSpaceJobs`), one per vault: `vh` waits for
+  its own, a ws request gets a job to ask about. A run holds no engine: every change of a vault's settings replaces it, so
+  each file takes the current one. A person's stop works between files; the shutdown's works within one, through
+  `s3::curl::http::ScopedCancellation`, which every wait of a run must honour (`transportGet`, `verifyFd`, `hydrate`).
+  `CloudEngine::presence` and the HEAD header `X-Vaulthalla-On-Server` say whether a read would download first;
+  `storage::FetchRefused` why it can't (HTTP 507 `fetch_no_space`, 503 `fetch_budget`). A rename of a file without local
   bytes moves the row alone (`Filesystem::handleRename`), only under `opaque_v1`. Tests: `test_local_space.cpp`.
 - **Rotation with several remotes** (`sync/rotation/Runtime.cpp`; design "Key rotation"): a file's new generation goes to
   the first remote of `CloudEngine::storeOrder` before the row moves (`storeObject`), the others get it as something they

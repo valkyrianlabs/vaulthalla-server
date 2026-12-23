@@ -399,6 +399,9 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.keep.clear", &handler::fs::Local::keepClear);
     r->registerPayload("fs.keep.show", &handler::fs::Local::keepShow);
     r->registerPayload("fs.free", &handler::fs::Local::free);
+    r->registerPayload("fs.local.status", &handler::fs::Local::status);
+    r->registerPayload("fs.local.job.get", &handler::fs::Local::job);
+    r->registerPayload("fs.local.job.stop", &handler::fs::Local::jobStop);
     r->registerPayload("fs.changes.list", &handler::fs::Changes::list);
     r->registerPayload("fs.changes.subscribe", &handler::fs::Changes::subscribe);
     r->registerPayload("fs.changes.unsubscribe", &handler::fs::Changes::unsubscribe);

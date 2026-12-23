@@ -20,6 +20,7 @@ import {
   ArrowsUpDownLeftRightIcon,
   ChevronRightIcon,
   ClockIcon,
+  CloudIcon,
   CopyIcon,
   DownloadIcon,
   EllipsisIcon,
@@ -28,6 +29,7 @@ import {
   FolderOpenIcon,
   FolderPlusIcon,
   Grid2Icon,
+  HardDriveIcon,
   HouseIcon,
   LinkIcon,
   ListIcon,
@@ -77,6 +79,8 @@ export interface FileBrowserProps {
   onDownloadLink?: (target: Entry) => void
   // Console only (FilesPage): opens the recovery history of a file or folder. Share pages never pass it.
   onRecoveryHistory?: (target: Entry) => void
+  // Console only: what of these stays on this server's disk (FilesPage). No entries: nothing to offer.
+  serverActions?: (targets: Entry[]) => MenuEntry[]
   className?: string
 }
 
@@ -86,7 +90,7 @@ const ROW_HEIGHT = 52
 
 const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onRecoveryHistory, className }: FileBrowserProps) {
+export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onRecoveryHistory, serverActions, className }: FileBrowserProps) {
   const current = normalizePath(path)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
@@ -246,6 +250,8 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
         list.push({ key: 'download-link', label: 'Download link…', icon: LinkIcon, onSelect: () => onDownloadLink(entry) })
       if (!multi && onRecoveryHistory)
         list.push({ key: 'history', label: 'Recovery history…', icon: ClockIcon, onSelect: () => onRecoveryHistory(entry) })
+      const server = serverActions?.(many) ?? []
+      if (server.length) list.push('separator', ...server)
       if (source.caps.mutate) {
         list.push('separator')
         if (!multi)
@@ -280,7 +286,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
       }
       return list
     },
-    [download, onDownloadLink, onRecoveryHistory, onShare, open, remove, source.caps.download, source.caps.mutate, source.caps.share],
+    [download, onDownloadLink, onRecoveryHistory, onShare, open, remove, serverActions, source.caps.download, source.caps.mutate, source.caps.share],
   )
 
   // ---------- selection & keyboard ----------
@@ -464,6 +470,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
   // ---------- render ----------
 
   const segments = pathSegments(current)
+  const serverMenu = serverActions?.(selectedEntries) ?? []
   const allSelected = entries.length > 0 && selected.size === entries.length
 
   return (
@@ -589,6 +596,17 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               <Button size="sm" variant="ghost" onClick={() => selectedEntries.forEach(download)}>
                 <DownloadIcon aria-hidden /> Download
               </Button>
+            : null}
+            {serverMenu.length ?
+              <DropdownMenu
+                label="Space on this server"
+                entries={serverMenu}
+                trigger={
+                  <Button size="sm" variant="ghost">
+                    <HardDriveIcon aria-hidden /> On server
+                  </Button>
+                }
+              />
             : null}
             {source.caps.mutate ?
               <>
@@ -877,6 +895,18 @@ const Thumb = ({ entry, thumb, large }: { entry: Entry; thumb: string | null; la
       <FileIcon entry={entry} className={large ? 'size-9' : undefined} />
     </span>
 
+// Nothing for a file that is simply here, and for every vault where that is always so.
+const ServerMark = ({ entry }: { entry: Entry }) => {
+  const Icon = entry.onServer === false ? CloudIcon : entry.kept ? HardDriveIcon : null
+  if (!Icon) return null
+  const text = entry.onServer === false ? 'In the buckets only' : 'Kept on this server'
+  return (
+    <span role="img" aria-label={text} title={text} className="text-fg-subtle ml-1.5 inline-block shrink-0 align-middle [&_svg]:text-inherit">
+      <Icon className="size-3.5" aria-hidden />
+    </span>
+  )
+}
+
 const Row = React.memo(function Row({
   id,
   entry,
@@ -918,18 +948,21 @@ const Row = React.memo(function Row({
       <div className="flex min-w-0 items-center gap-3">
         <Thumb entry={entry} thumb={thumb} />
         <div className="min-w-0">
-          <button
-            type="button"
-            tabIndex={-1}
-            onClick={event => {
-              // The name works like a link; the row's own double-click handles the second click of a double-click.
-              if (event.detail > 1) return
-              event.stopPropagation()
-              onOpen()
-            }}
-            className="text-fg hover:text-accent-text inline-block max-w-full truncate text-left align-middle">
-            {entry.name}
-          </button>
+          <div className="flex min-w-0 items-center">
+            <button
+              type="button"
+              tabIndex={-1}
+              onClick={event => {
+                // The name works like a link; the row's own double-click handles the second click of a double-click.
+                if (event.detail > 1) return
+                event.stopPropagation()
+                onOpen()
+              }}
+              className="text-fg hover:text-accent-text min-w-0 truncate text-left">
+              {entry.name}
+            </button>
+            <ServerMark entry={entry} />
+          </div>
           <div className="text-fg-subtle truncate text-xs md:hidden">
             {entry.kind === 'dir' ? 'Folder' : entry.missing ? 'Contents missing' : formatBytes(entry.size)}
             {entry.modified ? ` · ${formatRelative(entry.modified)}` : ''}
@@ -994,6 +1027,7 @@ const GridTile = React.memo(function GridTile({
           </button>
           <div className="text-fg-subtle tabular truncate text-xs">
             {entry.kind === 'dir' ? 'Folder' : entry.missing ? 'Contents missing' : formatBytes(entry.size)}
+            <ServerMark entry={entry} />
           </div>
         </div>
         <div onClick={event => event.stopPropagation()}>{menu}</div>

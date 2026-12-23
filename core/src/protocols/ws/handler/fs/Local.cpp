@@ -29,13 +29,18 @@ bool flag(const json& payload, const char* name, const bool fallback) {
     return payload.contains(name) && !payload.at(name).is_null() ? payload.at(name).get<bool>() : fallback;
 }
 
+json orNull(const std::optional<local::Job>& job) { return job ? local::toJson(*job) : json(nullptr); }
+
+template <class Report>
+json begun(const local::Begun<Report>& b) { return {{"report", local::toJson(b.report)}, {"job", orNull(b.job)}}; }
+
 }
 
 json Local::keepSet(const json& payload, const std::shared_ptr<Session>& session) try {
     namespace d = fs_local_payload;
     const auto [vault, path] = d::at(payload);
-    return d::local::toJson(d::local::set(session->user, vault, path, d::flag(payload, "keep", true),
-                                          d::flag(payload, "fetch", false), d::local::kWsRunSeconds));
+    return d::begun(d::local::beginSet(session->user, vault, path, d::flag(payload, "keep", true),
+                                       d::flag(payload, "apply", false)));
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -60,9 +65,31 @@ json Local::free(const json& payload, const std::shared_ptr<Session>& session) t
     namespace d = fs_local_payload;
     const auto [vault, path] = d::at(payload);
     d::local::FreeAsk ask{.send = d::flag(payload, "apply", false), .archived_ok = d::flag(payload, "archived_ok", false),
-                          .confirm = std::nullopt, .seconds = d::local::kWsRunSeconds};
+                          .confirm = std::nullopt};
     if (payload.contains("confirm") && !payload.at("confirm").is_null()) ask.confirm = payload.at("confirm").get<std::string>();
-    return d::local::toJson(d::local::free(session->user, vault, path, ask));
+    return d::begun(d::local::beginFree(session->user, vault, path, ask));
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Local::status(const json& payload, const std::shared_ptr<Session>& session) try {
+    namespace d = fs_local_payload;
+    return {{"status", d::local::toJson(d::local::status(session->user, payload.at("vault_id").get<uint32_t>()))}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Local::job(const json& payload, const std::shared_ptr<Session>& session) try {
+    namespace d = fs_local_payload;
+    return {{"job", d::orNull(d::local::job(session->user, payload.at("vault_id").get<uint32_t>()))}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Local::jobStop(const json& payload, const std::shared_ptr<Session>& session) try {
+    namespace d = fs_local_payload;
+    return {{"job", d::local::toJson(d::local::stopJob(session->user, payload.at("vault_id").get<uint32_t>(),
+                                                       payload.at("id").get<uint64_t>()))}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

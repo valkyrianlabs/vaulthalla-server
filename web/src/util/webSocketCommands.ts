@@ -315,6 +315,7 @@ export interface WebSocketCommandMap {
       encrypt_upstream?: boolean
       sync?: Partial<RemoteSyncPolicy>
       accept_encryption_waiver?: boolean
+      local_limit_bytes?: number | null
     }
     response: { vault: LocalDiskVault | S3Vault }
   }
@@ -927,6 +928,9 @@ export interface WebSocketCommandMap {
   'fs.keep.clear': WsContract['fs.keep.clear']
   'fs.keep.show': WsContract['fs.keep.show']
   'fs.free': WsContract['fs.free']
+  'fs.local.status': WsContract['fs.local.status']
+  'fs.local.job.get': WsContract['fs.local.job.get']
+  'fs.local.job.stop': WsContract['fs.local.job.stop']
 
   // The change journal (sync clients; the console doesn't follow it yet).
   'fs.changes.list': WsContract['fs.changes.list']
