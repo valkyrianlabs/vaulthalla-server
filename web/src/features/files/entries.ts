@@ -21,6 +21,10 @@ export interface Entry {
   plan?: PreviewPlan
   // A detached mirror's file whose contents never arrived: listed with its size, but it can't be opened.
   missing?: boolean
+  // S3 vaults: whether a file's bytes are on this server's disk (false: in the buckets only), and, where files may leave
+  // it at all, whether a setting keeps the entry there.
+  onServer?: boolean
+  kept?: boolean
 }
 
 // Normalized server preview plan. `derived` is always a list here.
@@ -71,6 +75,8 @@ export const toEntry = (raw: unknown, parentPath: string): Entry => {
     dirCount: num(wire.subdirectory_count) ?? undefined,
     plan: isDir ? undefined : toPlan(wire.preview),
     missing: !isDir && wire.contents_missing === true ? true : undefined,
+    onServer: wire.on_disk as boolean | undefined,
+    kept: wire.kept as boolean | undefined,
   }
 }
 

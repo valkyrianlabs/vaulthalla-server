@@ -1,6 +1,8 @@
 'use client'
 
-import React, { useCallback, useEffect, useRef } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
+import { queryClient } from '@/lib/query'
 import { Dialog, SheetContent } from '@/components/ui/Dialog'
 import { Button } from '@/components/ui/Button'
 import { DefinitionList } from '@/components/ui/Panel'
@@ -14,6 +16,9 @@ import { Notice, Stage } from '@/features/files/preview/Frame'
 import { planOf } from '@/features/files/preview/plan'
 import { rendererFor, wideRenderer } from '@/features/files/preview/registry'
 import { useVaultIdentityReady } from '@/features/vaults/identity/ensure'
+
+const BucketStates = dynamic(() => import('@/features/files/server/BucketStates'), { ssr: false })
+const GetFirst = dynamic(() => import('@/features/files/server/GetFirst'), { ssr: false })
 
 // Keys typed into an editor, a media element's controls or a 3D canvas belong to that element, not to file navigation.
 const ownsKeys = (target: EventTarget | null) =>
@@ -87,6 +92,14 @@ export const PreviewSheet = ({
   // A protected vault's previews load over HTTP: the identity check runs first (design/core/identity-gates.md).
   const identityReady = useVaultIdentityReady(source.mode === 'auth' ? source.vaultId : null, entry?.key ?? '')
 
+  // A file that was in the buckets only is on the server once it was opened: the list says so when the sheet closes.
+  const absent = entry?.onServer === false
+  const [arrived, setArrived] = useState<string | null>(null)
+  useEffect(() => {
+    if (!absent) return
+    return () => void queryClient.invalidateQueries({ queryKey: ['fs', source.key] })
+  }, [absent, source.key])
+
   if (!entry) return null
   const plan = planOf(entry)
   const Renderer = rendererFor(plan.renderer)
@@ -137,8 +150,17 @@ export const PreviewSheet = ({
             />
           : !identityReady ?
             <Notice icon={LockIcon} title="Confirm it’s you to open this file" description="This vault needs an identity check before its files open." />
+          : absent && plan.requires === 'download' && arrived !== entry.key ?
+            <GetFirst key={entry.key} source={source} entry={entry} onReady={() => setArrived(entry.key)} />
           : <Renderer key={entry.key} source={source} entry={entry} plan={plan} onDownload={download} setDirty={setDirty} />}
         </div>
+
+        {absent && Renderer && plan.requires === 'preview' ?
+          <p className="text-fg-subtle mt-2 text-xs">
+            This file is in the vault’s buckets only. If the server has no preview of it yet, it downloads the whole file
+            ({formatBytes(entry.size)}) first, which can take a while.
+          </p>
+        : null}
 
         {files.length > 1 ?
           <div className="mt-3 flex items-center justify-between text-xs text-fg-subtle">
@@ -163,6 +185,7 @@ export const PreviewSheet = ({
             ['Location', <span key="loc" className="font-mono text-xs break-all">{entry.path}</span>],
           ]}
         />
+        {source.vaultId && entry.onServer !== undefined ? <BucketStates vaultId={source.vaultId} entry={entry} /> : null}
       </SheetContent>
     </Dialog>
   )

@@ -21,6 +21,8 @@ export const describeStatus = (status: number, what = 'this file') => {
   if (status === 409) return ARCHIVED_TEXT
   if (status === 413) return `${what[0].toUpperCase()}${what.slice(1)} is too large to show here.`
   if (status === 415) return `${what[0].toUpperCase()}${what.slice(1)} can’t be shown in the browser.`
+  if (status === 504) return 'The server is still getting this file from its bucket. Try again in a few minutes.'
+  if (status === 507) return 'This server’s disk has no room to download this file from its bucket.'
   if (status === 429 || status === 503) return 'The server is busy. Try again in a moment.'
   if (status === 0) return 'The server could not be reached.'
   return `The server could not load ${what} (HTTP ${status}).`
