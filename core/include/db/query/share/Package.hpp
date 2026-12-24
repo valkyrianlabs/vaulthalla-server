@@ -18,7 +18,7 @@ struct Package {
     // The package as it lies in the database, for whoever manages it.
     struct Overview {
         Ptr package;
-        std::vector<vh::share::PackageItem> items;
+        std::vector<vh::share::PackageItem> items{};
         uint64_t missing{};     // packed files that were deleted since
         std::string owner;      // the name of who made it
     };

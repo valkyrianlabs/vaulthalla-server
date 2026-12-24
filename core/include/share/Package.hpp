@@ -94,10 +94,10 @@ struct PackageContents {
     struct Member {
         std::string path;
         std::time_t modified{};
-        std::shared_ptr<fs::model::File> file;  // null for a folder
+        std::shared_ptr<fs::model::File> file{};  // null for a folder
     };
     std::vector<Member> members;
-    std::vector<std::string> missing;  // paths of packed files that can't be sent any more
+    std::vector<std::string> missing{};  // paths of packed files that can't be sent any more
 
     [[nodiscard]] std::vector<PackageItem> items() const;
     [[nodiscard]] uint64_t files() const;

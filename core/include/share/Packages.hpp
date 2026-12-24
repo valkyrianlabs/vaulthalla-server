@@ -76,7 +76,7 @@ struct EmailOption {
 
 struct Visit {
     PackagePtr package;
-    PackageContents contents;
+    PackageContents contents{};
 };
 // The package behind an open link, with what it can send now. Throws Unavailable when there is nothing to send.
 [[nodiscard]] Visit visit(const std::string& id);

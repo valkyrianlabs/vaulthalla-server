@@ -159,7 +159,7 @@ protected:
     struct Reply {
         status code{};
         std::string disposition, etag;
-        std::vector<uint8_t> body;
+        std::vector<uint8_t> body{};
     };
     using Headers = std::vector<std::pair<field, std::string>>;
     [[nodiscard]] static model::preview::Response ask(const std::string& token, const Headers& headers = {},
