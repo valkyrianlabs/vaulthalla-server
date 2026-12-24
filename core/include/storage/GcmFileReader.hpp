@@ -44,6 +44,10 @@ public:
     [[nodiscard]] const Generation& generation() const override { return params_.generation; }
     [[nodiscard]] std::vector<uint8_t> readAllAuthenticated(uint64_t maxBytes) override;
     void requireAuthenticated() override;
+    // Unencrypted legacy bytes have nothing to check: as they are is all that can be said of them.
+    [[nodiscard]] bool readsAreAuthenticated() const override {
+        return !params_.key || (ticket_ && ticket_->state() == crypto::IntegrityState::Verified);
+    }
 
     [[nodiscard]] crypto::IntegrityState integrityState() const;
 

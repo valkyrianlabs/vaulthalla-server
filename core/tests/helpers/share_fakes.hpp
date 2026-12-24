@@ -318,6 +318,12 @@ public:
     }
 
     void touchSession(const std::string& sessionId) override { requireSession(sessionId)->last_seen_at = kNow + 1; }
+    void extendSession(const std::string& sessionId, const std::time_t until) override {
+        const auto session = requireSession(sessionId);
+        const auto link = getLink(session->share_id);
+        const auto capped = link && link->expires_at ? std::min(until, *link->expires_at) : until;
+        session->expires_at = std::max(session->expires_at, capped);
+    }
     void revokeSession(const std::string& sessionId) override { requireSession(sessionId)->revoked_at = kNow; }
 
     void revokeSessionsForShare(const std::string& shareId) override {

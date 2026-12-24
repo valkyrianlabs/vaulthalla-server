@@ -8,6 +8,7 @@ namespace vh::storage {
     class Remote;
     class Manager;
     class PlaintextReader;
+    class ContentChecksum;
 }
 
 namespace vh::storage::s3 {

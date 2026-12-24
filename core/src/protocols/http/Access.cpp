@@ -51,6 +51,9 @@ using FsAction = rbac::permission::vault::FilesystemAction;
 
 constexpr auto kPrincipalTtl = std::chrono::seconds(15);
 constexpr auto kAuditWindow = std::chrono::minutes(30);
+constexpr auto kContinueWindow = std::chrono::hours(24);     // since the interrupted download last moved
+constexpr auto kKeepSessionEvery = std::chrono::minutes(5);
+constexpr auto kGuardRetry = std::chrono::seconds(15);
 
 [[nodiscard]] std::string digest(const std::string_view value) {
     std::array<unsigned char, crypto_generichash_BYTES> out{};
@@ -92,6 +95,7 @@ std::unordered_map<std::string, Clock::time_point>& recentAccess() {
 struct ShareAccessSlot {
     Clock::time_point at;
     std::shared_future<bool> allowed;
+    Clock::time_point moved{};  // the last request or byte of it
 };
 
 std::unordered_map<std::string, ShareAccessSlot>& shareAccess() {
@@ -108,7 +112,7 @@ void pruneLocked(const Clock::time_point now) {
         std::erase_if(cached, [now](const auto& item) { return now - item.second.at > kPrincipalTtl; });
     auto& shares = shareAccess();
     if (shares.size() > 4096)
-        std::erase_if(shares, [now](const auto& item) { return now - item.second.at > kAuditWindow; });
+        std::erase_if(shares, [now](const auto& item) { return now - item.second.moved > kContinueWindow; });
 }
 
 // True the first time `key` is seen within the window (and records it).
@@ -227,6 +231,7 @@ struct DirectSession {
     std::string id;
     std::string token;
     Clock::time_point at;
+    std::string client;
 };
 
 constexpr std::size_t kMaxDirectSessions = 4096;
@@ -273,7 +278,7 @@ share::RateLimiter& directOpens() {
         publicToken, address.empty() ? std::nullopt : std::make_optional(address),
         userAgent.empty() ? std::nullopt : std::make_optional(userAgent));
     if (!opened.ready() || !opened.session) throw LinkUnavailable("link needs a verified email");
-    return sessions[key] = DirectSession{opened.session->id, opened.session_token, now};
+    return sessions[key] = DirectSession{opened.session->id, opened.session_token, now, key};
 }
 
 [[nodiscard]] share::Operation shareOperationFor(const Need need) {
@@ -452,6 +457,7 @@ Caller authenticateDirectLink(const Request& req, const std::string& publicToken
     caller.session->ipAddress = address;
     caller.session->userAgent = userAgent;
     caller.session->setPendingShareSession(direct.id, direct.token);
+    caller.shareClient = direct.client;
     auth::identity::HttpLane::attach(caller.session);
     return caller;
 }
@@ -573,7 +579,8 @@ Target resolve(const Caller& caller, const Params& params, const Need need, cons
                                 .resolver = resolver,
                                 .principal = principal,
                                 .resolved = std::make_shared<share::ResolvedTarget>(std::move(resolved)),
-                                .sharePath = sharePathResolved};
+                                .sharePath = sharePathResolved,
+                                .client = caller.shareClient};
     return target;
 }
 
@@ -582,13 +589,63 @@ void requireHumanChild(const Caller& caller, const Target& root, const std::shar
     requireHumanNeed(caller, root.engine, child, Need::Download);
 }
 
+namespace {
+
+[[nodiscard]] std::string shareAccessKey(const Target& target, const std::string_view eventType) {
+    const auto generation = target.file ? storage::generationOf(*target.file).sourceId() : std::string{"dir"};
+    return std::string(eventType) + "|" +
+           (target.share->client.empty() ? target.share->principal->share_session_id : target.share->client) + "|" +
+           std::to_string(target.entry->id) + "|" + generation;
+}
+
+}
+
+std::function<bool()> shareDownloadGuard(const Target& target, const std::string_view eventType) {
+    if (!target.share || !target.share->principal || !target.share->manager || !target.entry) return {};
+    struct State {
+        std::optional<uint64_t> epoch{};  // unset: the link is asked about once more as the first byte goes out
+        Clock::time_point keepAt{};
+        Clock::time_point retryAt{};
+    };
+    // Everything that ends a link early moves the policy epoch, so the database is asked only then.
+    return [manager = target.share->manager, principal = target.share->principal, key = shareAccessKey(target, eventType),
+            state = std::make_shared<State>()]() {
+        const auto now = Clock::now();
+        if (const auto epoch = rbac::policyEpoch(); epoch != state->epoch && now >= state->retryAt) {
+            try {
+                if (!manager->downloadMayContinue(*principal)) {
+                    log::Registry::http()->info("[HttpAccess] A download of share {} ends: its link is no longer open",
+                                                principal->share_id);
+                    return false;
+                }
+                state->epoch = epoch;
+            } catch (const std::exception& e) {
+                // It was allowed when it started, and a database that doesn't answer has not revoked it: ask again soon.
+                state->retryAt = now + kGuardRetry;
+                log::Registry::http()->warn("[HttpAccess] Could not check a running share download: {}", e.what());
+            }
+        }
+        if (now >= state->keepAt) {
+            state->keepAt = now + kKeepSessionEvery;
+            {
+                std::scoped_lock lock(cacheMutex());
+                if (const auto it = shareAccess().find(key); it != shareAccess().end()) it->second.moved = now;
+            }
+            try {
+                manager->keepDownloadSession(*principal);
+            } catch (const std::exception& e) {
+                log::Registry::http()->warn("[HttpAccess] Could not keep a share session: {}", e.what());
+            }
+        }
+        return true;
+    };
+}
+
 bool recordShareAccess(const Target& target, const std::string_view eventType, const bool countsAsDownload,
-                       const std::optional<uint64_t> bytes) {
+                       const std::optional<uint64_t> bytes, const bool continues) {
     if (!target.share || !target.share->principal || !target.share->manager || !target.entry) return true;
     const auto& principal = *target.share->principal;
-    const auto generation = target.file ? storage::generationOf(*target.file).sourceId() : std::string{"dir"};
-    const auto key = std::string(eventType) + "|" + principal.share_session_id + "|" +
-                     std::to_string(target.entry->id) + "|" + generation;
+    const auto key = shareAccessKey(target, eventType);
 
     std::promise<bool> decision;
     std::shared_future<bool> pending;
@@ -597,10 +654,13 @@ bool recordShareAccess(const Target& target, const std::string_view eventType, c
         std::scoped_lock lock(cacheMutex());
         pruneLocked(now);
         auto& shares = shareAccess();
-        if (const auto it = shares.find(key); it != shares.end() && now - it->second.at < kAuditWindow) {
+        if (const auto it = shares.find(key);
+            it != shares.end() && (now - it->second.at < kAuditWindow ||
+                                   (continues && now - it->second.moved < kContinueWindow))) {
+            it->second.moved = now;
             pending = it->second.allowed;
         } else {
-            shares[key] = ShareAccessSlot{now, decision.get_future().share()};
+            shares[key] = ShareAccessSlot{now, decision.get_future().share(), now};
         }
     }
     if (pending.valid()) {

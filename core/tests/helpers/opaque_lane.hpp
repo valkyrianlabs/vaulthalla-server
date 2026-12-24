@@ -9,6 +9,7 @@
 #include "peer/OpaqueClient.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/device/PeerOpaque.hpp"
+#include "storage/PlaintextReader.hpp"
 
 #include <boost/beast/http.hpp>
 #include <gtest/gtest.h>

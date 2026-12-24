@@ -35,6 +35,25 @@ constexpr uint64_t kInlineRangeCap = 16ull * 1024 * 1024;
     if (tag.starts_with("W/")) tag.erase(0, 2);
     return tag;
 }
+
+// Whether "*" or an entity tag of the list `header` satisfies `matches`.
+template <class Match>
+[[nodiscard]] bool anyTag(const std::string_view header, const Match& matches) {
+    if (trimmed(header) == "*") return true;
+    std::string_view rest = header;
+    while (!rest.empty()) {
+        const auto comma = rest.find(',');
+        if (matches(trimmed(rest.substr(0, comma)))) return true;
+        if (comma == std::string_view::npos) break;
+        rest.remove_prefix(comma + 1);
+    }
+    return false;
+}
+
+// RFC 9110 If-Match: strong comparison, so a weak tag never matches.
+[[nodiscard]] bool matchHits(const std::string_view header, const std::string& etag) {
+    return anyTag(header, [&](const std::string& tag) { return tag == etag; });
+}
 }
 
 model::preview::Response jsonError(const request& req, const status code, const std::string_view errorCode,
@@ -162,15 +181,7 @@ std::string httpDate(const std::time_t t) {
 
 bool noneMatchHits(const std::string_view header, const std::string& etag) {
     if (header.empty()) return false;
-    if (trimmed(header) == "*") return true;
-    std::string_view rest = header;
-    while (!rest.empty()) {
-        const auto comma = rest.find(',');
-        if (weakless(trimmed(rest.substr(0, comma))) == weakless(etag)) return true;
-        if (comma == std::string_view::npos) break;
-        rest.remove_prefix(comma + 1);
-    }
-    return false;
+    return anyTag(header, [&](const std::string& tag) { return weakless(tag) == weakless(etag); });
 }
 
 std::string contentDisposition(const bool inlineDisposition, const std::string& filename) {
@@ -210,6 +221,13 @@ model::preview::Response serve(const request& req, ServeSpec spec) {
     res.set("X-Accel-Buffering", "no");  // never let nginx spool decrypted bytes to its temp files
     for (const auto& [name, value] : spec.extraHeaders) res.set(name, value);
     res.onFinish = std::move(spec.onFinish);
+    res.mayContinue = std::move(spec.mayContinue);
+
+    // Firefox continues a download with Range and If-Match, where others send If-Range: without this it would get the
+    // rest of a different file.
+    if (const auto ifMatch = headerValue(req, field::if_match);
+        !ifMatch.empty() && !matchHits(ifMatch, spec.etag))
+        return jsonError(req, status::precondition_failed, "changed", "The content has changed since");
 
     if (noneMatchHits(headerValue(req, field::if_none_match), spec.etag)) {
         res.result(status::not_modified);
@@ -260,7 +278,7 @@ model::preview::Response serve(const request& req, ServeSpec spec) {
         if (spec.admit && !spec.admit(offset == 0))
             return jsonError(req, status::forbidden, "max_downloads_reached", "This link's download limit was reached");
         if (length > 0) {
-            res.reader = spec.open ? spec.open() : nullptr;
+            res.reader = spec.openRange ? spec.openRange(offset, length) : spec.open ? spec.open() : nullptr;
             if (!res.reader) throw std::runtime_error("No content reader");
         }
     }

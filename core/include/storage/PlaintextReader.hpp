@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <span>
 #include <stdexcept>
@@ -121,6 +122,13 @@ public:
     // that streamed every byte through read() and must not vouch for them (a ZIP member's CRC) until they are known
     // good. Default: nothing to wait for (readers whose format has no whole-message check, or already checked it).
     virtual void requireAuthenticated() {}
+
+    // Whether every byte read() returns, and has returned, was authenticated before it was. When it was not (yet), the
+    // consumer may use the bytes, but must not record anything that vouches for them. Default: nobody checked.
+    [[nodiscard]] virtual bool readsAreAuthenticated() const { return false; }
+
+    // A reader whose read() may wait for long asks this now and then, and throws once it is true. Default: none waits.
+    virtual void interruptWith(std::function<bool()>) {}
 };
 
 // Reads the whole content into memory, refusing (std::length_error) anything larger than maxBytes. For small

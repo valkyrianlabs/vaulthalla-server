@@ -3,6 +3,8 @@
 #include "ops/Error.hpp"
 #include "rbac/PolicyEpoch.hpp"
 
+#include "config/Config.hpp"
+#include "config/Registry.hpp"
 #include "db/query/fs/Entry.hpp"
 #include "db/query/share/AuditEvent.hpp"
 #include "db/query/share/EmailChallenge.hpp"
@@ -210,6 +212,9 @@ public:
     }
 
     void touchSession(const std::string& sessionId) override { db::query::share::Session::touch(sessionId); }
+    void extendSession(const std::string& sessionId, const std::time_t until) override {
+        db::query::share::Session::extend(sessionId, until);
+    }
 
     void revokeSession(const std::string& sessionId) override { db::query::share::Session::revoke(sessionId); }
 
@@ -916,6 +921,7 @@ void Manager::revokeLink(const rbac::Actor& actor, const std::string& id) {
     store_->revokeLink(link->id, user ? user->id : 0);
     rbac::bumpPolicyEpoch();
     store_->revokeSessionsForShare(link->id);
+    rbac::bumpPolicyEpoch();  // again: a running download that asked in between saw its session still open
     store_->removeVaultRoleForShare(link->id);
     store_->appendAuditEvent(audit);
 }
@@ -931,6 +937,7 @@ RotateLinkTokenResult Manager::rotateLinkToken(const rbac::Actor& actor, const s
     store_->rotateLinkToken(link->id, token.lookup_id, token.hash, user ? user->id : 0);
     rbac::bumpPolicyEpoch();
     store_->revokeSessionsForShare(link->id);
+    rbac::bumpPolicyEpoch();  // as in revokeLink()
     auto rotated = requirePtr(store_->getLink(link->id), "Share link not found after token rotation");
     store_->appendAuditEvent(audit);
 
@@ -1137,6 +1144,19 @@ std::shared_ptr<Principal> Manager::resolvePrincipal(
         store_->appendAuditEvent(audit);
         throw;
     }
+}
+
+bool Manager::downloadMayContinue(const Principal& principal) const {
+    if (policy::refusal(config::Registry::get().sharing, principal.access_mode)) return false;
+    if (!shareIdentityAdmits(principal.vault_id)) return false;
+    const auto session = store_->getSession(principal.share_session_id);  // rotating or revoking the link revokes it
+    if (!session || session->isRevoked()) return false;
+    const auto link = store_->getLink(principal.share_id);
+    return link && !link->isRevoked() && !link->isDisabled();
+}
+
+void Manager::keepDownloadSession(const Principal& principal) {
+    store_->extendSession(principal.share_session_id, now(options_) + kDownloadSessionSeconds);
 }
 
 ScopeDecision Manager::authorize(

@@ -151,6 +151,21 @@ A preview-only link is therefore safe for "look but don't take" sharing of photo
 
 [File Previews](/web-console/previews) shows what each file type looks like in the browser.
 
+## Interrupted Downloads
+
+A download that breaks off continues where it stopped: a single file and a folder ZIP alike. Browsers do this by themselves or with **Resume** in their download list. On a command line:
+
+```bash
+curl -C - -o recordings.zip 'https://vault.example.com/download/link?t=vhs_…'
+```
+
+- **Same content only.** Each answer carries an `ETag` that changes when anything in the ZIP changes: a file's content, a name, a time, an item added or removed. Browsers send it back, and get the whole new ZIP instead of a mix of two. `curl -C -` doesn't check: add `-H 'If-Match: "…"'` with the `ETag` of the first answer, or compare the size.
+- **Not counted again.** Continuing within a day of the last byte belongs to the same download, for `max_downloads` too. The recipient's address and browser have to be the same.
+- **It may pause near the end.** A ZIP holds a checksum of every file in it. The server remembers those of the files it has sent, across restarts for files from 64 MiB. Whatever it doesn't know, it reads again while the rest is being sent, and the download waits if that takes longer. For a vault whose files are only in a bucket, that means downloading them from the bucket again.
+- **Revoking ends it.** Revoking, disabling or rotating a link, or switching sharing off, also stops the downloads that are running, within seconds. A link that merely expires lets them finish, but an interrupted one can't be continued then.
+
+Rights are looked up when a download starts and each time it continues.
+
 ## Download Counting And Limits
 
 Share access is recorded once per **logical** access, not per HTTP request: one audit event per share session, file version and kind of access (viewing in the browser, downloading, a server conversion, or a preview) within 30 minutes. Every access that needs `download` also uses one unit of the link's download count, including playing a video or viewing a text file in the browser; previews never do. Playing and seeking through a video issues many small range requests, and those count once; the `HEAD` checks the console makes before a download don't count at all. Downloading a folder as a ZIP counts once, however many files it holds. Changing the file starts a new count for it.

@@ -11,6 +11,7 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -49,6 +50,9 @@ enum class Expect { File, Directory, Any };
 struct Caller {
     std::shared_ptr<ws::Session> session;
     bool share{false};
+    // Direct links: who is downloading (link, address and browser). Their share sessions are renewed under them, and a
+    // download that continues hours later is still the same one. Empty: the share session says who it is.
+    std::string shareClient{};
 };
 
 struct ShareContext {
@@ -57,6 +61,7 @@ struct ShareContext {
     std::shared_ptr<share::Principal> principal;
     std::shared_ptr<share::ResolvedTarget> resolved;
     std::string sharePath;   // path as the share recipient addressed it
+    std::string client{};    // Caller::shareClient
 };
 
 struct Target {
@@ -120,8 +125,15 @@ void requireHumanChild(const Caller& caller, const Target& root, const std::shar
 // Share accounting, coalesced so a media player's range requests don't write the database on every request:
 // one audit event (and, for downloads, one max_downloads unit) per share session, file generation and kind of
 // access within a window. Returns false when a new download would exceed the link's max_downloads.
+// `continues`: the request goes on with a download that was interrupted (its range starts later than the first byte). It
+// belongs to the one this client was seen with in the last day, and is counted only when there was none.
 [[nodiscard]] bool recordShareAccess(const Target& target, std::string_view eventType, bool countsAsDownload,
-                                     std::optional<uint64_t> bytes);
+                                     std::optional<uint64_t> bytes, bool continues = false);
+
+// For StreamResponse::mayContinue of a share's download: false once its link was revoked, disabled or rotated, or sharing
+// was switched off. An expiry that passes meanwhile lets it finish. While it runs, it keeps the visitor's session alive,
+// so that a download that breaks off after hours can go on. Empty for a target that isn't a share's.
+[[nodiscard]] std::function<bool()> shareDownloadGuard(const Target& target, std::string_view eventType);
 // Human access audit (log channel), coalesced the same way.
 void recordHumanAccess(const Caller& caller, const Target& target, std::string_view eventType);
 

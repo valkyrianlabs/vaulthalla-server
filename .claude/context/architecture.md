@@ -1487,11 +1487,27 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   descriptors (CRC-32 computed while streaming), ZIP64 where a size, offset or the entry count needs it, UTF-8 names
   (bit 11; invalid UTF-8, `\`, control bytes → `_`; never absolute or `..`), DOS + UT mtime. STORE + plaintext
   `files.size_bytes` make the length exact up front: GET and HEAD carry `Content-Length`, HEAD stops after the plan.
-  The body is `archive::stream`, a sequential `PlaintextReader` the session pulls like a file: one member open at a
-  time (≤ 1 MiB members read in one authenticated pass, larger ones streamed and `requireAuthenticated()` before
+  The body is `archive::stream`, a `PlaintextReader` the session pulls like a file, from any offset forwards: one member
+  open at a time (≤ 1 MiB members read in one authenticated pass, larger ones streamed and `requireAuthenticated()` before
   their descriptor, so a CRC never vouches for unverified bytes); a member that fails integrity, changed size or is
   unavailable (remote-only + policy) throws mid-body → truncated response + closed connection. Share archives count
   one `max_downloads` unit per logical download on GET (never HEAD), coalesced like files (key `dir`).
+- **Continuing a ZIP** (`Archive.cpp` + `storage/ContentChecksum`). `directory()` answers through `serve()` like a file:
+  Range, If-Range, If-Match (412; Firefox resumes with it), a strong ETag. `archiveEtag` hashes `kLayoutVersion` and per
+  member the rendered local header, the size and the file's `Generation::etag()`; **raise `kLayoutVersion` with any change
+  to the bytes the writer produces**. What a continuation can't derive is the CRC of what it skips. `ContentChecksum`
+  keeps CRCs per 4 MiB block (combined with `crc32_combine`), in `ContentChecksums` by content generation (LRU, 50,000
+  files); files ≥ 64 MiB also as a sealed `zip-crc` derived artifact (a plaintext CRC says something about the file, so
+  never in the clear), written when a stream ends and every 4 GiB. Missing ones are read by one extra thread per stream
+  (`gather`, single-flight per file), the current member's beginning first; a read that needs one waits, until the client
+  leaves or the daemon stops (`PlaintextReader::interruptWith`). Only authenticated bytes are recorded:
+  `readsAreAuthenticated()` is true for VHF1 per read, for GCM once the whole file verified, and never for a legacy bucket
+  object read in ranges, whose CRC stays private to the stream that read it.
+- **A running share download** asks `access::shareDownloadGuard` before every chunk: it looks at the database only when
+  `rbac::policyEpoch()` moved, and ends the response when the link was revoked, disabled or rotated or sharing is off (so
+  every such change bumps the epoch *after* its last write). It also extends the visitor's share session to a day ahead,
+  within the link's expiry. A continuation (range not from 0) within a day of the last byte isn't counted again; direct
+  links are recognised by token, address and browser (`Caller::shareClient`), not by their share session, which is renewed.
 - **Text saves** (`handler/Text.cpp`): human only (shares 403), TextDocument plans only, `If-Match` required (428
   without, 412 + current ETag on mismatch), UTF-8 without NUL, ≤ `preview.text.max_edit_bytes` (413). Re-seals through
   `Filesystem::createFile(overwrite, expected_source_id)`, which takes a per-file content lock

@@ -10,16 +10,23 @@
 #include "share/Principal.hpp"
 #include "share/Scope.hpp"
 #include "share/TargetResolver.hpp"
+#include "storage/ContentChecksum.hpp"
 #include "storage/PlaintextReader.hpp"
 
 #include <sodium.h>
 #include <zlib.h>
 
 #include <algorithm>
+#include <array>
+#include <chrono>
 #include <cstring>
 #include <limits>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -182,6 +189,8 @@ constexpr uint64_t kLocalFixed = 30, kCentralFixed = 46, kEndFixed = 22, kZip64E
 constexpr uint64_t kTimeExtra = 9;             // 0x5455 extended timestamp: flags + UTC mtime
 constexpr uint64_t kLocalZip64Extra = 20;      // 0x0001 with both sizes (zero: they follow in the descriptor)
 constexpr std::size_t kCentralBatchBytes = 64u * 1024u;
+// Part of the ETag: raise it with any change to the bytes these functions write.
+constexpr std::string_view kLayoutVersion = "vaulthalla zip 1";
 
 [[nodiscard]] bool zip64Sized(const Member& m) { return m.size >= kMax32; }
 [[nodiscard]] bool hasData(const Member& m) { return !m.directory && m.size > 0; }
@@ -377,21 +386,36 @@ void appendEnd(std::vector<uint8_t>& out, const Layout& layout, const uint64_t e
 
 // --- Streaming ----------------------------------------------------------------------------------------------------
 
+// Written down again after this much more of a large member went through.
+constexpr uint64_t kKeepEveryBlocks = 1024;  // 4 GiB
+constexpr std::size_t kGatherChunkBytes = 256u * 1024u;
+
+class Interrupted final : public std::runtime_error {
+public:
+    Interrupted() : std::runtime_error("The archive stream was interrupted") {}
+};
+
 class ZipStream final : public storage::PlaintextReader {
 public:
-    ZipStream(std::vector<Member> members, Opener open)
-        : members_(std::move(members)), open_(std::move(open)), layout_(layoutOf(members_)),
-          crcs_(members_.size(), 0) {
+    ZipStream(std::vector<Member> members, Opener open, StreamOptions options)
+        : members_(std::move(members)), open_(std::move(open)), options_(std::move(options)),
+          layout_(layoutOf(members_)), end_(std::min(options_.end, layout_.total)), checksums_(members_.size()) {
         generation_.size = layout_.total;
     }
 
-    ~ZipStream() override { wipePending(); }
+    ~ZipStream() override {
+        gatherer_ = {};  // stops and joins: it reads what this object owns
+        keepProgress();
+        wipePending();
+    }
 
     [[nodiscard]] uint64_t size() const override { return layout_.total; }
     [[nodiscard]] const storage::Generation& generation() const override { return generation_; }
+    void interruptWith(std::function<bool()> interrupted) override { interrupted_ = std::move(interrupted); }
 
     std::size_t read(const uint64_t offset, const std::span<uint8_t> out) override {
-        if (offset != cursor_) throw std::logic_error("Archive streams are read sequentially");
+        if (!positioned_ || offset > cursor_) seek(offset);
+        else if (offset < cursor_) throw std::logic_error("Archive streams are read forwards");
         std::size_t done = 0;
         while (done < out.size()) {
             if (pendingPos_ < pending_.size()) {
@@ -399,8 +423,12 @@ public:
                 std::memcpy(out.data() + done, pending_.data() + pendingPos_, n);
                 pendingPos_ += n;
                 done += n;
-            } else if (reader_) {
+            } else if (reader_ && memberDone_ < members_[index_].size) {
                 done += pump(out.subspan(done));
+            } else if (done > 0 && waits()) {
+                break;  // send what there is before waiting for a checksum
+            } else if (reader_) {
+                finishLargeMember();
             } else if (!refill(cursor_ + done)) {
                 break;
             }
@@ -411,6 +439,7 @@ public:
 
 private:
     enum class Stage { Members, Central, End, Done };
+    using Checksum = std::shared_ptr<storage::ContentChecksum>;
 
     void wipePending() {
         if (!pending_.empty()) sodium_memzero(pending_.data(), pending_.size());
@@ -420,6 +449,56 @@ private:
 
     static void expectAt(const uint64_t position, const uint64_t planned) {
         if (position != planned) throw std::logic_error("Archive stream diverged from its planned layout");
+    }
+
+    // --- Position -----------------------------------------------------------------------------------------------
+
+    // Places the stream at any offset. What comes before it is not produced again; only the checksums the rest of the
+    // requested range names are needed of it, and those are gathered beside the stream (gather()).
+    void seek(const uint64_t offset) {
+        gatherer_ = {};
+        keepProgress();
+        wipePending();
+        reader_.reset();
+        recorder_.reset();
+        recordFrom_ = 0;
+        savedBlocks_ = kNotKept;
+        cursor_ = offset;
+        positioned_ = true;
+
+        const auto centralEnd = layout_.centralOffset + layout_.centralSize;
+        if (offset >= layout_.total) {
+            stage_ = Stage::Done;
+        } else if (offset >= centralEnd) {
+            stage_ = Stage::Done;
+            appendEnd(pending_, layout_, members_.size());
+            pendingPos_ = static_cast<std::size_t>(offset - centralEnd);
+        } else if (offset >= layout_.centralOffset) {
+            stage_ = Stage::Central;
+            index_ = 0;
+            auto at = layout_.centralOffset;
+            for (;; ++index_) {
+                const auto size = centralRecordSize(members_[index_], layout_.offsets[index_]);
+                if (offset < at + size) break;
+                at += size;
+            }
+            skip_ = static_cast<std::size_t>(offset - at);
+            gather(0);
+        } else {
+            stage_ = Stage::Members;
+            const auto next = std::ranges::upper_bound(layout_.offsets, offset);
+            index_ = static_cast<std::size_t>(next - layout_.offsets.begin()) - 1;
+            const auto within = offset - layout_.offsets[index_];
+            if (offset > 0) gather(within);
+            startMember(within);
+        }
+    }
+
+    // Whether the next bytes may have to wait for a checksum nobody knows yet, or for a member to be verified.
+    [[nodiscard]] bool waits() {
+        if (reader_) return !reader_->readsAreAuthenticated() || !checksumOf(index_)->value();
+        return stage_ == Stage::Central && index_ < members_.size() && hasData(members_[index_]) &&
+               !checksumOf(index_)->value();
     }
 
     // Queues the next records. False once the archive is complete.
@@ -434,7 +513,7 @@ private:
                     return true;
                 }
                 expectAt(position, layout_.offsets[index_]);
-                startMember();
+                startMember(0);
                 return true;
             case Stage::Central:
                 if (index_ == members_.size()) {
@@ -443,9 +522,11 @@ private:
                     return true;
                 }
                 while (index_ < members_.size() && pending_.size() < kCentralBatchBytes) {
-                    appendCentral(pending_, members_[index_], crcs_[index_], layout_.offsets[index_]);
+                    if (!pending_.empty() && waits()) break;
+                    appendCentral(pending_, members_[index_], crcOf(index_), layout_.offsets[index_]);
                     ++index_;
                 }
+                pendingPos_ = std::exchange(skip_, 0);
                 return true;
             case Stage::End:
                 appendEnd(pending_, layout_, members_.size());
@@ -457,75 +538,301 @@ private:
         return false;
     }
 
-    void startMember() {
+    // --- Members ------------------------------------------------------------------------------------------------
+
+    // Continues member index_ at `within`: a byte of its local header, its data or its descriptor.
+    void startMember(const uint64_t within) {
         const auto& m = members_[index_];
+        const auto header = localHeaderSize(m);
         appendLocal(pending_, m);
         if (!hasData(m)) {
-            members_[index_].file.reset();
+            pendingPos_ = static_cast<std::size_t>(within);
+            ++index_;
+            return;
+        }
+        if (within >= header + m.size) {
+            wipePending();
+            appendDescriptor(pending_, m, crcOf(index_));
+            pendingPos_ = static_cast<std::size_t>(within - header - m.size);
             ++index_;
             return;
         }
 
-        auto reader = open_ ? open_(m) : nullptr;
-        if (!reader) throw std::runtime_error("Archive member is unavailable");
-        if (reader->size() != m.size)
-            throw storage::IntegrityError("Archive member " + m.name + " changed since the download started");
-        crc_ = static_cast<uint32_t>(crc32_z(0L, nullptr, 0));
-        memberDone_ = 0;
-
+        auto reader = openMember(m, open_);
         if (m.size <= kSmallMemberBytes) {
             // One authenticated pass: the bytes are known good before any of them is queued.
-            auto bytes = reader->readAllAuthenticated(kSmallMemberBytes);
-            if (bytes.size() != m.size) {
-                sodium_memzero(bytes.data(), bytes.size());
-                throw storage::IntegrityError("Archive member " + m.name + " is shorter than recorded");
-            }
-            crc_ = static_cast<uint32_t>(crc32_z(crc_, bytes.data(), bytes.size()));
+            auto bytes = wholeSmallMember(m, *reader);
+            const auto crc = crcOfBytes(bytes);
+            checksumOf(index_)->setValue(crc);
             pending_.insert(pending_.end(), bytes.begin(), bytes.end());
             sodium_memzero(bytes.data(), bytes.size());
-            finishMember();
+            appendDescriptor(pending_, m, crc);
+            pendingPos_ = static_cast<std::size_t>(within);
+            finishedMember();
             return;
         }
+
         reader_ = std::move(reader);
+        memberDone_ = 0;
+        if (within > header) {
+            wipePending();
+            memberDone_ = within - header;
+        } else {
+            pendingPos_ = static_cast<std::size_t>(within);
+        }
+        startRecording();
+    }
+
+    // The checksum's blocks start at multiples of its block size: what lies between the last one and where this stream
+    // continues is read again, and not sent.
+    void startRecording() {
+        const auto checksum = checksumOf(index_);
+        const auto block = memberDone_ / storage::ContentChecksum::kBlockBytes;
+        const auto start = block * storage::ContentChecksum::kBlockBytes;
+        recorder_.emplace(checksum, start);
+        savedBlocks_ = checksum->known();
+        if (start == memberDone_) return;
+        if (!needsCrc(index_) || checksum->has(block)) {
+            // Nothing to gain from this block: begin with the next one.
+            recordFrom_ = std::min(start + storage::ContentChecksum::kBlockBytes, members_[index_].size);
+            recorder_.emplace(checksum, block + 1 < checksum->blocks() ? recordFrom_ : 0);
+            return;
+        }
+        std::vector<uint8_t> chunk(kGatherChunkBytes);
+        for (auto at = start; at < memberDone_;) {
+            const auto want = static_cast<std::size_t>(std::min<uint64_t>(chunk.size(), memberDone_ - at));
+            const auto n = reader_->read(at, std::span(chunk).first(want));
+            if (n == 0) throw endedEarly(members_[index_]);
+            recorder_->feed(std::span(chunk).first(n), reader_->readsAreAuthenticated());
+            at += n;
+        }
+        sodium_memzero(chunk.data(), chunk.size());
     }
 
     std::size_t pump(const std::span<uint8_t> out) {
         const auto& m = members_[index_];
         const auto want = static_cast<std::size_t>(std::min<uint64_t>(out.size(), m.size - memberDone_));
         const auto n = reader_->read(memberDone_, out.first(want));
-        if (n == 0) throw storage::IntegrityError("Archive member " + m.name + " ended before its recorded size");
-        crc_ = static_cast<uint32_t>(crc32_z(crc_, out.data(), n));
+        if (n == 0) throw endedEarly(m);
+        record(out.first(n));
         memberDone_ += n;
-        if (memberDone_ == m.size) {
-            // The descriptor's CRC vouches for these bytes: only write it once the whole member authenticated.
-            reader_->requireAuthenticated();
-            reader_.reset();
-            finishMember();
-        }
         return n;
     }
 
-    void finishMember() {
-        members_[index_].file.reset();  // the plan shrinks as the stream advances
-        crcs_[index_] = crc_;
-        appendDescriptor(pending_, members_[index_], crc_);
+    void record(std::span<const uint8_t> bytes) {
+        if (memberDone_ < recordFrom_) {
+            const auto skipped = std::min<uint64_t>(bytes.size(), recordFrom_ - memberDone_);
+            bytes = bytes.subspan(static_cast<std::size_t>(skipped));
+        }
+        if (bytes.empty()) return;
+        recorder_->feed(bytes, reader_->readsAreAuthenticated());
+        if (checksumOf(index_)->known() >= savedBlocks_ + kKeepEveryBlocks) keepProgress();
+    }
+
+    void finishLargeMember() {
+        // The descriptor's CRC vouches for these bytes: only write it once they authenticated. A reader that checks every
+        // read has done so; one that checks the message as a whole does it now, for the bytes this stream skipped too.
+        if (!reader_->readsAreAuthenticated()) {
+            reader_->requireAuthenticated();
+            // Nothing vouches for what this reader returns (a legacy object read in ranges): its CRC describes the bytes
+            // that were sent, and nobody else may use it.
+            if (!reader_->readsAreAuthenticated()) {
+                recorder_->redirect(ownChecksumOf(index_));
+                savedBlocks_ = kNotKept;
+            }
+        }
+        recorder_->publish();
+        recorder_.reset();
+        reader_.reset();
+        recordFrom_ = 0;
+        keepProgress();
+        savedBlocks_ = kNotKept;
+        appendDescriptor(pending_, members_[index_], crcOf(index_));
+        finishedMember();
+    }
+
+    void finishedMember() {
+        if (checksumOf(index_)->value()) members_[index_].file.reset();  // the plan shrinks as the stream advances
         ++index_;
     }
 
+    [[nodiscard]] static storage::IntegrityError endedEarly(const Member& m) {
+        return storage::IntegrityError("Archive member " + m.name + " ended before its recorded size");
+    }
+
+    [[nodiscard]] static std::shared_ptr<storage::PlaintextReader> openMember(const Member& m, const Opener& open) {
+        auto reader = open ? open(m) : nullptr;
+        if (!reader) throw std::runtime_error("Archive member is unavailable");
+        if (reader->size() != m.size)
+            throw storage::IntegrityError("Archive member " + m.name + " changed since the download started");
+        return reader;
+    }
+
+    [[nodiscard]] static std::vector<uint8_t> wholeSmallMember(const Member& m, storage::PlaintextReader& reader) {
+        auto bytes = reader.readAllAuthenticated(kSmallMemberBytes);
+        if (bytes.size() == m.size) return bytes;
+        sodium_memzero(bytes.data(), bytes.size());
+        throw storage::IntegrityError("Archive member " + m.name + " is shorter than recorded");
+    }
+
+    [[nodiscard]] static uint32_t crcOfBytes(const std::span<const uint8_t> bytes) {
+        return static_cast<uint32_t>(crc32_z(crc32_z(0L, nullptr, 0), bytes.data(), bytes.size()));
+    }
+
+    // --- Checksums ----------------------------------------------------------------------------------------------
+
+    // The checksum of a member's content: shared with other downloads of the same content, or this stream's own.
+    [[nodiscard]] Checksum checksumOf(const std::size_t index) {
+        std::scoped_lock lock(checksumsMutex_);
+        auto& checksum = checksums_[index];
+        if (!checksum) {
+            if (options_.checksum) checksum = options_.checksum(members_[index]);
+            if (!checksum) checksum = std::make_shared<storage::ContentChecksum>(members_[index].size);
+        }
+        return checksum;
+    }
+
+    // For a member whose reader vouches for nothing: what this stream read of it is good for this stream only.
+    [[nodiscard]] Checksum ownChecksumOf(const std::size_t index) {
+        std::scoped_lock lock(checksumsMutex_);
+        auto& own = own_[index];
+        if (!own) own = std::make_shared<storage::ContentChecksum>(members_[index].size);
+        return checksums_[index] = own;
+    }
+
+    // Writes down what a large member's stream has gathered.
+    void keepProgress() {
+        if (!options_.keep || savedBlocks_ == kNotKept) return;
+        const auto checksum = checksumOf(index_);
+        if (checksum->known() == savedBlocks_) return;
+        savedBlocks_ = checksum->known();
+        options_.keep(members_[index_], *checksum);
+    }
+
+    // Whether the requested range names this member's CRC: in its descriptor, or in the central directory.
+    [[nodiscard]] bool needsCrc(const std::size_t index) const {
+        const auto& m = members_[index];
+        if (!hasData(m)) return false;
+        return end_ > layout_.centralOffset || end_ > layout_.offsets[index] + localHeaderSize(m) + m.size;
+    }
+
+    [[nodiscard]] uint32_t crcOf(const std::size_t index) {
+        const auto& m = members_[index];
+        if (!hasData(m)) return 0;
+        if (const auto crc = checksumOf(index)->value()) return *crc;
+        gatherMember(index, m, m.size, [this] { return interrupted_ && interrupted_(); });
+        const auto crc = checksumOf(index)->value();
+        if (!crc) throw std::logic_error("Archive checksum is incomplete");
+        return *crc;
+    }
+
+    // Starts reading, beside the stream, what it skipped and will have to name: the beginning of the member it is in
+    // (due first, in that member's descriptor) and the members before that one (due in the central directory).
+    void gather(const uint64_t within) {
+        struct Task {
+            std::size_t index;
+            Member member;  // the stream lets go of its own as it advances
+            uint64_t bytes;
+        };
+        std::vector<Task> tasks;
+        const bool central = stage_ == Stage::Central;
+        const auto here = central ? members_.size() : index_;
+        if (!central && needsCrc(index_)) {
+            const auto header = localHeaderSize(members_[index_]);
+            const auto skipped = within > header ? std::min(within - header, members_[index_].size) : 0;
+            if (skipped > 0) tasks.push_back({index_, members_[index_], skipped});
+        }
+        if (end_ > layout_.centralOffset)
+            for (auto i = central ? index_ : 0; i < here; ++i)
+                if (hasData(members_[i])) tasks.push_back({i, members_[i], members_[i].size});
+        if (tasks.empty()) return;
+        gatherer_ = std::jthread([this, tasks = std::move(tasks)](const std::stop_token& stop) {
+            for (const auto& task : tasks) {
+                try {
+                    gatherMember(task.index, task.member, task.bytes, [&stop] { return stop.stop_requested(); });
+                } catch (const std::exception&) {
+                    return;  // interrupted, or whoever needs this checksum finds out what is wrong and says so
+                }
+            }
+        });
+    }
+
+    // Reads what nobody has read yet of a member's first `bytes`, as far as they fill checksum blocks.
+    void gatherMember(const std::size_t index, const Member& m, const uint64_t bytes, const std::function<bool()>& stop) {
+        const auto shared = checksumOf(index);
+        std::unique_lock reading(shared->gathering(), std::defer_lock);
+        do {
+            if (stop()) throw Interrupted();
+            if (checksumOf(index)->value()) return;
+        } while (!reading.try_lock_for(std::chrono::milliseconds(200)));
+
+        auto checksum = checksumOf(index);
+        const auto blocks = bytes == m.size ? checksum->blocks() : bytes / storage::ContentChecksum::kBlockBytes;
+        uint64_t block = 0;
+        const auto advance = [&] {
+            while (block < blocks && checksum->has(block)) ++block;
+            return block < blocks;
+        };
+        if (!advance()) return;
+
+        const auto reader = openMember(m, open_);
+        if (m.size <= kSmallMemberBytes) {
+            auto whole = wholeSmallMember(m, *reader);
+            checksum->setValue(crcOfBytes(whole));
+            sodium_memzero(whole.data(), whole.size());
+            return;
+        }
+        if (!reader->readsAreAuthenticated()) reader->requireAuthenticated();
+        if (!reader->readsAreAuthenticated()) checksum = ownChecksumOf(index);
+
+        std::vector<uint8_t> chunk(kGatherChunkBytes);
+        const struct Finally {
+            const std::function<void()> run;
+            ~Finally() { run(); }
+        } finally{[&, before = checksum->known()] {
+            sodium_memzero(chunk.data(), chunk.size());
+            if (options_.keep && checksum == shared && checksum->known() != before) options_.keep(m, *checksum);
+        }};
+        while (advance()) {
+            const auto start = block * storage::ContentChecksum::kBlockBytes;
+            storage::ChecksumRecorder recorder(checksum, start);
+            for (auto at = start; at < start + checksum->blockSize(block);) {
+                if (stop()) throw Interrupted();
+                const auto left = start + checksum->blockSize(block) - at;
+                const auto n = reader->read(at, std::span(chunk).first(static_cast<std::size_t>(std::min<uint64_t>(chunk.size(), left))));
+                if (n == 0) throw endedEarly(m);
+                recorder.feed(std::span(chunk).first(n), true);
+                at += n;
+            }
+        }
+    }
+
+    static constexpr uint64_t kNotKept = std::numeric_limits<uint64_t>::max();
+
     std::vector<Member> members_;
     Opener open_;
+    StreamOptions options_;
     Layout layout_;
-    std::vector<uint32_t> crcs_;
+    uint64_t end_;
+    std::mutex checksumsMutex_;
+    std::vector<Checksum> checksums_;
+    std::unordered_map<std::size_t, Checksum> own_;
     storage::Generation generation_;
+    std::function<bool()> interrupted_;
 
     Stage stage_{Stage::Members};
     std::size_t index_{0};
+    bool positioned_{false};
     uint64_t cursor_{0};
     std::vector<uint8_t> pending_;
     std::size_t pendingPos_{0};
+    std::size_t skip_{0};               // of the next central record, after a seek into it
     std::shared_ptr<storage::PlaintextReader> reader_;
     uint64_t memberDone_{0};
-    uint32_t crc_{0};
+    std::optional<storage::ChecksumRecorder> recorder_;
+    uint64_t recordFrom_{0};            // bytes of the member before this one are not recorded
+    uint64_t savedBlocks_{kNotKept};    // of the large member being read: how much of its checksum was written down
+    std::jthread gatherer_;             // last: it stops before anything it uses goes
 };
 
 }
@@ -565,8 +872,33 @@ std::vector<Member> plan(const access::Caller& caller, const access::Target& roo
 
 uint64_t archiveSize(const std::vector<Member>& members) { return layoutOf(members).total; }
 
-std::shared_ptr<storage::PlaintextReader> stream(std::vector<Member> members, Opener open) {
-    return std::make_shared<ZipStream>(std::move(members), std::move(open));
+std::string archiveEtag(const std::vector<Member>& members) {
+    crypto_hash_sha256_state state;
+    crypto_hash_sha256_init(&state);
+    const auto add = [&state](const void* data, const std::size_t size) {
+        crypto_hash_sha256_update(&state, static_cast<const unsigned char*>(data), size);
+    };
+    add(kLayoutVersion.data(), kLayoutVersion.size());
+    std::vector<uint8_t> header;
+    for (const auto& m : members) {
+        // The local header holds the name, the size and both times as they are written.
+        header.clear();
+        appendLocal(header, m);
+        Bytes(header).u64(m.size);
+        add(header.data(), header.size());
+        if (!m.file) continue;
+        const auto content = storage::generationOf(*m.file).etag();
+        add(content.data(), content.size());
+    }
+    std::array<unsigned char, crypto_hash_sha256_BYTES> digest{};
+    crypto_hash_sha256_final(&state, digest.data());
+    std::array<char, 33> hex{};
+    sodium_bin2hex(hex.data(), hex.size(), digest.data(), 16);
+    return "\"z" + std::string(hex.data()) + "\"";
+}
+
+std::shared_ptr<storage::PlaintextReader> stream(std::vector<Member> members, Opener open, StreamOptions options) {
+    return std::make_shared<ZipStream>(std::move(members), std::move(open), std::move(options));
 }
 
 }
