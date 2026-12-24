@@ -1,3 +1,28 @@
+vaulthalla (1.42.0-1) unstable; urgency=high
+
+  * FUSE: a read-only open of a file in the current storage format is served as
+    a positioned, authenticated stream over the encrypted file instead of
+    decrypting the whole file into a working copy: first byte at once, seeks
+    anywhere, no scratch space. Opens for writing, files with a working copy
+    and files in the older format behave as before (#628).
+  * FUSE: a file that is open only for reading no longer refuses conditional
+    uploads and restores or defers new content from sync and mirror applies and
+    the re-encryption after a key rotation; the reader keeps the version it
+    opened. Deletes that arrive by sync or from a linked server, and freeing
+    files from the server's disk, still wait for a file that is being read
+    (#628).
+  * Docs: serve a media library (Jellyfin, Plex) from a vault with a read-only
+    service account (#628).
+  * MirrorStarter waits a second between passes: its wait was rounded down to
+    zero, so it kept one core busy (#630).
+  * vh fs put and the AI file tools follow transfer.max_file_bytes instead of
+    websocket_server.max_upload_size_mb (2 GiB), which is removed; protocol 1's
+    websocket_server.max_upload_size_bytes reports the transfer limit.
+  * config.yaml: http_preview_server's and s3_gateway's sizes are read back as
+    they were saved.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Wed, 23 Dec 2026 23:37:55 +0000
+
 vaulthalla (1.41.1-1) unstable; urgency=high
 
   * Web console: list, add, change, pause and remove the buckets of a vault

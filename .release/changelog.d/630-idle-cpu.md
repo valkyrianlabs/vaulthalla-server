@@ -1,1 +1,0 @@
-- MirrorStarter waits a second between passes: its wait was rounded down to zero, so it kept one core busy (#630).
