@@ -207,6 +207,9 @@ TEST_F(FuseReadStreamsTest, AConditionalOverwriteGoesAheadUnderAStreamWhichKeeps
     ASSERT_TRUE(file && file->inode);
     const auto ino = *file->inode;
     auto& daemon = vh::fuse::WorkingCopies::instance();   // the registry createFile asks
+    // It is one per process and keeps the directory it was first given: a suite that ran before this one may have
+    // removed that with its own backing tree, and the working copy made below needs it.
+    std::filesystem::create_directories(daemon.root());
     const auto read = [&](const vh::fuse::WorkingCopies::Handle& h, const std::size_t size) {
         Bytes out(size);
         const auto n = daemon.read(h, reinterpret_cast<char*>(out.data()), out.size(), 0);

@@ -134,9 +134,48 @@ reference until a release is verified. Tests: `S3GatewayAuth*`, `S3GatewayStream
 unfinished bodies store nothing), `S3GatewayDbTest.RealMcUploadsOverPlainHttpWhenMcIsInstalled` (skips without mc),
 `SigV4Goldens.{VlSigv4Verifier,GatewayVerifier}*`.
 
+**S3 gateway GetObject streams** (`Router::answer` → `ObjectStore::lookupObject` + `getObject` → `Session::sendStream`):
+`Router::answer` returns an `Answer{response, optional<BodyStream>}`; `route()` is `answer()` with the stream drained
+into the body (tests, small callers). `lookupObject` reads the object's state row and file row once and checks
+HeadObject and GetObject on them (the GET used to read these rows five times and evaluate the policy three times).
+`openFileObject` resolves the range against `files.size_bytes`, opens `Engine::openPlaintextReader` (Strict for a whole
+object, `FromConfig` for a range: an old-format whole object is authenticated before its first byte, as when it was
+read into memory) and reads the first `ObjectContent::kFirstBytes` (256 KiB) so that archived, unavailable and damaged
+content still answer with a status. `Session::sendStream` then writes header and body with a
+`response_serializer<buffer_body>`, one 256 KiB chunk read only after the previous one is written: memory per request
+is one chunk whatever the object or range. A write error (the client left) or `stopRequested_` ends the reading at
+once and drops the reader. A reader exception after the header (IntegrityError, I/O) stops short of `Content-Length`
+and closes the connection (never a short body that looks complete); `ObjectContent::read` calls
+`requireAuthenticated()` before the last bytes of a whole object. `BodyStream::finish(complete, failed)` runs on the
+session's thread after the last write: only a stream that reads upstream (`RemoteRangedReader`) defers its budget
+settlement to it (the usage capture is thread-local); every other GET settles before the stream starts. Still whole in
+memory: an upstream-only object with no `files` row, and CopyObject's source (`ObjectContent::bytes()`).
+`CredentialManager::markUsed` writes `last_used_at` at most once per `kLastUsedResolutionSeconds` (60): it was one
+UPDATE with a WAL flush per request, over half of a ranged GET's database time. Tests:
+`S3GatewayGetStream.*` (socket pair, no database), `S3GatewayGetDbTest.*`.
+
+**S3 gateway sessions hold a worker per connection** (`Server::onAccept` → `s3Pool()`, `Session::run`): blocking I/O,
+one worker for as long as the connection is open, so the pool bounds the connections served at once (the rest wait in
+its queue; `s3_gateway.max_connections` only bounds what is accepted). The pool has a floor of its own,
+`ThreadPoolManager::kMinS3Workers` (16): a share of the general pools is 2 on a host of up to five cores, and four
+viewers behind one rclone mount then deadlocked (two streams held both workers while the mount waited on requests that
+never got one). Every read and write of a session goes through `protocols::http::TimedStream`
+(`protocols/http/ByteStream.hpp`: non-blocking socket, `poll` with a deadline) with `Session::kIdleTimeout` (60 s): a
+connection that neither sends nor takes a byte for that long is closed (idle keep-alive, a stopped upload, a client
+that stops reading its answer; a paused player's mount reads on with a new request). The `SO_RCVTIMEO`/`SO_SNDTIMEO`
+the session used to set never fired: asio's blocking calls poll again without limit when they expire, so an idle or
+stalled connection held its worker until the client went away. Sessions set `TCP_NODELAY`. Tests:
+`S3GatewayGetStream.AClientThatStopsReadingLosesItsConnection`,
+`S3GatewayGetDbTest.ASessionStreamsOverAKeptConnectionAndEndsAnIdleOne`, `S3GatewayWorkers.*`.
+
 **S3 gateway object listing** (`Router` bucket GET → `ObjectStore::listObjects` → `db::query::s3::Gateway::
 listObjectStates`): one query for local, `remote_cache` and `remote_proxy` buckets (each LIST first backfills
-`s3_gateway_object` from fs entries or `remote_object_index`). Order is S3's, ascending UTF-8 bytes, never the database
+`s3_gateway_object` from fs entries or `remote_object_index`). **Open gap (reproduced 2026-12-24, older than the
+streaming change):** the fs backfill (`backfillObjectStateFromFs`) only inserts rows that are missing, for the whole
+vault on any LIST, and nothing refreshes a row when its file changes outside the gateway (mount, web, CLI). A file
+listed while it is still being copied keeps that size in LIST for good (rclone then reads it short), a rewrite keeps
+the old size, and a rename leaves the old key listed (GET of it answers 403). GET and HEAD of the live key take size
+from the file and are right. `media-library.md` carries the operator warning until this is fixed. Order is S3's, ascending UTF-8 bytes, never the database
 collation (en_US on stock Linux clusters, C on macOS): the sort and the page start use PostgreSQL's byte-wise operators
 (`ORDER BY … USING ~<~`, `~>~`, `~>=~`), which `idx_s3_gateway_object_vault_key` (`text_pattern_ops`) serves as an ordered
 index scan; `COLLATE "C"` would sort the vault's keys on every page. A page starts strictly after
@@ -2985,8 +3024,7 @@ stage "Copy And Delete")
   indexed page 1 only).
 - **Prefer the local ciphertext copy (D11).** Anything that reads a vault file's bytes goes through
   `Engine::openPlaintextReader`: a cloud file with a backing file reads it in place (zero S3 requests). The ws share
-  download/preview lanes and the S3 gateway's file reads (`ObjectStore::readFileObject`, ranges read only their
-  bytes) do; the HTTP `/download` lane is the lead's rewrite. `CloudEngine::downloadToBuffer/decryptRemotePayload`
+  download/preview lanes and the S3 gateway's file reads (`ObjectStore::openFileObject`, sent as they are read) do; the HTTP `/download` lane is the lead's rewrite. `CloudEngine::downloadToBuffer/decryptRemotePayload`
   remain only for HTTP `Router.cpp`, rotation, and gateway objects with no `files` row.
 - **Remote-only files (`CloudEngine::openMissingReader`, `preview.media.remote`, process default
   `storage::setDefaultRemotePolicy`):**

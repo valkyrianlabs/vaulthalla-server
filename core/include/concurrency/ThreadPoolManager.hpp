@@ -51,6 +51,14 @@ public:
         return configured > 0 ? std::min(configured, kMaxSyncPasses) : kDefaultSyncPasses;
     }
 
+    // The S3 gateway's workers: each serves one connection for as long as it stays open and waits on the socket and
+    // the disk far more than it computes; a media client holds one through a whole ranged GET, minutes at a
+    // player's pace. A share of the general pools is 2 on a host of up to five cores: two viewers then held both,
+    // and every other request (a third viewer, a library scan, an upload) waited for one of them to finish. So the
+    // pool has a floor of its own; a larger share is kept.
+    static constexpr unsigned int kMinS3Workers = 16;
+    [[nodiscard]] static unsigned int s3WorkersFor(const unsigned int share) { return std::max(share, kMinS3Workers); }
+
     void init(const Sizing& sizing = {}) {
         if (running_.exchange(true)) return; // already running
 
@@ -69,7 +77,7 @@ public:
         unsigned int thumbN = base + (rem > 2 ? 1 : 0);
         unsigned int httpN  = base + (rem > 3 ? 1 : 0);
         unsigned int statsN = base + (rem > 4 ? 1 : 0);
-        unsigned int s3N    = base + (rem > 5 ? 1 : 0);
+        unsigned int s3N    = s3WorkersFor(base + (rem > 5 ? 1 : 0));
 
         fuse_     = std::make_shared<ThreadPool>(fuseN);
         sync_     = std::make_shared<ThreadPool>(syncWorkersFor(sizing.syncWorkers, cores));

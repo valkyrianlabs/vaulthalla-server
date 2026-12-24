@@ -208,7 +208,8 @@ public:
     static std::optional<GatewayCredential> getCredentialByAccessKey(const std::string& accessKey);
     static bool deleteCredentialByAccessKey(const std::string& accessKey);
     static bool deleteCredentialByName(uint32_t userId, const std::string& name);
-    static void updateCredentialLastUsed(uint32_t id);
+    // Sets last_used_at to now unless it is younger than `resolutionSeconds` (then nothing is written).
+    static void updateCredentialLastUsed(uint32_t id, std::time_t resolutionSeconds);
     static void replaceCredentialScopeShorthand(uint32_t credentialId, const std::vector<CredentialVaultAccessShorthand>& scopes);
     static std::vector<CredentialVaultRoleAssignment> listCredentialVaultRoleAssignments(uint32_t credentialId);
     static uint32_t upsertCredentialVaultRoleAssignment(const CredentialVaultRoleAssignmentInput& input);

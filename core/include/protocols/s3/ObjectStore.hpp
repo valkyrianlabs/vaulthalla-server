@@ -9,11 +9,13 @@
 #include "rbac/identities/Fwd.hpp"
 #include "storage/Fwd.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <map>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -56,17 +58,52 @@ struct PutObjectOptions {
 
 using ByteRange = protocols::http::range::Spec;
 
+// The bytes of a GET: `length` bytes of `reader` from `offset`, read as the answer is sent and never all at once, so
+// an object of any size costs one chunk of memory. `first` holds the leading bytes (at most kFirstBytes), read when the
+// object was opened: what can't be read fails there, while the answer can still be an error. Nothing more is read once
+// the reader is dropped.
+struct ObjectContent {
+    static constexpr std::size_t kFirstBytes = 256u * 1024u;
+
+    std::shared_ptr<storage::PlaintextReader> reader;   // unset: `first` is all of it (or there are no bytes)
+    uint64_t offset{};
+    uint64_t length{};
+    std::vector<uint8_t> first;
+    // The reader fetches from the vault's bucket as it is read (preview.media.remote: ranged), so the request's
+    // upstream usage isn't known before the last byte.
+    bool reads_upstream{};
+
+    // Up to out.size() of the bytes from `done` on (0 <= done < length), at least one. Throws what the reader throws,
+    // and IntegrityError where the content ends before `length`. The last bytes of a whole object are held back until
+    // the reader vouches for all of it (PlaintextReader::requireAuthenticated).
+    std::size_t read(uint64_t done, std::span<uint8_t> out) const;
+    // All of it, in memory: for a copy's source and for tests. An object is as large as its file.
+    [[nodiscard]] std::vector<uint8_t> bytes() const;
+};
+
+// What the database says of an object before any byte is read: its state and, where the vault has it, its file.
+struct ObjectLookup {
+    db::query::s3::ObjectState state;
+    std::shared_ptr<fs::model::File> file;
+};
+
 struct ObjectBody {
     db::query::s3::ObjectState state;
     std::map<std::string, std::string> metadata;
-    std::vector<uint8_t> bytes;
+    ObjectContent content;
+    // The size the range was resolved against and Content-Range names: the file's, where there is one.
+    uint64_t size_bytes{};
     std::optional<std::pair<uint64_t, uint64_t>> content_range;
+
+    [[nodiscard]] std::vector<uint8_t> bytes() const { return content.bytes(); }
 };
 
-// A vault file's object body (whole, or the bytes of one resolved range).
+// A vault file's object body (whole, or one resolved range).
 struct FileObjectBody {
-    std::vector<uint8_t> bytes;
+    ObjectContent content;
     std::optional<std::pair<uint64_t, uint64_t>> content_range;
+
+    [[nodiscard]] std::vector<uint8_t> bytes() const { return content.bytes(); }
 };
 
 struct BucketEmptyResult {
@@ -111,6 +148,12 @@ public:
     BucketEmptyResult bucketIsEmpty(const ResolvedBucket& bucket) const;
     bool remoteIndexStale(const ResolvedBucket& bucket) const;
     db::query::s3::ObjectState headObject(const ResolvedBucket& bucket, const std::string& key) const;
+    // What a GET decides on before it reads: headObject and the GetObject check, plus the file's row, with one read
+    // of each from the database. A media player sends a ranged GET every few megabytes.
+    ObjectLookup lookupObject(const ResolvedBucket& bucket, const std::string& key) const;
+    // The object opened for reading (see ObjectContent). The three-argument form looks it up first.
+    ObjectBody getObject(const ResolvedBucket& bucket, const std::string& key, ObjectLookup lookup,
+                         std::optional<ByteRange> range = std::nullopt) const;
     ObjectBody getObject(const ResolvedBucket& bucket, const std::string& key,
                          std::optional<ByteRange> range = std::nullopt) const;
     db::query::s3::ObjectState putObject(const ResolvedBucket& bucket, const std::string& key,
@@ -153,11 +196,11 @@ public:
                                  rbac::permission::vault::FilesystemAction action);
     static bool credentialAllowsAdmin(const ResolvedBucket& bucket);
     static bool isRemoteBacked(const ResolvedBucket& bucket);
-    // Reads a vault file's body through Engine::openPlaintextReader: its local ciphertext copy when there is one
+    // Opens a vault file's body through Engine::openPlaintextReader: its local ciphertext copy when there is one
     // (a cloud vault's local copy costs no upstream GET), a remote-only file per preview.media.remote (hydrate by
-    // default). A range reads only its own bytes; the whole object is read authenticated. ContentArchived maps to
-    // 403 InvalidObjectState, any other ContentUnavailable to 503 ServiceUnavailable.
-    static FileObjectBody readFileObject(const std::shared_ptr<storage::Engine>& engine,
+    // default, which downloads it here). Only the leading bytes are read; a range covers only its own. ContentArchived
+    // maps to 403 InvalidObjectState, any other ContentUnavailable to 503 ServiceUnavailable.
+    static FileObjectBody openFileObject(const std::shared_ptr<storage::Engine>& engine,
                                          const std::shared_ptr<fs::model::File>& file,
                                          const std::string& key,
                                          std::optional<ByteRange> range);
@@ -171,6 +214,9 @@ private:
                                   rbac::permission::vault::FilesystemAction action);
     static void requireS3Permission(const ResolvedBucket& bucket, const std::filesystem::path& vaultPath,
                                     rbac::s3::policy::S3Action action);
+    // The same check for a caller that already knows whether the object exists.
+    static void requireS3Permission(const ResolvedBucket& bucket, const std::filesystem::path& vaultPath,
+                                    rbac::s3::policy::S3Action action, bool objectExists);
     // A write to a vault held here as another server's copy: 503 ServiceUnavailable (mirror::access).
     static void requireS3Writable(const ResolvedBucket& bucket, rbac::s3::policy::S3Action action);
     static bool isDirectoryMarker(const std::string& key);
@@ -184,6 +230,8 @@ private:
     void backfillRemoteObjectState(const ResolvedBucket& bucket) const;
     std::optional<db::query::s3::ObjectState> stateFromLocalFile(const ResolvedBucket& bucket,
                                                                  const std::filesystem::path& vaultPath) const;
+    static db::query::s3::ObjectState stateOfFile(const ResolvedBucket& bucket, const std::filesystem::path& vaultPath,
+                                                  const std::shared_ptr<fs::model::File>& file);
 };
 
 }

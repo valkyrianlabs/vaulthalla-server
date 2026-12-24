@@ -516,9 +516,11 @@ bool Gateway::deleteCredentialByName(const uint32_t userId, const std::string& n
     });
 }
 
-void Gateway::updateCredentialLastUsed(const uint32_t id) {
+void Gateway::updateCredentialLastUsed(const uint32_t id, const std::time_t resolutionSeconds) {
     Transactions::exec("S3Gateway::updateCredentialLastUsed", [&](pqxx::work& txn) {
-        txn.exec("UPDATE s3_gateway_credentials SET last_used_at = NOW() WHERE id = $1", pqxx::params{id});
+        txn.exec("UPDATE s3_gateway_credentials SET last_used_at = NOW() WHERE id = $1 "
+                 "AND (last_used_at IS NULL OR last_used_at < NOW() - make_interval(secs => $2))",
+                 pqxx::params{id, static_cast<double>(resolutionSeconds)});
     });
 }
 

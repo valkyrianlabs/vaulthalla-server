@@ -18,16 +18,16 @@
 #include <optional>
 #include <stdexcept>
 #include <sys/socket.h>
-#include <sys/time.h>
 #include <utility>
 #include <vector>
 
 namespace vh::protocols::s3 {
 
 namespace {
-constexpr std::chrono::seconds kS3SocketIdleTimeout{60};
 constexpr std::size_t kReadBufferBytes = 64u * 1024u;
 constexpr std::size_t kMaxBufferedBodyBytes = 16u * 1024u * 1024u;
+// One chunk of a streamed GET: what a request holds of its object at a time (as the web download does).
+constexpr std::size_t kStreamChunkBytes = ObjectContent::kFirstBytes;
 
 std::atomic<uint64_t> g_totalRequests{0};
 std::atomic<uint64_t> g_failedRequests{0};
@@ -75,16 +75,6 @@ void unregisterActiveSession(const Session* session) {
     );
 }
 
-void setSocketTimeouts(const int fd) noexcept {
-    if (fd < 0) return;
-    timeval timeout{
-        .tv_sec = static_cast<decltype(timeval::tv_sec)>(kS3SocketIdleTimeout.count()),
-        .tv_usec = 0
-    };
-    (void)::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
-    (void)::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
-}
-
 std::string lower(std::string value) {
     std::ranges::transform(value, value.begin(), [](const unsigned char c) {
         return static_cast<char>(std::tolower(c));
@@ -100,6 +90,14 @@ std::string headerValue(const http::request_header<>& header, const std::string&
     return {};
 }
 
+// What the timed stream needs of its socket (it waits itself, so the socket must not), and no Nagle delay: a header
+// and its body leave as two writes.
+void prepareSocket(tcp::socket& socket) {
+    beast::error_code ignored;
+    socket.non_blocking(true, ignored);
+    socket.set_option(tcp::no_delay(true), ignored);
+}
+
 bool shouldStreamBody(const http::request_header<>& header) {
     if (header.method() != http::verb::put) return false;
     if (!headerValue(header, "x-amz-copy-source").empty()) return false;
@@ -109,10 +107,12 @@ bool shouldStreamBody(const http::request_header<>& header) {
 
 } // namespace
 
-Session::Session(tcp::socket socket) : lifetime_(sessionLifetimes()), socket_(std::move(socket)) {
+Session::Session(tcp::socket socket, const std::chrono::milliseconds idleTimeout)
+    : lifetime_(sessionLifetimes()), socket_(std::move(socket)), idleTimeout_(idleTimeout), io_(socket_) {
     buffer_.max_size(64u * 1024u);
     nativeHandle_.store(socket_.native_handle(), std::memory_order_release);
-    setSocketTimeouts(nativeHandle_.load(std::memory_order_acquire));
+    io_.setTimeout(idleTimeout_);
+    prepareSocket(socket_);
 }
 
 std::shared_ptr<Session> Session::open(tcp::socket socket) {
@@ -172,8 +172,12 @@ bool Session::readOne() {
     parser.body_limit(static_cast<uint64_t>(config::Registry::get().s3_gateway.max_body_size_bytes));
 
     beast::error_code ec;
-    http::read_header(socket_, buffer_, parser, ec);
+    http::read_header(io_, buffer_, parser, ec);
     if (ec == http::error::end_of_stream || ec == boost::asio::error::eof) return false;
+    // A connection kept open after its last request and now past the idle timeout, or dropped by its client before
+    // another request (rclone does at every seek): routine, nothing to answer, and not a failed request.
+    if (buffer_.size() == 0 && (ec == boost::asio::error::timed_out || ec == boost::asio::error::connection_reset))
+        return false;
 
     if (ec) {
         if (!stopRequested_.load(std::memory_order_acquire)) {
@@ -223,7 +227,7 @@ bool Session::handleBufferedRequest(http::request_parser<http::buffer_body>& par
     while (!parser.is_done() && !stopRequested_.load(std::memory_order_acquire)) {
         parser.get().body().data = storage.data();
         parser.get().body().size = storage.size();
-        http::read(socket_, buffer_, parser, ec);
+        http::read(io_, buffer_, parser, ec);
 
         const auto used = storage.size() - parser.get().body().size;
         if (used > 0) {
@@ -248,7 +252,7 @@ bool Session::handleBufferedRequest(http::request_parser<http::buffer_body>& par
     const auto keepAlive = request.keep_alive();
     g_totalRequests.fetch_add(1, std::memory_order_relaxed);
 
-    return writeResponse(router_.route(std::move(request))) && keepAlive;
+    return writeAnswer(router_.answer(std::move(request))) && keepAlive;
 }
 
 bool Session::handleStreamedRequest(http::request_parser<http::buffer_body>& parser) {
@@ -267,7 +271,7 @@ bool Session::handleStreamedRequest(http::request_parser<http::buffer_body>& par
     while (!parser.is_done() && !stopRequested_.load(std::memory_order_acquire)) {
         parser.get().body().data = storage.data();
         parser.get().body().size = storage.size();
-        http::read(socket_, buffer_, parser, ec);
+        http::read(io_, buffer_, parser, ec);
 
         const auto used = storage.size() - parser.get().body().size;
         if (used > 0) {
@@ -298,14 +302,88 @@ bool Session::handleStreamedRequest(http::request_parser<http::buffer_body>& par
     }
 
     g_totalRequests.fetch_add(1, std::memory_order_relaxed);
-    return writeResponse(router_.route(std::move(request), std::move(payload))) && keepAlive;
+    return writeAnswer(router_.answer(std::move(request), std::move(payload))) && keepAlive;
+}
+
+bool Session::writeAnswer(Router::Answer&& answer) {
+    if (!answer.stream) return writeResponse(std::move(answer.response));
+    return writeStream(std::move(answer.response), std::move(*answer.stream));
+}
+
+Session::StreamOutcome Session::sendStream(tcp::socket& socket, http::response_header<>&& head,
+                                           ObjectContent& content, const std::atomic<bool>& stop,
+                                           const std::chrono::milliseconds stallAfter) {
+    StreamOutcome out;
+    const auto length = content.length;
+    if (stop.load(std::memory_order_acquire)) return out;
+    ::vh::protocols::http::TimedStream io{socket};
+    io.setTimeout(stallAfter);
+    prepareSocket(socket);
+
+    http::response<http::buffer_body> response{std::move(head)};
+    response.body().data = nullptr;
+    response.body().size = 0;
+    response.body().more = true;
+    http::response_serializer<http::buffer_body> serializer{response};
+    beast::error_code ec;
+
+    // The leading bytes were read when the object was opened; their buffer then takes every later chunk.
+    auto chunk = std::move(content.first);
+    content.first.clear();
+    auto have = chunk.size();
+    try {
+        while (!ec && out.sent < length && !stop.load(std::memory_order_acquire)) {
+            if (have == 0) {
+                chunk.resize(static_cast<std::size_t>(std::min<uint64_t>(kStreamChunkBytes, length - out.sent)));
+                have = content.read(out.sent, chunk);
+            }
+            response.body().data = chunk.data();
+            response.body().size = have;
+            response.body().more = out.sent + have < length;
+            http::write(io, serializer, ec);
+            if (ec == http::error::need_buffer) ec = {};
+            if (!ec) out.sent += have;
+            have = 0;
+        }
+    } catch (const std::exception& e) {
+        // The status line is out: all that is left is to stop short and close the connection.
+        out.failed = true;
+        out.error = e.what();
+    }
+    std::ranges::fill(chunk, uint8_t{0});
+    content.reader.reset();   // nothing more is read
+
+    out.complete = !out.failed && !ec && out.sent == length;
+    if (!out.complete && !out.failed) out.error = ec ? ec.message() : std::string{"stopping"};
+    return out;
+}
+
+bool Session::writeStream(Router::Response&& head, Router::BodyStream&& stream) {
+    const auto length = stream.content.length;
+    const auto out = sendStream(socket_, std::move(static_cast<http::response_header<>&>(head)), stream.content,
+                                stopRequested_, idleTimeout_);
+    if (stream.finish) {
+        try {
+            stream.finish(out.complete, out.failed);
+        } catch (const std::exception& e) {
+            log::Registry::runtime()->warn("[S3Gateway] GET completion failed: {}", e.what());
+        }
+    }
+    if (out.failed) {
+        g_failedRequests.fetch_add(1, std::memory_order_relaxed);
+        log::Registry::runtime()->warn("[S3Gateway] Aborted a GET after {} of {} bytes: {}", out.sent, length, out.error);
+    } else if (!out.complete && !stopRequested_.load(std::memory_order_acquire)) {
+        // A client that closes mid-object is routine: rclone does at every seek.
+        log::Registry::runtime()->debug("[S3Gateway] GET ended after {} of {} bytes: {}", out.sent, length, out.error);
+    }
+    return out.complete;
 }
 
 bool Session::writeResponse(Router::Response&& response) {
     if (stopRequested_.load(std::memory_order_acquire)) return false;
 
     beast::error_code ec;
-    http::write(socket_, response, ec);
+    http::write(io_, response, ec);
     if (ec) {
         if (!stopRequested_.load(std::memory_order_acquire))
             log::Registry::runtime()->warn("[S3Gateway] Response write failed: {}", ec.message());
