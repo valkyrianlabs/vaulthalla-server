@@ -311,7 +311,8 @@ ObjectState objectFromRow(pqxx::row_ref row) {
         .storage_class = row["storage_class"].as<std::optional<std::string>>(),
         .last_modified = ts(row, "last_modified"),
         .multipart = row["multipart"].as<bool>(),
-        .part_count = row["part_count"].as<std::optional<uint32_t>>()
+        .part_count = row["part_count"].as<std::optional<uint32_t>>(),
+        .file_generation = row["file_generation"].as<std::optional<std::string>>()
     };
 }
 
@@ -380,6 +381,122 @@ std::string notHiddenByActiveTrashSql(const std::string& vaultIdExpr, const std:
         "      WHERE live.vault_id = ft.vault_id AND live.path = ft.path"
         "    )"
         ")";
+}
+
+// True while the PUT record `o` (s3_gateway_object) still describes the file row `f`: the file is the generation the
+// PUT wrote. The size is compared as well, so a record can never vouch for bytes of another length.
+std::string recordDescribesFileSql(const std::string& o, const std::string& f) {
+    return o + ".file_generation = COALESCE(" + f + ".encryption_iv, '') AND " + o + ".size_bytes = " + f + ".size_bytes";
+}
+
+// Which keys a read of the object source wants: one key, or the keys of a listing (under a prefix, after a position).
+// Each is written twice, for a key and for a file's path ('/' || key), so that every branch of the source is bounded
+// by its own index (idx_fs_entry_vault_path and idx_s3_gateway_object_vault_key, both text_pattern_ops). Byte order of
+// the paths is the byte order of the keys: they differ by the same first byte.
+struct KeysWanted {
+    std::string of_key;    // over the expression {key}
+    std::string of_path;   // over e.path
+
+    [[nodiscard]] std::string forKey(const std::string& keyExpr) const {
+        auto out = of_key;
+        for (std::size_t at = 0; (at = out.find("{key}", at)) != std::string::npos; at += keyExpr.size())
+            out.replace(at, 5, keyExpr);
+        return out;
+    }
+
+    static KeysWanted exactly(const std::string& key) {
+        return {.of_key = "{key} = " + key, .of_path = "e.path = ('/' || " + key + ")"};
+    }
+
+    // The prefix is matched twice: exactly (starts_with), and as a lower bound the index can seek to (no key under a
+    // prefix sorts before the prefix itself). starts_with and not LEFT(…) = …: the planner knows how many rows a
+    // prefix keeps (and, from PostgreSQL 15, where they end in the index), so a page reads its own rows from the
+    // index in key order and stops. With LEFT it took the test for one that keeps almost nothing, and read and sorted
+    // every file of the vault for each page (112 ms against 4 ms a page on 200,000 files).
+    static KeysWanted listed(const std::string& prefix, const std::string& after) {
+        return {
+            .of_key = "{key} ~>=~ " + prefix + " AND starts_with({key}, " + prefix + ") AND {key} ~>~ " + after,
+            .of_path = "e.path ~>=~ ('/' || " + prefix + ") AND starts_with(e.path, '/' || " + prefix +
+                       ") AND e.path ~>~ ('/' || " + after + ")"
+        };
+    }
+};
+
+// The objects of vault $1 as one relation with ObjectState's columns (see ObjectState): the vault's files, the
+// gateway's directory markers and, for Upstream::ByPath, the objects only the provider has. `firstRows`, when given,
+// is a row count every branch stops at in key order: the first n rows of the whole are among the first n of each.
+//
+// A file's ETag is the one its PUT stated while that still describes it, and otherwise a name for its content
+// generation, which a client can compare but not take for an MD5: "vh-meta-" and a digest of the file's id and IV
+// (for a file with no IV, its size and modification time as well). Its size and modification time are always the
+// file's own. Its storage class is the one its PUT stated, else (Upstream::ByPath) the class of its object at the
+// provider, which is what a read that has to fetch it is priced by.
+std::string objectsSql(const KeysWanted& keys, const Gateway::Upstream upstream, const std::string& firstRows = {}) {
+    const auto first = [&](const std::string& orderBy) {
+        return firstRows.empty() ? std::string{} : " ORDER BY " + orderBy + " USING ~<~ LIMIT " + firstRows;
+    };
+    const bool byPath = upstream == Gateway::Upstream::ByPath;
+    // The provider's index is read by path only where its keys are paths: never for an opaque_v1 vault, whoever
+    // asks (its keys are object names).
+    const auto keysArePaths = [](const std::string& vaultIdExpr) {
+        return "NOT EXISTS (SELECT 1 FROM s3 layout WHERE layout.vault_id = " + vaultIdExpr +
+               " AND layout.storage_layout = 'opaque_v1')";
+    };
+    const std::string upstreamClass = !byPath ? "NULL::text" :
+        "(SELECT held.storage_class FROM remote_object_index held "
+        " WHERE held.vault_id = e.vault_id AND held.object_key = SUBSTRING(e.path FROM 2) AND " + keysArePaths("e.vault_id") +
+        " ORDER BY held.id LIMIT 1)";
+
+    std::string sql =
+        "(SELECT e.vault_id, "
+        "        SUBSTRING(e.path FROM 2) AS object_key, "
+        "        CASE WHEN o.object_key IS NOT NULL THEN o.etag "
+        "             ELSE '\"vh-meta-' || md5(e.vault_id::text || ':' || e.id::text || ':' || COALESCE(f.encryption_iv, '') "
+        "                      || ':' || f.size_bytes::text || ':' "
+        "                      || CASE WHEN COALESCE(f.encryption_iv, '') = '' THEN e.updated_at::text ELSE '' END) || '\"' "
+        "        END AS etag, "
+        "        f.size_bytes, "
+        "        CASE WHEN o.object_key IS NOT NULL THEN o.content_type ELSE f.mime_type::text END AS content_type, "
+        "        COALESCE(o.storage_class, " + upstreamClass + ") AS storage_class, "
+        "        (e.updated_at AT TIME ZONE 'UTC') AS last_modified, "
+        "        COALESCE(o.multipart, FALSE) AS multipart, "
+        "        o.part_count, "
+        "        COALESCE(f.encryption_iv, '') AS file_generation "
+        " FROM fs_entry e "
+        " JOIN files f ON f.fs_entry_id = e.id "
+        " LEFT JOIN s3_gateway_object o "
+        "        ON o.vault_id = e.vault_id AND o.object_key = SUBSTRING(e.path FROM 2) "
+        "       AND " + recordDescribesFileSql("o", "f") +
+        // An HTTP upload's staging file is the server's scratch until the upload commits, never content
+        // (fs::isUploadStagingName).
+        " WHERE e.vault_id = $1 AND NOT (LEFT(e.name, 13) = '.upload-http-' AND RIGHT(e.name, 5) = '.part') AND " +
+        keys.of_path + first("e.path") + ") "
+        "UNION ALL "
+        "(SELECT m.vault_id, m.object_key, m.etag, m.size_bytes, m.content_type, m.storage_class, m.last_modified, "
+        "        m.multipart, m.part_count, NULL::text AS file_generation "
+        " FROM s3_gateway_object m "
+        " WHERE m.vault_id = $1 AND RIGHT(m.object_key, 1) = '/' AND " + keys.forKey("m.object_key") +
+        first("m.object_key") + ") ";
+
+    if (byPath)
+        sql +=
+            // One row a key: the index is unique for a remote, and a vault whose keys are paths has one remote.
+            "UNION ALL "
+            "(SELECT r.vault_id, r.object_key, COALESCE(r.etag, '\"\"') AS etag, r.size_bytes, NULL::text AS content_type, "
+            "        r.storage_class, (COALESCE(r.last_modified, r.indexed_at) AT TIME ZONE 'UTC') AS last_modified, "
+            "        FALSE AS multipart, NULL::integer AS part_count, NULL::text AS file_generation "
+            " FROM remote_object_index r "
+            " WHERE r.vault_id = $1 AND " + keys.forKey("r.object_key") +
+            "   AND " + keysArePaths("r.vault_id") +
+            "   AND r.id = (SELECT MIN(same.id) FROM remote_object_index same "
+            "               WHERE same.vault_id = r.vault_id AND same.object_key = r.object_key) "
+            "   AND NOT EXISTS (SELECT 1 FROM fs_entry live JOIN files live_file ON live_file.fs_entry_id = live.id "
+            "                   WHERE live.vault_id = r.vault_id AND live.path = ('/' || r.object_key)) "
+            "   AND NOT EXISTS (SELECT 1 FROM s3_gateway_object marker "
+            "                   WHERE marker.vault_id = r.vault_id AND marker.object_key = r.object_key "
+            "                     AND RIGHT(marker.object_key, 1) = '/') "
+            "   AND " + notHiddenByActiveTrashSql("r.vault_id", "r.object_key") + first("r.object_key") + ") ";
+    return sql;
 }
 
 std::string roleNameForScopeShorthand(const CredentialVaultAccessShorthand& scope) {
@@ -1232,8 +1349,9 @@ void Gateway::upsertObject(const ObjectState& state) {
         txn.exec(
             R"SQL(
                 INSERT INTO s3_gateway_object
-                    (vault_id, object_key, etag, size_bytes, content_type, storage_class, last_modified, multipart, part_count)
-                VALUES ($1, $2, $3, $4, $5, $6, TO_TIMESTAMP($7::double precision), $8, $9)
+                    (vault_id, object_key, etag, size_bytes, content_type, storage_class, last_modified, multipart,
+                     part_count, file_generation)
+                VALUES ($1, $2, $3, $4, $5, $6, TO_TIMESTAMP($7::double precision), $8, $9, $10)
                 ON CONFLICT (vault_id, object_key) DO UPDATE SET
                     etag = EXCLUDED.etag,
                     size_bytes = EXCLUDED.size_bytes,
@@ -1241,7 +1359,8 @@ void Gateway::upsertObject(const ObjectState& state) {
                     storage_class = EXCLUDED.storage_class,
                     last_modified = EXCLUDED.last_modified,
                     multipart = EXCLUDED.multipart,
-                    part_count = EXCLUDED.part_count
+                    part_count = EXCLUDED.part_count,
+                    file_generation = EXCLUDED.file_generation
             )SQL",
             pqxx::params{
                 state.vault_id,
@@ -1252,18 +1371,19 @@ void Gateway::upsertObject(const ObjectState& state) {
                 state.storage_class,
                 static_cast<long long>(lastModified),
                 state.multipart,
-                state.part_count
+                state.part_count,
+                state.file_generation
             });
     });
 }
 
-std::optional<ObjectState> Gateway::getObjectState(const uint32_t vaultId, const std::string& objectKey) {
+std::optional<ObjectState> Gateway::getObjectState(const uint32_t vaultId, const std::string& objectKey,
+                                                   const Upstream upstream) {
     return Transactions::exec("S3Gateway::getObjectState", [&](pqxx::work& txn) -> std::optional<ObjectState> {
-        const auto res = txn.exec(
-            "SELECT * FROM s3_gateway_object "
-            "WHERE vault_id = $1 AND object_key = $2 "
-            "AND " + notHiddenByActiveTrashSql("s3_gateway_object.vault_id", "object_key"),
-            pqxx::params{vaultId, normalizeKey(objectKey)});
+        // One key is one kind of object: a file's key never ends in '/', a marker's always does, and an object only
+        // the provider has is one that is neither.
+        const auto res = txn.exec("SELECT * FROM (" + objectsSql(KeysWanted::exactly("$2"), upstream) + ") objects LIMIT 1",
+                                  pqxx::params{vaultId, normalizeKey(objectKey)});
         if (res.empty()) return std::nullopt;
         return objectFromRow(res.one_row_ref());
     });
@@ -1292,7 +1412,8 @@ void Gateway::deleteObjectStateAndRemoteIndex(const RemoteRef remote, const std:
     });
 }
 
-ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectListParams& params) {
+ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectListParams& params,
+                                           const Upstream upstream) {
     return Transactions::exec("S3Gateway::listObjectStates", [&](pqxx::work& txn) {
         const auto prefix = normalizeKey(params.prefix);
         const auto after = params.after.value_or("");
@@ -1302,9 +1423,7 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
 
         // Key order is S3's: ascending UTF-8 bytes. `ORDER BY object_key` and `>` would use the database's collation
         // (en_US on a stock cluster sorts "big.bin" before "big-single.bin"), so the sort and the page start both
-        // use the byte-wise operators (~<~, ~>~, ~>=~), which idx_s3_gateway_object_vault_key (text_pattern_ops)
-        // serves. The prefix is matched twice: exactly (LEFT … =), and as a lower bound the index can seek to (no
-        // key under a prefix sorts before the prefix itself).
+        // use the byte-wise operators (~<~, ~>~, ~>=~), which the text_pattern_ops indexes serve (KeysWanted).
         if (params.delimiter && !params.delimiter->empty()) {
             // A page that ended on a common prefix resumes after everything under it; the position is one when it
             // is what a key of this listing rolls up to (its first delimiter past the prefix is its end).
@@ -1314,18 +1433,13 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
                 delimiterAt != std::string::npos && delimiterAt + params.delimiter->size() == after.size();
 
             const auto res = txn.exec(
-                R"SQL(
-                    WITH source AS (
+                "WITH objects AS (" + objectsSql(KeysWanted::listed("$2", "$4"), upstream) + R"SQL(),
+                    source AS (
                         SELECT
                             *,
                             SUBSTRING(object_key FROM CHAR_LENGTH($2) + 1) AS rest
-                        FROM s3_gateway_object
-                        WHERE vault_id = $1
-                          AND object_key ~>=~ $2
-                          AND LEFT(object_key, CHAR_LENGTH($2)) = $2
-                          AND object_key ~>~ $4
-                          AND NOT ($6 AND LEFT(object_key, CHAR_LENGTH($4)) = $4)
-                          AND )SQL" + notHiddenByActiveTrashSql("s3_gateway_object.vault_id", "object_key") + R"SQL(
+                        FROM objects
+                        WHERE NOT ($6 AND LEFT(object_key, CHAR_LENGTH($4)) = $4)
                     ),
                     items AS (
                         SELECT DISTINCT
@@ -1339,7 +1453,8 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
                             NULL::TEXT AS storage_class,
                             NULL::TIMESTAMPTZ AS last_modified,
                             NULL::BOOLEAN AS multipart,
-                            NULL::INTEGER AS part_count
+                            NULL::INTEGER AS part_count,
+                            NULL::TEXT AS file_generation
                         FROM source
                         WHERE STRPOS(rest, $3) > 0
 
@@ -1356,7 +1471,8 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
                             storage_class,
                             last_modified,
                             multipart,
-                            part_count
+                            part_count,
+                            file_generation
                         FROM source
                         WHERE STRPOS(rest, $3) = 0
                     )
@@ -1389,16 +1505,8 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
         }
 
         const auto res = txn.exec(
-                R"SQL(
-                SELECT * FROM s3_gateway_object
-                WHERE vault_id = $1
-                  AND object_key ~>=~ $2
-                  AND LEFT(object_key, CHAR_LENGTH($2)) = $2
-                  AND object_key ~>~ $3
-                  AND )SQL" + notHiddenByActiveTrashSql("s3_gateway_object.vault_id", "object_key") + R"SQL(
-                ORDER BY object_key USING ~<~
-                LIMIT $4
-            )SQL",
+            "SELECT * FROM (" + objectsSql(KeysWanted::listed("$2", "$3"), upstream, "$4") +
+                ") objects ORDER BY object_key USING ~<~ LIMIT $4",
             pqxx::params{vaultId, prefix, after, maxKeys + 1});
 
         ObjectListResult out;
@@ -1442,8 +1550,17 @@ void Gateway::upsertObjectMetadata(
 
 std::map<std::string, std::string> Gateway::listObjectMetadata(const uint32_t vaultId, const std::string& objectKey) {
     return Transactions::exec("S3Gateway::listObjectMetadata", [&](pqxx::work& txn) {
+        // A directory marker's metadata is its own; a file's is its PUT's, for as long as that PUT's record counts.
         const auto res = txn.exec(
-            "SELECT name, value FROM s3_gateway_object_metadata WHERE vault_id = $1 AND object_key = $2 ORDER BY name",
+            "SELECT m.name, m.value "
+            "FROM s3_gateway_object_metadata m "
+            "JOIN s3_gateway_object o ON o.vault_id = m.vault_id AND o.object_key = m.object_key "
+            "WHERE m.vault_id = $1 AND m.object_key = $2 "
+            "  AND (RIGHT(o.object_key, 1) = '/' "
+            "       OR EXISTS (SELECT 1 FROM fs_entry e JOIN files f ON f.fs_entry_id = e.id "
+            "                  WHERE e.vault_id = o.vault_id AND e.path = ('/' || o.object_key) "
+            "                    AND " + recordDescribesFileSql("o", "f") + ")) "
+            "ORDER BY m.name",
             pqxx::params{vaultId, normalizeKey(objectKey)});
         std::map<std::string, std::string> out;
         for (const auto& row : res) out[row["name"].as<std::string>()] = row["value"].as<std::string>();
@@ -1611,51 +1728,6 @@ std::optional<MultipartPart> Gateway::getMultipartPart(const std::string& upload
 void Gateway::deleteMultipartParts(const std::string& uploadId) {
     Transactions::exec("S3Gateway::deleteMultipartParts", [&](pqxx::work& txn) {
         txn.exec("DELETE FROM s3_gateway_multipart_part WHERE upload_id = $1", pqxx::params{uploadId});
-    });
-}
-
-void Gateway::backfillObjectStateFromFs(const uint32_t vaultId) {
-    Transactions::exec("S3Gateway::backfillObjectStateFromFs", [&](pqxx::work& txn) {
-        txn.exec(
-            R"SQL(
-                INSERT INTO s3_gateway_object (vault_id, object_key, etag, size_bytes, content_type, last_modified)
-                SELECT
-                    e.vault_id,
-                    ltrim(e.path, '/') AS object_key,
-                    ('"vh-meta-' || md5(e.vault_id::text || ':' || e.path || ':' || f.size_bytes::text || ':' || e.updated_at::text || ':' || COALESCE(f.content_hash, '')) || '"') AS etag,
-                    f.size_bytes,
-                    f.mime_type,
-                    e.updated_at
-                FROM fs_entry e
-                JOIN files f ON f.fs_entry_id = e.id
-                WHERE e.vault_id = $1
-                  AND e.path <> '/'
-                  AND NOT EXISTS (
-                      SELECT 1 FROM s3_gateway_object o
-                      WHERE o.vault_id = e.vault_id AND o.object_key = ltrim(e.path, '/')
-                  )
-            )SQL",
-            pqxx::params{vaultId});
-    });
-}
-
-void Gateway::backfillObjectStateFromRemoteIndex(const RemoteRef remote) {
-    Transactions::exec("S3Gateway::backfillObjectStateFromRemoteIndex", [&](pqxx::work& txn) {
-        txn.exec(
-            R"SQL(
-                INSERT INTO s3_gateway_object (vault_id, object_key, etag, size_bytes, storage_class, last_modified)
-                SELECT vault_id,
-                       object_key,
-                       COALESCE(etag, '""'),
-                       size_bytes,
-                       storage_class,
-                       COALESCE(last_modified, indexed_at, CURRENT_TIMESTAMP)
-                FROM remote_object_index
-                WHERE remote_id = $1
-                  AND )SQL" + notHiddenByActiveTrashSql("remote_object_index.vault_id", "object_key") + R"SQL(
-                ON CONFLICT (vault_id, object_key) DO NOTHING
-            )SQL",
-            pqxx::params{remote.id});
     });
 }
 

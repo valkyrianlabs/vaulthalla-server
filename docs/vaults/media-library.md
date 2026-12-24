@@ -302,10 +302,7 @@ Through an HTTPS proxy set up like the managed web server's S3 endpoint, the sam
 - **A new film appears within five minutes.** rclone cannot be told of changes by an S3 server; it lists a folder again once its listing is older than `--dir-cache-time` (5 minutes by default).
 - **A paused player costs the server nothing.** The gateway closes a connection that has taken no data for 60 seconds, and rclone asks again from the same position when playback resumes (0.3 s for the next 64 MiB, measured after a pause of 75 seconds). rclone's log then has a line `low level retry 1/10: unexpected EOF`, which is this and nothing else.
 - **About sixteen films at once.** A film being played holds one of the gateway's connections, of which it serves at least 16 at a time; further requests wait for one to end.
-
-:::callout[Don't change the library while it is mounted, for now]{variant="warning"}
-The gateway's listing does not yet follow changes that are made to a vault outside the gateway. A film that is still being copied into the vault when the bucket is listed stays at that partial size in the listing, and plays short or not at all. A film replaced under the same name keeps its old size, and a renamed film stays listed under its old name as well. Until that is fixed, stop the mount's unit before you add films (`systemctl stop rclone-films`, which stops the media server with it), start it when the copy is complete, and don't rename or replace a film the mount has listed.
-:::
+- **The library can change while it is mounted.** The bucket lists the vault as it is at each listing, so a film added, renamed, moved, replaced or deleted in the vault (through its mount, the web console or a sync) is right in rclone's next listing of that folder, at most `--dir-cache-time` later. A film that is still being copied in is listed as an empty file and gets its size in the first listing after the copy is complete; a film being replaced stays the old film until then. A part-written film is never played.
 
 ### When The Vaulthalla Server Is Away
 

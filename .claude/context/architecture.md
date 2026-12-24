@@ -168,17 +168,32 @@ stalled connection held its worker until the client went away. Sessions set `TCP
 `S3GatewayGetStream.AClientThatStopsReadingLosesItsConnection`,
 `S3GatewayGetDbTest.ASessionStreamsOverAKeptConnectionAndEndsAnIdleOne`, `S3GatewayWorkers.*`.
 
+**S3 gateway namespace** (what a bucket holds; `db::query::s3::Gateway::objectsSql`, read by `getObjectState` for
+HEAD/GET/DELETE and `listObjectStates` for LIST, so the three agree): the vault's tree at request time, never a copy
+of it. Three sources in one relation: the vault's files (`fs_entry` + `files`, key = path without the leading slash,
+whether the bytes are local, upstream only or not uploaded yet), the gateway's directory markers (rows of
+`s3_gateway_object` whose key ends in `/`), and, for `Gateway::Upstream::ByPath` only, objects that only the provider
+has (`remote_object_index` rows with no live file and no active tombstone). `ObjectStore::upstreamOf(bucket)` asks for
+`ByPath` on a remote-backed bucket whose vault is not `opaque_v1`; an opaque vault's index keys are object names
+(`o/<uid>`, `.vaulthalla/…`), which are never keys of the bucket (the query also checks `s3.storage_layout` itself, so
+no caller can list them). There is no backfill: the listing used to be read from `s3_gateway_object`, filled before
+each LIST with the rows it lacked and never corrected (stale sizes for files replaced elsewhere, renamed files listed
+twice, `o/<uid>` keys for opaque vaults; fixed 2026-12-24, migration 206). `s3_gateway_object` now holds only what a
+PUT stated (MD5 ETag, content type, storage class, part count; user metadata beside it), bound to the file's content
+generation: `file_generation` = the file's `encryption_iv` when the PUT wrote it, valid while it equals the file's IV
+and size (`recordDescribesFileSql`). Every content write reseals under a fresh IV, so no write path has to tell the
+gateway anything; the re-seals of the same plaintext (`compare_and_set_file_encryption_iv_*`: key rotation, format
+conversion, layout migration, hydration) move the record along in the same statement. A file with no valid record
+answers with `"vh-meta-" + md5(vault, entry id, IV, size)` (a generation name, never mistaken for an MD5), the detected
+MIME type and no user metadata; its size and LastModified are always the file's own. `ObjectStore::lookupObject` reads
+state and file until they are of one generation. Tests: `S3GatewayNamespaceDbTest.*`
+(`test_s3_gateway_namespace.cpp`: changes on other surfaces, an opaque S3 vault over real sync passes, the upgrade).
+
 **S3 gateway object listing** (`Router` bucket GET → `ObjectStore::listObjects` → `db::query::s3::Gateway::
-listObjectStates`): one query for local, `remote_cache` and `remote_proxy` buckets (each LIST first backfills
-`s3_gateway_object` from fs entries or `remote_object_index`). **Open gap (reproduced 2026-12-24, older than the
-streaming change):** the fs backfill (`backfillObjectStateFromFs`) only inserts rows that are missing, for the whole
-vault on any LIST, and nothing refreshes a row when its file changes outside the gateway (mount, web, CLI). A file
-listed while it is still being copied keeps that size in LIST for good (rclone then reads it short), a rewrite keeps
-the old size, and a rename leaves the old key listed (GET of it answers 403). GET and HEAD of the live key take size
-from the file and are right. `media-library.md` carries the operator warning until this is fixed. Order is S3's, ascending UTF-8 bytes, never the database
+listObjectStates`): one query for local, `remote_cache` and `remote_proxy` buckets, over the namespace above. Order is S3's, ascending UTF-8 bytes, never the database
 collation (en_US on stock Linux clusters, C on macOS): the sort and the page start use PostgreSQL's byte-wise operators
-(`ORDER BY … USING ~<~`, `~>~`, `~>=~`), which `idx_s3_gateway_object_vault_key` (`text_pattern_ops`) serves as an ordered
-index scan; `COLLATE "C"` would sort the vault's keys on every page. A page starts strictly after
+(`ORDER BY … USING ~<~`, `~>~`, `~>=~`), which the `text_pattern_ops` index of each source serves as an ordered
+index scan (`idx_fs_entry_vault_path`, `idx_s3_gateway_object_markers`, `idx_remote_object_index_vault_key_bytes`); `COLLATE "C"` would sort the vault's keys on every page. The prefix is tested with `starts_with`: its row estimate lets the planner take that scan and stop at the page's end, where `LEFT(…) = prefix` made it read and sort every file of the vault for each page (112 ms against 4 ms a page on 200,000 files). A page starts strictly after
 `ObjectListParams::after`: a key (StartAfter, v1 Marker) or the last item of the page before (`next_after`); with a
 delimiter, a position that is a common prefix of the listing skips everything under it, any other position is a key
 and keys after it still roll up into its prefix. `list-type=2` is ListObjectsV2, anything else ListObjects v1

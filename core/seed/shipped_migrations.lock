@@ -157,4 +157,5 @@ current    f0b82fc36fb3dc120aa80b6050dc0b7ee105b3fd09fb6ef9948b988b9048efe2  202
 current    d264997c1f804c04db8e6e128a76230e6c2d953aff3d7a922aeab73f88d7272b  203_vault_remotes.sql  unreleased
 current    0f4a137e64ce86bf43156d451b6bae1633656b99148619484d2162944031db3f  204_several_remotes.sql  unreleased
 current    1038db44847900cab5f3b58ce6af0016ed6c292b8ac0d4fdc8012419b93d5cb4  205_local_space.sql  unreleased
+current    1f2d2858956accda9ebfe50506e7a958c3ca44a61f75ba66f01bf05f0697a0be  206_s3_gateway_object_generation.sql  unreleased
 current    dc1db3bab34b2cd38d9fd6596707fd2cca4f33a8bf4718d67d0d81cdad42d797  207_packages.sql  unreleased

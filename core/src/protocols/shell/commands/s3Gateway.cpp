@@ -6,7 +6,6 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "db/query/vault/APIKey.hpp"
-#include "db/query/vault/Remote.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "identities/Manager.hpp"
 #include "rbac/identities/User.hpp"
@@ -956,14 +955,10 @@ CommandResult handleBucketBackfill(const CommandCall& call) {
     const auto& bucketName = call.positionals[0];
     const auto binding = gw::requireManageableBucket(call.user, bucketName);
 
+    // A bucket's objects are the vault's files as they are (db::query::s3::ObjectState): there is nothing to copy for
+    // a listing. What is left to fill in is the one thing a file's rows cannot say, its plaintext MD5.
     const bool calculateEtags = hasFlag(call, "calculate-etags");
     std::uint64_t calculated = 0;
-    if (binding.mode == "remote_cache" || binding.mode == "remote_proxy") {
-        for (const auto& remote : db::query::vault::Remote::list(binding.vault_id))
-            db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(remote);
-    } else {
-        db::query::s3::Gateway::backfillObjectStateFromFs(binding.vault_id);
-    }
 
     if (calculateEtags) {
         if (binding.mode != "local")
@@ -985,19 +980,20 @@ CommandResult handleBucketBackfill(const CommandCall& call) {
                 .storage_class = file->remote_storage_class,
                 .last_modified = file->updated_at,
                 .multipart = false,
-                .part_count = std::nullopt
+                .part_count = std::nullopt,
+                .file_generation = file->encryption_iv
             });
             ++calculated;
         }
     }
 
     std::ostringstream out;
-    out << "Backfilled S3 gateway metadata for bucket " << bucketName << ".\n";
     if (calculateEtags) {
         out << "WARNING: --calculate-etags read/decrypted local object bodies intentionally.\n";
-        out << "Calculated plaintext MD5 ETags for " << calculated << " objects.\n";
+        out << "Calculated plaintext MD5 ETags for " << calculated << " objects of bucket " << bucketName << ".\n";
     } else {
-        out << "Metadata-only backfill completed; no object bodies were read or decrypted.\n";
+        out << "Nothing to fill in for bucket " << bucketName << ": it lists the vault's files as they are.\n";
+        out << "With --calculate-etags, existing local files get plaintext MD5 ETags (their bodies are read).\n";
     }
     return ok(out.str());
 }

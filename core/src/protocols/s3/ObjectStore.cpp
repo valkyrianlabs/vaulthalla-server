@@ -83,19 +83,6 @@ std::string sourceMd5Hex(const fs::PlaintextSource& source) {
     return toHex(digest.data(), digest.size());
 }
 
-std::string metadataEtagForFile(const std::shared_ptr<fs::model::File>& file) {
-    if (!file) return quoted("vh-meta-missing");
-    std::ostringstream input;
-    input << file->vault_id.value_or(0) << ':'
-          << file->path.generic_string() << ':'
-          << file->size_bytes << ':'
-          << file->updated_at << ':'
-          << file->content_hash.value_or("");
-    const auto text = input.str();
-    const std::vector<uint8_t> bytes(text.begin(), text.end());
-    return quoted("vh-meta-" + toHex(md5Raw(bytes).data(), MD5_DIGEST_LENGTH));
-}
-
 void removeIfExists(const std::filesystem::path& path) {
     if (path.empty()) return;
     std::error_code ec;
@@ -203,8 +190,7 @@ S3Action s3ActionForFilesystemAction(const Action action) {
 bool objectExistsInBucket(const ResolvedBucket& bucket, const std::filesystem::path& vaultPath) {
     if (vaultPath == std::filesystem::path{"/"}) return true;
     const auto objectKey = ObjectStore::vaultPathToKey(vaultPath);
-    return db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey).has_value() ||
-        db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath) != nullptr;
+    return db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey, ObjectStore::upstreamOf(bucket)).has_value();
 }
 }
 
@@ -453,21 +439,13 @@ db::query::s3::ObjectListResult ObjectStore::listObjectsFromVaulthallaMetadata(
     const ResolvedBucket& bucket,
     const db::query::s3::ObjectListParams& params) const {
     requireS3Permission(bucket, "/", S3Action::ListObjects);
-    if (isRemoteBacked(bucket))
-        backfillRemoteObjectState(bucket);
-    else
-        backfillLocalObjectState(bucket);
-    return db::query::s3::Gateway::listObjectStates(bucket.vault_id, params);
+    return db::query::s3::Gateway::listObjectStates(bucket.vault_id, params, upstreamOf(bucket));
 }
 
 BucketEmptyResult ObjectStore::bucketIsEmpty(const ResolvedBucket& bucket) const {
     db::query::s3::ObjectListParams params;
     params.max_keys = 1;
-    if (isRemoteBacked(bucket))
-        backfillRemoteObjectState(bucket);
-    else
-        backfillLocalObjectState(bucket);
-    const auto objects = db::query::s3::Gateway::listObjectStates(bucket.vault_id, params);
+    const auto objects = db::query::s3::Gateway::listObjectStates(bucket.vault_id, params, upstreamOf(bucket));
 
     auto result = db::Transactions::exec("S3Gateway::bucketIsEmpty", [&](pqxx::work& txn) {
         const auto row = txn.exec(
@@ -517,17 +495,8 @@ db::query::s3::ObjectState ObjectStore::headObject(const ResolvedBucket& bucket,
     const auto vaultPath = keyToVaultPath(key);
     requireS3Permission(bucket, vaultPath, S3Action::HeadObject);
 
-    if (auto state = db::query::s3::Gateway::getObjectState(bucket.vault_id, vaultPathToKey(vaultPath)))
+    if (auto state = db::query::s3::Gateway::getObjectState(bucket.vault_id, vaultPathToKey(vaultPath), upstreamOf(bucket)))
         return *state;
-    if (auto state = stateFromLocalFile(bucket, vaultPath))
-        return *state;
-
-    if (isRemoteBacked(bucket)) {
-        backfillRemoteObjectState(bucket);
-        if (auto state = db::query::s3::Gateway::getObjectState(bucket.vault_id, vaultPathToKey(vaultPath)))
-            return *state;
-    }
-
     throw noSuchKey(key);
 }
 
@@ -535,18 +504,26 @@ ObjectLookup ObjectStore::lookupObject(const ResolvedBucket& bucket, const std::
     const auto vaultPath = keyToVaultPath(key);
     const auto objectKey = vaultPathToKey(vaultPath);
 
-    // Read once, then decide: the two checks and the state used to read these rows five times between them.
-    auto state = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey);
-    auto file = db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath);
-    const bool exists = state.has_value() || file != nullptr;
+    // Read once, then decide: the two checks and the state used to read these rows five times between them. The
+    // state and the file are two reads, so a file replaced between them is read again: what is answered about an
+    // object (its ETag, its metadata) is then about the generation that is opened.
+    const auto upstream = upstreamOf(bucket);
+    std::optional<db::query::s3::ObjectState> state;
+    std::shared_ptr<fs::model::File> file;
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        state = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey, upstream);
+        // No object, a directory marker or an object only the provider has: no file is opened for it.
+        if (!state || !state->file_generation) break;
+        file = db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath);
+        if (file && *state->file_generation == file->encryption_iv && state->size_bytes == file->size_bytes) break;
+        file.reset();
+        if (attempt == 2)
+            throw S3Error{"ServiceUnavailable", "The object is being replaced", http::status::service_unavailable, key};
+    }
+    const bool exists = state.has_value();
     requireS3Permission(bucket, vaultPath, S3Action::HeadObject, exists);
     requireS3Permission(bucket, vaultPath, S3Action::GetObject, exists);
 
-    if (!state && file) state = stateOfFile(bucket, vaultPath, file);
-    if (!state && isRemoteBacked(bucket)) {
-        backfillRemoteObjectState(bucket);
-        state = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey);
-    }
     if (!state) throw noSuchKey(key);
     return {.state = std::move(*state), .file = std::move(file)};
 }
@@ -655,9 +632,10 @@ db::query::s3::ObjectState ObjectStore::putObject(
     if (directoryMarker && !body.empty())
         throw invalidArgument("Directory marker objects must be zero-byte objects", key);
 
+    std::shared_ptr<fs::model::File> file;
     if (!directoryMarker) {
         ensureParentDirectories(bucket, vaultPath);
-        const auto file = fs::Filesystem::createFile({
+        file = fs::Filesystem::createFile({
             .path = vaultPath,
             .fuse_path = bucket.engine->vaultPathToFusePath(vaultPath),
             .buffer = body,
@@ -665,23 +643,8 @@ db::query::s3::ObjectState ObjectStore::putObject(
             .user = bucket.actor,
             .overwrite = true
         });
-        (void)file;
     }
-
-    db::query::s3::ObjectState state{
-        .vault_id = bucket.vault_id,
-        .object_key = objectKey,
-        .etag = etag,
-        .size_bytes = body.size(),
-        .content_type = options.content_type.empty() ? std::make_optional<std::string>("application/octet-stream") : std::make_optional(options.content_type),
-        .storage_class = options.storage_class,
-        .last_modified = std::time(nullptr),
-        .multipart = options.multipart,
-        .part_count = options.part_count
-    };
-    db::query::s3::Gateway::upsertObject(state);
-    db::query::s3::Gateway::upsertObjectMetadata(bucket.vault_id, objectKey, lowerMetadata(options.metadata));
-    return *db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey);
+    return recordPut(bucket, objectKey, etag, body.size(), options, file);
 }
 
 db::query::s3::ObjectState ObjectStore::putObjectFromSource(
@@ -700,9 +663,10 @@ db::query::s3::ObjectState ObjectStore::putObjectFromSource(
     const auto etag = options.etag_override ? *options.etag_override : quoted(sourceMd5Hex(source));
     const auto objectKey = vaultPathToKey(vaultPath);
 
+    std::shared_ptr<fs::model::File> file;
     if (!directoryMarker) {
         ensureParentDirectories(bucket, vaultPath);
-        const auto file = fs::Filesystem::createFile({
+        file = fs::Filesystem::createFile({
             .path = vaultPath,
             .fuse_path = bucket.engine->vaultPathToFusePath(vaultPath),
             .buffer = {},
@@ -711,23 +675,37 @@ db::query::s3::ObjectState ObjectStore::putObjectFromSource(
             .user = bucket.actor,
             .overwrite = true
         });
-        (void)file;
     }
+    return recordPut(bucket, objectKey, etag, sourceSize, options, file);
+}
 
+db::query::s3::ObjectState ObjectStore::recordPut(
+    const ResolvedBucket& bucket,
+    const std::string& objectKey,
+    const std::string& etag,
+    const uint64_t size,
+    const PutObjectOptions& options,
+    const std::shared_ptr<fs::model::File>& file) {
+    // The record is of the file this PUT wrote and of no other: it names that file's generation, so a file that
+    // replaces it afterwards, on any surface, is not answered with this PUT's ETag, type or metadata.
     db::query::s3::ObjectState state{
         .vault_id = bucket.vault_id,
         .object_key = objectKey,
         .etag = etag,
-        .size_bytes = sourceSize,
+        .size_bytes = size,
         .content_type = options.content_type.empty() ? std::make_optional<std::string>("application/octet-stream") : std::make_optional(options.content_type),
         .storage_class = options.storage_class,
         .last_modified = std::time(nullptr),
         .multipart = options.multipart,
-        .part_count = options.part_count
+        .part_count = options.part_count,
+        .file_generation = file ? std::make_optional(file->encryption_iv) : std::nullopt
     };
     db::query::s3::Gateway::upsertObject(state);
     db::query::s3::Gateway::upsertObjectMetadata(bucket.vault_id, objectKey, lowerMetadata(options.metadata));
-    return *db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey);
+    // What the bucket holds now, which is this PUT unless another write has already replaced it.
+    if (auto current = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey, upstreamOf(bucket)))
+        if (!file || current->file_generation == state.file_generation) return *current;
+    return state;
 }
 
 db::query::s3::ObjectState ObjectStore::copyObject(
@@ -755,8 +733,7 @@ void ObjectStore::deleteObject(const ResolvedBucket& bucket, const std::string& 
     requireS3Permission(bucket, vaultPath, S3Action::DeleteObject);
     const auto objectKey = vaultPathToKey(vaultPath);
 
-    if (isRemoteBacked(bucket)) backfillRemoteObjectState(bucket);
-    const auto knownState = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey);
+    const auto knownState = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey, upstreamOf(bucket));
     const auto file = db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath);
     std::optional<ino_t> oldInode;
     uint32_t oldId = 0;
@@ -1057,6 +1034,15 @@ bool ObjectStore::isRemoteBacked(const ResolvedBucket& bucket) {
            (bucket.engine && bucket.engine->type() == storage::StorageType::Cloud);
 }
 
+db::query::s3::Gateway::Upstream ObjectStore::upstreamOf(const ResolvedBucket& bucket) {
+    // Only where the provider's keys are paths. An opaque_v1 vault's are object names (o/<uid>) and its own metadata
+    // (.vaulthalla/...): no key of those is a client's to see, and every object there is a file's. The query leaves
+    // such a vault out by itself (s3.storage_layout), whatever is asked here.
+    if (const auto cloud = cloudEngine(bucket); cloud && cloud->opaqueLayout())
+        return db::query::s3::Gateway::Upstream::None;
+    return isRemoteBacked(bucket) ? db::query::s3::Gateway::Upstream::ByPath : db::query::s3::Gateway::Upstream::None;
+}
+
 std::size_t ObjectContent::read(const uint64_t done, const std::span<uint8_t> out) const {
     if (done >= length || out.empty()) return 0;
     if (done < first.size()) {
@@ -1162,40 +1148,6 @@ void ObjectStore::ensureParentDirectories(const ResolvedBucket& bucket, const st
     });
     if (err && err != -EEXIST)
         throw std::runtime_error("Failed to create object parent directories");
-}
-
-void ObjectStore::backfillLocalObjectState(const ResolvedBucket& bucket) const {
-    db::query::s3::Gateway::backfillObjectStateFromFs(bucket.vault_id);
-}
-
-void ObjectStore::backfillRemoteObjectState(const ResolvedBucket& bucket) const {
-    for (const auto& remote : db::query::vault::Remote::list(bucket.vault_id))
-        db::query::s3::Gateway::backfillObjectStateFromRemoteIndex(remote);
-}
-
-std::optional<db::query::s3::ObjectState> ObjectStore::stateFromLocalFile(
-    const ResolvedBucket& bucket,
-    const std::filesystem::path& vaultPath) const {
-    const auto file = db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath);
-    if (!file) return std::nullopt;
-    return stateOfFile(bucket, vaultPath, file);
-}
-
-db::query::s3::ObjectState ObjectStore::stateOfFile(
-    const ResolvedBucket& bucket,
-    const std::filesystem::path& vaultPath,
-    const std::shared_ptr<fs::model::File>& file) {
-    return db::query::s3::ObjectState{
-        .vault_id = bucket.vault_id,
-        .object_key = vaultPathToKey(vaultPath),
-        .etag = metadataEtagForFile(file),
-        .size_bytes = file->size_bytes,
-        .content_type = file->mime_type,
-        .storage_class = file->remote_storage_class,
-        .last_modified = file->updated_at,
-        .multipart = false,
-        .part_count = std::nullopt
-    };
 }
 
 } // namespace vh::protocols::s3

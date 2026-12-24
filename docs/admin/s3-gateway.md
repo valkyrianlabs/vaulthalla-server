@@ -90,7 +90,7 @@ vh s3-gateway bucket list
 vh s3-gateway bucket bind photos --vault 12 --mode local
 vh s3-gateway bucket create-local archive
 vh s3-gateway bucket create-remote-cache edge --api-key r2-main --upstream-bucket origin --encrypt
-vh s3-gateway bucket backfill archive
+vh s3-gateway bucket backfill archive --calculate-etags
 ```
 
 Budgets:
@@ -110,6 +110,6 @@ The complete option lists are in [vh s3-gateway](/cli/s3-gateway).
 :::related
 - [S3 Gateway Setup](/s3-gateway/setup) Service enablement, direct listener access, managed nginx S3-domain endpoints, and path-style SigV4 behavior.
 - [S3 Gateway Clients](/s3-gateway/clients) AWS CLI, rclone, and MinIO mc examples.
-- [S3 Gateway Semantics](/s3-gateway/semantics) LIST, HEAD, GET, PUT, DELETE, ETags, multipart uploads, backfill, and limitations.
+- [S3 Gateway Semantics](/s3-gateway/semantics) What a bucket holds, LIST, HEAD, GET, PUT, DELETE, ETags, multipart uploads, and limitations.
 - [Users, Groups And Roles](/admin/users-groups-roles) The `admin.s3_gateway.*` permissions and vault roles.
 :::

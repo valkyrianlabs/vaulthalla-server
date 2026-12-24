@@ -265,7 +265,7 @@ reads it back (with `--json`, under `upstream`).
 | `unbind` | `<bucket>` |  | destructive | Remove a bucket binding. |
 | `create-local` | `<bucket>` |  | write | Create a local encrypted vault and bind it as a bucket of this name. |
 | `create-remote-cache` | `<bucket>` |  | write | Create an API-exclusive cache bucket backed by an upstream S3 or R2 bucket, encrypted before upload unless --no-encrypt. |
-| `backfill` | `<bucket>` |  | write | Fill in the gateway's object metadata for a bucket's existing files, from local files or the remote index (--calculate-etags reads the bodies for MD5 ETags). |
+| `backfill` | `<bucket>` |  | write | Give a bucket's existing files plaintext MD5 ETags with --calculate-etags, which reads their bodies. Without it there is nothing to fill in: a bucket lists its vault's files as they are. |
 
 ### `vh s3-gateway bucket list`
 
