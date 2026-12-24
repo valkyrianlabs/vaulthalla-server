@@ -1,2 +1,0 @@
-- Log rotation compresses with gzip where zstd isn't installed (macOS) and names the file it really wrote.
-- The device peer connection list outlives static destruction: no failed mutex lock when a macOS server exits.
