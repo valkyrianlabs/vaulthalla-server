@@ -1,5 +1,156 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.43.0 -->
+## 1.43.0 — Gifts, and first-class Jellyfin streaming from encrypted vaults
+
+_Released 2026-12-24_
+
+It's Christmas Eve, so this release opens with Gifts. It also makes an encrypted vault a proper home for a Jellyfin library.
+
+### Gifts
+
+- **Gifts: send somebody a selection of files and folders as one download.** Pick them anywhere in a vault, add a message, and
+  send one link. The person who gets it sees a page with its name, what is inside and a single download, and nothing else of
+  your vault. The **Gifts** page shows every gift from draft to end: how long it is active, how often it was downloaded, with
+  pause, extend, end, and copying or replacing the link. Confirming the recipient's email address with a one-time code is
+  optional and uses your operator email.
+- **Gifts tells you when a gift is no longer what you wrapped.** One with files that were deleted, or that you may no longer read,
+  is marked **Incomplete**, and you see which files have new content, were moved, or are new in the folders you picked.
+- Nothing is copied or stored for a gift: the ZIP is put together while it is sent, and a download that breaks off can be
+  continued.
+
+### Jellyfin from an encrypted vault
+
+- **Jellyfin can run on another machine and stream straight from a vault.** The films stay encrypted on the Vaulthalla
+  server. The media server mounts the vault read-only through the S3 gateway, with a key that reads only the vaults you
+  select, and stores none of it. Plex and other media servers work the same way.
+- **Playback and seeking hold up with several viewers.** The server sends a film as it reads it instead of loading it into
+  memory: 71 MiB of server memory while reading a 50 GB film, and a jump to another scene in about 30 ms.
+- **Your folders and file names appear as they are,** also for vaults whose cloud copies have opaque names, and changes
+  show at once.
+
+[Serve A Media Library From A Vault](/vaults/media-library) has the setup, for the same server and for another machine.
+The details are under S3 gateway below.
+
+### Vault keys
+
+- `vh vault keys inspect` (`info`, `show`) shows when the key was last exported and which version, or `null`. It showed the
+  current time and your own name as if you had just exported it. `exported_by` is gone from its output, because the
+  server doesn't record who exported a key there.
+
+### macOS
+
+- Rotated logs are compressed on a Mac. The default, `zstd`, isn't part of macOS, so they stayed uncompressed; without
+  it the server uses `gzip` now.
+- A stopping server no longer logs `[PeerLinks] Shutdown failed: mutex lock failed`. Its links were already closed.
+
+### Server
+
+- The server limits how deeply the JSON in a message may be nested, to 64 levels. This covers the web console's and Desktop's
+  connections, `vh`, the HTTP endpoints, linked servers, and the answers of storage and email providers. A message past the
+  limit is answered like any other malformed one. No client comes near it, so there is nothing to change.
+
+### Sharing
+
+- **ZIP downloads can be continued.** A folder download that breaks off goes on where it stopped, however large
+  it is, in browsers and with `curl -C -`. If anything in it changed in the meantime, the browser gets the new ZIP from the
+  start, never a mix of both. Continuing isn't counted as another download.
+- Revoking, disabling or rotating a share link now also stops downloads that are already running. Before, they ran to their
+  end.
+
+### S3 gateway
+
+#### A bucket lists its vault's files as they are
+
+A bucket now reads its vault at every request. Before, a listing was served from a copy of the vault's file list that
+was filled in the first time each file was seen and never corrected, and for some vaults it was filled from the wrong
+source. What that fixes:
+
+- **Vaults whose upstream objects have opaque names are listed by path.** A bucket bound to such a vault listed the
+  provider's object names (`o/…`) instead of the files, left out every file that wasn't uploaded yet, and listed
+  nothing under a folder. It now lists every file under its path, uploaded or not, on the server's disk or only in the
+  upstream bucket. An object name is no key: it is never listed and nothing is read by it.
+- **Changes made elsewhere show at once.** A file added, replaced, renamed, moved or deleted through the mount, the web
+  console, the CLI or a sync is right in the next LIST, HEAD and GET, in local and remote-backed buckets alike. Before,
+  a replaced file kept the size and ETag it was first listed with while GET sent the new content (a film listed
+  while it was still being copied in stayed an empty file), and a renamed file stayed listed under its old name as
+  well.
+- **LIST, HEAD and GET agree** on an object's size, ETag and modification time.
+- A web upload in progress is no longer listed as an object (`.upload-http-….part`).
+
+The upgrade removes what earlier listings stored, including the object names listed for opaque vaults; nothing has
+to be done, and no bucket has to be bound again.
+
+What changes for S3 clients:
+
+- **ETags of files that were not written through the gateway.** Such a file has an ETag of the form `"vh-meta-…"`,
+  which names the file's current content and is not a checksum. It now changes whenever the file is written again, and
+  the upgrade gives every such file a new one, once. Clients that cache by ETag fetch those objects again; rclone and the
+  AWS tools compare size and modification time for them, as before.
+- **What a PUT stated holds for the file that PUT wrote.** The MD5 ETag, `Content-Type`, storage class and `x-amz-meta-*`
+  headers of an upload are answered until the file's content is replaced on another surface. From then on the object
+  answers as a file that was never uploaded through the gateway, with no `x-amz-meta-*` headers, instead of with the
+  replaced file's checksum and metadata, which made clients reject the download as corrupt. A key rotation keeps them.
+- **Remote-backed buckets whose upstream keys are paths.** A file that was not uploaded through the gateway answered
+  with the provider's ETag there. For a vault that encrypts before upload that is the checksum of the encrypted
+  object, not of what a client downloads. Such files now answer with a `vh-meta` ETag, as in a local bucket. Objects
+  that only the provider has keep the provider's ETag.
+- `vh s3-gateway bucket backfill <bucket>` has nothing left to fill in and says so. With `--calculate-etags` it still
+  reads existing local files once and records their plaintext MD5 as their ETag.
+
+[What A Bucket Holds](/s3-gateway/semantics#what-a-bucket-holds) describes the rules.
+
+#### GET sends an object as it is read
+
+A `GetObject` answer is no longer built in memory. The gateway now sends an object as it reads it from the encrypted
+file, 256 KiB at a time, whatever the object's size and whatever range was asked for, and stops reading the moment the
+client closes the connection. Before, every answer was read into memory in full and then copied once more: a 2 GiB
+range cost 4 GiB, and a client that asked for large ranges of a large object could exhaust the server's memory.
+
+Measured with a 50 GB film read through `rclone mount` (rclone 1.60, its default settings) on a server limited to 8 GB:
+
+| | 1.42.0 | This release |
+| --- | --- | --- |
+| Reading the film from its start | the server was stopped by the memory limit after about 50 seconds | 290 MiB/s |
+| Server memory while reading | grew with every request, past 8 GB | 71 MiB |
+| A seek (median, slowest of 24) | 0.9 s, 4.8 s | 30 ms, 62 ms |
+| Four viewers at 120 Mbit/s who each jump every 5 seconds | each fell behind 4 to 5 seconds in a minute | none fell behind |
+
+That makes a vault usable as the library of a media server on **another machine**: it mounts the vault read-only with
+`rclone mount` and a key that can only read the vaults you select, and nothing of the vault is stored there.
+[Serve A Media Library From A Vault](/vaults/media-library#a-media-server-on-another-machine) has the key, the rclone
+systemd unit, the check that keeps the media server from starting without the mount, and the settings measured.
+
+What else changes for S3 clients:
+
+- **An object damaged on disk.** Each chunk is authenticated before it is sent. Damage found after the answer has begun
+  ends the connection short of the announced `Content-Length`, so the client reports a failed download; the server's
+  log names the object. Damage in the first 256 KiB is still answered with `500 InternalError`. No unverified byte is
+  sent in either case, and a short answer is never passed off as the object.
+- **More requests at once.** The gateway serves one connection per worker and had two workers on a server of up to
+  five processor cores, nine on one of 18. Two viewers could hold both, and a third request then waited until one of
+  them finished: four viewers behind one rclone mount stopped altogether. The gateway now has at least 16 workers.
+- **Idle and stalled connections are closed after 60 seconds.** A connection that sends no request, an upload that
+  stops, or a client that stops reading its answer for 60 seconds is closed. This was the intent before, but the
+  timeout never took effect, and such a connection kept its worker until the client went away. A paused player is
+  unaffected: its mount asks again from where it stopped when playback resumes.
+- **A key's last use is recorded once a minute**, not on every request: `vh s3-gateway creds list` is accurate to the
+  minute. That write was more than half of the database time of a ranged GET.
+- **A conditional GET checks both rights first.** A key that may read an object's metadata but not its content gets
+  `403 AccessDenied` for a GET with `If-None-Match` or `If-Match`; before it could get `304` or `412`.
+
+Unchanged: status codes, `Content-Range`, ETags, conditional requests, metadata headers, the answers for archived and
+unavailable objects, and budgets and usage accounting. A whole object in the format older versions wrote is still
+authenticated in full before its first byte is sent. Two reads still build the object in memory: an object that exists
+only upstream and has no file in the vault yet, and the source of a `CopyObject`.
+
+### Storage
+
+- A file that is still being copied into a cloud vault through the mount is left to the next sync pass. A pass that
+  started meanwhile could send an empty object for it, or log `Key version mismatch` and end as failed.
+- A file that changes while a pass works through earlier uploads is sent as it is when its turn comes, instead of
+  failing the pass.
+
 <!-- vl-release:entry version=1.42.0 -->
 ## 1.42.0 — A vault as a media library, and an idle server that stays idle
 
