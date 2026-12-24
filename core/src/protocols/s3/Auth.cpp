@@ -175,7 +175,7 @@ AuthContext Authenticator::authenticate(const vl::sigv4::VerificationInput& inpu
     std::string signingRegion;
     if (const auto parsed = vl::sigv4::parseAuthorization(input, parseOptions)) signingRegion = parsed->credential.region;
 
-    credentials().markUsed(secret.credential.id);
+    credentials().markUsed(secret.credential);
     return {
         .user = std::move(user),
         .credential = secret.credential,

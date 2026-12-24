@@ -45,7 +45,10 @@ public:
     bool revokeCredential(const std::string& accessKeyOrName, std::optional<uint32_t> userId = std::nullopt) const;
 
     std::optional<GatewaySecret> findEnabledSecret(const std::string& accessKey) const;
-    void markUsed(uint32_t credentialId) const;
+    // Records that the credential was used, to the minute: a player sends a request every few megabytes, and a
+    // row rewritten for each of them is a disk flush for each. `credential` is the row as it was just read.
+    static constexpr std::time_t kLastUsedResolutionSeconds = 60;
+    void markUsed(const db::query::s3::GatewayCredential& credential) const;
 
     static std::string generateAccessKey();
     static std::string generateSecretKey();

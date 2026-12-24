@@ -2668,7 +2668,7 @@ TEST_F(S3GatewayDbTest, MultipartPartsAreSealedAtRestWithPlaintextEtagsAndSizes)
     EXPECT_EQ(state.size_bytes, whole.size());
     EXPECT_EQ(state.part_count, 3u);
     const auto body = objects.getObject(bucket, key);
-    EXPECT_EQ(body.bytes, whole);
+    EXPECT_EQ(body.bytes(), whole);
     EXPECT_TRUE(vh::db::query::s3::Gateway::listMultipartParts(uploadId).empty());
     std::filesystem::remove_all(vh::protocols::s3::MultipartStore::partRoot());
 }
@@ -2714,7 +2714,7 @@ TEST_F(S3GatewayDbTest, MultipartUploadSurvivesARestart) {
 
     const vh::protocols::s3::MultipartStore after;
     (void)after.completeUpload(bucket, key, uploadId, {});
-    EXPECT_EQ(objects.getObject(bucket, key).bytes, whole);
+    EXPECT_EQ(objects.getObject(bucket, key).bytes(), whole);
     std::filesystem::remove_all(vh::protocols::s3::MultipartStore::partRoot());
 }
 
@@ -2771,7 +2771,7 @@ TEST_F(S3GatewayDbTest, TamperedOrSwappedPartFailsCompleteAndKeepsTheUpload) {
     (void)store.completeUpload(bucket, key, uploadId, {});
     std::vector<uint8_t> whole = one;
     whole.insert(whole.end(), two.begin(), two.end());
-    EXPECT_EQ(objects.getObject(bucket, key).bytes, whole);
+    EXPECT_EQ(objects.getObject(bucket, key).bytes(), whole);
     std::filesystem::remove_all(vh::protocols::s3::MultipartStore::partRoot());
 }
 
@@ -2850,7 +2850,7 @@ TEST_F(S3GatewayDbTest, LegacyPlaintextPartsAreSealedAndStrayStagingIsRemoved) {
     EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(vaultId, key));
     const auto state = store.completeUpload(bucket, key, uploadId, {{1, sealed.etag}});
     EXPECT_EQ(state.etag, vh::protocols::s3::ObjectStore::multipartEtag({md5Of(good)}));
-    EXPECT_EQ(objects.getObject(bucket, key).bytes, good);
+    EXPECT_EQ(objects.getObject(bucket, key).bytes(), good);
 
     // A plaintext part the startup sweep didn't reach (vault not loaded then) is sealed by Complete.
     const std::string key2 = "legacy-late.bin";
@@ -2859,7 +2859,7 @@ TEST_F(S3GatewayDbTest, LegacyPlaintextPartsAreSealedAndStrayStagingIsRemoved) {
     const auto latePath = legacyPart(lateUpload, 1, late, md5Of(late));
     (void)store.completeUpload(bucket, key2, lateUpload, {});
     EXPECT_FALSE(std::filesystem::exists(latePath));
-    EXPECT_EQ(objects.getObject(bucket, key2).bytes, late);
+    EXPECT_EQ(objects.getObject(bucket, key2).bytes(), late);
     std::filesystem::remove_all(vh::protocols::s3::MultipartStore::partRoot());
 }
 
@@ -2944,7 +2944,7 @@ TEST_F(S3GatewayDbTest, StagedRequestBodiesAreCiphertextAndSweptAtStartup) {
     service.stop();
 
     const auto objects = vh::protocols::s3::ObjectStore{};
-    EXPECT_EQ(objects.getObject(objects.resolveBucket(bucketName, admin), "staged.txt").bytes, plain);
+    EXPECT_EQ(objects.getObject(objects.resolveBucket(bucketName, admin), "staged.txt").bytes(), plain);
     std::error_code ec;
     EXPECT_TRUE(std::filesystem::is_empty(root, ec) || !std::filesystem::exists(root));
 

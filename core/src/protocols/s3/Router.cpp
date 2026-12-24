@@ -5,6 +5,7 @@
 #include "crypto/ScratchFile.hpp"
 #include "fs/PlaintextSource.hpp"
 #include "rbac/identities/User.hpp"
+#include "log/Redact.hpp"
 #include "log/Registry.hpp"
 #include "protocols/s3/Listing.hpp"
 #include "protocols/s3/RequestBody.hpp"
@@ -1067,6 +1068,33 @@ Router::Response Router::route(Request&& request) const {
 }
 
 Router::Response Router::route(Request&& request, BodyPayload payload) const {
+    Request asked{request.method(), request.target(), request.version()};
+    asked.keep_alive(request.keep_alive());
+    auto answered = answer(std::move(request), std::move(payload));
+    if (!answered.stream) return std::move(answered.response);
+
+    auto& [content, finish] = *answered.stream;
+    std::vector<uint8_t> bytes;
+    try {
+        bytes = content.bytes();
+    } catch (const std::exception& e) {
+        // The session has sent the status line by now and can only close the connection; here it is still an answer.
+        if (finish) finish(false, true);
+        log::Registry::runtime()->error("[S3Gateway] Request failed: {}", e.what());
+        return errorResponse(asked, S3Error{"InternalError", e.what(), http::status::internal_server_error,
+                                            std::string(asked.target())},
+                             std::string(answered.response["x-amz-request-id"]));
+    }
+    if (finish) finish(true, false);
+    answered.response.body().assign(bytes.begin(), bytes.end());
+    return std::move(answered.response);
+}
+
+Router::Answer Router::answer(Request&& request) const {
+    return answer(std::move(request), BodyPayload{});
+}
+
+Router::Answer Router::answer(Request&& request, BodyPayload payload) const {
     // design/core/identity-gates.md: the gateway can't ask a person; a protected vault answers only when it allows it.
     const auth::identity::SurfaceScope identitySurface(auth::identity::Surface::S3);
     const auto rid = requestId();
@@ -1091,9 +1119,9 @@ Router::Response Router::route(Request&& request, BodyPayload payload) const {
         const auto auth = auth_.authenticate(verificationInput(request, request.body(), payload.sha256_hex),
                                              signedChunks ? &chain : nullptr);
         if (signedChunks) decode(std::move(chain));
-        auto response = routeAuthenticated(std::move(request), auth, rid, payload);
-        response.set("x-amz-request-id", rid);
-        return response;
+        auto answered = routeAuthenticated(std::move(request), auth, rid, payload);
+        answered.response.set("x-amz-request-id", rid);
+        return answered;
     } catch (const S3Error& e) {
         return errorResponse(request, e, rid);
     } catch (const storage::s3::RequestBudgetExceeded& e) {
@@ -1127,7 +1155,7 @@ Router::Response Router::errorResponse(const Request& request, const S3Error& er
     return response;
 }
 
-Router::Response Router::routeAuthenticated(
+Router::Answer Router::routeAuthenticated(
     Request&& request,
     const AuthContext& auth,
     const std::string& rid,
@@ -1493,103 +1521,107 @@ Router::Response Router::routeAuthenticated(
     }
 
     if (request.method() == http::verb::get) {
-        const auto state = objects_.headObject(bucket, parsed.key);
-        enforceIfMatch(request, state, parsed.key);
-        if (ifNoneMatchMatches(request, state)) return notModifiedResponse(request, state);
+        constexpr auto kGet = storage::s3::pricing::S3GatewayOperation::GetObject;
+        auto lookup = objects_.lookupObject(bucket, parsed.key);
+        enforceIfMatch(request, lookup.state, parsed.key);
+        if (ifNoneMatchMatches(request, lookup.state)) return notModifiedResponse(request, lookup.state);
         const auto range = parseRange(request);
-        const auto localMaterialized = hasLocalMaterializedObject(bucket, parsed.key);
+        const bool localMaterialized = parsed.key.back() == '/' || lookup.file != nullptr;
         std::optional<GatewayBudgetReservation> budget;
         if (ObjectStore::isRemoteBacked(bucket) && !localMaterialized) {
             GatewayUsage expected;
             expected.get_requests = 1;
-            expected.downloaded_bytes = state.size_bytes;
+            expected.downloaded_bytes = lookup.state.size_bytes;
             expected.touched_upstream = true;
             expected.source = "remote_download";
-            budget = preflightGatewayBudget(
-                bucket,
-                auth,
-                rid,
-                storage::s3::pricing::S3GatewayOperation::GetObject,
-                expected,
-                false,
-                state.storage_class,
-                parsed.key);
+            budget = preflightGatewayBudget(bucket, auth, rid, kGet, expected, false, lookup.state.storage_class,
+                                            parsed.key);
         } else {
-            budget = preflightSyntheticGatewayBudget(
-                bucket,
-                auth,
-                rid,
-                storage::s3::pricing::S3GatewayOperation::GetObject,
-                0,
-                state.size_bytes,
-                1,
-                state.storage_class,
-                parsed.key,
-                localUsageSource(bucket));
+            budget = preflightSyntheticGatewayBudget(bucket, auth, rid, kGet, 0, lookup.state.size_bytes, 1,
+                                                     lookup.state.storage_class, parsed.key, localUsageSource(bucket));
         }
+
+        // What the request costs upstream is captured on this thread (the session's) until it is known: until the
+        // object is open, or, for a reader that fetches from the bucket while its bytes are sent, until the answer
+        // has ended. An entry nothing settled is released with its last reference.
+        struct OpenUsage {
+            std::optional<storage::ScopedS3RequestUsageCapture> capture;
+            std::optional<GatewayBudgetReservation> budget;
+            bool settled{};
+            ~OpenUsage() {
+                if (!settled) releaseGatewayBudget(budget);
+            }
+        };
+        const auto open = std::make_shared<OpenUsage>();
+        open->budget = std::move(budget);
+        if (const auto cloud = ObjectStore::cloudEngine(bucket))
+            open->capture.emplace(*cloud, requestBudgetForBucket(bucket));
+
         ObjectBody object;
-        std::optional<std::string> finalBudgetCost;
         try {
-            auto captured = executeWithActualUsageCapture(
-                bucket,
-                auth,
-                rid,
-                storage::s3::pricing::S3GatewayOperation::GetObject,
-                [&] {
-                    return objects_.getObject(bucket, parsed.key, range);
-                });
-            object = std::move(captured.first);
-            auto actual = captured.second;
+            object = objects_.getObject(bucket, parsed.key, std::move(lookup), range);
+        } catch (const storage::s3::RequestBudgetExceeded& e) {
+            throw requestBudgetExceededForGateway(e, bucket, auth, rid, kGet);
+        }
+
+        // The budget entry follows what the request really used upstream, as it did when the body was read first.
+        const auto settle = [open, bucket, auth, rid, key = parsed.key, size = object.state.size_bytes,
+                             storageClass = object.state.storage_class] {
+            auto actual = open->capture ? open->capture->usage() : GatewayUsage{};
+            std::optional<std::string> finalBudgetCost;
             if (actual.touched_upstream) {
                 actual.source = actual.source.empty() ? "remote_download" : actual.source;
-                finalBudgetCost = estimatedCostForGatewayUsage(bucket, actual, object.state.storage_class);
-                if (!budget) {
-                    budget = preflightGatewayBudget(
-                        bucket,
-                        auth,
-                        rid,
-                        storage::s3::pricing::S3GatewayOperation::GetObject,
-                        actual,
-                        false,
-                        object.state.storage_class,
-                        parsed.key);
-                }
-            } else if (budget && !budget->request.synthetic) {
-                releaseGatewayBudget(budget);
-                budget = preflightSyntheticGatewayBudget(
-                    bucket,
-                    auth,
-                    rid,
-                    storage::s3::pricing::S3GatewayOperation::GetObject,
-                    0,
-                    object.state.size_bytes,
-                    1,
-                    object.state.storage_class,
-                    parsed.key,
-                    localUsageSource(bucket));
+                finalBudgetCost = estimatedCostForGatewayUsage(bucket, actual, storageClass);
+                if (!open->budget)
+                    open->budget = preflightGatewayBudget(bucket, auth, rid, kGet, actual, false, storageClass, key);
+            } else if (open->budget && !open->budget->request.synthetic) {
+                releaseGatewayBudget(open->budget);
+                open->budget.reset();
+                open->budget = preflightSyntheticGatewayBudget(bucket, auth, rid, kGet, 0, size, 1, storageClass, key,
+                                                               localUsageSource(bucket));
             }
-        } catch (...) {
-            releaseGatewayBudget(budget);
-            throw;
-        }
-        auto response = makeResponse(
-            request,
-            range ? http::status::partial_content : http::status::ok,
-            std::string(object.bytes.begin(), object.bytes.end()),
-            object.state.content_type.value_or("application/octet-stream"));
+            commitGatewayBudget(open->budget, finalBudgetCost);
+            open->settled = true;
+        };
+
+        Response response{range ? http::status::partial_content : http::status::ok, request.version()};
+        response.set(http::field::server, "VaulthallaS3Gateway");
+        response.set(http::field::content_type, object.state.content_type.value_or("application/octet-stream"));
+        response.set(http::field::cache_control, Router::kCacheControl);
+        response.keep_alive(request.keep_alive());
         response.set(http::field::etag, object.state.etag);
         response.set(http::field::last_modified, xml::httpDate(object.state.last_modified));
         if (object.content_range) {
             const auto [first, last] = *object.content_range;
             response.set(http::field::content_range,
                          "bytes " + std::to_string(first) + "-" + std::to_string(last) + "/" +
-                         std::to_string(object.state.size_bytes));
+                         std::to_string(object.size_bytes));
         }
         for (const auto& [name, value] : object.metadata)
             response.set("x-amz-meta-" + name, value);
-        response.prepare_payload();
-        commitGatewayBudget(budget, finalBudgetCost);
-        return response;
+        response.content_length(object.content.length);
+
+        Answer answered{std::move(response)};
+        if (object.content.length == 0) {
+            settle();
+            return answered;
+        }
+        answered.stream.emplace();
+        if (object.content.reads_upstream) {
+            answered.stream->finish = [open, settle, bucket, key = parsed.key](const bool, const bool failed) {
+                if (failed) return;   // as when reading it failed before the answer: nothing is charged
+                try {
+                    settle();
+                } catch (const std::exception& e) {
+                    log::Registry::runtime()->warn("[S3Gateway] Budget entry for GET {}/{} not recorded: {}",
+                                                   bucket.bucket_name, log::path(key), e.what());
+                }
+            };
+        } else {
+            settle();
+        }
+        answered.stream->content = std::move(object.content);
+        return answered;
     }
 
     if (request.method() == http::verb::put) {

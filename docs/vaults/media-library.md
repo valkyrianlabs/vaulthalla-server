@@ -1,7 +1,7 @@
 ---
 title: Serve A Media Library From A Vault
 navTitle: Media Library (Jellyfin, Plex)
-description: Use a vault as the library of Jellyfin or another media server on the same Linux host - how the mount streams films without copying them, the read-only service account, keeping the library on the server's disk, what a freed or archived film means, and the Jellyfin and Plex settings worth changing.
+description: Use a vault as the library of Jellyfin or another media server, on the same Linux host or on another machine - how the mount streams films without copying them, the read-only service account, keeping the library on the server's disk, what a freed or archived film means, the Jellyfin and Plex settings worth changing, and a read-only rclone mount over the S3 gateway for a media server elsewhere.
 order: 207
 status: published
 tags:
@@ -10,11 +10,15 @@ tags:
   - media
   - jellyfin
   - plex
+  - rclone
+  - s3-gateway
 ---
 
 # Serve A Media Library From A Vault
 
 A media server on the same Linux host can use a vault as its library: point it at `/mnt/vaulthalla/<vault>` (the folder carries the vault's FUSE name, which `vh vault info <vault>` shows) and the films exist once, encrypted on disk and, for an S3 vault, archived in its bucket. This page uses Jellyfin as the example and has the settings for Plex as well; both were run against the mount. Everything in it holds for any program that only reads files, such as Emby, Kodi, `mpv` or `ffmpeg`.
+
+A media server on **another machine** reads the same vault over the S3 gateway, through a read-only `rclone` mount; see [A Media Server On Another Machine](#a-media-server-on-another-machine). The vault's files and keys then stay on the Vaulthalla server alone.
 
 :::toc[On this page]{depth="2" theme="compact"}
 :::
@@ -166,6 +170,152 @@ Plex Media Server reads a library on the mount the same way. Give its Linux user
 - Keep Plex's data directory, with its database, on a normal disk outside the vault, as it is by default.
 
 For films of your own, a library of the type **Other Videos** (agent **Plex Personal Media**) looks nothing up online. In a container, the account belongs to the uid the Plex process has on the host, not to the root user the container starts as.
+
+## A Media Server On Another Machine
+
+When the media server runs somewhere else, a second VM for instance that also runs programs you don't want near the vault, give that machine a read-only view instead of the vault: it mounts the vault with `rclone mount` over the [S3 gateway](/s3-gateway), with a key that can only read the vaults you select. Nothing of the vault is stored on that machine, and the key can't change or delete a film.
+
+This needs a Vaulthalla newer than 1.42.0. Older servers built every answer in memory, and what rclone asks for by default, the rest of the film, can exhaust it.
+
+The gateway sends a film as it reads it, 256 KiB at a time, whatever the film's size, and stops reading the moment the client closes the connection, which `rclone` does at every seek. A film in the current content format is authenticated chunk by chunk as it is sent, as on the mount.
+
+### On The Vaulthalla Server
+
+Turn the gateway on, expose the vault as a bucket, and create an account and a key for the media server:
+
+```bash
+vh s3-gateway enable
+vh s3-gateway bucket bind films --vault films --owner <owner> --mode local
+
+vh user create jellyfin --role unprivileged
+vh vault role assign films reader --user jellyfin --owner <owner>
+
+vh s3-gateway creds create jellyfin-remote --user jellyfin \
+  --scope vault-allowlist --default-role reader --selected-vault <vault id> --json
+```
+
+The key acts as the account `jellyfin` and can never do more than that account may: the account's `reader` role on the vault is the ceiling, and the key's own `reader` role and vault list narrow it to the vaults you name. For several vaults, bind each as a bucket, assign the role in each, and repeat `--selected-vault`. `--mode local` is for a vault on the server's disk; a vault backed by a bucket takes `remote_cache` ([Buckets](/s3-gateway/buckets)). The secret is printed once; `vh s3-gateway creds revoke <access key>` ends the access at the next request. If the account exists already from [Give The Media Server Its Own Account](#give-the-media-server-its-own-account), reuse it.
+
+The gateway listens on the server itself and speaks plain HTTP. Another machine reaches it over HTTPS, through the S3 hostname of the managed web server: [Managed Nginx S3-Domain Endpoint](/s3-gateway/setup#managed-nginx-s3-domain-endpoint). That proxy already passes a film through as it arrives, without storing it.
+
+Keep the library on the server's disk, as [above](#keep-the-library-on-the-servers-disk): a film that is only in the bucket is downloaded whole before the gateway can send its first byte.
+
+### On The Media Server's Machine
+
+Install `rclone` and `fuse3` (Ubuntu 24.04 has rclone 1.60, which this was measured with), and store the key where only the media server's user can read it:
+
+```bash
+sudo apt install rclone fuse3
+sudo install -d -m 0755 /etc/rclone
+sudo install -o jellyfin -g jellyfin -m 0600 /dev/null /etc/rclone/vaulthalla.conf
+sudo install -d -o jellyfin -g jellyfin -m 0750 /srv/media/films
+sudoedit /etc/rclone/vaulthalla.conf
+```
+
+```ini
+[vaulthalla]
+type = s3
+provider = Other
+access_key_id = VH...
+secret_access_key = ...
+endpoint = https://s3.vaulthalla.example.com
+region = us-east-1
+force_path_style = true
+```
+
+Mount the bucket with a systemd unit that runs as the media server's own user, `/etc/systemd/system/rclone-films.service`:
+
+```ini
+[Unit]
+Description=Films vault, read-only (rclone)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=notify
+User=jellyfin
+Group=jellyfin
+ExecStart=/usr/bin/rclone mount vaulthalla:films /srv/media/films \
+    --config /etc/rclone/vaulthalla.conf \
+    --read-only \
+    --use-server-modtime
+ExecStopPost=-/usr/bin/fusermount3 -uz /srv/media/films
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
+```
+
+- **The mount belongs to the media server's user and to nobody else.** Without `--allow-other`, only that user can enter it; root gets `Permission denied`. So no other program on the machine sees the library, and `/etc/fuse.conf` needs no `user_allow_other`.
+- **`Type=notify`** makes the unit count as started only once the mount is there. `ExecStopPost` clears what a crashed rclone leaves behind, a mount point that answers `Transport endpoint is not connected`, so that the restart can mount again. `SuccessExitStatus=143` is how rclone 1.60 ends on an ordinary stop.
+- **`--read-only`** refuses writes on that machine before they are sent; the key would refuse them anyway.
+
+Then start the media server only while the mount is there, as for a mount on the same host. For Jellyfin:
+
+```bash
+sudo systemctl edit jellyfin
+```
+
+```ini
+[Unit]
+After=rclone-films.service
+BindsTo=rclone-films.service
+
+[Service]
+ExecStartPre=/bin/sh -c 'grep -q " /srv/media/films .* - fuse.rclone " /proc/self/mountinfo'
+Restart=on-failure
+RestartSec=10
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now rclone-films.service
+sudo systemctl add-wants rclone-films.service jellyfin.service
+sudo systemctl restart jellyfin
+```
+
+`BindsTo` stops Jellyfin whenever the mount's unit stops or fails, and the `add-wants` line starts it again with the mount. `ExecStartPre` reads the kernel's mount table and never enters the mount, so it works as root and cannot hang. Point the library at `/srv/media/films` and apply the [Jellyfin settings](#jellyfin-settings-worth-changing) above; they hold here too.
+
+### The rclone Settings That Matter
+
+Measured with rclone 1.60 and one 50 GB film, on a server with 8 GB of memory sized as four CPU cores. rclone ran on the server's own machine, so the figures show what the server costs, without a network in between:
+
+::docs-table[A 50 GB film through the rclone mount]{kind="generic"}
+| | Measured |
+| --- | --- |
+| First byte of a film just opened | 0.3 s |
+| `ffprobe` of the film | 0.3 s |
+| A seek to a random position (24 of them) | 30 ms median, 62 ms the slowest |
+| Reading from the start | 290 MiB/s |
+| Four viewers at 120 Mbit/s, each jumping every 5 seconds | none fell behind; the slowest single read took 0.16 s |
+| A new request while four viewers play | 17 ms median, 0.14 s the slowest |
+| Server memory, four viewers | 71 MiB in all |
+::
+
+Through an HTTPS proxy set up like the managed web server's S3 endpoint, the same run read from the start at 226 MiB/s and was otherwise the same within a few milliseconds per request.
+
+- **Leave rclone's read settings at their defaults.** With them a film being played is one request, which the gateway answers for as long as the player reads on and drops when it seeks. `--vfs-read-chunk-size 16M --vfs-read-chunk-size-limit 16M`, the usual advice for S3 servers that answer large ranges badly, turns that into a request for every 16 MiB, and each request has to be signed, checked and looked up: reading from the start fell from 290 to 200 MiB/s and `ffprobe` took more than twice as long. The server's memory is the same either way.
+- **`--use-server-modtime`** takes a file's time from the listing. Without it rclone asks once more for every file it lists with its time, so a library scan costs a request per film on top of the listing.
+- **No `--vfs-cache-mode`.** With the default (`off`), nothing that is read is stored on the media server's machine. `full` would keep copies of what was played on its disk, which is what this setup avoids.
+- **A new film appears within five minutes.** rclone cannot be told of changes by an S3 server; it lists a folder again once its listing is older than `--dir-cache-time` (5 minutes by default).
+- **A paused player costs the server nothing.** The gateway closes a connection that has taken no data for 60 seconds, and rclone asks again from the same position when playback resumes (0.3 s for the next 64 MiB, measured after a pause of 75 seconds). rclone's log then has a line `low level retry 1/10: unexpected EOF`, which is this and nothing else.
+- **About sixteen films at once.** A film being played holds one of the gateway's connections, of which it serves at least 16 at a time; further requests wait for one to end.
+
+:::callout[Don't change the library while it is mounted, for now]{variant="warning"}
+The gateway's listing does not yet follow changes that are made to a vault outside the gateway. A film that is still being copied into the vault when the bucket is listed stays at that partial size in the listing, and plays short or not at all. A film replaced under the same name keeps its old size, and a renamed film stays listed under its old name as well. Until that is fixed, stop the mount's unit before you add films (`systemctl stop rclone-films`, which stops the media server with it), start it when the copy is complete, and don't rename or replace a film the mount has listed.
+:::
+
+### When The Vaulthalla Server Is Away
+
+The mount stays, and so does the media server: rclone does not exit when it cannot reach the server, and it needs neither a remount nor a restart when the server is back. Measured with rclone 1.60 and its default of ten retries:
+
+- **A restart or an upgrade of Vaulthalla** (the server away for 42 seconds): a film being played stood still for 51 seconds and went on from the same position, without an error.
+- **While the server is away,** a folder listed in the last five minutes is still answered from rclone's memory. Any other folder, and any file that is opened, answers `Input/output error` after about 100 seconds. A folder never looks empty, so a scan during an outage fails; it does not find an empty library.
+- **A film that is being read** when the server goes away for longer waits, and gets `Input/output error` after about 8 minutes. The player cannot be stopped during that wait except by stopping the mount (`systemctl restart rclone-films`, which restarts the media server with it).
+- **When the server is back,** the next listing and the next read work at once.
+- **A mount started while the server is away** comes up all the same, answers with the same errors, and works once the server is there. The two machines can boot in either order.
 
 ## Limits
 

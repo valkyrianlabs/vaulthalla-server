@@ -27,6 +27,7 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "storage/RemoteRangedReader.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/provider/admin/Admin.hpp"
 #include "sync/model/Action.hpp"
@@ -530,28 +531,67 @@ db::query::s3::ObjectState ObjectStore::headObject(const ResolvedBucket& bucket,
     throw noSuchKey(key);
 }
 
+ObjectLookup ObjectStore::lookupObject(const ResolvedBucket& bucket, const std::string& key) const {
+    const auto vaultPath = keyToVaultPath(key);
+    const auto objectKey = vaultPathToKey(vaultPath);
+
+    // Read once, then decide: the two checks and the state used to read these rows five times between them.
+    auto state = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey);
+    auto file = db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath);
+    const bool exists = state.has_value() || file != nullptr;
+    requireS3Permission(bucket, vaultPath, S3Action::HeadObject, exists);
+    requireS3Permission(bucket, vaultPath, S3Action::GetObject, exists);
+
+    if (!state && file) state = stateOfFile(bucket, vaultPath, file);
+    if (!state && isRemoteBacked(bucket)) {
+        backfillRemoteObjectState(bucket);
+        state = db::query::s3::Gateway::getObjectState(bucket.vault_id, objectKey);
+    }
+    if (!state) throw noSuchKey(key);
+    return {.state = std::move(*state), .file = std::move(file)};
+}
+
 ObjectBody ObjectStore::getObject(
     const ResolvedBucket& bucket,
     const std::string& key,
     const std::optional<ByteRange> range) const {
+    return getObject(bucket, key, lookupObject(bucket, key), range);
+}
+
+ObjectBody ObjectStore::getObject(
+    const ResolvedBucket& bucket,
+    const std::string& key,
+    ObjectLookup lookup,
+    const std::optional<ByteRange> range) const {
     const auto vaultPath = keyToVaultPath(key);
-    requireS3Permission(bucket, vaultPath, S3Action::GetObject);
-    auto state = headObject(bucket, key);
-    auto metadata = db::query::s3::Gateway::listObjectMetadata(bucket.vault_id, vaultPathToKey(vaultPath));
+    ObjectBody out{
+        .state = std::move(lookup.state),
+        .metadata = db::query::s3::Gateway::listObjectMetadata(bucket.vault_id, vaultPathToKey(vaultPath)),
+        .content = {},
+        .size_bytes = 0,
+        .content_range = std::nullopt
+    };
+
+    if (isDirectoryMarker(key)) {
+        if (range) throw invalidRange(key);
+        return out;
+    }
+    if (lookup.file) {
+        auto body = openFileObject(bucket.engine, lookup.file, key, range);
+        out.content = std::move(body.content);
+        out.size_bytes = lookup.file->size_bytes;
+        out.content_range = body.content_range;
+        return out;
+    }
+
+    // An object only the vault's bucket has: no row, so no reader. It is downloaded and decrypted whole, in memory,
+    // as it always was (the upstream request budget bounds it); reading it in pieces is a change of its own.
+    // (opaque_v1: an object exists only as a file's, and every file has a row; nothing to read past the database.)
+    const auto cloud = cloudEngine(bucket);
+    if (!cloud || cloud->opaqueLayout()) throw noSuchKey(key);
 
     std::vector<uint8_t> bytes;
-    if (isDirectoryMarker(key)) {
-        bytes = {};
-    } else if (const auto file = db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath)) {
-        auto body = readFileObject(bucket.engine, file, key, range);
-        return {
-            .state = std::move(state),
-            .metadata = std::move(metadata),
-            .bytes = std::move(body.bytes),
-            .content_range = body.content_range
-        };
-    } else if (const auto cloud = cloudEngine(bucket); cloud && !cloud->opaqueLayout()) {
-        // (opaque_v1: an object exists only as a file's, and every file has a row; nothing to read past the database.)
+    {
         const storage::Remote* from = nullptr;
         std::vector<uint8_t> remotePayload;
         try {
@@ -565,48 +605,39 @@ ObjectBody ObjectStore::getObject(
             throw noSuchKey(key);
         }
         bytes = cloud->decryptRemotePayload(*from, vaultPath, remotePayload);
-        if (shouldMaterializeRemoteObject(bucket, cloud)) {
-            try {
-                ensureParentDirectories(bucket, vaultPath);
-                fs::Filesystem::createFile({
-                    .path = vaultPath,
-                    .fuse_path = bucket.engine->vaultPathToFusePath(vaultPath),
-                    .buffer = bytes,
-                    .engine = bucket.engine,
-                    .user = bucket.actor,
-                    .overwrite = true
-                });
-            } catch (const std::exception& e) {
-                log::Registry::cloud()->warn(
-                    "[S3Gateway] Remote-cache materialization failed for vault {} key {}: {}",
-                    bucket.vault_id,
-                    log::path(vaultPath),
-                    e.what());
-            }
+    }
+    if (shouldMaterializeRemoteObject(bucket, cloud)) {
+        try {
+            ensureParentDirectories(bucket, vaultPath);
+            fs::Filesystem::createFile({
+                .path = vaultPath,
+                .fuse_path = bucket.engine->vaultPathToFusePath(vaultPath),
+                .buffer = bytes,
+                .engine = bucket.engine,
+                .user = bucket.actor,
+                .overwrite = true
+            });
+        } catch (const std::exception& e) {
+            log::Registry::cloud()->warn(
+                "[S3Gateway] Remote-cache materialization failed for vault {} key {}: {}",
+                bucket.vault_id,
+                log::path(vaultPath),
+                e.what());
         }
-    } else {
-        throw noSuchKey(key);
     }
 
-    std::optional<std::pair<uint64_t, uint64_t>> actualRange;
+    out.size_bytes = bytes.size();
     if (range) {
         if (bytes.empty()) throw invalidRange(key);
-
         const auto resolved = protocols::http::range::resolve(*range, bytes.size());
         if (!resolved) throw invalidRange(key);
-        const auto first = resolved->first;
-        const auto last = resolved->last;
-        bytes = std::vector<uint8_t>(bytes.begin() + static_cast<std::ptrdiff_t>(first),
-                                     bytes.begin() + static_cast<std::ptrdiff_t>(last + 1));
-        actualRange = std::make_pair(first, last);
+        bytes.erase(bytes.begin(), bytes.begin() + static_cast<std::ptrdiff_t>(resolved->first));
+        bytes.resize(static_cast<std::size_t>(resolved->length()));
+        out.content_range = std::make_pair(resolved->first, resolved->last);
     }
-
-    return {
-        .state = std::move(state),
-        .metadata = std::move(metadata),
-        .bytes = std::move(bytes),
-        .content_range = actualRange
-    };
+    out.content.length = bytes.size();
+    out.content.first = std::move(bytes);
+    return out;
 }
 
 db::query::s3::ObjectState ObjectStore::putObject(
@@ -716,7 +747,7 @@ db::query::s3::ObjectState ObjectStore::copyObject(
         putOptions.content_type = "application/octet-stream";
     }
 
-    return putObject(destBucket, destKey, source.bytes, putOptions);
+    return putObject(destBucket, destKey, source.bytes(), putOptions);
 }
 
 void ObjectStore::deleteObject(const ResolvedBucket& bucket, const std::string& key) const {
@@ -912,9 +943,16 @@ void ObjectStore::requireS3Permission(
     const ResolvedBucket& bucket,
     const std::filesystem::path& vaultPath,
     const rbac::s3::policy::S3Action action) {
+    requireS3Permission(bucket, vaultPath, action, objectExistsInBucket(bucket, makeAbsolute(vaultPath)));
+}
+
+void ObjectStore::requireS3Permission(
+    const ResolvedBucket& bucket,
+    const std::filesystem::path& vaultPath,
+    const rbac::s3::policy::S3Action action,
+    const bool objectExists) {
     const auto fusePath = bucket.engine->vaultPathToFusePath(makeAbsolute(vaultPath));
     const auto absoluteVaultPath = makeAbsolute(vaultPath);
-    const auto objectExists = objectExistsInBucket(bucket, absoluteVaultPath);
     const auto isDirectory = absoluteVaultPath == std::filesystem::path{"/"} || isDirectoryMarker(vaultPath.generic_string());
 
     if (!bucket.gateway_access) {
@@ -1019,7 +1057,31 @@ bool ObjectStore::isRemoteBacked(const ResolvedBucket& bucket) {
            (bucket.engine && bucket.engine->type() == storage::StorageType::Cloud);
 }
 
-FileObjectBody ObjectStore::readFileObject(
+std::size_t ObjectContent::read(const uint64_t done, const std::span<uint8_t> out) const {
+    if (done >= length || out.empty()) return 0;
+    if (done < first.size()) {
+        const auto n = std::min<std::size_t>(out.size(), first.size() - static_cast<std::size_t>(done));
+        std::copy_n(first.begin() + static_cast<std::ptrdiff_t>(done), n, out.begin());
+        return n;
+    }
+    if (!reader) throw storage::IntegrityError("Object content is shorter than its metadata");
+    const auto want = static_cast<std::size_t>(std::min<uint64_t>(out.size(), length - done));
+    const auto got = reader->read(offset + done, out.first(want));
+    if (got == 0) throw storage::IntegrityError("Object content is shorter than its metadata");
+    // A whole object: its last bytes leave only once the reader vouches for all of them.
+    if (done + got == length && offset == 0 && length == reader->size()) reader->requireAuthenticated();
+    return got;
+}
+
+std::vector<uint8_t> ObjectContent::bytes() const {
+    std::vector<uint8_t> out(static_cast<std::size_t>(length));
+    uint64_t done = 0;
+    while (done < length)
+        done += read(done, std::span<uint8_t>(out).subspan(static_cast<std::size_t>(done)));
+    return out;
+}
+
+FileObjectBody ObjectStore::openFileObject(
     const std::shared_ptr<storage::Engine>& engine,
     const std::shared_ptr<fs::model::File>& file,
     const std::string& key,
@@ -1029,28 +1091,39 @@ FileObjectBody ObjectStore::readFileObject(
     FileObjectBody body;
     const auto size = file->size_bytes;
     try {
+        uint64_t offset = 0;
+        uint64_t length = size;
         if (range) {
             if (size == 0) throw invalidRange(key);
             const auto resolved = protocols::http::range::resolve(*range, size);
             if (!resolved) throw invalidRange(key);
-
-            const auto reader = engine->openPlaintextReader(file);
-            const auto length = resolved->last - resolved->first + 1;
-            body.bytes.resize(static_cast<std::size_t>(length));
-            std::size_t done = 0;
-            while (done < body.bytes.size()) {
-                const auto got = reader->read(resolved->first + done,
-                                              std::span<uint8_t>(body.bytes.data() + done, body.bytes.size() - done));
-                if (got == 0) throw storage::IntegrityError("Object content is shorter than its metadata: " + key);
-                done += got;
-            }
+            offset = resolved->first;
+            length = resolved->length();
             body.content_range = std::make_pair(resolved->first, resolved->last);
-            return body;
         }
+        if (length == 0) return body;
 
-        if (size == 0) return body;
-        const auto reader = engine->openPlaintextReader(file);
-        body.bytes = storage::readAll(*reader, size);
+        auto& content = body.content;
+        // A whole object in the format older versions stored is authenticated before its first byte leaves, as it was
+        // when it was read into memory first (a range of one follows preview.media.integrity, as before). The current
+        // format authenticates every chunk as it is read, so the policy changes nothing for it.
+        content.reader = engine->openPlaintextReader(
+            file, {.integrity = range ? storage::IntegrityPolicy::FromConfig : storage::IntegrityPolicy::Strict});
+        content.offset = offset;
+        content.length = length;
+        content.reads_upstream = dynamic_cast<const storage::RemoteRangedReader*>(content.reader.get()) != nullptr;
+
+        // The leading bytes now: a file that can't be read is refused with a status, before any header is sent.
+        std::vector<uint8_t> first(static_cast<std::size_t>(std::min<uint64_t>(length, ObjectContent::kFirstBytes)));
+        std::size_t done = 0;
+        while (done < first.size()) {
+            const auto got = content.reader->read(offset + done, std::span<uint8_t>(first).subspan(done));
+            if (got == 0) throw storage::IntegrityError("Object content is shorter than its metadata: " + key);
+            done += got;
+        }
+        if (first.size() == length && offset == 0 && length == content.reader->size())
+            content.reader->requireAuthenticated();
+        content.first = std::move(first);
         return body;
     } catch (const storage::ContentArchived& e) {
         throw archivedObject(e, key);
@@ -1105,6 +1178,13 @@ std::optional<db::query::s3::ObjectState> ObjectStore::stateFromLocalFile(
     const std::filesystem::path& vaultPath) const {
     const auto file = db::query::fs::File::getFileByPath(bucket.vault_id, vaultPath);
     if (!file) return std::nullopt;
+    return stateOfFile(bucket, vaultPath, file);
+}
+
+db::query::s3::ObjectState ObjectStore::stateOfFile(
+    const ResolvedBucket& bucket,
+    const std::filesystem::path& vaultPath,
+    const std::shared_ptr<fs::model::File>& file) {
     return db::query::s3::ObjectState{
         .vault_id = bucket.vault_id,
         .object_key = vaultPathToKey(vaultPath),

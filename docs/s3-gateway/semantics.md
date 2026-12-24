@@ -118,6 +118,12 @@ GET can be served from:
 
 Only the remote-only download path consumes actual upstream request and price budgets inside the gateway request. Local/cache reads do not consume provider, vault, or global upstream budgets by default.
 
+An object whose file is on the server's disk is sent as it is read. A request holds 256 KiB of its object at a time, whatever the object's size and whatever range was asked for, and the gateway stops reading as soon as the client closes the connection. A range is served from the bytes it names: a seek into a large object costs the same as its first byte.
+
+Every chunk of a file in the current content format is authenticated before it is sent. If a chunk fails that check after the answer has begun, the gateway closes the connection short of the `Content-Length` it announced and logs the object: the client reports a failed download, never a complete one. A whole object in the format older versions wrote is authenticated in full before its first byte is sent.
+
+Two reads still build the object in memory: an object that exists only upstream and has no file in the vault yet, and the source of a CopyObject. Keep objects that are read often or are large on the server's disk.
+
 ## PUT, COPY, And Multipart Completion
 
 PUT, COPY destination writes, and multipart completion write Vaulthalla local state and gateway metadata first. For remote-backed gateway buckets, sync owns eventual upstream upload, index, manifest, request-budget, storage-class, and encryption side effects.
@@ -168,6 +174,10 @@ vh s3-gateway bucket backfill archive --calculate-etags
 ```
 
 `--calculate-etags` reads and decrypts local file bodies to calculate plaintext MD5 ETags and prints a warning. It is not invoked by LIST.
+
+## Connections
+
+The gateway serves a connection for as long as it is open, and at least 16 of them at a time; further connections wait until one ends. A connection on which nothing moves for 60 seconds is closed: one kept open without a request, an upload that stops, or a client that stops reading its answer. Clients open a new connection on their own, and a client that reads an object on with a new range request loses nothing.
 
 ## Limitations
 

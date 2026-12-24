@@ -8,6 +8,7 @@
 
 #include <boost/beast/http.hpp>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -57,7 +58,29 @@ public:
         std::optional<std::filesystem::path> aws_chunked_decode_to;
     };
 
+    // A GET's body, which the session sends as it reads it (Session::writeStream): the status line and headers,
+    // Content-Length included, are the answer's `response`, whose own body stays empty.
+    struct BodyStream {
+        ObjectContent content;
+        // Set while the request's upstream usage is still open (ObjectContent::reads_upstream): called once the answer
+        // has ended, on the thread that routed the request. `complete`: every byte went out. `failed`: the content
+        // could not be read, and the connection is closed short of Content-Length.
+        std::function<void(bool complete, bool failed)> finish;
+    };
+
+    struct Answer {
+        Answer() = default;
+        Answer(Response&& r) : response(std::move(r)) {}   // NOLINT(google-explicit-constructor): every other answer
+
+        Response response;
+        std::optional<BodyStream> stream;
+    };
+
     Router();
+    // What the session sends. An object's bytes are not in it: they are read as they are sent.
+    Answer answer(Request&& request) const;
+    Answer answer(Request&& request, BodyPayload payload) const;
+    // answer() with a streamed body read into the response, for tests and tools: an object is as large as its file.
     Response route(Request&& request) const;
     Response route(Request&& request, BodyPayload payload) const;
 
@@ -72,8 +95,8 @@ private:
     ObjectStore objects_;
     MultipartStore multipart_;
 
-    Response routeAuthenticated(Request&& request, const AuthContext& auth, const std::string& requestId,
-                                const BodyPayload& payload) const;
+    Answer routeAuthenticated(Request&& request, const AuthContext& auth, const std::string& requestId,
+                              const BodyPayload& payload) const;
 };
 
 }

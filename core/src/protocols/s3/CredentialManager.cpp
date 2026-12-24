@@ -134,8 +134,9 @@ std::optional<GatewaySecret> CredentialManager::findEnabledSecret(const std::str
     };
 }
 
-void CredentialManager::markUsed(const uint32_t credentialId) const {
-    db::query::s3::Gateway::updateCredentialLastUsed(credentialId);
+void CredentialManager::markUsed(const db::query::s3::GatewayCredential& credential) const {
+    if (credential.last_used_at && std::time(nullptr) - *credential.last_used_at < kLastUsedResolutionSeconds) return;
+    db::query::s3::Gateway::updateCredentialLastUsed(credential.id, kLastUsedResolutionSeconds);
 }
 
 std::string CredentialManager::generateAccessKey() {

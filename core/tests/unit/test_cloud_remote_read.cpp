@@ -683,16 +683,18 @@ TEST_F(CloudRemoteReadTest, LocalCopyIsPreferredByShareLanesAndTheGateway) {
     EXPECT_EQ(plaintext, protocols::ws::handler::share::makeDefaultDownloadReader(resolver)->readFile(target));
     EXPECT_EQ(plaintext, protocols::ws::handler::share::makeDefaultPreviewReader(resolver)->readFile(target));
 
-    const auto whole = protocols::s3::ObjectStore::readFileObject(engine_, file, "media/local.bin", std::nullopt);
-    EXPECT_EQ(plaintext, whole.bytes);
+    const auto whole = protocols::s3::ObjectStore::openFileObject(engine_, file, "media/local.bin", std::nullopt);
+    EXPECT_EQ(plaintext, whole.bytes());
     EXPECT_FALSE(whole.content_range.has_value());
 
-    const auto ranged = protocols::s3::ObjectStore::readFileObject(
+    const auto ranged = protocols::s3::ObjectStore::openFileObject(
         engine_, file, "media/local.bin", protocols::http::range::Spec{.first = 1000, .last = 1999});
     ASSERT_TRUE(ranged.content_range.has_value());
     EXPECT_EQ(1000u, ranged.content_range->first);
     EXPECT_EQ(1999u, ranged.content_range->second);
-    EXPECT_TRUE(std::equal(ranged.bytes.begin(), ranged.bytes.end(), plaintext.begin() + 1000));
+    const auto rangedBytes = ranged.bytes();
+    EXPECT_EQ(1000u, rangedBytes.size());
+    EXPECT_TRUE(std::equal(rangedBytes.begin(), rangedBytes.end(), plaintext.begin() + 1000));
 
     EXPECT_EQ(0, bucket_->heads());
     EXPECT_TRUE(bucket_->gets().empty());
@@ -704,14 +706,14 @@ TEST_F(CloudRemoteReadTest, LocalCopyIsPreferredByShareLanesAndTheGateway) {
 TEST_F(CloudRemoteReadTest, GatewayHydratesAnIndexOnlyRow) {
     const auto plaintext = randomBytes(12'000, 16);
     const auto file = remoteEncrypted("/media/indexed.bin", plaintext);
-    const auto body = protocols::s3::ObjectStore::readFileObject(engine_, file, "media/indexed.bin", std::nullopt);
-    EXPECT_EQ(plaintext, body.bytes);
+    const auto body = protocols::s3::ObjectStore::openFileObject(engine_, file, "media/indexed.bin", std::nullopt);
+    EXPECT_EQ(plaintext, body.bytes());
     EXPECT_EQ(1u, bucket_->gets().size());
 
     refusePrice_ = true;
     const auto other = remoteEncrypted("/media/refused.bin", plaintext);
     try {
-        (void)protocols::s3::ObjectStore::readFileObject(engine_, other, "media/refused.bin", std::nullopt);
+        (void)protocols::s3::ObjectStore::openFileObject(engine_, other, "media/refused.bin", std::nullopt);
         FAIL() << "expected a 503";
     } catch (const protocols::s3::S3Error& e) {
         EXPECT_EQ("ServiceUnavailable", e.code);
