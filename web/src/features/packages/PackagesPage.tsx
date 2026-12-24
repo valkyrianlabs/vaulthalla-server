@@ -19,7 +19,7 @@ import {
   ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon, TriangleExclamationIcon,
 } from '@/components/ui/icons'
 import { ContentsList } from '@/features/packages/ContentsList'
-import { CopyUrl } from '@/features/packages/PackageEditor'
+import { CopyUrl } from '@/features/packages/CopyUrl'
 import { NAME } from '@/features/packages/name'
 import { STATE, type PackageInfo } from '@/features/packages/model'
 import { countFiles } from '@/features/packages/selection'

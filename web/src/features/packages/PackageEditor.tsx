@@ -3,7 +3,6 @@
 import React, { useMemo, useState } from 'react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { cn } from '@/util/cn'
 import { formatDate } from '@/lib/format'
 import { useSession } from '@/lib/session'
 import { Button } from '@/components/ui/Button'
@@ -11,9 +10,10 @@ import { SwitchRow } from '@/components/ui/Choice'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
-import { ArrowLeftIcon, CheckIcon, ChevronRightIcon, CopyIcon, GiftIcon } from '@/components/ui/icons'
+import { ArrowLeftIcon, ChevronRightIcon, GiftIcon } from '@/components/ui/icons'
 import { authSource } from '@/features/files/source'
 import { ContentsPanel } from '@/features/packages/Contents'
+import { CopyUrl } from '@/features/packages/CopyUrl'
 import { NAME } from '@/features/packages/name'
 import type { PackageInfo } from '@/features/packages/model'
 import { groupTotals, groupsOf, totals, type Selection } from '@/features/packages/selection'
@@ -290,27 +290,6 @@ const Steps = ({ step, onStep, canWrap }: { step: Step; onStep: (s: Step) => voi
     ))}
   </ol>
 )
-
-export const CopyUrl = ({ url, className }: { url: string; className?: string }) => {
-  const [copied, setCopied] = useState(false)
-  return (
-    <div className={cn('flex items-center gap-2 rounded-control border border-line-strong bg-well py-1 pr-1 pl-3', className)}>
-      <code className="min-w-0 flex-1 truncate font-mono text-xs text-fg-muted" title={url}>
-        {url}
-      </code>
-      <Button
-        size="sm"
-        variant="primary"
-        onClick={async () => {
-          await navigator.clipboard.writeText(url).catch(() => {})
-          setCopied(true)
-          setTimeout(() => setCopied(false), 1600)
-        }}>
-        {copied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />} {copied ? 'Copied' : 'Copy link'}
-      </Button>
-    </div>
-  )
-}
 
 const Ready = ({ url, name, recipient, until, emails }: { url: string; name: string; recipient: string; until: string | null; emails: string[] }) => (
   <div className="mx-auto mt-[8vh] max-w-lg">
