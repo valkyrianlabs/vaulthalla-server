@@ -94,7 +94,10 @@ nlohmann::json generate_json_key_object(const std::shared_ptr<Vault>& v,
                                                const std::shared_ptr<Key>& vk,
                                                const std::string& exportedBy);
 
+// The key's description without the key (vh vault keys inspect). `exportedVersion` and `exportedAt` are the last recorded
+// export (db::query::vault::Key::exportRecord): null when there was none, an older version after a rotation.
 nlohmann::json generate_json_key_info_object(const std::shared_ptr<Vault>& v,
                                                const std::shared_ptr<Key>& vk,
-                                               const std::string& exportedBy);
+                                               std::optional<unsigned int> exportedVersion,
+                                               std::optional<std::time_t> exportedAt);
 }

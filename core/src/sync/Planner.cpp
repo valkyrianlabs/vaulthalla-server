@@ -140,6 +140,7 @@ std::vector<Action> Planner::build(
 
         // Legacy HTTP lanes have a catalogued working file until the final rename. It is never a sync action.
         if ((L && vh::fs::isUploadStagingName(L->name)) || (R && vh::fs::isUploadStagingName(R->name))) continue;
+        if (L && vh::vault::remotes::neverSealedYet(*L)) continue;
 
         if (L && !R) {
             // The remote side of an open conflict went away: there is nothing left to decide between.

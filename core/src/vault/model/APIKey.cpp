@@ -254,7 +254,9 @@ nlohmann::json vh::vault::model::generate_json_key_object(const std::shared_ptr<
 
 nlohmann::json vh::vault::model::generate_json_key_info_object(const std::shared_ptr<Vault>& v,
                                                const std::shared_ptr<Key>& vk,
-                                               const std::string& exportedBy) {
+                                               const std::optional<unsigned int> exportedVersion,
+                                               const std::optional<std::time_t> exportedAt) {
+    using nlohmann::json;
     return {
                 {"vault_id", v->id},
                 {"vault_name", v->name},
@@ -272,8 +274,8 @@ nlohmann::json vh::vault::model::generate_json_key_info_object(const std::shared
                         {"files_hashed_with", "libsodium"},
                         {"sealed_by", "Vaulthalla v" + std::string(VH_VERSION)},
                         {"created_at", timestampToString(vk->created_at)},
-                        {"exported_by", exportedBy},
-                        {"exported_at", timestampToString(std::chrono::system_clock::to_time_t(std::chrono::system_clock::now()))}
+                        {"exported_version", exportedVersion ? json(*exportedVersion) : json(nullptr)},
+                        {"exported_at", exportedAt ? json(timestampToString(*exportedAt)) : json(nullptr)}
                     }
                 }
     };

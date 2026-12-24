@@ -18,6 +18,10 @@
 // What one of a vault's several buckets lacks (design/storage/several-buckets.md §3), and how a new one becomes active.
 namespace vh::vault::remotes {
 
+// Created through the mount, still open there and never sealed: its row says 0 bytes and there is nothing to send yet. A
+// pass leaves it alone; once it is sealed (flush, fsync, close) or closed empty, the next pass sends it.
+[[nodiscard]] bool neverSealedYet(const fs::model::File& file);
+
 // A live file whose current content the bucket doesn't hold.
 struct Lacking {
     std::shared_ptr<fs::model::File> file;

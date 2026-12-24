@@ -23,6 +23,7 @@
 #include "fs/model/Directory.hpp"
 #include "fs/model/File.hpp"
 #include "fs/tree_apply/TreeApply.hpp"
+#include "fuse/WorkingCopies.hpp"
 #include "ops/Error.hpp"
 #include "ops/ReadGrants.hpp"
 #include "ops/Recovery.hpp"
@@ -48,6 +49,8 @@
 #include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/model/Scope.hpp"
+#include "sync/model/ScopedOp.hpp"
+#include "sync/tasks/Upload.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
@@ -61,6 +64,7 @@
 #include <vl/keykit/uid.hpp>
 #include <vl/vaultfmt/manifest/Session.hpp>
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <pqxx/pqxx>
 
@@ -75,6 +79,7 @@
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace vh::test_sync_remotes {
@@ -484,6 +489,67 @@ TEST_F(SyncRemotesDb, AnEmptyFileAndAReplacedOneReachTheSecondBucket) {
     (void)pass(t, t.remoteB());
     const auto key = t.engine->objectKeyOf(*file);
     EXPECT_EQ(t.b->current(key)->body, t.a->current(key)->body);
+}
+
+// `cp` into the mount: the file is in the catalogue at 0 bytes until its first seal, and a pass may start meanwhile.
+TEST_F(SyncRemotesDb, AFileStillBeingWrittenIsLeftToTheNextPass) {
+    const auto two = twoRemotes();
+    const auto one = test_support::versioned::makeCloudVault(superUser, "sr1", Versioning::Enabled, true);
+    auto& copies = fuse::WorkingCopies::instance();
+    std::filesystem::create_directories(copies.root());
+
+    const auto check = [&](const CloudVault& vault, const std::shared_ptr<storage::CloudEngine>& engine) {
+        const std::string path = "/film.mkv";
+        (void)fs::Filesystem::createFile({.path = path, .fuse_path = vault.engine->vaultPathToFusePath(path),
+                                          .buffer = {}, .engine = vault.engine, .user = superUser, .overwrite = true});
+        const auto file = db::query::fs::File::getFileByPath(vault.id(), path);
+        ASSERT_TRUE(file && file->inode);
+        const auto key = engine->objectKeyOf(*file);
+        const auto run = [&] {
+            const auto task = std::make_shared<sync::Cloud>(engine, *engine->remotes()[0]);
+            (*task)();
+            EXPECT_EQ(task->event->status, sync::model::Event::Status::SUCCESS) << task->event->error_message;
+            EXPECT_EQ(task->event->num_failed_ops, 0u);
+        };
+
+        auto handle = copies.open(*file->inode, file, O_WRONLY);
+        ASSERT_EQ(copies.write(handle, "frames", 6, 0, static_cast<int32_t>(superUser->id)), 6);
+        run();
+        EXPECT_FALSE(vault.bucket->current(key)) << "an empty object for a file that is not empty";
+
+        copies.release(handle);   // sealed
+        run();
+        ASSERT_TRUE(vault.bucket->current(key));
+        const auto sealed = db::query::fs::File::getFileByPath(vault.id(), path);
+        EXPECT_EQ(sealed->size_bytes, 6u);
+        EXPECT_EQ(vault.bucket->current(key)->body.size(), std::filesystem::file_size(sealed->backing_path));
+    };
+    check(one, one.engine);
+    check(two.first, two.engine);
+}
+
+// A pass can take hours to get to a file. One replaced since the plan was made goes up as it is then.
+TEST_F(SyncRemotesDb, AFileReplacedAfterThePlanGoesUpAsItIsNow) {
+    const auto t = twoRemotes();
+    write(t, "/empty-then", "");
+    write(t, "/a.txt", "one");
+    for (const std::string path : {"/empty-then", "/a.txt"}) {
+        const auto planned = row(t, path);
+        write(t, path, "the current content");
+        const auto now = row(t, path);
+        ASSERT_NE(planned->encryption_iv, now->encryption_iv);
+
+        sync::tasks::Upload task(t.engine, t.remoteA(), planned, std::make_shared<sync::model::ScopedOp>());
+        auto done = task.getFuture();
+        task();
+        EXPECT_TRUE(std::get<bool>(done->get())) << path;
+        const auto object = t.a->current(t.engine->objectKeyOf(*now));
+        ASSERT_TRUE(object) << path;
+        EXPECT_EQ(object->body.size(), std::filesystem::file_size(now->backing_path));
+        EXPECT_EQ(planned->encryption_iv, now->encryption_iv) << "what the pass then records in the index";
+        EXPECT_EQ(planned->size_bytes, now->size_bytes);
+    }
+    EXPECT_EQ(pass(t, t.remoteA())->num_failed_ops, 0u);
 }
 
 // What isn't on disk and is archived everywhere waits for a restore, which is never requested by a pass.
