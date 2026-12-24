@@ -10267,6 +10267,40 @@
           ]
         },
         {
+          "description": "The linked server whose address its link has; null: this server's own.",
+          "fields": [
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "null: that server doesn't hand out packages of this one at the moment.",
+              "name": "url",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "via",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
           "description": "As in PackageForRecipient; empty for somebody who isn't its sender.",
           "fields": [
             {
@@ -10524,7 +10558,7 @@
           ]
         },
         {
-          "description": "/download/package?t=<token>: append to the origin. Ranges continue it.",
+          "description": "/download/package?t=<token>, with via=<node id> for one of a linked server: append to the origin. Ranges continue it.",
           "name": "download_path",
           "required": true,
           "types": [
@@ -31010,7 +31044,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "d42118032bbf4ceb2e7906357d9990646eec71657efc2d80e4fb844b926c8140",
+  "models_hash": "4a0292ddfef2f55b586ec59b61b9df5760357f6505e817a4ff2186d13569ddad",
   "protocol": {
     "min": 1,
     "version": 1
@@ -66044,6 +66078,15 @@
           ]
         },
         {
+          "description": "The node id of the linked server that hands it out (package.options servers): its link then has that server's address. null: this server does.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "description": "true: keep it to work on; its link doesn't work yet. Default true.",
           "name": "draft",
           "required": false,
@@ -66059,7 +66102,8 @@
         "conflict",
         "unauthorized",
         "share_email_unavailable",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_unavailable"
       ],
       "refusal_kinds": [
         "denied",
@@ -66068,7 +66112,8 @@
         "conflict",
         "unauthorized",
         "share_email_unavailable",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_unavailable"
       ],
       "response": [
         {
@@ -66080,10 +66125,19 @@
           ]
         },
         {
-          "description": "null while it is a draft, and for anybody but its sender.",
+          "description": "null while it is a draft or its server is away, and for anybody but its sender.",
           "fields": [
             {
-              "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+              "description": "https://… of the linked server that hands it out; null: this server's own address.",
+              "name": "origin",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "/gift#<token>, or /gift#<token>.<node id> at a linked server: append to the origin. The token is the credential.",
               "name": "url_path",
               "required": true,
               "types": [
@@ -66428,18 +66482,29 @@
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable"
       ],
       "response": [
         {
-          "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+          "description": "https://… of the linked server that hands it out; null: this server's own address.",
+          "name": "origin",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "/gift#<token>, or /gift#<token>.<node id> at a linked server: append to the origin. The token is the credential.",
           "name": "url_path",
           "required": true,
           "types": [
@@ -66483,18 +66548,29 @@
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable"
       ],
       "refusal_kinds": [
         "denied",
         "invalid",
         "not_found",
         "conflict",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable"
       ],
       "response": [
         {
-          "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+          "description": "https://… of the linked server that hands it out; null: this server's own address.",
+          "name": "origin",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "/gift#<token>, or /gift#<token>.<node id> at a linked server: append to the origin. The token is the credential.",
           "name": "url_path",
           "required": true,
           "types": [
@@ -66550,7 +66626,7 @@
       "client_timeout_ms": 15000,
       "command": "package.options",
       "confirmations": [],
-      "description": "What this server can do for a package: whether it can confirm an address by email.",
+      "description": "What can be done for a package: whether this server can confirm an address by email, and which linked servers can hand one out.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -66597,6 +66673,39 @@
           "required": true,
           "types": [
             "object"
+          ]
+        },
+        {
+          "description": "Linked servers a package can be given to: switched on on both (peer.packages.set).",
+          "fields": [
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "url",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "servers",
+          "required": true,
+          "types": [
+            "array"
           ]
         }
       ],
@@ -66693,18 +66802,28 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "The node id behind the token, when the package is at a linked server: this one asks it.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string"
+          ]
         }
       ],
       "refusal_codes": [
         "invalid",
         "conflict",
         "package_unavailable",
+        "package_server_away",
         "share_email_unavailable"
       ],
       "refusal_kinds": [
         "invalid",
         "conflict",
         "package_unavailable",
+        "package_server_away",
         "share_email_unavailable"
       ],
       "response": [
@@ -66796,17 +66915,29 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "The node id behind the token, when the package is at a linked server: this one asks it.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string"
+          ]
         }
       ],
       "refusal_codes": [
         "invalid",
+        "conflict",
         "package_code_refused",
-        "package_unavailable"
+        "package_unavailable",
+        "package_server_away"
       ],
       "refusal_kinds": [
         "invalid",
+        "conflict",
         "package_code_refused",
-        "package_unavailable"
+        "package_unavailable",
+        "package_server_away"
       ],
       "response": [
         {
@@ -66867,15 +66998,27 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "The node id behind the token, when the package is at a linked server: this one asks it.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string"
+          ]
         }
       ],
       "refusal_codes": [
         "invalid",
-        "package_unavailable"
+        "conflict",
+        "package_unavailable",
+        "package_server_away"
       ],
       "refusal_kinds": [
         "invalid",
-        "package_unavailable"
+        "conflict",
+        "package_unavailable",
+        "package_server_away"
       ],
       "response": [
         {
@@ -67104,6 +67247,15 @@
           ]
         },
         {
+          "description": "The node id of the linked server that hands it out (package.options servers): its link then has that server's address. null: this server does.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "description": "false: from now on its link works. A package that was sent stays sent.",
           "name": "draft",
           "required": false,
@@ -67119,7 +67271,8 @@
         "conflict",
         "unauthorized",
         "share_email_unavailable",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_unavailable"
       ],
       "refusal_kinds": [
         "denied",
@@ -67128,7 +67281,8 @@
         "conflict",
         "unauthorized",
         "share_email_unavailable",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_unavailable"
       ],
       "response": [
         {
@@ -67140,10 +67294,19 @@
           ]
         },
         {
-          "description": "null while it is a draft, and for anybody but its sender.",
+          "description": "null while it is a draft or its server is away, and for anybody but its sender.",
           "fields": [
             {
-              "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+              "description": "https://… of the linked server that hands it out; null: this server's own address.",
+              "name": "origin",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "/gift#<token>, or /gift#<token>.<node id> at a linked server: append to the origin. The token is the credential.",
               "name": "url_path",
               "required": true,
               "types": [
@@ -67460,6 +67623,42 @@
               "required": false,
               "types": [
                 "integer"
+              ]
+            },
+            {
+              "description": "Handing out each other's packages. Both servers switch it on, each for itself.",
+              "fields": [
+                {
+                  "description": "This server hands out that one's packages at this address of its own; null: it doesn't.",
+                  "name": "serve_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "That server may hand out this one's packages.",
+                  "name": "send",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                },
+                {
+                  "description": "Where that server says it hands them out; null: it doesn't.",
+                  "name": "offer_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "packages",
+              "required": false,
+              "types": [
+                "object"
               ]
             },
             {
@@ -68158,6 +68357,42 @@
               "required": false,
               "types": [
                 "integer"
+              ]
+            },
+            {
+              "description": "Handing out each other's packages. Both servers switch it on, each for itself.",
+              "fields": [
+                {
+                  "description": "This server hands out that one's packages at this address of its own; null: it doesn't.",
+                  "name": "serve_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "That server may hand out this one's packages.",
+                  "name": "send",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                },
+                {
+                  "description": "Where that server says it hands them out; null: it doesn't.",
+                  "name": "offer_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "packages",
+              "required": false,
+              "types": [
+                "object"
               ]
             },
             {
@@ -69045,6 +69280,42 @@
               "required": false,
               "types": [
                 "integer"
+              ]
+            },
+            {
+              "description": "Handing out each other's packages. Both servers switch it on, each for itself.",
+              "fields": [
+                {
+                  "description": "This server hands out that one's packages at this address of its own; null: it doesn't.",
+                  "name": "serve_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "That server may hand out this one's packages.",
+                  "name": "send",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                },
+                {
+                  "description": "Where that server says it hands them out; null: it doesn't.",
+                  "name": "offer_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "packages",
+              "required": false,
+              "types": [
+                "object"
               ]
             },
             {
@@ -77331,6 +77602,736 @@
       "variants": []
     },
     {
+      "auth": "peer",
+      "client_timeout_ms": 600000,
+      "command": "peer.package.fetch",
+      "confirmations": [],
+      "description": "A visitor of the sender wants the download of a package of the receiver. The answer says what they get. When bytes belong to it, the receiver sends exactly those as PUT /peer/package/<request> on the sender's device listener, over a connection it opens, and lets it break where it can't go on.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "32 hex digits, random, for one body.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "00112233445566778899aabbccddeeff"
+            ]
+          },
+          "name": "request",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "GET",
+            "HEAD"
+          ],
+          "generator": {
+            "kind": "const",
+            "values": [
+              "HEAD"
+            ]
+          },
+          "name": "method",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "public_token"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "range",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "if_range",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "if_match",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "if_none_match",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Who came to the sender, in its words: for limits and the audit trail.",
+          "fields": [
+            {
+              "name": "address",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "user_agent",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "generator": {
+            "kind": "const",
+            "values": [
+              "{\"address\":\"203.0.113.7\",\"user_agent\":\"\"}"
+            ]
+          },
+          "name": "visitor",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "invalid",
+        "package_busy",
+        "package_unavailable"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "package_busy",
+        "package_unavailable"
+      ],
+      "response": [
+        {
+          "fields": [
+            {
+              "description": "200, 206, 304, 404, 409 (archived), 412, 416, 429 or 503.",
+              "minimum": 0,
+              "name": "status",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "filename",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "content_type",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "etag",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Of the whole download.",
+              "minimum": 0,
+              "name": "size",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "first",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "length",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "head",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.package.offer",
+      "confirmations": [],
+      "description": "The address the sender hands the receiver's packages out at, or null. Said on every new link to a server whose peer.hello names the feature packages, and when it changes.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "https://files.example.com"
+            ]
+          },
+          "name": "url",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "name": "noted",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 30000,
+      "command": "peer.package.visit",
+      "confirmations": [],
+      "description": "What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with the visitor named. Answered only where a super admin of the receiver let the sender hand out its packages, and for packages given to it; anything else is package_unavailable.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "enum": [
+            "open",
+            "code",
+            "confirm"
+          ],
+          "generator": {
+            "kind": "const",
+            "values": [
+              "open"
+            ]
+          },
+          "name": "step",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "public_token"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "session_token",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "email",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "challenge_id",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "code",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Who came to the sender, in its words: for limits and the audit trail.",
+          "fields": [
+            {
+              "name": "address",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "user_agent",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "generator": {
+            "kind": "const",
+            "values": [
+              "{\"address\":\"203.0.113.7\",\"user_agent\":\"\"}"
+            ]
+          },
+          "name": "visitor",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "invalid",
+        "conflict",
+        "package_busy",
+        "package_code_refused",
+        "package_unavailable",
+        "share_email_unavailable"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "conflict",
+        "package_busy",
+        "package_code_refused",
+        "package_unavailable",
+        "share_email_unavailable"
+      ],
+      "response": [
+        {
+          "enum": [
+            "ready",
+            "email_required"
+          ],
+          "name": "status",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "challenge_id",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "session_token",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "PackageForRecipient without its download_path.",
+          "name": "package",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "What the download is asked for with: the token or session_token of the request.",
+          "name": "download_token",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "peer.packages.set",
+      "confirmations": [],
+      "description": "Who hands out whose packages (package.*): one server has the files, the other a public address. Absent members are left alone. Switching one off ends the downloads that run through it. Not for an API-only link.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Its row id, node id, name, key (64 hex) or 8+ hex digits of its key.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "peer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "peer",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Hand out that server's packages at this https address, the one this server's web console has for visitors; null: stop. This server sees what passes, and stores none of it.",
+          "name": "serve_url",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Whether that server may hand out packages of this one, where their senders choose it.",
+          "name": "send",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "response": [
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "The pin.",
+              "name": "spki_sha256",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "A key it announced and isn't using yet.",
+              "name": "next_spki_sha256",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "items": "string",
+              "name": "attest_public_keys",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "name": "wrap_public_key",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Last good first.",
+              "fields": [
+                {
+                  "description": "Host name or IP literal (IPv6 unbracketed).",
+                  "name": "host",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "maximum": 65535,
+                  "minimum": 0,
+                  "name": "port",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "enum": [
+                    "loopback",
+                    "lan",
+                    "vpn",
+                    "wan",
+                    "passthrough",
+                    "manual"
+                  ],
+                  "name": "kind",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "endpoints",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "name": "api_only",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "introduction_address",
+              "required": false,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "maximum": 7,
+              "minimum": 0,
+              "name": "price_pair_permissions",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "maximum": 16,
+              "minimum": 0,
+              "name": "price_pair_radius",
+              "required": false,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Handing out each other's packages. Both servers switch it on, each for itself.",
+              "fields": [
+                {
+                  "description": "This server hands out that one's packages at this address of its own; null: it doesn't.",
+                  "name": "serve_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "That server may hand out this one's packages.",
+                  "name": "send",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                },
+                {
+                  "description": "Where that server says it hands them out; null: it doesn't.",
+                  "name": "offer_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "packages",
+              "required": false,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "enum": [
+                "identities",
+                "full"
+              ],
+              "name": "sharing",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "approved_by",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "enum": [
+                "person",
+                "desktop",
+                "price_policy"
+              ],
+              "name": "compared_by",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "peer_protocol",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "product_version",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "linked_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "last_seen_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "name": "revoked_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "name": "revoked",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "name": "peer",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
       "auth": "peer_pairing",
       "client_timeout_ms": 15000,
       "command": "peer.pair.confirm",
@@ -77938,6 +78939,42 @@
               "required": false,
               "types": [
                 "integer"
+              ]
+            },
+            {
+              "description": "Handing out each other's packages. Both servers switch it on, each for itself.",
+              "fields": [
+                {
+                  "description": "This server hands out that one's packages at this address of its own; null: it doesn't.",
+                  "name": "serve_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "That server may hand out this one's packages.",
+                  "name": "send",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                },
+                {
+                  "description": "Where that server says it hands them out; null: it doesn't.",
+                  "name": "offer_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "packages",
+              "required": false,
+              "types": [
+                "object"
               ]
             },
             {
@@ -79470,6 +80507,42 @@
               ]
             },
             {
+              "description": "Handing out each other's packages. Both servers switch it on, each for itself.",
+              "fields": [
+                {
+                  "description": "This server hands out that one's packages at this address of its own; null: it doesn't.",
+                  "name": "serve_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "That server may hand out this one's packages.",
+                  "name": "send",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                },
+                {
+                  "description": "Where that server says it hands them out; null: it doesn't.",
+                  "name": "offer_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "packages",
+              "required": false,
+              "types": [
+                "object"
+              ]
+            },
+            {
               "enum": [
                 "identities",
                 "full"
@@ -79732,6 +80805,42 @@
               "required": false,
               "types": [
                 "integer"
+              ]
+            },
+            {
+              "description": "Handing out each other's packages. Both servers switch it on, each for itself.",
+              "fields": [
+                {
+                  "description": "This server hands out that one's packages at this address of its own; null: it doesn't.",
+                  "name": "serve_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "That server may hand out this one's packages.",
+                  "name": "send",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                },
+                {
+                  "description": "Where that server says it hands them out; null: it doesn't.",
+                  "name": "offer_url",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                }
+              ],
+              "name": "packages",
+              "required": false,
+              "types": [
+                "object"
               ]
             },
             {
@@ -102083,5 +103192,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "56b62c5ac06f95d6536ccfab48a5e9dcb1e6c8aa7339e9bc0add9f326cc170e6"
+  "ws_hash": "7ed72458f94b1eb0fa1c8462c108748924b94604c1d405af84c3849be21f27d1"
 }

@@ -86,6 +86,14 @@ struct Linked {
 [[nodiscard]] std::string pricePublisherKey(const Actor& actor);
 [[nodiscard]] vh::peer::Record introduce(const Actor& actor, const std::string& ref, const std::string& address,
                                          uint32_t permissions = 0, uint32_t radius = 3);
+// Who hands out whose packages (design/sharing/linked-delivery.md). Left out: as it is. serve_url: this server hands out
+// that one's, at this address (null: it stops). send: that one may hand out this server's. Switching either off ends the
+// downloads that run through it. Audited peer.packages.set.
+struct PackageChanges {
+    std::optional<std::optional<std::string>> serve_url{};
+    std::optional<bool> send{};
+};
+[[nodiscard]] vh::peer::Record setPackages(const Actor& actor, const std::string& ref, const PackageChanges& changes);
 [[nodiscard]] vh::peer::Record rename(const Actor& actor, const std::string& ref, const std::string& name);
 // Revokes the row, closes its connections at once, and tells the peer (peer.unlinked) when it is connected.
 // Audited peer.unlink.
@@ -103,6 +111,8 @@ struct Linked {
 // one over "vh/peer/rotate/v1" ‖ next ‖ this server's key ‖ its node id ‖ counter. Stored as next_spki_sha256 (either
 // key is accepted until the new one is seen). Audited peer.identity.rotate.
 void identityRotateReceived(const std::shared_ptr<protocols::ws::Session>& session, const nlohmann::json& payload);
+// peer.package.offer on a Peer session: the address the other server hands this one's packages out at, or none.
+void packageOfferReceived(const std::shared_ptr<protocols::ws::Session>& session, const nlohmann::json& payload);
 // peer.unlinked on a Peer session: the other server unlinked; this side's row is revoked too and the connection ends
 // after the answer. Audited peer.unlink (by the peer).
 void unlinkedReceived(const std::shared_ptr<protocols::ws::Session>& session);

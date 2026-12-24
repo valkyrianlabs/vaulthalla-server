@@ -93,9 +93,12 @@ public:
     beast::ssl_stream<beast::tcp_stream>& stream() { return stream_; }
     tcp::resolver& resolver() { return resolver_; }
 
-    void arm() {
+    void arm() { arm(options_.ioTimeout); }
+    void armToConnect() { arm(options_.connectTimeout.value_or(options_.ioTimeout)); }
+
+    void arm(const std::chrono::milliseconds patience) {
         const auto now = Clock::now();
-        auto until = now + options_.ioTimeout;
+        auto until = now + patience;
         if (options_.deadline != Clock::time_point{}) until = std::min(until, options_.deadline);
         beast::get_lowest_layer(stream_).expires_at(until);
     }
@@ -233,7 +236,7 @@ Dial dialPinned(Connection& conn, const vh::peer::Endpoint& endpoint, const Reco
         return Dial::TryNext;
     }
     Step connected;
-    conn.arm();
+    conn.armToConnect();
     beast::get_lowest_layer(conn.stream()).async_connect(results, [&](const boost::system::error_code& ec,
                                                                       const tcp::endpoint&) {
         connected.ec = ec;
@@ -264,7 +267,7 @@ Dial dialPinned(Connection& conn, const vh::peer::Endpoint& endpoint, const Reco
         return pinnedKeyOf(peer, X509_STORE_CTX_get_current_cert(store)).has_value();
     });
     Step shaken;
-    conn.arm();
+    conn.armToConnect();
     stream.async_handshake(ssl::stream_base::client, [&](const boost::system::error_code& ec) {
         shaken.ec = ec;
         shaken.done = true;

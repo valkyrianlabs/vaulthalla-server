@@ -10,6 +10,7 @@
 #include "protocols/ws/handler/MirrorFollow.hpp"
 #include "protocols/ws/handler/MirrorLeave.hpp"
 #include "protocols/ws/handler/Mirrors.hpp"
+#include "protocols/ws/handler/PeerPackages.hpp"
 #include "protocols/ws/handler/PeerPolicy.hpp"
 #include "protocols/ws/handler/Peers.hpp"
 #include "protocols/ws/handler/fs/Changes.hpp"
@@ -144,6 +145,10 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.link.cancel", &handler::Peers::linkCancel);
     r->registerPayload("peer.list", &handler::Peers::list);
     r->registerPayload("peer.get", &handler::Peers::get);
+    r->registerPayload("peer.packages.set", &handler::PeerPackages::set);
+    r->registerPayload("peer.package.offer", &handler::PeerPackages::offer);
+    r->registerHandler("peer.package.visit", &handler::PeerPackages::visit);
+    r->registerHandler("peer.package.fetch", &handler::PeerPackages::fetch);
     r->registerPayload("peer.introduction.set", &handler::Peers::introduce);
     r->registerPayload("peer.rename", &handler::Peers::rename);
     r->registerPayload("peer.unlink", &handler::Peers::unlink);
@@ -653,9 +658,9 @@ void Handler::registerPackageHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("package.link", &handler::share::Packages::link);
     r->registerPayload("package.link.replace", &handler::share::Packages::replaceLink);
     // The page of whoever gets one: a socket nobody is signed in on.
-    r->registerPayload("package.public.open", &handler::share::PackageVisitor::open);
-    r->registerPayload("package.public.code", &handler::share::PackageVisitor::sendCode);
-    r->registerPayload("package.public.confirm", &handler::share::PackageVisitor::confirmCode);
+    r->registerHandler("package.public.open", handler::PeerPackages::visitorCommand("package.public.open", &handler::share::PackageVisitor::open));
+    r->registerHandler("package.public.code", handler::PeerPackages::visitorCommand("package.public.code", &handler::share::PackageVisitor::sendCode));
+    r->registerHandler("package.public.confirm", handler::PeerPackages::visitorCommand("package.public.confirm", &handler::share::PackageVisitor::confirmCode));
 }
 
 void Handler::registerShareSessionHandlers(const std::shared_ptr<Router>& r) {

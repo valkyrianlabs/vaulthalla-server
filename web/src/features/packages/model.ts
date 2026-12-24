@@ -11,6 +11,12 @@ export interface Contents {
   size: number
 }
 
+export interface Server {
+  node_id: string
+  name: string
+  url: string | null
+}
+
 export interface PackageInfo {
   id: string
   vaultId: number
@@ -35,6 +41,8 @@ export interface PackageInfo {
   downloads: number
   lastDownload: string | null
   created: string
+  // The linked server that hands it out. No url: not at the moment, and its link doesn't work until it does.
+  via: Server | null
   // Whose it is. Somebody else's: listed for who manages sharing in the vault, without what is in it.
   owner: string
   mine: boolean
@@ -65,6 +73,7 @@ export const toPackage = (p: WsModels['Package']): PackageInfo => ({
   downloads: p.downloads,
   lastDownload: p.last_download_at,
   created: p.created_at,
+  via: p.via,
   owner: p.owner,
   mine: p.mine,
 })

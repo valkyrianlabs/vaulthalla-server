@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '56b62c5ac06f95d6536ccfab48a5e9dcb1e6c8aa7339e9bc0add9f326cc170e6'
+export const WS_CONTRACT_HASH = '7ed72458f94b1eb0fa1c8462c108748924b94604c1d405af84c3849be21f27d1'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'd42118032bbf4ceb2e7906357d9990646eec71657efc2d80e4fb844b926c8140'
+export const WS_MODELS_HASH = '4a0292ddfef2f55b586ec59b61b9df5760357f6505e817a4ff2186d13569ddad'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1533,6 +1533,7 @@ export interface WsModels {
     state: 'draft' | 'active' | 'paused' | 'expired' | 'ended'
     until: string | null
     emails: string[]
+    via: { node_id: string; name: string; url: string | null } | null
     items: { name: string; type: 'file' | 'directory'; files: number; size_bytes: number }[]
     files: number
     size_bytes: number
@@ -8852,9 +8853,10 @@ export interface WsContract {
       message?: string
       until?: string | number | null
       emails?: string[]
+      via?: string | null
       draft?: boolean
     }
-    response: { package: WsModels['Package']; link: { url_path: string } | null }
+    response: { package: WsModels['Package']; link: { origin: string | null; url_path: string } | null }
   }
   /**
    * Delete a package and its link. The files it was made of are not touched.
@@ -8899,14 +8901,14 @@ export interface WsContract {
    */
   'package.link': {
     payload: { id: string }
-    response: { url_path: string }
+    response: { origin: string | null; url_path: string }
   }
   /**
    * Give it a new link. The old one, and every session opened with it, stop working at once.
    */
   'package.link.replace': {
     payload: { id: string }
-    response: { url_path: string }
+    response: { origin: string | null; url_path: string }
   }
   /**
    * The caller's packages, and every package of the vaults whose sharing they manage; newest first.
@@ -8916,11 +8918,15 @@ export interface WsContract {
     response: { packages: WsModels['Package'][] }
   }
   /**
-   * What this server can do for a package: whether it can confirm an address by email.
+   * What can be done for a package: whether this server can confirm an address by email, and which linked
+   * servers can hand one out.
    */
   'package.options': {
     payload: Record<string, never>
-    response: { email: { available: boolean; reason: 'not_configured' | 'disabled' | null } }
+    response: {
+      email: { available: boolean; reason: 'not_configured' | 'disabled' | null }
+      servers: { node_id: string; name: string; url: string | null }[]
+    }
   }
   /**
    * Its link stops working, downloads that run included, until its sender resumes it (package.resume).
@@ -8935,7 +8941,7 @@ export interface WsContract {
    * 5 per 15 minutes.
    */
   'package.public.code': {
-    payload: { token: string; email: string }
+    payload: { token: string; email: string; via?: string }
     response: { challenge_id: string; session_token: string }
   }
   /**
@@ -8943,7 +8949,7 @@ export interface WsContract {
    * last used. Rate limited per client address and token: 8 per 15 minutes.
    */
   'package.public.confirm': {
-    payload: { token: string; session_token: string; challenge_id: string; code: string }
+    payload: { token: string; session_token: string; challenge_id: string; code: string; via?: string }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -8951,7 +8957,7 @@ export interface WsContract {
    * package_unavailable. Rate limited per client address and token: 30 per 5 minutes.
    */
   'package.public.open': {
-    payload: { token: string; session_token?: string }
+    payload: { token: string; session_token?: string; via?: string }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -8975,9 +8981,10 @@ export interface WsContract {
       message?: string
       until?: string | number | null
       emails?: string[]
+      via?: string | null
       draft?: boolean
     }
-    response: { package: WsModels['Package']; link: { url_path: string } | null }
+    response: { package: WsModels['Package']; link: { origin: string | null; url_path: string } | null }
   }
   /**
    * Where the sender can be reached (its device listener's advertisement); answers the receiver's. Each side
@@ -9010,6 +9017,7 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
+        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -9078,6 +9086,7 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
+        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -9182,6 +9191,7 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
+        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -10073,6 +10083,99 @@ export interface WsContract {
     response: { state: 'recorded' }
   }
   /**
+   * A visitor of the sender wants the download of a package of the receiver. The answer says what they get.
+   * When bytes belong to it, the receiver sends exactly those as PUT /peer/package/<request> on the sender's
+   * device listener, over a connection it opens, and lets it break where it can't go on.
+   */
+  'peer.package.fetch': {
+    payload: {
+      request: string
+      method: 'GET' | 'HEAD'
+      token: string
+      range?: string
+      if_range?: string
+      if_match?: string
+      if_none_match?: string
+      visitor: { address: string; user_agent: string }
+    }
+    response: {
+      head: {
+        status: number
+        filename?: string
+        content_type?: string
+        etag?: string
+        size?: number
+        first?: number
+        length?: number
+      }
+    }
+  }
+  /**
+   * The address the sender hands the receiver's packages out at, or null. Said on every new link to a server
+   * whose peer.hello names the feature packages, and when it changes.
+   */
+  'peer.package.offer': {
+    payload: { url: string | null }
+    response: { noted: boolean }
+  }
+  /**
+   * What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with
+   * the visitor named. Answered only where a super admin of the receiver let the sender hand out its
+   * packages, and for packages given to it; anything else is package_unavailable.
+   */
+  'peer.package.visit': {
+    payload: {
+      step: 'open' | 'code' | 'confirm'
+      token: string
+      session_token?: string
+      email?: string
+      challenge_id?: string
+      code?: string
+      visitor: { address: string; user_agent: string }
+    }
+    response: {
+      status?: 'ready' | 'email_required'
+      challenge_id?: string
+      session_token?: string
+      package?: object
+      download_token?: string
+    }
+  }
+  /**
+   * Who hands out whose packages (package.*): one server has the files, the other a public address. Absent
+   * members are left alone. Switching one off ends the downloads that run through it. Not for an API-only
+   * link.
+   */
+  'peer.packages.set': {
+    payload: { peer: string; serve_url?: string | null; send?: boolean }
+    response: {
+      peer: {
+        id: number
+        node_id: string
+        name: string
+        spki_sha256: string
+        next_spki_sha256: string | null
+        attest_public_keys: string[]
+        wrap_public_key: string
+        endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
+        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
+        sharing: 'identities' | 'full'
+        approved_by: number | null
+        compared_by: 'person' | 'desktop' | 'price_policy'
+        peer_protocol: number
+        product_version: string
+        linked_at: number
+        last_seen_at: number | null
+        revoked_at: number | null
+        revoked: boolean
+      }
+    }
+  }
+  /**
    * Reveal nonce_a; it must match the commitment (else the request is deleted: invalid). The request is then
    * shown to the window's owner with three codes; the code is UInt64BE(digest[0..8]) mod 10^6 of
    * SHA-256("vh/peer/sas/v1" ‖ spki_B ‖ spki_A ‖ nonce_A ‖ nonce_B ‖ SHA-256(card_A) ‖ SHA-256(card_B)). The
@@ -10148,6 +10251,7 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
+        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -10317,6 +10421,7 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
+        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -10349,6 +10454,7 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
+        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -13483,6 +13589,10 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.opaque.removed',
   'peer.opaque.retention',
   'peer.opaque.verifier',
+  'peer.package.fetch',
+  'peer.package.offer',
+  'peer.package.visit',
+  'peer.packages.set',
   'peer.pair.confirm',
   'peer.pair.request',
   'peer.pair.status',
@@ -13882,6 +13992,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'peer.mirror.key': 30000,
   'peer.mirror.keys': 60000,
   'peer.mirror.relink.prepare': 120000,
+  'peer.package.fetch': 600000,
+  'peer.package.visit': 30000,
   'peer.prices.artifact': 35000,
   'pricing.budget.preflight': 60000,
   'recovery.costs': 60000,

@@ -31,6 +31,10 @@ std::vector<WsModel> packageModels() {
          str("state").oneOf({"draft", "active", "paused", "expired", "ended"}),
          str("until").nullable().desc("ISO-8601 UTC; null: until somebody ends it."),
          strArray("emails").desc("Who may open it with a one-time code; none: whoever has the link."),
+         object("via", "", {str("node_id"), str("name"),
+                            str("url").nullable().desc("null: that server doesn't hand out packages of this one at the moment.")})
+             .nullable()
+             .desc("The linked server whose address its link has; null: this server's own."),
          packageItems().desc("As in PackageForRecipient; empty for somebody who isn't its sender."),
          uinteger("files"),
          uinteger("size_bytes"),
@@ -58,7 +62,8 @@ std::vector<WsModel> packageModels() {
          uinteger("files"),
          uinteger("size_bytes"),
          str("filename").desc("The name of the download: a ZIP, or the file itself when the package is a single file."),
-         str("download_path").desc("/download/package?t=<token>: append to the origin. Ranges continue it.")}));
+         str("download_path").desc("/download/package?t=<token>, with via=<node id> for one of a linked server: append to the origin. "
+                                   "Ranges continue it.")}));
 
     return out;
 }

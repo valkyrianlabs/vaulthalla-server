@@ -1,0 +1,742 @@
+// vh-test-tier: db-only
+// Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
+// Packages handed out by a linked server (design/sharing/linked-delivery.md). This process is both servers: `front`, where
+// the visitor comes, and `home`, which has the files. Everything between them is real except the network: what one sends the
+// other goes through a function here. The invariants of the design are the tests below.
+#include "../helpers/packages_suite.hpp"
+#include "db/query/peer/Peer.hpp"
+#include "ops/Peers.hpp"
+#include "peer/PackageLane.hpp"
+#include "peer/Peer.hpp"
+#include "protocols/device/Endpoints.hpp"
+#include "protocols/packages/Front.hpp"
+#include "protocols/packages/Home.hpp"
+#include "protocols/ws/core/Refusal.hpp"
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <future>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <thread>
+
+namespace vh::test_packages_db {
+
+namespace front = protocols::packages::front;
+namespace home = protocols::packages::home;
+namespace lane = peer::package_lane;
+using Peers = db::query::peer::Peers;
+using namespace std::chrono_literals;
+
+class PackageDeliveryTest : public PackagesDbTest {
+protected:
+    static constexpr const char* kAddress = "https://files.example.com";
+
+    static void SetUpTestSuite() { PackagesDbTest::SetUpTestSuite(); }
+
+    peer::Record homeRow, frontRow;                 // as front knows home, and as home knows front
+    peer::Principal homeCaller, frontCaller;        // who is at the other end of a connection
+    std::vector<std::thread> senders;
+    std::mutex mutex;
+    std::vector<std::string> asked;                 // commands front sent
+    std::atomic<int> connections{0};                // bodies home opened a connection for
+    std::atomic<uint64_t> pulled{0};                // bytes home gave to those connections
+    std::atomic<uint64_t> breakAfter{UINT64_MAX};   // the connection fails here
+    std::atomic<bool> away{false}, neverConnects{false};
+    std::atomic<bool> stalls{false};                // the connection stands, and nothing comes
+    std::function<json(json)> tamper;               // what a home that can't be trusted answers
+    std::optional<uint64_t> announced;              // a body length other than the answer's
+
+    [[nodiscard]] static peer::Record link(const std::string& name, const std::string& node) {
+        db::query::peer::NewPeer row{.node_id = node, .name = name};
+        static std::atomic<unsigned> count{0};
+        const auto digits = std::to_string(1000000 + ++count);
+        row.spki_sha256 = std::string(64 - digits.size(), 'e') + digits;
+        row.wrap_public_key.fill(3);
+        return Peers::insert(row);
+    }
+    [[nodiscard]] static peer::Principal principalOf(const peer::Record& row) {
+        return {.peer_id = row.id, .node_id = row.node_id, .name = row.name, .spki_hex = row.spki_sha256};
+    }
+    void refresh() {
+        homeRow = *Peers::byId(homeRow.id);
+        frontRow = *Peers::byId(frontRow.id);
+    }
+
+    void SetUp() override {
+        PackagesDbTest::SetUp();
+        if (IsSkipped()) return;
+        // Home is this server, so it has this server's own node id: what a link says has to lead there.
+        homeRow = link("home", protocols::device::endpoints::nodeId());
+        frontRow = link("front", "front-" + vh::test::uniqueTag('n'));
+        homeCaller = principalOf(homeRow);
+        frontCaller = principalOf(frontRow);
+        Peers::setPackages(homeRow.id, kAddress, false);
+        Peers::setPackages(frontRow.id, std::nullopt, true);
+        Peers::setPackageOffer(frontRow.id, kAddress);
+        refresh();
+        front::setPatienceForTesting(5s);
+        front::resetLimitsForTesting();
+        front::setRequestForTesting([this](const uint32_t peerId, const std::string& command, json payload, std::chrono::milliseconds) {
+            return toHome(peerId, command, std::move(payload));
+        });
+        home::setSendForTesting([this](const peer::Record& to, const peer::object::RawRequest& request, const peer::object::FetchOptions& options) {
+            return toFront(to, request, options);
+        });
+    }
+    void TearDown() override {
+        front::cancel(homeRow.id);
+        for (auto& sender : senders) sender.join();
+        (void)Peers::revoke(homeRow.id);  // one live link a server, and the next test makes its own
+        front::setRequestForTesting({});
+        home::setSendForTesting({});
+        front::setPatienceForTesting(front::kPatience);
+        PackagesDbTest::TearDown();
+    }
+
+    // The link: front's request, answered as home's websocket would.
+    [[nodiscard]] std::optional<front::Reply> toHome(const uint32_t peerId, const std::string& command, json payload) {
+        EXPECT_EQ(peerId, homeRow.id);
+        {
+            std::scoped_lock lock(mutex);
+            asked.push_back(command);
+        }
+        if (away) return std::nullopt;
+        auto promise = std::make_shared<std::promise<front::Reply>>();
+        auto answer = promise->get_future();
+        std::scoped_lock lock(mutex);
+        senders.emplace_back([this, promise, command, payload = std::move(payload)] {
+            bool answered = false;
+            const auto reply = [&](json data) {
+                answered = true;
+                promise->set_value({.ok = true, .data = tamper ? tamper(std::move(data)) : std::move(data), .code = {}});
+            };
+            try {
+                if (command == lane::kVisit) reply(home::visit(frontCaller, payload));
+                else home::fetch(frontCaller, payload, reply);
+            } catch (...) {
+                if (!answered) promise->set_value({.ok = false, .data = {}, .code = protocols::ws::core::describeCurrentError().data.value("code", "")});
+            }
+        });
+        return answer.get();
+    }
+
+    // The connection home opens: its request, answered as front's device listener would.
+    [[nodiscard]] peer::object::FetchResult toFront(const peer::Record& to, const peer::object::RawRequest& request,
+                                                    const peer::object::FetchOptions& options) {
+        EXPECT_EQ(to.id, frontRow.id);
+        ++connections;
+        if (neverConnects) return {};
+        request_ = request.target;
+        uint64_t given = 0;
+        const front::Pull pull = [&](const std::span<char> out) -> std::size_t {
+            if (given == *request.bodyLength) return 0;
+            if (options.cancelled && options.cancelled()) throw std::runtime_error("cancelled");
+            if (given >= breakAfter) throw std::runtime_error("the connection broke");
+            while (stalls && given > 0) std::this_thread::sleep_for(20ms);
+            const auto n = request.body(std::span(reinterpret_cast<uint8_t*>(out.data()), std::min<std::size_t>(out.size(), 64 * 1024)));
+            if (n == 0) throw std::runtime_error("the sender closed the connection");
+            given += n;
+            pulled += n;
+            return n;
+        };
+        try {
+            const auto response = front::receive(put(request.target), homeCaller, announced ? announced : request.bodyLength, pull);
+            const auto code = std::visit([](const auto& res) { return static_cast<unsigned>(res.result_int()); }, response);
+            return {.status = peer::object::FetchStatus::Complete, .http_status = code};
+        } catch (const std::exception& e) {
+            return {.status = peer::object::FetchStatus::Interrupted, .error = e.what()};
+        }
+    }
+    std::string request_;
+
+    [[nodiscard]] static request put(const std::string& target) { return request{verb::put, target, 11}; }
+
+    [[nodiscard]] std::string via(const std::string& token) const { return token + "&via=" + homeRow.node_id; }
+    [[nodiscard]] Sent sendThroughFront(const std::vector<std::string>& rules, packages::Changes changes = {}) const {
+        changes.front = frontRow.node_id;
+        return send(rules, std::move(changes));
+    }
+    [[nodiscard]] json page(const std::string& step, json payload, const std::string& address = "203.0.113.7") const {
+        return front::ask(homeRow.node_id, step, payload, {.address = address, .user_agent = "package-test"});
+    }
+    [[nodiscard]] std::string refusalOf(const std::string& step, const json& payload) const {
+        try {
+            (void)page(step, payload);
+            return "";
+        } catch (...) {
+            return protocols::ws::core::describeCurrentError().data.value("code", "none");
+        }
+    }
+    [[nodiscard]] std::size_t requests() {
+        std::scoped_lock lock(mutex);
+        return asked.size();
+    }
+    static void waitFor(const std::function<bool()>& done, const char* what) {
+        for (int i = 0; i < 250 && !done(); ++i) std::this_thread::sleep_for(20ms);
+        EXPECT_TRUE(done()) << what;
+    }
+
+    // A file bigger than anything that is held on the way, and a package of it.
+    static constexpr std::size_t kBig = 3 * 1024 * 1024;
+    [[nodiscard]] Sent sendBig() const {
+        std::string text(kBig, '\0');
+        for (std::size_t i = 0; i < text.size(); ++i) text[i] = static_cast<char>('a' + (i * 7 + i / 4096) % 26);
+        write("/big.bin", text);
+        return sendThroughFront({"+/big.bin"});
+    }
+    [[nodiscard]] static model::preview::StreamResponse streamOf(model::preview::Response&& response) {
+        auto* stream = std::get_if<model::preview::StreamResponse>(&response);
+        if (!stream || !stream->reader) throw std::runtime_error("no body");
+        return std::move(*stream);
+    }
+};
+
+TEST_F(PackageDeliveryTest, TheVisitorGetsWhatHomeWouldGive) {
+    const auto sent = sendThroughFront({"+/films", "+/other/notes.txt"}, {.name = "Christmas 1999", .recipient = "Oma", .sender = "Alex"});
+    const auto there = page("open", {{"token", sent.token}});
+    auto here = openPage(sent.token);
+    here["package"]["download_path"] = "/download/package?via=" + homeRow.node_id + "&t=" + sent.token;
+    EXPECT_EQ(there, here);
+    EXPECT_EQ(problemsOf("package.public.open", there), "");
+
+    EXPECT_EQ(unpacked(via(sent.token)), unpacked(sent.token));
+    const auto direct = open(sent.token), passed = open(via(sent.token));
+    EXPECT_EQ(passed.code, direct.code);
+    EXPECT_EQ(passed.disposition, direct.disposition);
+    EXPECT_EQ(passed.etag, direct.etag);
+    EXPECT_EQ(passed.body, direct.body);
+
+    // It goes on where it broke off, and says so when it became another one.
+    const Headers rest{{field::range, "bytes=20-"}, {field::if_range, direct.etag}};
+    const auto part = open(via(sent.token), rest);
+    EXPECT_EQ(part.code, status::partial_content);
+    EXPECT_TRUE(std::ranges::equal(part.body, std::span(direct.body).subspan(20)));
+    EXPECT_EQ(open(via(sent.token), {{field::range, "bytes=20-"}, {field::if_range, "\"other\""}}).code, status::ok);
+    EXPECT_EQ(open(via(sent.token), {{field::range, "bytes=20-"}, {field::if_match, "\"other\""}}).code, status::precondition_failed);
+    EXPECT_EQ(open(via(sent.token), {{field::range, "bytes=99999-"}}).code, status::range_not_satisfiable);
+    EXPECT_EQ(open(via(sent.token), {{field::if_none_match, direct.etag}}).code, status::not_modified);
+}
+
+TEST_F(PackageDeliveryTest, TheHeaderIsFrontsOwnAndTheSame) {
+    const auto sent = sendThroughFront({"+/films"});
+    for (const auto method : {verb::get, verb::head})
+        for (const auto& headers : {Headers{}, Headers{{field::range, "bytes=5-9"}}, Headers{{field::range, "bytes=99999-"}}}) {
+            const auto fields = [](const model::preview::Response& response) {
+                return std::visit([](const auto& res) {
+                    std::map<std::string, std::string> out;
+                    for (const auto& f : res) out[std::string(f.name_string())] = std::string(f.value());
+                    out["status"] = std::to_string(res.result_int());
+                    if constexpr (requires { res.headOnly; }) out["length"] = std::to_string(res.length) + (res.headOnly ? " head" : "");
+                    return out;
+                }, response);
+            };
+            auto direct = fields(ask(sent.token, headers, method)), passed = fields(ask(via(sent.token), headers, method));
+            EXPECT_EQ(passed.erase("Content-Security-Policy"), 1u);
+            direct.erase("Content-Security-Policy");
+            if (direct["status"] == "416") for (auto* f : {&direct, &passed}) f->erase("ETag"), f->erase("Content-Type");
+            EXPECT_EQ(passed, direct);
+        }
+    // Asked only what it is: no body, no connection.
+    const auto before = connections.load();
+    (void)ask(via(sent.token), {}, verb::head);
+    EXPECT_EQ(connections, before);
+}
+
+TEST_F(PackageDeliveryTest, AnyNameArrives) {
+    const std::string film = "Oma's \"Film\" #1 – 100% & more + less.mkv";
+    write("/" + film, "film");
+    const auto sent = sendThroughFront({"+/" + film});
+    EXPECT_EQ(open(via(sent.token)).disposition, open(sent.token).disposition);
+    EXPECT_NE(open(via(sent.token)).disposition.find("Oma%27s%20%22Film%22%20#1%20%E2%80%93%20100%25%20&%20more%20+%20less.mkv"), std::string::npos);
+    const auto name = "Für Oma & Opa: 50% \"mehr\" + 🎁 #2/3";
+    const auto archive = sendThroughFront({"+/" + film, "+/films"}, {.name = name});
+    EXPECT_EQ(page("open", {{"token", archive.token}})["package"]["name"], name);
+    EXPECT_EQ(open(via(archive.token)).disposition, open(archive.token).disposition);
+    EXPECT_EQ(unpacked(via(archive.token)), unpacked(archive.token));
+}
+
+TEST_F(PackageDeliveryTest, HomeMakesAndChecksTheCode) {
+    auto withEmail = config;
+    withEmail.email.enabled = true;
+    withEmail.email.provider = config::EmailProviderKind::Resend;
+    config::Registry::set(withEmail);
+    const auto outbox = std::make_shared<Outbox>();
+    Visitor::setManagerFactoryForTesting([&] { return std::make_shared<share::Manager>(share::ManagerOptions{.challenge_code_sender = outbox}); });
+    const auto sent = sendThroughFront({"+/films"}, {.emails = std::vector<std::string>{"oma@example.com"}});
+    const json link{{"token", sent.token}};
+
+    // Front learns no more than the visitor: that an address is wanted.
+    EXPECT_EQ(page("open", link), (json{{"status", "email_required"}}));
+    EXPECT_EQ(open(via(sent.token)).code, status::not_found);
+    auto question = link;
+    question["email"] = "stranger@example.com";
+    (void)page("code", question);
+    EXPECT_TRUE(outbox->sent.empty());
+    question["email"] = "oma@example.com";
+    const auto challenge = page("code", question);
+    ASSERT_EQ(outbox->sent.size(), 1u);
+    EXPECT_EQ(problemsOf("package.public.code", challenge), "");
+    const std::string session = challenge["session_token"];
+    EXPECT_EQ(open(via(session)).code, status::not_found);
+
+    auto answer = link;
+    answer.update(challenge);
+    answer["code"] = outbox->sent[0].code == "000000" ? "000001" : "000000";
+    EXPECT_EQ(refusalOf("confirm", answer), "package_code_refused");
+    answer["code"] = outbox->sent[0].code;
+    const auto opened = page("confirm", answer);
+    EXPECT_EQ(opened["package"]["download_path"], "/download/package?via=" + homeRow.node_id + "&t=" + session);
+    EXPECT_EQ(unpacked(via(session)).size(), 4u);
+    EXPECT_EQ(page("open", {{"token", sent.token}, {"session_token", session}})["status"], "ready");
+
+    // However many addresses the other server says its visitors have, a package's codes run out.
+    std::size_t refused = 0;
+    for (int i = 0; i < 80; ++i) try {
+            (void)page("code", question, "198.51.100." + std::to_string(i));
+        } catch (const ops::Conflict&) {
+            ++refused;
+        }
+    EXPECT_GE(refused, 20u);
+}
+
+// Invariant 1: with either switch off, or for a package that wasn't given to that server, nothing is served.
+TEST_F(PackageDeliveryTest, OnlyWhatWasGivenToItIsHandedOut) {
+    const auto sent = sendThroughFront({"+/films"});
+    const auto kept = send({"+/films"});
+    const auto closed = [&](const std::string& token, const char* why) {
+        const auto before = connections.load();
+        EXPECT_EQ(refusalOf("open", {{"token", token}}), "package_unavailable") << why;
+        EXPECT_EQ(open(via(token)).code, status::not_found) << why;
+        EXPECT_EQ(connections, before) << why;
+    };
+    closed(kept.token, "a package of home's own address");
+    EXPECT_EQ(codeOf(kept.token), status::ok);
+    const auto third = link("third", "third-" + vh::test::uniqueTag('n'));
+    Peers::setPackages(third.id, std::nullopt, true);
+    Peers::setPackageOffer(third.id, "https://third.example.com");
+    closed(send({"+/films"}, {.front = third.node_id}).token, "a package given to another server");
+    closed("vhs_nonsense", "no link at all");
+    for (const auto& node : {std::string(), std::string("nobody"), frontRow.node_id})
+        EXPECT_EQ(open(sent.token + "&via=" + node).code, status::not_found) << node;
+
+    Peers::setPackages(frontRow.id, std::nullopt, false);
+    closed(sent.token, "home's switch is off");
+    EXPECT_EQ(codeOf(sent.token), status::ok) << "at home's own address it still works";
+    Peers::setPackages(frontRow.id, std::nullopt, true);
+    EXPECT_EQ(open(via(sent.token)).code, status::ok);
+
+    const auto before = requests();
+    Peers::setPackages(homeRow.id, std::optional<std::string>{}, std::nullopt);
+    closed(sent.token, "front's switch is off");
+    EXPECT_EQ(requests(), before) << "home isn't even asked";
+    Peers::setPackages(homeRow.id, kAddress, false);
+
+    packages::setPaused(sender, sent.id, true);
+    closed(sent.token, "paused");
+    packages::setPaused(sender, sent.id, false);
+    (void)packages::update(sender, sent.id, {.front = std::optional<std::string>{}});
+    closed(sent.token, "taken back");
+    (void)Peers::revoke(frontRow.id);
+    closed(sent.token, "unlinked");
+}
+
+// Invariant 2: a linked server can ask for a package's page and download, and for nothing else.
+TEST_F(PackageDeliveryTest, NothingElseCanBeAskedFor) {
+    const auto sent = sendThroughFront({"+/films"});
+    const json visitor{{"address", "203.0.113.7"}, {"user_agent", "x"}};
+    const auto refusal = [&](const json& payload, const bool fetch = true) -> std::string {
+        bool answered = false;
+        try {
+            if (fetch) home::fetch(frontCaller, payload, [&](const json& a) { answered = a["head"]["status"] == 200; });
+            else answered = home::visit(frontCaller, payload)["status"] == "ready";
+            return answered ? "" : "not ok";
+        } catch (...) {
+            return protocols::ws::core::describeCurrentError().data.value("code", "none");
+        }
+    };
+    const json good{{"request", std::string(32, 'a')}, {"method", "HEAD"}, {"token", sent.token}, {"visitor", visitor}};
+    EXPECT_EQ(refusal(good), "");
+    const auto changed = [&](const char* field, json value) {
+        auto out = good;
+        out[field] = std::move(value);
+        return out;
+    };
+    EXPECT_EQ(refusal(changed("method", "PUT")), "invalid");
+    EXPECT_EQ(refusal(changed("request", "../../x")), "invalid");
+    EXPECT_EQ(refusal(changed("range", "bytes=0-\r\nCookie: refresh=x")), "invalid");
+    EXPECT_EQ(refusal(changed("visitor", nullptr)), "invalid");
+    // The token is the only thing that says what is wanted, and it can't turn into another request.
+    for (const auto* token : {"x&path=/private.txt&vault_id=1", "x HTTP/1.1", "../content", "%2e%2e"}) EXPECT_EQ(refusal(changed("token", token)), "package_unavailable");
+    auto step = json{{"step", "../fs.dir.list"}, {"token", sent.token}, {"visitor", visitor}};
+    EXPECT_EQ(refusal(step, false), "invalid");
+    step["step"] = "open";
+    EXPECT_EQ(refusal(step, false), "");
+    // Whoever is at the other end is who the connection's key says, as the row is now.
+    auto stranger = frontCaller;
+    stranger.spki_hex = std::string(64, 'f');
+    EXPECT_THROW((void)home::visit(stranger, step), ops::Refused);
+}
+
+// Invariant 3: a request number is good once, for the server it was given to, while its visitor waits.
+// A visitor's question goes over the link that everything else between the two servers uses too.
+TEST_F(PackageDeliveryTest, OnlyThePagesQuestionsGoOverTheLink) {
+    const auto sent = sendThroughFront({"+/films"});
+    std::vector<json> frames;
+    front::setRequestForTesting([&](const uint32_t peerId, const std::string& command, json payload, std::chrono::milliseconds) {
+        frames.push_back(payload);
+        return toHome(peerId, command, std::move(payload));
+    });
+    EXPECT_EQ(page("open", {{"token", sent.token}, {"via", homeRow.node_id}, {"junk", json::array({1e9, 1e9})}})["status"], "ready");
+    ASSERT_EQ(frames.size(), 1u);
+    std::set<std::string> fields;
+    for (const auto& [name, _] : frames[0].items()) fields.insert(name);
+    EXPECT_EQ(fields, (std::set<std::string>{"step", "token", "visitor"}));
+    EXPECT_EQ(refusalOf("open", {{"token", std::string(257, 'x')}}), "invalid");
+    EXPECT_EQ(refusalOf("open", {{"token", json::array()}}), "invalid");
+    EXPECT_EQ(refusalOf("code", {{"token", sent.token}, {"email", std::string(400, 'x')}}), "invalid");
+    EXPECT_EQ(refusalOf("confirm", {{"token", sent.token}}), "invalid");
+    EXPECT_EQ(frames.size(), 1u) << "nothing of that was asked";
+}
+
+// One visitor can't take the others' turn, with made-up links, from many addresses of one connection.
+TEST_F(PackageDeliveryTest, OneVisitorCannotCrowdOutTheOthers) {
+    const auto sent = sendThroughFront({"+/films"});
+    const auto from = [&](const std::string& address) {
+        try {
+            return page("open", {{"token", sent.token}}, address)["status"].get<std::string>();
+        } catch (const ops::Conflict&) {
+            return std::string("busy");
+        }
+    };
+    std::mutex gate;
+    std::condition_variable cv;
+    int waiting = 0;
+    bool let = false;
+    front::setRequestForTesting([&](const uint32_t peerId, const std::string& command, json payload, std::chrono::milliseconds) {
+        std::unique_lock lock(gate);
+        if (!let) {
+            ++waiting;
+            cv.notify_all();
+            cv.wait(lock, [&] { return let; });
+        }
+        lock.unlock();
+        return toHome(peerId, command, std::move(payload));
+    });
+    std::vector<std::thread> pages;
+    for (int i = 0; i < 4; ++i) pages.emplace_back([&, i] { EXPECT_EQ(from("2001:db8:1:2::" + std::to_string(i + 1)), "ready"); });
+    {
+        std::unique_lock lock(gate);
+        cv.wait(lock, [&] { return waiting == 4; });
+    }
+    EXPECT_EQ(from("2001:db8:1:2:ffff::9"), "busy");
+    pages.emplace_back([&] { EXPECT_EQ(from("2001:db8:1:3::1"), "ready"); });
+    {
+        std::unique_lock lock(gate);
+        cv.wait(lock, [&] { return waiting == 5; });
+        let = true;
+        cv.notify_all();
+    }
+    for (auto& p : pages) p.join();
+
+    front::resetLimitsForTesting();
+    int answered = 0;
+    while (from("2001:db8:5::" + std::to_string(answered + 1)) != "busy" && answered < 200) ++answered;
+    EXPECT_EQ(answered, 120) << "one network, however many addresses it asks from";
+}
+
+// A paired device's listener names no visitor, so nothing is passed on there.
+TEST_F(PackageDeliveryTest, ItIsNotServedToPairedDevices) {
+    const auto sent = sendThroughFront({"+/films"});
+    EXPECT_EQ(codeOf(via(sent.token)), status::ok);
+    const access::DevicePrincipalScope device(sessionOf(sender));
+    const auto before = requests();
+    EXPECT_EQ(codeOf(via(sent.token)), status::not_found);
+    EXPECT_EQ(requests(), before);
+}
+
+TEST_F(PackageDeliveryTest, ARequestNumberIsGoodOnce) {
+    const auto sent = sendBig();
+    auto stream = streamOf(ask(via(sent.token)));
+    const auto refused = [&](const std::string& target, const peer::Principal& caller, const std::optional<uint64_t> length = kBig) {
+        bool read = false;
+        const auto response = front::receive(put(target), caller, length, [&](std::span<char>) -> std::size_t {
+            read = true;
+            return 0;
+        });
+        EXPECT_FALSE(read) << target;
+        return std::visit([](const auto& res) { return res.result() == status::not_found; }, response);
+    };
+    EXPECT_TRUE(refused(request_, homeCaller)) << "used already";
+    EXPECT_TRUE(refused(lane::target(lane::newRequest()), homeCaller)) << "nobody waits";
+    EXPECT_TRUE(refused("/peer/package/x", homeCaller));
+
+    // One that is waited for: another server can't answer it, nor can a body without a length.
+    stream.reader.reset();
+    neverConnects = true;
+    auto waiting = std::async(std::launch::async, [&] { return open(via(sent.token)).code; });
+    waitFor([&] { return connections == 2; }, "home was asked again");
+    const auto expected = [&] {
+        std::scoped_lock lock(mutex);
+        return asked.size();
+    }();
+    EXPECT_GE(expected, 2u);
+    EXPECT_EQ(waiting.get(), status::service_unavailable) << "home never came";
+}
+
+// Invariant 4: no header and no text of home's reaches the visitor but the ones that are checked.
+TEST_F(PackageDeliveryTest, AHomeThatMakesThingsUpIsNotBelieved) {
+    const auto sent = sendThroughFront({"+/films"});
+    tamper = [](json data) {
+        if (data.contains("head")) data["head"]["filename"] = "x\r\nSet-Cookie: refresh=1";
+        return data;
+    };
+    EXPECT_EQ(open(via(sent.token)).code, status::service_unavailable);
+    tamper = [](json data) {
+        data["head"]["set-cookie"] = "refresh=1";
+        data["head"]["content_type"] = "text/html";
+        return data;
+    };
+    const auto response = ask(via(sent.token), {}, verb::head);
+    std::visit([](const auto& res) {
+        EXPECT_EQ(res[field::set_cookie], "");
+        // Never a page of this server's: saved, not shown, and with no rights if a browser showed it after all.
+        EXPECT_TRUE(res[field::content_disposition].starts_with("attachment"));
+        EXPECT_EQ(res["Content-Security-Policy"], "sandbox; default-src 'none'");
+        EXPECT_EQ(res["X-Content-Type-Options"], "nosniff");
+    }, response);
+
+    tamper = [](json data) {
+        data["package"]["download_path"] = "https://evil.example/";
+        data["package"]["extra"] = "<script>";
+        return data;
+    };
+    const auto shown = page("open", {{"token", sent.token}});
+    EXPECT_FALSE(shown["package"].contains("extra"));
+    EXPECT_EQ(shown["package"]["download_path"], "/download/package?via=" + homeRow.node_id + "&t=" + sent.token);
+    for (const auto& lie : std::vector<std::function<json(json)>>{
+             [](json) { return json("ready"); }, [](json d) { d["download_token"] = "vhs_other"; return d; },
+             [](json d) { d["package"].erase("items"); return d; }, [](json d) { d["package"]["message"] = std::string(100000, 'x'); return d; },
+             [](json d) { d["status"] = "signed_in"; return d; }}) {
+        tamper = lie;
+        EXPECT_EQ(refusalOf("open", {{"token", sent.token}}), "package_server_away");
+    }
+    // A body of another length than its answer said.
+    tamper = {};
+    announced = 5;
+    EXPECT_EQ(open(via(sent.token)).code, status::service_unavailable);
+}
+
+// Invariant 5: an answer that ends early never looks complete. (What the visitor's connection does then is
+// http::Session::write_stream's: it closes with bytes owed.)
+TEST_F(PackageDeliveryTest, ABrokenConnectionIsAFailedDownload) {
+    const auto sent = sendBig();
+    breakAfter = kBig / 2;
+    auto stream = streamOf(ask(via(sent.token)));
+    EXPECT_EQ(stream.length, kBig);
+    std::vector<uint8_t> buffer(64 * 1024);
+    uint64_t got = 0;
+    EXPECT_THROW(for (;;) got += stream.reader->read(got, buffer), std::runtime_error);
+    EXPECT_EQ(got, kBig / 2) << "what had arrived is passed on";
+    stream.reader.reset();
+    // It goes on from there.
+    breakAfter = UINT64_MAX;
+    const auto rest = open(via(sent.token), {{field::range, "bytes=" + std::to_string(got) + "-"}});
+    EXPECT_EQ(rest.code, status::partial_content);
+    EXPECT_EQ(rest.body.size(), kBig - got);
+    waitFor([&] { return front::running(homeRow.id) == 0 && home::running() == 0; }, "nothing is left over");
+}
+
+// Invariant 6: what is here of a download doesn't grow with it, nor with a visitor who takes their time.
+TEST_F(PackageDeliveryTest, ASlowVisitorIsWaitedForAndNothingPilesUp) {
+    const auto sent = sendBig();
+    auto stream = streamOf(ask(via(sent.token)));
+    std::vector<uint8_t> buffer(1000);
+    uint64_t got = stream.reader->read(0, buffer);
+    std::this_thread::sleep_for(100ms);
+    EXPECT_LE(pulled, front::kBufferBytes);
+    while (got < kBig) {
+        got += stream.reader->read(got, buffer);
+        ASSERT_LE(pulled, got + 2 * front::kBufferBytes);
+    }
+    EXPECT_EQ(got, kBig);
+}
+
+// Home can vanish without closing anything: once the link is down (there is none here), silence isn't waited out.
+TEST_F(PackageDeliveryTest, SilenceFromAHomeThatIsGoneEndsIt) {
+    const auto sent = sendBig();
+    front::setPatienceForTesting(300ms);
+    stalls = true;
+    auto stream = streamOf(ask(via(sent.token)));
+    std::vector<uint8_t> buffer(64 * 1024);
+    uint64_t got = 0;
+    EXPECT_THROW(for (;;) got += stream.reader->read(got, buffer), std::runtime_error);
+    EXPECT_LT(got, kBig);
+    stalls = false;
+    stream.reader.reset();
+    waitFor([&] { return front::running(homeRow.id) == 0 && home::running() == 0; }, "nothing is left over");
+}
+
+// A connection that comes for a visitor who was never answered: it ends, and holds nothing.
+TEST_F(PackageDeliveryTest, BytesWithoutAnAnswerGoNowhere) {
+    const auto sent = sendThroughFront({"+/films"});
+    std::thread connection;
+    std::atomic<bool> sending{false}, ended{false};
+    front::setRequestForTesting([&](const uint32_t, const std::string&, const json& payload, std::chrono::milliseconds) {
+        connection = std::thread([&, target = lane::target(payload["request"].get<std::string>())] {
+            (void)front::receive(put(target), homeCaller, 1000, [&](const std::span<char> out) {
+                sending = true;
+                return std::min<std::size_t>(out.size(), 10);
+            });
+            ended = true;
+        });
+        waitFor([&] { return sending.load(); }, "it is taken in");
+        return std::optional<front::Reply>{};
+    });
+    EXPECT_EQ(open(via(sent.token)).code, status::service_unavailable);
+    waitFor([&] { return ended.load(); }, "nobody waits for it any more");
+    connection.join();
+    EXPECT_EQ(front::running(homeRow.id), 0u);
+}
+
+TEST_F(PackageDeliveryTest, SwitchingOffAndLeavingEndItOnBothSides) {
+    const auto sent = sendBig();
+    const auto gone = [&](const char* how) {
+        waitFor([&] { return front::running(homeRow.id) == 0 && home::running() == 0; }, how);
+    };
+    std::vector<uint8_t> buffer(64 * 1024);
+    {
+        auto stream = streamOf(ask(via(sent.token)));
+        (void)stream.reader->read(0, buffer);
+        EXPECT_EQ(front::running(homeRow.id), 1u);
+        EXPECT_EQ(home::running(), 1u);
+    }
+    gone("the visitor left");
+    const auto ends = [&](const char* how, const std::function<void()>& off, const std::function<void()>& on) {
+        auto stream = streamOf(ask(via(sent.token)));
+        auto got = stream.reader->read(0, buffer);
+        off();
+        EXPECT_THROW(for (;;) got += stream.reader->read(got, buffer), std::runtime_error) << how;
+        EXPECT_LT(got, kBig) << how;
+        stream.reader.reset();
+        gone(how);
+        on();
+    };
+    const auto set = [&](const peer::Record& row, const ops::peers::PackageChanges& changes) { (void)ops::peers::setPackages(superUser, row.node_id, changes); };
+    ends("front switched off", [&] { set(homeRow, {.serve_url = std::optional<std::string>{}}); }, [&] { set(homeRow, {.serve_url = std::string(kAddress)}); });
+    ends("home switched off", [&] { set(frontRow, {.send = false}); }, [&] { set(frontRow, {.send = true}); });
+    ends("every link closed there", [&] { front::cancelAll(); }, [] {});
+    ends("every link closed at home", [&] { home::cancelAll(); }, [] {});
+    ends("given to another server", [&] {
+        (void)packages::update(sender, sent.id, {.front = std::optional<std::string>{}});
+        std::this_thread::sleep_for(1100ms);
+    }, [&] { (void)packages::update(sender, sent.id, {.front = frontRow.node_id}); });
+    ends("paused", [&] { packages::setPaused(sender, sent.id, true); std::this_thread::sleep_for(1100ms); }, [&] { packages::setPaused(sender, sent.id, false); });
+}
+
+TEST_F(PackageDeliveryTest, ItSaysWhenHomeIsAwayOrBusy) {
+    const auto sent = sendBig();
+    const auto later = [&](const std::string& token) {
+        return std::visit([](const auto& res) {
+            EXPECT_EQ(res.result(), status::service_unavailable);
+            EXPECT_EQ(res[field::retry_after], "30");
+            EXPECT_EQ(res[field::content_type], "text/plain; charset=utf-8");
+            if constexpr (requires { std::string(res.body()); }) return std::string(res.body());
+            return std::string();
+        }, ask(token));
+    };
+    away = true;
+    EXPECT_NE(later(via(sent.token)).find("another server"), std::string::npos);
+    EXPECT_EQ(refusalOf("open", {{"token", sent.token}}), "package_server_away");
+    away = false;
+
+    // One visitor's downloads, counted while they run.
+    std::vector<model::preview::StreamResponse> running;
+    for (unsigned i = 0; i < front::kPerVisitor; ++i) running.push_back(streamOf(ask(via(sent.token))));
+    EXPECT_NE(later(via(sent.token)).find("Too many"), std::string::npos);
+    const Headers another{{field::range, "bytes=0-"}};
+    request req{verb::get, "/download/package?t=" + via(sent.token), 11};
+    req.set("X-Real-IP", "198.51.100.9");
+    running.push_back(streamOf(Router::route(std::move(req))));
+    running.erase(running.begin());
+    EXPECT_EQ(open(via(sent.token)).body.size(), kBig);
+}
+
+TEST_F(PackageDeliveryTest, WhoMayBeChosenAndWhatTheLinkLooksLike) {
+    const auto session = sessionOf(sender);
+    const json here{{"node_id", frontRow.node_id}, {"name", "front"}, {"url", kAddress}};
+    const auto options = Commands::options({}, session);
+    EXPECT_NE(std::ranges::find(options["servers"], here), options["servers"].end());
+    EXPECT_EQ(problemsOf("package.options", options), "");
+
+    const auto made = Commands::create({{"vault_id", engine->vault->id}, {"name", "x"}, {"draft", false}, {"via", frontRow.node_id},
+                                        {"picks", json::array({{{"entry_id", idOf("/films")}, {"include", true}}})}}, session);
+    EXPECT_EQ(problemsOf("package.create", made), "");
+    const std::string id = made["package"]["id"];
+    EXPECT_EQ(made["package"]["via"], here);
+    const auto token = packages::token(sender, id);
+    const json link{{"origin", kAddress}, {"url_path", "/gift#" + token + "." + homeRow.node_id}};
+    EXPECT_EQ(made["link"], link);
+    // Followed the way the page at front does it: what is behind the # is all it has.
+    const auto behind = made["link"]["url_path"].get<std::string>().substr(std::string("/gift#").size());
+    const auto dot = behind.find('.');
+    EXPECT_EQ(front::ask(behind.substr(dot + 1), "open", {{"token", behind.substr(0, dot)}}, {.address = "203.0.113.7", .user_agent = "x"})["status"], "ready");
+    EXPECT_EQ(Commands::link({{"id", id}}, session), link);
+
+    // Front stops: said, not hidden behind a link that leads nowhere. Other changes still go through.
+    auto connection = protocols::ws::Session::peerForTesting(std::make_shared<peer::Principal>(frontCaller));
+    ops::peers::packageOfferReceived(connection, {{"url", nullptr}});
+    const auto refusal = [](const std::function<void()>& work) -> std::string {
+        try {
+            work();
+            return "";
+        } catch (...) {
+            return protocols::ws::core::describeCurrentError().data.value("code", "none");
+        }
+    };
+    EXPECT_EQ(refusal([&] { (void)Commands::link({{"id", id}}, session); }), "package_server_unavailable");
+    EXPECT_EQ(refusal([&] { (void)Commands::replaceLink({{"id", id}}, session); }), "package_server_unavailable");
+    EXPECT_EQ(packages::token(sender, id), token) << "the link that is out there was not replaced";
+    const auto renamed = Commands::update({{"id", id}, {"name", "y"}}, session);
+    EXPECT_EQ(renamed["link"], nullptr);
+    EXPECT_EQ(renamed["package"]["via"]["url"], nullptr);
+    EXPECT_EQ(renamed["package"]["via"]["name"], "front");
+    EXPECT_EQ(refusal([&] { (void)send({"+/films"}, {.front = frontRow.node_id}); }), "package_server_unavailable");
+    // Back to this server's own address, with the same token.
+    const auto own = Commands::update({{"id", id}, {"via", nullptr}}, session);
+    EXPECT_EQ(own["link"], (json{{"origin", nullptr}, {"url_path", "/gift#" + token}}));
+    ops::peers::packageOfferReceived(connection, {{"url", "https://NEW.example.com/"}});
+    EXPECT_EQ(Commands::update({{"id", id}, {"via", frontRow.node_id}}, session)["link"]["origin"], "https://new.example.com");
+    for (const auto& bad : {json::object(), json{{"url", "http://x"}}, json{{"url", 5}}, json{{"url", "https://x/y"}}})
+        EXPECT_EQ(refusal([&] { ops::peers::packageOfferReceived(connection, bad); }), "invalid") << bad;
+
+    // Linked again, it is the same server: the package goes on being its.
+    (void)Peers::revoke(frontRow.id);
+    EXPECT_EQ(Commands::get({{"id", id}}, session)["package"]["via"]["url"], nullptr);
+    auto again = db::query::peer::NewPeer{.node_id = frontRow.node_id, .name = "front again", .spki_sha256 = std::string(64, '9')};
+    again.wrap_public_key.fill(3);
+    const auto row = Peers::insert(again);
+    EXPECT_FALSE(row.packages.send) << "a new link starts with both switches off";
+    Peers::setPackages(row.id, std::nullopt, true);
+    Peers::setPackageOffer(row.id, kAddress);
+    EXPECT_EQ(Commands::link({{"id", id}}, session), link);
+}
+
+TEST_F(PackageDeliveryTest, OnlyASuperAdminSwitchesItOn) {
+    using Changes = ops::peers::PackageChanges;
+    EXPECT_THROW((void)ops::peers::setPackages(sender, frontRow.node_id, {.send = true}), ops::Denied);
+    for (const std::string bad : {"http://files.example.com", "files.example.com", "https://files.example.com/gifts"})
+        EXPECT_THROW((void)ops::peers::setPackages(superUser, homeRow.node_id, Changes{.serve_url = bad}), ops::Invalid) << bad;
+    const auto set = ops::peers::setPackages(superUser, homeRow.node_id, {.serve_url = std::string("https://Files.Example.com:8443/"), .send = true});
+    EXPECT_EQ(json(set)["packages"], (json{{"serve_url", "https://files.example.com:8443"}, {"send", true}, {"offer_url", nullptr}}));
+    // Left out: as it was.
+    EXPECT_EQ(ops::peers::setPackages(superUser, homeRow.node_id, {.send = false}).packages.serve_url, "https://files.example.com:8443");
+    auto lowTrust = db::query::peer::NewPeer{.node_id = "api-" + vh::test::uniqueTag('a'), .name = "prices", .spki_sha256 = std::string(64, '8')};
+    lowTrust.api_only = true;
+    const auto prices = Peers::insert(lowTrust);
+    EXPECT_THROW((void)ops::peers::setPackages(superUser, prices.node_id, {.send = true}), ops::Denied);
+}
+
+}

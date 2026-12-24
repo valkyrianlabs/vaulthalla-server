@@ -19,8 +19,14 @@ WsField packageId() { return str("id").gen(gen::ref("package", {"id"})).desc("Th
 
 WsField packageObject() { return object("package", "Package"); }
 
-WsField packageLink() {
-    return str("url_path").desc("/gift#<token>: append to the origin its recipient opens. The token is the credential.");
+std::vector<WsField> packageLink() {
+    return {str("origin").nullable().desc("https://… of the linked server that hands it out; null: this server's own address."),
+            str("url_path").desc("/gift#<token>, or /gift#<token>.<node id> at a linked server: append to the origin. The token is the "
+                                 "credential.")};
+}
+
+WsField packageVia() {
+    return str("via").opt().desc("The node id behind the token, when the package is at a linked server: this one asks it.");
 }
 
 // What create and update share. update: absent leaves a field as it is.
@@ -48,6 +54,8 @@ std::vector<WsField> packageFields(const bool creating) {
                       .desc("When its link stops working; null: when somebody ends it."));
     out.push_back(strArray("emails").opt().desc(
         "Who may open it, with a one-time code sent to them; none: whoever has the link. At most 50."));
+    out.push_back(str("via").opt().nullable().desc("The node id of the linked server that hands it out (package.options servers): its "
+                                                   "link then has that server's address. null: this server does."));
     out.push_back(boolean("draft").opt().desc(
         creating ? "true: keep it to work on; its link doesn't work yet. Default true."
                  : "false: from now on its link works. A package that was sent stays sent."));
@@ -55,11 +63,13 @@ std::vector<WsField> packageFields(const bool creating) {
 }
 
 std::vector<std::string> packageSaveRefusals() {
-    return packageRefusals({"share_email_unavailable", "identity_check_shares_not_allowed"});
+    return packageRefusals({"share_email_unavailable", "identity_check_shares_not_allowed", "package_server_unavailable"});
 }
 
 std::vector<WsField> packageSaved() {
-    return {packageObject(), object("link", "", {packageLink()}).nullable().desc("null while it is a draft, and for anybody but its sender.")};
+    return {packageObject(), object("link", "", packageLink())
+                                 .nullable()
+                                 .desc("null while it is a draft or its server is away, and for anybody but its sender.")};
 }
 
 WsField packageToken() {
@@ -82,13 +92,16 @@ std::vector<WsCommandUsage> packageCommands() {
 
     out.push_back({
         .command = "package.options",
-        .description = "What this server can do for a package: whether it can confirm an address by email.",
+        .description = "What can be done for a package: whether this server can confirm an address by email, and which linked "
+                       "servers can hand one out.",
         .input = "payload",
         .response = {object("email", "",
                             {boolean("available"),
                              str("reason").nullable().oneOf({"not_configured", "disabled"}).desc(
                                  "Why not: no email delivery is set up (vh email), or the operator switched email-verified "
-                                 "links off (sharing.enable_email_validated).")})},
+                                 "links off (sharing.enable_email_validated).")}),
+                     objectArray("servers", "", {str("node_id"), str("name"), str("url").nullable()})
+                         .desc("Linked servers a package can be given to: switched on on both (peer.packages.set).")},
         .refusal_codes = packageRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -161,7 +174,7 @@ std::vector<WsCommandUsage> packageCommands() {
         .description = "The link of a paused package works again. Its sender only, who needs the right to share the files still.",
         .payload = {packageId()},
         .response = {boolean("paused")},
-        .refusal_codes = packageSaveRefusals(),
+        .refusal_codes = packageRefusals({"share_email_unavailable", "identity_check_shares_not_allowed"}),
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
@@ -184,16 +197,16 @@ std::vector<WsCommandUsage> packageCommands() {
         .command = "package.link",
         .description = "Its link, to copy it again. A draft's doesn't work yet.",
         .payload = {packageId()},
-        .response = {packageLink()},
-        .refusal_codes = packageRefusals(),
+        .response = packageLink(),
+        .refusal_codes = packageRefusals({"package_server_unavailable"}),
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
         .command = "package.link.replace",
         .description = "Give it a new link. The old one, and every session opened with it, stop working at once.",
         .payload = {packageId()},
-        .response = {packageLink()},
-        .refusal_codes = packageRefusals(),
+        .response = packageLink(),
+        .refusal_codes = packageRefusals({"package_server_unavailable"}),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -204,9 +217,9 @@ std::vector<WsCommandUsage> packageCommands() {
                        "package_unavailable. Rate limited per client address and token: 30 per 5 minutes.",
         .auth = "public",
         .payload = {packageToken(),
-                    str("session_token").opt().desc("Of somebody who confirmed their address in this browser before.")},
+                    str("session_token").opt().desc("Of somebody who confirmed their address in this browser before."), packageVia()},
         .response = packageOpened(),
-        .refusal_codes = {"invalid", "package_unavailable"},
+        .refusal_codes = {"invalid", "conflict", "package_unavailable", "package_server_away"},
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
@@ -215,9 +228,9 @@ std::vector<WsCommandUsage> packageCommands() {
                        "address; only then is a code sent, by this server's own email. Rate limited per client address and "
                        "token: 5 per 15 minutes.",
         .auth = "public",
-        .payload = {packageToken(), str("email").gen(gen::email())},
+        .payload = {packageToken(), str("email").gen(gen::email()), packageVia()},
         .response = {str("challenge_id"), str("session_token").desc("Good for the package once the code is confirmed.")},
-        .refusal_codes = {"invalid", "conflict", "package_unavailable", "share_email_unavailable"},
+        .refusal_codes = {"invalid", "conflict", "package_unavailable", "package_server_away", "share_email_unavailable"},
         .client_timeout = std::chrono::seconds(30),
     });
     out.push_back({
@@ -226,9 +239,9 @@ std::vector<WsCommandUsage> packageCommands() {
                        "was last used. Rate limited per client address and token: 8 per 15 minutes.",
         .auth = "public",
         .payload = {packageToken(), packageSessionToken(), str("challenge_id").gen(gen::ref("package_challenge", {"id"}, "own")),
-                    str("code").gen(gen::pattern("{9}{9}{9}{9}{9}{9}")).desc("The six digits from the email.")},
+                    str("code").gen(gen::pattern("{9}{9}{9}{9}{9}{9}")).desc("The six digits from the email."), packageVia()},
         .response = packageOpened(),
-        .refusal_codes = {"invalid", "package_code_refused", "package_unavailable"},
+        .refusal_codes = {"invalid", "conflict", "package_code_refused", "package_unavailable", "package_server_away"},
         .client_timeout = kDefaultTimeout,
     });
 

@@ -3,7 +3,7 @@
 void vh::db::Connection::initPreparedSharePackages() const {
     const std::string columns =
         "SELECT l.*, p.recipient, p.sender, p.message, array_to_string(p.emails, E'\\n') AS emails, p.packed_by, p.packed_at, "
-        "p.published_at, p.last_download_at, u.name AS owner_name FROM share_package p JOIN share_link l ON l.id = p.share_id "
+        "p.published_at, p.last_download_at, p.front_node_id, u.name AS owner_name FROM share_package p JOIN share_link l ON l.id = p.share_id "
         "LEFT JOIN users u ON u.id = l.created_by "
         "WHERE l.vault_id NOT IN (SELECT id FROM vault WHERE deleted_at IS NOT NULL) ";  // as share links (#162)
     conn_->prepare("share_package_get", columns + "AND p.share_id = $1");
@@ -12,12 +12,13 @@ void vh::db::Connection::initPreparedSharePackages() const {
                    columns + "AND (l.created_by = $1 OR l.vault_id = ANY($2::int[])) ORDER BY l.created_at DESC, l.id");
 
     conn_->prepare("share_package_insert",
-                   "INSERT INTO share_package (share_id, recipient, sender, message, emails, packed_by, published_at) "
+                   "INSERT INTO share_package (share_id, recipient, sender, message, emails, packed_by, published_at, front_node_id) "
                    "VALUES ($1, $2, $3, $4, string_to_array($5, E'\\n'), $6, "
-                   "        CASE WHEN $7::boolean THEN CURRENT_TIMESTAMP END)");
+                   "        CASE WHEN $7::boolean THEN CURRENT_TIMESTAMP END, $8)");
     conn_->prepare("share_package_update",
                    "UPDATE share_package SET recipient = $2, sender = $3, message = $4, emails = string_to_array($5, E'\\n'), "
-                   "published_at = CASE WHEN $6::boolean THEN COALESCE(published_at, CURRENT_TIMESTAMP) END WHERE share_id = $1");
+                   "published_at = CASE WHEN $6::boolean THEN COALESCE(published_at, CURRENT_TIMESTAMP) END, front_node_id = $7 "
+                   "WHERE share_id = $1");
     conn_->prepare("share_package_packed",
                    "UPDATE share_package SET packed_by = $2, packed_at = CURRENT_TIMESTAMP WHERE share_id = $1");
     conn_->prepare("share_package_delete", "DELETE FROM share_link WHERE id = $1 AND target_type = 'package'");

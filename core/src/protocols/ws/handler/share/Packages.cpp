@@ -6,6 +6,7 @@
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/RequestErrors.hpp"
 #include "db/query/share/Link.hpp"
+#include "db/query/share/Package.hpp"
 #include "rbac/identities/User.hpp"
 #include "share/EmailChallenge.hpp"
 #include "share/Manager.hpp"
@@ -44,7 +45,14 @@ using vh::share::packages::UserPtr;
     return out;
 }
 
-[[nodiscard]] json linkJson(const std::string& token) { return {{"url_path", std::string(vh::share::kPackagePath) + token}}; }
+[[nodiscard]] json linkJson(const std::string& token, const vh::share::packages::Address& address) {
+    return {{"origin", address.origin ? json(*address.origin) : json(nullptr)},
+            {"url_path", std::string(vh::share::kPackagePath) + token + address.suffix}};
+}
+
+[[nodiscard]] json frontJson(const vh::share::packages::Front& front) {
+    return {{"node_id", front.node_id}, {"name", front.name}, {"url", front.url ? json(*front.url) : json(nullptr)}};
+}
 
 [[nodiscard]] std::string idOf(const json& payload) { return payload.at("id").get<std::string>(); }
 
@@ -68,6 +76,8 @@ using vh::share::packages::UserPtr;
         for (const auto& pick : *it)
             changes.picks->push_back({.entry_id = pick.at("entry_id").get<uint32_t>(), .include = pick.at("include").get<bool>()});
     }
+    if (const auto it = payload.find("via"); it != payload.end())
+        changes.front = it->is_null() ? std::optional<std::string>{} : std::make_optional(it->get<std::string>());
     if (const auto it = payload.find("draft"); it != payload.end() && !it->is_null()) changes.draft = it->get<bool>();
     return changes;
 }
@@ -75,8 +85,13 @@ using vh::share::packages::UserPtr;
 [[nodiscard]] json saved(const UserPtr& user, const PackagePtr& package) {
     const auto& id = package->link->id;
     const auto details = vh::share::packages::get(user, id);
-    return {{"package", Packages::packageJson(details)},
-            {"link", details.mine && package->published_at ? linkJson(vh::share::packages::token(user, id)) : json(nullptr)}};
+    json link;
+    if (details.mine && package->published_at) try {
+            link = linkJson(vh::share::packages::token(user, id), vh::share::packages::address(*package));
+        } catch (const ops::Refused&) {
+            // The server that hands it out doesn't at the moment, which its `via` says.
+        }
+    return {{"package", Packages::packageJson(details)}, {"link", std::move(link)}};
 }
 
 }
@@ -100,6 +115,7 @@ json Packages::packageJson(const vh::share::packages::Overview& overview) {
         {"state", vh::share::to_string(package.state(std::time(nullptr)))},
         {"until", packages_detail::timeJson(link.expires_at)},
         {"emails", package.emails},
+        {"via", overview.via ? packages_detail::frontJson(*overview.via) : json(nullptr)},
         {"items", overview.mine ? packages_detail::itemsJson(overview.items) : json::array()},
         {"files", files},
         {"size_bytes", bytes},
@@ -119,7 +135,10 @@ json Packages::packageJson(const vh::share::packages::Overview& overview) {
 json Packages::options(const json&, const std::shared_ptr<Session>& session) {
     (void)packages_detail::userOf(session);
     const auto email = vh::share::packages::emailOption();
-    return {{"email", {{"available", email.available}, {"reason", email.available ? json(nullptr) : json(email.reason)}}}};
+    auto servers = json::array();
+    for (const auto& front : vh::share::packages::fronts()) servers.push_back(packages_detail::frontJson(front));
+    return {{"email", {{"available", email.available}, {"reason", email.available ? json(nullptr) : json(email.reason)}}},
+            {"servers", std::move(servers)}};
 }
 
 json Packages::list(const json&, const std::shared_ptr<Session>& session) {
@@ -196,15 +215,21 @@ json Packages::remove(const json& payload, const std::shared_ptr<Session>& sessi
 }
 
 json Packages::link(const json& payload, const std::shared_ptr<Session>& session) try {
-    return packages_detail::linkJson(
-        vh::share::packages::token(packages_detail::userOf(session), packages_detail::idOf(payload)));
+    const auto& user = packages_detail::userOf(session);
+    const auto id = packages_detail::idOf(payload);
+    const auto token = vh::share::packages::token(user, id);
+    return packages_detail::linkJson(token, vh::share::packages::address(*db::query::share::Package::get(id)));
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
 
 json Packages::replaceLink(const json& payload, const std::shared_ptr<Session>& session) try {
-    return packages_detail::linkJson(
-        vh::share::packages::replaceToken(packages_detail::userOf(session), packages_detail::idOf(payload)));
+    const auto& user = packages_detail::userOf(session);
+    const auto id = packages_detail::idOf(payload);
+    // Its address first: a link that can't be given out must not replace one that works.
+    (void)vh::share::packages::token(user, id);
+    const auto address = vh::share::packages::address(*db::query::share::Package::get(id));
+    return packages_detail::linkJson(vh::share::packages::replaceToken(user, id), address);
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -229,9 +254,12 @@ namespace packages_handler_detail {
 }
 
 // The link a page was opened with. Unknown, paused, over, ended, replaced, or sharing is off: one answer.
-[[nodiscard]] std::shared_ptr<vh::share::Link> linkOf(vh::share::Manager& manager, const std::string& token) {
+[[nodiscard]] std::shared_ptr<vh::share::Link> linkOf(vh::share::Manager& manager, const std::string& token,
+                                                      const PackageVisitor::Client& client) {
     try {
-        return manager.resolvePublicLink(token, vh::share::LinkKind::Package);
+        auto link = manager.resolvePublicLink(token, vh::share::LinkKind::Package);
+        vh::share::packages::requireFront(link->id, client.front);
+        return link;
     } catch (const ops::Denied&) {
     } catch (const std::invalid_argument&) {
     }
@@ -240,7 +268,7 @@ namespace packages_handler_detail {
 
 [[nodiscard]] json openPackage(vh::share::Manager& manager, const json& payload, const PackageVisitor::Client& client) {
     const auto token = payload.at("token").get<std::string>();
-    const auto link = linkOf(manager, token);
+    const auto link = linkOf(manager, token, client);
     if (!link->requiresEmail()) {
         db::query::share::Link::touchAccess(link->id);
         return {{"status", "ready"}, {"package", visitJson(link->id, token)}};
@@ -263,7 +291,7 @@ namespace packages_handler_detail {
 
 [[nodiscard]] json sendPackageCode(vh::share::Manager& manager, const json& payload, const PackageVisitor::Client& client) {
     const auto token = payload.at("token").get<std::string>();
-    (void)linkOf(manager, token);
+    (void)linkOf(manager, token, client);
     const auto sent = manager.startEmailChallenge({.public_token = token,
                                                    .session_token = std::nullopt,
                                                    .email = payload.at("email").get<std::string>(),
@@ -277,8 +305,8 @@ namespace packages_handler_detail {
     throw ops::Refused("package_code_refused", "That code isn't right, or it is too old. Check it, or ask for a new one.");
 }
 
-[[nodiscard]] json confirmPackageCode(vh::share::Manager& manager, const json& payload) {
-    const auto link = linkOf(manager, payload.at("token").get<std::string>());
+[[nodiscard]] json confirmPackageCode(vh::share::Manager& manager, const json& payload, const PackageVisitor::Client& client) {
+    const auto link = linkOf(manager, payload.at("token").get<std::string>(), client);
     const auto session = payload.at("session_token").get<std::string>();
     try {
         const auto confirmed = manager.confirmEmailChallenge({.challenge_id = payload.at("challenge_id").get<std::string>(),
@@ -320,7 +348,7 @@ json PackageVisitor::answer(const std::string_view command, const json& payload,
     if (!manager) throw std::runtime_error("Share manager is unavailable");
     if (command == "package.public.open") return packages_detail::openPackage(*manager, payload, client);
     if (command == "package.public.code") return packages_detail::sendPackageCode(*manager, payload, client);
-    if (command == "package.public.confirm") return packages_detail::confirmPackageCode(*manager, payload);
+    if (command == "package.public.confirm") return packages_detail::confirmPackageCode(*manager, payload, client);
     throw std::logic_error("Not a command of a package's page");
 } catch (...) {
     rethrowRequestErrorsAsInvalid();

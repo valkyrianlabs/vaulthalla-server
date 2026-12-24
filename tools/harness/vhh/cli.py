@@ -223,6 +223,7 @@ def cmd_drill(a) -> int:
     argv = [a.kind, "--build", a.build, "--files", str(a.files), "--s3", a.s3]
     argv += ["--no-negative"] if a.no_negative else []
     argv += ["--keep"] if a.keep else []
+    argv += ["--size-mib", str(a.size_mib)]
     argv += ["--out", a.out] if a.out else []
     return {0: PASS, 2: REFUSED}.get(drill.main(argv), FAIL)
 
@@ -584,13 +585,15 @@ def parser() -> argparse.ArgumentParser:
                                      "two writers on one bucket (design/sync/manifest-applier.md); peers = two "
                                      "servers pair, reconnect, rotate and unlink (design/peers/link.md); opaque = a vault "
                                      "published as an opaque copy between two linked daemons, replay, recovery, "
-                                     "teardown (#554)")
-    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque"))
+                                     "teardown (#554); packages = a server without a public address sends a package "
+                                     "through a linked one (design/sharing/linked-delivery.md)")
+    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "packages"))
     p.add_argument("--build", required=True)
     p.add_argument("--files", type=int, default=2000)
     p.add_argument("--s3", choices=("fake", "r2"), default="fake")
     p.add_argument("--no-negative", action="store_true")
     p.add_argument("--keep", action="store_true")
+    p.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_drill)
 

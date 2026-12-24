@@ -27,7 +27,7 @@ std::atomic<std::chrono::steady_clock::rep> lastRecordedProbe{0};
 
 constexpr const char* kPeerColumns = R"SQL(
     id, node_id, name, spki_sha256, next_spki_sha256, rotate_counter, attest_public_keys::text AS attest_public_keys,
-    wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, price_pair_permissions, price_pair_radius, approved_by, compared_by, peer_protocol, product_version,
+    wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, price_pair_permissions, price_pair_radius, packages_serve_url, packages_send, packages_offer_url, approved_by, compared_by, peer_protocol, product_version,
     EXTRACT(EPOCH FROM linked_at)::BIGINT AS linked_at, EXTRACT(EPOCH FROM last_seen_at)::BIGINT AS last_seen_at,
     EXTRACT(EPOCH FROM revoked_at)::BIGINT AS revoked_at
 )SQL";
@@ -63,6 +63,9 @@ Record peerFromRow(const pqxx::row_ref row) {
     r.price_pair_permissions = row["price_pair_permissions"].as<uint32_t>();
     r.price_pair_radius = row["price_pair_radius"].as<uint32_t>();
     if (!row["introduction_address"].is_null()) r.introduction_address = row["introduction_address"].as<std::string>();
+    if (!row["packages_serve_url"].is_null()) r.packages.serve_url = row["packages_serve_url"].as<std::string>();
+    if (!row["packages_offer_url"].is_null()) r.packages.offer_url = row["packages_offer_url"].as<std::string>();
+    r.packages.send = row["packages_send"].as<bool>();
     r.sharing = row["sharing"].as<std::string>();
     if (!row["approved_by"].is_null()) r.approved_by = row["approved_by"].as<uint32_t>();
     r.compared_by = row["compared_by"].as<std::string>();
@@ -174,6 +177,31 @@ void Peers::setIntroduction(uint32_t id, const std::optional<std::string>& addre
         if (!txn.exec("UPDATE peer SET introduction_address = $2, price_pair_permissions = $3, price_pair_radius = $4 WHERE id = $1 AND revoked_at IS NULL",
                       pqxx::params{id, address, permissions, radius}).affected_rows())
             throw ops::Conflict("this server is no longer linked");
+    });
+}
+
+Record Peers::setPackages(const uint32_t id, const std::optional<std::optional<std::string>>& serveUrl,
+                          const std::optional<bool> send) {
+    return Transactions::exec("Peers::setPackages", [&](pqxx::work& txn) {
+        if (!txn.exec("UPDATE peer SET packages_serve_url = CASE WHEN $2::boolean THEN $3 ELSE packages_serve_url END, "
+                      "packages_send = COALESCE($4::boolean, packages_send) WHERE id = $1 AND revoked_at IS NULL",
+                      pqxx::params{id, serveUrl.has_value(), serveUrl.value_or(std::nullopt), send}).affected_rows())
+            throw ops::Conflict("this server is no longer linked");
+        return *onePeer(txn.exec(selectPeers("WHERE id = $1"), id));
+    });
+}
+
+void Peers::setPackageOffer(const uint32_t id, const std::optional<std::string>& url) {
+    Transactions::exec("Peers::setPackageOffer", [&](pqxx::work& txn) {
+        txn.exec("UPDATE peer SET packages_offer_url = $2 WHERE id = $1 AND revoked_at IS NULL "
+                 "AND packages_offer_url IS DISTINCT FROM $2", pqxx::params{id, url});
+    });
+}
+
+std::optional<Record> Peers::latestByNodeId(const std::string& nodeId) {
+    return Transactions::read("Peers::latestByNodeId", [&](pqxx::transaction_base& txn) {
+        return onePeer(txn.exec(selectPeers("WHERE node_id = $1 ORDER BY revoked_at IS NULL DESC, id DESC LIMIT 1"),
+                                pqxx::params{nodeId}));
     });
 }
 

@@ -51,6 +51,13 @@ public:
     // ops::Conflict when a live row has this node id or key.
     [[nodiscard]] static Record upgrade(uint32_t id, const NewPeer& p);
     static void setIntroduction(uint32_t id, const std::optional<std::string>& address, uint32_t permissions, uint32_t radius);
+    // This server's own two switches for packages, left out: as it is; ops::Conflict when the row is no longer live. The row
+    // as it is then.
+    static Record setPackages(uint32_t id, const std::optional<std::optional<std::string>>& serveUrl, std::optional<bool> send);
+    // What the linked server said (peer.package.offer).
+    static void setPackageOffer(uint32_t id, const std::optional<std::string>& url);
+    // The newest row of a node, live or not: what a server that is unlinked by now was called.
+    [[nodiscard]] static std::optional<Record> latestByNodeId(const std::string& nodeId);
     [[nodiscard]] static Record insert(const NewPeer& p);
     [[nodiscard]] static std::optional<Record> rename(uint32_t id, const std::string& name);
     // Sets revoked_at once (a revoked row keeps its first time). The row, or nullopt when there is none.

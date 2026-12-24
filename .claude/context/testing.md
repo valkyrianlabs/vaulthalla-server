@@ -325,6 +325,7 @@ sudo tools/harness/vhh.sh drill migrate --build build --files 300    # layout mi
 sudo tools/harness/vhh.sh drill mirror --build build                 # two writers on one bucket (design/sync/manifest-applier.md)
 sudo tools/harness/vhh.sh drill peers --build build                  # two linked servers (design/peers/link.md)
 sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque copies between two linked daemons (#554)
+sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations
 bash tools/dev/verify.sh harness                                   # unit + self tests (CI tooling job)
 ```

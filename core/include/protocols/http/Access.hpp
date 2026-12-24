@@ -103,6 +103,9 @@ private:
 // Every refusal is LinkUnavailable (unknown, expired, revoked, email-verified, sharing off): one answer, no oracle.
 [[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& publicToken);
 
+// Who is asking for a link, as this node's own proxy names them.
+[[nodiscard]] std::string visitorAddress(const Request& req);
+
 // The package behind its download (GET /download/package?t=<token>), as its vault's root with the visitor's share
 // context: what is in it is share::packages' to say. The token is the package's public one where whoever has the link may
 // open it, else the session of somebody who confirmed their address. Every refusal is LinkUnavailable, as above.

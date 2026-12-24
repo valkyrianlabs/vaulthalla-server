@@ -5,8 +5,10 @@
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "protocols/http/Access.hpp"
+#include "protocols/http/Range.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
+#include "protocols/packages/Front.hpp"
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
@@ -233,11 +235,86 @@ model::preview::Response directLink(request&& req) {
     });
 }
 
-model::preview::Response package(request&& req) {
+namespace {
+
+constexpr std::string_view kServerAway =
+    "The files are on another server, and it can't be reached at the moment. The link still works: try again in a little while.\n";
+constexpr std::string_view kServerBusy =
+    "Too many downloads are running at the moment. The link still works: try again in a little while.\n";
+
+[[nodiscard]] model::preview::Response tryLater(const request& req, const std::string_view message) {
+    auto response = plainText(req, status::service_unavailable, message);
+    std::get<string_response>(response).set(field::retry_after, std::to_string(packages::front::kRetryAfter.count()));
+    return response;
+}
+
+// A package of a linked server. What it is and whether it may be had is that server's to say; the header is written here.
+[[nodiscard]] model::preview::Response passedOn(const request& req, const std::string& server, const std::string& token) {
+    const auto text = [&](const field name) { return std::string(req[name]); };
+    packages::front::Answer answer;
+    try {
+        answer = packages::front::fetch(server, {.token = token, .head = req.method() == verb::head, .range = text(field::range),
+                                                 .if_range = text(field::if_range), .if_match = text(field::if_match),
+                                                 .if_none_match = text(field::if_none_match),
+                                                 .visitor = {.address = access::visitorAddress(req), .user_agent = text(field::user_agent)}});
+    } catch (const packages::front::Refused& e) {
+        log::Registry::http()->debug("[/download/package] {}", e.what());
+        if (e.why == packages::front::Trouble::Unavailable) throw access::LinkUnavailable(e.what());
+        return tryLater(req, e.why == packages::front::Trouble::Busy ? kServerBusy : kServerAway);
+    }
+    const auto& head = answer.head;
+    switch (head.status) {
+        case 404: throw access::LinkUnavailable("the linked server has no such package");
+        case 409: return plainText(req, status::conflict, kLinkArchived);
+        case 412: return jsonError(req, status::precondition_failed, "changed", "The content has changed since");
+        case 429: throw access::TooManyRequests("This link is being opened too often; try again in a minute");
+        case 503: return tryLater(req, kServerAway);
+        default: break;
+    }
+    model::preview::StreamResponse res;
+    res.version(req.version());
+    res.keep_alive(req.keep_alive());
+    res.result(static_cast<status>(head.status));
+    res.set(field::accept_ranges, "bytes");
+    res.set(field::cache_control, "no-store");
+    res.set("X-Accel-Buffering", "no");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Content-Security-Policy", "sandbox; default-src 'none'");
+    if (head.status == 416) {
+        res.set(field::content_range, range::unsatisfiedContentRange(head.size));
+        return res;
+    }
+    res.set(field::etag, head.etag);
+    if (head.status == 304) {
+        res.headOnly = true;
+        return res;
+    }
+    // Always an attachment: nothing of a linked server's is ever a page of this one's.
+    res.set(field::content_type, safeContentType(head.content_type, false));
+    res.set(field::content_disposition, contentDisposition(false, head.filename));
+    if (head.status == 206) res.set(field::content_range, range::contentRange({head.first, head.first + head.length - 1}, head.size));
+    res.offset = head.first;
+    res.length = head.length;
+    res.headOnly = req.method() == verb::head;
+    res.reader = std::move(answer.body);
+    return res;
+}
+
+}
+
+model::preview::Response package(request&& req, const std::optional<std::string>& front) {
+    const auto params = access::parseQuery(std::string(req.target()));
+    const auto via = params.find("via");
     return tokenLink(std::move(req), "/download/package", [&](const std::string& token) {
+        // Never from one linked server through this one to a third.
+        if (via != params.end() && !front) {
+            if (access::DevicePrincipalScope::current()) throw access::LinkUnavailable("packages are not handed out on the device listener");
+            return passedOn(req, via->second, token);
+        }
         auto target = access::authenticatePackage(req, token);
         share::packages::Visit visit;
         try {
+            share::packages::requireFront(target.share->principal->share_id, front);
             visit = share::packages::visit(target.share->principal->share_id);
         } catch (const ops::Refused& e) {
             throw access::LinkUnavailable(e.what());

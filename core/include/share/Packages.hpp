@@ -26,8 +26,19 @@ struct Changes {
     std::optional<std::optional<std::time_t>> until{};  // null: until its sender ends it
     std::optional<std::vector<std::string>> emails{};   // empty: whoever has the link
     std::optional<std::vector<PackagePick>> picks{};    // packs again, with what the picked folders hold now
+    std::optional<std::optional<std::string>> front{};  // the linked server that hands it out, by node id; null: this one
     std::optional<bool> draft{};                        // false: from now on its link works; a sent one stays sent
 };
+
+// A linked server that can hand out this one's packages (design/sharing/linked-delivery.md).
+struct Front {
+    std::string node_id, name;
+    std::optional<std::string> url;  // where; none: it doesn't at the moment
+};
+// The ones a package can be given to now: switched on on both sides.
+[[nodiscard]] std::vector<Front> fronts();
+// The one with this node id, whatever it does now; the bare id when this server doesn't know it any more.
+[[nodiscard]] Front front(const std::string& nodeId);
 
 // One package as its list shows it.
 struct Overview {
@@ -36,6 +47,7 @@ struct Overview {
     uint64_t missing{};              // packed files that can't be sent any more
     uint64_t changed{}, moved{};     // of the others: written anew, or somewhere else in the vault now; only for who made it
     std::string owner;
+    std::optional<Front> via{};      // the linked server that hands it out
     bool mine{false};
 };
 
@@ -67,6 +79,13 @@ void end(const UserPtr& user, const std::string& id);
 void remove(const UserPtr& user, const std::string& id);
 // The link's token. It can be worked out again at any time, so that a link can be copied again (Token::forPackage).
 [[nodiscard]] std::string token(const UserPtr& user, const std::string& id);
+// Where that link opens: what goes before "/gift#" and what behind the token. ops::Refused "package_server_unavailable"
+// while the linked server it was given to doesn't hand out packages.
+struct Address {
+    std::optional<std::string> origin;  // none: this server's own
+    std::string suffix;                 // through a front: this server's node id, so that the front knows whom to ask
+};
+[[nodiscard]] Address address(const Package& package);
 // A new token: the link that is out there stops working at once.
 [[nodiscard]] std::string replaceToken(const UserPtr& user, const std::string& id);
 
@@ -85,6 +104,10 @@ struct Visit {
 };
 // The package behind an open link, with what it can send now. Throws Unavailable when there is nothing to send.
 [[nodiscard]] Visit visit(const std::string& id);
+
+// Refuses a visitor who came by another server than the one the package was given to: `front` is that server's node id, none
+// for a visitor of this one, who gets in either way.
+void requireFront(const std::string& id, const std::optional<std::string>& front);
 
 // The one answer to a link that doesn't open a package: unknown, paused, over, ended, or empty by now. code
 // "package_unavailable".
