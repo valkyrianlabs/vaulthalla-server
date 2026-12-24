@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '3c6aa626469585bfe55c34bfcd5594fb635353b12361c0efc9184becfd01c79c'
+export const WS_CONTRACT_HASH = '5177cd1e800e71cb9360b97ca1d229a546684329f65995b0b9dcd86934012832'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '2f16d8256b31470d1665df5a749bf17e730c777f03df250e2d194f682f9967c3'
@@ -8869,7 +8869,8 @@ export interface WsContract {
     response: { ended: boolean }
   }
   /**
-   * One package, with what was picked for it. Only its sender sees what is in it.
+   * One package, with what was picked for it. Only its sender sees what is in it. A vault that needs an
+   * identity check asks its sender for it.
    */
   'package.get': {
     payload: { id: string }
@@ -8916,7 +8917,7 @@ export interface WsContract {
     response: { email: { available: boolean; reason: 'not_configured' | 'disabled' | null } }
   }
   /**
-   * Its link stops working, downloads that run included, until package.resume.
+   * Its link stops working, downloads that run included, until its sender resumes it (package.resume).
    */
   'package.pause': {
     payload: { id: string }
@@ -8948,7 +8949,7 @@ export interface WsContract {
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
-   * The link of a paused package works again.
+   * The link of a paused package works again. Its sender only, who needs the right to share the files still.
    */
   'package.resume': {
     payload: { id: string }

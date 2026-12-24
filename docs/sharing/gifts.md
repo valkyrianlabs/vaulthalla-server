@@ -40,7 +40,7 @@ Choose **Create link** and copy it. You can copy it again from **Gifts** at any 
 
 One ZIP file with everything in it, under the folders and names you picked. If the gift is a single file, they get that file itself.
 
-A download that breaks off goes on where it stopped: in the browser's downloads, or with `curl -C -`. That works for a week after the last time they were there, and as long as the gift is active.
+A download that breaks off goes on where it stopped, in the browser's downloads. That works for a week after the last time they were there, and as long as the gift is active.
 
 ## What is in it stays the same
 
@@ -54,9 +54,11 @@ The contents are written down when you create the gift.
 | Change a file's content | The new content. |
 | Delete a file | The rest. **Gifts** shows how many files are missing. |
 
-If somebody is in the middle of a download when a file changes, their download starts over with the new version. It never mixes two.
+What you left out stays left out when you pack again, also when a program saved a new version of the file in its place.
 
-A gift holds files of one vault, up to 50,000 files and folders. To pack something you need permission to read it and to share it. If you lose the permission to read a file later, it drops out of the gifts you made.
+If somebody is in the middle of a download when a file changes, their browser starts over with the new version. It never mixes two. `curl -C -` doesn't check: see [Interrupted downloads](/sharing#interrupted-downloads).
+
+A gift holds files of one vault, up to 50,000 files and folders. To pack something you need permission to read it and to share it. If you lose the permission to read a file later, it drops out of the gifts you made. If you lose the permission to share it, you can't send the gift to more people, extend it, resume it or replace its link.
 
 ## Who can open it
 
@@ -83,6 +85,6 @@ Without **Confirm by email**, everyone the link is passed on to can download the
 
 A link that's paused, expired, ended, replaced or mistyped always gives the same answer.
 
-People who manage sharing in a vault see every gift made from it: whose it is, how long it's active and how often it was downloaded. They can change its end, pause, end or delete it. They don't get the link or see the contents.
+People who manage sharing in a vault see every gift made from it: whose it is, how long it's active and how often it was downloaded. They can change its end, pause, end or delete it. Only the person who sent it can resume it. They don't get the link or see the contents.
 
 The switches under **Settings › Sharing** apply to gifts too. See [Turning Sharing Off](/sharing#turning-sharing-off).

@@ -32,7 +32,10 @@
 #include <algorithm>
 #include <cctype>
 #include <ctime>
+#include <filesystem>
+#include <functional>
 #include <regex>
+#include <unordered_set>
 #include <utility>
 
 namespace vh::share::packages {
@@ -67,7 +70,27 @@ using EnginePtr = std::shared_ptr<storage::Engine>;
     });
 }
 
-[[nodiscard]] PackSource sourceFor(const UserPtr& user, const uint32_t vaultId, const AccessMode mode) {
+// The same for a list, which the console asks for again and again: a "no" is an answer, not a refusal to write down, and a
+// vault that needs an identity check is neither asked for one nor kept open by it. What is done to a package is checked.
+[[nodiscard]] bool listsSharing(const UserPtr& user, const EnginePtr& engine) {
+    const rbac::resolver::vault::QuietFilesystemDenials quiet;
+    const auto root = engine->vaultPathToFusePath("/");
+    return std::ranges::any_of(std::array{Action::SharePublic, Action::SharePublicValidated}, [&](const Action action) {
+        return rbac::resolver::Vault::grantsBeforeIdentityCheck<Action>(
+            {.user = user, .permission = action, .vault_id = engine->vault->id, .path = root});
+    });
+}
+
+// A vault that needs an identity check asks for it here, once and aloud: the questions a package asks are quiet ones, and to
+// them everything in the vault would just be missing.
+void requireOpen(const EnginePtr& engine) {
+    if (!auth::identity::admit(*engine->vault)) throw ops::Denied("You can't open this vault");
+}
+
+// What `user` can pack.
+[[nodiscard]] PackSource sourceFor(const UserPtr& user, const EnginePtr& engine, const AccessMode mode) {
+    requireOpen(engine);
+    const auto vaultId = engine->vault->id;
     const auto& cache = runtime::Deps::get().fsCache;
     return {
         .entry = [user, vaultId, cache](const uint32_t id) -> EntryPtr {
@@ -159,9 +182,51 @@ void requireAllowed(const AccessMode mode, const EnginePtr& engine) {
                            "This vault needs an identity check and doesn't allow sharing (vault.identity.set allow_shares)");
 }
 
-// Applies `changes`, and returns whether somebody who could open the package before may not any more.
-[[nodiscard]] bool apply(Package& package, const Changes& changes, const std::time_t now) {
+// Letting people have the files takes the right to do that when it happens, not only when they were packed.
+void requireMaySend(const UserPtr& user, const EnginePtr& engine, const std::string& id, const AccessMode mode) {
+    const auto source = sourceFor(user, engine, mode);
+    for (const auto& member : Query::members(id))
+        if (const auto entry = member.entry_id && !member.directory ? source.entry(*member.entry_id) : nullptr;
+            entry && !source.maySend(entry))
+            throw ops::Denied("You can't send \"" + member.path + "\" any more: that takes the right to read it and to share it");
+}
+
+// What was picked for a package, where it is now. A file that was replaced by a new one of its name is picked as before,
+// and what was left out stays left out: the entry itself, and whatever has taken its place.
+[[nodiscard]] std::vector<std::pair<PackagePick, EntryPtr>> picksNow(const std::string& id, const PackSource& source,
+                                                                     const EnginePtr& engine) {
+    const auto& cache = runtime::Deps::get().fsCache;
+    const auto saved = Query::picks(id);
+    std::unordered_set<uint32_t> known;
+    for (const auto& pick : saved)
+        if (pick.entry_id) known.insert(*pick.entry_id);
+    std::vector<std::pair<PackagePick, EntryPtr>> out;
+    for (const auto& pick : saved) {
+        const auto entry = pick.entry_id ? source.entry(*pick.entry_id) : nullptr;
+        if (entry) out.emplace_back(PackagePick{.entry_id = entry->id, .include = pick.include}, entry);
+        if ((entry && pick.include) || pick.path.empty()) continue;
+        const auto folder = pick.folder_id ? cache->getEntryById(*pick.folder_id) : nullptr;
+        const std::filesystem::path was(pick.path);
+        const auto there = cache->getEntry(engine->vaultPathToFusePath(folder ? folder->path / was.filename() : was));
+        if (!there || known.contains(there->id)) continue;
+        if (const auto now = source.entry(there->id)) {
+            known.insert(now->id);
+            out.emplace_back(PackagePick{.entry_id = now->id, .include = pick.include}, now);
+        }
+    }
+    return out;
+}
+
+struct Effect {
+    bool lockedOut{false};  // somebody who could open it before may not any more
+    bool reaches{false};    // somebody may open it who couldn't before, or for longer
+};
+
+Effect apply(Package& package, const Changes& changes, const std::time_t now) {
     auto& link = *package.link;
+    if (link.isRevoked()) throw ops::Conflict("This package has ended");
+    const auto endedAt = link.expires_at;
+    const auto mode = link.access_mode;
     if (changes.name) link.name = plainText(*changes.name, "The name", 160);
     if (!link.name || link.name->empty()) throw ops::Invalid("Give it a name");
     if (changes.recipient) package.recipient = plainText(*changes.recipient, "The recipient", 160);
@@ -171,22 +236,38 @@ void requireAllowed(const AccessMode mode, const EnginePtr& engine) {
         if (*changes.until && **changes.until <= now) throw ops::Invalid("Pick a time that is still to come");
         link.expires_at = *changes.until;
     }
-    bool lockedOut = false;
+    Effect effect;
     if (changes.emails) {
         auto emails = addresses(*changes.emails);
-        lockedOut = !emails.empty() && (package.emails.empty() || std::ranges::any_of(package.emails, [&](const auto& email) {
-            return std::ranges::find(emails, email) == emails.end();
-        }));
+        const auto someMissing = [](const std::vector<std::string>& from, const std::vector<std::string>& in) {
+            return std::ranges::any_of(from, [&](const auto& email) { return std::ranges::find(in, email) == in.end(); });
+        };
+        effect.lockedOut = !emails.empty() && (package.emails.empty() || someMissing(package.emails, emails));
+        effect.reaches = !package.emails.empty() && (emails.empty() || someMissing(emails, package.emails));
         package.emails = std::move(emails);
         link.access_mode = package.emails.empty() ? AccessMode::Public : AccessMode::EmailValidated;
     }
+    effect.reaches |= link.access_mode != mode || (endedAt && (!link.expires_at || *link.expires_at > *endedAt));
     // A draft is a link that is switched off, so nothing that checks a link has to know about drafts.
     if (changes.draft && !*changes.draft && !package.published_at) {
+        if (link.expires_at && *link.expires_at <= now) throw ops::Invalid("The end you picked for it has passed. Pick a later one.");
         package.published_at = now;
         link.disabled_at.reset();
+        effect.reaches = true;
     }
-    if (!package.published_at && !link.disabled_at) link.disabled_at = now;
-    return lockedOut;
+    if (!package.published_at) {
+        if (!link.disabled_at) link.disabled_at = now;
+        effect.reaches = false;  // nobody can open a draft; sending it is what counts
+    }
+    return effect;
+}
+
+// Changes a package as it is now. Somebody else may have done so since it was read, and the checks were made for that.
+PackagePtr save(const std::string& id, const std::function<void(Package&)>& change, const std::vector<PackagePick>* picks = nullptr,
+                const std::vector<PackageMember>* members = nullptr) {
+    auto saved = Query::update(id, change, picks, members);
+    if (!saved) throw ops::NotFound("There is no such package");
+    return saved;
 }
 
 [[nodiscard]] bool mayRead(const UserPtr& user, const EntryPtr& entry) {
@@ -247,7 +328,7 @@ PackagePtr create(const UserPtr& user, const uint32_t vaultId, const Changes& ch
     (void)packages_detail::apply(package, changes, std::time(nullptr));
     packages_detail::requireAllowed(link.access_mode, engine);
     const auto members = pack(*changes.picks, vaultId, kMaxPackageMembers,
-                              packages_detail::sourceFor(user, vaultId, link.access_mode));
+                              packages_detail::sourceFor(user, engine, link.access_mode));
     auto created = Query::create(package, *changes.picks, members);
     packages_detail::audit("package.create", user, *created->link);
     return created;
@@ -258,26 +339,30 @@ PackagePtr update(const UserPtr& user, const std::string& id, const Changes& cha
     auto& link = *package->link;
     if (changes.name || changes.recipient || changes.sender || changes.message || changes.emails || changes.picks || changes.draft)
         packages_detail::requireSender(user, *package);
-    if (link.isRevoked()) throw ops::Conflict("This package has ended");
     const auto engine = packages_detail::engineOf(link.vault_id);
-    const auto before = link.access_mode;
-    const bool lockedOut = packages_detail::apply(*package, changes, std::time(nullptr));
-    packages_detail::requireAllowed(link.access_mode, engine);
-    link.updated_by = user->id;
+    const bool mine = link.created_by == user->id;
+    if (mine) packages_detail::requireOpen(engine);  // its sender is shown what is in it afterwards
+    const auto now = std::time(nullptr);
+    const auto planned = packages_detail::apply(*package, changes, now);
+    const auto mode = link.access_mode;
+    packages_detail::requireAllowed(mode, engine);
 
-    const auto source = packages_detail::sourceFor(user, link.vault_id, link.access_mode);
     std::vector<PackageMember> members;
-    if (changes.picks) {
-        members = pack(*changes.picks, link.vault_id, kMaxPackageMembers, source);
-        package->packed_by = user->id;
-    } else if (before != link.access_mode) {
-        // Handing the same files to other people takes the right to do that.
-        for (const auto& member : Query::members(id))
-            if (const auto entry = member.entry_id ? source.entry(*member.entry_id) : nullptr; entry && !source.maySend(entry))
-                throw ops::Denied("You can't send \"" + member.path + "\" this way");
-    }
-    auto saved = Query::update(*package, changes.picks ? &*changes.picks : nullptr, changes.picks ? &members : nullptr);
-    if (lockedOut) db::query::share::Session::revokeForShare(id);
+    if (changes.picks)
+        members = pack(*changes.picks, link.vault_id, kMaxPackageMembers, packages_detail::sourceFor(user, engine, mode));
+    else if (planned.reaches && mine)
+        packages_detail::requireMaySend(user, engine, id, mode);  // anybody else here manages sharing in the vault
+
+    // Packing a big folder takes its time, and somebody may have paused it meanwhile.
+    packages_detail::Effect effect;
+    auto saved = packages_detail::save(id, [&](Package& current) {
+        effect = packages_detail::apply(current, changes, now);
+        if (current.link->access_mode != mode || (effect.reaches && !planned.reaches && !changes.picks))
+            throw ops::Conflict("It was changed somewhere else at the same time. Look at it again.");
+        current.link->updated_by = user->id;
+        if (changes.picks) current.packed_by = user->id;
+    }, changes.picks ? &*changes.picks : nullptr, changes.picks ? &members : nullptr);
+    if (effect.lockedOut) db::query::share::Session::revokeForShare(id);
     rbac::bumpPolicyEpoch();
     packages_detail::audit("package.update", user, link);
     return saved;
@@ -287,7 +372,7 @@ std::vector<Overview> list(const UserPtr& user) {
     packages_detail::requireUser(user);
     std::vector<uint32_t> managed;
     for (const auto& engine : runtime::Deps::get().storageManager->getEngines())
-        if (engine && engine->vault && packages_detail::managesSharing(user, engine)) managed.push_back(engine->vault->id);
+        if (engine && engine->vault && packages_detail::listsSharing(user, engine)) managed.push_back(engine->vault->id);
     std::vector<Overview> out;
     for (auto& found : Query::list(user->id, managed)) {
         const bool mine = found.package->link->created_by == user->id;
@@ -304,15 +389,14 @@ Details get(const UserPtr& user, const std::string& id) {
     const auto owner = vh::identities::manager().user(link.created_by);
     out.owner = owner ? owner->name() : std::string{};
     out.mine = link.created_by == user->id;
+    const auto engine = packages_detail::engineOf(link.vault_id);
+    const auto source = out.mine ? std::make_optional(packages_detail::sourceFor(user, engine, link.access_mode)) : std::nullopt;
     auto contents = packages_detail::contentsOf(*out.package);
     out.items = contents.items();
     out.missing = contents.missing.size();
     if (!out.mine) return out;
     out.missing_paths = std::move(contents.missing);
-    const auto source = packages_detail::sourceFor(user, link.vault_id, link.access_mode);
-    for (const auto& pick : Query::picks(id)) {
-        const auto entry = source.entry(pick.entry_id);
-        if (!entry) continue;
+    for (const auto& [pick, entry] : packages_detail::picksNow(id, *source, engine)) {
         PickedEntry picked{.pick = pick, .entry = entry, .size_bytes = entry->size_bytes, .files = 1};
         if (const auto dir = std::dynamic_pointer_cast<fs::model::Directory>(entry)) {
             const auto totals = rbac::fs::visibility::visibleTotals(user, entry);
@@ -325,15 +409,23 @@ Details get(const UserPtr& user, const std::string& id) {
 }
 
 void setPaused(const UserPtr& user, const std::string& id, const bool paused) {
-    auto package = packages_detail::requirePackage(user, id);
-    auto& link = *package->link;
+    const auto package = packages_detail::requirePackage(user, id);
+    const auto& link = *package->link;
+    // Pausing is for whoever manages sharing too. Letting the files out again is up to whoever sends them.
+    if (!paused) packages_detail::requireSender(user, *package);
     if (link.isRevoked()) throw ops::Conflict("This package has ended");
     if (!package->published_at) throw ops::Conflict("This package hasn't been sent yet");
     if (link.isDisabled() == paused) return;
-    if (!paused) packages_detail::requireAllowed(link.access_mode, packages_detail::engineOf(link.vault_id));
-    link.disabled_at = paused ? std::make_optional(std::time(nullptr)) : std::nullopt;
-    link.updated_by = user->id;
-    (void)Query::update(*package, nullptr, nullptr);
+    if (!paused) {
+        const auto engine = packages_detail::engineOf(link.vault_id);
+        packages_detail::requireAllowed(link.access_mode, engine);
+        packages_detail::requireMaySend(user, engine, id, link.access_mode);
+    }
+    packages_detail::save(id, [&](Package& current) {
+        if (current.link->isRevoked()) throw ops::Conflict("This package has ended");
+        current.link->disabled_at = paused ? std::make_optional(std::time(nullptr)) : std::nullopt;
+        current.link->updated_by = user->id;
+    });
     rbac::bumpPolicyEpoch();
     packages_detail::audit(paused ? "package.pause" : "package.resume", user, link);
 }
@@ -364,6 +456,8 @@ std::string replaceToken(const UserPtr& user, const std::string& id) {
     const auto package = packages_detail::requirePackage(user, id);
     packages_detail::requireSender(user, *package);
     if (package->link->isRevoked()) throw ops::Conflict("This package has ended");
+    if (package->published_at)
+        packages_detail::requireMaySend(user, packages_detail::engineOf(package->link->vault_id), id, package->link->access_mode);
     const auto token = Token::forPackage();
     db::query::share::Link::rotateToken(id, token.lookup_id, token.hash, user->id);
     db::query::share::Session::revokeForShare(id);

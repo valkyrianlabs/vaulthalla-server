@@ -4,6 +4,7 @@
 #include "share/Package.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -30,13 +31,15 @@ struct Package {
     // Writes a new package: its key, who it is for, what was picked and what was packed, or nothing.
     [[nodiscard]] static Ptr create(const vh::share::Package& package, const std::vector<vh::share::PackagePick>& picks,
                                     const std::vector<vh::share::PackageMember>& members);
-    // Saves the package's own fields and its link's name, expiry, access mode and disabled state; its contents too, when
-    // `members` is given.
-    [[nodiscard]] static Ptr update(const vh::share::Package& package, const std::vector<vh::share::PackagePick>* picks,
-                                    const std::vector<vh::share::PackageMember>* members);
+    // Lets `change` change the package's own fields and its link's name, expiry, access mode and disabled state as they are
+    // now, with nobody else changing them meanwhile, and saves them; its contents too, when `members` is given. What `change`
+    // throws ends it with nothing saved. nullptr: there is no such package any more.
+    static Ptr update(const std::string& id, const std::function<void(vh::share::Package&)>& change,
+                      const std::vector<vh::share::PackagePick>* picks = nullptr,
+                      const std::vector<vh::share::PackageMember>* members = nullptr);
     static void remove(const std::string& id);
 
-    [[nodiscard]] static std::vector<vh::share::PackagePick> picks(const std::string& id);
+    [[nodiscard]] static std::vector<vh::share::SavedPick> picks(const std::string& id);
     [[nodiscard]] static std::vector<vh::share::PackageMember> members(const std::string& id);
 
     // `to` takes the place of `from` (a file renamed over another): packages that hold `from` hold `to` from now on,

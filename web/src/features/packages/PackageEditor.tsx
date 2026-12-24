@@ -41,6 +41,14 @@ const addresses = (text: string) => [...new Set(text.split(/[\s,;]+/).map(a => a
 
 type Step = 'pick' | 'wrap'
 
+// Today where the reader is, as a date field writes it.
+const today = () => {
+  const now = new Date()
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10)
+}
+
+const isOver = (until: string | null) => Boolean(until && Date.parse(until) <= Date.now())
+
 const NOTHING: Selection = []
 
 export const PackageEditor = ({
@@ -71,7 +79,8 @@ export const PackageEditor = ({
     recipient: pack?.recipient ?? '',
     sender: pack?.sender ?? me,
     message: pack?.message ?? '',
-    lifetime: pack ? KEEP : '30',
+    // A draft can lie longer than it was meant to stay active.
+    lifetime: pack && !(pack.state === 'draft' && isOver(pack.until)) ? KEEP : '30',
     date: '',
     byEmail: Boolean(pack?.emails.length),
     emails: pack?.emails.join('\n') ?? '',
@@ -101,7 +110,9 @@ export const PackageEditor = ({
     ...sum,
   }
   const emails = form.byEmail ? addresses(form.emails) : []
-  const ready = selection.length > 0 && Boolean(form.name.trim()) && (!form.byEmail || emails.length > 0) && (form.lifetime !== 'date' || Boolean(form.date))
+  // Nobody listed would mean that anybody can open it, so not even a draft is saved like that.
+  const savable = selection.length > 0 && Boolean(form.name.trim()) && (!form.byEmail || emails.length > 0)
+  const ready = savable && (form.lifetime !== 'date' || Boolean(form.date))
 
   const save = async (draft: boolean) => {
     setBusy(draft ? 'draft' : 'send')
@@ -217,7 +228,7 @@ export const PackageEditor = ({
                 </Field>
                 {form.lifetime === 'date' ? (
                   <Field label="Until" htmlFor="package-date">
-                    <Input id="package-date" type="date" value={form.date} min={new Date().toISOString().slice(0, 10)} onChange={e => set('date', e.target.value)} />
+                    <Input id="package-date" type="date" value={form.date} min={today()} onChange={e => set('date', e.target.value)} />
                   </Field>
                 ) : null}
               </div>
@@ -241,7 +252,7 @@ export const PackageEditor = ({
                   onCheckedChange={on => set('byEmail', on)}
                 />
                 {form.byEmail ? (
-                  <Field label="Addresses" htmlFor="package-emails" hint="One per line.">
+                  <Field label="Addresses" htmlFor="package-emails" hint={emails.length ? 'One per line.' : 'One per line. Add at least one.'}>
                     <Textarea id="package-emails" rows={2} value={form.emails} onChange={e => set('emails', e.target.value)} placeholder="alex@example.com" />
                   </Field>
                 ) : null}
@@ -250,7 +261,7 @@ export const PackageEditor = ({
             </div>
             <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3.5">
               {!pack || pack.state === 'draft' ? (
-                <Button variant="ghost" loading={busy === 'draft'} disabled={!selection.length || !form.name.trim()} onClick={() => void save(true)}>
+                <Button variant="ghost" loading={busy === 'draft'} disabled={!savable} onClick={() => void save(true)}>
                   Save as draft
                 </Button>
               ) : null}

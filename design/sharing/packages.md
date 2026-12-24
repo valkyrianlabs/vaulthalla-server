@@ -35,6 +35,10 @@ out, plus what was picked again inside that. The rules are walked, and every fil
 download that takes days can go on where it broke off, which it couldn't if the archive changed under it. Saving with other
 picks, or "Pack it again", writes the contents down anew under the same link. A draft is packed again each time it is saved.
 
+**What was left out stays out.** A pick is an entry and the place it had. Many programs save a file by writing a new one in its
+place, so a rule whose entry is gone goes on for whatever has that name in that folder now. A rule that leaves something out
+holds for both, the entry wherever it went and what took its place: when in doubt, less is sent.
+
 | What happens to a packed file | What the recipient gets |
 | --- | --- |
 | Renamed or moved inside the vault | The same file, under the name it was packed with. |
@@ -46,7 +50,8 @@ picks, or "Pack it again", writes the contents down anew under the same link. A 
 
 **To pack, a person needs** the right to read each file, to list each folder, and to share it (`share_public`, or
 `share_public_validated` when addresses are confirmed). One thing they may not send refuses the whole package and names it, so
-nothing goes missing in silence. Hidden entries are not mentioned, as everywhere else. Symlinks and uploads in progress are
+nothing goes missing in silence. The same rights are asked for again whenever somebody new gets to the files, or gets to them for
+longer: sending a draft, resuming, a later end, another address, a new link. Hidden entries are not mentioned, as everywhere else. Symlinks and uploads in progress are
 left out.
 
 **It is sent by the rights of who packed it.** On every request that person must still be able to see and read each file. If
@@ -69,13 +74,16 @@ sent. Nothing is copied and nothing is written to disk.
 | --- | --- |
 | draft | Kept to work on. Its link doesn't work. Stored as a link that is switched off, so nothing that checks a link has to know about drafts. |
 | active | The link works. |
-| paused | Switched off by the sender, until they resume it. Running downloads stop. |
+| paused | Switched off, by the sender or by whoever manages sharing, until its sender resumes it. Running downloads stop. |
 | expired | Its time is up. The sender can give it a new end. |
 | ended | For good. It stays in the list until it is deleted. |
 
 Its sender does everything. Whoever manages sharing in the vault (`share_public` or `share_public_validated` on its root) sees
-that it exists, whose it is and how it is used, and can move its end, pause, end or delete it. They get neither the link nor the
-contents: the link would hand them files they may not be allowed to read.
+that it exists, whose it is and how it is used, and can move its end, pause, end or delete it. They can't resume it, and get
+neither the link nor the contents: the link would hand them files they may not be allowed to read.
+
+**A vault that needs an identity check** is only packed from if it allows sharing. The list shows its packages without asking for
+the check and without keeping the vault open; opening one to change it asks, so that locked picks are never taken for missing.
 
 ## The recipient
 

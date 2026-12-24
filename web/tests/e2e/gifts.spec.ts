@@ -156,7 +156,44 @@ test('the list pauses, ends and copies; somebody else’s shows no contents', as
   await page.getByRole('button', { name: 'End it' }).click()
   await expect.poll(() => last(sent, 'package.end')).toEqual({ id: theirs.id })
   await page.getByRole('button', { name: 'Actions for Somebody’s' }).click()
-  await expect(page.getByRole('menuitem', { name: 'Copy link' })).toHaveCount(0)
+  await expect(page.getByRole('menuitem', { name: 'End it…' })).toBeVisible()
+  for (const theirsToDo of ['Copy link', 'Resume']) await expect(page.getByRole('menuitem', { name: theirsToDo })).toHaveCount(0)
+})
+
+test('what was saved keeps its meaning: an email check without addresses, an end that has passed', async ({ page }) => {
+  const picks = [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 118 * GB }]
+  let answers = 0
+  const sent = await console_(page, frame =>
+    frame.command === 'package.get' ? { data: { package: pack({ state: 'draft', until: '2026-01-01T00:00:00Z', opens: ++answers }), picks, missing_paths: [] } } : undefined)
+  await page.goto(`/gifts/${pack().id}?step=wrap`)
+  await expect(page.getByLabel('Stays active for')).toHaveValue('30')
+  await page.getByRole('switch').click()
+  await expect(page.getByText('Add at least one.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save as draft' })).toBeDisabled()
+  await expect(page.getByRole('button', { name: 'Create link' })).toBeDisabled()
+  await page.getByLabel('Addresses').fill('alex@example.com')
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect(page.getByText('is ready')).toBeVisible()
+  expect(new Date(String(last(sent, 'package.update')?.until)).getTime()).toBeGreaterThan(Date.now())
+})
+
+test('a sent one that is read again meanwhile is not packed again', async ({ page }) => {
+  const picks = [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 118 * GB }]
+  let opens = 0
+  const sent = await console_(page, frame => (frame.command === 'package.get' ? { data: { package: pack({ opens: ++opens }), picks: picks.map(p => ({ ...p, files: opens })), missing_paths: [] } } : undefined))
+  await page.goto(`/gifts/${pack().id}?step=wrap`)
+  await page.getByLabel('Message').fill('Enjoy them!')
+  await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')) })
+  await expect.poll(() => sent.filter(f => f.command === 'package.get').length).toBeGreaterThan(1)
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect(page).toHaveURL(/\/gifts$/)
+  expect(last(sent, 'package.update')).not.toHaveProperty('picks')
+})
+
+test('without a vault to pick from it says so', async ({ page }) => {
+  await console_(page, frame => (frame.command === 'storage.vault.list' ? { data: { vaults: [] } } : undefined))
+  await page.goto('/gifts/new')
+  await expect(page.getByText('There is no vault you can open')).toBeVisible()
 })
 
 test('the file browser starts one with what is selected', async ({ page }) => {

@@ -1,7 +1,7 @@
 'use client'
 
 import React, { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import { cn } from '@/util/cn'
 import { formatBytes, formatDate } from '@/lib/format'
@@ -14,7 +14,7 @@ import { ChevronRightIcon, MagnifyingGlassIcon, XmarkIcon } from '@/components/u
 import { FileIcon } from '@/features/files/FileIcon'
 import { parentOf, sortEntries, type Entry } from '@/features/files/entries'
 import type { FsSource, Listing } from '@/features/files/source'
-import { checkOf, inherited, pickedOf, setEntry, type Selection } from '@/features/packages/selection'
+import { checkOf, countFiles, inherited, pickedOf, setEntry, type Selection } from '@/features/packages/selection'
 
 const ROW = 38
 const INDENT = 20
@@ -24,6 +24,9 @@ type SortKey = 'name' | 'size' | 'modified'
 type Row =
   | { type: 'entry'; key: string; entry: Entry; level: number; position: number; siblings: number }
   | { type: 'note'; key: string; level: number; text: string; retry?: () => void; busy?: boolean }
+
+// Outside the component, and only what the tree shows: the rows are sorted again when a listing changed, not on each render.
+const settled = (results: UseQueryResult<Listing>[]) => results.map(({ data, error, isPending, refetch }) => ({ data, error, isPending, refetch }))
 
 export interface VaultSearch {
   // Entries anywhere in the vault whose name holds every word of `query`, best matches first.
@@ -68,23 +71,25 @@ export const VaultTree = ({
   })
 
   const folders = useMemo(() => ['/', ...open], [open])
+  const { data: match, error: failure, isPending: looking, refetch: lookAgain } = found
   const listings = useQueries({
     queries: folders.map(path => ({
       queryKey: ['fs', source.key, path],
       queryFn: ({ signal }: { signal: AbortSignal }): Promise<Listing> => source.list(path, signal),
       staleTime: 10_000,
     })),
+    combine: settled,
   })
 
   const rows = useMemo(() => {
     const out: Row[] = []
     if (searching) {
-      const entries = found.data?.entries ?? []
+      const entries = match?.entries ?? []
       entries.forEach((entry, i) => out.push({ type: 'entry', key: entry.path, entry, level: 1, position: i + 1, siblings: entries.length }))
-      if (found.isPending) out.push({ type: 'note', key: 'searching', level: 1, text: 'Searching…', busy: true })
-      else if (found.error) out.push({ type: 'note', key: 'failed', level: 1, text: errorMessage(found.error), retry: () => void found.refetch() })
+      if (looking) out.push({ type: 'note', key: 'searching', level: 1, text: 'Searching…', busy: true })
+      else if (failure) out.push({ type: 'note', key: 'failed', level: 1, text: errorMessage(failure), retry: () => void lookAgain() })
       else if (!entries.length) out.push({ type: 'note', key: 'nothing', level: 1, text: `Nothing in ${source.rootLabel} is called “${wanted}”` })
-      else if (found.data?.more) out.push({ type: 'note', key: 'more', level: 1, text: 'There is more. Type a little more of the name.' })
+      else if (match?.more) out.push({ type: 'note', key: 'more', level: 1, text: 'There is more. Type a little more of the name.' })
       return out
     }
     const byPath = new Map(folders.map((path, i) => [path, listings[i]]))
@@ -103,7 +108,7 @@ export const VaultTree = ({
     }
     walk('/', 1)
     return out
-  }, [searching, found, folders, listings, open, sort, source.rootLabel, wanted])
+  }, [searching, match, failure, looking, lookAgain, folders, listings, open, sort, source.rootLabel, wanted])
 
   // eslint-disable-next-line react-hooks/incompatible-library
   const virtualizer = useVirtualizer({ count: rows.length, getScrollElement: () => scroller.current, estimateSize: () => ROW, overscan: 10, getItemKey: i => rows[i].key })
@@ -344,7 +349,7 @@ export const VaultTree = ({
                     </button>
                   ) : null}
                   <span className="flex-1" />
-                  {folder && entry.fileCount ? <span className="hidden shrink-0 text-xs text-fg-faint tabular sm:inline">{entry.fileCount.toLocaleString()} files</span> : null}
+                  {folder && entry.fileCount ? <span className="hidden shrink-0 text-xs text-fg-faint tabular sm:inline">{countFiles(entry.fileCount)}</span> : null}
                   {searching ? null : <span className="hidden w-28 shrink-0 text-right text-xs text-fg-faint tabular lg:inline">{entry.modified ? formatDate(entry.modified) : ''}</span>}
                   <span className="w-20 shrink-0 text-right text-xs text-fg-subtle tabular">{entry.size === null ? '' : formatBytes(entry.size)}</span>
                 </div>

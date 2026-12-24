@@ -11,6 +11,7 @@
 #include "config/Config.hpp"
 #include "config/Registry.hpp"
 #include "db/query/fs/Entry.hpp"
+#include "db/query/share/Package.hpp"
 #include "db/query/share/Link.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
@@ -374,8 +375,96 @@ TEST_F(PackagesDbTest, OthersSeeOnlyWhatIsTheirs) {
     EXPECT_THROW((void)packages::update(superUser, sent.id, {.picks = picks({"+/private.txt"})}), ops::Denied);
     EXPECT_NO_THROW((void)packages::update(superUser, sent.id, {.until = std::time(nullptr) + 60}));
     packages::setPaused(superUser, sent.id, true);
+    EXPECT_THROW(packages::setPaused(superUser, sent.id, false), ops::Denied) << "only its sender lets it go on";
     packages::end(superUser, sent.id);
     EXPECT_EQ(codeOf(sent.token), status::not_found);
+}
+
+// Packing takes the right to share, and so does everything later that lets somebody have the files, or have them for longer.
+TEST_F(PackagesDbTest, SendingOnTakesTheRightToShareThen) {
+    const auto day = std::time(nullptr) + 86400;
+    const auto open = send({"+/films"}, {.until = day});
+    const auto paused = send({"+/films"});
+    packages::setPaused(sender, paused.id, true);
+    const auto draft = packages::create(sender, engine->vault->id, {.name = "Later", .picks = picks({"+/films"})});
+
+    giveRole(sender, "reader");
+    const auto refused = [&](const std::string& id, const packages::Changes& changes) {
+        EXPECT_THROW((void)packages::update(sender, id, changes), ops::Denied);
+    };
+    refused(draft->link->id, {.draft = false});
+    refused(open.id, {.until = day + 60});
+    refused(open.id, {.until = std::optional<std::time_t>{}});
+    EXPECT_THROW(packages::setPaused(sender, paused.id, false), ops::Denied);
+    EXPECT_THROW((void)packages::replaceToken(sender, open.id), ops::Denied);
+
+    // What lets nobody else have them stays theirs to do.
+    EXPECT_NO_THROW((void)packages::update(sender, open.id, {.message = "Hello", .until = day - 60}));
+    EXPECT_NO_THROW((void)packages::update(sender, draft->link->id, {.message = "Hello"}));
+    packages::setPaused(sender, open.id, true);
+    packages::end(sender, open.id);
+}
+
+// Programs save a file by writing a new one in its place. What was left out must not come in that way.
+TEST_F(PackagesDbTest, WhatWasLeftOutStaysOutWhenItIsReplaced) {
+    const auto sent = send({"+/films", "-/films/a.mkv"});
+    const auto again = [&] {
+        packages::Changes changes;
+        changes.picks.emplace();
+        for (const auto& picked : packages::get(sender, sent.id).picks) changes.picks->push_back(picked.pick);
+        (void)packages::update(sender, sent.id, changes);
+    };
+    const auto left = unpacked(sent.token);
+
+    ASSERT_EQ(rename("/films/a.mkv", "/films/a.mkv~"), 0);  // the old one is kept as a backup
+    write("/films/a.mkv", "the next version");
+    again();
+    EXPECT_EQ(unpacked(sent.token), left) << "neither the new one nor the backup";
+    remove("/films/a.mkv");
+    remove("/films/a.mkv~");
+    write("/films/a.mkv", "written anew");
+    again();
+    EXPECT_EQ(unpacked(sent.token), left);
+    ASSERT_EQ(rename("/films", "/movies"), 0);
+    remove("/movies/a.mkv");
+    write("/movies/a.mkv", "written anew, in a folder of another name");
+    again();
+    EXPECT_EQ(unpacked(sent.token).size(), left.size());
+
+    // What was taken in is found again the same way.
+    const auto one = send({"+/other/notes.txt"});
+    remove("/other/notes.txt");
+    write("/other/notes.txt", "new notes");
+    const auto picked = packages::get(sender, one.id).picks;
+    ASSERT_EQ(picked.size(), 1u);
+    EXPECT_EQ(picked[0].entry->id, idOf("/other/notes.txt"));
+}
+
+// Saving goes by the package as it is then, not as it was when somebody began to change it.
+TEST_F(PackagesDbTest, SavingUndoesNothingSomebodyElseDid) {
+    const auto sent = send({"+/films"});
+    using Query = db::query::share::Package;
+    packages::setPaused(superUser, sent.id, true);
+    const auto saved = Query::update(sent.id, [](share::Package& now) {
+        EXPECT_TRUE(now.link->isDisabled());
+        now.link->name = "Renamed";
+    });
+    EXPECT_TRUE(saved->link->isDisabled());
+    EXPECT_EQ(Query::update("00000000-0000-0000-0000-000000000000", [](share::Package&) { FAIL(); }), nullptr);
+    EXPECT_THROW((void)Query::update(sent.id, [](share::Package& now) {
+        now.link->name = "Not saved";
+        throw ops::Conflict("no");
+    }), ops::Conflict);
+    EXPECT_EQ(Query::get(sent.id)->link->name, "Renamed");
+}
+
+// A draft can lie longer than its package was meant to stay active.
+TEST_F(PackagesDbTest, ADraftIsNotSentOverAlready) {
+    const auto draft = packages::create(sender, engine->vault->id, {.name = "Old", .until = std::time(nullptr) + 60, .picks = picks({"+/films"})});
+    sql("UPDATE share_link SET created_at = CURRENT_TIMESTAMP - interval '2 days', "
+        "expires_at = CURRENT_TIMESTAMP - interval '1 day' WHERE id = $1", draft->link->id);
+    EXPECT_THROW((void)packages::update(sender, draft->link->id, {.draft = false}), ops::Invalid);
+    EXPECT_NO_THROW((void)packages::update(sender, draft->link->id, {.until = std::time(nullptr) + 60, .draft = false}));
 }
 
 // The key of a package opens nothing but the package, and the commands for share links don't know it.
@@ -585,6 +674,9 @@ TEST_F(PackagesDbTest, SearchFindsWhatAWalkWouldShow) {
 
     deny("vault.fs.directories.list", "/other");
     EXPECT_EQ(find(sender, "a.mkv").first, Paths{"/films/a.mkv"});
+    EXPECT_EQ(find(sender, "b.mkv").first, Paths{"/films/extras/b.mkv"});
+    deny("vault.fs.directories.list", "/films");
+    EXPECT_EQ(find(sender, "b.mkv").first, Paths{}) << "its own folder may be listed, the way to it not";
     EXPECT_EQ(find(other, "a.mkv").first, Paths{});  // no role on this vault
 }
 

@@ -237,6 +237,8 @@ struct DirectSession {
 constexpr std::size_t kMaxDirectSessions = 4096;
 // New share sessions per link: each is a database row, and a client picks its own user agent.
 constexpr share::RateLimitPolicy kDirectOpens{.max_attempts = 120, .window = std::chrono::seconds(60)};
+// Unknown sessions one address may come with: each is written to the audit log.
+constexpr share::RateLimitPolicy kUnknownSessions{.max_attempts = 20, .window = std::chrono::seconds(60)};
 
 std::mutex& directMutex() {
     static std::mutex m;
@@ -246,6 +248,11 @@ std::mutex& directMutex() {
 std::unordered_map<std::string, DirectSession>& directSessions() {
     static std::unordered_map<std::string, DirectSession> map;
     return map;
+}
+
+share::RateLimiter& unknownSessions() {
+    static share::RateLimiter limiter;
+    return limiter;
 }
 
 share::RateLimiter& directOpens() {
@@ -489,20 +496,22 @@ Caller authenticateDirectLink(const Request& req, const std::string& publicToken
 Target authenticatePackage(const Request& req, const std::string& token) {
     const auto visitor = visitorOf(req);
     Caller caller;
+    std::shared_ptr<share::Principal> principal;
     if (token.starts_with("vhss_")) {
-        // The session of somebody who confirmed their address on the package's page.
+        // The session of somebody who confirmed their address on the package's page. Its id is known once it is looked up.
+        if (!unknownSessions().peek(visitor.address, kUnknownSessions).allowed)
+            throw TooManyRequests("Too many tries; try again in a minute");
+        caller = shareCaller(visitor, "unchecked", token, {});
         try {
-            const auto session = visitor.manager->resolvePrincipal(token, visitor.address, visitor.userAgent);
-            caller = shareCaller(visitor, session->share_session_id, token, {});
-        } catch (const ops::Error& e) {
-            throw LinkUnavailable(e.what());
-        } catch (const std::invalid_argument& e) {
+            principal = sharePrincipal(caller, visitor.manager);
+        } catch (const Forbidden& e) {
+            (void)unknownSessions().check(visitor.address, kUnknownSessions);
             throw LinkUnavailable(e.what());
         }
     } else {
         caller = openLink(visitor, token, share::LinkKind::Package, [](const share::Link& link) { return !link.requiresEmail(); });
+        principal = sharePrincipal(caller, visitor.manager);
     }
-    const auto principal = sharePrincipal(caller, visitor.manager);
     if (principal->grant.target_type != share::TargetType::Package) throw LinkUnavailable("not a package");
     const auto& cache = runtime::Deps::get().fsCache;
     auto target = fromEntry(hooks::engineResolver()(principal->vault_id), cache->getEntryById(principal->root_entry_id),
@@ -772,6 +781,7 @@ void clearCachesForTesting() {
         directSessions().clear();
         directOpens().reset();
     }
+    unknownSessions().reset();
 }
 
 namespace hooks {

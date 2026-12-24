@@ -7,6 +7,7 @@ void vh::db::Connection::initPreparedSharePackages() const {
         "LEFT JOIN users u ON u.id = l.created_by "
         "WHERE l.vault_id NOT IN (SELECT id FROM vault WHERE deleted_at IS NOT NULL) ";  // as share links (#162)
     conn_->prepare("share_package_get", columns + "AND p.share_id = $1");
+    conn_->prepare("share_package_lock", "SELECT 1 FROM share_link WHERE id = $1 FOR UPDATE");
     conn_->prepare("share_package_list",
                    columns + "AND (l.created_by = $1 OR l.vault_id = ANY($2::int[])) ORDER BY l.created_at DESC, l.id");
 
@@ -22,11 +23,12 @@ void vh::db::Connection::initPreparedSharePackages() const {
     conn_->prepare("share_package_delete", "DELETE FROM share_link WHERE id = $1 AND target_type = 'package'");
 
     conn_->prepare("share_package_picks",
-                   "SELECT entry_id, included FROM share_package_pick WHERE share_id = $1 AND entry_id IS NOT NULL ORDER BY position");
+                   "SELECT entry_id, included, folder_id, path FROM share_package_pick WHERE share_id = $1 ORDER BY position");
     conn_->prepare("share_package_picks_clear", "DELETE FROM share_package_pick WHERE share_id = $1");
     // An entry deleted since it was looked up leaves its row as if it had been deleted afterwards.
     conn_->prepare("share_package_picks_insert",
-                   "INSERT INTO share_package_pick (share_id, position, entry_id, included) SELECT $1, m.i, e.id, m.n "
+                   "INSERT INTO share_package_pick (share_id, position, entry_id, included, folder_id, path) "
+                   "SELECT $1, m.i, e.id, m.n, e.parent_id, COALESCE(e.path, '') "
                    "FROM jsonb_to_recordset($2::jsonb) AS m(i int, e int, n boolean) LEFT JOIN fs_entry e ON e.id = m.e");
 
     conn_->prepare("share_package_members",

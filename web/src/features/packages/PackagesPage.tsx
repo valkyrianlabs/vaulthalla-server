@@ -191,7 +191,7 @@ const actionsOf = (p: PackageInfo, edit: () => void): MenuEntry[] => {
     ...(mine ? [{ key: 'edit', label: p.state === 'draft' ? 'Continue' : 'Change contents or details…', icon: PenIcon, onSelect: edit }] : []),
     ...(live && p.mine ? [{ key: 'extend', label: p.state === 'expired' ? 'Open it again…' : 'Extend…', icon: CalendarClockIcon, onSelect: edit }, { key: 'repack', label: 'Pack it again…', icon: FileZipperIcon, onSelect: () => void again(p) }] : []),
     ...(p.state === 'active' ? [{ key: 'pause', label: 'Pause', icon: PauseIcon, onSelect: () => void pause(p) }] : []),
-    ...(p.state === 'paused' ? [{ key: 'resume', label: 'Resume', icon: PlayIcon, onSelect: () => void resume(p) }] : []),
+    ...(p.state === 'paused' && p.mine ? [{ key: 'resume', label: 'Resume', icon: PlayIcon, onSelect: () => void resume(p) }] : []),
     ...(live && p.mine ? [{ key: 'replace', label: 'Replace link…', icon: ArrowsRotateIcon, onSelect: () => void replace(p) }] : []),
     ...(live ? [{ key: 'end', label: 'End it…', icon: BanIcon, danger: true, onSelect: () => void end(p) }] : [{ key: 'delete', label: 'Delete…', icon: TrashIcon, danger: true, onSelect: () => void remove(p) }]),
   ]
@@ -245,7 +245,7 @@ const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void })
               <PauseIcon aria-hidden /> Pause
             </Button>
           ) : null}
-          {p.state === 'paused' ? (
+          {p.state === 'paused' && p.mine ? (
             <Button variant="ghost" onClick={() => void resume(p)}>
               <PlayIcon aria-hidden /> Resume
             </Button>

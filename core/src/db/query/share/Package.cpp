@@ -105,10 +105,16 @@ Package::Ptr Package::create(const vh::share::Package& package, const std::vecto
     });
 }
 
-Package::Ptr Package::update(const vh::share::Package& package, const std::vector<vh::share::PackagePick>* picks,
+Package::Ptr Package::update(const std::string& id, const std::function<void(vh::share::Package&)>& change,
+                             const std::vector<vh::share::PackagePick>* picks,
                              const std::vector<vh::share::PackageMember>* members) {
-    const auto& link = *package.link;
-    return Transactions::exec("share::Package::update", [&](pqxx::work& txn) {
+    return Transactions::exec("share::Package::update", [&](pqxx::work& txn) -> Ptr {
+        txn.exec(pqxx::prepped{"share_package_lock"}, id);
+        const auto found = package_detail::load(txn, id);
+        if (!found) return nullptr;
+        change(*found);
+        const auto& package = *found;
+        const auto& link = *package.link;
         txn.exec("UPDATE share_link SET updated_by = $2, access_mode = $3, name = $4, expires_at = $5, disabled_at = $6 "
                  "WHERE id = $1",
                  pqxx::params{link.id, link.updated_by, vh::share::to_string(link.access_mode), link.name,
@@ -125,11 +131,15 @@ void Package::remove(const std::string& id) {
     Transactions::exec("share::Package::remove", [&](pqxx::work& txn) { txn.exec(pqxx::prepped{"share_package_delete"}, id); });
 }
 
-std::vector<vh::share::PackagePick> Package::picks(const std::string& id) {
+std::vector<vh::share::SavedPick> Package::picks(const std::string& id) {
     return Transactions::exec("share::Package::picks", [&](pqxx::work& txn) {
-        std::vector<vh::share::PackagePick> out;
+        const auto some = [](pqxx::field_ref field) {
+            return field.is_null() ? std::nullopt : std::make_optional(field.as<uint32_t>());
+        };
+        std::vector<vh::share::SavedPick> out;
         for (const auto row : txn.exec(pqxx::prepped{"share_package_picks"}, id))
-            out.push_back({.entry_id = row["entry_id"].as<uint32_t>(), .include = row["included"].as<bool>()});
+            out.push_back({.entry_id = some(row["entry_id"]), .include = row["included"].as<bool>(),
+                           .folder_id = some(row["folder_id"]), .path = row["path"].as<std::string>()});
         return out;
     });
 }

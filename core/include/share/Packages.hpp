@@ -47,7 +47,7 @@ struct PickedEntry {
 
 struct Details : Overview {
     std::vector<std::string> missing_paths;
-    std::vector<PickedEntry> picks;  // the ones still there, for the picker; only for who made it
+    std::vector<PickedEntry> picks;  // where they are now, for the picker; only for who made it
 };
 
 [[nodiscard]] PackagePtr create(const UserPtr& user, uint32_t vaultId, const Changes& changes);
@@ -56,6 +56,7 @@ PackagePtr update(const UserPtr& user, const std::string& id, const Changes& cha
 // Everybody's own packages, and all of them in vaults whose sharing they manage.
 [[nodiscard]] std::vector<Overview> list(const UserPtr& user);
 [[nodiscard]] Details get(const UserPtr& user, const std::string& id);
+// Whoever manages sharing can pause a package; only its sender lets it go on.
 void setPaused(const UserPtr& user, const std::string& id, bool paused);
 // For good: its link never works again. The package stays in the list until it is deleted.
 void end(const UserPtr& user, const std::string& id);

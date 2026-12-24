@@ -41,6 +41,14 @@ struct PackagePick {
     bool include{true};
 };
 
+// A pick as it was saved: the entry, unless it was deleted since, and the place it had.
+struct SavedPick {
+    std::optional<uint32_t> entry_id{};
+    bool include{true};
+    std::optional<uint32_t> folder_id{};
+    std::string path{};  // in the vault
+};
+
 // A file or folder of the download.
 struct PackageMember {
     std::optional<uint32_t> entry_id{};  // none once the entry was deleted

@@ -478,18 +478,22 @@ json Storage::search(const json& payload, const std::shared_ptr<Session>& sessio
     if (!engine || !session || !session->user)
         throw vh::ops::NotFound("No storage engine found for vault with ID: " + std::to_string(vaultId));
 
-    // A match is what a walk through the folders would show: an entry the caller can see, in a folder they may list.
+    // A match is what a walk from the top would show: an entry the caller can see, in folders they can all see and list.
     const auto& user = session->user;
     const auto& cache = runtime::Deps::get().fsCache;
     const rbac::resolver::vault::QuietFilesystemDenials quiet;
-    std::unordered_map<int32_t, bool> listable;
+    std::unordered_map<int32_t, bool> walked;  // folder -> whether a walk gets to what is in it
+    const auto walks = [&](const auto& self, const std::optional<int32_t>& folderId) -> bool {
+        if (!folderId) return false;
+        if (const auto it = walked.find(*folderId); it != walked.end()) return it->second;
+        const auto folder = cache->getEntryById(static_cast<unsigned int>(*folderId));
+        const bool top = folder && folder->path == "/";  // the vault's own folder
+        const bool there = folder && (top || (vh::rbac::fs::visibility::canLookup(user, folder) && self(self, folder->parent_id))) &&
+                           rbac::resolver::Vault::has<Action>({.user = user, .permission = Action::List, .entry = folder});
+        return walked[*folderId] = there;
+    };
     const auto shown = [&](const std::shared_ptr<vh::fs::model::Entry>& entry) {
-        if (!entry || !entry->parent_id || !vh::rbac::fs::visibility::canLookup(user, entry)) return false;
-        const auto [it, added] = listable.try_emplace(*entry->parent_id, false);
-        if (added)
-            if (const auto parent = cache->getEntryById(static_cast<unsigned int>(*entry->parent_id)))
-                it->second = rbac::resolver::Vault::has<Action>({.user = user, .permission = Action::List, .entry = parent});
-        return it->second;
+        return entry && vh::rbac::fs::visibility::canLookup(user, entry) && walks(walks, entry->parent_id);
     };
     std::vector<std::shared_ptr<vh::fs::model::Entry>> found;
     bool more = false;

@@ -6,7 +6,9 @@
 --                                    no list of share links shows it.
 -- share_package                      whom it is for, and who packed it: its files are served by that person's rights.
 -- share_package_pick                 what was picked, as the picker shows it again: entries taken in or left out, the
---                                    nearest one on an entry's path deciding.
+--                                    nearest one on an entry's path deciding. Its place is kept too (the folder, and the
+--                                    path as it was): programs that save a file by writing a new one in its place must
+--                                    not turn "left out" into "taken in".
 -- share_package_member               what was packed: the files and folders of the download, in order, under their paths
 --                                    in it. A rename or a move keeps them; a deleted file leaves its row without an entry.
 
@@ -37,9 +39,12 @@ CREATE TABLE share_package_pick
     position INTEGER NOT NULL CHECK (position >= 0),
     entry_id INTEGER REFERENCES fs_entry (id) ON DELETE SET NULL,
     included BOOLEAN NOT NULL,
+    folder_id INTEGER REFERENCES fs_entry (id) ON DELETE SET NULL,
+    path     TEXT    NOT NULL,
     PRIMARY KEY (share_id, position)
 );
 CREATE INDEX idx_share_package_pick_entry ON share_package_pick (entry_id) WHERE entry_id IS NOT NULL;
+CREATE INDEX idx_share_package_pick_folder ON share_package_pick (folder_id) WHERE folder_id IS NOT NULL;
 
 CREATE TABLE share_package_member
 (

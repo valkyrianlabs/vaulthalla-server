@@ -99,6 +99,9 @@ is only the key. What must stay true:
 - `package.public.*` are stateless on `/ws/share` (`Router::isPackageVisitorCommand`), so a linked server can ask them for its
   visitor. One refusal, `package_unavailable`, for everything that doesn't open.
 - The token is derived (`Token::forPackage`), so a link can be copied again; only its sender may (`requireSender`).
+- Whatever lets somebody new have the files, or have them longer, asks for the sender's rights then (`requireMaySend`); saving
+  applies the changes to the locked row, not to what was read before (`Query::update`); picks are resolved by entry and by place
+  (`picksNow`), so a replaced file that was left out stays out; the polled list never runs the identity gate (`listsSharing`).
 
 ## Open items (verified 2026-09-30)
 

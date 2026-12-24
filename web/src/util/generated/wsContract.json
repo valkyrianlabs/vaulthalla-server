@@ -66198,7 +66198,7 @@
       "client_timeout_ms": 15000,
       "command": "package.get",
       "confirmations": [],
-      "description": "One package, with what was picked for it. Only its sender sees what is in it.",
+      "description": "One package, with what was picked for it. Only its sender sees what is in it. A vault that needs an identity check asks its sender for it.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -66244,7 +66244,7 @@
           ]
         },
         {
-          "description": "The picks that are still there, where they are now, with all they hold now.",
+          "description": "What was picked, where it is now, with all it holds now. A file that was replaced by a new one of its name counts as picked; what was left out leaves out both, the old one and the new one.",
           "fields": [
             {
               "minimum": 0,
@@ -66537,7 +66537,7 @@
       "client_timeout_ms": 15000,
       "command": "package.pause",
       "confirmations": [],
-      "description": "Its link stops working, downloads that run included, until package.resume.",
+      "description": "Its link stops working, downloads that run included, until its sender resumes it (package.resume).",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -66836,7 +66836,7 @@
       "client_timeout_ms": 15000,
       "command": "package.resume",
       "confirmations": [],
-      "description": "The link of a paused package works again.",
+      "description": "The link of a paused package works again. Its sender only, who needs the right to share the files still.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -102011,5 +102011,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "3c6aa626469585bfe55c34bfcd5594fb635353b12361c0efc9184becfd01c79c"
+  "ws_hash": "5177cd1e800e71cb9360b97ca1d229a546684329f65995b0b9dcd86934012832"
 }

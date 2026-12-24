@@ -102,13 +102,15 @@ std::vector<WsCommandUsage> packageCommands() {
     });
     out.push_back({
         .command = "package.get",
-        .description = "One package, with what was picked for it. Only its sender sees what is in it.",
+        .description = "One package, with what was picked for it. Only its sender sees what is in it. A vault that needs an "
+                       "identity check asks its sender for it.",
         .payload = {packageId()},
         .response = {packageObject(),
                      objectArray("picks", "",
                                  {uinteger("entry_id"), boolean("include"), str("name"), str("path"),
                                   str("type").oneOf({"file", "directory"}), uinteger("files"), uinteger("size_bytes")})
-                         .desc("The picks that are still there, where they are now, with all they hold now."),
+                         .desc("What was picked, where it is now, with all it holds now. A file that was replaced by a new one of "
+                               "its name counts as picked; what was left out leaves out both, the old one and the new one."),
                      strArray("missing_paths").desc("Packed files that can't be sent any more, by their path in the package: "
                                                     "deleted, or not readable by whoever packed them. At most 100.")},
         .refusal_codes = packageRefusals(),
@@ -143,7 +145,7 @@ std::vector<WsCommandUsage> packageCommands() {
 
     out.push_back({
         .command = "package.pause",
-        .description = "Its link stops working, downloads that run included, until package.resume.",
+        .description = "Its link stops working, downloads that run included, until its sender resumes it (package.resume).",
         .payload = {packageId()},
         .response = {boolean("paused")},
         .refusal_codes = packageRefusals(),
@@ -151,7 +153,7 @@ std::vector<WsCommandUsage> packageCommands() {
     });
     out.push_back({
         .command = "package.resume",
-        .description = "The link of a paused package works again.",
+        .description = "The link of a paused package works again. Its sender only, who needs the right to share the files still.",
         .payload = {packageId()},
         .response = {boolean("paused")},
         .refusal_codes = packageSaveRefusals(),
