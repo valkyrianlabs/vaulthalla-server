@@ -341,7 +341,8 @@ static CommandResult handle_inspect_vault_key(const CommandCall& call) {
     const auto vaultKey = db::query::vault::Key::getVaultKey(engine->vault->id);
     if (!vaultKey) return invalid("vault keys inspect: no key record found for vault ID " + std::to_string(engine->vault->id));
 
-    return ok(generate_json_key_info_object(engine->vault, vaultKey, call.user->name()).dump(4));
+    const auto exported = db::query::vault::Key::exportRecord(engine->vault->id);
+    return ok(generate_json_key_info_object(engine->vault, vaultKey, exported.version, exported.at).dump(4));
 }
 
 

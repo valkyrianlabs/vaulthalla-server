@@ -26,10 +26,11 @@ TEST(LogRotatorTest, CompressesWithGzipWhereZstdIsMissing) {
     const std::string path = std::getenv("PATH") ? std::getenv("PATH") : "";
     ASSERT_EQ(::setenv("PATH", (root / "bin").c_str(), 1), 0);
     std::vector<std::string> said;
-    Rotator({.active_path = active,
-             .compression = Rotator::Compression::Zstd,
-             .diag_log = [&](const std::string_view line) { said.emplace_back(line); }})
-        .forceRotate();
+    Rotator::Options options;
+    options.active_path = active;
+    options.compression = Rotator::Compression::Zstd;
+    options.diag_log = [&](const std::string_view line) { said.emplace_back(line); };
+    Rotator(options).forceRotate();
     ::setenv("PATH", path.c_str(), 1);
 
     std::vector<fs::path> rotated;

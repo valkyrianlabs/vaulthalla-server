@@ -1,6 +1,8 @@
 #include "sync/tasks/Upload.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
+#include "db/query/fs/File.hpp"
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
@@ -13,6 +15,20 @@ using namespace vh::sync::tasks;
 using namespace vh::storage;
 using namespace vh::fs::model;
 
+namespace {
+
+// An upload can wait for hours behind the pass's large ones. A file whose content was replaced since the plan was made
+// goes up as it is now: the planned row names a generation and a key version that the bytes on disk no longer have.
+void takeCurrentContent(const CloudEngine& engine, File& file) {
+    if (file.id == 0) return;
+    const auto now = vh::db::query::fs::File::getFileById(file.id);
+    if (!now || generationOf(*now).sourceId() == generationOf(file).sourceId()) return;
+    if (now->path != file.path && !engine.opaqueLayout()) return;   // its key moved too: the next pass plans that
+    file = *now;
+}
+
+}
+
 Upload::Upload(std::shared_ptr<CloudEngine> eng, const Remote& to, std::shared_ptr<File> f,
                std::shared_ptr<model::ScopedOp> op,
                std::optional<std::string> previousETag)
@@ -22,6 +38,7 @@ Upload::Upload(std::shared_ptr<CloudEngine> eng, const Remote& to, std::shared_p
 void Upload::operator()() {
     try {
         if (!op) throw std::runtime_error("UploadTask: null scoped operation");
+        takeCurrentContent(*engine, *file);
         op->start(file->size_bytes);
         // Local versioning's backlog first: the provider's history keeps the local order (recovery.md). A failed
         // replay holds this upload back; the next pass retries both.

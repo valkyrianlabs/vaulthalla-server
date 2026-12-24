@@ -11,6 +11,7 @@
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
+#include "fuse/WorkingCopies.hpp"
 #include "log/Registry.hpp"
 #include "recovery/Store.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -102,6 +103,11 @@ Survey survey(const storage::CloudEngine& engine, const storage::Remote* remote)
 
 }
 
+bool neverSealedYet(const fs::model::File& file) {
+    return file.size_bytes == 0 && file.encryption_iv.empty() && file.inode &&
+           fuse::WorkingCopies::instance().isOpen(*file.inode);
+}
+
 storage::CloudEngine::IndexLookup indexReadOnce() {
     return [rows = std::make_shared<std::unordered_map<uint32_t, Rows>>()](const storage::Remote& remote,
                                                                            const std::string& key) {
@@ -116,7 +122,7 @@ std::vector<Lacking> lackingIn(const storage::CloudEngine& engine, const storage
     const auto indexed = indexReadOnce();
     std::vector<Lacking> out;
     for (const auto& f : query.files) {
-        if (!f || vh::fs::isUploadStagingName(f->name)) continue;
+        if (!f || vh::fs::isUploadStagingName(f->name) || neverSealedYet(*f)) continue;
         auto row = query.indexed(engine.objectKeyOf(*f));
         if (row && sync::model::holdsGeneration(*f, *row, query.baseline(f->id))) {
             if (query.held) query.held(*f, *row);

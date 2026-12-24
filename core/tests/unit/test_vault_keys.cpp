@@ -644,6 +644,30 @@ TEST_F(VaultKeysDbTest, ConfirmRecordsOnlyTheCurrentVersionWithAMatchingKeyCheck
     engine->encryptionManager->finish_key_rotation();
 }
 
+// `vh vault keys inspect` (info, show) exports nothing, and must not read as if it had.
+TEST_F(VaultKeysDbTest, InspectShowsTheRecordedExportAndRecordsNone) {
+    const auto engine = newVault("vkinsp");
+    const auto id = engine->vault->id;
+    const auto inspect = [&] {
+        const auto r = cli("vault keys inspect " + std::to_string(id), superUser);
+        EXPECT_EQ(r.exit, 0) << r.out;
+        return json::parse(r.out).at("key_info");
+    };
+    const auto before = inspect();
+    EXPECT_TRUE(before.at("exported_at").is_null());
+    EXPECT_TRUE(before.at("exported_version").is_null());
+    EXPECT_FALSE(before.contains("exported_by")) << "the server doesn't record who";
+    EXPECT_TRUE(statusOf(id).at("exported_at").is_null());
+
+    db::Transactions::exec("test_vault_keys::exported", [&](pqxx::work& txn) {
+        txn.exec("UPDATE vault_keys SET exported_version = version, exported_at = '2026-01-02 03:04:05+00' "
+                 "WHERE vault_id = $1", pqxx::params{id});
+    });
+    const auto after = inspect();
+    EXPECT_EQ(after.at("exported_version"), after.at("key_version"));
+    EXPECT_TRUE(after.at("exported_at").get<std::string>().starts_with("2026-01-0")) << after.dump();
+}
+
 TEST_F(VaultKeysDbTest, DeletedVaultsWithinKeyRetentionAreListedAndExportable) {
     const auto engine = newVault("vkdel");
     const auto id = engine->vault->id;
