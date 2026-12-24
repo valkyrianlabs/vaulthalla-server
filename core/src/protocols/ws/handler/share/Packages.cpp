@@ -104,6 +104,8 @@ json Packages::packageJson(const vh::share::packages::Overview& overview) {
         {"files", files},
         {"size_bytes", bytes},
         {"missing", overview.missing},
+        {"changed", overview.changed},
+        {"moved", overview.moved},
         {"opens", link.access_count},
         {"downloads", link.download_count},
         {"last_download_at", packages_detail::timeJson(package.last_download_at)},
@@ -135,9 +137,16 @@ json Packages::get(const json& payload, const std::shared_ptr<Session>& session)
                          {"path", picked.entry->path.string()}, {"type", picked.entry->isDirectory() ? "directory" : "file"},
                          {"files", picked.files}, {"size_bytes", picked.size_bytes}});
     constexpr std::size_t kNamed = 100;
-    auto missing = details.missing_paths;
-    if (missing.size() > kNamed) missing.resize(kNamed);
-    return {{"package", packageJson(details)}, {"picks", std::move(picks)}, {"missing_paths", std::move(missing)}};
+    const auto named = [](std::vector<std::string> paths) {
+        if (paths.size() > kNamed) paths.resize(kNamed);
+        return paths;
+    };
+    auto moved = json::array();
+    for (const auto& one : details.moved_paths)
+        if (moved.size() < kNamed) moved.push_back({{"path", one.path}, {"to", one.to}});
+    return {{"package", packageJson(details)}, {"picks", std::move(picks)}, {"missing_paths", named(details.missing_paths)},
+            {"changed_paths", named(details.changed_paths)}, {"moved_paths", std::move(moved)},
+            {"added", details.added_paths.size()}, {"added_paths", named(details.added_paths)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

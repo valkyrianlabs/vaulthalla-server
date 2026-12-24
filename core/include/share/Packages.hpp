@@ -34,6 +34,7 @@ struct Overview {
     PackagePtr package;
     std::vector<PackageItem> items;  // what is at the top of it
     uint64_t missing{};              // packed files that can't be sent any more
+    uint64_t changed{}, moved{};     // of the others: written anew, or somewhere else in the vault now; only for who made it
     std::string owner;
     bool mine{false};
 };
@@ -46,8 +47,11 @@ struct PickedEntry {
 };
 
 struct Details : Overview {
-    std::vector<std::string> missing_paths;
-    std::vector<PickedEntry> picks;  // where they are now, for the picker; only for who made it
+    // Only for who made it:
+    std::vector<std::string> missing_paths, changed_paths;
+    std::vector<PackageContents::Moved> moved_paths;
+    std::vector<std::string> added_paths;  // what lies in the picked folders now and isn't in the package
+    std::vector<PickedEntry> picks;        // where they are now, for the picker
 };
 
 [[nodiscard]] PackagePtr create(const UserPtr& user, uint32_t vaultId, const Changes& changes);

@@ -96,6 +96,8 @@ is only the key. What must stay true:
 - The contents are fixed when packed (`share_package_member`); `share::packages::visit` is the one place that says what is sent
   now, by the rights of `packed_by`. `Filesystem::rename` passes a replaced file's place on (`Package::passEntry`), next to
   `LocalSpace::passPin`.
+- Its sender is told what is missing, changed (`rewritten_at`, set by a trigger on `files`) and moved (`source`): from
+  `contentsOf`, the same answer the download gives, which the list keeps per package (`standingOf`).
 - `package.public.*` are stateless on `/ws/share` (`Router::isPackageVisitorCommand`), so a linked server can ask them for its
   visitor. One refusal, `package_unavailable`, for everything that doesn't open.
 - The token is derived (`Token::forPackage`), so a link can be copied again; only its sender may (`requireSender`).

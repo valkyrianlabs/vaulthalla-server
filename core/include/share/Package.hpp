@@ -55,6 +55,9 @@ struct PackageMember {
     bool directory{false};
     std::string path{};                  // inside the package: '/'-separated, relative
     std::time_t modified{};
+    // Known once it was saved:
+    std::string source{};                // where it lay in the vault when it was packed
+    bool rewritten{false};               // its content was written since
 };
 
 struct Package {
@@ -106,6 +109,13 @@ struct PackageContents {
     };
     std::vector<Member> members;
     std::vector<std::string> missing{};  // paths of packed files that can't be sent any more
+    // What became of the others since they were packed: written anew (the new content is sent), or somewhere else in the
+    // vault now (sent as before).
+    struct Moved {
+        std::string path, to;
+    };
+    std::vector<std::string> changed{};
+    std::vector<Moved> moved{};
 
     [[nodiscard]] std::vector<PackageItem> items() const;
     [[nodiscard]] uint64_t files() const;

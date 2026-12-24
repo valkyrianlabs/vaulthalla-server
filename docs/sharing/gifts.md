@@ -52,7 +52,14 @@ The contents are written down when you create the gift.
 | Put a new file into a folder you picked | Nothing new. Choose **Pack it again…** to take in what the folders hold now. The link stays the same. |
 | Rename or move a file inside the vault | The file, under the name it was packed with. |
 | Change a file's content | The new content. |
-| Delete a file | The rest. **Gifts** shows how many files are missing. |
+| Delete a file | The rest, without it. **Gifts** marks the gift **Incomplete**. |
+
+**Gifts** tells you what happened since you wrapped a gift:
+
+- **Incomplete** means that files in it can't be sent any more, because they were deleted or you may no longer read them. The download goes out without them.
+- Below the state you see how many files are missing, how many have new content and how many were moved.
+
+Open the gift to see which files they are, and which new ones lie in the folders you picked. **Pack it again** takes in what is there now and leaves out what is gone. A file that you restore after deleting it comes back into the gift when you pack it again, if it lies in a folder you picked.
 
 What you left out stays left out when you pack again, also when a program saved a new version of the file in its place.
 
@@ -85,6 +92,6 @@ Without **Confirm by email**, everyone the link is passed on to can download the
 
 A link that's paused, expired, ended, replaced or mistyped always gives the same answer.
 
-People who manage sharing in a vault see every gift made from it: whose it is, how long it's active and how often it was downloaded. They can change its end, pause, end or delete it. Only the person who sent it can resume it. They don't get the link or see the contents.
+People who manage sharing in a vault see every gift made from it: whose it is, how long it's active and how often it was downloaded. They can change its end, pause, end or delete it. Only the person who sent it can resume it. They don't get the link or see the contents, only whether it's incomplete.
 
 The switches under **Settings › Sharing** apply to gifts too. See [Turning Sharing Off](/sharing#turning-sharing-off).

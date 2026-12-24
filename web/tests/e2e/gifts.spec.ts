@@ -22,8 +22,13 @@ const VAULT = { id: 4, name: 'Family', slug: 'family', type: 'local', is_active:
 
 const pack = (over: Record<string, unknown> = {}) => ({
   id: '5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10', vault_id: 4, name: 'Films from the old tapes', recipient: 'Alex', sender: 'Cooper', message: 'Enjoy!', state: 'active',
-  until: '2099-01-31T12:00:00Z', emails: [], items: [{ name: 'Films', type: 'directory', files: 2, size_bytes: 118 * GB }], files: 2, size_bytes: 118 * GB, missing: 0, opens: 3, downloads: 1,
+  until: '2099-01-31T12:00:00Z', emails: [], items: [{ name: 'Films', type: 'directory', files: 2, size_bytes: 118 * GB }], files: 2, size_bytes: 118 * GB, missing: 0, changed: 0, moved: 0, opens: 3, downloads: 1,
   last_download_at: '2026-12-01T12:00:00Z', created_at: '2026-11-01T12:00:00Z', packed_at: '2026-11-01T12:00:00Z', owner: 'e2e-user', mine: true, ...over,
+})
+
+// The answer of package.get.
+const got = (one: ReturnType<typeof pack>, picks: unknown[] = [], over: Record<string, unknown> = {}) => ({
+  data: { package: one, picks, missing_paths: [], changed_paths: [], moved_paths: [], added: 0, added_paths: [], ...over },
 })
 
 const console_ = (page: Page, answer: (frame: Frame) => Answer | undefined = () => undefined, email = true) =>
@@ -98,7 +103,7 @@ test('search finds files anywhere in the vault, whatever they are called', async
 
 test('changing the words of a sent one leaves its contents alone; other picks pack it again', async ({ page }) => {
   const picks = [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 118 * GB }]
-  const sent = await console_(page, frame => (frame.command === 'package.get' ? { data: { package: pack({ until: '2026-01-01T00:00:00Z', state: 'expired' }), picks, missing_paths: [] } } : undefined))
+  const sent = await console_(page, frame => (frame.command === 'package.get' ? got(pack({ until: '2026-01-01T00:00:00Z', state: 'expired' }), picks) : undefined))
   await page.goto(`/gifts/${pack().id}?step=wrap`)
   await page.getByLabel('Message').fill('Enjoy them!')
   await page.getByRole('button', { name: 'Save changes' }).click()
@@ -164,7 +169,7 @@ test('what was saved keeps its meaning: an email check without addresses, an end
   const picks = [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 118 * GB }]
   let answers = 0
   const sent = await console_(page, frame =>
-    frame.command === 'package.get' ? { data: { package: pack({ state: 'draft', until: '2026-01-01T00:00:00Z', opens: ++answers }), picks, missing_paths: [] } } : undefined)
+    frame.command === 'package.get' ? got(pack({ state: 'draft', until: '2026-01-01T00:00:00Z', opens: ++answers }), picks) : undefined)
   await page.goto(`/gifts/${pack().id}?step=wrap`)
   await expect(page.getByLabel('Stays active for')).toHaveValue('30')
   await page.getByRole('switch').click()
@@ -180,7 +185,7 @@ test('what was saved keeps its meaning: an email check without addresses, an end
 test('a sent one that is read again meanwhile is not packed again', async ({ page }) => {
   const picks = [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 118 * GB }]
   let opens = 0
-  const sent = await console_(page, frame => (frame.command === 'package.get' ? { data: { package: pack({ opens: ++opens }), picks: picks.map(p => ({ ...p, files: opens })), missing_paths: [] } } : undefined))
+  const sent = await console_(page, frame => (frame.command === 'package.get' ? got(pack({ opens: ++opens }), picks.map(p => ({ ...p, files: opens }))) : undefined))
   await page.goto(`/gifts/${pack().id}?step=wrap`)
   await page.getByLabel('Message').fill('Enjoy them!')
   await page.evaluate(() => { window.dispatchEvent(new Event('offline')); window.dispatchEvent(new Event('online')) })
@@ -188,6 +193,76 @@ test('a sent one that is read again meanwhile is not packed again', async ({ pag
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect(page).toHaveURL(/\/gifts$/)
   expect(last(sent, 'package.update')).not.toHaveProperty('picks')
+})
+
+test('says what became of a gift’s files since it was wrapped, and that it is incomplete', async ({ page }) => {
+  const one = pack({ files: 1, missing: 6, changed: 1, moved: 1 })
+  const draft = pack({ id: '7c203c62-8f4b-4b1d-9f27-0c6f2b7a9d10', name: 'Not sent yet', state: 'draft', missing: 2 })
+  const theirs = pack({ id: '6b203c62-8f4b-4b1d-9f27-0c6f2b7a9d10', name: 'Somebody’s', owner: 'sam', mine: false, message: null, items: [], missing: 1 })
+  const picks = [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 118 * GB }]
+  const sent = await console_(page, frame =>
+    frame.command === 'package.list' ? { data: { packages: [one, draft, theirs] } }
+    : frame.command === 'package.get' ? got(one, picks, {
+      missing_paths: Array.from({ length: 6 }, (_, i) => `Films/tape ${i + 1}.mkv`), changed_paths: ['Films/new cut.mkv'],
+      moved_paths: [{ path: 'Films/old name.mkv', to: '/Tapes/new name.mkv' }], added: 1, added_paths: ['Films/late.mkv'],
+    })
+    : undefined)
+  await page.goto('/gifts')
+  const row = (name: string) => page.getByRole('row').filter({ hasText: name })
+  await expect(row(one.name).getByText('Incomplete')).toBeVisible()
+  await expect(row(one.name).getByText('6 missing, 1 changed, 1 moved')).toBeVisible()
+  await expect(row('Not sent yet').getByText('Incomplete')).toHaveCount(0)
+  await expect(row('Somebody’s').getByText('1 missing')).toBeVisible()
+
+  await row(one.name).getByRole('button', { name: one.name }).first().click()
+  const sheet = page.getByRole('dialog')
+  for (const text of [
+    '6 files were deleted from the vault', 'The download goes out without them', 'Films/tape 5.mkv', 'and 1 more', '1 file has new content', 'Films/new cut.mkv',
+    '1 file was moved or renamed in the vault', 'Films/old name.mkv is now /Tapes/new name.mkv', '1 file is new in what you picked', 'Films/late.mkv',
+  ]) await expect(sheet.getByText(text)).toBeVisible()
+  await expect(sheet.getByText('Films/tape 6.mkv')).toHaveCount(0)
+  await sheet.getByRole('button', { name: 'Pack it again' }).click()
+  await page.getByRole('button', { name: 'Pack again' }).click()
+  await expect.poll(() => last(sent, 'package.update')?.picks).toEqual([{ entry_id: 10, include: true }])
+})
+
+test('somebody else’s says that it is incomplete, and names nothing', async ({ page }) => {
+  const theirs = pack({ name: 'Somebody’s', owner: 'sam', mine: false, message: null, items: [], files: 1, missing: 2 })
+  const sent = await console_(page, frame => (frame.command === 'package.list' ? { data: { packages: [theirs] } } : undefined))
+  await page.goto('/gifts')
+  await page.getByRole('button', { name: 'Somebody’s' }).first().click()
+  await expect(page.getByRole('dialog').getByText('2 files were deleted from the vault')).toBeVisible()
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Pack it again' })).toHaveCount(0)
+  expect(sent.some(f => f.command === 'package.get')).toBe(false)
+})
+
+test('the picker and the wrap page count the same, for a new one and for one that was sent', async ({ page }) => {
+  // Three files lie in the folder by now; two of them were packed.
+  const picks = [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 119 * GB }]
+  await console_(page, frame => (frame.command === 'package.get' ? got(pack(), picks, { added: 1, added_paths: ['Films/late.mkv'] }) : undefined))
+  const inside = page.getByLabel('In this gift')
+  const seen = page.getByLabel('What they will see')
+  const wrap = (name: string) => page.getByRole('button', { name }).last().click()
+
+  await page.goto('/gifts/new')
+  await item(page, 'Photos').locator('input').click()
+  await item(page, 'Photos').click()
+  await item(page, 'IMG_0001.jpg').locator('input').click()
+  await expect(inside.getByRole('status')).toContainText('2,999 files')
+  const size = (await inside.getByRole('status').locator('span').last().textContent()) ?? ''
+  await wrap('Wrap it up')
+  await expect(seen.getByText('2,999 files').first()).toBeVisible()
+  await expect(seen.getByText(size).first()).toBeVisible()
+
+  await page.goto(`/gifts/${pack().id}`)
+  await expect(inside.getByRole('status')).toContainText('2 files118 GB')
+  await wrap('Review and save')
+  await expect(seen.getByText('2 files').first()).toBeVisible()
+  await page.getByRole('button', { name: 'Pick files' }).click()
+  await inside.getByRole('button', { name: 'Take it in' }).click()
+  await expect(inside.getByRole('status')).toContainText('3 files119 GB')
+  await wrap('Review and save')
+  await expect(seen.getByText('3 files').first()).toBeVisible()
 })
 
 test('without a vault to pick from it says so', async ({ page }) => {

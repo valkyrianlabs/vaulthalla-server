@@ -10329,9 +10329,27 @@
           ]
         },
         {
-          "description": "Packed files that can't be sent any more: deleted, and in package.get also those that whoever packed them may no longer read.",
+          "description": "Packed files that can't be sent any more: deleted, or whoever packed them may no longer read them. The download goes out without them. 0 once it has ended.",
           "minimum": 0,
           "name": "missing",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Packed files with new content since; the new content is sent. 0 for somebody who isn't its sender.",
+          "minimum": 0,
+          "name": "changed",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Packed files that lie somewhere else in the vault now, or have another name there; they are sent as they were packed. 0 for somebody who isn't its sender.",
+          "minimum": 0,
+          "name": "moved",
           "required": true,
           "types": [
             "integer"
@@ -30992,7 +31010,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "2f16d8256b31470d1665df5a749bf17e730c777f03df250e2d194f682f9967c3",
+  "models_hash": "d42118032bbf4ceb2e7906357d9990646eec71657efc2d80e4fb844b926c8140",
   "protocol": {
     "min": 1,
     "version": 1
@@ -66314,6 +66332,60 @@
           "description": "Packed files that can't be sent any more, by their path in the package: deleted, or not readable by whoever packed them. At most 100.",
           "items": "string",
           "name": "missing_paths",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Those with new content since. At most 100.",
+          "items": "string",
+          "name": "changed_paths",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Those that were moved or renamed in the vault. At most 100.",
+          "fields": [
+            {
+              "description": "In the package.",
+              "name": "path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "In the vault, now.",
+              "name": "to",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "moved_paths",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Files in the picked folders that aren't in the package: packing it again takes them in.",
+          "minimum": 0,
+          "name": "added",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Where they would be in the package. At most 100.",
+          "items": "string",
+          "name": "added_paths",
           "required": true,
           "types": [
             "array"
@@ -102011,5 +102083,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "5177cd1e800e71cb9360b97ca1d229a546684329f65995b0b9dcd86934012832"
+  "ws_hash": "56b62c5ac06f95d6536ccfab48a5e9dcb1e6c8aa7339e9bc0add9f326cc170e6"
 }

@@ -78,7 +78,7 @@ std::vector<Package::Overview> Package::list(const uint32_t userId, const std::v
             auto& overview = out[byId.at(row["share_id"].as<std::string>())];
             overview.items.push_back({.name = row["name"].as<std::string>(), .directory = row["directory"].as<bool>(),
                                       .files = row["files"].as<uint64_t>(), .size_bytes = row["size_bytes"].as<uint64_t>()});
-            overview.missing += row["missing"].as<uint64_t>();
+            overview.mark += row["mark"].as<std::string>() + ";";
         }
         return out;
     });
@@ -154,7 +154,9 @@ std::vector<vh::share::PackageMember> Package::members(const std::string& id) {
                                                                   : std::make_optional(row["entry_id"].as<uint32_t>()),
                            .directory = row["directory"].as<bool>(),
                            .path = row["path"].as<std::string>(),
-                           .modified = static_cast<std::time_t>(row["modified"].as<int64_t>())});
+                           .modified = static_cast<std::time_t>(row["modified"].as<int64_t>()),
+                           .source = row["source"].as<std::string>(),
+                           .rewritten = row["rewritten"].as<bool>()});
         return out;
     });
 }

@@ -1,9 +1,10 @@
 // vh-test-tier: db-only
 // Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
 // Packages (design/sharing/packages.md) against a real vault: accounts with real roles, encrypted files, the tables of
-// migration 206, the commands of the console and of the recipient's page, and the download, unpacked and compared.
+// migration 207, the commands of the console and of the recipient's page, and the download, unpacked and compared.
 #include "../helpers/contract_model_check.hpp"
 #include "../helpers/db_suite.hpp"
+#include "../helpers/recovery_local.hpp"
 #include "../helpers/zip_check.hpp"
 #include "Contract.hpp"
 #include "auth/model/RefreshToken.hpp"
@@ -11,6 +12,7 @@
 #include "config/Config.hpp"
 #include "config/Registry.hpp"
 #include "db/query/fs/Entry.hpp"
+#include "db/query/fs/File.hpp"
 #include "db/query/share/Package.hpp"
 #include "db/query/share/Link.hpp"
 #include "fs/Filesystem.hpp"
@@ -35,6 +37,9 @@
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "sync/rotation/Runtime.hpp"
+#include "vault/EncryptionManager.hpp"
+#include "vault/FormatConversionService.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <gtest/gtest.h>
@@ -286,6 +291,115 @@ TEST_F(PackagesDbTest, WhatWasPackedStaysWhatItIs) {
     // Packed again, it has what is there now, under the same link.
     (void)packages::update(sender, sent.id, {.picks = picks({"+/other"})});
     EXPECT_EQ(unpacked(sent.token), (Contents{{"other/", "<dir>"}, {"other/notes.txt", "somebody else's"}}));
+}
+
+// What its sender is told, in the list and in the package itself.
+TEST_F(PackagesDbTest, ItsSenderSeesWhatBecameOfIt) {
+    using Paths = std::vector<std::string>;
+    const auto sent = send({"+/films", "+/other/notes.txt"});
+    const auto deep = send({"+/films/extras/b.mkv"});
+    const auto details = [&] { return packages::get(sender, sent.id); };
+    // missing, changed, moved
+    const auto countsOf = [&](const UserPtr& who, const Sent& which) {
+        const auto all = packages::list(who);
+        const auto it = std::ranges::find(all, which.id, [](const packages::Overview& one) { return one.package->link->id; });
+        return it == all.end() ? std::vector<uint64_t>{} : std::vector<uint64_t>{it->missing, it->changed, it->moved};
+    };
+    const auto counts = [&](const UserPtr& who) { return countsOf(who, sent); };
+    using Counts = std::vector<uint64_t>;
+    EXPECT_EQ(counts(sender), (Counts{0, 0, 0}));
+    EXPECT_TRUE(details().added_paths.empty());
+
+    // Written in place, with as many bytes as before, and with others.
+    write("/films/a.mkv", "other film");
+    EXPECT_EQ(counts(sender), (Counts{0, 1, 0}));
+    write("/films/extras/b.mkv", "a longer extra");
+    EXPECT_EQ(counts(sender), (Counts{0, 2, 0}));
+    EXPECT_EQ(details().changed_paths, (Paths{"films/a.mkv", "films/extras/b.mkv"}));
+    EXPECT_EQ(unpacked(sent.token).at("films/a.mkv"), "other film") << "what is said to have changed is what they get";
+
+    // A folder on the way renamed, and a file renamed on its own.
+    EXPECT_EQ(countsOf(sender, deep), (Counts{0, 1, 0}));
+    ASSERT_EQ(rename("/films", "/movies"), 0);
+    EXPECT_EQ(counts(sender), (Counts{0, 2, 2}));
+    EXPECT_EQ(countsOf(sender, deep), (Counts{0, 1, 1})) << "the folder that was renamed isn't in this one";
+    ASSERT_EQ(rename("/other/notes.txt", "/other/read me.txt"), 0);
+    auto now = details();
+    ASSERT_EQ(now.moved_paths.size(), 3u);
+    EXPECT_EQ(now.moved_paths.back().path, "notes.txt");
+    EXPECT_EQ(now.moved_paths.back().to, "/other/read me.txt");
+    EXPECT_EQ(now.moved_paths.front().to, "/movies/a.mkv");
+    // Back where it was, it hasn't moved.
+    ASSERT_EQ(rename("/movies", "/films"), 0);
+    EXPECT_EQ(counts(sender), (Counts{0, 2, 1}));
+
+    // An editor's save puts a new file under the old name.
+    write("/other/notes.tmp", "better notes");
+    ASSERT_EQ(rename("/other/notes.tmp", "/other/read me.txt", fs::RenameMode::Replace), 0);
+    EXPECT_EQ(counts(sender), (Counts{0, 3, 1}));
+
+    // New in a picked folder: in the vault, not in the package.
+    write("/films/new.mkv", "put in later");
+    EXPECT_EQ(details().added_paths, Paths{"films/new.mkv"});
+    EXPECT_FALSE(unpacked(sent.token).contains("films/new.mkv"));
+
+    // Deleted: said, and no longer among the others.
+    remove("/films/extras/b.mkv");
+    EXPECT_EQ(counts(sender), (Counts{1, 2, 1}));
+    EXPECT_EQ(details().missing_paths, Paths{"films/extras/b.mkv"});
+
+    // A right to read taken away is missing too, in the list as well.
+    deny("vault.fs.files.download", "/films/a.mkv");
+    EXPECT_EQ(counts(sender), (Counts{2, 1, 1}));
+    EXPECT_EQ(details().missing_paths, (Paths{"films/a.mkv", "films/extras/b.mkv"}));
+
+    // Whoever manages the vault's sharing learns that it isn't whole, and nothing about its files.
+    EXPECT_EQ(counts(superUser), (Counts{2, 0, 0}));
+    const auto others = packages::get(superUser, sent.id);
+    EXPECT_EQ(others.missing, 2u);
+    EXPECT_TRUE(others.missing_paths.empty() && others.changed_paths.empty() && others.moved_paths.empty() && others.added_paths.empty());
+
+    // Packed again, it is up to date.
+    (void)packages::update(sender, sent.id, {.picks = picks({"+/films/new.mkv", "+/other"})});
+    EXPECT_EQ(counts(sender), (Counts{0, 0, 0}));
+    now = details();
+    EXPECT_TRUE(now.changed_paths.empty() && now.moved_paths.empty() && now.missing_paths.empty() && now.added_paths.empty());
+
+    // Over is over: nobody needs to look after it any more.
+    remove("/films/new.mkv");
+    EXPECT_EQ(counts(sender), (Counts{1, 0, 0}));
+    packages::end(sender, sent.id);
+    EXPECT_EQ(counts(sender), (Counts{0, 0, 0}));
+}
+
+// The same content sealed again is not a change: under a new key, or in the newer format.
+TEST_F(PackagesDbTest, SealedAgainIsNotChanged) {
+    const auto sent = send({"+/films"});
+    const auto generation = [&](const std::string& path) {
+        const auto file = db::query::fs::File::getFileByPath(engine->vault->id, path);
+        return std::pair(file->encryption_iv, file->encrypted_with_key_version);
+    };
+    const auto before = generation("/films/a.mkv");
+    engine->encryptionManager->prepare_key_rotation();
+    const auto deps = std::make_shared<const sync::rotation::Deps>(sync::rotation::runtimeDeps(engine));
+    const auto pass = sync::rotation::runPass(sync::rotation::passDeps(engine, deps, [&](const auto& files) {
+        return sync::rotation::rotateRange(files, 0, files.size(), *deps);
+    }));
+    ASSERT_EQ(pass.status, sync::rotation::PassStatus::Finished);
+    ASSERT_NE(generation("/films/a.mkv").first, before.first);
+    ASSERT_NE(generation("/films/a.mkv").second, before.second);
+    EXPECT_TRUE(packages::get(sender, sent.id).changed_paths.empty());
+
+    vh::test_support::recovery_local::makeLegacyGcm(engine, "/films/a.mkv", "first film");
+    EXPECT_TRUE(packages::get(sender, sent.id).changed_paths.empty());
+    const auto legacy = generation("/films/a.mkv");
+    EXPECT_EQ(vault::conversion::convertVault(engine, {.maxBytesPerSecond = 0, .maxCpuPercent = 100}, nullptr, nullptr).files, 1u);
+    ASSERT_NE(generation("/films/a.mkv").first, legacy.first);
+    EXPECT_TRUE(packages::get(sender, sent.id).changed_paths.empty());
+    EXPECT_EQ(unpacked(sent.token).at("films/a.mkv"), "first film");
+
+    write("/films/a.mkv", "other film");
+    EXPECT_EQ(packages::get(sender, sent.id).changed_paths, std::vector<std::string>{"films/a.mkv"});
 }
 
 TEST_F(PackagesDbTest, ItIsSentByTheRightsOfWhoPackedIt) {

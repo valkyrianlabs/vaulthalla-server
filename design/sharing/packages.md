@@ -9,7 +9,7 @@ is from, a message, what is at the top of it and how big it is, and one download
 own, and nothing says what else the vault holds.
 
 Code: `share/Package.{hpp,cpp}` (packing, names, states), `share/Packages.{hpp,cpp}` (what senders do, what a visitor gets),
-`protocols/ws/handler/share/Packages.cpp`, `GET /download/package` in `protocols/http/handler/Content.cpp`, migration 206,
+`protocols/ws/handler/share/Packages.cpp`, `GET /download/package` in `protocols/http/handler/Content.cpp`, migration 207,
 `web/src/features/packages/`.
 
 ## The key
@@ -44,9 +44,24 @@ holds for both, the entry wherever it went and what took its place: when in doub
 | Renamed or moved inside the vault | The same file, under the name it was packed with. |
 | Overwritten in place | The new content. |
 | Replaced by renaming a new file over it (how many programs save) | The new content. The entry passes to the file that took the place, in the rename's transaction. |
-| Deleted or moved to the trash | Nothing. The sender sees how many files are missing, and which. |
+| Deleted or moved to the trash | Nothing. The package is incomplete, and its sender is told. |
 | Something new appears at the old path | Nothing. Nobody picked that. |
 | Nothing is left | The link says it isn't available. Never an empty ZIP that looks like a download that worked. |
+
+**Its sender is told what became of it.** The list says for every package that isn't over how many of its files are missing,
+changed and moved, and calls one with missing files incomplete; its details name them, with the files that lie in the picks now
+and aren't in it.
+
+- *Missing* is what can't be sent: deleted, or no longer readable by whoever packed it. It is the same answer the download gives
+  (`contentsOf`), so the list can't call a package whole that goes out with less.
+- *Changed* is new content, noted by a trigger on `files` that no way of writing gets around (`rewritten_at`). Sealing the same
+  content again isn't new content: a key rotation changes the key version, a format conversion keeps the hash.
+- *Moved* is a file that isn't where it was packed (`source`). Moved back, it hasn't moved.
+- Whoever manages sharing sees how many are missing, and nothing else about the files.
+
+Going through every file for a list that is asked for again and again would be wasteful, so its answer is kept while neither the
+entries nor anybody's rights changed, five minutes at most. 5,000 files take about 70 ms the first time and 8 ms after that
+(debug build).
 
 **To pack, a person needs** the right to read each file, to list each folder, and to share it (`share_public`, or
 `share_public_validated` when addresses are confirmed). One thing they may not send refuses the whole package and names it, so
@@ -83,7 +98,7 @@ that it exists, whose it is and how it is used, and can move its end, pause, end
 neither the link nor the contents: the link would hand them files they may not be allowed to read.
 
 **A vault that needs an identity check** is only packed from if it allows sharing. The list shows its packages without asking for
-the check and without keeping the vault open; opening one to change it asks, so that locked picks are never taken for missing.
+the check and without keeping the vault open; opening one asks its sender, so that locked picks are never taken for missing.
 
 ## The recipient
 

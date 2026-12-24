@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '5177cd1e800e71cb9360b97ca1d229a546684329f65995b0b9dcd86934012832'
+export const WS_CONTRACT_HASH = '56b62c5ac06f95d6536ccfab48a5e9dcb1e6c8aa7339e9bc0add9f326cc170e6'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '2f16d8256b31470d1665df5a749bf17e730c777f03df250e2d194f682f9967c3'
+export const WS_MODELS_HASH = 'd42118032bbf4ceb2e7906357d9990646eec71657efc2d80e4fb844b926c8140'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1537,6 +1537,8 @@ export interface WsModels {
     files: number
     size_bytes: number
     missing: number
+    changed: number
+    moved: number
     opens: number
     downloads: number
     last_download_at: string | null
@@ -8886,6 +8888,10 @@ export interface WsContract {
         size_bytes: number
       }[]
       missing_paths: string[]
+      changed_paths: string[]
+      moved_paths: { path: string; to: string }[]
+      added: number
+      added_paths: string[]
     }
   }
   /**

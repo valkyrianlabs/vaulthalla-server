@@ -32,24 +32,28 @@ void vh::db::Connection::initPreparedSharePackages() const {
                    "FROM jsonb_to_recordset($2::jsonb) AS m(i int, e int, n boolean) LEFT JOIN fs_entry e ON e.id = m.e");
 
     conn_->prepare("share_package_members",
-                   "SELECT entry_id, directory, path, modified FROM share_package_member WHERE share_id = $1 ORDER BY position");
+                   "SELECT entry_id, directory, path, modified, source, rewritten_at IS NOT NULL AS rewritten "
+                   "FROM share_package_member WHERE share_id = $1 ORDER BY position");
     conn_->prepare("share_package_members_clear", "DELETE FROM share_package_member WHERE share_id = $1");
     conn_->prepare("share_package_members_insert",
-                   "INSERT INTO share_package_member (share_id, position, entry_id, directory, path, modified) "
-                   "SELECT $1, m.i, e.id, m.d, m.p, m.t "
+                   "INSERT INTO share_package_member (share_id, position, entry_id, directory, path, modified, source) "
+                   "SELECT $1, m.i, e.id, m.d, m.p, m.t, COALESCE(e.path, '') "
                    "FROM jsonb_to_recordset($2::jsonb) AS m(i int, e int, d boolean, p text, t bigint) "
                    "LEFT JOIN fs_entry e ON e.id = m.e");
 
-    // What lies at the top of each package, and what it holds by now.
+    // What lies at the top of each package, and what it holds by now. `mark` is another one whenever one of its entries was
+    // deleted, moved, renamed or written.
     conn_->prepare("share_package_items",
                    "SELECT m.share_id, split_part(m.path, '/', 1) AS name, bool_or(m.directory) AS directory, "
                    "       COUNT(f.fs_entry_id) AS files, COALESCE(SUM(f.size_bytes), 0)::bigint AS size_bytes, "
-                   "       COUNT(*) FILTER (WHERE NOT m.directory AND f.fs_entry_id IS NULL) AS missing "
+                   "       concat_ws(' ', COUNT(e.id), MAX(e.updated_at), COUNT(m.rewritten_at)) AS mark "
                    "FROM share_package_member m LEFT JOIN files f ON f.fs_entry_id = m.entry_id AND NOT m.directory "
+                   "LEFT JOIN fs_entry e ON e.id = m.entry_id "
                    "WHERE m.share_id = ANY($1::uuid[]) GROUP BY m.share_id, 2 ORDER BY m.share_id, MIN(m.position)");
 
-    for (const std::string table : {"pick", "member"})
+    // What takes the place of a packed file is new content for it.
+    for (const auto& [table, also] : {std::pair<std::string, std::string>{"pick", ""}, {"member", ", rewritten_at = CURRENT_TIMESTAMP"}})
         conn_->prepare("share_package_" + table + "_pass",
-                       "UPDATE share_package_" + table + " t SET entry_id = $2 WHERE t.entry_id = $1 AND NOT EXISTS "
+                       "UPDATE share_package_" + table + " t SET entry_id = $2" + also + " WHERE t.entry_id = $1 AND NOT EXISTS "
                        "(SELECT 1 FROM share_package_" + table + " o WHERE o.share_id = t.share_id AND o.entry_id = $2)");
 }

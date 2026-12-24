@@ -16,15 +16,16 @@ import { Segmented } from '@/components/ui/Tabs'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
 import {
-  ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon, TriangleExclamationIcon,
+  ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon,
 } from '@/components/ui/icons'
 import { ContentsList } from '@/features/packages/ContentsList'
 import { CopyUrl } from '@/features/packages/CopyUrl'
 import { NAME } from '@/features/packages/name'
-import { STATE, type PackageInfo } from '@/features/packages/model'
+import { STATE, toPackage, type PackageInfo } from '@/features/packages/model'
+import { Since, sinceText, tells } from '@/features/packages/Since'
 import { countFiles } from '@/features/packages/selection'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
-import { packageAction, packageUrl, repack, replaceLink, usePackageLink, usePackages } from '@/features/packages/api'
+import { packageAction, packageUrl, repack, replaceLink, usePackage, usePackageLink, usePackages } from '@/features/packages/api'
 
 type Shown = 'all' | 'live' | 'over'
 const LIVE = new Set(['draft', 'active', 'paused'])
@@ -98,18 +99,21 @@ export const PackagesPage = () => {
                   header: 'State',
                   sortValue: p => p.state,
                   cell: p => (
-                    <span className="inline-flex items-center gap-2">
-                      <Badge tone={STATE[p.state].tone} dot>
-                        {STATE[p.state].label}
-                      </Badge>
-                      {p.emails.length ? (
-                        <span title={`Email code: ${p.emails.join(', ')}`}>
-                          <EnvelopeIcon className="size-3.5 text-fg-subtle" aria-label="Confirmed by email" />
-                        </span>
-                      ) : null}
-                      {p.missing ? (
-                        <span title={`${countFiles(p.missing)} can no longer be sent`}>
-                          <TriangleExclamationIcon className="size-3.5 text-warn" aria-label="Some files can no longer be sent" />
+                    <span className="block">
+                      <span className="inline-flex items-center gap-2 max-sm:flex-col max-sm:items-start max-sm:gap-1">
+                        <Badge tone={STATE[p.state].tone} dot>
+                          {STATE[p.state].label}
+                        </Badge>
+                        {p.missing && tells(p) ? <Badge tone="warn">Incomplete</Badge> : null}
+                        {p.emails.length ? (
+                          <span title={`Email code: ${p.emails.join(', ')}`}>
+                            <EnvelopeIcon className="size-3.5 text-fg-subtle" aria-label="Confirmed by email" />
+                          </span>
+                        ) : null}
+                      </span>
+                      {sinceText(p) ? (
+                        <span className={cn('mt-1 block text-xs max-sm:max-w-24 sm:whitespace-nowrap', p.missing ? 'text-warn' : 'text-fg-subtle')} title="Files, since it was wrapped">
+                          {sinceText(p)}
                         </span>
                       ) : null}
                     </span>
@@ -207,7 +211,7 @@ const copy = (p: PackageInfo) =>
     'Could not copy the link',
   )
 const again = async (p: PackageInfo) => {
-  if (await confirm({ title: 'Pack it again?', description: 'Takes in what the folders you picked hold now. The link stays the same; a download that is running has to start over.', confirmLabel: 'Pack again', tone: 'primary' }))
+  if (await confirm({ title: 'Pack it again?', description: 'It gets what you picked as it is in the vault now: new files come in, deleted ones are left out. The link stays the same; a download that is running has to start over.', confirmLabel: 'Pack again', tone: 'primary' }))
     await run(
       repack(p.id).then(() => notify.success('Packed again')),
       'Could not pack it again',
@@ -233,6 +237,7 @@ const remove = async (p: PackageInfo) => {
 
 const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void }) => {
   const link = usePackageLink(p.id, p.mine && (p.state === 'active' || p.state === 'paused')).data
+  const now = usePackage(p.mine && tells(p) ? p.id : undefined).data
   return (
     <SheetContent
       width="max-w-lg"
@@ -259,12 +264,7 @@ const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void })
       }>
       <div className="space-y-5">
         {link ? <CopyUrl url={link} /> : null}
-        {p.missing ? (
-          <p className="flex gap-2 rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn">
-            <TriangleExclamationIcon className="mt-px size-3.5 shrink-0 text-inherit" aria-hidden />
-            {countFiles(p.missing)} can no longer be sent: deleted from the vault, or not readable any more. The rest still downloads.
-          </p>
-        ) : null}
+        <Since pack={now ? toPackage(now.package) : p} lists={now} onRepack={() => void again(p)} />
         <DefinitionList
           items={[
             ['State', <Badge key="s" tone={STATE[p.state].tone} dot>{STATE[p.state].label}</Badge>],

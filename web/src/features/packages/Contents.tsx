@@ -7,16 +7,26 @@ import { GiftIcon, RotateLeftIcon, XmarkIcon } from '@/components/ui/icons'
 import { FileIcon } from '@/features/files/FileIcon'
 import { parentOf } from '@/features/files/entries'
 import { NAME } from '@/features/packages/name'
+import type { PackageInfo } from '@/features/packages/model'
 import { countFiles, groupTotals, groupsOf, setEntry, totals, type Picked, type Selection } from '@/features/packages/selection'
 
 export const PickedIcon = ({ item, className }: { item: Pick<Picked, 'name' | 'kind'>; className?: string }) => (
   <FileIcon className={className} entry={{ key: item.name, id: 0, name: item.name, path: item.name, kind: item.kind, size: null, mime: null, modified: 0 }} />
 )
 
-// What is in the package so far: every pick, what a folder brings with it, and what was left out of it.
-export const ContentsPanel = ({ selection, onChange, className, footer }: { selection: Selection; onChange: (s: Selection) => void; className?: string; footer?: React.ReactNode }) => {
+// What is in the package so far: every pick, what a folder brings with it, and what was left out of it. `packed`: it was
+// sent and nothing else was picked since, so its numbers are those of what was packed, not of what the folders hold now.
+export const ContentsPanel = ({ selection, packed, onChange, className, footer }: {
+  selection: Selection
+  packed?: Pick<PackageInfo, 'contents' | 'files' | 'size'>
+  onChange: (s: Selection) => void
+  className?: string
+  footer?: React.ReactNode
+}) => {
   const groups = groupsOf(selection)
-  const { size, files } = totals(selection)
+  const { size, files } = packed ?? totals(selection)
+  // What was picked and what was packed are in the same order, unless something is gone from one of them.
+  const packedOf = (i: number) => (packed?.contents.length === groups.length ? packed.contents[i] : { size: null, files: null })
   return (
     <section aria-label={`In this ${NAME.one}`} className={cn('panel flex min-h-0 flex-col overflow-hidden', className)}>
       <header className="flex items-baseline justify-between gap-3 border-b border-line px-4 py-3">
@@ -29,9 +39,9 @@ export const ContentsPanel = ({ selection, onChange, className, footer }: { sele
       </header>
       {groups.length ? (
         <ul className="min-h-0 flex-1 divide-y divide-line/60 overflow-y-auto scrollbar-thin">
-          {groups.map(group => {
+          {groups.map((group, i) => {
             const { root, exceptions } = group
-            const sum = groupTotals(group)
+            const sum = packed ? packedOf(i) : groupTotals(group)
             const where = parentOf(root.path).split('/').filter(Boolean).join(' › ')
             return (
               <li key={root.id} className="px-4 py-3">
@@ -45,7 +55,7 @@ export const ContentsPanel = ({ selection, onChange, className, footer }: { sele
                       <span className="shrink-0 text-xs text-fg-muted tabular">{sum.size === null ? '' : formatBytes(sum.size)}</span>
                     </div>
                     <p className="mt-0.5 truncate text-xs text-fg-subtle">
-                      {root.kind === 'dir' ? `${exceptions.length ? '' : 'Everything in it, '}${countFiles(sum.files)}` : where ? `from ${where}` : 'File'}
+                      {root.kind === 'dir' ? `${exceptions.length || packed ? '' : 'Everything in it, '}${countFiles(sum.files)}` || 'Folder' : where ? `from ${where}` : 'File'}
                     </p>
                     {exceptions.length ? (
                       <ul className="mt-1.5 space-y-0.5 border-l border-line pl-2.5">

@@ -12,7 +12,7 @@
 
 namespace vh::db::query::share {
 
-// Packages (migration 206). A package's id is its share_link's.
+// Packages (migration 207). A package's id is its share_link's.
 struct Package {
     using Ptr = std::shared_ptr<vh::share::Package>;
 
@@ -20,7 +20,7 @@ struct Package {
     struct Overview {
         Ptr package;
         std::vector<vh::share::PackageItem> items{};
-        uint64_t missing{};     // packed files that were deleted since
+        std::string mark{};     // another one after every change to what it holds
         std::string owner;      // the name of who made it
     };
 

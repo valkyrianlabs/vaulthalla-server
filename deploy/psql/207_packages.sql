@@ -11,6 +11,8 @@
 --                                    not turn "left out" into "taken in".
 -- share_package_member               what was packed: the files and folders of the download, in order, under their paths
 --                                    in it. A rename or a move keeps them; a deleted file leaves its row without an entry.
+--                                    Its sender is told what became of them: `source` is where each lay in the vault,
+--                                    `rewritten_at` when its content was first written after that.
 
 ALTER TABLE share_link DROP CONSTRAINT IF EXISTS share_link_target_type_check;
 ALTER TABLE share_link
@@ -54,6 +56,28 @@ CREATE TABLE share_package_member
     directory BOOLEAN NOT NULL,
     path      TEXT    NOT NULL CHECK (path <> '' AND path NOT LIKE '/%'),
     modified  BIGINT  NOT NULL,  -- Unix seconds, as packed: a rename doesn't change a byte of the download
+    source    TEXT    NOT NULL,
+    rewritten_at TIMESTAMPTZ,
     PRIMARY KEY (share_id, position)
 );
 CREATE INDEX idx_share_package_member_entry ON share_package_member (entry_id) WHERE entry_id IS NOT NULL;
+
+-- Every write path changes the file's row, so a trigger there misses none (as the change journal, migration 115). New
+-- content is another size, or a new IV and a new hash under the same key version. What only seals the same content again
+-- doesn't count: a key rotation changes the key version, a format conversion leaves the hash, and the first sealing of a
+-- file that was just written has no IV before.
+CREATE OR REPLACE FUNCTION vh_share_package_rewritten() RETURNS TRIGGER AS $$
+BEGIN
+    UPDATE share_package_member SET rewritten_at = CURRENT_TIMESTAMP
+    WHERE entry_id = NEW.fs_entry_id AND rewritten_at IS NULL;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS vh_share_package_rewritten ON files;
+CREATE TRIGGER vh_share_package_rewritten AFTER UPDATE ON files FOR EACH ROW
+    WHEN (OLD.size_bytes IS DISTINCT FROM NEW.size_bytes OR
+          (COALESCE(OLD.encryption_iv, '') <> '' AND OLD.encryption_iv IS DISTINCT FROM NEW.encryption_iv AND
+           OLD.content_hash IS DISTINCT FROM NEW.content_hash AND
+           OLD.encrypted_with_key_version IS NOT DISTINCT FROM NEW.encrypted_with_key_version))
+    EXECUTE FUNCTION vh_share_package_rewritten();

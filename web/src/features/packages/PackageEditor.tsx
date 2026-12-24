@@ -16,7 +16,7 @@ import { ContentsPanel } from '@/features/packages/Contents'
 import { CopyUrl } from '@/features/packages/CopyUrl'
 import { NAME } from '@/features/packages/name'
 import type { PackageInfo } from '@/features/packages/model'
-import { groupTotals, groupsOf, totals, type Selection } from '@/features/packages/selection'
+import { countFiles, groupTotals, groupsOf, totals, type Selection } from '@/features/packages/selection'
 import { RecipientCard, RecipientFrame } from '@/features/packages/RecipientView'
 import { VaultTree } from '@/features/packages/VaultTree'
 import { savePackage, searchVault, usePackageOptions } from '@/features/packages/api'
@@ -58,9 +58,12 @@ export const PackageEditor = ({
   startVault,
   startPath,
   startStep = 'pick',
+  added = 0,
 }: {
   vaults: { id: number; name: string }[]
   pack?: PackageInfo
+  // Files that lie in what was picked and aren't in the package.
+  added?: number
   start?: Selection
   startVault?: number
   startPath?: string
@@ -90,9 +93,10 @@ export const PackageEditor = ({
   const [error, setError] = useState<unknown>(null)
   const [url, setUrl] = useState<string | null>(null)
 
-  // What was packed stays as it is until something else is picked.
+  // What was sent stays as it is until something else is picked. A draft is packed again each time it is saved.
   const repicked = selection !== start
-  const sum = pack && !repicked ? { files: pack.files, size: pack.size } : totals(selection)
+  const packed = pack && pack.state !== 'draft' && !repicked ? pack : undefined
+  const { files, size } = packed ?? totals(selection)
   const until = untilOf(form.lifetime, form.date, pack?.until ?? null)
   const preview = {
     name: form.name.trim(),
@@ -101,13 +105,13 @@ export const PackageEditor = ({
     message: form.message.trim(),
     until,
     contents:
-      pack && !repicked ?
-        pack.contents
+      packed ? packed.contents
       : groupsOf(selection).map(group => {
           const { files, size } = groupTotals(group)
           return { name: group.root.name, kind: group.root.kind, files: files ?? 0, size: size ?? 0 }
         }),
-    ...sum,
+    files,
+    size,
   }
   const emails = form.byEmail ? addresses(form.emails) : []
   // Nobody listed would mean that anybody can open it, so not even a draft is saved like that.
@@ -183,12 +187,23 @@ export const PackageEditor = ({
           />
           <ContentsPanel
             selection={selection}
+            packed={packed}
             onChange={setSelection}
             className="max-lg:max-h-72"
             footer={
-              <Button variant="primary" className="mt-3 w-full" disabled={!selection.length} onClick={() => setStep('wrap')}>
-                {pack ? 'Review and save' : 'Wrap it up'} <ChevronRightIcon aria-hidden />
-              </Button>
+              <>
+                {packed && added ? (
+                  <p className="mt-2 text-xs text-fg-subtle">
+                    {countFiles(added)} came into these folders since.{' '}
+                    <button type="button" className="text-accent-text hover:underline" onClick={() => setSelection([...selection])}>
+                      Take {added === 1 ? 'it' : 'them'} in
+                    </button>
+                  </p>
+                ) : null}
+                <Button variant="primary" className="mt-3 w-full" disabled={!selection.length} onClick={() => setStep('wrap')}>
+                  {pack ? 'Review and save' : 'Wrap it up'} <ChevronRightIcon aria-hidden />
+                </Button>
+              </>
             }
           />
         </div>

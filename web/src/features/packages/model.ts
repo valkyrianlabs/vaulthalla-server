@@ -28,6 +28,9 @@ export interface PackageInfo {
   size: number
   // Packed files that can't be sent any more (deleted, or no longer readable by whoever packed them).
   missing: number
+  // Of the others: with new content, or somewhere else in the vault now.
+  changed: number
+  moved: number
   opens: number
   downloads: number
   lastDownload: string | null
@@ -56,6 +59,8 @@ export const toPackage = (p: WsModels['Package']): PackageInfo => ({
   files: p.files,
   size: p.size_bytes,
   missing: p.missing,
+  changed: p.changed,
+  moved: p.moved,
   opens: p.opens,
   downloads: p.downloads,
   lastDownload: p.last_download_at,

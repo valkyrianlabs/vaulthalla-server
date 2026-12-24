@@ -32,9 +32,9 @@ const Existing = ({ id, vaults, startStep }: { id: string; vaults: ReturnType<ty
     <QueryState query={vaults}>
       {data => (
         <QueryState query={saved}>
-          {({ package: pack, picks }) =>
+          {({ package: pack, picks, added }) =>
             data.vaults.some(v => v.id === pack.vault_id) ?
-              <Loaded vaults={data.vaults} pack={toPackage(pack)} picks={picks} startStep={startStep} />
+              <Loaded vaults={data.vaults} pack={toPackage(pack)} picks={picks} added={added} startStep={startStep} />
             : <NoVault title="You can’t open its vault any more" description={`Whoever manages the vault can give you access again. You can still end the ${NAME.one} from the list.`} />
           }
         </QueryState>
@@ -44,7 +44,7 @@ const Existing = ({ id, vaults, startStep }: { id: string; vaults: ReturnType<ty
 }
 
 // What was picked is read once: an answer that comes again must not look like something was picked anew.
-const Loaded = ({ picks, ...rest }: { vaults: { id: number; name: string }[]; pack: PackageInfo; picks: Parameters<typeof toSelection>[0]; startStep: 'pick' | 'wrap' }) => {
+const Loaded = ({ picks, ...rest }: { vaults: { id: number; name: string }[]; pack: PackageInfo; picks: Parameters<typeof toSelection>[0]; added: number; startStep: 'pick' | 'wrap' }) => {
   const [start] = useState(() => toSelection(picks))
   return <PackageEditor {...rest} start={start} />
 }

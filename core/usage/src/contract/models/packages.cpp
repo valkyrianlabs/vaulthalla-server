@@ -34,8 +34,11 @@ std::vector<WsModel> packageModels() {
          packageItems().desc("As in PackageForRecipient; empty for somebody who isn't its sender."),
          uinteger("files"),
          uinteger("size_bytes"),
-         uinteger("missing").desc("Packed files that can't be sent any more: deleted, and in package.get also those that "
-                                  "whoever packed them may no longer read."),
+         uinteger("missing").desc("Packed files that can't be sent any more: deleted, or whoever packed them may no longer read "
+                                  "them. The download goes out without them. 0 once it has ended."),
+         uinteger("changed").desc("Packed files with new content since; the new content is sent. 0 for somebody who isn't its sender."),
+         uinteger("moved").desc("Packed files that lie somewhere else in the vault now, or have another name there; they are sent "
+                                "as they were packed. 0 for somebody who isn't its sender."),
          uinteger("opens"),
          uinteger("downloads"),
          str("last_download_at").nullable(),

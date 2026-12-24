@@ -112,7 +112,12 @@ std::vector<WsCommandUsage> packageCommands() {
                          .desc("What was picked, where it is now, with all it holds now. A file that was replaced by a new one of "
                                "its name counts as picked; what was left out leaves out both, the old one and the new one."),
                      strArray("missing_paths").desc("Packed files that can't be sent any more, by their path in the package: "
-                                                    "deleted, or not readable by whoever packed them. At most 100.")},
+                                                    "deleted, or not readable by whoever packed them. At most 100."),
+                     strArray("changed_paths").desc("Those with new content since. At most 100."),
+                     objectArray("moved_paths", "", {str("path").desc("In the package."), str("to").desc("In the vault, now.")})
+                         .desc("Those that were moved or renamed in the vault. At most 100."),
+                     uinteger("added").desc("Files in the picked folders that aren't in the package: packing it again takes them in."),
+                     strArray("added_paths").desc("Where they would be in the package. At most 100.")},
         .refusal_codes = packageRefusals(),
         .client_timeout = kDefaultTimeout,
     });

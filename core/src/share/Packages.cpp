@@ -31,10 +31,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <ctime>
 #include <filesystem>
 #include <functional>
+#include <mutex>
 #include <regex>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
@@ -297,9 +300,66 @@ PackagePtr save(const std::string& id, const std::function<void(Package&)>& chan
                 out.missing.push_back(std::move(member.path));
                 continue;
             }
+            if (member.rewritten) out.changed.push_back(member.path);
+            if (auto now = file->path.string(); now != member.source) out.moved.push_back({.path = member.path, .to = std::move(now)});
         }
         out.members.push_back({.path = std::move(member.path), .modified = member.modified, .file = std::move(file)});
     }
+    return out;
+}
+
+// How a package stands: what is at the top of it, and how many files each list of contentsOf() has.
+struct Standing {
+    std::vector<PackageItem> items{};
+    uint64_t missing{}, changed{}, moved{};
+};
+
+// The same for a list, which the console asks for again and again. Going through every file takes its time, so the answer is
+// kept while nothing it hangs on changed: `mark` stands for the entries, the policy epoch for everybody's rights. Not for
+// longer than a few minutes, in case the mark was read a moment before the entry cache knew.
+[[nodiscard]] Standing standingOf(const Package& package, const std::string& mark) {
+    struct Kept {
+        std::string mark;
+        uint64_t epoch{};
+        std::chrono::steady_clock::time_point at{};
+        Standing standing{};
+    };
+    static std::mutex mutex;
+    static std::unordered_map<std::string, Kept> all;
+    const auto now = std::chrono::steady_clock::now();
+    const auto epoch = rbac::policyEpoch();
+    const auto& id = package.link->id;
+    {
+        std::scoped_lock lock(mutex);
+        if (const auto it = all.find(id); it != all.end() && it->second.mark == mark && it->second.epoch == epoch &&
+                                          now - it->second.at < std::chrono::minutes(5))
+            return it->second.standing;
+    }
+    const auto contents = contentsOf(package);
+    const Standing standing{.items = contents.items(), .missing = contents.missing.size(), .changed = contents.changed.size(), .moved = contents.moved.size()};
+    std::scoped_lock lock(mutex);
+    if (all.size() >= 4096) all.clear();
+    all.insert_or_assign(id, Kept{.mark = mark, .epoch = epoch, .at = now, .standing = standing});
+    return standing;
+}
+
+// Files that lie in the picked folders now and aren't in the package: what "pack it again" would bring.
+[[nodiscard]] std::vector<std::string> addedSince(const std::string& id, const uint32_t vaultId, const std::vector<PickedEntry>& picked,
+                                                  const PackSource& source) {
+    std::vector<PackagePick> picks;
+    for (const auto& pick : picked) picks.push_back(pick.pick);
+    std::vector<PackageMember> now;
+    try {
+        now = pack(picks, vaultId, kMaxPackageMembers, source);
+    } catch (const std::exception&) {
+        return {};  // it can't be packed again as it is, which packing it again says best
+    }
+    std::unordered_set<uint32_t> packed;
+    for (const auto& member : Query::members(id))
+        if (member.entry_id) packed.insert(*member.entry_id);
+    std::vector<std::string> out;
+    for (auto& member : now)
+        if (!member.directory && !packed.contains(*member.entry_id)) out.push_back(std::move(member.path));
     return out;
 }
 
@@ -374,10 +434,17 @@ std::vector<Overview> list(const UserPtr& user) {
     for (const auto& engine : runtime::Deps::get().storageManager->getEngines())
         if (engine && engine->vault && packages_detail::listsSharing(user, engine)) managed.push_back(engine->vault->id);
     std::vector<Overview> out;
+    const auto now = std::time(nullptr);
     for (auto& found : Query::list(user->id, managed)) {
         const bool mine = found.package->link->created_by == user->id;
-        out.push_back({.package = std::move(found.package), .items = std::move(found.items), .missing = found.missing,
-                       .owner = std::move(found.owner), .mine = mine});
+        Overview one{.package = std::move(found.package), .items = std::move(found.items), .owner = std::move(found.owner), .mine = mine};
+        if (one.package->state(now) != PackageState::Ended) {  // what has ended isn't sent any more, whole or not
+            auto standing = packages_detail::standingOf(*one.package, found.mark);
+            one.items = std::move(standing.items);
+            one.missing = standing.missing;
+            if (mine) one.changed = standing.changed, one.moved = standing.moved;
+        }
+        out.push_back(std::move(one));
     }
     return out;
 }
@@ -395,7 +462,11 @@ Details get(const UserPtr& user, const std::string& id) {
     out.items = contents.items();
     out.missing = contents.missing.size();
     if (!out.mine) return out;
+    out.changed = contents.changed.size();
+    out.moved = contents.moved.size();
     out.missing_paths = std::move(contents.missing);
+    out.changed_paths = std::move(contents.changed);
+    out.moved_paths = std::move(contents.moved);
     for (const auto& [pick, entry] : packages_detail::picksNow(id, *source, engine)) {
         PickedEntry picked{.pick = pick, .entry = entry, .size_bytes = entry->size_bytes, .files = 1};
         if (const auto dir = std::dynamic_pointer_cast<fs::model::Directory>(entry)) {
@@ -405,6 +476,7 @@ Details get(const UserPtr& user, const std::string& id) {
         }
         out.picks.push_back(std::move(picked));
     }
+    out.added_paths = packages_detail::addedSince(id, link.vault_id, out.picks, *source);
     return out;
 }
 
