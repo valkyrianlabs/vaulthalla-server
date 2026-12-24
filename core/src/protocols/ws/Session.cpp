@@ -8,6 +8,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
@@ -774,7 +775,7 @@ void Session::onRead(const beast::error_code& ec, std::size_t) {
         json message;
         bool parsed = false;
         try {
-            message = json::parse(beast::buffers_to_string(buffer_.data()));
+            message = vh::bounded_json::parse(beast::buffers_to_string(buffer_.data()));
             parsed = true;
         } catch (const std::exception& ex) {
             log::Registry::ws()->debug("[ws::Session] Error parsing message: {}", ex.what());

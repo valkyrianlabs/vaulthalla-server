@@ -1,4 +1,5 @@
 #include "protocols/shell/SocketIO.hpp"
+#include "json/Bounded.hpp"
 
 #include <nlohmann/json.hpp>
 #include <poll.h>
@@ -67,7 +68,7 @@ nlohmann::json SocketIO::recv_json(const int fd, const uint32_t maxBytes) {
     if (len > maxBytes) throw std::runtime_error("frame too large (" + std::to_string(len) + " bytes)");
     std::string body(len, '\0');
     if (!cliSocketReadAll(fd, body.data(), len)) throw std::runtime_error("EOF reading body");
-    return nlohmann::json::parse(body);
+    return vh::bounded_json::parse(body);
 }
 
 bool SocketIO::peerConnected() const {

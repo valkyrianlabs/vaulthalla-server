@@ -9,6 +9,7 @@
 #include "config/Registry.hpp"
 #include "db/query/cloud/Link.hpp"
 #include "db/query/cloud/Relay.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "protocols/device/Service.hpp"
 #include "runtime/Manager.hpp"
@@ -450,7 +451,7 @@ void Link::onMessage(const std::span<const uint8_t> m) {
         }
         case State::Welcome: {
             if (f->type != relay::FrameType::Welcome) return end(relay::Reason::Protocol, "expected WELCOME");
-            const auto j = json::parse(f->text(), nullptr, false);
+            const auto j = vh::bounded_json::tryParse(f->text());
             if (!j.is_object() || !j.contains("renew_by") || !j["renew_by"].is_number_integer())
                 return end(relay::Reason::Protocol, "a malformed WELCOME");
             if (j.contains("window") && j["window"].is_number_unsigned()) {
@@ -477,7 +478,7 @@ void Link::onMessage(const std::span<const uint8_t> m) {
     };
     switch (f->type) {
         case relay::FrameType::Renewed: {
-            const auto j = json::parse(f->text(), nullptr, false);
+            const auto j = vh::bounded_json::tryParse(f->text());
             if (!renewing_ || !j.is_object() || !j.contains("renew_by") || !j["renew_by"].is_number_integer())
                 return end(relay::Reason::Protocol, "an unexpected RENEWED");
             renewing_ = false;
@@ -515,7 +516,7 @@ void Link::onMessage(const std::span<const uint8_t> m) {
 
 void Link::onOpen(const relay::Frame& f) {
     if (streams_.contains(f.stream)) return end(relay::Reason::Protocol, "a stream id used twice");
-    const auto j = json::parse(f.text(), nullptr, false);
+    const auto j = vh::bounded_json::tryParse(f.text());
     std::string ticket, remote = "unknown";
     if (j.is_object() && j.contains("ticket") && j["ticket"].is_string()) ticket = j["ticket"].get<std::string>();
     if (j.is_object() && j.contains("remote") && j["remote"].is_string()) {

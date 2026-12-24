@@ -3,6 +3,7 @@
 #include "db/query/mirror/Apply.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/peer/VaultPolicy.hpp"
+#include "json/Bounded.hpp"
 #include "mirror/follow/Follower.hpp"
 #include "ops/Error.hpp"
 
@@ -145,7 +146,8 @@ json serveTree(const uint32_t callerPeerId, const json& payload) {
     const auto page = mq::Baseline::page(mv.vault_id, after, kTreePageRows, budget);
     if (!page.exists) return {{"expired", true}, {"core_state", mv.state}};
     json items = json::array();
-    for (const auto& item : page.items) items.push_back({{"ord", item.ord}, {"state", json::parse(item.state)}});
+    for (const auto& item : page.items)
+        items.push_back({{"ord", item.ord}, {"state", vh::bounded_json::parse(item.state)}});
     return {{"baseline", {{"term", page.position.term}, {"seq", page.position.seq}}},
             {"digest", page.digest.hex()},
             {"entries", page.digest.entries},

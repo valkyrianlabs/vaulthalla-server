@@ -2,6 +2,7 @@
 
 #include "aws/RolesAnywhere.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "json/Bounded.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
@@ -115,7 +116,7 @@ ErrorInfo sqsError(const curl::http::Response& response) {
     ErrorInfo info;
     if (const auto query = response.header("x-amzn-query-error")) info.code = query->substr(0, query->find(';'));
     try {
-        const auto j = nlohmann::json::parse(response.body);
+        const auto j = vh::bounded_json::parse(response.body);
         if (j.is_object()) {
             if (info.code.empty() && j.contains("__type") && j["__type"].is_string()) {
                 auto type = j["__type"].get<std::string>();
@@ -140,7 +141,7 @@ ErrorInfo sqsError(const curl::http::Response& response) {
 ErrorInfo cloudflareError(const curl::http::Response& response) {
     ErrorInfo info;
     try {
-        const auto j = nlohmann::json::parse(response.body);
+        const auto j = vh::bounded_json::parse(response.body);
         if (j.is_object() && j.contains("errors") && j["errors"].is_array() && !j["errors"].empty()) {
             const auto& e = j["errors"][0];
             if (e.contains("code")) info.code = e["code"].is_number() ? std::to_string(e["code"].get<long long>())

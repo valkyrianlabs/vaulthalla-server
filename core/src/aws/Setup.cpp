@@ -1,5 +1,6 @@
 #include "aws/Setup.hpp"
 
+#include "json/Bounded.hpp"
 #include "storage/s3/sigv4/Signer.hpp"
 #include "storage/upstream/Names.hpp"
 
@@ -167,7 +168,7 @@ std::string stackTemplate() {
     };
     // The policies `commands` prints, with the template's own names in place of the partition and the bucket.
     const auto policy = [&](const std::string& text) {
-        auto document = json::parse(text);
+        auto document = vh::bounded_json::parse(text);
         for (auto& statement : document.at("Statement"))
             if (const auto resource = statement.at("Resource").get<std::string>(); resource != "*")
                 statement["Resource"] = sub(resource);

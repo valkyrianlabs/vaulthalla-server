@@ -4,6 +4,7 @@
 #include "db/Rows.hpp"
 #include "db/Transactions.hpp"
 #include "email/RenderedEmail.hpp"
+#include "json/Bounded.hpp"
 #include "notifications/OperatorNotificationBus.hpp"
 #include "ops/Error.hpp"
 #include "storage/s3/provider/Registry.hpp"
@@ -141,7 +142,7 @@ nlohmann::json jsonFromField(pqxx::row_ref row, const char* column, nlohmann::js
     const auto field = row[column];
     if (field.is_null()) return fallback;
     try {
-        return nlohmann::json::parse(field.as<std::string>());
+        return vh::bounded_json::parse(field.as<std::string>());
     } catch (...) {
         return fallback;
     }

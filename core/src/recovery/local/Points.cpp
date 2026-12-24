@@ -6,6 +6,7 @@
 #include "db/query/recovery/Snapshot.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "recovery/Store.hpp"
 #include "runtime/Deps.hpp"
@@ -245,7 +246,7 @@ std::optional<ops::recovery::PointDetail> detail(const RecoveryId& id, const std
     }
     for (const auto& m : members) d.members.push_back(fromGeneration(m, policy, engine.get()));
     try {
-        for (const auto& s : nlohmann::json::parse(row->skipped_json)) {
+        for (const auto& s : vh::bounded_json::parse(row->skipped_json)) {
             std::string line = s.value("path", std::string()) + ": " + s.value("reason", std::string());
             if (s.contains("detail") && s["detail"].is_string()) line += " (" + s["detail"].get<std::string>() + ")";
             d.skipped.push_back(std::move(line));

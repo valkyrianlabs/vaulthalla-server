@@ -137,6 +137,8 @@ A typed refusal is an `ERROR` answer whose `data.code` a client can act on witho
 | `device_unknown` | The device listener: this key is not a paired device. It may only pair and say hello. |
 | `denied`, `not_found`, `invalid`, `conflict` | The generic refusals. |
 
+A message the server can't read as a request, because it isn't a JSON object or has no `command`, is answered with `command` `error` and `status` `parse_error`, and the connection stays open. The same goes for a message whose objects and arrays nest more than 64 levels deep, counting the message itself. No command needs anywhere near that many.
+
 ## Following Changes
 
 A sync client follows a vault with `fs.changes.list` instead of listing its folders again. The server records every change to the vault's entries, whichever way it was made, and numbers the changes in commit order.

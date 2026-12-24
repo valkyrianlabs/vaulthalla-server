@@ -495,7 +495,9 @@ void Router::routeMessage(json&& msg, const SessionPtr& session) {
             return;
         }
 
-        log::Registry::ws()->debug("[Router] Routing message: {}", redactForLog(msg).dump());
+        // The redacted copy is a second message in memory: only made for a line that is written.
+        if (const auto logger = log::Registry::ws(); logger->should_log(spdlog::level::debug))
+            logger->debug("[Router] Routing message: {}", redactForLog(msg).dump());
 
         if (const auto problem = envelope::problem(msg)) throw std::invalid_argument(*problem);
         auto command = msg.at("command").get<std::string>();

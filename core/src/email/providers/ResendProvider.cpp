@@ -1,6 +1,7 @@
 #include "email/providers/ResendProvider.hpp"
 
 #include "crypto/secrets/Manager.hpp"
+#include "json/Bounded.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -21,7 +22,7 @@ std::string safeSummary(const std::string& value) {
 }
 
 std::string responseErrorSummary(const HttpResponse& response) {
-    const auto parsed = nlohmann::json::parse(response.body, nullptr, false);
+    const auto parsed = vh::bounded_json::tryParse(response.body);
     if (!parsed.is_discarded()) {
         if (parsed.contains("message") && parsed["message"].is_string())
             return safeSummary(parsed["message"].get<std::string>());
@@ -119,7 +120,7 @@ SendResult ResendProvider::send(const Message& message) {
     SendResult result;
     result.ok = true;
     result.httpStatus = response.status;
-    const auto parsed = nlohmann::json::parse(response.body, nullptr, false);
+    const auto parsed = vh::bounded_json::tryParse(response.body);
     if (!parsed.is_discarded() && parsed.contains("id") && parsed["id"].is_string())
         result.providerMessageId = parsed["id"].get<std::string>();
     return result;
