@@ -109,13 +109,14 @@ struct Tracked {
     std::function<void()> close;
 };
 
+// Never destroyed: the link service's destructor closes connections once more while the process exits.
 std::mutex& trackedMutex() {
-    static std::mutex m;
+    static auto& m = *new std::mutex;
     return m;
 }
 
 std::list<Tracked>& tracked() {
-    static std::list<Tracked> l;
+    static auto& l = *new std::list<Tracked>;
     return l;
 }
 

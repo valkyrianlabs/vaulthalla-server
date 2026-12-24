@@ -8,13 +8,27 @@
 #include <sstream>
 #include <system_error>
 
+#include <unistd.h>
+
 #ifdef __linux__
   #include <sys/file.h>
   #include <sys/stat.h>
-  #include <unistd.h>
 #endif
 
 using namespace vh::log;
+
+namespace {
+
+// Whether the shell that compresses would find this program.
+bool rotatorInPath(const std::string& program) {
+    const char* path = std::getenv("PATH");
+    std::istringstream dirs(path ? path : "/usr/bin:/bin");
+    for (std::string dir; std::getline(dirs, dir, ':');)
+        if (!dir.empty() && ::access((std::filesystem::path(dir) / program).c_str(), X_OK) == 0) return true;
+    return false;
+}
+
+}
 
 Rotator::Rotator(Options opts)
     : opts_(std::move(opts)) {
@@ -161,20 +175,20 @@ void Rotator::rotateImpl(const RotateReason why) const {
         if (FILE* f = std::fopen(opts_.active_path.c_str(), "ab")) std::fclose(f);
     }
 
-    // Optional compression
-    if (opts_.compression != Compression::None) {
-        const bool ok = compressFile(target, opts_.compression);
-        if (!ok && !opts_.ignore_compress_errors) {
-            if (opts_.diag_log) opts_.diag_log("rotate: compression failed (fatal).");
-            return;
-        }
+    // Optional compression. macOS ships gzip but no zstd.
+    auto compression = opts_.compression;
+    if (compression == Compression::Zstd && !rotatorInPath("zstd")) compression = Compression::Gzip;
+    if (compression != Compression::None && !compressFile(target, compression)) {
+        if (opts_.diag_log) opts_.diag_log("rotate: compression failed: " + target.filename().string());
+        if (!opts_.ignore_compress_errors) return;
+        compression = Compression::None;
     }
 
     if (opts_.diag_log) {
         std::ostringstream os;
         os << "rotate: completed (" << reasonStr(why) << ") -> " << target.filename().string();
-        if (opts_.compression == Compression::Gzip) os << ".gz";
-        if (opts_.compression == Compression::Zstd) os << ".zst";
+        if (compression == Compression::Gzip) os << ".gz";
+        if (compression == Compression::Zstd) os << ".zst";
         opts_.diag_log(os.str());
     }
 }

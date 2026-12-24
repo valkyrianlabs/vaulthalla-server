@@ -368,7 +368,7 @@ auditing:
     retention_days: 30              # Retain logs for 30 days minimum, minimum 7 days
     rotate_max_size: 50M            # Rotate when log exceeds this size, minimum 10MB  (M for MB, G for GB)
     rotate_interval: 1d             # Rotate at least once per day, minimum 1 hour  (h for hour, d for day)
-    compression: zstd               # Compress rotated files to save disk, options: none, gzip, zstd
+    compression: zstd               # Compress rotated files to save disk, options: none, gzip, zstd (gzip where zstd isn't installed)
     max_retained_logs_size: 1G      # Max total size for retained logs, minimum 100MB  (M for MB, G for GB)
     strict_retention: false         # Enforce strict retention_period, disables max_retained_logs_size
 
