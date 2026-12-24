@@ -888,6 +888,8 @@ export interface WebSocketCommandMap {
     response: { vault: string; path: string; entry?: Directory; files: (File | Directory)[] }
   }
 
+  'fs.search': WsContract['fs.search']
+
   'fs.metadata': {
     payload: { vault_id?: number | null; path?: string }
     response: { vault?: string; path: string; entry: File | Directory | ShareMetadataResponse['entry'] }
@@ -960,6 +962,22 @@ export interface WebSocketCommandMap {
   // Public/share session commands
 
   'share.session.open': { payload: { public_token: string }; response: ShareSessionOpenResponse }
+
+  // Packages (design/sharing/packages.md; features/packages). The public three are the recipient's page, on `/ws/share`.
+  'package.options': WsContract['package.options']
+  'package.list': WsContract['package.list']
+  'package.get': WsContract['package.get']
+  'package.create': WsContract['package.create']
+  'package.update': WsContract['package.update']
+  'package.pause': WsContract['package.pause']
+  'package.resume': WsContract['package.resume']
+  'package.end': WsContract['package.end']
+  'package.delete': WsContract['package.delete']
+  'package.link': WsContract['package.link']
+  'package.link.replace': WsContract['package.link.replace']
+  'package.public.open': WsContract['package.public.open']
+  'package.public.code': WsContract['package.public.code']
+  'package.public.confirm': WsContract['package.public.confirm']
 
   // Lockbox (design/core/lockbox.md). The public pair is all a `/ws/lockbox` session may run (features/lockbox); the
   // management commands run in console and device sessions.

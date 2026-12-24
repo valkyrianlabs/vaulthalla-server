@@ -114,7 +114,7 @@ protected:
         status code{};
         std::string disposition;
         std::string etag;
-        std::vector<uint8_t> body;
+        std::vector<uint8_t> body{};
     };
     using Headers = std::vector<std::pair<field, std::string>>;
 

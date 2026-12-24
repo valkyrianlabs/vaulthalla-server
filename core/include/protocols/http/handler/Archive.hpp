@@ -2,6 +2,7 @@
 
 #include "fs/Fwd.hpp"
 #include "protocols/http/Access.hpp"
+#include "share/Fwd.hpp"
 #include "storage/Fwd.hpp"
 
 #include <cstddef>
@@ -53,6 +54,9 @@ using Opener = std::function<std::shared_ptr<storage::PlaintextReader>(const Mem
 // human cannot even see (Lookup) is left out, as listings leave it out: a 403 would say it is there.
 // Reads no file bytes. Over kMaxEntries: std::length_error (413).
 [[nodiscard]] std::vector<Member> plan(const access::Caller& caller, const access::Target& root);
+
+// The members of a package, whose entries share::packages has authorized.
+[[nodiscard]] std::vector<Member> plan(const share::PackageContents& contents);
 
 // The exact length of the stream stream() produces for these members.
 [[nodiscard]] uint64_t archiveSize(const std::vector<Member>& members);

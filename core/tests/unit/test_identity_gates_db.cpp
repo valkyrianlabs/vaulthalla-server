@@ -12,6 +12,7 @@
 #include "auth/identity/Gate.hpp"
 #include "config/Registry.hpp"
 #include "db/query/fs/ChangeLog.hpp"
+#include "db/query/fs/Entry.hpp"
 #include "device/ServerIdentity.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
@@ -27,6 +28,8 @@
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "share/Manager.hpp"
+#include "share/Packages.hpp"
+#include "share/Token.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/model/Vault.hpp"
@@ -561,6 +564,34 @@ TEST_F(IdentityGatesDb, ShareLinksThroughTheShareManagerOnlyWhenTheVaultAllowsTh
     (void)ops::vault_identity::set(superUser, {.vault_id = vaultId, .required = false});
     EXPECT_TRUE(manager->authorize(*principal, Operation::Download, "/reports/a.pdf", TargetType::File).allowed);
     Token::clearPepperForTesting();
+}
+
+
+// Packages of a protected vault: a list is shown, asks for nothing and keeps nothing open; opening one to change it asks, so
+// that what was picked is never taken for gone.
+TEST_F(IdentityGatesDb, ThePackagesOfAProtectedVaultAskWhenTheyAreOpened) {
+    share::Token::setPepperForTesting(std::vector<uint8_t>(32, 0x57));
+    const auto user = newUser("super_admin");
+    const auto vaultId = vaultFor(user);
+    const auto engine = engineOf(vaultId);
+    ASSERT_TRUE(fs::Filesystem::createFile({.path = "/a.txt", .fuse_path = engine->vaultPathToFusePath("/a.txt"),
+                                            .buffer = {'a'}, .engine = engine, .user = superUser, .overwrite = true}));
+    const auto entry = db::query::fs::Entry::getFSEntryByPath(vaultId, "/a.txt");
+    ASSERT_TRUE(entry);
+    const auto package = share::packages::create(user, vaultId, {.name = "One", .picks = std::vector<share::PackagePick>{{.entry_id = entry->id}},
+                                                                 .draft = false});
+    protect(vaultId, false, true);
+    const auto s = signedIn(user);
+    const auto listed = [&] { return run(s, [&] { return json{{"n", share::packages::list(user).size()}}; }); };
+    const auto opened = [&] { return run(s, [&] { return json{{"n", share::packages::get(user, package->link->id).picks.size()}}; }); };
+    const auto locked = listed();
+    ASSERT_TRUE(locked.ok) << locked.code << " " << locked.message;
+    EXPECT_GE(locked.data.at("n"), 1);
+    EXPECT_EQ(opened().code, "step_up_required");
+    EXPECT_EQ(run(s, [&] { (void)share::packages::update(user, package->link->id, {.message = "Hi"}); return json::object(); }).code, "step_up_required");
+    ASSERT_TRUE(verifyWithPassword(s).ok);
+    EXPECT_EQ(opened().data.at("n"), 1);
+    share::Token::clearPepperForTesting();
 }
 
 }

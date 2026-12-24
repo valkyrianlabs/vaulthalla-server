@@ -46,6 +46,11 @@ public:
     // seeding relies on that shape, so it is left alone).
     [[nodiscard]] static std::vector<EntryPtr> listSubtree(unsigned int dirId);
 
+    // Ids of the vault's entries whose name holds every one of `words`, whatever the case, by name; at most `limit`,
+    // starting after the first `offset`.
+    [[nodiscard]] static std::vector<uint32_t> searchNames(uint32_t vaultId, const std::vector<std::string>& words,
+                                                           std::size_t limit, std::size_t offset);
+
     static void renameEntry(const EntryPtr& entry);
 
     [[nodiscard]] static ino_t getNextInode();

@@ -96,6 +96,7 @@ class Connection {
     void initPreparedShareAuditEvents() const;
     void initPreparedShareVaultRoles() const;
     void initPreparedShareStats() const;
+    void initPreparedSharePackages() const;
 
     // Lockbox (design/core/lockbox.md)
     void initPreparedLockbox() const;

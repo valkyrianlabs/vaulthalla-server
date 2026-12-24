@@ -47,6 +47,14 @@ class Checker {
         acceptUndeclared_ = false;
     }
 
+    // `answer` must be what `command` is declared to answer.
+    void checkResponse(const json& answer, const contract::WsCommandUsage& command, const std::string& where) {
+        std::vector<std::string> out;
+        Seen seen;
+        checkObject(answer, command.response, command.command, where, out, seen);
+        for (auto& p : out) problems_.push_back(std::move(p));
+    }
+
     // A declared field path ("Model.field", "Model.field.sub", "Model.list[].sub", "Model.map.*") no seeded instance
     // can produce, with the reason. Stale entries (the path was seen after all) are problems too.
     void allowUnseen(const std::string& path, std::string reason) { allowed_[path] = std::move(reason); }

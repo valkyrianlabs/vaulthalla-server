@@ -22,6 +22,7 @@ const RecoveryHistorySheet = dynamic(() => import('@/features/recovery/RecoveryH
 const ServerSpaceDialog = dynamic(() => import('@/features/files/server/ServerSpaceDialog').then(m => m.ServerSpaceDialog), { ssr: false })
 import { useCan } from '@/lib/permissions'
 import { useSharingPolicy } from '@/features/shares/policy'
+import { NAME } from '@/features/packages/name'
 import Link from 'next/link'
 
 const LAST_VAULT = 'vaulthalla-ui-last-vault'
@@ -117,6 +118,12 @@ export function FilesPage() {
     )
   if (!vault || !source) return <PageSpinner />
 
+  // The picker's code comes with its first use.
+  const openPacking = async (vaultId: number, targets: Entry[]) => {
+    const { startWith } = await import('@/features/packages/start')
+    router.push(startWith(vaultId, targets))
+  }
+
   const switcher = (
     <DropdownMenu
       label="Switch vault"
@@ -152,6 +159,7 @@ export function FilesPage() {
         status={lockState}
         onShare={canShare ? setShareTarget : undefined}
         onDownloadLink={modes.includes('public') ? setLinkTarget : undefined}
+        onPack={canShare ? { label: `New ${NAME.one}…`, start: targets => void openPacking(vault.id, targets) } : undefined}
         onRecoveryHistory={setHistoryTarget}
         serverActions={serverActions}
       />

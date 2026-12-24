@@ -13,6 +13,8 @@ tags:
 
 Vaulthalla shares expose selected file or directory access through scoped links. A share can be public or email-validated, and it only grants the operations included in the selected share role.
 
+To send somebody a selection of files as a single download, without letting them browse, see [Gifts](/sharing/gifts).
+
 ## Quick answer: share a file or folder
 
 :::steps

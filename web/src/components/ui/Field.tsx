@@ -4,7 +4,7 @@ import React from 'react'
 import { cn } from '@/util/cn'
 
 const control =
-  'w-full rounded-control border border-line-strong bg-black/30 px-3 text-sm text-fg placeholder:text-fg-faint transition-[border-color,box-shadow] duration-150 hover:border-white/25 focus:border-accent-line focus:outline-none focus:shadow-[0_0_0_3px_rgb(34_211_238/0.15)] disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger-line'
+  'w-full rounded-control border border-line-strong bg-well px-3 text-sm text-fg placeholder:text-fg-faint transition-[border-color,box-shadow] duration-150 hover:border-white/25 focus:border-accent-line focus:outline-none focus:shadow-[0_0_0_3px_rgb(34_211_238/0.15)] disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-danger-line'
 
 export const Input = React.forwardRef<HTMLInputElement, React.InputHTMLAttributes<HTMLInputElement>>(
   ({ className, ...props }, ref) => <input ref={ref} className={cn(control, 'h-9', className)} {...props} />,

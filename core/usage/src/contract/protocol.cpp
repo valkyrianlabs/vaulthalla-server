@@ -120,6 +120,12 @@ std::vector<Capability> capabilities() {
          .description = "Resumable uploads under /upload/sessions (create, status, idempotent parts at any offset, "
                         "finish, cancel) on the web and device listeners, shares included "
                         "(docs/reference/transfer-protocol.md)."},
+        {.name = "packages.v1",
+         .since = "1.43.0",
+         .description = "Packages (design/sharing/packages.md): files and folders of one vault put together for one person. "
+                        "package.options, .list, .get, .create, .update, .pause, .resume, .end, .delete, .link and "
+                        ".link.replace in signed-in sessions; package.public.open, .code and .confirm for the recipient's "
+                        "page; GET /download/package."},
         {.name = "ws.envelope.optional_payload",
          .since = "1.16.0",
          .description = "A request frame without `payload` reads as {} (daemons before 1.16 refused it)."},

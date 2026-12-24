@@ -237,6 +237,8 @@ struct DirectSession {
 constexpr std::size_t kMaxDirectSessions = 4096;
 // New share sessions per link: each is a database row, and a client picks its own user agent.
 constexpr share::RateLimitPolicy kDirectOpens{.max_attempts = 120, .window = std::chrono::seconds(60)};
+// Unknown sessions one address may come with: each is written to the audit log.
+constexpr share::RateLimitPolicy kUnknownSessions{.max_attempts = 20, .window = std::chrono::seconds(60)};
 
 std::mutex& directMutex() {
     static std::mutex m;
@@ -246,6 +248,11 @@ std::mutex& directMutex() {
 std::unordered_map<std::string, DirectSession>& directSessions() {
     static std::unordered_map<std::string, DirectSession> map;
     return map;
+}
+
+share::RateLimiter& unknownSessions() {
+    static share::RateLimiter limiter;
+    return limiter;
 }
 
 share::RateLimiter& directOpens() {
@@ -260,7 +267,8 @@ share::RateLimiter& directOpens() {
 
 // Held across the open, so a download manager's parallel first requests share one session (and one download count).
 [[nodiscard]] DirectSession directSession(share::Manager& manager, const std::string& publicToken,
-                                          const std::string& address, const std::string& userAgent) {
+                                          const std::string& address, const std::string& userAgent,
+                                          const share::LinkKind kind) {
     const auto key = digest(publicToken + '\n' + address + '\n' + userAgent);
     const auto now = Clock::now();
     std::scoped_lock lock(directMutex());
@@ -276,7 +284,7 @@ share::RateLimiter& directOpens() {
 
     const auto opened = manager.openPublicSession(
         publicToken, address.empty() ? std::nullopt : std::make_optional(address),
-        userAgent.empty() ? std::nullopt : std::make_optional(userAgent));
+        userAgent.empty() ? std::nullopt : std::make_optional(userAgent), kind);
     if (!opened.ready() || !opened.session) throw LinkUnavailable("link needs a verified email");
     return sessions[key] = DirectSession{opened.session->id, opened.session_token, now, key};
 }
@@ -429,37 +437,89 @@ Caller authenticate(const Request& req, const Params& params) {
     return caller;
 }
 
-Caller authenticateDirectLink(const Request& req, const std::string& publicToken) {
-    if (DevicePrincipalScope::current()) throw LinkUnavailable("share links are not served on the device listener");
-    const auto manager = hooks::shareManager()();
-    if (!manager) throw std::runtime_error("Share services are unavailable");
+namespace {
 
+// A visitor who comes with nothing but a token in the address: no cookie, no page.
+struct Visitor {
+    std::shared_ptr<share::Manager> manager;
+    std::string address;
+    std::string userAgent;
+};
+
+[[nodiscard]] Visitor visitorOf(const Request& req) {
+    if (DevicePrincipalScope::current()) throw LinkUnavailable("share links are not served on the device listener");
     // This listener sits behind the node's own proxy on loopback, which names the client.
-    const auto address = ws::cookie_policy::clientAddress("127.0.0.1", headerText(req, "X-Real-IP"),
-                                                          headerText(req, "X-Forwarded-For"));
-    const auto userAgent = headerText(req, "User-Agent").substr(0, 512);
-    DirectSession direct;
+    Visitor visitor{.manager = hooks::shareManager()(),
+                    .address = ws::cookie_policy::clientAddress("127.0.0.1", headerText(req, "X-Real-IP"),
+                                                                headerText(req, "X-Forwarded-For")),
+                    .userAgent = headerText(req, "User-Agent").substr(0, 512)};
+    if (!visitor.manager) throw std::runtime_error("Share services are unavailable");
+    return visitor;
+}
+
+[[nodiscard]] Caller shareCaller(const Visitor& visitor, const std::string& sessionId, const std::string& sessionToken,
+                                 std::string client) {
+    Caller caller;
+    caller.share = true;
+    caller.session = std::make_shared<ws::Session>(std::make_shared<ws::Router>());
+    caller.session->ipAddress = visitor.address;
+    caller.session->userAgent = visitor.userAgent;
+    caller.session->setPendingShareSession(sessionId, sessionToken);
+    caller.shareClient = std::move(client);
+    auth::identity::HttpLane::attach(caller.session);
+    return caller;
+}
+
+// Checked on every request, before anything is written: a revoked, expired or rotated link stops at once, and a wrong
+// token costs no session row and no audit row.
+template <typename Allows>
+[[nodiscard]] Caller openLink(const Visitor& visitor, const std::string& publicToken, const share::LinkKind kind, Allows&& allows) {
     try {
-        // Checked on every request, before anything is written: a revoked, expired or rotated link stops at once, and a
-        // wrong token costs no session row and no audit row.
-        const auto link = manager->resolvePublicLink(publicToken);
-        if (!link || !link->allowsDirectDownload()) throw LinkUnavailable("not a direct download link");
-        direct = directSession(*manager, publicToken, address, userAgent);
+        const auto link = visitor.manager->resolvePublicLink(publicToken, kind);
+        if (!link || !allows(*link)) throw LinkUnavailable("not a direct download link");
+        const auto direct = directSession(*visitor.manager, publicToken, visitor.address, visitor.userAgent, kind);
+        return shareCaller(visitor, direct.id, direct.token, direct.client);
     } catch (const ops::Denied& e) {
         throw LinkUnavailable(e.what());
     } catch (const std::invalid_argument& e) {
         throw LinkUnavailable(e.what());
     }
+}
 
+}
+
+Caller authenticateDirectLink(const Request& req, const std::string& publicToken) {
+    return openLink(visitorOf(req), publicToken, share::LinkKind::Share,
+                    [](const share::Link& link) { return link.allowsDirectDownload(); });
+}
+
+Target authenticatePackage(const Request& req, const std::string& token) {
+    const auto visitor = visitorOf(req);
     Caller caller;
-    caller.share = true;
-    caller.session = std::make_shared<ws::Session>(std::make_shared<ws::Router>());
-    caller.session->ipAddress = address;
-    caller.session->userAgent = userAgent;
-    caller.session->setPendingShareSession(direct.id, direct.token);
-    caller.shareClient = direct.client;
-    auth::identity::HttpLane::attach(caller.session);
-    return caller;
+    std::shared_ptr<share::Principal> principal;
+    if (token.starts_with("vhss_")) {
+        // The session of somebody who confirmed their address on the package's page. Its id is known once it is looked up.
+        if (!unknownSessions().peek(visitor.address, kUnknownSessions).allowed)
+            throw TooManyRequests("Too many tries; try again in a minute");
+        caller = shareCaller(visitor, "unchecked", token, {});
+        try {
+            principal = sharePrincipal(caller, visitor.manager);
+        } catch (const Forbidden& e) {
+            (void)unknownSessions().check(visitor.address, kUnknownSessions);
+            throw LinkUnavailable(e.what());
+        }
+    } else {
+        caller = openLink(visitor, token, share::LinkKind::Package, [](const share::Link& link) { return !link.requiresEmail(); });
+        principal = sharePrincipal(caller, visitor.manager);
+    }
+    if (principal->grant.target_type != share::TargetType::Package) throw LinkUnavailable("not a package");
+    const auto& cache = runtime::Deps::get().fsCache;
+    auto target = fromEntry(hooks::engineResolver()(principal->vault_id), cache->getEntryById(principal->root_entry_id),
+                            principal->vault_id, "/");
+    if (!target.engine || !target.entry) throw LinkUnavailable("the package's vault is unavailable");
+    target.share = ShareContext{.manager = visitor.manager, .principal = principal, .sharePath = "/",
+                                .client = caller.shareClient, .downloadEvent = "package.download"};
+    return target;
 }
 
 Target resolveUserPath(const std::shared_ptr<rbac::identities::User>& user, const uint32_t vaultId, const std::string& rawPath,
@@ -721,6 +781,7 @@ void clearCachesForTesting() {
         directSessions().clear();
         directOpens().reset();
     }
+    unknownSessions().reset();
 }
 
 namespace hooks {

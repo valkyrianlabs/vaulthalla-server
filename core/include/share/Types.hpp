@@ -19,7 +19,8 @@ enum class Operation : uint32_t {
     Overwrite = 1u << 6
 };
 
-enum class TargetType { File, Directory };
+// Package: a link that opens a package (share/Package.hpp), never entries of a vault.
+enum class TargetType { File, Directory, Package };
 enum class LinkType { Download, Upload, Access };
 enum class AccessMode { Public, EmailValidated };
 enum class DuplicatePolicy { Reject, Rename, Overwrite };

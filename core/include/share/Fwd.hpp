@@ -5,6 +5,8 @@
 namespace vh::share {
     class Manager;
     struct Link;
+    struct Package;
+    struct PackageContents;
     class TargetResolver;
     struct ResolvedTarget;
     struct Principal;

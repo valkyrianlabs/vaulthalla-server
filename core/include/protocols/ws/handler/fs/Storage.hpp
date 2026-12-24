@@ -44,6 +44,7 @@ public:
     static json list(const json& payload, const std::shared_ptr<Session>& session);
 
     static json listDir(const json& payload, const std::shared_ptr<Session>& session);
+    static json search(const json& payload, const std::shared_ptr<Session>& session);
 
     static json remove(const json& payload, const std::shared_ptr<Session>& session);
 

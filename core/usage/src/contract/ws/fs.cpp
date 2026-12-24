@@ -62,6 +62,19 @@ std::vector<WsCommandUsage> fsCommands() {
     });
 
     out.push_back({
+        .command = "fs.search",
+        .description = "Find a vault's files and folders by name: every word of the query must be in the name, whatever the "
+                       "case. Finds what a walk through the folders would show the caller (Lookup on the entry, List on its "
+                       "folder), by name.",
+        .payload = {vaultId(), str("query").gen(gen::constant("a")).desc("One to ten words."),
+                    uinteger("limit").opt().desc("Default 200, at most 500.")},
+        .response = {objectArray("entries", "FsEntry").desc("As fs.dir.list has them."),
+                     boolean("more").desc("There is more than this.")},
+        .refusal_codes = fsReadRefusals(),
+        .client_timeout = 30s,
+    });
+
+    out.push_back({
         .command = "fs.metadata",
         .description = "One entry's metadata (Lookup on the path). A folder's size covers only what the caller can "
                        "Lookup, as in fs.dir.list.",

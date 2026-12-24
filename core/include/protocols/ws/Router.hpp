@@ -54,6 +54,8 @@ class Router {
     [[nodiscard]] std::vector<std::string> commands() const;
 
     [[nodiscard]] static bool isPublicShareCommand(std::string_view command);
+    // package.public.*: what the page of a package's recipient asks, on a socket nobody is signed in on.
+    [[nodiscard]] static bool isPackageVisitorCommand(std::string_view command);
     [[nodiscard]] static bool isShareFilesystemCommand(std::string_view command);
     [[nodiscard]] static bool isShareDownloadCommand(std::string_view command);
     [[nodiscard]] static bool isSharePreviewCommand(std::string_view command);

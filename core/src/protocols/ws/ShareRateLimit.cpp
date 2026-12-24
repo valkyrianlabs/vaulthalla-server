@@ -33,9 +33,11 @@ constexpr RateLimitPolicy kLoginSustainedPolicy{.max_attempts = 30, .window = st
         return RateLimitPolicy{.max_attempts = 20, .window = 5min};
     if (command == "lockbox.public.submit")
         return RateLimitPolicy{.max_attempts = 6, .window = 15min};
-    if (command == "share.email.challenge.start")
+    if (command == "package.public.open")
+        return RateLimitPolicy{.max_attempts = 30, .window = 5min};
+    if (command == "share.email.challenge.start" || command == "package.public.code")
         return RateLimitPolicy{.max_attempts = 5, .window = 15min};
-    if (command == "share.email.challenge.confirm")
+    if (command == "share.email.challenge.confirm" || command == "package.public.confirm")
         return RateLimitPolicy{.max_attempts = 8, .window = 15min};
     if (command == "share.fs.metadata" || command == "share.fs.list" ||
         command == "fs.metadata" || command == "fs.list")
@@ -128,6 +130,9 @@ constexpr RateLimitPolicy kLoginSustainedPolicy{.max_attempts = 30, .window = st
 
     if (command == "lockbox.public.open" || command == "lockbox.public.submit")
         return fmt::format("{}|ip:{}|{}", command, ip, lockboxLookupKey(payload));
+
+    if (command.starts_with("package.public."))
+        return fmt::format("{}|ip:{}|{}", command, ip, tokenLookupKey(payload, "token", TokenKind::PublicShare));
 
     if (command == "share.email.challenge.start") {
         return fmt::format("{}|ip:{}|{}", command, ip, shareSessionComponent(session, payload));
