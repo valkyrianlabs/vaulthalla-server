@@ -1,6 +1,6 @@
 ---
 title: S3 Gateway Semantics
-description: Understand S3 Gateway LIST, bucket subresources, HEAD, GET, PUT, DELETE, ETags, multipart storage, backfill, and current protocol limitations.
+description: Understand what an S3 Gateway bucket holds, LIST, bucket subresources, HEAD, GET, PUT, DELETE, ETags, multipart storage, and current protocol limitations.
 order: 60
 status: published
 tags:
@@ -40,11 +40,27 @@ This page lists which S3 operations the gateway supports and how they map to Vau
 | SigV4a streaming uploads | no | `501 NotImplemented`. |
 | Vaulthalla undo-delete for gateway deletes | no | Gateway DELETE is unversioned. |
 
+## What A Bucket Holds
+
+A bucket holds its vault's files, each under its path in the vault: the file `/films/1994/holiday.mkv` is the object `films/1994/holiday.mkv`. LIST, HEAD and GET read the vault as it is at the time of the request. A file written, replaced, renamed, moved or deleted on another surface (the mount, the web console, the CLI, a sync) is an object, another object, or no object on the next request, with its current size. Nothing has to be refreshed, and a bucket bound to a vault that already holds files lists them at once.
+
+This is the same for every kind of vault:
+
+- A file counts whether its bytes are on the server's disk, only in the upstream bucket, or not uploaded yet.
+- A vault whose upstream objects carry opaque names instead of paths is listed by its files' paths like any other. The names its objects have at the provider are never listed, and they are not keys: a request for one answers `NoSuchKey`.
+- Where a vault's upstream keys are paths, an object that only the provider has (seen by a sync or a bucket event, with no file in the vault yet) is listed as well, from the sync-maintained remote object index.
+
+A folder is a key prefix while a file lies under it. An empty folder is not listed, unless an S3 client created it as a directory marker (a zero-byte object whose key ends in `/`), which stays an object until it is deleted through the gateway.
+
+What a PUT states about an object (its MD5 ETag, `Content-Type`, storage class and `x-amz-meta-*` headers) is kept for as long as the file is the one that PUT wrote. See [ETags And Metadata](#etags-and-metadata).
+
 ## LIST
 
-LIST is metadata-only. It uses gateway object metadata, Vaulthalla filesystem metadata, and sync-maintained remote object indexes.
+LIST is metadata-only. It reads the vault's file metadata, what the gateway recorded from PUTs, and, where upstream keys are paths, the sync-maintained remote object index.
 
 LIST does not decrypt object bodies, read plaintext to calculate ETags, refresh manifests, or call upstream S3/R2 LIST/HEAD/GET APIs.
+
+A file that another surface is still writing is listed with the size it has so far, and with its final size once the write is complete.
 
 Both listing calls are served, for local and remote-backed buckets alike:
 
@@ -106,7 +122,7 @@ Every subresource S3 defines is recognized by name, and any other query paramete
 
 ## HEAD
 
-HEAD returns client-visible gateway metadata when available. Remote-backed buckets can answer metadata-backed HEAD requests from known Vaulthalla state or the remote object index without downloading object bodies.
+HEAD answers from the same metadata as LIST, and the two agree on an object's size, ETag and modification time. No object body is downloaded or decrypted for it, in local and remote-backed buckets alike.
 
 ## GET
 
@@ -147,9 +163,16 @@ S3 ETags are client-visible gateway metadata. They are not the same thing as Vau
 | --- | --- |
 | Single PUT | MD5 of the S3 request body, quoted. |
 | Multipart upload | S3-style MD5 of part MD5 digests plus `-part_count`, quoted. |
-| Existing Vaulthalla files without gateway ETags | Metadata-derived fallback ETags during LIST and HEAD. |
+| A file written or replaced on another surface | `"vh-meta-…"`: a name for the file's current content, not a checksum. It changes whenever the file is written again. |
+| An object only the provider has | The provider's ETag, from the remote object index. |
 
 `x-amz-meta-*` headers are preserved as gateway object metadata. `Content-Type` is preserved when provided and falls back to `application/octet-stream`.
+
+The ETag, `Content-Type`, storage class and `x-amz-meta-*` headers of a PUT belong to the file that PUT wrote. When another surface replaces the file's content, they no longer apply: the object answers with a `vh-meta` ETag, the type Vaulthalla detected and no `x-amz-meta-*` headers, until an S3 client writes it again. A rename or move on another surface has the same effect, because the object under the new key was never PUT. A key rotation re-encrypts the same content and keeps them.
+
+A `vh-meta` ETag is not an MD5, and clients treat it that way: rclone and the AWS tools compare sizes and modification times for such objects and verify no checksum. `vh s3-gateway bucket backfill <bucket> --calculate-etags` gives existing local files plaintext MD5 ETags by reading them once.
+
+A file's storage class is the one its PUT stated. In a remote-backed bucket whose upstream keys are paths, a file that was never PUT shows the class its object has at the provider.
 
 ## Multipart Storage
 
@@ -159,21 +182,15 @@ Each part is encrypted at rest under the vault's key, bound to its vault, upload
 
 Parts are removed when the upload completes, aborts, or expires according to `s3_gateway.multipart.abort_after_days`.
 
-## Backfill
+## MD5 ETags For Existing Files
 
-Backfill imports existing Vaulthalla files or remote-index rows into gateway object metadata:
-
-```bash
-vh s3-gateway bucket backfill archive
-```
-
-The default path is metadata-only. Use ETag calculation only when the operator intentionally wants local body reads:
+A bucket needs no backfill: it lists its vault's files as they are. Files that were not written through the gateway have `vh-meta` ETags. To give them plaintext MD5 ETags, which lets clients verify what they download:
 
 ```bash
 vh s3-gateway bucket backfill archive --calculate-etags
 ```
 
-`--calculate-etags` reads and decrypts local file bodies to calculate plaintext MD5 ETags and prints a warning. It is not invoked by LIST.
+`--calculate-etags` reads and decrypts every local file of the bucket once and prints a warning. It is never invoked by LIST. Without the flag the command changes nothing. An MD5 ETag set this way holds until the file's content changes, like the ETag of a PUT.
 
 ## Connections
 

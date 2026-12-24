@@ -416,6 +416,8 @@ protected:
         vh::db::Transactions::exec("S3GatewayListingDbTest::clear", [](pqxx::work& txn) {
             txn.exec("DELETE FROM s3_gateway_object");
             txn.exec("DELETE FROM remote_object_index");
+            for (const auto& bucket : buckets)
+                txn.exec("DELETE FROM fs_entry WHERE vault_id = $1 AND path <> '/'", pqxx::params{bucket.vault_id});
         });
         restoreConfig.emplace(vh::config::Registry::get());
         auto cfg = vh::config::Registry::get();
@@ -433,16 +435,18 @@ protected:
         return *std::ranges::find(buckets, mode, &BucketUnderTest::mode);
     }
 
-    // Objects as each mode gets them: a local bucket's gateway rows are written by PUT; a remote-backed bucket's are
-    // imported from the remote object index when it is listed.
+    // Objects as each mode has them: a local bucket's are the vault's files (their rows: a listing reads no bytes); a
+    // remote-backed bucket's, here, are objects only its provider has, known from the remote object index.
     static void seed(const BucketUnderTest& target, const std::vector<std::string>& keys) {
         const auto remoteId = target.mode == "local" ? 0u : vh::giveRemote(target.vault_id).id;
         vh::db::Transactions::exec("S3GatewayListingDbTest::seed", [&](pqxx::work& txn) {
             for (const auto& key : keys) {
                 if (target.mode == "local")
                     txn.exec(
-                        "INSERT INTO s3_gateway_object (vault_id, object_key, etag, size_bytes) VALUES ($1, $2, $3, 1)",
-                        pqxx::params{target.vault_id, key, "\"etag\""});
+                        "WITH entry AS (INSERT INTO fs_entry (vault_id, name, path) VALUES ($1, 'object', '/' || $2) "
+                        "               RETURNING id) "
+                        "INSERT INTO files (fs_entry_id, size_bytes, object_uid) SELECT id, 1, gen_random_uuid() FROM entry",
+                        pqxx::params{target.vault_id, key});
                 else
                     txn.exec(
                         "INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, storage_class, source, "
@@ -625,8 +629,9 @@ TEST_F(S3GatewayListingDbTest, TheQuerySortsAndResumesByBytesNotByCollation) {
     for (const auto& [first, second] : pairs) {
         SCOPED_TRACE("'" + first + "' before '" + second + "'");
         ASSERT_LT(first, second);
-        vh::db::Transactions::exec("S3GatewayListingDbTest::clearPair",
-                                   [](pqxx::work& txn) { txn.exec("DELETE FROM s3_gateway_object"); });
+        vh::db::Transactions::exec("S3GatewayListingDbTest::clearPair", [](pqxx::work& txn) {
+            txn.exec("DELETE FROM fs_entry WHERE vault_id = $1 AND path <> '/'", pqxx::params{bucket().vault_id});
+        });
         seed(bucket(), {second, first});
         const auto vaultId = bucket().vault_id;
 
@@ -879,17 +884,20 @@ TEST_F(S3GatewayListingDbTest, ABucketLargerThanOnePageListsCompletely) {
     const auto keys = vh::db::Transactions::exec("S3GatewayListingDbTest::bulk", [&](pqxx::work& txn) {
         txn.exec(
             R"SQL(
-                INSERT INTO s3_gateway_object (vault_id, object_key, etag, size_bytes)
-                SELECT $1,
-                       'bulk/' || (i % 7)::text
-                           || (ARRAY['-', '.', '/', ' ', '%', '+', '_', 'A', 'a', 'é'])[1 + i % 10]
-                           || lpad(i::text, 5, '0'),
-                       '"etag"', 1
-                FROM generate_series(1, 2500) AS i
+                WITH entry AS (
+                    INSERT INTO fs_entry (vault_id, name, path)
+                    SELECT $1, 'object', '/' || key
+                    FROM (SELECT 'bulk/' || (i % 7)::text
+                                     || (ARRAY['-', '.', '/', ' ', '%', '+', '_', 'A', 'a', 'é'])[1 + i % 10]
+                                     || lpad(i::text, 5, '0') AS key
+                          FROM generate_series(1, 2500) AS i) keys
+                    RETURNING id
+                )
+                INSERT INTO files (fs_entry_id, size_bytes, object_uid) SELECT id, 1, gen_random_uuid() FROM entry
             )SQL",
             pqxx::params{bucket().vault_id});
         std::vector<std::string> out;
-        for (const auto& row : txn.exec("SELECT object_key FROM s3_gateway_object WHERE vault_id = $1",
+        for (const auto& row : txn.exec("SELECT substr(path, 2) FROM fs_entry WHERE vault_id = $1 AND path <> '/'",
                                         pqxx::params{bucket().vault_id}))
             out.push_back(row[0].as<std::string>());
         return out;

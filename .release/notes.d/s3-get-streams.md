@@ -19,9 +19,7 @@ Measured with a 50 GB film read through `rclone mount` (rclone 1.60, its default
 That makes a vault usable as the library of a media server on **another machine**: it mounts the vault read-only with
 `rclone mount` and a key that can only read the vaults you select, and nothing of the vault is stored there.
 [Serve A Media Library From A Vault](/vaults/media-library#a-media-server-on-another-machine) has the key, the rclone
-systemd unit, the check that keeps the media server from starting without the mount, and the settings measured. One
-limit remains and is described there: the gateway's listing does not yet follow changes made to a vault outside the
-gateway, so a film added, replaced or renamed while the library is mounted can be listed with a stale size or name.
+systemd unit, the check that keeps the media server from starting without the mount, and the settings measured.
 
 What else changes for S3 clients:
 

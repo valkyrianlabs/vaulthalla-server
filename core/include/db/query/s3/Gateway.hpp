@@ -136,6 +136,15 @@ struct ProfileBucket {
     std::optional<bool> credential_reapply{};
 };
 
+// One object of a bucket, as the gateway answers it (Gateway::getObjectState, Gateway::listObjectStates).
+//
+// A bucket's objects are the vault's files, read from fs_entry and files at the time of the request: nothing is copied
+// ahead, so a file added, replaced, renamed or deleted on any other surface is what the next request sees. A row of
+// s3_gateway_object says only what a file's own rows cannot: what a PUT through the gateway stated (the MD5 ETag, the
+// content type, the storage class, the parts, and the user metadata beside it), and it counts only while the file is
+// still the content that PUT wrote (`file_generation`). The two other things a bucket can hold have no file: a
+// directory marker (a key that ends in '/'), which is a row of s3_gateway_object and nothing else, and, in a bucket
+// whose provider keys are paths, an object that only the provider has, which is a row of remote_object_index.
 struct ObjectState {
     uint32_t vault_id{};
     std::string object_key;
@@ -146,6 +155,11 @@ struct ObjectState {
     std::time_t last_modified{};
     bool multipart{};
     std::optional<uint32_t> part_count;
+    // The content generation of the file behind the object: files.encryption_iv, which every content write replaces
+    // (storage::Generation), "" for a file that has none (an empty one). Read: the file's own, nullopt for an object
+    // that has no file. Written (upsertObject): the generation the record describes; nullopt only for a directory
+    // marker.
+    std::optional<std::string> file_generation{};
 };
 
 // One page of a bucket's keys (Gateway::listObjectStates), in S3's order: ascending UTF-8 bytes of the key, whatever
@@ -274,14 +288,26 @@ public:
     static std::optional<BucketBinding> resolveBucket(const std::string& bucketName);
     static std::vector<BucketBinding> listBuckets(std::optional<uint32_t> userId = std::nullopt);
 
+    // What a bucket holds besides the vault's files and the gateway's directory markers.
+    enum class Upstream {
+        None,       // nothing: a local vault, and every vault whose provider keys are opaque names (opaque_v1), where
+                    // an object exists only as a file's and its key says nothing a client may see
+        ByPath      // the objects only the provider has, by their keys (remote_object_index): provider keys are
+                    // paths. Asked of an opaque_v1 vault it still adds nothing: the query checks s3.storage_layout
+    };
+
+    // Records what a PUT stated about the object it wrote (see ObjectState).
     static void upsertObject(const ObjectState& state);
-    static std::optional<ObjectState> getObjectState(uint32_t vaultId, const std::string& objectKey);
+    static std::optional<ObjectState> getObjectState(uint32_t vaultId, const std::string& objectKey,
+                                                     Upstream upstream = Upstream::None);
     static void deleteObjectState(uint32_t vaultId, const std::string& objectKey);
     static void deleteObjectStateAndRemoteIndex(RemoteRef remote, const std::string& objectKey);
-    static ObjectListResult listObjectStates(uint32_t vaultId, const ObjectListParams& params);
+    static ObjectListResult listObjectStates(uint32_t vaultId, const ObjectListParams& params,
+                                             Upstream upstream = Upstream::None);
 
     static void upsertObjectMetadata(uint32_t vaultId, const std::string& objectKey,
                                      const std::map<std::string, std::string>& metadata);
+    // The user metadata a PUT gave the object, while the object is still what that PUT wrote; empty otherwise.
     static std::map<std::string, std::string> listObjectMetadata(uint32_t vaultId, const std::string& objectKey);
     static void deleteObjectMetadata(uint32_t vaultId, const std::string& objectKey);
 
@@ -305,9 +331,6 @@ public:
     static std::vector<MultipartPart> listMultipartParts(const std::string& uploadId);
     static std::optional<MultipartPart> getMultipartPart(const std::string& uploadId, uint32_t partNumber);
     static void deleteMultipartParts(const std::string& uploadId);
-
-    static void backfillObjectStateFromFs(uint32_t vaultId);
-    static void backfillObjectStateFromRemoteIndex(RemoteRef remote);
 };
 
 }

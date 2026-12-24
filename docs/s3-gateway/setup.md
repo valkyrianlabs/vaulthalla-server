@@ -231,7 +231,7 @@ vh s3-gateway bucket list
 vh s3-gateway bucket bind photos --vault 12 --mode local
 vh s3-gateway bucket create-local archive
 vh s3-gateway bucket create-remote-cache edge --api-key r2-main --upstream-bucket origin --encrypt
-vh s3-gateway bucket backfill archive
+vh s3-gateway bucket backfill archive --calculate-etags
 ```
 
 Budgets:

@@ -1084,19 +1084,16 @@ std::shared_ptr<vh::fs::model::File> remoteFile(
     return file;
 }
 
-// A gateway object row (text/plain, single part, modified now).
+// An object only the provider has, as a gateway bucket knows of one: its row in the remote object index (the vault's
+// keys are paths). No file, and nothing the gateway recorded.
 void upsertGatewayObjectForDbTest(const std::uint32_t vaultId, const std::string& key, const std::string& etag,
                                   const std::uint64_t size) {
-    vh::db::query::s3::Gateway::upsertObject({
-        .vault_id = vaultId,
-        .object_key = key,
-        .etag = etag,
-        .size_bytes = size,
-        .content_type = "text/plain",
-        .storage_class = std::nullopt,
-        .last_modified = std::time(nullptr),
-        .multipart = false,
-        .part_count = std::nullopt
+    const auto remoteId = vh::remoteOf(vaultId).id;
+    vh::db::Transactions::exec("S3CostSafetyTest::upstreamObject", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO remote_object_index (vault_id, object_key, size_bytes, etag, source, remote_id, last_modified) "
+                 "VALUES ($1, $2, $3, $4, 'manifest', $5, CURRENT_TIMESTAMP) "
+                 "ON CONFLICT (remote_id, object_key) DO UPDATE SET size_bytes = EXCLUDED.size_bytes, etag = EXCLUDED.etag",
+                 pqxx::params{vaultId, key, size, etag, remoteId});
     });
 }
 
@@ -2333,9 +2330,11 @@ TEST(S3CostSafetyTest, GatewayRemoteDeleteMarksTombstoneWithoutDirectUpstreamDel
         .mode = "remote_cache",
         .created_by = owner->id
     });
+    // An object only the provider has: the bucket lists it from the provider's index (the vault's keys are paths).
     upsertGatewayObjectForDbTest(vaultId, std::string(objectKey), "\"gateway-etag\"", 42);
-    vh::db::query::s3::Gateway::upsertObjectMetadata(vaultId, std::string(objectKey), {{"color", "blue"}});
     vh::db::query::sync::RemoteObjectIndex::upsertFile(vh::remoteOf(vaultId), remoteFile(std::string(objectKey)), "manifest");
+    ASSERT_TRUE(vh::db::query::s3::Gateway::getObjectState(vaultId, std::string(objectKey),
+                                                           vh::db::query::s3::Gateway::Upstream::ByPath));
 
     vh::protocols::s3::ObjectStore store;
     vh::protocols::s3::ResolvedBucket bucket{
@@ -2352,8 +2351,9 @@ TEST(S3CostSafetyTest, GatewayRemoteDeleteMarksTombstoneWithoutDirectUpstreamDel
 
     EXPECT_EQ(0, fake->delete_object_calls);
     EXPECT_TRUE(fake->deleted_keys.empty());
-    EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(vaultId, std::string(objectKey)));
-    EXPECT_TRUE(vh::db::query::s3::Gateway::listObjectMetadata(vaultId, std::string(objectKey)).empty());
+    // The tombstone hides it, though the provider's index still has the row until a sync pass purges the object.
+    EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(vaultId, std::string(objectKey),
+                                                            vh::db::query::s3::Gateway::Upstream::ByPath));
     EXPECT_THROW((void)store.headObject(bucket, std::string(objectKey)), vh::protocols::s3::S3Error);
 
     const auto listed = store.listObjects(bucket, {});
