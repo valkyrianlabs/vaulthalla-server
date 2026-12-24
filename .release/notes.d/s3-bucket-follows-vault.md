@@ -9,12 +9,12 @@ source. What that fixes:
 - **Vaults whose upstream objects have opaque names are listed by path.** A bucket bound to such a vault listed the
   provider's object names (`o/…`) instead of the files, left out every file that wasn't uploaded yet, and listed
   nothing under a folder. It now lists every file under its path, uploaded or not, on the server's disk or only in the
-  upstream bucket, and an object name is no key: asking for one answers `NoSuchKey`.
+  upstream bucket. An object name is no key: it is never listed and nothing is read by it.
 - **Changes made elsewhere show at once.** A file added, replaced, renamed, moved or deleted through the mount, the web
   console, the CLI or a sync is right in the next LIST, HEAD and GET, in local and remote-backed buckets alike. Before,
-  a replaced file kept the size and ETag it was first listed with (a film listed while it was still being copied
-  stayed at that size, and clients read it short), a renamed file stayed listed under its old name as well, and a
-  folder emptied elsewhere stayed a prefix.
+  a replaced file kept the size and ETag it was first listed with while GET sent the new content (a film listed
+  while it was still being copied in stayed an empty file), and a renamed file stayed listed under its old name as
+  well.
 - **LIST, HEAD and GET agree** on an object's size, ETag and modification time.
 - A web upload in progress is no longer listed as an object (`.upload-http-….part`).
 

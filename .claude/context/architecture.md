@@ -193,7 +193,7 @@ state and file until they are of one generation. Tests: `S3GatewayNamespaceDbTes
 listObjectStates`): one query for local, `remote_cache` and `remote_proxy` buckets, over the namespace above. Order is S3's, ascending UTF-8 bytes, never the database
 collation (en_US on stock Linux clusters, C on macOS): the sort and the page start use PostgreSQL's byte-wise operators
 (`ORDER BY … USING ~<~`, `~>~`, `~>=~`), which the `text_pattern_ops` index of each source serves as an ordered
-index scan (`idx_fs_entry_vault_path`, `idx_s3_gateway_object_markers`, `idx_remote_object_index_vault_key_bytes`); `COLLATE "C"` would sort the vault's keys on every page. A page starts strictly after
+index scan (`idx_fs_entry_vault_path`, `idx_s3_gateway_object_markers`, `idx_remote_object_index_vault_key_bytes`); `COLLATE "C"` would sort the vault's keys on every page. The prefix is tested with `starts_with`: its row estimate lets the planner take that scan and stop at the page's end, where `LEFT(…) = prefix` made it read and sort every file of the vault for each page (112 ms against 4 ms a page on 200,000 files). A page starts strictly after
 `ObjectListParams::after`: a key (StartAfter, v1 Marker) or the last item of the page before (`next_after`); with a
 delimiter, a position that is a common prefix of the listing skips everything under it, any other position is a key
 and keys after it still roll up into its prefix. `list-type=2` is ListObjectsV2, anything else ListObjects v1

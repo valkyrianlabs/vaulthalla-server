@@ -47,7 +47,7 @@ A bucket holds its vault's files, each under its path in the vault: the file `/f
 This is the same for every kind of vault:
 
 - A file counts whether its bytes are on the server's disk, only in the upstream bucket, or not uploaded yet.
-- A vault whose upstream objects carry opaque names instead of paths is listed by its files' paths like any other. The names its objects have at the provider are never listed, and they are not keys: a request for one answers `NoSuchKey`.
+- A vault whose upstream objects carry opaque names instead of paths is listed by its files' paths like any other. The names its objects have at the provider are never listed, and they are not keys: a request for one is answered like a request for any key the bucket doesn't hold.
 - Where a vault's upstream keys are paths, an object that only the provider has (seen by a sync or a bucket event, with no file in the vault yet) is listed as well, from the sync-maintained remote object index.
 
 A folder is a key prefix while a file lies under it. An empty folder is not listed, unless an S3 client created it as a directory marker (a zero-byte object whose key ends in `/`), which stays an object until it is deleted through the gateway.
@@ -60,7 +60,7 @@ LIST is metadata-only. It reads the vault's file metadata, what the gateway reco
 
 LIST does not decrypt object bodies, read plaintext to calculate ETags, refresh manifests, or call upstream S3/R2 LIST/HEAD/GET APIs.
 
-A file that another surface is still writing is listed with the size it has so far, and with its final size once the write is complete.
+A file that another surface is still writing changes as a whole. A new file being copied in through the mount is listed as an empty object until the copy is complete, and a file being replaced stays the old file, with its old size, ETag and content, until the new one is complete. LIST, HEAD and GET never show a part-written file.
 
 Both listing calls are served, for local and remote-backed buckets alike:
 

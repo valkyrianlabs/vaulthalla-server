@@ -408,14 +408,16 @@ struct KeysWanted {
         return {.of_key = "{key} = " + key, .of_path = "e.path = ('/' || " + key + ")"};
     }
 
-    // The prefix is matched twice: exactly (LEFT … =), and as a lower bound the index can seek to (no key under a
-    // prefix sorts before the prefix itself).
+    // The prefix is matched twice: exactly (starts_with), and as a lower bound the index can seek to (no key under a
+    // prefix sorts before the prefix itself). starts_with and not LEFT(…) = …: the planner knows how many rows a
+    // prefix keeps (and, from PostgreSQL 15, where they end in the index), so a page reads its own rows from the
+    // index in key order and stops. With LEFT it took the test for one that keeps almost nothing, and read and sorted
+    // every file of the vault for each page (112 ms against 4 ms a page on 200,000 files).
     static KeysWanted listed(const std::string& prefix, const std::string& after) {
         return {
-            .of_key = "{key} ~>=~ " + prefix + " AND LEFT({key}, CHAR_LENGTH(" + prefix + ")) = " + prefix +
-                      " AND {key} ~>~ " + after,
-            .of_path = "e.path ~>=~ ('/' || " + prefix + ") AND LEFT(e.path, CHAR_LENGTH(" + prefix + ") + 1) = ('/' || " +
-                       prefix + ") AND e.path ~>~ ('/' || " + after + ")"
+            .of_key = "{key} ~>=~ " + prefix + " AND starts_with({key}, " + prefix + ") AND {key} ~>~ " + after,
+            .of_path = "e.path ~>=~ ('/' || " + prefix + ") AND starts_with(e.path, '/' || " + prefix +
+                       ") AND e.path ~>~ ('/' || " + after + ")"
         };
     }
 };

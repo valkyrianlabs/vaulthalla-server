@@ -8,3 +8,5 @@
   rotation and format conversion carry them along. The migration deletes the rows that listings derived.
 - S3 gateway: an HTTP upload's staging file is not listed; `vh s3-gateway bucket backfill` without `--calculate-etags`
   changes nothing.
+- S3 gateway: a LIST page reads its own rows from the path index and stops (the prefix is tested with `starts_with`),
+  instead of filling in and then scanning every row of the vault.
