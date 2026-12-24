@@ -57,11 +57,12 @@ struct Caller {
 
 struct ShareContext {
     std::shared_ptr<share::Manager> manager;
-    std::shared_ptr<share::TargetResolver> resolver;
+    std::shared_ptr<share::TargetResolver> resolver{};
     std::shared_ptr<share::Principal> principal;
-    std::shared_ptr<share::ResolvedTarget> resolved;
+    std::shared_ptr<share::ResolvedTarget> resolved{};
     std::string sharePath;   // path as the share recipient addressed it
     std::string client{};    // Caller::shareClient
+    std::string_view downloadEvent{"share.download.http"};  // what its downloads are called in the audit trail
 };
 
 struct Target {
@@ -101,6 +102,11 @@ private:
 // opened for the link and reused for the same client, so resumed and parallel requests stay one logical download.
 // Every refusal is LinkUnavailable (unknown, expired, revoked, email-verified, sharing off): one answer, no oracle.
 [[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& publicToken);
+
+// The package behind its download (GET /download/package?t=<token>), as its vault's root with the visitor's share
+// context: what is in it is share::packages' to say. The token is the package's public one where whoever has the link may
+// open it, else the session of somebody who confirmed their address. Every refusal is LinkUnavailable, as above.
+[[nodiscard]] Target authenticatePackage(const Request& req, const std::string& token);
 
 // Resolves the addressed entry and enforces `need`. Throws Unauthorized/Forbidden/NotFound/BadRequest.
 [[nodiscard]] Target resolve(const Caller& caller, const Params& params, Need need, Expect expect = Expect::File);

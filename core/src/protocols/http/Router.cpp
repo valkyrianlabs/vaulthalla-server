@@ -157,6 +157,7 @@ Response Router::route(request&& req) {
     if (target.starts_with("/preview")) return handlePreview(std::move(req));
     if (target.starts_with("/download/conflict")) return handler::conflictSide(std::move(req));
     if (target == "/download/link" || target.starts_with("/download/link?")) return handler::directLink(std::move(req));
+    if (target == "/download/package" || target.starts_with("/download/package?")) return handler::package(std::move(req));
     if (target.starts_with("/download")) return handleDownload(std::move(req));
 
     return makeErrorResponse(req, "Not found", status::not_found);

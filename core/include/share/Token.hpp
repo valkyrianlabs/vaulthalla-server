@@ -29,6 +29,10 @@ struct GeneratedToken {
 class Token {
   public:
     static GeneratedToken generate(TokenKind kind);
+    // A package's public token (share/Package.hpp). Its secret is worked out from the lookup id and the sealed pepper, so
+    // that whoever sent the package can copy its link again; the database holds the hash alone, as of every token. No
+    // lookup id: a new token.
+    static GeneratedToken forPackage(std::optional<std::string> lookupId = std::nullopt);
     static ParsedToken parse(std::string_view raw);
     static std::vector<uint8_t> hashSecret(TokenKind kind, std::string_view secret);
     static std::vector<uint8_t> hashForDomain(std::string_view domain, std::string_view value);

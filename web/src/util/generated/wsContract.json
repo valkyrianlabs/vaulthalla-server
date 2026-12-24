@@ -126,6 +126,11 @@
       "since": "1.30.0"
     },
     {
+      "description": "Packages (design/sharing/packages.md): files and folders of one vault put together for one person. package.options, .list, .get, .create, .update, .pause, .resume, .end, .delete, .link and .link.replace in signed-in sessions; package.public.open, .code and .confirm for the recipient's page; GET /download/package.",
+      "name": "packages.v1",
+      "since": "1.43.0"
+    },
+    {
       "description": "A request frame without `payload` reads as {} (daemons before 1.16 refused it).",
       "name": "ws.envelope.optional_payload",
       "since": "1.16.0"
@@ -10180,6 +10185,336 @@
         }
       ],
       "name": "OperatorEmailsConfig"
+    },
+    {
+      "description": "A package as the people who send it, or manage sharing in its vault, see it. Never carries its token (package.link does).",
+      "fields": [
+        {
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "recipient",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "sender",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "null for somebody who isn't its sender.",
+          "name": "message",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "draft",
+            "active",
+            "paused",
+            "expired",
+            "ended"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "ISO-8601 UTC; null: until somebody ends it.",
+          "name": "until",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Who may open it with a one-time code; none: whoever has the link.",
+          "items": "string",
+          "name": "emails",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "As in PackageForRecipient; empty for somebody who isn't its sender.",
+          "fields": [
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "file",
+                "directory"
+              ],
+              "name": "type",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Files in it; 1 for a file.",
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "size_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "items",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "files",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "size_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Packed files that can't be sent any more: deleted, and in package.get also those that whoever packed them may no longer read.",
+          "minimum": 0,
+          "name": "missing",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "opens",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "downloads",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "last_download_at",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "ISO-8601 UTC.",
+          "name": "created_at",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "ISO-8601 UTC: when its contents were last written down.",
+          "name": "packed_at",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Name of the account that made it.",
+          "name": "owner",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "mine",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "name": "Package"
+    },
+    {
+      "description": "A package as the person it is for sees it: nothing about the vault, and nothing outside the package.",
+      "fields": [
+        {
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "recipient",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "sender",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "message",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "ISO-8601 UTC; null: no end was set.",
+          "name": "until",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "What is at the top of the package, each with everything in it that can be sent now.",
+          "fields": [
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "file",
+                "directory"
+              ],
+              "name": "type",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Files in it; 1 for a file.",
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "size_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "items",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "files",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "size_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The name of the download: a ZIP, or the file itself when the package is a single file.",
+          "name": "filename",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "/download/package?t=<token>: append to the origin. Ranges continue it.",
+          "name": "download_path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "PackageForRecipient"
     },
     {
       "description": "One permission (rbac::permission::to_json(Permission), vl-rbac's src/rbac/permission/Permission.cpp).",
@@ -30657,7 +30992,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "9ff6726512d330040248bb7eac3645c2fdfd2f6e59161f5ab9201878a65f8750",
+  "models_hash": "2f16d8256b31470d1665df5a749bf17e730c777f03df250e2d194f682f9967c3",
   "protocol": {
     "min": 1,
     "version": 1
@@ -45013,6 +45348,93 @@
           ]
         }
       ]
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 30000,
+      "command": "fs.search",
+      "confirmations": [],
+      "description": "Find a vault's files and folders by name: every word of the query must be in the name, whatever the case. Finds what a walk through the folders would show the caller (Lookup on the entry, List on its folder), by name.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "One to ten words.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "a"
+            ]
+          },
+          "name": "query",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Default 200, at most 500.",
+          "minimum": 0,
+          "name": "limit",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied",
+        "not_found",
+        "invalid"
+      ],
+      "response": [
+        {
+          "description": "As fs.dir.list has them.",
+          "items": "object",
+          "model": "FsEntry",
+          "name": "entries",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "There is more than this.",
+          "name": "more",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
     },
     {
       "auth": "human",
@@ -65447,6 +65869,1221 @@
           "required": true,
           "types": [
             "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "package.create",
+      "confirmations": [],
+      "description": "Pack files and folders of one vault. Takes, for each of them, the right to read it and to share it.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its title for the recipient, and the name of the download. 1 to 160 characters.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "Films"
+            ]
+          },
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "At most 2000. The nearest pick on an entry's path decides: its own, else that of the closest folder above it. What the picks come to now is written down as the package's contents, at most 50000 files and folders; what is put into a picked folder later isn't in it until picks are sent again.",
+          "fields": [
+            {
+              "generator": {
+                "attrs": [
+                  "id"
+                ],
+                "entity": "fs.entry",
+                "kind": "ref",
+                "scope": "any"
+              },
+              "minimum": 0,
+              "name": "entry_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "true: taken in, with everything in it. false: left out again.",
+              "generator": {
+                "kind": "const",
+                "values": [
+                  "true"
+                ]
+              },
+              "name": "include",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "generator": {
+            "kind": "const",
+            "values": [
+              "[]"
+            ]
+          },
+          "items": "object",
+          "name": "picks",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Whom it is for, as they are greeted. At most 160 characters.",
+          "name": "recipient",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Whom it is from. At most 160 characters.",
+          "name": "sender",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Shown above the contents. At most 2000 characters.",
+          "name": "message",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "When its link stops working; null: when somebody ends it.",
+          "name": "until",
+          "one_of": [
+            {
+              "description": "Timestamp \"YYYY-MM-DD HH:MM:SS\" or ISO-8601, UTC.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Epoch seconds.",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Who may open it, with a one-time code sent to them; none: whoever has the link. At most 50.",
+          "items": "string",
+          "name": "emails",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "true: keep it to work on; its link doesn't work yet. Default true.",
+          "name": "draft",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "share_email_unavailable",
+        "identity_check_shares_not_allowed"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "share_email_unavailable",
+        "identity_check_shares_not_allowed"
+      ],
+      "response": [
+        {
+          "model": "Package",
+          "name": "package",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "null while it is a draft, and for anybody but its sender.",
+          "fields": [
+            {
+              "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+              "name": "url_path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "link",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.delete",
+      "confirmations": [],
+      "description": "Delete a package and its link. The files it was made of are not touched.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "name": "deleted",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.end",
+      "confirmations": [],
+      "description": "Its link stops working for good. The package stays in the list until it is deleted.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "name": "ended",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.get",
+      "confirmations": [],
+      "description": "One package, with what was picked for it. Only its sender sees what is in it.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "model": "Package",
+          "name": "package",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "The picks that are still there, where they are now, with all they hold now.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "entry_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "include",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "file",
+                "directory"
+              ],
+              "name": "type",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "size_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "picks",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Packed files that can't be sent any more, by their path in the package: deleted, or not readable by whoever packed them. At most 100.",
+          "items": "string",
+          "name": "missing_paths",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.link",
+      "confirmations": [],
+      "description": "Its link, to copy it again. A draft's doesn't work yet.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+          "name": "url_path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.link.replace",
+      "confirmations": [],
+      "description": "Give it a new link. The old one, and every session opened with it, stop working at once.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+          "name": "url_path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.list",
+      "confirmations": [],
+      "description": "The caller's packages, and every package of the vaults whose sharing they manage; newest first.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "Package",
+          "name": "packages",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.options",
+      "confirmations": [],
+      "description": "What this server can do for a package: whether it can confirm an address by email.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "fields": [
+            {
+              "name": "available",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "description": "Why not: no email delivery is set up (vh email), or the operator switched email-verified links off (sharing.enable_email_validated).",
+              "enum": [
+                "not_configured",
+                "disabled"
+              ],
+              "name": "reason",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "email",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.pause",
+      "confirmations": [],
+      "description": "Its link stops working, downloads that run included, until package.resume.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "name": "paused",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "public",
+      "client_timeout_ms": 30000,
+      "command": "package.public.code",
+      "confirmations": [],
+      "description": "Send a one-time code to an address. The answer is the same whether or not the package is for that address; only then is a code sent, by this server's own email. Rate limited per client address and token: 5 per 15 minutes.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The link's token, the fragment of its address.",
+          "generator": {
+            "attrs": [
+              "public_token"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "email"
+          },
+          "name": "email",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "invalid",
+        "conflict",
+        "package_unavailable",
+        "share_email_unavailable"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "conflict",
+        "package_unavailable",
+        "share_email_unavailable"
+      ],
+      "response": [
+        {
+          "name": "challenge_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Good for the package once the code is confirmed.",
+          "name": "session_token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "public",
+      "client_timeout_ms": 15000,
+      "command": "package.public.confirm",
+      "confirmations": [],
+      "description": "Confirm an address with the code that was sent to it. The session is then good for a week after it was last used. Rate limited per client address and token: 8 per 15 minutes.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The link's token, the fragment of its address.",
+          "generator": {
+            "attrs": [
+              "public_token"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "From package.public.code.",
+          "generator": {
+            "attrs": [
+              "session_token"
+            ],
+            "entity": "package_challenge",
+            "kind": "ref",
+            "scope": "own"
+          },
+          "name": "session_token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package_challenge",
+            "kind": "ref",
+            "scope": "own"
+          },
+          "name": "challenge_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The six digits from the email.",
+          "generator": {
+            "kind": "pattern",
+            "pattern": "{9}{9}{9}{9}{9}{9}"
+          },
+          "name": "code",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "invalid",
+        "package_code_refused",
+        "package_unavailable"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "package_code_refused",
+        "package_unavailable"
+      ],
+      "response": [
+        {
+          "enum": [
+            "ready",
+            "email_required"
+          ],
+          "name": "status",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Once ready. Nothing is told before.",
+          "model": "PackageForRecipient",
+          "name": "package",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "public",
+      "client_timeout_ms": 15000,
+      "command": "package.public.open",
+      "confirmations": [],
+      "description": "Open a package's link. Unknown, paused, over, ended, replaced and empty are one answer: package_unavailable. Rate limited per client address and token: 30 per 5 minutes.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The link's token, the fragment of its address.",
+          "generator": {
+            "attrs": [
+              "public_token"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Of somebody who confirmed their address in this browser before.",
+          "name": "session_token",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "invalid",
+        "package_unavailable"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "package_unavailable"
+      ],
+      "response": [
+        {
+          "enum": [
+            "ready",
+            "email_required"
+          ],
+          "name": "status",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Once ready. Nothing is told before.",
+          "model": "PackageForRecipient",
+          "name": "package",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "package.resume",
+      "confirmations": [],
+      "description": "The link of a paused package works again.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "share_email_unavailable",
+        "identity_check_shares_not_allowed"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "share_email_unavailable",
+        "identity_check_shares_not_allowed"
+      ],
+      "response": [
+        {
+          "name": "paused",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "package.update",
+      "confirmations": [],
+      "description": "Change a package: absent members are left alone. Its link stays the same. Sessions of people who may no longer open it end.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The package's id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "package",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Its title for the recipient, and the name of the download. 1 to 160 characters.",
+          "name": "name",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "At most 2000. The nearest pick on an entry's path decides: its own, else that of the closest folder above it. What the picks come to now is written down as the package's contents, at most 50000 files and folders; what is put into a picked folder later isn't in it until picks are sent again.",
+          "fields": [
+            {
+              "generator": {
+                "attrs": [
+                  "id"
+                ],
+                "entity": "fs.entry",
+                "kind": "ref",
+                "scope": "any"
+              },
+              "minimum": 0,
+              "name": "entry_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "true: taken in, with everything in it. false: left out again.",
+              "generator": {
+                "kind": "const",
+                "values": [
+                  "true"
+                ]
+              },
+              "name": "include",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "generator": {
+            "kind": "const",
+            "values": [
+              "[]"
+            ]
+          },
+          "items": "object",
+          "name": "picks",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Whom it is for, as they are greeted. At most 160 characters.",
+          "name": "recipient",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Whom it is from. At most 160 characters.",
+          "name": "sender",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Shown above the contents. At most 2000 characters.",
+          "name": "message",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "When its link stops working; null: when somebody ends it.",
+          "name": "until",
+          "one_of": [
+            {
+              "description": "Timestamp \"YYYY-MM-DD HH:MM:SS\" or ISO-8601, UTC.",
+              "name": "",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Epoch seconds.",
+              "name": "",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "required": false,
+          "types": [
+            "string",
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Who may open it, with a one-time code sent to them; none: whoever has the link. At most 50.",
+          "items": "string",
+          "name": "emails",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "false: from now on its link works. A package that was sent stays sent.",
+          "name": "draft",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "share_email_unavailable",
+        "identity_check_shares_not_allowed"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "share_email_unavailable",
+        "identity_check_shares_not_allowed"
+      ],
+      "response": [
+        {
+          "model": "Package",
+          "name": "package",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "null while it is a draft, and for anybody but its sender.",
+          "fields": [
+            {
+              "description": "/gift#<token>: append to the origin its recipient opens. The token is the credential.",
+              "name": "url_path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "link",
+          "required": true,
+          "types": [
+            "object",
+            "null"
           ]
         }
       ],
@@ -100374,5 +102011,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "985f25dce1909e6bdfe2ec2c5405c639d82e68211de0e2dff8e560bf24fdc5a1"
+  "ws_hash": "3c6aa626469585bfe55c34bfcd5594fb635353b12361c0efc9184becfd01c79c"
 }

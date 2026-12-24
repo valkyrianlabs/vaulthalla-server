@@ -40,6 +40,7 @@
 #include "protocols/ws/handler/share/Download.hpp"
 #include "protocols/ws/handler/share/Filesystem.hpp"
 #include "protocols/ws/handler/share/Links.hpp"
+#include "protocols/ws/handler/share/Packages.hpp"
 #include "protocols/ws/handler/share/Preview.hpp"
 #include "protocols/ws/handler/share/Sessions.hpp"
 #include "protocols/ws/handler/share/Upload.hpp"
@@ -74,6 +75,7 @@ void Handler::registerAllHandlers(const std::shared_ptr<Router>& r) {
     registerSharePreviewHandlers(r);
     registerShareUploadHandlers(r);
     registerLockboxHandlers(r);
+    registerPackageHandlers(r);
     registerDeviceHandlers(r);
     registerPeerHandlers(r);
     registerVaultKeyHandlers(r);
@@ -388,6 +390,7 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.download.cancel", &handler::share::Download::nativeCancel);
     r->registerPayload("fs.dir.create", &handler::fs::Storage::mkdir);
     r->registerPayload("fs.dir.list", &handler::fs::Storage::listDir);
+    r->registerPayload("fs.search", &handler::fs::Storage::search);
     r->registerPayload("fs.metadata", &handler::fs::Storage::metadata);
     r->registerPayload("fs.list", &handler::fs::Storage::list);
     r->registerPayload("fs.entry.delete", &handler::fs::Storage::remove);
@@ -635,6 +638,24 @@ void Handler::registerShareManagementHandlers(const std::shared_ptr<Router>& r) 
     r->registerPayload("share.link.update", &handler::share::Links::update);
     r->registerPayload("share.link.revoke", &handler::share::Links::revoke);
     r->registerPayload("share.link.rotate_token", &handler::share::Links::rotateToken);
+}
+
+void Handler::registerPackageHandlers(const std::shared_ptr<Router>& r) {
+    r->registerPayload("package.options", &handler::share::Packages::options);
+    r->registerPayload("package.list", &handler::share::Packages::list);
+    r->registerPayload("package.get", &handler::share::Packages::get);
+    r->registerPayload("package.create", &handler::share::Packages::create);
+    r->registerPayload("package.update", &handler::share::Packages::update);
+    r->registerPayload("package.pause", &handler::share::Packages::pause);
+    r->registerPayload("package.resume", &handler::share::Packages::resume);
+    r->registerPayload("package.end", &handler::share::Packages::end);
+    r->registerPayload("package.delete", &handler::share::Packages::remove);
+    r->registerPayload("package.link", &handler::share::Packages::link);
+    r->registerPayload("package.link.replace", &handler::share::Packages::replaceLink);
+    // The page of whoever gets one: a socket nobody is signed in on.
+    r->registerPayload("package.public.open", &handler::share::PackageVisitor::open);
+    r->registerPayload("package.public.code", &handler::share::PackageVisitor::sendCode);
+    r->registerPayload("package.public.confirm", &handler::share::PackageVisitor::confirmCode);
 }
 
 void Handler::registerShareSessionHandlers(const std::shared_ptr<Router>& r) {

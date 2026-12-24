@@ -85,6 +85,21 @@ one. It is generated only when neither exists. Downgrading below this release br
 generates a fresh plaintext pepper). Restore without the master key: the operator deletes the sealed row on purpose
 (docs/vaults/backup-and-recovery.md).
 
+## Packages ("gifts" in the console)
+
+`design/sharing/packages.md` is the spec: a feature of its own whose `share_link` row (`target_type` package, `allowed_ops` 0)
+is only the key. What must stay true:
+
+- Nothing that serves share links serves a package, and the other way round: `allowed_ops` 0 (held by
+  `share_link_package_check`), `share::LinkKind` on `Manager::resolvePublicLink`/`openPublicSession`/the email challenge, and
+  `share.link.*` answering NotFound.
+- The contents are fixed when packed (`share_package_member`); `share::packages::visit` is the one place that says what is sent
+  now, by the rights of `packed_by`. `Filesystem::rename` passes a replaced file's place on (`Package::passEntry`), next to
+  `LocalSpace::passPin`.
+- `package.public.*` are stateless on `/ws/share` (`Router::isPackageVisitorCommand`), so a linked server can ask them for its
+  visitor. One refusal, `package_unavailable`, for everything that doesn't open.
+- The token is derived (`Token::forPackage`), so a link can be copied again; only its sender may (`requireSender`).
+
 ## Open items (verified 2026-09-30)
 
 1. ~~Email-challenge codes are never delivered.~~ Fixed (#317): `startEmailChallenge` sends the code through

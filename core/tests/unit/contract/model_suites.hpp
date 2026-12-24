@@ -21,6 +21,7 @@ void checkDeviceModels(Checker& c);
 void checkVaultKeyModels(Checker& c);
 void checkHealthModels(Checker& c);
 void checkLockboxModels(Checker& c);
+void checkPackageModels(Checker& c);
 void checkOpaqueVaultModels(Checker& c);
 
 }

@@ -1,5 +1,6 @@
 import type React from 'react'
 import type { Requirement } from '@/lib/permissions'
+import { NAME } from '@/features/packages/name'
 import {
   CloudIcon,
   ArrowRightArrowLeftIcon,
@@ -7,6 +8,7 @@ import {
   FileShieldIcon,
   FolderIcon,
   GaugeHighIcon,
+  GiftIcon,
   KeySkeletonIcon,
   LinkIcon,
   LockIcon,
@@ -43,6 +45,7 @@ export const NAV: NavSection[] = [
     items: [
       { label: 'Files', href: '/files', icon: FolderIcon, keywords: 'browse upload download fs' },
       { label: 'Shares', href: '/shares', icon: ShareNodesIcon, keywords: 'links public' },
+      { label: NAME.Many, href: NAME.href, icon: GiftIcon, keywords: 'package packaged gift send files zip download link recipient' },
       // Shown with the server's lockbox.v1 capability; admin.lockbox.use sends and opens, manage_all oversees.
       {
         label: 'Lockboxes',

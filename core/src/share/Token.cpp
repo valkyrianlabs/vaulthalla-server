@@ -25,6 +25,7 @@ namespace {
 constexpr std::string_view kPublicDomain = "vh/share-token/public/v1";
 constexpr std::string_view kSessionDomain = "vh/share-token/session/v1";
 constexpr std::string_view kLockboxDomain = "vh/lockbox-token/v1";
+constexpr std::string_view kPackageSecretDomain = "vh/package-token-secret/v1";
 constexpr size_t kSecretBytes = 32;
 constexpr size_t kHashBytes = crypto_generichash_BYTES;
 
@@ -173,6 +174,17 @@ GeneratedToken Token::generate(const TokenKind kind) {
     token.secret = secret;
     token.raw = prefix_for(kind) + "_" + token.lookup_id + "_" + token.secret;
     token.hash = hashSecret(kind, token.secret);
+    return token;
+}
+
+GeneratedToken Token::forPackage(std::optional<std::string> lookupId) {
+    GeneratedToken token;
+    token.kind = TokenKind::PublicShare;
+    token.lookup_id = lookupId ? std::move(*lookupId) : vh::crypto::util::uuid4_hex();
+    const auto secret = hashForDomain(kPackageSecretDomain, token.lookup_id);
+    token.secret = vh::crypto::util::b32_crockford_encode(secret.data(), secret.size(), vh::crypto::util::Case::Lower);
+    token.raw = prefix_for(token.kind) + "_" + token.lookup_id + "_" + token.secret;
+    token.hash = hashSecret(token.kind, token.secret);
     return token;
 }
 

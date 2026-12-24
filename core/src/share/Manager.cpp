@@ -9,6 +9,7 @@
 #include "db/query/share/AuditEvent.hpp"
 #include "db/query/share/EmailChallenge.hpp"
 #include "db/query/share/Link.hpp"
+#include "db/query/share/Package.hpp"
 #include "db/query/share/Session.hpp"
 #include "db/query/share/Upload.hpp"
 #include "db/query/share/VaultRole.hpp"
@@ -193,6 +194,13 @@ public:
 
     void removeVaultRoleForShare(const std::string& shareId) override {
         db::query::share::VaultRole::removeForShare(shareId);
+    }
+
+    bool isPackageRecipient(const std::string& shareId, const std::vector<uint8_t>& emailHash) override {
+        const auto package = db::query::share::Package::get(shareId);
+        return package && std::ranges::any_of(package->emails, [&](const auto& address) {
+            return EmailChallenge::hashEmail(address) == emailHash;
+        });
     }
 
     std::shared_ptr<Session> createSession(const std::shared_ptr<Session>& session) override {
@@ -614,7 +622,22 @@ void persistRoleAssignments(
     persistRecipientAssignments(store, link, recipients);
 }
 
+[[nodiscard]] LinkKind kindOf(const Link& link) {
+    return link.target_type == TargetType::Package ? LinkKind::Package : LinkKind::Share;
+}
+
+// A key of the other kind is no key.
+void requireKind(const Link& link, const LinkKind kind) {
+    if (kindOf(link) != kind) throw ops::Denied("Invalid public share token");
+}
+
+[[nodiscard]] bool isRecipient(ShareStore& store, const Link& link, const std::vector<uint8_t>& emailHash) {
+    if (kindOf(link) == LinkKind::Package) return store.isPackageRecipient(link.id, emailHash);
+    return static_cast<bool>(store.getRecipientVaultRoleForShare(link.id, emailHash));
+}
+
 void attachScopedVaultRole(ShareStore& store, const Link& link, const Session& session, Principal& principal) {
+    if (kindOf(link) == LinkKind::Package) return;  // it may do nothing in the vault: a package is served by its packer's rights
     std::shared_ptr<rbac::role::Vault> role;
     if (link.requiresEmail() && session.email_hash) {
         role = store.getRecipientVaultRoleForShare(link.id, *session.email_hash);
@@ -741,7 +764,8 @@ void requireUploadQuota(ShareStore& store, const Link& link, const uint64_t expe
 [[nodiscard]] std::shared_ptr<Link> linkFromPublicToken(
     ShareStore& store,
     const std::string_view publicToken,
-    const std::time_t current
+    const std::time_t current,
+    const LinkKind kind
 ) {
     policy::requireEnabled();
     const auto parsed = Token::parse(publicToken);
@@ -750,6 +774,7 @@ void requireUploadQuota(ShareStore& store, const Link& link, const uint64_t expe
     auto link = store.getLinkByLookupId(parsed.lookup_id);
     if (!link || !Token::verify(link->token_hash, TokenKind::PublicShare, parsed.secret))
         throw ops::Denied("Invalid public share token");
+    requireKind(*link, kind);
     if (!link->isActive(current)) throw ops::Denied("Share link is inactive");
     policy::requireEnabled(link->access_mode);
 
@@ -768,7 +793,7 @@ void requireUploadQuota(ShareStore& store, const Link& link, const uint64_t expe
     session->share_id = link.id;
     session->session_token_lookup_id = token.lookup_id;
     session->session_token_hash = token.hash;
-    session->expires_at = now(options) + options.session_ttl_seconds;
+    session->expires_at = now(options) + (kindOf(link) == LinkKind::Package ? kPackageSessionSeconds : options.session_ttl_seconds);
     session->ip_address = ipAddress;
     session->user_agent = userAgent;
     return {store.createSession(session), token.raw};
@@ -791,8 +816,10 @@ void requireUploadQuota(ShareStore& store, const Link& link, const uint64_t expe
 }
 }
 
-Manager::Manager()
-    : Manager(std::make_shared<QueryShareStore>(), std::make_shared<DefaultShareAuthorizer>(), {}) {}
+Manager::Manager() : Manager(ManagerOptions{}) {}
+
+Manager::Manager(ManagerOptions options)
+    : Manager(std::make_shared<QueryShareStore>(), std::make_shared<DefaultShareAuthorizer>(), std::move(options)) {}
 
 Manager::Manager(
     std::shared_ptr<ShareStore> store,
@@ -849,6 +876,7 @@ CreateLinkResult Manager::createLink(const rbac::Actor& actor, CreateLinkRequest
 
 std::shared_ptr<Link> Manager::getLinkForManagement(const rbac::Actor& actor, const std::string& id) {
     auto link = requirePtr(store_->getLink(id), "Share link not found");
+    if (kindOf(*link) != LinkKind::Share) throw ops::NotFound("Share link not found");  // share::packages manages those
     requireAllowed(authorizer_->canManageLink(actor, *link), "get");
     return link;
 }
@@ -874,6 +902,7 @@ std::vector<std::shared_ptr<Link>> Manager::listLinksForVault(
 std::shared_ptr<Link> Manager::updateLink(const rbac::Actor& actor, UpdateLinkRequest request) {
     if (!request.link) throw std::invalid_argument("Share link update payload is required");
     auto existing = requirePtr(store_->getLink(request.link->id), "Share link not found");
+    if (kindOf(*existing) != LinkKind::Share) throw ops::NotFound("Share link not found");
     auto updated = std::make_shared<Link>(*request.link);
 
     updated->id = existing->id;
@@ -948,27 +977,29 @@ RotateLinkTokenResult Manager::rotateLinkToken(const rbac::Actor& actor, const s
     };
 }
 
-std::shared_ptr<Link> Manager::resolvePublicLink(const std::string_view publicToken) {
-    return linkFromPublicToken(*store_, publicToken, now(options_));
+std::shared_ptr<Link> Manager::resolvePublicLink(const std::string_view publicToken, const LinkKind kind) {
+    return linkFromPublicToken(*store_, publicToken, now(options_), kind);
 }
 
 OpenSessionResult Manager::openPublicSession(
     const std::string_view publicToken,
     const std::optional<std::string> ipAddress,
-    const std::optional<std::string> userAgent
+    const std::optional<std::string> userAgent,
+    const LinkKind kind
 ) {
     auto audit = auditEvent(std::string(kSessionOpen), AuditStatus::Success);
     audit->ip_address = ipAddress;
     audit->user_agent = userAgent;
 
     try {
-        auto link = linkFromPublicToken(*store_, publicToken, now(options_));
+        auto link = linkFromPublicToken(*store_, publicToken, now(options_), kind);
         attachLink(*audit, *link);
         const auto [session, rawSessionToken] = createSessionForLink(*store_, *link, options_, ipAddress, userAgent);
         audit->share_id = link->id;
         audit->share_session_id = session->id;
         audit->actor_type = AuditActorType::SharePrincipal;
-        store_->touchLinkAccess(link->id);
+        // A package is opened by looking at its page; this is its download.
+        if (kind == LinkKind::Share) store_->touchLinkAccess(link->id);
         store_->appendAuditEvent(audit);
         return {
             .status = link->requiresEmail() ? OpenSessionStatus::EmailRequired : OpenSessionStatus::Ready,
@@ -995,9 +1026,10 @@ StartEmailChallengeResult Manager::startEmailChallenge(StartEmailChallengeReques
         policy::requireEnabled();
         session = sessionFromToken(*store_, *request.session_token, now(options_));
         link = requirePtr(store_->getLink(session->share_id), "Share link not found");
+        requireKind(*link, request.kind);
         policy::requireEnabled(link->access_mode);
     } else {
-        link = linkFromPublicToken(*store_, *request.public_token, now(options_));
+        link = linkFromPublicToken(*store_, *request.public_token, now(options_), request.kind);
         auto created = createSessionForLink(*store_, *link, options_, request.ip_address, request.user_agent);
         session = std::move(created.first);
         rawSessionToken = std::move(created.second);
@@ -1039,7 +1071,7 @@ StartEmailChallengeResult Manager::startEmailChallenge(StartEmailChallengeReques
     // The code goes only to an address the link names (#317); any other address gets the same reply and no email, so
     // the link can't be used to mail strangers or to learn who its recipients are. A failed send is logged and audited,
     // not reported to the visitor (the reply would then differ for recipients); they can ask for a new code.
-    if (store_->getRecipientVaultRoleForShare(link->id, emailHash)) {
+    if (isRecipient(*store_, *link, emailHash)) {
         try {
             codeSender_->send(ChallengeCodeMessage{
                 .to = normalizedEmail,
@@ -1070,14 +1102,15 @@ ConfirmEmailChallengeResult Manager::confirmEmailChallenge(ConfirmEmailChallenge
     auto loadedChallenge = store_->getEmailChallenge(request.challenge_id);
     if (!loadedChallenge) throw ops::NotFound("Share email challenge not found");
 
-    if (request.session_id.empty()) throw std::invalid_argument("Share session id is required");
+    if (request.session_id.empty() && request.kind == LinkKind::Share) throw std::invalid_argument("Share session id is required");
     if (request.session_token.empty()) throw std::invalid_argument("Share session token is required");
 
     auto loadedSession = sessionFromToken(*store_, request.session_token, now(options_));
-    if (loadedSession->id != request.session_id)
+    if (!request.session_id.empty() && loadedSession->id != request.session_id)
         throw ops::Denied("Share session token does not match session");
 
     auto link = requirePtr(store_->getLink(loadedChallenge->share_id), "Share link not found");
+    requireKind(*link, request.kind);
     auto audit = auditEvent(std::string(kChallengeConfirm), AuditStatus::Success, link->id, loadedSession->id);
     audit->actor_type = AuditActorType::SharePrincipal;
     audit->ip_address = loadedChallenge->ip_address;
@@ -1093,7 +1126,7 @@ ConfirmEmailChallengeResult Manager::confirmEmailChallenge(ConfirmEmailChallenge
             throw ops::Denied("Share email challenge does not belong to session share");
         if (loadedChallenge->share_session_id && *loadedChallenge->share_session_id != loadedSession->id)
             throw ops::Denied("Share email challenge session mismatch");
-        if (!store_->getRecipientVaultRoleForShare(link->id, loadedChallenge->email_hash))
+        if (!isRecipient(*store_, *link, loadedChallenge->email_hash))
             throw ops::Denied("Share email recipient is not authorized");
         if (!loadedChallenge->canAttempt(now(options_)))
             throw ops::Conflict("Share email challenge cannot be attempted");
@@ -1156,7 +1189,8 @@ bool Manager::downloadMayContinue(const Principal& principal) const {
 }
 
 void Manager::keepDownloadSession(const Principal& principal) {
-    store_->extendSession(principal.share_session_id, now(options_) + kDownloadSessionSeconds);
+    const bool package = principal.grant.target_type == TargetType::Package;
+    store_->extendSession(principal.share_session_id, now(options_) + (package ? kPackageSessionSeconds : kDownloadSessionSeconds));
 }
 
 ScopeDecision Manager::authorize(

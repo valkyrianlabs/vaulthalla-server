@@ -28,6 +28,7 @@ import {
   FileArrowUpIcon,
   FolderOpenIcon,
   FolderPlusIcon,
+  GiftIcon,
   Grid2Icon,
   HardDriveIcon,
   HouseIcon,
@@ -77,6 +78,8 @@ export interface FileBrowserProps {
   onShare?: (target: Entry) => void
   // Console only: a link that downloads the file (a folder: its zip) straight away.
   onDownloadLink?: (target: Entry) => void
+  // Console only: puts files and folders into a new package.
+  onPack?: { label: string; start: (targets: Entry[]) => void }
   // Console only (FilesPage): opens the recovery history of a file or folder. Share pages never pass it.
   onRecoveryHistory?: (target: Entry) => void
   // Console only: what of these stays on this server's disk (FilesPage). No entries: nothing to offer.
@@ -90,7 +93,7 @@ const ROW_HEIGHT = 52
 
 const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onRecoveryHistory, serverActions, className }: FileBrowserProps) {
+export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, serverActions, className }: FileBrowserProps) {
   const current = normalizePath(path)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
@@ -248,6 +251,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
         list.push({ key: 'share', label: 'Share link…', icon: ShareNodesIcon, onSelect: () => onShare(entry) })
       if (!multi && source.caps.share && onDownloadLink)
         list.push({ key: 'download-link', label: 'Download link…', icon: LinkIcon, onSelect: () => onDownloadLink(entry) })
+      if (source.caps.share && onPack) list.push({ key: 'pack', label: onPack.label, icon: GiftIcon, onSelect: () => onPack.start(many) })
       if (!multi && onRecoveryHistory)
         list.push({ key: 'history', label: 'Recovery history…', icon: ClockIcon, onSelect: () => onRecoveryHistory(entry) })
       const server = serverActions?.(many) ?? []
@@ -286,7 +290,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
       }
       return list
     },
-    [download, onDownloadLink, onRecoveryHistory, onShare, open, remove, serverActions, source.caps.download, source.caps.mutate, source.caps.share],
+    [download, onDownloadLink, onPack, onRecoveryHistory, onShare, open, remove, serverActions, source.caps.download, source.caps.mutate, source.caps.share],
   )
 
   // ---------- selection & keyboard ----------
@@ -595,6 +599,11 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
             {source.caps.download ?
               <Button size="sm" variant="ghost" onClick={() => selectedEntries.forEach(download)}>
                 <DownloadIcon aria-hidden /> Download
+              </Button>
+            : null}
+            {source.caps.share && onPack ?
+              <Button size="sm" variant="ghost" onClick={() => onPack.start(selectedEntries)}>
+                <GiftIcon aria-hidden /> {onPack.label}
               </Button>
             : null}
             {serverMenu.length ?
