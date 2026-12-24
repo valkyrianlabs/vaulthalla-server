@@ -389,7 +389,8 @@ lingering in the session manager until the lifecycle sweep.
 
 **Envelope.** `ws::Session` checks each text frame before routing (`protocols/ws/Envelope.hpp`): unparsable text or
 a frame without a non-empty string `command` (or with a non-string `token`) is answered `parse_error` with `error`,
-`message` and the frame's requestId when it has one. Answers (`model::Response::frame()`) echo a string or integer
+`message` and the frame's requestId when it has one. Text nested past `bounded_json::kMaxDepth` is unparsable text (see
+"JSON text" under the invariants). Answers (`model::Response::frame()`) echo a string or integer
 requestId and omit empty `data`; a fault escaping the router answers `<command>.response` with status ERROR and no
 code. Payload handlers read a missing `payload` as `{}`. The contract publishes these rules as `envelope`.
 
@@ -423,7 +424,8 @@ authenticated. The super admin's initial-credential posture is advisory only: `a
 read once per page load) returns the initial password file path for `admin` while the generated password is in use
 and the file exists; the web shows `InitialPasswordWarning`. Credential lifecycle: `core/auth/Bootstrap.hpp`
 (see "Super-admin initial credential" below). `auth.login` is rate-limited per IP + account
-(`ShareRateLimit.cpp`). The Router's debug log redacts credentials (`LogRedaction.cpp`); never log a raw ws message.
+(`ShareRateLimit.cpp`). The Router's debug log redacts credentials (`LogRedaction.cpp`), and builds the redacted
+copy only when the `ws` logger writes debug lines; never log a raw ws message.
 Refused requests (unauthorized, rate limited) warn once per client + command per 60s and count the rest
 (`RefusalLogThrottle`, bounded map + overflow bucket, summary "suppressed N more in Ns"); per-request detail is
 debug only, and client-invented command names share one label so they can't mint a warning each (#135).
@@ -2423,7 +2425,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 
 ## Subsystem directory map (`core/src`, mirrored in `core/include`)
 
-`auth` sessions/tokens · `aws` IAM Roles Anywhere sessions and the node's AWS authority (`aws-roles-anywhere.md`) · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
+`json` the JSON parser with its nesting limit (header only) · `auth` sessions/tokens · `aws` IAM Roles Anywhere sessions and the node's AWS authority (`aws-roles-anywhere.md`) · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
 key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` the identity cache and loader (`Manager`; the user/group models are `rbac/identities/`) ·
 `log` spdlog registries + rotation · `notifications` operator emails · `preview` the preview contract (`contract/`,
 below), in-memory renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
@@ -2702,6 +2704,12 @@ subject's assignment; both `vh vault role override ...` and ws `role.vault.overr
 
 ## Subsystem invariants (enforced in code, keep them)
 
+- **JSON text** becomes a document only through `vh::bounded_json::parse` / `tryParse` (`core/include/json/Bounded.hpp`),
+  which refuse more than 64 levels of nesting (`TooDeep`, a `json::exception`, so callers treat it as malformed text).
+  The limit is a scan of the text and not nlohmann's parser callback: in 3.12 the callback parser walks the whole parent
+  container at the end of every object in it (80,000 empty objects in one array: 11 s instead of 6 ms). `core/src/db`
+  reads its own columns with plain `json::parse`; the exceptions elsewhere are listed with their reasons in
+  `tools/contracts/test_bounded_json_contract.py`.
 - **Audit trail (#323, migration 117).** Everything written to `log::Registry::audit()` also enters the hash-chained
   `audit_event` table through `audit::makeChainSink()` → `audit::Trail` (an `AsyncService`, first to start and last to
   stop). Writers never touch the DB: the sink only queues (bounded; overflow becomes one `audit.gap` event). Use

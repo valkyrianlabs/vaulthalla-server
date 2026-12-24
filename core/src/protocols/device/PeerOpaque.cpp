@@ -1,6 +1,7 @@
 #include "protocols/device/PeerOpaque.hpp"
 
 #include "db/query/peer/Peer.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "mirror/opaque/Offer.hpp"
 #include "mirror/opaque/Orphans.hpp"
@@ -195,7 +196,7 @@ std::optional<uint64_t> number(const std::string& text) {
 
 std::optional<std::vector<store::ObjectId>> parseIntroduces(const std::string& text) {
     try {
-        const auto j = nlohmann::json::parse(text);
+        const auto j = vh::bounded_json::parse(text);
         if (!j.is_array()) return std::nullopt;
         std::vector<store::ObjectId> ids;
         ids.reserve(j.size());

@@ -7,6 +7,7 @@
 #include "rbac/Actor.hpp"
 #include "rbac/fs/Visibility.hpp"
 #include "runtime/Deps.hpp"
+#include "share/Package.hpp"
 #include "share/Principal.hpp"
 #include "share/Scope.hpp"
 #include "share/TargetResolver.hpp"
@@ -867,6 +868,20 @@ std::vector<Member> plan(const access::Caller& caller, const access::Target& roo
     } else {
         planHuman(members, caller, root, root.entry);
     }
+    return members;
+}
+
+static_assert(share::kMaxPackageMembers <= kMaxEntries);
+
+std::vector<Member> plan(const share::PackageContents& contents) {
+    std::vector<Member> members;
+    members.reserve(contents.members.size());
+    for (const auto& item : contents.members)
+        members.push_back({.name = safeName(item.path, !item.file),
+                           .size = item.file ? static_cast<uint64_t>(item.file->size_bytes) : 0,
+                           .mtime = item.modified,
+                           .directory = !item.file,
+                           .file = item.file});
     return members;
 }
 

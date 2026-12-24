@@ -1,3 +1,4 @@
+#include "json/Bounded.hpp"
 #include "protocols/shell/commands/vault.hpp"
 #include "ops/CloudStorage.hpp"
 #include "protocols/shell/util/runOp.hpp"
@@ -293,12 +294,13 @@ namespace {
                 if (record.contains("s3")) records.push_back(record);
                 else if (record.contains("body") && record.at("body").is_string()) {
                     try {
-                        collectS3EventRecords(nlohmann::json::parse(record.at("body").get<std::string>()), records);
+                        collectS3EventRecords(vh::bounded_json::parse(record.at("body").get<std::string>()), records);
                     } catch (...) {}
                 } else if (record.contains("Sns") && record.at("Sns").contains("Message") &&
                            record.at("Sns").at("Message").is_string()) {
                     try {
-                        collectS3EventRecords(nlohmann::json::parse(record.at("Sns").at("Message").get<std::string>()), records);
+                        const auto message = record.at("Sns").at("Message").get<std::string>();
+                        collectS3EventRecords(vh::bounded_json::parse(message), records);
                     } catch (...) {}
                 }
             }
@@ -313,7 +315,7 @@ namespace {
     std::vector<std::string> readS3EventRecords(const std::filesystem::path& filePath) {
         std::ifstream input(filePath);
         if (!input) throw std::runtime_error("unable to open S3 event JSON: " + filePath.string());
-        const auto payload = nlohmann::json::parse(input);
+        const auto payload = vh::bounded_json::parse(input);
         std::vector<nlohmann::json> records;
         collectS3EventRecords(payload, records);
         std::vector<std::string> out;

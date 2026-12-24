@@ -3,9 +3,13 @@
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
+#include "ops/Error.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
+#include "share/Link.hpp"
+#include "share/Packages.hpp"
+#include "share/Principal.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ContentChecksum.hpp"
 #include "storage/Engine.hpp"
@@ -29,8 +33,6 @@ namespace {
 
 using Presence = storage::CloudEngine::Presence;
 
-constexpr std::string_view kShareDownload = "share.download.http";
-
 // On a HEAD: whether the bytes come at once ("yes"), or only after this server downloaded the file from a bucket ("no",
 // "arriving" while it does). The console asks before it opens or downloads a file, and says so.
 template <class Response>
@@ -39,15 +41,16 @@ void sayPresence(Response& res, const Presence presence) {
             presence == Presence::Here ? "yes" : presence == Presence::Arriving ? "arriving" : "no");
 }
 
-[[nodiscard]] model::preview::Response directory(const request& req, const access::Caller& caller,
-                                                 const access::Target& target) {
-    const auto name = target.entry->name.empty() ? std::string{"download"} : target.entry->name;
-    auto filename = name;
-    if (!filename.ends_with(".zip")) filename += ".zip";
+// The event a download of this target is recorded as, when a share is behind it.
+[[nodiscard]] std::string_view downloadEvent(const access::Target& target) {
+    return target.share ? target.share->downloadEvent : std::string_view{};
+}
 
-    // The walk authorizes every entry and fixes names and sizes; no file byte is read until the body is pulled.
-    // HEAD stops here, with the exact length (STORE + known plaintext sizes) and the same refusals as GET.
-    auto members = archive::plan(caller, target);
+// `members` of the target's vault as one ZIP. No file byte is read until the body is pulled. HEAD stops here, with the
+// exact length (STORE + known plaintext sizes) and the same refusals as GET.
+[[nodiscard]] model::preview::Response zip(const request& req, const access::Caller& caller, const access::Target& target,
+                                           std::vector<archive::Member> members, std::string filename) {
+    if (!filename.ends_with(".zip")) filename += ".zip";
     auto presence = Presence::Here;
     // An archived file would break the ZIP off in the middle: refuse before the first byte.
     if (const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(target.engine)) {
@@ -68,11 +71,12 @@ void sayPresence(Response& res, const Presence presence) {
     spec.cacheControl = "no-store";
     spec.extraHeaders.emplace_back("X-Content-Type-Options", "nosniff");
     spec.admit = [&](const bool startsAtZero) {
-        if (target.share) return access::recordShareAccess(target, kShareDownload, true, std::nullopt, !startsAtZero);
+        if (target.share)
+            return access::recordShareAccess(target, downloadEvent(target), true, std::nullopt, !startsAtZero);
         access::recordHumanAccess(caller, target, "download.archive");
         return true;
     };
-    spec.mayContinue = access::shareDownloadGuard(target, kShareDownload);
+    spec.mayContinue = access::shareDownloadGuard(target, downloadEvent(target));
     spec.openRange = [&](const uint64_t offset, const uint64_t length) {
         const auto open = [engine = target.engine](const archive::Member& member) {
             return std::shared_ptr<storage::PlaintextReader>(engine->openPlaintextReader(member.file));
@@ -93,6 +97,13 @@ void sayPresence(Response& res, const Presence presence) {
     if (req.method() == verb::head && !target.share)
         std::visit([&](auto& res) { sayPresence(res, presence); }, response);
     return response;
+}
+
+[[nodiscard]] model::preview::Response directory(const request& req, const access::Caller& caller,
+                                                 const access::Target& target) {
+    // The walk authorizes every entry and fixes names and sizes.
+    return zip(req, caller, target, archive::plan(caller, target),
+               target.entry->name.empty() ? std::string{"download"} : target.entry->name);
 }
 
 [[nodiscard]] model::preview::Response serveFile(const request& req, const access::Caller& caller,
@@ -124,11 +135,11 @@ void sayPresence(Response& res, const Presence presence) {
     spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
         return engine->openPlaintextReader(file);
     };
-    if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved, kShareDownload);
+    if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved, downloadEvent(resolved));
     spec.admit = [resolved, caller, inlineDisposition](const bool startsAtZero) {
         if (resolved.share)
-            return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : kShareDownload, true,
-                                             resolved.file->size_bytes, !inlineDisposition && !startsAtZero);
+            return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : downloadEvent(resolved),
+                                             true, resolved.file->size_bytes, !inlineDisposition && !startsAtZero);
         access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
         return true;
     };
@@ -178,35 +189,69 @@ model::preview::Response content(request&& req) {
     }
 }
 
-model::preview::Response directLink(request&& req) {
+namespace {
+
+// GET <path>?t=<token>, opened in a browser's address bar or by a plain link: `answer` gets the token, and every refusal
+// is a line of text.
+template <typename Answer>
+[[nodiscard]] model::preview::Response tokenLink(request&& req, const std::string_view path, Answer&& answer) {
     const auto params = access::parseQuery(std::string(req.target()));
     // The token is the whole credential: nothing past here (error logs included) sees it in the request target.
-    req.target("/download/link");
+    req.target(path);
     try {
         const auto token = params.find("t");
         if (token == params.end() || token->second.empty()) throw access::LinkUnavailable("no token");
-        const auto caller = access::authenticateDirectLink(req, token->second);
-        const auto resolved = access::resolve(caller, {{"share", "1"}, {"path", "/"}}, access::Need::Download,
-                                              access::Expect::Any);
-        auto response = resolved.file ? serveFile(req, caller, resolved, false) : directory(req, caller, resolved);
+        auto response = answer(token->second);
         std::visit([](auto& res) { res.set("X-Robots-Tag", "noindex, nofollow"); }, response);
         return response;
     } catch (const access::TooManyRequests& e) {
         return plainText(req, status::too_many_requests, std::string(e.what()) + "\n");
     } catch (const access::LinkUnavailable& e) {
-        log::Registry::http()->debug("[DirectLink] refused: {}", e.what());
+        log::Registry::http()->debug("[{}] refused: {}", path, e.what());
         return plainText(req, status::not_found, kLinkUnavailable);
     } catch (const access::Forbidden& e) {
-        log::Registry::http()->debug("[DirectLink] refused: {}", e.what());
+        log::Registry::http()->debug("[{}] refused: {}", path, e.what());
         return plainText(req, status::not_found, kLinkUnavailable);
     } catch (const access::NotFound&) {
         return plainText(req, status::not_found, kLinkUnavailable);
     } catch (const storage::ContentArchived& e) {
-        log::Registry::http()->info("[DirectLink] {}", e.what());
+        log::Registry::http()->info("[{}] {}", path, e.what());
         return plainText(req, status::conflict, kLinkArchived);
     } catch (const std::exception& e) {
         return errorFor(req, e);
     }
+}
+
+}
+
+model::preview::Response directLink(request&& req) {
+    return tokenLink(std::move(req), "/download/link", [&](const std::string& token) {
+        const auto caller = access::authenticateDirectLink(req, token);
+        const auto resolved = access::resolve(caller, {{"share", "1"}, {"path", "/"}}, access::Need::Download,
+                                              access::Expect::Any);
+        return resolved.file ? serveFile(req, caller, resolved, false) : directory(req, caller, resolved);
+    });
+}
+
+model::preview::Response package(request&& req) {
+    return tokenLink(std::move(req), "/download/package", [&](const std::string& token) {
+        auto target = access::authenticatePackage(req, token);
+        share::packages::Visit visit;
+        try {
+            visit = share::packages::visit(target.share->principal->share_id);
+        } catch (const ops::Refused& e) {
+            throw access::LinkUnavailable(e.what());
+        }
+        auto filename = visit.contents.filename(*visit.package->link->name);
+        if (const auto* only = visit.contents.single()) {
+            // Under the name it was packed with.
+            target.file = std::make_shared<fs::model::File>(*only->file);
+            target.file->name = std::move(filename);
+            target.entry = target.file;
+            return serveFile(req, {}, target, false);
+        }
+        return zip(req, {}, target, archive::plan(visit.contents), std::move(filename));
+    });
 }
 
 }

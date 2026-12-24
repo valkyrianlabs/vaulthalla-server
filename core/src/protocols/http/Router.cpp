@@ -2,6 +2,7 @@
 
 #include "auth/session/Manager.hpp"
 #include "config/Registry.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "protocols/cookie.hpp"
 #include "protocols/http/Access.hpp"
@@ -106,7 +107,7 @@ namespace {
 
 [[nodiscard]] nlohmann::json parseJsonBody(const vh::protocols::http::request& req) {
     if (req.body().empty()) return nlohmann::json::object();
-    return nlohmann::json::parse(req.body());
+    return vh::bounded_json::parse(req.body());
 }
 
 [[nodiscard]] std::vector<std::string> splitRoutePath(std::string target) {
@@ -157,6 +158,7 @@ Response Router::route(request&& req) {
     if (target.starts_with("/preview")) return handlePreview(std::move(req));
     if (target.starts_with("/download/conflict")) return handler::conflictSide(std::move(req));
     if (target == "/download/link" || target.starts_with("/download/link?")) return handler::directLink(std::move(req));
+    if (target == "/download/package" || target.starts_with("/download/package?")) return handler::package(std::move(req));
     if (target.starts_with("/download")) return handleDownload(std::move(req));
 
     return makeErrorResponse(req, "Not found", status::not_found);

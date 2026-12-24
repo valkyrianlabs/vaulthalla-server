@@ -7,7 +7,7 @@ export const config = {
   matcher: ['/((?!api|_next|favicon.ico|robots.txt|sitemap.xml).*)'],
 }
 
-const PUBLIC_PATH_PREFIXES = ['/login', '/share', '/lockbox']
+const PUBLIC_PATH_PREFIXES = ['/login', '/share', '/gift', '/lockbox']
 const PUBLIC_FILES = new Set(['/favicon.ico', '/robots.txt', '/sitemap.xml'])
 const STATIC_ASSET_PATTERN = /\.(?:avif|css|gif|ico|jpeg|jpg|js|json|map|png|svg|txt|webmanifest|webp|woff|woff2)$/i
 

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '985f25dce1909e6bdfe2ec2c5405c639d82e68211de0e2dff8e560bf24fdc5a1'
+export const WS_CONTRACT_HASH = '56b62c5ac06f95d6536ccfab48a5e9dcb1e6c8aa7339e9bc0add9f326cc170e6'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '9ff6726512d330040248bb7eac3645c2fdfd2f6e59161f5ab9201878a65f8750'
+export const WS_MODELS_HASH = 'd42118032bbf4ceb2e7906357d9990646eec71657efc2d80e4fb844b926c8140'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -42,6 +42,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'http.upload.content',
   'http.upload.resumable',
   'lockbox.v1',
+  'packages.v1',
   'ws.envelope.optional_payload',
 ]
 
@@ -1517,6 +1518,49 @@ export interface WsModels {
     alerting: WsModels['OperatorEmailAlertingConfig']
     weekly_digest: WsModels['OperatorEmailDigestConfig']
     security_alerts: WsModels['OperatorEmailSecurityAlertsConfig']
+  }
+  /**
+   * A package as the people who send it, or manage sharing in its vault, see it. Never carries its token
+   * (package.link does).
+   */
+  'Package': {
+    id: string
+    vault_id: number
+    name: string
+    recipient: string
+    sender: string
+    message: string | null
+    state: 'draft' | 'active' | 'paused' | 'expired' | 'ended'
+    until: string | null
+    emails: string[]
+    items: { name: string; type: 'file' | 'directory'; files: number; size_bytes: number }[]
+    files: number
+    size_bytes: number
+    missing: number
+    changed: number
+    moved: number
+    opens: number
+    downloads: number
+    last_download_at: string | null
+    created_at: string
+    packed_at: string
+    owner: string
+    mine: boolean
+  }
+  /**
+   * A package as the person it is for sees it: nothing about the vault, and nothing outside the package.
+   */
+  'PackageForRecipient': {
+    name: string
+    recipient: string
+    sender: string
+    message: string
+    until: string | null
+    items: { name: string; type: 'file' | 'directory'; files: number; size_bytes: number }[]
+    files: number
+    size_bytes: number
+    filename: string
+    download_path: string
   }
   /**
    * One permission (rbac::permission::to_json(Permission), vl-rbac's src/rbac/permission/Permission.cpp).
@@ -6566,6 +6610,15 @@ export interface WsContract {
     response: { vault: string; path: string; entry: WsModels['FsEntryBase'] } | { path: string; entry: WsModels['ShareEntry'] }
   }
   /**
+   * Find a vault's files and folders by name: every word of the query must be in the name, whatever the case.
+   * Finds what a walk through the folders would show the caller (Lookup on the entry, List on its folder), by
+   * name.
+   */
+  'fs.search': {
+    payload: { vault_id: number; query: string; limit?: number }
+    response: { entries: WsModels['FsEntry'][]; more: boolean }
+  }
+  /**
    * Abort the session's active ws upload.
    */
   'fs.upload.cancel': {
@@ -8785,6 +8838,146 @@ export interface WsContract {
         set_at: number | null
       }
     }
+  }
+  /**
+   * Pack files and folders of one vault. Takes, for each of them, the right to read it and to share it.
+   */
+  'package.create': {
+    payload: {
+      vault_id: number
+      name: string
+      picks: { entry_id: number; include: boolean }[]
+      recipient?: string
+      sender?: string
+      message?: string
+      until?: string | number | null
+      emails?: string[]
+      draft?: boolean
+    }
+    response: { package: WsModels['Package']; link: { url_path: string } | null }
+  }
+  /**
+   * Delete a package and its link. The files it was made of are not touched.
+   */
+  'package.delete': {
+    payload: { id: string }
+    response: { deleted: boolean }
+  }
+  /**
+   * Its link stops working for good. The package stays in the list until it is deleted.
+   */
+  'package.end': {
+    payload: { id: string }
+    response: { ended: boolean }
+  }
+  /**
+   * One package, with what was picked for it. Only its sender sees what is in it. A vault that needs an
+   * identity check asks its sender for it.
+   */
+  'package.get': {
+    payload: { id: string }
+    response: {
+      package: WsModels['Package']
+      picks: {
+        entry_id: number
+        include: boolean
+        name: string
+        path: string
+        type: 'file' | 'directory'
+        files: number
+        size_bytes: number
+      }[]
+      missing_paths: string[]
+      changed_paths: string[]
+      moved_paths: { path: string; to: string }[]
+      added: number
+      added_paths: string[]
+    }
+  }
+  /**
+   * Its link, to copy it again. A draft's doesn't work yet.
+   */
+  'package.link': {
+    payload: { id: string }
+    response: { url_path: string }
+  }
+  /**
+   * Give it a new link. The old one, and every session opened with it, stop working at once.
+   */
+  'package.link.replace': {
+    payload: { id: string }
+    response: { url_path: string }
+  }
+  /**
+   * The caller's packages, and every package of the vaults whose sharing they manage; newest first.
+   */
+  'package.list': {
+    payload: Record<string, never>
+    response: { packages: WsModels['Package'][] }
+  }
+  /**
+   * What this server can do for a package: whether it can confirm an address by email.
+   */
+  'package.options': {
+    payload: Record<string, never>
+    response: { email: { available: boolean; reason: 'not_configured' | 'disabled' | null } }
+  }
+  /**
+   * Its link stops working, downloads that run included, until its sender resumes it (package.resume).
+   */
+  'package.pause': {
+    payload: { id: string }
+    response: { paused: boolean }
+  }
+  /**
+   * Send a one-time code to an address. The answer is the same whether or not the package is for that
+   * address; only then is a code sent, by this server's own email. Rate limited per client address and token:
+   * 5 per 15 minutes.
+   */
+  'package.public.code': {
+    payload: { token: string; email: string }
+    response: { challenge_id: string; session_token: string }
+  }
+  /**
+   * Confirm an address with the code that was sent to it. The session is then good for a week after it was
+   * last used. Rate limited per client address and token: 8 per 15 minutes.
+   */
+  'package.public.confirm': {
+    payload: { token: string; session_token: string; challenge_id: string; code: string }
+    response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
+  }
+  /**
+   * Open a package's link. Unknown, paused, over, ended, replaced and empty are one answer:
+   * package_unavailable. Rate limited per client address and token: 30 per 5 minutes.
+   */
+  'package.public.open': {
+    payload: { token: string; session_token?: string }
+    response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
+  }
+  /**
+   * The link of a paused package works again. Its sender only, who needs the right to share the files still.
+   */
+  'package.resume': {
+    payload: { id: string }
+    response: { paused: boolean }
+  }
+  /**
+   * Change a package: absent members are left alone. Its link stays the same. Sessions of people who may no
+   * longer open it end.
+   */
+  'package.update': {
+    payload: {
+      id: string
+      name?: string
+      picks?: { entry_id: number; include: boolean }[]
+      recipient?: string
+      sender?: string
+      message?: string
+      until?: string | number | null
+      emails?: string[]
+      draft?: boolean
+    }
+    response: { package: WsModels['Package']; link: { url_path: string } | null }
   }
   /**
    * Where the sender can be reached (its device listener's advertisement); answers the receiver's. Each side
@@ -13142,6 +13335,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'fs.local.job.stop',
   'fs.local.status',
   'fs.metadata',
+  'fs.search',
   'fs.upload.cancel',
   'fs.upload.finish',
   'fs.upload.start',
@@ -13220,6 +13414,20 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'mirror.switch',
   'mirror.takeover',
   'mirror.versions.set',
+  'package.create',
+  'package.delete',
+  'package.end',
+  'package.get',
+  'package.link',
+  'package.link.replace',
+  'package.list',
+  'package.options',
+  'package.pause',
+  'package.public.code',
+  'package.public.confirm',
+  'package.public.open',
+  'package.resume',
+  'package.update',
   'peer.endpoints',
   'peer.get',
   'peer.hello',
@@ -13662,11 +13870,15 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'fs.keep.set': 180000,
   'fs.list': 30000,
   'fs.local.status': 180000,
+  'fs.search': 30000,
   'fs.upload.finish': 180000,
   'fs.upload.start': 30000,
   'mirror.relink.apply': 180000,
   'mirror.relink.compare': 120000,
   'mirror.switch': 60000,
+  'package.create': 60000,
+  'package.public.code': 30000,
+  'package.update': 60000,
   'peer.mirror.key': 30000,
   'peer.mirror.keys': 60000,
   'peer.mirror.relink.prepare': 120000,

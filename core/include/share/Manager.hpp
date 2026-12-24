@@ -141,6 +141,8 @@ public:
         throw std::logic_error("Share recipient replacement store is unavailable");
     }
     virtual void removeVaultRoleForShare(const std::string&) {}
+    // Whether the package `shareId` opens is for the person with this address (EmailChallenge::hashEmail).
+    virtual bool isPackageRecipient(const std::string&, const std::vector<uint8_t>&) { return false; }
 
     virtual std::shared_ptr<Session> createSession(const std::shared_ptr<Session>& session) = 0;
     virtual std::shared_ptr<Session> getSession(const std::string& id) = 0;
@@ -231,6 +233,10 @@ inline constexpr std::string_view kPublicSharePath = "/share#";
 // must send the token, so it travels in the query, which the packaged nginx site never logs (#327).
 inline constexpr std::string_view kDirectDownloadPath = "/download/link?t=";
 
+// Where a package opens (the web console's page for its recipient), and where it is downloaded; the tokens travel as above.
+inline constexpr std::string_view kPackagePath = "/gift#";
+inline constexpr std::string_view kPackageDownloadPath = "/download/package?t=";
+
 // How long after its last byte an interrupted share download can be continued (a day).
 inline constexpr std::time_t kDownloadSessionSeconds = 24 * 3600;
 
@@ -252,6 +258,9 @@ struct RotateLinkTokenResult {
     std::string public_url_path;
 };
 
+// What a public token is presented for. The key of a package opens no share, and a share's no package.
+enum class LinkKind { Share, Package };
+
 enum class OpenSessionStatus { Ready, EmailRequired };
 
 struct OpenSessionResult {
@@ -269,6 +278,7 @@ struct StartEmailChallengeRequest {
     std::string email;
     std::optional<std::string> ip_address;
     std::optional<std::string> user_agent;
+    LinkKind kind{LinkKind::Share};
 };
 
 struct StartEmailChallengeResult {
@@ -284,6 +294,7 @@ struct ConfirmEmailChallengeRequest {
     std::string session_id;
     std::string session_token;
     std::string code;
+    LinkKind kind{LinkKind::Share};
 };
 
 struct ConfirmEmailChallengeResult {
@@ -344,6 +355,7 @@ struct StaleUploadSweepResult {
 class Manager {
 public:
     Manager();
+    explicit Manager(ManagerOptions options);
     Manager(
         std::shared_ptr<ShareStore> store,
         std::shared_ptr<ShareAuthorizer> authorizer,
@@ -365,11 +377,12 @@ public:
     void revokeLink(const rbac::Actor& actor, const std::string& id);
     [[nodiscard]] RotateLinkTokenResult rotateLinkToken(const rbac::Actor& actor, const std::string& id);
 
-    [[nodiscard]] std::shared_ptr<Link> resolvePublicLink(std::string_view publicToken);
+    [[nodiscard]] std::shared_ptr<Link> resolvePublicLink(std::string_view publicToken, LinkKind kind = LinkKind::Share);
     [[nodiscard]] OpenSessionResult openPublicSession(
         std::string_view publicToken,
         std::optional<std::string> ipAddress = std::nullopt,
-        std::optional<std::string> userAgent = std::nullopt
+        std::optional<std::string> userAgent = std::nullopt,
+        LinkKind kind = LinkKind::Share
     );
     [[nodiscard]] StartEmailChallengeResult startEmailChallenge(StartEmailChallengeRequest request);
     [[nodiscard]] ConfirmEmailChallengeResult confirmEmailChallenge(ConfirmEmailChallengeRequest request);
@@ -381,8 +394,8 @@ public:
     // Whether a download that already runs may go on: not once its link was revoked, disabled or rotated, its session
     // revoked, or sharing switched off. One that merely expired meanwhile may finish.
     [[nodiscard]] bool downloadMayContinue(const Principal& principal) const;
-    // Keeps the visitor's session open for a day from now (within the link's expiry), so that a long download that breaks
-    // off can be continued.
+    // Keeps the visitor's session open for a day from now, a package's for a week (within the link's expiry), so that a
+    // long download that breaks off can be continued.
     void keepDownloadSession(const Principal& principal);
     [[nodiscard]] ScopeDecision authorize(
         const Principal& principal,

@@ -51,10 +51,11 @@
 
 namespace vh::protocols::http {
 namespace {
-// A target for the log: a direct download link's query is its bearer token.
+// A target for the log: the query of a download that needs no cookie is its bearer token.
 [[nodiscard]] std::string_view redactedTarget(const std::string_view target) {
-    constexpr std::string_view kLink = "/download/link";
-    return target.starts_with(kLink) ? kLink : target;
+    for (const std::string_view link : {"/download/link", "/download/package"})
+        if (target.starts_with(link)) return link;
+    return target;
 }
 
 constexpr std::size_t kReadBufferBytes = 64u * 1024u;

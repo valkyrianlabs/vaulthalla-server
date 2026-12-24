@@ -40,6 +40,7 @@
 #include "vault/model/S3Vault.hpp"
 #include "db/query/fs/AssignedUid.hpp"
 #include "db/query/mirror/Contents.hpp"
+#include "db/query/share/Package.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/submit/Local.hpp"
 
@@ -1609,7 +1610,10 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                 } else {
                     const auto uid = user ? std::optional<unsigned int>(user->id) : std::nullopt;
                     if (keptReplaced) keptReplaced->attach(txn);
-                    if (!entry->isDirectory()) db::query::fs::LocalSpace::passPin(txn, replaced->id, entry->id);
+                    if (!entry->isDirectory()) {
+                        db::query::fs::LocalSpace::passPin(txn, replaced->id, entry->id);
+                        db::query::share::Package::passEntry(txn, replaced->id, entry->id);
+                    }
                     db::query::fs::File::markFileAsTrashed(txn, uid, replaced->id, replaced->backing_path);
                 }
             }

@@ -12,6 +12,7 @@
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "fs/ops/file.hpp"
+#include "log/Redact.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "mirror/Contents.hpp"

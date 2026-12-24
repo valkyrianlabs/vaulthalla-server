@@ -30,6 +30,7 @@ std::vector<WsModel> deviceModels();
 std::vector<WsModel> vaultKeyModels();
 std::vector<WsModel> healthModels();
 std::vector<WsModel> lockboxModels();
+std::vector<WsModel> packageModels();
 std::vector<WsModel> opaqueVaultModels();
 
 }

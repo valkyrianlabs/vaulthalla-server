@@ -148,6 +148,15 @@ bool Router::isPublicShareCommand(const std::string_view command) {
     return containsCommand(commands, command);
 }
 
+bool Router::isPackageVisitorCommand(const std::string_view command) {
+    constexpr std::array commands{
+        std::string_view{"package.public.open"},
+        std::string_view{"package.public.code"},
+        std::string_view{"package.public.confirm"}
+    };
+    return containsCommand(commands, command);
+}
+
 bool Router::isShareFilesystemCommand(const std::string_view command) {
     constexpr std::array commands{
         std::string_view{"share.fs.metadata"},
@@ -211,6 +220,7 @@ bool Router::isShareUploadCommand(const std::string_view command) {
 
 bool Router::isShareModeCommand(const std::string_view command) {
     return isPublicShareCommand(command) ||
+           isPackageVisitorCommand(command) ||
            isShareFilesystemCommand(command) ||
            isShareNativeFilesystemCommand(command) ||
            isShareNativeDownloadCommand(command) ||
@@ -443,8 +453,8 @@ Router::CommandAuthDecision Router::classifyCommand(const std::string_view comma
         // #361: a device never answers an approval request (its own or another device's): a person does, in the web
         // console. (The handlers refuse it too.)
         if (command.starts_with("auth.approval.")) return CommandAuthDecision::Deny;
-        if (isPublicShareCommand(command) || isShareFilesystemCommand(command) || isShareDownloadCommand(command) ||
-            isSharePreviewCommand(command) || isShareUploadCommand(command))
+        if (isPublicShareCommand(command) || isPackageVisitorCommand(command) || isShareFilesystemCommand(command) ||
+            isShareDownloadCommand(command) || isSharePreviewCommand(command) || isShareUploadCommand(command))
             return CommandAuthDecision::Deny;
         return CommandAuthDecision::Allow;
     }
@@ -453,7 +463,8 @@ Router::CommandAuthDecision Router::classifyCommand(const std::string_view comma
         return CommandAuthDecision::Deny;
 
     if (session.isSharePending()) {
-        return isPublicShareCommand(command) ? CommandAuthDecision::Allow : CommandAuthDecision::Deny;
+        return isPublicShareCommand(command) || isPackageVisitorCommand(command) ? CommandAuthDecision::Allow
+                                                                                 : CommandAuthDecision::Deny;
     }
 
     if (session.isShareMode()) {
@@ -470,6 +481,7 @@ Router::CommandAuthDecision Router::classifyCommand(const std::string_view comma
         if (session.user->systemOnly() || !session.user->authorizing()) return CommandAuthDecision::Deny;
 
         if (isPublicShareCommand(command) ||
+            isPackageVisitorCommand(command) ||
             isShareFilesystemCommand(command) ||
             isShareDownloadCommand(command) ||
             isSharePreviewCommand(command) ||
@@ -479,7 +491,8 @@ Router::CommandAuthDecision Router::classifyCommand(const std::string_view comma
         return CommandAuthDecision::RequireHumanAuth;
     }
 
-    if (isSessionLifecycleCommand(command) || isPublicShareCommand(command)) return CommandAuthDecision::Allow;
+    if (isSessionLifecycleCommand(command) || isPublicShareCommand(command) || isPackageVisitorCommand(command))
+        return CommandAuthDecision::Allow;
     return CommandAuthDecision::Deny;
 }
 
@@ -495,7 +508,9 @@ void Router::routeMessage(json&& msg, const SessionPtr& session) {
             return;
         }
 
-        log::Registry::ws()->debug("[Router] Routing message: {}", redactForLog(msg).dump());
+        // The redacted copy is a second message in memory: only made for a line that is written.
+        if (const auto logger = log::Registry::ws(); logger->should_log(spdlog::level::debug))
+            logger->debug("[Router] Routing message: {}", redactForLog(msg).dump());
 
         if (const auto problem = envelope::problem(msg)) throw std::invalid_argument(*problem);
         auto command = msg.at("command").get<std::string>();
@@ -557,7 +572,8 @@ void Router::routeMessage(json&& msg, const SessionPtr& session) {
         if (!rateLimit.allowed) {
             // The limiter covers auth.login and the lockbox page as well as share traffic: say "share" only for share
             // traffic.
-            const bool shareTraffic = command.starts_with("share.") || session->isShareMode();
+            const bool shareTraffic = command.starts_with("share.") || isPackageVisitorCommand(command) ||
+                                      session->isShareMode();
             const bool lockboxTraffic = session->isLockboxPublic();
             logRefusal(fmt::format("{} '{}' for client {}",
                                    shareTraffic ? "Share rate limited" : lockboxTraffic ? "Lockbox rate limited" : "Rate limited",

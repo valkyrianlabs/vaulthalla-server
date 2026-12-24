@@ -7,6 +7,7 @@
 #include "auth/stepup/StepUp.hpp"
 
 #include "db/query/recovery/ObjectVersion.hpp"
+#include "json/Bounded.hpp"
 #include "ops/RecoveryAccess.hpp"
 #include "db/query/recovery/Plan.hpp"
 #include "db/query/upstream/Bucket.hpp"
@@ -202,7 +203,7 @@ nlohmann::json rpSummary(const rec::Plan& plan) {
 
 rec::Plan rpPlanFromRow(const rq::PlanRow& row) {
     rec::Plan plan;
-    const auto summary = nlohmann::json::parse(row.summary_json);
+    const auto summary = vh::bounded_json::parse(row.summary_json);
     plan.id = static_cast<uint64_t>(row.id);
     plan.vault_id = row.vault_id;
     plan.token = row.token;
@@ -213,7 +214,7 @@ rec::Plan rpPlanFromRow(const rq::PlanRow& row) {
     plan.consistency_note = summary.value("consistency_note", "");
     plan.destination = row.destination;
     plan.prune = summary.value("prune", false);
-    plan.items = planItemsFromJson(nlohmann::json::parse(row.items_json));
+    plan.items = planItemsFromJson(vh::bounded_json::parse(row.items_json));
     if (summary.contains("estimate")) {
         const auto& e = summary["estimate"];
         plan.estimate.get_requests = e.value("get_requests", 0ull);
@@ -514,7 +515,7 @@ RestoreResult restore(const Actor& actor, const RestoreRequest& req) {
     auto plan = rpPlanFromRow(row);
     const auto now = std::time(nullptr);
 
-    if (row.state == "done" && row.result_json) return restoreResultFromJson(nlohmann::json::parse(*row.result_json));
+    if (row.state == "done" && row.result_json) return restoreResultFromJson(vh::bounded_json::parse(*row.result_json));
     if (row.state == "failed")
         throw Conflict("restore plan " + std::to_string(req.plan_id) + " failed; make a new plan");
     if (plan.state == "expired")
@@ -544,7 +545,7 @@ RestoreResult restore(const Actor& actor, const RestoreRequest& req) {
 
     // Resume: outcomes already recorded (a crashed or partial run) are kept, and only the rest runs.
     RestoreResult result;
-    if (row.result_json) result = restoreResultFromJson(nlohmann::json::parse(*row.result_json));
+    if (row.result_json) result = restoreResultFromJson(vh::bounded_json::parse(*row.result_json));
     result.plan_id = plan.id;
     std::map<std::string, rec::ItemOutcome> finished;
     for (const auto& o : result.items)

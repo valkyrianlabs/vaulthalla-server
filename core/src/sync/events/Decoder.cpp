@@ -2,6 +2,7 @@
 
 #include "db/encoding/timestamp.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
+#include "json/Bounded.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -93,7 +94,7 @@ void decodeAwsRecords(const json& payload, const std::string& messageId, Decoded
             return;
         }
         try {
-            decodeAwsRecords(json::parse(*message), messageId, out, depth + 1);
+            decodeAwsRecords(vh::bounded_json::parse(*message), messageId, out, depth + 1);
         } catch (const json::exception&) {
             out.error = "SNS Message is not JSON";
         }
@@ -198,7 +199,7 @@ Decoded decodeAwsMessage(const std::string& body, const std::string& messageId) 
     Decoded out;
     json payload;
     try {
-        payload = json::parse(body);
+        payload = vh::bounded_json::parse(body);
     } catch (const json::exception&) {
         out.error = "message body is not JSON";
         return out;
@@ -214,7 +215,7 @@ Decoded decodeR2Message(const std::string& body, const std::string& messageId, c
     Decoded out;
     json payload;
     try {
-        payload = json::parse(body);
+        payload = vh::bounded_json::parse(body);
     } catch (const json::exception&) {
         out.error = "message body is not JSON";
         return out;

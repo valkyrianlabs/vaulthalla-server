@@ -20,6 +20,7 @@
 #include "db/query/vault/RecoveryGrants.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "json/Bounded.hpp"
 #include "rbac/identities/User.hpp"
 #include "audit/Trail.hpp"
 #include "log/Registry.hpp"
@@ -348,7 +349,7 @@ SalvageReport salvageReportFrom(const KeyQ::Salvage& r) {
                       .unrecoverable = r.unrecoverable, .skipped_remote = r.skipped_remote, .deferred = r.deferred,
                       .failed = r.failed};
     try {
-        for (const auto& f : nlohmann::json::parse(r.failures_json))
+        for (const auto& f : vh::bounded_json::parse(r.failures_json))
             out.failures.push_back({.path = f.value("path", ""), .version = f.value("version", 0u),
                                     .kind = f.value("kind", ""), .reason = f.value("reason", "")});
     } catch (const std::exception&) {}

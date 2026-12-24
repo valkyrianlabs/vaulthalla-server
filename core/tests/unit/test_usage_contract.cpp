@@ -411,7 +411,11 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"identity_check_paused", {"auth.stepup.begin", "auth.stepup.finish", "device.approval.challenge",
                                    "device.approval.request", "device.approval.submit", "vault.identity.set"}},
         {"identity_check_required_person", {"vault.identity.set"}},
-        {"identity_check_shares_not_allowed", {"share.link.create"}},
+        {"identity_check_shares_not_allowed", {"share.link.create", "package.create", "package.update", "package.resume"}},
+        // design/sharing/packages.md: share::packages and the recipient's page.
+        {"share_email_unavailable", {"package.create", "package.update", "package.resume", "package.public.code"}},
+        {"package_unavailable", {"package.public.open", "package.public.code", "package.public.confirm"}},
+        {"package_code_refused", {"package.public.confirm"}},
         // design/core/lockbox.md: lockbox::Manager's own refusals (ops Refused).
         {"lockbox_disabled", {"lockbox.create", "lockbox.public.open", "lockbox.public.submit"}},
         {"lockbox_template_invalid", {"lockbox.create"}}, {"lockbox_opener_invalid", {"lockbox.create"}},

@@ -20,7 +20,7 @@ void vh::db::Connection::initPreparedShareStats() const {
                 COUNT(*) FILTER (WHERE access_mode = 'public') AS public_links,
                 COUNT(*) FILTER (WHERE access_mode = 'email_validated') AS email_validated_links
             FROM share_link
-            WHERE vault_id = $1;
+            WHERE vault_id = $1 AND target_type <> 'package';
         )SQL"
     );
 
@@ -73,7 +73,7 @@ void vh::db::Connection::initPreparedShareStats() const {
                 upload_count,
                 last_accessed_at
             FROM share_link
-            WHERE vault_id = $1
+            WHERE vault_id = $1 AND target_type <> 'package'
             ORDER BY access_count DESC, download_count DESC, upload_count DESC, created_at DESC
             LIMIT 8;
         )SQL"

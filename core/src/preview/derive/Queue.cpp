@@ -3,6 +3,7 @@
 #include "config/Registry.hpp"
 #include "db/query/fs/File.hpp"
 #include "fs/model/File.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "preview/FilePlan.hpp"
 #include "preview/contract/PhotoMeta.hpp"
@@ -162,7 +163,7 @@ struct Job {
     request.stop = stop;
     const auto result = Runner::run(request);
     if (!result.ok()) throw DeriveFailure(result.failureReason(), result.failureMessage());
-    const auto parsed = nlohmann::json::parse(report, nullptr, false);
+    const auto parsed = vh::bounded_json::tryParse(report);
     const auto meta = parsed.is_discarded() ? std::nullopt : contract::photoMetaFromReport(parsed);
     if (!meta) throw DeriveFailure("protocol", "the RAW helper's report has no valid width and height");
     return nlohmann::json(*meta).dump();

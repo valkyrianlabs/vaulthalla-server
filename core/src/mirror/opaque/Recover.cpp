@@ -7,6 +7,7 @@
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "mirror/opaque/Chain.hpp"
 #include "mirror/opaque/Orphans.hpp"
@@ -823,7 +824,7 @@ std::unique_ptr<Source> DumpReader::finish() {
     if (!s.indexSeen || !s.root) malformed("the archive has no index (vault.json)");
     json index;
     try {
-        index = json::parse(s.index);
+        index = vh::bounded_json::parse(s.index);
     } catch (const std::exception&) {
         malformed("its index is not JSON");
     }
@@ -1265,7 +1266,7 @@ std::unique_ptr<ClaimMarker> ClaimMarker::write(const uint32_t copyVaultId, cons
 
 ClaimMarker::Outcome ClaimMarker::settle() {
     using namespace opaque_recover_detail;
-    const auto marker = json::parse(readAll(path_));
+    const auto marker = vh::bounded_json::parse(vh::bounded_json::asText(readAll(path_)));
     const auto copyId = marker.at("copy_vault_id").get<uint32_t>();
     const auto copyAlias = marker.at("copy_alias").get<std::string>();
     const auto vaultId = marker.at("vault_id").get<uint32_t>();

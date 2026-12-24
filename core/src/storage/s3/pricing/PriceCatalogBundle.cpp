@@ -1,4 +1,5 @@
 #include "storage/s3/pricing/PriceCatalogBundle.hpp"
+#include "json/Bounded.hpp"
 
 #include "storage/s3/curl/helpers.hpp"
 
@@ -41,7 +42,7 @@ bool priceArtifactPathAllowed(const std::string& path) {
 PriceCatalogFiles unpackPriceCatalogBundle(const std::string& bundleBytes) {
     nlohmann::json bundle;
     try {
-        bundle = nlohmann::json::parse(bundleBytes);
+        bundle = vh::bounded_json::parse(bundleBytes);
     } catch (const std::exception&) {
         throw std::runtime_error("the price catalog bundle is not JSON");
     }
@@ -85,7 +86,7 @@ PriceCatalog verifyPriceCatalogFiles(const PriceCatalogFiles& files, const Price
 
     nlohmann::json manifest;
     try {
-        manifest = nlohmann::json::parse(manifestBytes);
+        manifest = vh::bounded_json::parse(manifestBytes);
     } catch (const std::exception&) {
         throw std::runtime_error("manifest.json is not JSON");
     }
@@ -143,7 +144,7 @@ PriceCatalog verifyPriceCatalogFiles(const PriceCatalogFiles& files, const Price
             throw std::runtime_error("profile hash mismatch: " + entry.href);
         RatingProfile profile;
         try {
-            profile = RatingProfile::parse(nlohmann::json::parse(payload));
+            profile = RatingProfile::parse(vh::bounded_json::parse(payload));
         } catch (const std::exception& e) {
             throw std::runtime_error("profile " + entry.href + " is malformed: " + e.what());
         }

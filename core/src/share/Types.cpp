@@ -30,6 +30,7 @@ std::string to_string(const TargetType value) {
     switch (value) {
         case TargetType::File: return "file";
         case TargetType::Directory: return "directory";
+        case TargetType::Package: return "package";
     }
     throw std::invalid_argument("Invalid share target type");
 }
@@ -106,6 +107,7 @@ Operation operation_from_string(const std::string_view value) {
 TargetType target_type_from_string(const std::string_view value) {
     if (value == "file") return TargetType::File;
     if (value == "directory") return TargetType::Directory;
+    if (value == "package") return TargetType::Package;
     return fail_enum<TargetType>(value);
 }
 

@@ -1,3 +1,4 @@
+#include "json/Bounded.hpp"
 #include "storage/s3/provider/admin/Adapters.hpp"
 
 #include "vault/model/APIKey.hpp"
@@ -131,7 +132,7 @@ namespace {
 // B2's native errors: {"status": 401, "code": "unauthorized", "message": "…"}.
 detail::ErrorInfo b2NativeError(const curl::http::Response& response) {
     try {
-        const auto j = nlohmann::json::parse(response.body);
+        const auto j = vh::bounded_json::parse(response.body);
         if (j.is_object()) return {.code = j.value("code", ""), .message = j.value("message", "")};
     } catch (const nlohmann::json::exception&) {
     }
@@ -176,7 +177,7 @@ B2Admin::NativeSession B2Admin::authorizeNative() {
     NativeSession session;
     nlohmann::json j;
     try {
-        j = nlohmann::json::parse(response.body);
+        j = vh::bounded_json::parse(response.body);
     } catch (const nlohmann::json::exception&) {
         throw ProviderError("b2_authorize_account: the answer is not JSON", {}, response.status);
     }
@@ -217,7 +218,7 @@ nlohmann::json B2Admin::nativeCall(const NativeSession& session, const std::stri
     secrets.push_back(session.token);
     if (!response.ok()) throw detail::makeError(api, response, b2NativeError(response), secrets);
     try {
-        auto j = nlohmann::json::parse(response.body);
+        auto j = vh::bounded_json::parse(response.body);
         if (!j.is_object()) throw ProviderError(api + ": the answer is not a JSON object", {}, response.status);
         return j;
     } catch (const nlohmann::json::exception&) {
@@ -327,7 +328,7 @@ std::vector<LifecycleRule> b2lRecorded(const nlohmann::json& info) {
     if (!info.is_object() || !info.contains(kB2RuleRecordKey) || !info[kB2RuleRecordKey].is_string()) return out;
     nlohmann::json record;
     try {
-        record = nlohmann::json::parse(info[kB2RuleRecordKey].get<std::string>());
+        record = vh::bounded_json::parse(info[kB2RuleRecordKey].get<std::string>());
     } catch (const nlohmann::json::exception&) {
         return out;
     }
@@ -408,7 +409,7 @@ std::pair<nlohmann::json, nlohmann::json> toNative(const std::vector<LifecycleRu
         if (rule.foreign && !rule.raw_json.empty()) {
             // Another application's rule (or one someone edited in the console): exactly as B2 listed it.
             try {
-                native.push_back(nlohmann::json::parse(rule.raw_json));
+                native.push_back(vh::bounded_json::parse(rule.raw_json));
             } catch (const nlohmann::json::exception&) {
                 throw std::invalid_argument("lifecycle rule '" + rule.id + "' is not a Backblaze B2 rule");
             }

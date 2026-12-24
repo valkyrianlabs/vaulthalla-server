@@ -11,6 +11,7 @@
 #include "db/query/upstream/Subscription.hpp"
 #include "db/query/recovery/Policy.hpp"
 #include "db/query/vault/APIKey.hpp"
+#include "json/Bounded.hpp"
 #include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
@@ -401,7 +402,7 @@ std::string defaultRegion(const vault::model::APIKey& key) {
 std::optional<padmin::Capabilities> storedCapabilities(const vault::model::APIKey& key) {
     if (!key.admin_capabilities_json) return std::nullopt;
     try {
-        return nlohmann::json::parse(*key.admin_capabilities_json).get<padmin::Capabilities>();
+        return vh::bounded_json::parse(*key.admin_capabilities_json).get<padmin::Capabilities>();
     } catch (const std::exception&) {
         return std::nullopt;
     }

@@ -1,4 +1,5 @@
 #include "db/query/fs/Entry.hpp"
+#include "db/Rows.hpp"
 #include "db/Transactions.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
@@ -165,6 +166,20 @@ Entry::EntryPtr Entry::getFSEntryById(unsigned int entryId) {
         }
 
         return nullptr;
+    });
+}
+
+std::vector<uint32_t> Entry::searchNames(const uint32_t vaultId, const std::vector<std::string>& words,
+                                         const std::size_t limit, const std::size_t offset) {
+    std::string sql = "SELECT id FROM fs_entry WHERE vault_id = $1 AND parent_id IS NOT NULL";
+    pqxx::params p{vaultId};
+    for (const auto& word : words) {
+        p.append(word);
+        sql += " AND strpos(lower(name), lower($" + std::to_string(p.size()) + ")) > 0";
+    }
+    sql += " ORDER BY lower(name), id LIMIT " + std::to_string(limit) + " OFFSET " + std::to_string(offset);
+    return Transactions::exec("Entry::searchNames", [&](pqxx::work& txn) {
+        return db::mapRows(txn.exec(sql, p), [](const pqxx::row_ref row) { return row[0].as<uint32_t>(); });
     });
 }
 

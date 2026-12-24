@@ -1,3 +1,4 @@
+#include "json/Bounded.hpp"
 #include "storage/s3/provider/admin/Internal.hpp"
 #include "storage/upstream/Names.hpp"
 
@@ -369,7 +370,7 @@ std::vector<std::string> sourceArns(const nlohmann::json& statement) {
 
 nlohmann::json parsePolicy(const std::string& policyJson) {
     if (policyJson.empty()) return {{"Version", "2012-10-17"}, {"Statement", nlohmann::json::array()}};
-    auto policy = nlohmann::json::parse(policyJson);
+    auto policy = vh::bounded_json::parse(policyJson);
     if (!policy.contains("Statement")) policy["Statement"] = nlohmann::json::array();
     if (policy["Statement"].is_object()) policy["Statement"] = nlohmann::json::array({policy["Statement"]});
     return policy;

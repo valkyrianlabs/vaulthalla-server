@@ -1,4 +1,5 @@
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
+#include "json/Bounded.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -55,7 +56,7 @@ ManagedPriceBotStatus& statusSlot() {
 
 std::optional<PriceBotContractInfo> parsePriceBotContract(const std::string_view line, std::string& error) {
     namespace d = price_bot_supervisor_detail;
-    const auto doc = nlohmann::json::parse(d::firstLine(line), nullptr, false);
+    const auto doc = vh::bounded_json::tryParse(d::firstLine(line));
     if (doc.is_discarded() || !doc.is_object()) {
         error = "not one JSON object";
         return std::nullopt;
@@ -101,7 +102,7 @@ std::string priceBotContractProblem(const PriceBotContractInfo& info) {
 
 std::optional<PriceBotHealth> parsePriceBotHealth(const std::string_view json) {
     namespace d = price_bot_supervisor_detail;
-    const auto doc = nlohmann::json::parse(json, nullptr, false);
+    const auto doc = vh::bounded_json::tryParse(json);
     if (doc.is_discarded() || !doc.is_object()) return std::nullopt;
     PriceBotHealth health;
     health.pid = d::integerMember(doc, "pid");

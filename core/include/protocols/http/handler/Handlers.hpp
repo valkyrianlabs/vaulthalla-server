@@ -12,6 +12,10 @@ namespace vh::protocols::http::handler {
 //                               attachment. No cookie and no page; a refusal is one line of text.
 [[nodiscard]] model::preview::Response directLink(request&& req);
 
+// GET|HEAD /download/package    ?t=<token>: a package (share/Packages.hpp) as one ZIP, or the one file it is. The token is
+//                               the package's public one, or the session of a visitor who confirmed their address.
+[[nodiscard]] model::preview::Response package(request&& req);
+
 // GET|HEAD /preview             lossy JPEG render of RenderedImage files (image, PDF page); never original bytes
 [[nodiscard]] model::preview::Response preview(request&& req);
 

@@ -26,13 +26,18 @@
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 #include "ops/FsLocal.hpp"
+#include "db/query/fs/Entry.hpp"
+#include "rbac/resolver/vault/all.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -457,6 +462,61 @@ json Storage::listDir(const json& payload, const std::shared_ptr<Session>& sessi
         {"entry", std::move(entryJson)},
         {"files", std::move(files)}
     };
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Storage::search(const json& payload, const std::shared_ptr<Session>& session) try {
+    using Action = permission::vault::FilesystemAction;
+    const auto vaultId = payload.at("vault_id").get<uint32_t>();
+    const auto limit = std::clamp<std::size_t>(payload.value("limit", 200u), 1, 500);
+    std::vector<std::string> words;
+    std::istringstream query(payload.at("query").get<std::string>());
+    for (std::string word; query >> word;) words.push_back(std::move(word));
+    if (words.empty() || words.size() > 10) throw std::invalid_argument("Search for one to ten words");
+    const auto engine = runtime::Deps::get().storageManager->getEngine(vaultId);
+    if (!engine || !session || !session->user)
+        throw vh::ops::NotFound("No storage engine found for vault with ID: " + std::to_string(vaultId));
+
+    // A match is what a walk from the top would show: an entry the caller can see, in folders they can all see and list.
+    const auto& user = session->user;
+    const auto& cache = runtime::Deps::get().fsCache;
+    const rbac::resolver::vault::QuietFilesystemDenials quiet;
+    std::unordered_map<int32_t, bool> walked;  // folder -> whether a walk gets to what is in it
+    const auto walks = [&](const auto& self, const std::optional<int32_t>& folderId) -> bool {
+        if (!folderId) return false;
+        if (const auto it = walked.find(*folderId); it != walked.end()) return it->second;
+        const auto folder = cache->getEntryById(static_cast<unsigned int>(*folderId));
+        const bool top = folder && folder->path == "/";  // the vault's own folder
+        const bool there = folder && (top || (vh::rbac::fs::visibility::canLookup(user, folder) && self(self, folder->parent_id))) &&
+                           rbac::resolver::Vault::has<Action>({.user = user, .permission = Action::List, .entry = folder});
+        return walked[*folderId] = there;
+    };
+    const auto shown = [&](const std::shared_ptr<vh::fs::model::Entry>& entry) {
+        return entry && vh::rbac::fs::visibility::canLookup(user, entry) && walks(walks, entry->parent_id);
+    };
+    std::vector<std::shared_ptr<vh::fs::model::Entry>> found;
+    bool more = false;
+    constexpr std::size_t kPage = 1000, kPages = 20;  // somebody who may see little of a big vault gets what this finds
+    for (std::size_t page = 0; !more; ++page) {
+        const auto ids = vh::db::query::fs::Entry::searchNames(vaultId, words, kPage, page * kPage);
+        for (const auto id : ids) {
+            auto entry = cache->getEntryById(id);
+            if (!shown(entry)) continue;
+            if ((more = found.size() == limit)) break;
+            found.push_back(std::move(entry));
+        }
+        if (ids.size() < kPage) break;
+        if (page + 1 == kPages) more = true;
+    }
+    json entries = found;
+    for (std::size_t i = 0; i < found.size(); ++i)
+        if (const auto totals = vh::rbac::fs::visibility::visibleTotals(user, found[i])) {
+            entries[i]["size_bytes"] = totals->size_bytes;
+            entries[i]["file_count"] = totals->file_count;
+            entries[i]["subdirectory_count"] = totals->subdirectory_count;
+        }
+    return {{"entries", std::move(entries)}, {"more", more}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
