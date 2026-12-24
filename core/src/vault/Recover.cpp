@@ -4,6 +4,7 @@
 
 #include <vl/keykit/kev1.hpp>
 #include <vl/vaultfmt/vhf1/Format.hpp>
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include <vl/vaultfmt/manifest/Chain.hpp>
 #include <vl/vaultfmt/manifest/Objects.hpp>
@@ -565,7 +566,7 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
     std::optional<Uid> hint;
     try {
         if (const auto layout = store.get(std::string(mf::kLayoutKey), std::nullopt)) {
-            const auto j = nlohmann::json::parse(layout->bytes.begin(), layout->bytes.end(), nullptr, false);
+            const auto j = vh::bounded_json::tryParse(vh::bounded_json::asText(layout->bytes));
             if (j.is_object() && j.contains("vault_uid") && j["vault_uid"].is_string())
                 hint = vl::keykit::fromBase32(j["vault_uid"].get<std::string>());
         }

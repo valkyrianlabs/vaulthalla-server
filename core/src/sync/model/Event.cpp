@@ -1,6 +1,7 @@
 #include "sync/model/Event.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "db/query/sync/Event.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Conflict.hpp"
@@ -48,7 +49,7 @@ namespace {
     nlohmann::json parseOptionalJson(const std::optional<std::string>& payload, const nlohmann::json& fallback) {
         if (!payload || payload->empty()) return fallback;
         try {
-            return nlohmann::json::parse(*payload);
+            return vh::bounded_json::parse(*payload);
         } catch (...) {
             return fallback;
         }

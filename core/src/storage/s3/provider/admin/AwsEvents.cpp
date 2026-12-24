@@ -1,3 +1,4 @@
+#include "json/Bounded.hpp"
 #include "storage/s3/provider/admin/Adapters.hpp"
 #include "aws/Credentials.hpp"
 #include "storage/upstream/Names.hpp"
@@ -77,7 +78,7 @@ nlohmann::json AwsEvents::sqs(const std::string& region, const std::string& acti
     if (!response.ok()) throw detail::makeError("SQS " + action, response, detail::sqsError(response), s3_.secrets());
     if (response.body.empty()) return nlohmann::json::object();
     try {
-        return nlohmann::json::parse(response.body);
+        return vh::bounded_json::parse(response.body);
     } catch (const nlohmann::json::exception&) {
         throw ProviderError("SQS " + action + ": response is not JSON");
     }

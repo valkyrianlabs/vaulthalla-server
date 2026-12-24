@@ -1,6 +1,7 @@
 #include "protocols/http/handler/Handlers.hpp"
 
 #include "config/Registry.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
@@ -110,7 +111,7 @@ model::preview::Response previewBatch(request&& req) {
         if (req.method() != verb::post) return jsonError(req, status::method_not_allowed, "invalid", "POST required");
         const auto params = access::parseQuery(std::string(req.target()));
         const auto caller = access::authenticate(req, params);
-        const auto body = req.body().empty() ? nlohmann::json::object() : nlohmann::json::parse(req.body());
+        const auto body = req.body().empty() ? nlohmann::json::object() : vh::bounded_json::parse(req.body());
         if (!body.contains("items") || !body.at("items").is_array())
             throw access::BadRequest("Preview batch requires items array");
         if (body.at("items").size() > 200) throw access::BadRequest("Preview batch is limited to 200 items");

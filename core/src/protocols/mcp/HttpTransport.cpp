@@ -3,6 +3,7 @@
 #include "protocols/mcp/FileTools.hpp"
 
 #include "auth/stepup/StepUp.hpp"
+#include "json/Bounded.hpp"
 #include "rbac/identities/User.hpp"
 #include "log/AuditOrigin.hpp"
 #include "log/Registry.hpp"
@@ -220,7 +221,7 @@ http::model::preview::Response handle(http::request&& req, const Principal& prin
         !accept.empty() && !d::mentions(accept, "application/json") && !d::mentions(accept, "*/*"))
         return d::jsonRpcError(req, bhttp::status::not_acceptable, -32600, "Accept must allow application/json");
 
-    const auto message = Json::parse(req.body(), nullptr, /*allow_exceptions=*/false);
+    const auto message = vh::bounded_json::tryParse(req.body());
     if (message.is_discarded())
         return d::reply(req, bhttp::status::bad_request, vh::mcp::Server::parseError().dump());
     if (message.is_array())

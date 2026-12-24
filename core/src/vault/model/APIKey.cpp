@@ -1,5 +1,6 @@
 #include "vault/model/APIKey.hpp"
 #include "db/query/identities/User.hpp"
+#include "json/Bounded.hpp"
 #include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/model/Key.hpp"
@@ -81,7 +82,7 @@ APIKey::APIKey(pqxx::row_ref row)
     if (const auto secretIv = try_get<std::string>(row, "iv")) iv = from_hex_bytea(*secretIv);
     if (const auto mode = try_get<std::string>(row, "auth")) auth = vh::aws::authModeFromString(*mode);
     if (const auto config = try_get<std::string>(row, "roles_anywhere")) {
-        const auto j = nlohmann::json::parse(*config);
+        const auto j = vh::bounded_json::parse(*config);
         roles_anywhere = j.get<vh::aws::RolesAnywhere>();
         // from_json leaves it alone: a caller never sets it, the stored one is the server's.
         if (j.contains("subject") && j.at("subject").is_string()) roles_anywhere->subject = j.at("subject").get<std::string>();

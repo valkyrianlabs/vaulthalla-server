@@ -29,6 +29,7 @@
 #include <mutex>
 
 #include "cli_client.hpp"
+#include "json/Bounded.hpp"
 #include "platform/Fd.hpp"
 #include "protocols/shell/ClientInput.hpp"
 #include "protocols/shell/Transfer.hpp"
@@ -73,7 +74,7 @@ static bool recv_json_frame(const int fd, nlohmann::json& out, const uint32_t ma
     if (len > maxBytes) return false;
     std::string body(len, '\0');
     if (!readn(fd, body.data(), len)) return false;
-    out = nlohmann::json::parse(body, nullptr, /*allow_exceptions=*/false);
+    out = vh::bounded_json::tryParse(body);
     return !out.is_discarded();
 }
 

@@ -6,6 +6,7 @@
 #include "crypto/util/hash.hpp"
 #include "db/query/vault/Opaque.hpp"
 #include "fs/ops/file.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "platform/Durable.hpp"
 #include "vault/opaque/Gate.hpp"
@@ -1178,7 +1179,7 @@ HostedTotals hostedTotals() {
 
 DumpIndex readDump(const std::filesystem::path& dir) {
     const auto text = vh::fs::ops::readFileToString(dir / kDumpIndexName);
-    const auto index = nlohmann::json::parse(text);
+    const auto index = vh::bounded_json::parse(text);
     if (index.value("type", "") != kDumpType || index.value("v", 0) != kDumpVersion)
         throw std::runtime_error("not an opaque vault dump this reader knows");
 

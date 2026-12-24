@@ -2,6 +2,7 @@
 
 #include "db/encoding/bytea.hpp"
 #include "db/encoding/timestamp.hpp"
+#include "json/Bounded.hpp"
 
 #include <nlohmann/json.hpp>
 #include <pqxx/row>
@@ -53,7 +54,7 @@ std::vector<std::string> parse_pg_text_array(pqxx::row_ref row, const char* colu
 }
 
 nlohmann::json parse_metadata(const std::string& raw) {
-    auto parsed = nlohmann::json::parse(raw.empty() ? "{}" : raw, nullptr, false);
+    auto parsed = vh::bounded_json::tryParse(raw.empty() ? "{}" : raw);
     if (parsed.is_discarded()) return nlohmann::json::object();
     return parsed;
 }

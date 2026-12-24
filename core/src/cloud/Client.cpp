@@ -1,6 +1,7 @@
 #include "cloud/Client.hpp"
 
 #include "cloud/Signing.hpp"
+#include "json/Bounded.hpp"
 #include "storage/s3/curl/Http.hpp"
 
 #include <algorithm>
@@ -41,7 +42,7 @@ Reply perform(const Endpoint& at, const std::string& method, const std::string& 
         return out;
     }
     out.status = res.status;
-    if (!res.body.empty() && !res.truncated) out.body = nlohmann::json::parse(res.body, nullptr, false);
+    if (!res.body.empty() && !res.truncated) out.body = vh::bounded_json::tryParse(res.body);
     if (out.body.is_discarded()) out.body = nullptr;
     if (!out.ok()) {
         if (out.body.is_object() && out.body.contains("error") && out.body["error"].is_object() &&

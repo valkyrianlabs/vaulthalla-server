@@ -1,3 +1,4 @@
+#include "json/Bounded.hpp"
 #include "storage/upstream/model/Audit.hpp"
 #include "storage/upstream/model/Bucket.hpp"
 #include "storage/upstream/model/Channel.hpp"
@@ -198,7 +199,7 @@ Subscription::Subscription(const pqxx::row_ref row)
       created_at(reqTime(row, "created_at")),
       updated_at(reqTime(row, "updated_at")) {
     if (const auto ids = optText(row, "rule_ids")) {
-        const auto parsed = nlohmann::json::parse(*ids, nullptr, false);
+        const auto parsed = vh::bounded_json::tryParse(*ids);
         if (parsed.is_array())
             for (const auto& id : parsed)
                 if (id.is_string()) rule_ids.push_back(id.get<std::string>());

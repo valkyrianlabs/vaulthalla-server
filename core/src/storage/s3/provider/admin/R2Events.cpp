@@ -1,3 +1,4 @@
+#include "json/Bounded.hpp"
 #include "storage/s3/provider/admin/Adapters.hpp"
 #include "storage/upstream/Names.hpp"
 
@@ -104,7 +105,7 @@ nlohmann::json R2Events::api(const std::string& method, const std::string& path,
 
     nlohmann::json envelope;
     try {
-        envelope = nlohmann::json::parse(response.body);
+        envelope = vh::bounded_json::parse(response.body);
     } catch (const nlohmann::json::exception&) {
         if (response.ok()) throw ProviderError(operation + ": response is not JSON", {}, response.status);
         throw detail::makeError(operation, response, {}, secrets);

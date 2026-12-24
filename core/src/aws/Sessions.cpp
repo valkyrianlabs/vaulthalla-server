@@ -3,6 +3,7 @@
 #include "aws/Alerts.hpp"
 #include "aws/Identity.hpp"
 #include "db/query/device/Device.hpp"
+#include "json/Bounded.hpp"
 #include "vault/model/APIKey.hpp"
 
 #include <fmt/format.h>
@@ -37,7 +38,7 @@ std::string createSessionHost(const RolesAnywhere& config) {
 // body's __type, and the body's message.
 std::pair<std::string, std::string> createSessionError(const storage::s3::curl::http::Response& response) {
     std::string code, message;
-    const auto j = nlohmann::json::parse(response.body, nullptr, false);
+    const auto j = vh::bounded_json::tryParse(response.body);
     if (j.is_object()) {
         for (const auto* name : {"message", "Message"})
             if (message.empty() && j.contains(name) && j[name].is_string()) message = j[name].get<std::string>();
@@ -193,7 +194,7 @@ Session Sessions::create(const RolesAnywhere& config, const std::string& label, 
                                  code.empty() ? "" : " " + code, message.empty() ? "" : ": " + message));
     }
 
-    auto answer = nlohmann::json::parse(response.body, nullptr, false);
+    auto answer = vh::bounded_json::tryParse(response.body);
     vl::keykit::wipe(response.body);
     vl::sigv4::Credentials credentials;
     std::string expiration;
