@@ -44,6 +44,7 @@ public:
     // Authenticates every chunk not read yet (no plaintext leaves): a consumer that streamed some bytes may then vouch
     // for the whole object.
     void requireAuthenticated() override;
+    [[nodiscard]] bool readsAreAuthenticated() const override { return true; }
 
 private:
     struct Impl;

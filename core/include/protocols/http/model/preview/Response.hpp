@@ -23,6 +23,9 @@ struct StreamResponse : http::response_header<> {
     bool headOnly{false};
     // Called once when the response ends: bytes of body sent and whether all `length` bytes went out.
     std::function<void(uint64_t sent, bool complete)> onFinish;
+    // Asked before every chunk (so it must be cheap): false ends the response where it is, and the client sees a failed
+    // download. Unset: nothing can end it.
+    std::function<bool()> mayContinue;
     bool keepAlive{true};
 
     // The subset of http::message the router and session use, so std::visit over Response stays uniform.

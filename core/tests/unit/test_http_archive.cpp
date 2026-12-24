@@ -1,10 +1,13 @@
 // Streamed folder-download ZIPs (#143): the writer validated by independent readers (Python zipfile, Info-ZIP
 // unzip), UTF-8 and dot names, empty files and directories, ZIP64 (members over 4 GiB, offsets past 4 GiB, more
 // than 65535 entries), bounded memory (one member open at a time), integrity failures truncating instead of
-// vouching, zip-slip-safe names, and the HTTP session streaming it with an exact Content-Length, HEAD and disconnects.
+// vouching, zip-slip-safe names, continuing at any offset (checksums of what is skipped, one validator for the whole
+// archive), and the HTTP session streaming it with an exact Content-Length, HEAD and disconnects.
+#include "fs/model/File.hpp"
 #include "protocols/http/Router.hpp"
 #include "protocols/http/Session.hpp"
 #include "protocols/http/handler/Archive.hpp"
+#include "storage/ContentChecksum.hpp"
 #include "storage/PlaintextReader.hpp"
 
 #include "../helpers/zip_check.hpp"
@@ -20,7 +23,9 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <future>
+#include <limits>
 #include <map>
+#include <mutex>
 #include <thread>
 #include <unistd.h>
 
@@ -62,6 +67,7 @@ public:
     void requireAuthenticated() override {
         if (failVerification) throw storage::IntegrityError("Content failed integrity verification");
     }
+    [[nodiscard]] bool readsAreAuthenticated() const override { return authenticated; }
 
     static uint8_t byteAt(const uint32_t seed, const uint64_t offset) {
         return static_cast<uint8_t>((offset * 131u + seed * 7u + (offset >> 9u)) & 0xffu);
@@ -69,6 +75,7 @@ public:
 
     std::atomic<uint64_t> reads{0};
     bool failVerification{false};
+    bool authenticated{false};  // as a file sealed in chunks is; otherwise nothing ever vouches for its reads
 
 private:
     uint64_t size_;
@@ -243,12 +250,199 @@ TEST(HttpArchiveZip, TheValidatorsCatchACorruptedMember) {
     EXPECT_NE(vh::test::zip::unzipTest(path), 0);
 }
 
-TEST(HttpArchiveZip, ReadsMustBeSequential) {
+// --- Continuing an interrupted download -----------------------------------------------------------------------
+
+namespace {
+
+constexpr auto kBlock = storage::ContentChecksum::kBlockBytes;
+
+std::vector<uint8_t> readFrom(storage::PlaintextReader& zip, const uint64_t offset, uint64_t length) {
+    std::vector<uint8_t> out(length);
+    uint64_t done = 0;
+    while (done < length) {
+        const auto want = static_cast<std::size_t>(std::min<uint64_t>(256 * 1024, length - done));
+        const auto n = zip.read(offset + done, std::span(out).subspan(done, want));
+        if (n == 0) break;
+        done += n;
+    }
+    out.resize(done);
+    return out;
+}
+
+// What the downloads of one server know together, and how much of each member they read.
+struct Shared {
+    std::map<std::string, std::shared_ptr<storage::ContentChecksum>> checksums;
+    std::map<std::string, std::shared_ptr<std::atomic<int>>> opened;
+    std::mutex mutex;
+    bool authenticated{true};
+
+    archive::Opener opener() {
+        return [this](const archive::Member& m) {
+            std::scoped_lock lock(mutex);
+            auto& count = opened[m.name];
+            if (!count) count = std::make_shared<std::atomic<int>>(0);
+            ++*count;
+            auto reader = std::make_shared<FakeReader>(m.size, seedOf(m.name));
+            reader->authenticated = authenticated;
+            return reader;
+        };
+    }
+    archive::StreamOptions options(const uint64_t end = std::numeric_limits<uint64_t>::max()) {
+        return {.end = end, .checksum = [this](const archive::Member& m) {
+            std::scoped_lock lock(mutex);
+            auto& checksum = checksums[m.name];
+            if (!checksum) checksum = std::make_shared<storage::ContentChecksum>(m.size);
+            return checksum;
+        }};
+    }
+    int opens(const std::string& name) {
+        std::scoped_lock lock(mutex);
+        return opened.contains(name) ? opened[name]->load() : 0;
+    }
+};
+
+}
+
+TEST(HttpArchiveZip, AContinuationIsTheRestOfTheSameArchive) {
+    const std::vector<archive::Member> members = {
+        dirMember("films/"),
+        fileMember("films/big.bin", 2 * kBlock + 4097),
+        fileMember("empty.txt", 0),
+        fileMember("small.txt", 1000),
+        fileMember("films/\xE6\x97\xA5.bin", kBlock),
+        fileMember("last.bin", archive::kSmallMemberBytes + 1),
+    };
+    const auto total = archive::archiveSize(members);
+    const auto whole = readFrom(*archive::stream(members, patternOpener()), 0, total);
+    ASSERT_EQ(whole.size(), total);
+
+    // Every place where one record ends and the next begins, a byte to either side, and places in between.
+    std::vector<uint64_t> offsets{0, 1, total / 2, total - 1, 30, 43 + kBlock, 43 + kBlock + 7, 43 + kBlock / 2};
+    std::vector<archive::Member> before;
+    for (const auto& m : members) {
+        before.push_back(m);
+        const auto partial = archive::archiveSize(before) - 22;  // without its end record: members and central directory
+        for (const auto at : {partial - 200, partial, partial + 1}) offsets.push_back(at);
+    }
+    for (uint64_t at = total - 700; at < total; at += 13) offsets.push_back(at);  // central directory and end record
+
+    for (const bool authenticated : {true, false}) {
+        for (const auto offset : offsets) {
+            if (offset >= total) continue;
+            Shared fresh;  // nobody knows anything of the skipped members: as after a restart
+            fresh.authenticated = authenticated;
+            const auto rest = readFrom(*archive::stream(members, fresh.opener(), fresh.options()), offset, total - offset);
+            ASSERT_EQ(rest.size(), total - offset) << "from " << offset;
+            ASSERT_TRUE(std::equal(rest.begin(), rest.end(), whole.begin() + static_cast<std::ptrdiff_t>(offset)))
+                << "from " << offset << (authenticated ? "" : ", unauthenticated reads");
+        }
+    }
+}
+
+TEST(HttpArchiveZip, AContinuationTakesTheChecksumsTheInterruptedDownloadLeft) {
+    const std::vector<archive::Member> members = {
+        fileMember("one.bin", kBlock + 10), fileMember("two.txt", 100), fileMember("three.bin", 3 * kBlock)};
+    const auto total = archive::archiveSize(members);
+    const auto whole = readFrom(*archive::stream(members, patternOpener()), 0, total);
+
+    Shared server;
+    const auto broken = total - kBlock - kBlock / 2;  // in the middle of three.bin's second block
+    ASSERT_EQ(readFrom(*archive::stream(members, server.opener(), server.options()), 0, broken).size(), broken);
+    EXPECT_TRUE(server.checksums.at("one.bin")->value());
+    EXPECT_EQ(server.checksums.at("three.bin")->known(), 1u);
+
+    const auto rest = readFrom(*archive::stream(members, server.opener(), server.options()), broken, total - broken);
+    ASSERT_EQ(rest.size(), total - broken);
+    EXPECT_TRUE(std::equal(rest.begin(), rest.end(), whole.begin() + static_cast<std::ptrdiff_t>(broken)));
+    EXPECT_EQ(server.opens("one.bin"), 1);  // the first download's: nothing of it was read again
+    EXPECT_EQ(server.opens("two.txt"), 1);
+    EXPECT_EQ(server.checksums.at("three.bin")->value(), expectedCrc(members[2]));
+}
+
+TEST(HttpArchiveZip, ARangeReadsOnlyWhatItSends) {
+    const std::vector<archive::Member> members = {
+        fileMember("one.bin", 2 * kBlock), fileMember("two.bin", 2 * kBlock), fileMember("three.bin", 2 * kBlock)};
+    Shared server;
+    const auto from = 2 * kBlock + kBlock / 2;
+    ASSERT_EQ(readFrom(*archive::stream(members, server.opener(), server.options(from + 1000)), from, 1000).size(), 1000u);
+    EXPECT_EQ(server.opens("one.bin"), 0);
+    EXPECT_EQ(server.opens("two.bin"), 1);
+    EXPECT_EQ(server.opens("three.bin"), 0);
+}
+
+TEST(HttpArchiveZip, ReadsGoForwards) {
     auto zip = archive::stream({fileMember("a.txt", 10)}, patternOpener());
     std::array<uint8_t, 8> buf{};
-    EXPECT_THROW((void)zip->read(5, buf), std::logic_error);
-    EXPECT_EQ(zip->read(0, buf), buf.size());
+    EXPECT_EQ(zip->read(5, buf), buf.size());
     EXPECT_THROW((void)zip->read(0, buf), std::logic_error);
+}
+
+// A skipped member that turns out to be damaged ends the continuation: its CRC is never made up, and nobody else gets one.
+TEST(HttpArchiveZip, AContinuationNeverVouchesForASkippedMemberThatFailsVerification) {
+    const std::vector<archive::Member> members = {fileMember("bad.bin", kBlock * 2), fileMember("good.txt", 10)};
+    const auto total = archive::archiveSize(members);
+    Shared server;
+    const auto open = [&](const archive::Member& m) {
+        auto reader = std::make_shared<FakeReader>(m.size, seedOf(m.name));
+        reader->failVerification = m.name == "bad.bin";
+        reader->authenticated = m.name != "bad.bin";
+        return reader;
+    };
+    const uint64_t offset = total - 300;
+    auto zip = archive::stream(members, open, server.options());
+    EXPECT_THROW((void)readFrom(*zip, offset, total - offset), storage::IntegrityError);
+    EXPECT_FALSE(server.checksums.at("bad.bin")->value());
+    EXPECT_EQ(server.checksums.at("bad.bin")->known(), 0u);
+}
+
+TEST(HttpArchiveZip, WaitingForAChecksumEndsWithTheDownload) {
+    const std::vector<archive::Member> members = {fileMember("huge.bin", 1ull << 44), fileMember("b.txt", 10)};
+    const auto total = archive::archiveSize(members);
+    Shared server;
+    auto zip = archive::stream(members, server.opener(), server.options());
+    std::atomic<bool> gone{false};
+    zip->interruptWith([&] { return gone.load(); });
+    auto reading = std::async(std::launch::async, [&] { return readFrom(*zip, total - 200, 200); });
+    EXPECT_EQ(reading.wait_for(300ms), std::future_status::timeout);
+    gone = true;
+    ASSERT_EQ(reading.wait_for(10s), std::future_status::ready);
+    EXPECT_ANY_THROW((void)reading.get());
+    const auto begun = std::chrono::steady_clock::now();
+    zip.reset();  // joins whoever still reads
+    EXPECT_LT(std::chrono::steady_clock::now() - begun, 10s);
+}
+
+TEST(HttpArchiveZip, TheValidatorChangesWithEverythingInTheArchive) {
+    const auto file = [](const std::string& iv, const uint64_t size) {
+        auto f = std::make_shared<fs::model::File>();
+        f->id = 7;
+        f->encryption_iv = iv;
+        f->size_bytes = size;
+        f->encrypted_with_key_version = 1;
+        return f;
+    };
+    std::vector<archive::Member> members = {dirMember("d/"), fileMember("d/a", 10), fileMember("d/b", 20)};
+    members[1].file = file("AAAA", 10);
+    members[2].file = file("BBBB", 20);
+    const auto tag = archive::archiveEtag(members);
+    EXPECT_EQ(tag, archive::archiveEtag(members));
+    EXPECT_TRUE(tag.starts_with("\"z") && tag.ends_with("\"") && tag.size() == 35) << tag;
+
+    std::map<std::string, std::string> seen{{tag, "as it was"}};
+    const auto differs = [&](const std::string& what, const auto& change) {
+        auto other = members;
+        change(other);
+        const auto [it, fresh] = seen.emplace(archive::archiveEtag(other), what);
+        EXPECT_TRUE(fresh) << what << " looks like " << it->second;
+    };
+    differs("content", [&](auto& m) { m[1].file = file("CCCC", 10); });
+    differs("name", [](auto& m) { m[1].name = "d/c"; });
+    differs("size", [&](auto& m) { m[1].size = 11; m[1].file = file("AAAA", 11); });
+    differs("time", [](auto& m) { m[1].mtime += 2; });
+    differs("folder time", [](auto& m) { m[0].mtime += 2; });
+    differs("order", [](auto& m) { std::swap(m[1], m[2]); });
+    differs("removed", [](auto& m) { m.pop_back(); });
+    differs("added", [](auto& m) { m.push_back(dirMember("e/")); });
 }
 
 TEST(HttpArchiveZip, AMemberThatFailsVerificationTruncatesBeforeItsCrcIsWritten) {
@@ -483,6 +677,28 @@ TEST_F(HttpArchiveSessionTest, StalledClientIsDroppedAfterTheWriteDeadline) {
     h.send("GET /download HTTP/1.1\r\nHost: t\r\n\r\n");
     auto fut = finished.get_future();
     ASSERT_EQ(fut.wait_for(15s), std::future_status::ready);
+    EXPECT_FALSE(fut.get().second);
+}
+
+TEST_F(HttpArchiveSessionTest, AResponseEndsWhenItMayNotContinue) {
+    std::promise<std::pair<uint64_t, bool>> finished;
+    std::atomic<bool> open{true};
+    Router::setRouteOverrideForTesting([&](request&& req) -> model::preview::Response {
+        auto res = zipResponse(req, {fileMember("huge.bin", 1ull << 34)}, patternOpener(), &finished);
+        res.mayContinue = [&] { return open.load(); };
+        return res;
+    });
+    Harness h;
+    h.start();
+    h.send("GET /download HTTP/1.1\r\nHost: t\r\n\r\n");
+    std::vector<char> buf(1 << 20);
+    boost::system::error_code ec;
+    ASSERT_EQ(asio::read(h.client, asio::buffer(buf), ec), buf.size());
+    open = false;  // the link was revoked
+    const auto rest = h.readAll();  // the connection closes far short of the announced length
+    EXPECT_LT(rest.size(), 1ull << 30);
+    auto fut = finished.get_future();
+    ASSERT_EQ(fut.wait_for(10s), std::future_status::ready);
     EXPECT_FALSE(fut.get().second);
 }
 

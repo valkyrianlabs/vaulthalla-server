@@ -33,7 +33,7 @@ namespace vh::protocols::http::handler {
 // RFC 9110 If-None-Match: "*" or a list; weak comparison.
 [[nodiscard]] bool noneMatchHits(std::string_view header, const std::string& etag);
 
-// One representation served with full HTTP semantics: conditional GET (304), single Range (206/416), If-Range,
+// One representation served with full HTTP semantics: conditional GET (304, 412), single Range (206/416), If-Range,
 // HEAD, strong validators and streaming. `open` is called only when body bytes are actually needed (never for
 // HEAD, 304 or 416), so a HEAD on a remote-only file never fetches it.
 struct ServeSpec {
@@ -46,10 +46,13 @@ struct ServeSpec {
     std::vector<std::pair<std::string, std::string>> extraHeaders;
     bool capOpenEndedRanges{false};          // inline media: answer "bytes=N-" with at most 16 MiB
     std::function<std::shared_ptr<storage::PlaintextReader>()> open;
+    // Instead of `open`, for a reader that wants to know which bytes it will be asked for.
+    std::function<std::shared_ptr<storage::PlaintextReader>(uint64_t offset, uint64_t length)> openRange;
     // Called once for a GET that will send body bytes, with whether the response starts at byte 0. Return false to
     // refuse (403 max_downloads_reached).
     std::function<bool(bool startsAtZero)> admit;
     std::function<void(uint64_t sent, bool complete)> onFinish;
+    std::function<bool()> mayContinue;       // model::preview::StreamResponse::mayContinue
 };
 
 [[nodiscard]] model::preview::Response serve(const request& req, ServeSpec spec);

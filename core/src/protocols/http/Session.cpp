@@ -1029,6 +1029,7 @@ bool Session::write_response(model::preview::Response&& response, const bool hea
 bool Session::write_stream(model::preview::StreamResponse&& response) {
     namespace bhttp = boost::beast::http;
     auto onFinish = std::move(response.onFinish);
+    const auto mayContinue = std::move(response.mayContinue);
     const auto finish = [&onFinish](const uint64_t sent, const bool complete) {
         if (!onFinish) return;
         try {
@@ -1072,9 +1073,11 @@ bool Session::write_stream(model::preview::StreamResponse&& response) {
     std::vector<uint8_t> chunk(static_cast<std::size_t>(std::min<uint64_t>(kStreamChunkBytes, length)));
     uint64_t sent = 0;
     bool failed = false;
+    const auto ended = [&] { return stopping() || (mayContinue && !mayContinue()); };
+    reader->interruptWith(ended);
     try {
         while (sent < length) {
-            if (stopping()) {
+            if (ended()) {
                 failed = true;
                 break;
             }
@@ -1099,6 +1102,7 @@ bool Session::write_stream(model::preview::StreamResponse&& response) {
         failed = true;
     }
     std::fill(chunk.begin(), chunk.end(), uint8_t{0});
+    reader->interruptWith({});
 
     const bool complete = !failed && sent == length;
     finish(sent, complete);

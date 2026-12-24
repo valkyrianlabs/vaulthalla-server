@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <ctime>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -16,9 +17,13 @@
 // Folder downloads as a streamed ZIP (#143). Members are STOREd (no compression: most content is already
 // compressed, and it keeps the CPU cost at decrypt + CRC-32), with data descriptors carrying the CRC computed while
 // the bytes stream, ZIP64 where sizes, offsets or the entry count need it, and UTF-8 names (flag bit 11). With STORE
-// and the plaintext sizes known up front, the exact archive length is known before the first byte, so responses
-// carry a Content-Length (and HEAD answers without reading anything). Memory stays bounded by one 256 KiB session
-// chunk plus at most one small member (kSmallMemberBytes) and the per-entry plan, whatever the archive size.
+// and the plaintext sizes known up front, every byte's place in the archive is known before the first one, so responses
+// carry a Content-Length and an ETag, HEAD answers without reading anything, and a download can continue anywhere
+// (Range). Memory stays bounded by one 256 KiB session chunk plus at most one small member (kSmallMemberBytes), the
+// per-entry plan and the checksums of a large member's blocks (1 KiB per GiB), whatever the archive size.
+//
+// The one thing a continuation can't work out from the plan is the CRC of the members it skips. It takes them from the
+// download that was interrupted (storage/ContentChecksum.hpp), and reads what is missing beside the stream.
 namespace vh::protocols::http::handler::archive {
 
 // The directory walk (one DB listing per folder, RBAC per entry in memory; ~0.2 ms per entry against a local DB)
@@ -52,11 +57,25 @@ using Opener = std::function<std::shared_ptr<storage::PlaintextReader>(const Mem
 // The exact length of the stream stream() produces for these members.
 [[nodiscard]] uint64_t archiveSize(const std::vector<Member>& members);
 
-// The archive as a sequential reader: read(offset, …) must be called with consecutive offsets (the HTTP session
-// and the tests do). Each member is opened only when its turn comes and closed right after; a member whose bytes
-// fail authentication, change size or end early throws, so the response is truncated instead of carrying a CRC
-// that vouches for bad bytes.
-[[nodiscard]] std::shared_ptr<storage::PlaintextReader> stream(std::vector<Member> members, Opener open);
+// The strong validator of the stream stream() produces for these members: changes with anything that changes a byte of
+// it, a member's name, time, size or content and the order and number of members included.
+[[nodiscard]] std::string archiveEtag(const std::vector<Member>& members);
+
+struct StreamOptions {
+    using Keep = std::function<void(const Member&, const storage::ContentChecksum&)>;
+
+    uint64_t end{std::numeric_limits<uint64_t>::max()};  // the request reads no further: spares checksums it won't name
+    // What is known of a member's checksum, shared with other downloads of the same content. Unset: this stream's own.
+    std::function<std::shared_ptr<storage::ContentChecksum>(const Member&)> checksum{};
+    Keep keep{};                                         // called now and then with what was gathered of a large member
+};
+
+// The archive as a reader. The first read may be at any offset, and later ones go on from there. Each member is opened
+// only when its turn comes and closed right after; a member whose bytes fail authentication, change size or end early
+// throws, so the response is truncated instead of carrying a CRC that vouches for bad bytes. A read that needs a checksum
+// nobody knows yet waits until the bytes behind it were read (interruptWith ends the wait).
+[[nodiscard]] std::shared_ptr<storage::PlaintextReader> stream(std::vector<Member> members, Opener open,
+                                                               StreamOptions options = {});
 
 // The archive name for a path relative to the downloaded folder: '/'-joined components, never absolute, never
 // containing "." or ".." components (zip-slip), '\' and control bytes and invalid UTF-8 replaced by '_'.

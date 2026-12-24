@@ -92,6 +92,13 @@ void Session::touch(const std::string& session_id) {
     });
 }
 
+void Session::extend(const std::string& session_id, const std::time_t until) {
+    session_query_detail::require_uuid(session_id, "session_id");
+    Transactions::exec("share::Session::extend", [&](pqxx::work& txn) {
+        txn.exec(pqxx::prepped{"share_session_extend"}, pqxx::params{session_id, static_cast<int64_t>(until)});
+    });
+}
+
 void Session::revoke(const std::string& session_id) {
     session_query_detail::require_uuid(session_id, "id");
     Transactions::exec("share::Session::revoke", [&](pqxx::work& txn) {

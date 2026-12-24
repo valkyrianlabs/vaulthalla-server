@@ -7,6 +7,7 @@
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/ContentChecksum.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 
@@ -27,6 +28,8 @@ namespace {
 }
 
 using Presence = storage::CloudEngine::Presence;
+
+constexpr std::string_view kShareDownload = "share.download.http";
 
 // On a HEAD: whether the bytes come at once ("yes"), or only after this server downloaded the file from a bucket ("no",
 // "arriving" while it does). The console asks before it opens or downloads a file, and says so.
@@ -57,31 +60,39 @@ void sayPresence(Response& res, const Presence presence) {
             presence = Presence::Absent;
     }
 
-    model::preview::StreamResponse res;
-    res.version(req.version());
-    res.keep_alive(req.keep_alive());
-    res.result(status::ok);
-    res.set(field::content_type, "application/zip");
-    res.set(field::content_disposition, Router::attachmentContentDisposition(filename));
-    res.set(field::cache_control, "no-store");
-    res.set("X-Accel-Buffering", "no");  // never let nginx spool decrypted bytes to its temp files
-    res.set("X-Content-Type-Options", "nosniff");
-    res.offset = 0;
-    res.length = archive::archiveSize(members);  // Range is ignored: an archive is always served whole
-    if (req.method() == verb::head) {
-        res.headOnly = true;
-        if (!target.share) sayPresence(res, presence);
-        return res;
-    }
-
-    if (target.share && !access::recordShareAccess(target, "share.download.http", true, std::nullopt))
-        return jsonError(req, status::forbidden, "max_downloads_reached", "This link's download limit was reached");
-    if (!target.share) access::recordHumanAccess(caller, target, "download.archive");
-
-    res.reader = archive::stream(std::move(members), [engine = target.engine](const archive::Member& member) {
-        return std::shared_ptr<storage::PlaintextReader>(engine->openPlaintextReader(member.file));
-    });
-    return res;
+    ServeSpec spec;
+    spec.size = archive::archiveSize(members);
+    spec.etag = archive::archiveEtag(members);
+    spec.contentType = "application/zip";
+    spec.contentDisposition = contentDisposition(false, filename);
+    spec.cacheControl = "no-store";
+    spec.extraHeaders.emplace_back("X-Content-Type-Options", "nosniff");
+    spec.admit = [&](const bool startsAtZero) {
+        if (target.share) return access::recordShareAccess(target, kShareDownload, true, std::nullopt, !startsAtZero);
+        access::recordHumanAccess(caller, target, "download.archive");
+        return true;
+    };
+    spec.mayContinue = access::shareDownloadGuard(target, kShareDownload);
+    spec.openRange = [&](const uint64_t offset, const uint64_t length) {
+        const auto open = [engine = target.engine](const archive::Member& member) {
+            return std::shared_ptr<storage::PlaintextReader>(engine->openPlaintextReader(member.file));
+        };
+        auto& checksums = storage::ContentChecksums::instance();
+        return archive::stream(std::move(members), open, {
+            .end = offset + length,
+            .checksum = [&checksums, engine = target.engine](const archive::Member& member) {
+                return checksums.of(engine, *member.file);
+            },
+            .keep = [&checksums, engine = target.engine](const archive::Member& member,
+                                                         const storage::ContentChecksum& checksum) {
+                checksums.keep(engine, *member.file, checksum);
+            }
+        });
+    };
+    auto response = serve(req, std::move(spec));
+    if (req.method() == verb::head && !target.share)
+        std::visit([&](auto& res) { sayPresence(res, presence); }, response);
+    return response;
 }
 
 [[nodiscard]] model::preview::Response serveFile(const request& req, const access::Caller& caller,
@@ -113,10 +124,11 @@ void sayPresence(Response& res, const Presence presence) {
     spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
         return engine->openPlaintextReader(file);
     };
-    spec.admit = [resolved, caller, inlineDisposition](bool) {
+    if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved, kShareDownload);
+    spec.admit = [resolved, caller, inlineDisposition](const bool startsAtZero) {
         if (resolved.share)
-            return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : "share.download.http",
-                                             true, resolved.file->size_bytes);
+            return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : kShareDownload, true,
+                                             resolved.file->size_bytes, !inlineDisposition && !startsAtZero);
         access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
         return true;
     };

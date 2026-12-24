@@ -147,6 +147,8 @@ public:
     virtual std::shared_ptr<Session> getSessionByLookupId(const std::string& lookupId) = 0;
     virtual void verifySession(const std::string& sessionId, const std::vector<uint8_t>& emailHash) = 0;
     virtual void touchSession(const std::string& sessionId) = 0;
+    // Moves the session's expiry to `until`, never earlier than it is and never past the link's own.
+    virtual void extendSession(const std::string& sessionId, std::time_t until) = 0;
     virtual void revokeSession(const std::string& sessionId) = 0;
     virtual void revokeSessionsForShare(const std::string& shareId) = 0;
 
@@ -228,6 +230,9 @@ inline constexpr std::string_view kPublicSharePath = "/share#";
 // A public link's direct download: the file (or the folder as a ZIP) with no page in between. The recipient's browser
 // must send the token, so it travels in the query, which the packaged nginx site never logs (#327).
 inline constexpr std::string_view kDirectDownloadPath = "/download/link?t=";
+
+// How long after its last byte an interrupted share download can be continued (a day).
+inline constexpr std::time_t kDownloadSessionSeconds = 24 * 3600;
 
 struct CreateLinkResult {
     std::shared_ptr<Link> link;
@@ -373,6 +378,12 @@ public:
         std::optional<std::string> ipAddress = std::nullopt,
         std::optional<std::string> userAgent = std::nullopt
     );
+    // Whether a download that already runs may go on: not once its link was revoked, disabled or rotated, its session
+    // revoked, or sharing switched off. One that merely expired meanwhile may finish.
+    [[nodiscard]] bool downloadMayContinue(const Principal& principal) const;
+    // Keeps the visitor's session open for a day from now (within the link's expiry), so that a long download that breaks
+    // off can be continued.
+    void keepDownloadSession(const Principal& principal);
     [[nodiscard]] ScopeDecision authorize(
         const Principal& principal,
         Operation operation,

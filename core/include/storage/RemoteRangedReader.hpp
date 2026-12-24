@@ -70,6 +70,7 @@ public:
 
     // One GET of the whole object (body and tag), authenticated before anything is returned.
     [[nodiscard]] std::vector<uint8_t> readAllAuthenticated(uint64_t maxBytes) override;
+    [[nodiscard]] bool readsAreAuthenticated() const override { return vhf1_ != nullptr; }
 
     // Upstream usage so far (GETs and bytes, as metered).
     [[nodiscard]] s3::S3GatewayUpstreamUsage usage() const;
