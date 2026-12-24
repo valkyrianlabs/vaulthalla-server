@@ -64,6 +64,7 @@ TEST(WsPackageAccess, TheRecipientsPageNeedsNobodySignedInAndNothingElseIsOpenTo
 }
 
 TEST(WsPackageAccess, GuessingIsLimitedPerAddressAndLink) {
+    vh::share::Token::setPepperForTesting(std::vector<uint8_t>(32, 0x57));  // needs no database for its tokens
     protocols::ws::ShareRateLimit limit;
     const auto session = anonymous();
     const auto now = protocols::ws::ShareRateLimit::Clock::now();
@@ -79,6 +80,7 @@ TEST(WsPackageAccess, GuessingIsLimitedPerAddressAndLink) {
         EXPECT_TRUE(allowed(command, two)) << command;
         EXPECT_TRUE(protocols::ws::ShareRateLimit::isLimitedCommand(command)) << command;
     }
+    vh::share::Token::clearPepperForTesting();
 }
 
 TEST(WsPackageAccess, ItsSecretsStayOutOfTheLog) {
