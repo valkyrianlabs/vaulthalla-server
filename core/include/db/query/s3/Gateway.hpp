@@ -173,6 +173,9 @@ struct ObjectListParams {
     // common prefix of this listing skips every key under it; any other position names a key, and keys after it
     // still roll up into their common prefix, even the one the position lies in.
     std::optional<std::string> after;
+    // Nor does it start before this text, which a key may equal: where a reader goes on that steps over everything
+    // under a prefix (protocols::s3::pageOf). No client names one.
+    std::optional<std::string> from{};
     uint32_t max_keys{1000};                // capped at 1000; 0 answers an empty page
 };
 

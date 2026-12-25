@@ -189,6 +189,20 @@ MIME type and no user metadata; its size and LastModified are always the file's 
 state and file until they are of one generation. Tests: `S3GatewayNamespaceDbTest.*`
 (`test_s3_gateway_namespace.cpp`: changes on other surfaces, an opaque S3 vault over real sync passes, the upgrade).
 
+**S3 gateway listings show what the request sees** (`protocols/s3/KeyView.{hpp,cpp}`; `ObjectStore::viewOf` builds one a
+request). The rule is the mount's walk: List and Lookup on every folder above the key, Lookup on the file (a marker
+`a/b/` is the folder `/a/b`), for each party whose rules bound the request: the principal (`cache_tree::forAccount`, the
+resolver; the vault's owner is shown every child, as `visibility::seesWholeSubtree` does) and, for `vault_allowlist` and
+`global`, the key's own role (`Evaluator::keyRules`, read once a request; `tree::judgeFor`). Checking List at `/` alone
+listed everything to an account with an allow override on one folder, because that override opens List on the folders
+above it (fixed 2026-12-25). `KeyView::under(prefix)` picks the path: `Everything` (no override reaches the prefix's
+folder and one probe a kind passes) is `listObjectStates` as below, `Nothing` answers an empty page without a query,
+`Some` goes through `pageOf`, which reads keys in order without a delimiter, rolls them up itself and steps over a hidden
+folder or a finished common prefix with one read (`ObjectListParams::from`, `pastEverythingUnder`). `IsTruncated` and
+`next_after` come from visible keys only, so no position names a hidden one. Decisions are in memory; no query per
+object. ListMultipartUploads filters by the same view. Tests: `S3KeyViewTest.*` (DB-free), `S3GatewayVisibilityDbTest.*`
+(router, both calls, against readdir's rule).
+
 **S3 gateway object listing** (`Router` bucket GET → `ObjectStore::listObjects` → `db::query::s3::Gateway::
 listObjectStates`): one query for local, `remote_cache` and `remote_proxy` buckets, over the namespace above. Order is S3's, ascending UTF-8 bytes, never the database
 collation (en_US on stock Linux clusters, C on macOS): the sort and the page start use PostgreSQL's byte-wise operators

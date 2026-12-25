@@ -2,6 +2,7 @@
 
 #include "protocols/http/Range.hpp"
 #include "protocols/s3/Auth.hpp"
+#include "protocols/s3/KeyView.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/s3/policy/Request.hpp"
@@ -140,8 +141,13 @@ public:
     void deleteBucket(const std::string& bucket, const AuthContext& auth) const;
     void deleteBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const;
 
+    // A page of the keys the request sees (KeyView): hidden ones are not there. AccessDenied when it may not list the
+    // vault's root.
     db::query::s3::ObjectListResult listObjects(const ResolvedBucket& bucket,
                                                 const db::query::s3::ObjectListParams& params) const;
+    // Which keys the request sees: by its principal's rules in the vault and, where the gateway key has a role of its
+    // own, by that role's. AccessDenied when it may not list the vault's root.
+    static KeyView viewOf(const ResolvedBucket& bucket);
     db::query::s3::ObjectListResult listObjectsFromVaulthallaMetadata(
         const ResolvedBucket& bucket,
         const db::query::s3::ObjectListParams& params) const;

@@ -60,6 +60,14 @@ LIST is metadata-only. It reads the vault's file metadata, what the gateway reco
 
 LIST does not decrypt object bodies, read plaintext to calculate ETags, refresh manifests, or call upstream S3/R2 LIST/HEAD/GET APIs.
 
+### What A Listing Shows
+
+A listing holds the keys the request may see, by the same rule as the mount: a key is listed when its account may list every folder above it and may preview or download the file itself. When the gateway key has a role of its own (`vault_allowlist` and `global` scopes), that role has to let the key through as well. See [What A Key Can List](/s3-gateway/credentials-and-scopes#what-a-key-can-list).
+
+Everything else is not there. It is not counted in `KeyCount`, makes no `CommonPrefixes` entry, doesn't make a page `IsTruncated`, and is never named by `NextMarker` or a continuation token. A page still holds up to `max-keys` items: what is left out never makes it shorter. ListMultipartUploads lists the uploads in progress whose keys the request may see. A request that may not list the root of the vault is refused with `AccessDenied`.
+
+### Files Being Written
+
 A file that another surface is still writing changes as a whole. A new file being copied in through the mount is listed as an empty object until the copy is complete, and a file being replaced stays the old file, with its old size, ETag and content, until the new one is complete. LIST, HEAD and GET never show a part-written file.
 
 Both listing calls are served, for local and remote-backed buckets alike:
