@@ -292,6 +292,33 @@ TEST_F(GatewayParityTest, CredentialScopesAreDecidedTheSameWay) {
     EXPECT_EQ(roleOf(a), roleOf(b));
 }
 
+// An account whose access to a vault is an allow rule for one folder reaches that vault: a key may be made for it there.
+// The check used to ask at "/", the root of all vaults, where no rule of this vault matches.
+TEST_F(GatewayParityTest, APrincipalReachesAVaultThroughAnAllowRule) {
+    const auto vault = vaultFor(superUser);
+    const auto principal = [&](const std::string& prefix, const std::vector<std::string>& permissions) {
+        const auto user = seedUser(prefix);
+        const ops::roles::VaultSubject target{.vault_id = vault->id, .subject = {.type = "user", .id = user->id}};
+        (void)ops::roles::assignVaultRole(superUser, {.target = target, .role = "implicit_deny"});
+        for (const auto& permission : permissions)
+            (void)ops::roles::addVaultRoleOverrides(superUser, {.target = target, .permissions = {.changes = {{permission, true}}},
+                                                                .pattern = "/Shared/**"});
+        return user;
+    };
+    const auto create = [&](const UserPtr& user) {
+        return cli("s3-gateway creds create gwp_c_" + gwTag() + " --user " + user->name() +
+                   " --scope vault-allowlist --default-role reader --selected-vault " + std::to_string(vault->id), superUser);
+    };
+    for (const auto& permissions : {std::vector<std::string>{"vault.fs.directories.list", "vault.fs.files.download"},
+                                    std::vector<std::string>{"vault.fs.files.download"}}) {
+        const auto [code, out] = create(principal("gwp_allowed", permissions));
+        EXPECT_EQ(code, 0) << out;
+    }
+    const auto [code, out] = create(principal("gwp_denied", {}));
+    EXPECT_NE(code, 0);
+    EXPECT_NE(out.find("cannot access vault"), std::string::npos) << out;
+}
+
 TEST_F(GatewayParityTest, RemoteCacheBucketsAreNotCreatedOverABoundName) {
     const auto vault = vaultFor(superUser);
     const auto taken = bucketTag();

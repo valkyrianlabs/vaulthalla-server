@@ -248,8 +248,8 @@ vh vault role override remove archive <role-id> <bit-position> --user alice
 How overrides behave:
 
 - **Hidden means not there.** A file the user may neither preview nor download, or a folder they may not list, is
-  left out of listings and answered everywhere (console, `vh fs`, downloads, agents) exactly as a path that doesn't
-  exist would be: "not found" when they may list the nearest folder above it that they can see, "permission denied"
+  left out of listings, those of the [S3 gateway](/s3-gateway/credentials-and-scopes#what-a-key-can-list) included, and
+  answered everywhere (console, `vh fs`, downloads, agents) exactly as a path that doesn't exist would be: "not found" when they may list the nearest folder above it that they can see, "permission denied"
   otherwise. The name is still taken: creating something there fails.
 - **Folders carry their contents.** Deleting a folder needs Delete on everything in it, and moving or renaming one
   needs Move or Rename on everything in it, including that each entry is visible. If anything inside is protected or

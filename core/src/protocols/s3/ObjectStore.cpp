@@ -18,10 +18,14 @@
 #include "ops/Error.hpp"
 #include "ops/S3Gateway.hpp"
 #include "protocols/s3/Error.hpp"
+#include "rbac/Mirrored.hpp"
+#include "rbac/fs/CacheTree.hpp"
+#include "rbac/fs/tree/Rules.hpp"
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/permission/admin/Vaults.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "rbac/resolver/vault/all.hpp"
+#include "rbac/role/Vault.hpp"
 #include "rbac/s3/policy/Evaluator.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
@@ -438,8 +442,42 @@ db::query::s3::ObjectListResult ObjectStore::listObjects(
 db::query::s3::ObjectListResult ObjectStore::listObjectsFromVaulthallaMetadata(
     const ResolvedBucket& bucket,
     const db::query::s3::ObjectListParams& params) const {
-    requireS3Permission(bucket, "/", S3Action::ListObjects);
-    return db::query::s3::Gateway::listObjectStates(bucket.vault_id, params, upstreamOf(bucket));
+    auto view = viewOf(bucket);
+    auto asked = params;
+    asked.prefix.erase(0, asked.prefix.find_first_not_of('/'));   // a key has no leading '/'
+    const auto upstream = upstreamOf(bucket);
+    const auto keys = [&](const db::query::s3::ObjectListParams& wanted) {
+        return db::query::s3::Gateway::listObjectStates(bucket.vault_id, wanted, upstream);
+    };
+    const auto under = view.under(asked.prefix);
+    if (under == KeyView::Under::Nothing) return {};
+    // A key only the provider has need not be a path of a vault ("open/../hidden/x"): while anything in the vault is
+    // hidden from the request, such a bucket's keys are judged one by one, wherever it lists.
+    using Upstream = db::query::s3::Gateway::Upstream;
+    if (under == KeyView::Under::Everything &&
+        (upstream == Upstream::None || view.under("") == KeyView::Under::Everything))
+        return keys(asked);
+    return pageOf(asked, view, keys);
+}
+
+KeyView ObjectStore::viewOf(const ResolvedBucket& bucket) {
+    const auto denied = [&] { return accessDenied(bucket.engine->vaultPathToFusePath("/").string()); };
+    if (!bucket.actor) throw denied();
+
+    KeyView view;
+    // The owner's rule is readdir's, and like readdir's it says nothing on a vault held here as another server's copy.
+    const auto& vault = bucket.engine->vault;
+    view.add(rbac::fs::cache_tree::forAccount(bucket.actor, bucket.vault_id),
+             vault && vault->owner_id == bucket.actor->id && !rbac::mirrored::find(bucket.vault_id));
+
+    if (const auto& access = bucket.gateway_access; access && !access->dev_context) {
+        auto key = rbac::s3::policy::Evaluator::keyRules(bucket.actor, access->credential_id, access->scope_mode,
+                                                         bucket.vault_id);
+        if (key.refused) throw denied();
+        if (key.role) view.add(rbac::fs::tree::judgeFor({.own = &key.role->fs}), false, key.role);
+    }
+    if (!view.opensRoot()) throw denied();
+    return view;
 }
 
 BucketEmptyResult ObjectStore::bucketIsEmpty(const ResolvedBucket& bucket) const {

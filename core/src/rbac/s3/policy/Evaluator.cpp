@@ -8,6 +8,7 @@
 #include "rbac/role/Vault.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace vh::rbac::s3::policy {
 namespace {
@@ -70,6 +71,34 @@ std::optional<FsAction> Evaluator::filesystemActionFor(
     return std::nullopt;
 }
 
+KeyRules Evaluator::keyRules(
+    const std::shared_ptr<rbac::identities::User>& principal,
+    const uint32_t credentialId,
+    const std::string& scopeMode,
+    const uint32_t vaultId) {
+    if (credentialId == 0 || scopeMode == "user_access") return {};
+
+    if (scopeMode == "global" && !principal->isAdmin())
+        return {.refused = Decision::Reason::GlobalPrincipalRequired};
+
+    if (scopeMode == "vault_allowlist") {
+        const auto selectedVaults = db::query::s3::Gateway::listCredentialSelectedVaults(credentialId);
+        const auto selected = std::ranges::any_of(selectedVaults, [&](const auto& selectedVault) {
+            return selectedVault.vault_id == vaultId && selectedVault.enabled;
+        });
+        if (!selected) return {.refused = Decision::Reason::VaultNotSelected};
+    }
+
+    if (scopeMode == "vault_allowlist" || scopeMode == "global") {
+        const auto defaultRole = db::query::s3::Gateway::getCredentialDefaultVaultRole(credentialId);
+        if (!defaultRole || !defaultRole->enabled) return {.refused = Decision::Reason::MissingDefaultRole};
+    }
+
+    auto role = db::query::s3::Gateway::getEffectiveCredentialVaultRole(credentialId, vaultId, scopeMode);
+    if (!role) return {.refused = Decision::Reason::CredentialRoleMissing};
+    return {.role = std::move(role)};
+}
+
 Decision Evaluator::evaluate(const S3PolicyRequest& request) {
     if (!request.principal)
         return {
@@ -97,70 +126,25 @@ Decision Evaluator::evaluate(const S3PolicyRequest& request) {
             .principal_allowed = false
         };
 
-    if (request.credential_id == 0)
+    const auto key = keyRules(request.principal, request.credential_id, request.scope_mode, request.vault_id);
+    if (key.refused)
+        return {
+            .allowed = false,
+            .reason = *key.refused,
+            .principal_allowed = true,
+            .credential_allowed = false
+        };
+
+    if (!key.role)
         return {
             .allowed = true,
             .reason = Decision::Reason::Allowed,
             .principal_allowed = true,
             .credential_allowed = true
-        };
-
-    if (request.scope_mode == "user_access")
-        return {
-            .allowed = true,
-            .reason = Decision::Reason::Allowed,
-            .principal_allowed = true,
-            .credential_allowed = true
-        };
-
-    if (request.scope_mode == "global") {
-        if (!request.principal->isAdmin())
-            return {
-                .allowed = false,
-                .reason = Decision::Reason::GlobalPrincipalRequired,
-                .principal_allowed = true,
-                .credential_allowed = false
-            };
-    }
-
-    if (request.scope_mode == "vault_allowlist") {
-        const auto selectedVaults = db::query::s3::Gateway::listCredentialSelectedVaults(request.credential_id);
-        const auto selected = std::ranges::any_of(selectedVaults, [&](const auto& selectedVault) {
-            return selectedVault.vault_id == request.vault_id && selectedVault.enabled;
-        });
-        if (!selected)
-            return {
-                .allowed = false,
-                .reason = Decision::Reason::VaultNotSelected,
-                .principal_allowed = true,
-                .credential_allowed = false
-            };
-    }
-
-    const auto defaultRole = db::query::s3::Gateway::getCredentialDefaultVaultRole(request.credential_id);
-    if ((request.scope_mode == "vault_allowlist" || request.scope_mode == "global") &&
-        (!defaultRole || !defaultRole->enabled))
-        return {
-            .allowed = false,
-            .reason = Decision::Reason::MissingDefaultRole,
-            .principal_allowed = true,
-            .credential_allowed = false
-        };
-
-    const auto credentialRole = db::query::s3::Gateway::getEffectiveCredentialVaultRole(
-        request.credential_id,
-        request.vault_id,
-        request.scope_mode);
-    if (!credentialRole)
-        return {
-            .allowed = false,
-            .reason = Decision::Reason::CredentialRoleMissing,
-            .principal_allowed = true,
-            .credential_allowed = false
         };
 
     const auto credentialDecision = fs::policy::Evaluator::evaluate(
-        credentialRole->fs,
+        key.role->fs,
         fs::policy::Evaluator::ResolvedRequest{
             .action = *fsAction,
             .vaultPath = request.vault_path,

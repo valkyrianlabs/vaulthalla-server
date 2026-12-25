@@ -409,14 +409,15 @@ struct KeysWanted {
     }
 
     // The prefix is matched twice: exactly (starts_with), and as a lower bound the index can seek to (no key under a
-    // prefix sorts before the prefix itself). starts_with and not LEFT(…) = …: the planner knows how many rows a
-    // prefix keeps (and, from PostgreSQL 15, where they end in the index), so a page reads its own rows from the
-    // index in key order and stops. With LEFT it took the test for one that keeps almost nothing, and read and sorted
-    // every file of the vault for each page (112 ms against 4 ms a page on 200,000 files).
-    static KeysWanted listed(const std::string& prefix, const std::string& after) {
+    // prefix sorts before the prefix itself): `from`, which is the prefix or a later place in it to start at.
+    // starts_with and not LEFT(…) = …: the planner knows how many rows a prefix keeps (and, from PostgreSQL 15, where
+    // they end in the index), so a page reads its own rows from the index in key order and stops. With LEFT it took
+    // the test for one that keeps almost nothing, and read and sorted every file of the vault for each page (112 ms
+    // against 4 ms a page on 200,000 files).
+    static KeysWanted listed(const std::string& prefix, const std::string& after, const std::string& from) {
         return {
-            .of_key = "{key} ~>=~ " + prefix + " AND starts_with({key}, " + prefix + ") AND {key} ~>~ " + after,
-            .of_path = "e.path ~>=~ ('/' || " + prefix + ") AND starts_with(e.path, '/' || " + prefix +
+            .of_key = "{key} ~>=~ " + from + " AND starts_with({key}, " + prefix + ") AND {key} ~>~ " + after,
+            .of_path = "e.path ~>=~ ('/' || " + from + ") AND starts_with(e.path, '/' || " + prefix +
                        ") AND e.path ~>~ ('/' || " + after + ")"
         };
     }
@@ -1417,6 +1418,7 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
     return Transactions::exec("S3Gateway::listObjectStates", [&](pqxx::work& txn) {
         const auto prefix = normalizeKey(params.prefix);
         const auto after = params.after.value_or("");
+        const auto from = std::max(prefix, params.from.value_or(""));
         const uint32_t maxKeys = std::min(params.max_keys, 1000u);
 
         if (maxKeys == 0) return ObjectListResult{};
@@ -1433,7 +1435,7 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
                 delimiterAt != std::string::npos && delimiterAt + params.delimiter->size() == after.size();
 
             const auto res = txn.exec(
-                "WITH objects AS (" + objectsSql(KeysWanted::listed("$2", "$4"), upstream) + R"SQL(),
+                "WITH objects AS (" + objectsSql(KeysWanted::listed("$2", "$4", "$7"), upstream) + R"SQL(),
                     source AS (
                         SELECT
                             *,
@@ -1481,7 +1483,7 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
                     ORDER BY item_key USING ~<~
                     LIMIT $5
                 )SQL",
-                pqxx::params{vaultId, prefix, *params.delimiter, after, maxKeys + 1, afterIsCommonPrefix});
+                pqxx::params{vaultId, prefix, *params.delimiter, after, maxKeys + 1, afterIsCommonPrefix, from});
 
             ObjectListResult out;
             uint32_t emitted = 0;
@@ -1505,9 +1507,9 @@ ObjectListResult Gateway::listObjectStates(const uint32_t vaultId, const ObjectL
         }
 
         const auto res = txn.exec(
-            "SELECT * FROM (" + objectsSql(KeysWanted::listed("$2", "$3"), upstream, "$4") +
+            "SELECT * FROM (" + objectsSql(KeysWanted::listed("$2", "$3", "$5"), upstream, "$4") +
                 ") objects ORDER BY object_key USING ~<~ LIMIT $4",
-            pqxx::params{vaultId, prefix, after, maxKeys + 1});
+            pqxx::params{vaultId, prefix, after, maxKeys + 1, from});
 
         ObjectListResult out;
         uint32_t emitted = 0;
