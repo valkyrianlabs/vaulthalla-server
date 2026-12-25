@@ -299,7 +299,14 @@ namespace vh::storage::s3 {
     class Controller {
     public:
         static constexpr uintmax_t MIN_PART_SIZE = 5 * 1024 * 1024; // 5 MiB
-        static constexpr uint64_t MULTIPART_PART_RETRIES = 3; // shared across the whole upload
+        // How often one part is sent again after a passing failure (a dropped connection, a 5xx, throttling). The pauses
+        // between the tries grow to 30 s and add up to 45-90 s, so a short network outage doesn't end an upload.
+        static constexpr unsigned MULTIPART_PART_RETRIES = 6;
+        // The retries all parts of one upload may use together: one part's worth, and one more for every 100 parts. The
+        // upload's PUT allowance and the cost estimate (sync::Planner) both add it to the requests the upload needs.
+        [[nodiscard]] static constexpr uint64_t multipartRetryAllowance(const uint64_t parts) noexcept {
+            return MULTIPART_PART_RETRIES + parts / 100;
+        }
         // The largest object a single CopyObject request may copy (AWS: 5 GiB); larger ones need UploadPartCopy or
         // a transfer.
         static constexpr uint64_t MAX_SINGLE_COPY_BYTES = 5ULL * 1024 * 1024 * 1024;
@@ -604,25 +611,40 @@ namespace vh::storage::s3 {
         // budget is spent. Not `gated`: whatever the access.
         void recordRequest(RequestKind kind, uint64_t amount = 1, bool gated = true) const;
         void recordUploadBytes(uint64_t amount) const;
+        // Waits before a failed part is sent again; throws curl::http::Cancelled when the thread's work is cancelled
+        // meanwhile. Test seam: fakes override it to record the pause instead of sleeping.
+        virtual void pauseBeforePartRetry(std::chrono::milliseconds pause) const;
         [[nodiscard]] std::map<std::string, std::string> buildHeaderMap(const std::string &payloadHash) const;
         static void applyRequestOptions(std::map<std::string, std::string>& headers,
                                         const RequestOptions& options,
                                         bool includeMetadata = true);
 
     private:
-        class MultipartPutBudget {
+        struct CurlCleanup {
+            void operator()(CURL* handle) const noexcept { curl_easy_cleanup(handle); }
+        };
+        using CurlHandle = std::unique_ptr<CURL, CurlCleanup>;
+
+        // What one uploadMultipart call holds on its thread: its own PUT allowance, and the connection its parts share.
+        class MultipartScope {
         public:
-            MultipartPutBudget(const Controller& owner, uint64_t requiredPuts);
-            ~MultipartPutBudget();
-            MultipartPutBudget(const MultipartPutBudget&) = delete;
-            MultipartPutBudget& operator=(const MultipartPutBudget&) = delete;
+            MultipartScope(const Controller& owner, uint64_t parts);
+            ~MultipartScope();
+            MultipartScope(const MultipartScope&) = delete;
+            MultipartScope& operator=(const MultipartScope&) = delete;
 
         private:
             friend class Controller;
-            static thread_local MultipartPutBudget* current_;
+            // The calling thread's running upload through `owner`; null for a request outside the driver.
+            [[nodiscard]] static MultipartScope* of(const Controller& owner) noexcept;
+
+            static thread_local MultipartScope* current_;
             const Controller& owner_;
-            MultipartPutBudget* previous_;
-            uint64_t remaining_;
+            MultipartScope* previous_;
+            uint64_t remainingPuts_;
+            // The handle of the last part that went through, with its open connection. uploadPart takes it and puts it
+            // back only after a success, so a part that failed is always sent again over a new connection.
+            CurlHandle connection_;
         };
 
         void recordPutRequests(RequestKind kind, uint64_t amount) const;

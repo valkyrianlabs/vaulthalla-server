@@ -27,6 +27,10 @@ std::string escapeKeyPreserveSlashes(CURL* curl, const std::filesystem::path& p)
 std::string composeMultiPartUploadXMLBody(const std::vector<std::string>& etags);
 size_t writeToString(const char* ptr, size_t size, size_t nmemb, void* userdata);
 [[nodiscard]] bool extractETag(const std::string& respHdr, std::string& etagOut);
+// Whether an upload request that ended this way may pass when it is sent again: the connection could not be made or was
+// lost, or the provider was busy. Certificate, credential and permission failures are not: they stay until somebody
+// changes something. `body` is the provider's answer (S3 reports a connection it gave up on as 400 RequestTimeout).
+[[nodiscard]] bool retryableUploadFailure(CURLcode status, long http, std::string_view body);
 // The vault data path's SigV4 signer (object PUT/GET/HEAD/DELETE, copy-in-place metadata, multipart, ListObjectsV2
 // pages, the credential probe): vl-sigv4's primitives (the vl-sigv4 library, subprojects/vl-sigv4.wrap) over a request
 // the caller has already built. It returns the Authorization value and leaves the URL and every other header to the

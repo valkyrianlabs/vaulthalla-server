@@ -2499,7 +2499,7 @@ TEST(S3CostSafetyTest, PlannerCountsLargeTransparentUploadsAndRetryAllowance) {
     const auto estimate = vh::sync::Planner::estimateS3Cost(plan, false, engine.get());
     EXPECT_EQ(433u, estimate.put_requests); // both uploads and the remote index manifest
     EXPECT_EQ(first->size_bytes + second->size_bytes, estimate.planned_upload_bytes);
-    EXPECT_EQ(6u, estimate.multipart_retry_requests);
+    EXPECT_EQ(15u, estimate.multipart_retry_requests) << "6 per upload, and 1 more for every 100 of its 135 and 293 parts";
 }
 
 TEST(S3CostSafetyTest, PlannerIgnoresHttpUploadScratchOnEitherSide) {

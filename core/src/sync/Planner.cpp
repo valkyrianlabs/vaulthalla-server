@@ -318,7 +318,8 @@ S3CostEstimate Planner::estimateS3Cost(const std::vector<Action>& plan, const bo
                 const auto count = engine ? engine->uploadPutRequests(action.local)
                     : storage::CloudEngine::uploadPutRequests(action.local->size_bytes, opaque);
                 estimate.put_requests += count;
-                if (count > 1) estimate.multipart_retry_requests += storage::s3::Controller::MULTIPART_PART_RETRIES;
+                if (count > 1)   // initiate + parts + complete
+                    estimate.multipart_retry_requests += storage::s3::Controller::multipartRetryAllowance(count - 2);
                 estimate.planned_upload_bytes += action.local->size_bytes;
             } else {
                 ++estimate.put_requests;
