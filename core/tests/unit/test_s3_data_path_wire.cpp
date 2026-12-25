@@ -46,6 +46,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -69,7 +70,8 @@ struct Captured {
     }
 };
 
-// A one-request-per-connection HTTP/1.1 server that records what it receives and answers like S3 would.
+// An HTTP/1.1 server that records what it receives and answers like S3 would. A connection serves requests until an
+// answer says "Connection: close"; hangUpOn(n) closes the next n connections as soon as they are made.
 class CaptureServer {
 public:
     using Responder = std::function<std::string(const Captured&)>;
@@ -94,6 +96,7 @@ public:
     ~CaptureServer() {
         stop_ = true;
         thread_.join();
+        for (auto& connection : connections_) connection.join();
         ::close(fd_);
     }
 
@@ -107,6 +110,9 @@ public:
         return std::exchange(requests_, {});
     }
 
+    void hangUpOn(const int connections) { hangUps_ = connections; }
+    [[nodiscard]] int accepted() const { return accepted_; }   // connections, the ones hung up on included
+
 private:
     void run() {
         while (!stop_) {
@@ -114,14 +120,22 @@ private:
             if (::poll(&p, 1, 50) <= 0) continue;
             const int conn = ::accept(fd_, nullptr, nullptr);
             if (conn < 0) continue;
+            ++accepted_;
+            if (hangUps_ > 0) {
+                --hangUps_;
+                ::close(conn);
+                continue;
+            }
             timeval timeout{.tv_sec = 5, .tv_usec = 0};
             ::setsockopt(conn, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
 #ifdef SO_NOSIGPIPE
             const int one = 1;
             ::setsockopt(conn, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
-            serve(conn);
-            ::close(conn);
+            connections_.emplace_back([this, conn] {
+                while (serve(conn)) {}
+                ::close(conn);
+            });
         }
     }
 
@@ -139,13 +153,14 @@ private:
         }
     }
 
-    void serve(const int conn) {
+    // One request; false when the connection is over.
+    bool serve(const int conn) {
         std::string in;
         char buf[4096];
         std::size_t headEnd = std::string::npos;
         while ((headEnd = in.find("\r\n\r\n")) == std::string::npos) {
             const auto n = ::recv(conn, buf, sizeof buf, 0);
-            if (n <= 0) return;
+            if (n <= 0) return false;
             in.append(buf, static_cast<std::size_t>(n));
         }
         Captured req;
@@ -184,12 +199,16 @@ private:
             requests_.push_back(std::move(req));
         }
         sendAll(conn, response);
+        return response.find("\r\nConnection: close\r\n") == std::string::npos;
     }
 
     Responder responder_;
     int fd_ = -1;
     unsigned short port_ = 0;
     std::atomic<bool> stop_{false};
+    std::atomic<int> hangUps_{0};
+    std::atomic<int> accepted_{0};
+    std::vector<std::thread> connections_;   // only the accept thread adds to it
     std::thread thread_;
     std::mutex mutex_;
     std::vector<Captured> requests_;
@@ -646,4 +665,171 @@ TEST(S3MultipartPaused, NoFurtherPartIsSentAndTheSentOnesAreTakenBack) {
     EXPECT_EQ(server.take().size(), 1u);
     vh::recovery::usage::resetForTesting();
     vh::storage::upstream::guard::clearForTesting();
+}
+
+// Parts over real connections: what a lost one does to the upload. Pauses are recorded, not slept.
+class S3MultipartConnections : public ::testing::Test {
+protected:
+    using CaptureServer = s3wire::CaptureServer;
+    using Captured = s3wire::Captured;
+
+    std::function<std::string(const Captured&)> partAnswer;   // empty = the usual answer
+    // Keeps the connections of the parts open, as S3 does.
+    CaptureServer server{[this](const Captured& r) {
+        if (r.method == "PUT" && partAnswer)
+            if (auto answer = partAnswer(r); !answer.empty()) return answer;
+        auto answer = s3wire::answerLikeS3(r);
+        static constexpr std::string_view close = "Connection: close\r\n";
+        if (r.method == "PUT") answer.erase(answer.find(close), close.size());
+        return answer;
+    }};
+    std::shared_ptr<vh::vault::model::APIKey> key = std::make_shared<vh::vault::model::APIKey>(
+        7, "parts-unit", vh::vault::model::S3Provider::AWS, "AKIAPARTSUNIT0000000", "parts+secret=000000000000000000000",
+        "us-east-2", "http://127.0.0.1:" + std::to_string(server.port()));
+
+    class Uploader : public s3wire::s3::Controller {
+    public:
+        Uploader(std::shared_ptr<vh::vault::model::APIKey> apiKey, CaptureServer& server)
+            : Controller(apiKey, "vh-parts-bucket"), key_(std::move(apiKey)), server_(server) {}
+
+        // The server hangs up on the TLS handshake of this many tries of `part`: the real CURL=35.
+        void cutHandshakes(const int part, const int times) {
+            part_ = part;
+            times_ = times;
+        }
+
+        void uploadPart(const std::filesystem::path& object, const std::string& uploadId, const int partNumber,
+                        const std::string& bytes, std::string& etag) const override {
+            if (partNumber != part_ || times_ == 0) return Controller::uploadPart(object, uploadId, partNumber, bytes, etag);
+            --times_;
+            const auto endpoint = key_->endpoint;
+            key_->endpoint = "https" + endpoint.substr(4);
+            server_.hangUpOn(1);
+            try {
+                Controller::uploadPart(object, uploadId, partNumber, bytes, etag);
+            } catch (const std::exception& e) {
+                key_->endpoint = endpoint;
+                errors.emplace_back(e.what());
+                throw;
+            }
+            key_->endpoint = endpoint;
+            ADD_FAILURE() << "the handshake was meant to fail";
+        }
+
+        void pauseBeforePartRetry(const std::chrono::milliseconds pause) const override { pauses.push_back(pause); }
+
+        mutable std::vector<std::string> errors;
+        mutable std::vector<std::chrono::milliseconds> pauses;
+
+    private:
+        std::shared_ptr<vh::vault::model::APIKey> key_;
+        CaptureServer& server_;
+        int part_ = 0;
+        mutable int times_ = 0;
+    };
+    Uploader uploader{key, server};
+
+    void SetUp() override { vh::storage::upstream::guard::setForTesting({}); }
+    void TearDown() override { vh::storage::upstream::guard::clearForTesting(); }
+
+    void upload() { uploader.uploadLargeObject("big.bin", s3wire::bytesOf("0123456789"), 3, s3wire::s3::RequestOptions{}); }
+
+    std::string uploadError() {
+        try {
+            upload();
+        } catch (const std::exception& e) {
+            return e.what();
+        }
+        return "no error";
+    }
+
+    // "initiate", the part bodies in the order they arrived, "complete" or "abort".
+    std::vector<std::string> received() {
+        std::vector<std::string> out;
+        for (const auto& r : server.take())
+            out.push_back(r.method == "PUT" ? r.body : r.method == "DELETE" ? "abort"
+                          : r.target.ends_with("?uploads") ? "initiate" : "complete");
+        return out;
+    }
+};
+
+TEST_F(S3MultipartConnections, ThePartsOfAnUploadShareOneConnection) {
+    upload();
+    EXPECT_EQ(received(), (std::vector<std::string>{"initiate", "012", "345", "678", "9", "complete"}));
+    EXPECT_EQ(server.accepted(), 3) << "initiate, all four parts, complete";
+    EXPECT_TRUE(uploader.pauses.empty());
+
+    // Not from one upload to the next, and a part sent outside an upload has a connection of its own.
+    upload();
+    EXPECT_EQ(server.accepted(), 6);
+    std::string etag;
+    uploader.uploadPart("big.bin", "up%2Bload", 1, "one", etag);
+    uploader.uploadPart("big.bin", "up%2Bload", 2, "two", etag);
+    EXPECT_EQ(server.accepted(), 8);
+}
+
+// The failure seen in the field: one TLS handshake out of tens of thousands was cut off (CURL=35), which ended the upload.
+TEST_F(S3MultipartConnections, APartWhoseTlsHandshakeIsCutOffIsSentAgain) {
+    uploader.cutHandshakes(2, 1);
+    ASSERT_NO_THROW(upload());
+    ASSERT_EQ(uploader.errors.size(), 1u);
+    EXPECT_NE(uploader.errors[0].find("CURL=35 HTTP=0"), std::string::npos) << uploader.errors[0];
+    EXPECT_EQ(received(), (std::vector<std::string>{"initiate", "012", "345", "678", "9", "complete"}));
+    EXPECT_EQ(uploader.pauses.size(), 1u);
+    EXPECT_EQ(uploader.requestMetrics().put_requests, 7u) << "the failed try is counted";
+    EXPECT_EQ(server.accepted(), 5) << "initiate, part 1, the failed one, parts 2 to 4, complete";
+}
+
+TEST_F(S3MultipartConnections, APartIsGivenUpAfterItsRetries) {
+    constexpr int tries = 1 + static_cast<int>(s3wire::s3::Controller::MULTIPART_PART_RETRIES);
+    uploader.cutHandshakes(2, tries);
+    const auto error = uploadError();
+    EXPECT_NE(error.find("failed at part 2"), std::string::npos) << error;
+    EXPECT_EQ(uploader.errors.size(), static_cast<std::size_t>(tries));
+    EXPECT_EQ(uploader.pauses.size(), static_cast<std::size_t>(tries - 1));
+    EXPECT_EQ(received(), (std::vector<std::string>{"initiate", "012", "abort"}));
+    EXPECT_EQ(uploader.requestMetrics().put_requests, 2u + tries);
+}
+
+// Nothing a retry could change: a refusal ends the upload at once.
+TEST_F(S3MultipartConnections, ARefusedPartIsNotSentAgain) {
+    partAnswer = [](const Captured& r) {
+        return r.body == "345" ? s3wire::httpResponse(403, "Forbidden", "<Error><Code>AccessDenied</Code></Error>") : "";
+    };
+    const auto error = uploadError();
+    EXPECT_NE(error.find("Failed to upload part 2: CURL=0 HTTP=403"), std::string::npos) << error;
+    EXPECT_TRUE(uploader.pauses.empty());
+    EXPECT_EQ(received(), (std::vector<std::string>{"initiate", "012", "345", "abort"}));
+}
+
+// S3 answers 400 RequestTimeout when it gave up on a connection that went quiet; other 400s are the request's fault.
+TEST_F(S3MultipartConnections, APartS3TimedOutOnIsSentAgain) {
+    bool answered = false;
+    partAnswer = [&](const Captured& r) {
+        if (r.body != "345" || std::exchange(answered, true)) return std::string{};
+        return s3wire::httpResponse(400, "Bad Request", "<Error><Code>RequestTimeout</Code></Error>");
+    };
+    ASSERT_NO_THROW(upload());
+    EXPECT_EQ(uploader.pauses.size(), 1u);
+    EXPECT_EQ(received(), (std::vector<std::string>{"initiate", "012", "345", "345", "678", "9", "complete"}));
+}
+
+TEST(S3RetryableUploadFailure, OnlyWhatMayPassByItself) {
+    const auto retryable = [](const CURLcode status, const long http = 0, const std::string_view body = {}) {
+        return s3wire::legacy::retryableUploadFailure(status, http, body);
+    };
+    for (const auto code : {CURLE_COULDNT_RESOLVE_PROXY, CURLE_COULDNT_RESOLVE_HOST, CURLE_COULDNT_CONNECT,
+                            CURLE_SSL_CONNECT_ERROR, CURLE_SEND_ERROR, CURLE_RECV_ERROR, CURLE_GOT_NOTHING,
+                            CURLE_PARTIAL_FILE, CURLE_OPERATION_TIMEDOUT, CURLE_HTTP2, CURLE_HTTP2_STREAM})
+        EXPECT_TRUE(retryable(code)) << curl_easy_strerror(code);
+    for (const auto code : {CURLE_PEER_FAILED_VERIFICATION, CURLE_SSL_CACERT_BADFILE, CURLE_SSL_CERTPROBLEM,
+                            CURLE_SSL_ISSUER_ERROR, CURLE_SSL_INVALIDCERTSTATUS, CURLE_SSL_PINNEDPUBKEYNOTMATCH,
+                            CURLE_SSL_CIPHER, CURLE_URL_MALFORMAT, CURLE_UNSUPPORTED_PROTOCOL, CURLE_ABORTED_BY_CALLBACK,
+                            CURLE_OUT_OF_MEMORY})
+        EXPECT_FALSE(retryable(code)) << curl_easy_strerror(code);
+    for (const long http : {408L, 429L, 500L, 502L, 503L, 504L}) EXPECT_TRUE(retryable(CURLE_OK, http)) << http;
+    for (const long http : {400L, 401L, 403L, 404L, 409L, 412L, 501L}) EXPECT_FALSE(retryable(CURLE_OK, http)) << http;
+    EXPECT_TRUE(retryable(CURLE_OK, 400, "<Error><Code>RequestTimeout</Code></Error>"));
+    EXPECT_FALSE(retryable(CURLE_OK, 400, "<Error><Code>InvalidRequest</Code></Error>"));
+    EXPECT_FALSE(retryable(CURLE_OK, 403, "<Error><Code>RequestTimeTooSkewed</Code></Error>"));
 }

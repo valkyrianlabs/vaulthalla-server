@@ -80,16 +80,21 @@ namespace vh::storage::s3 {
             requestUsageCaptures.erase(std::next(it).base());
     }
 
-    thread_local Controller::MultipartPutBudget* Controller::MultipartPutBudget::current_ = nullptr;
+    thread_local Controller::MultipartScope* Controller::MultipartScope::current_ = nullptr;
 
-    Controller::MultipartPutBudget::MultipartPutBudget(const Controller& owner, const uint64_t requiredPuts)
-        : owner_(owner), previous_(current_), remaining_(requiredPuts + MULTIPART_PART_RETRIES) {
-        for (auto* capture : requestUsageCaptures) capture->checkPut(requiredPuts);
+    Controller::MultipartScope::MultipartScope(const Controller& owner, const uint64_t parts)
+        : owner_(owner), previous_(current_),
+          remainingPuts_(parts + 2 + multipartRetryAllowance(parts)) { // initiate + parts + complete, and the retries
+        for (auto* capture : requestUsageCaptures) capture->checkPut(parts + 2);
         current_ = this;
     }
 
-    Controller::MultipartPutBudget::~MultipartPutBudget() {
+    Controller::MultipartScope::~MultipartScope() {
         current_ = previous_;
+    }
+
+    Controller::MultipartScope* Controller::MultipartScope::of(const Controller& owner) noexcept {
+        return current_ && &current_->owner_ == &owner ? current_ : nullptr;
     }
 
     void Controller::refusePutBudget(const std::string& reason) const {
@@ -101,10 +106,10 @@ namespace vh::storage::s3 {
     void Controller::recordPutRequests(const RequestKind kind, const uint64_t amount) const {
         // The multipart driver gives each upload its own allowance. Raw requests outside that driver still
         // draw on the ordinary budget. Both contribute to the same usage metrics.
-        auto* multipart = MultipartPutBudget::current_;
-        if (kind == RequestKind::MultipartPut && multipart && &multipart->owner_ == this) {
-            if (amount > multipart->remaining_) refusePutBudget("S3 multipart upload request budget exceeded for PUT");
-            multipart->remaining_ -= amount;
+        auto* multipart = MultipartScope::of(*this);
+        if (kind == RequestKind::MultipartPut && multipart) {
+            if (amount > multipart->remainingPuts_) refusePutBudget("S3 multipart upload request budget exceeded for PUT");
+            multipart->remainingPuts_ -= amount;
         } else {
             const auto limit = requestBudget_ ? requestBudget_->max_put_requests : std::nullopt;
             if (limit && amount > *limit - std::min(*limit, ordinaryPutRequests_))
