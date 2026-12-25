@@ -13,6 +13,7 @@
 #include "sync/tasks/Upload.hpp"
 #include "sync/tasks/Delete.hpp"
 #include "sync/Executor.hpp"
+#include "concurrency/ThreadPoolManager.hpp"
 
 #include "vault/model/Vault.hpp"
 #include "db/query/fs/File.hpp"
@@ -37,6 +38,7 @@
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/model/helpers.hpp"
 #include "sync/Planner.hpp"
+#include "sync/Parity.hpp"
 
 #include "crypto/id/Generator.hpp"
 #include "sync/Controller.hpp"
@@ -187,13 +189,19 @@ void Cloud::operator()() {
         Finish& operator=(const Finish&) = delete;
         ~Finish() {
             pass.finishRun();
+            pass.showEnd(pass.stopped_);
             pass.reportScopedFinish();
         }
     } const finish(*this);
 
     const vh::storage::Remote* bucket = nullptr;
+    live = {};
+    stopped_ = false;
     try {
         startTask();
+        live = progress::registry()->begin({.remote = remoteRef(), .run_uuid = event->run_uuid,
+                                                .trigger = std::string(Event::toString(event->trigger)),
+                                                .scoped = scope != nullptr, .failures_before = consecutiveFailures});
         bucket = &remote();
         // The access gate (storage/RemoteAccess.hpp): a restricted remote's pass is skipped before any request,
         // so it prevents failures instead of retrying them. Local writes and deletes stay pending and go up on the
@@ -271,6 +279,7 @@ void Cloud::operator()() {
 
     // Paused while it ran: what was left is refused (Remote::requireWrite) and waits, which is no failure.
     const bool paused = !scope && bucket && !bucket->syncs();
+    stopped_ = paused;
     if (paused && (event->num_failed_ops > 0 || event->status == Event::Status::ERROR)) {
         event->status = Event::Status::STALLED;
         event->stall_reason = bucket->state() == vh::vault::model::RemoteState::Removing
@@ -333,6 +342,7 @@ void Cloud::sync() {
     const auto self = std::static_pointer_cast<Cloud>(shared_from_this());
     completedActions.clear();
     relayed_ = relayedBytes_ = 0;
+    live.phase(progress::Phase::Comparing);
     S3CostEstimate planningNotes;
     const auto plan = planPass(&planningNotes);
     lastPlanned_ = plan.size();
@@ -466,7 +476,9 @@ void Cloud::sync() {
     };
     try {
         remoteExecutionStarted = true;
+        showPlan(plan);
         Executor::run(self, plan);
+        live.phase(progress::Phase::Finishing);
         event->computeDashboardStats();
         recordCompleted(event->num_failed_ops == 0);
         budgetService.commit(
@@ -701,7 +713,7 @@ void Cloud::upload(const std::shared_ptr<File>& file, const bool absentFromRemot
             previousETag = baseline->remote_etag;
     }
     push(std::make_shared<tasks::Upload>(
-        cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag)));
+        cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag), shown(*file)));
 }
 
 void Cloud::relay(const std::shared_ptr<File>& file) {
@@ -725,7 +737,10 @@ void Cloud::relay(const std::shared_ptr<File>& file) {
     }
     ++relayed_;
     relayedBytes_ += stored;
-    const auto task = std::make_shared<tasks::Relay>(cloud, remote(), file, dir, op(Throughput::Metric::UPLOAD));
+    auto shownFile = shown(*file);
+    shownFile.onMove([this] { whileWaiting(); });   // it runs on this thread, for as long as the file takes
+    const auto task = std::make_shared<tasks::Relay>(cloud, remote(), file, dir, op(Throughput::Metric::UPLOAD),
+                                                     std::move(shownFile));
     futures.push_back(task->getFuture().value());
     (*task)();
 }
@@ -736,7 +751,8 @@ void Cloud::download(const std::shared_ptr<File>& file, const bool freeAfterDown
         remote(),
         file,
         event->getOrCreateThroughput(Throughput::Metric::DOWNLOAD).newOp(),
-        freeAfterDownload));
+        freeAfterDownload,
+        shown(*file)));
 }
 
 void Cloud::indexRemoteOnly(const std::shared_ptr<File>& file) {
@@ -745,12 +761,73 @@ void Cloud::indexRemoteOnly(const std::shared_ptr<File>& file) {
         remote(),
         file,
         event->getOrCreateThroughput(Throughput::Metric::INDEX).newOp(),
-        true));
+        true,
+        shown(*file)));
 }
 
 void Cloud::remove(const std::shared_ptr<File>& file, const tasks::Delete::Type& type) {
     push(std::make_shared<tasks::Delete>(
         cloudEngine(), file, op(Throughput::Metric::DELETE), type, &remote()));
+}
+
+// ##########################################
+// ############### Progress #################
+// ##########################################
+
+void Cloud::showPlan(const std::vector<Action>& plan) {
+    std::vector<progress::Planned> files;
+    std::uint64_t removals = 0;
+    shownFiles_.clear();
+    // In the order they run: every upload, then every download (Executor::run).
+    for (const bool uploads : {true, false}) {
+        for (const auto& a : plan) {
+            const bool up = a.type == ActionType::Upload;
+            const bool down = a.type == ActionType::Download || a.type == ActionType::IndexRemoteOnly;
+            if (uploads ? !up : !down) continue;
+            const auto& moved = up || !a.remote ? a.local : a.remote;
+            if (!moved) continue;
+            const auto& named = a.local ? a.local : moved;
+            shownFiles_.emplace(moved.get(), files.size());
+            files.push_back({.file_id = named->id,
+                             .parent_id = named->parent_id ? std::make_optional(static_cast<std::uint32_t>(*named->parent_id))
+                                                           : std::nullopt,
+                             .path = vh::db::encoding::to_utf8_string(makeAbsolute(named->path).u8string()),
+                             .generation = up ? parity::generationOf(*moved) : std::string{},
+                             .bytes = moved->size_bytes,
+                             .direction = up ? progress::Direction::Up : progress::Direction::Down,
+                             .relayed = a.relay});
+        }
+    }
+    for (const auto& a : plan) removals += a.type == ActionType::DeleteLocal || a.type == ActionType::DeleteRemote;
+    const auto& pool = concurrency::ThreadPoolManager::instance().syncPool();
+    live.plan(std::move(files), removals, pool ? pool->workerCount() : 1);
+}
+
+vh::sync::progress::Pass::Transfer Cloud::shown(const File& file) const {
+    const auto it = shownFiles_.find(&file);
+    return it == shownFiles_.end() ? progress::Pass::Transfer{} : live.transfer(it->second);
+}
+
+void Cloud::showEnd(const bool stopped) const {
+    if (!event) return;
+    parity::expire(remoteRef());
+    live.finish(std::string(Event::toString(event->status)),
+                    !event->stall_reason.empty() ? event->stall_reason : event->error_message, stopped);
+}
+
+void Cloud::whileWaiting() {
+    const auto moved = live.lastMove();
+    const auto now = progress::Clock::now();
+    if (!event || !moved || now - *moved > minutes(1)) return;
+    // Tries, not successes, are spaced out: a relay calls this from inside its transfer, which a database that doesn't
+    // answer must not hold up at every report.
+    if (lastBeat_ && now - *lastBeat_ < seconds(30)) return;
+    try {
+        event->heartbeat(0);
+    } catch (const std::exception& e) {
+        log::Registry::sync()->debug("[CloudSync] Vault {}: heartbeat not recorded: {}", vaultId(), e.what());
+    }
+    lastBeat_ = progress::Clock::now();   // from its end: one that waited for the database would be due again at once
 }
 
 // ##########################################

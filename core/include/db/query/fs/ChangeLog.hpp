@@ -70,6 +70,9 @@ public:
     // Numbers every committed unnumbered change (in batches) and returns what it handed out. Whatever numbered
     // something is also handed to the observer below, from the thread that sequenced, after its transactions.
     static Sequenced sequence();
+    // Grows whenever a pass numbered a reset, whoever ran it: what somebody may see changed. sequence() tells only its
+    // caller which, so whoever keeps an answer about access compares this (the sync progress push).
+    [[nodiscard]] static uint64_t accessEpoch() noexcept;
 
     // One in-process observer of every sequencing pass that numbered something, whoever ran it (the ws change push,
     // the janitor, fs.changes.list): the opaque copies' publisher wakes on it (mirror/opaque/PublishService.hpp). It must

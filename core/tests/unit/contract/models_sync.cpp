@@ -1,9 +1,14 @@
 // Contract models: sync conflict serializers against their declared shapes (see model_suites.hpp):
-// ops::conflicts::to_json for ConflictView, Summary and ResolveResult.
+// ops::conflicts::to_json for ConflictView, Summary and ResolveResult; ops::sync_status::passJson and toJson.
 
 #include "model_suites.hpp"
 
 #include "ops/Conflicts.hpp"
+#include "ops/SyncStatus.hpp"
+#include "sync/Progress.hpp"
+
+#include <chrono>
+#include <memory>
 
 namespace vh::test_contract_models_sync {
 
@@ -28,6 +33,55 @@ ops::conflicts::ConflictView syncConflictView() {
     return v;
 }
 
+// A round with a file in every state, and the one before it.
+struct SyncPasses {
+    nlohmann::json running, last, blind;
+
+    SyncPasses() {
+        using namespace sync::progress;
+        using std::chrono::seconds;
+        Clock::time_point steady{};
+        const auto registry = std::make_shared<Registry>([&] { return Registry::Now{steady, 1760000000}; });
+        constexpr RemoteRef remote{.vault_id = 3, .id = 1};
+        constexpr uint64_t gb = 1'000'000'000;
+        const auto start = [&](const uint64_t removals) {
+            const auto pass = registry->begin({.remote = remote, .run_uuid = "9b2d", .trigger = "schedule"});
+            pass.plan({{.file_id = 1, .path = "/a", .bytes = gb}, {.file_id = 2, .path = "/b", .bytes = gb},
+                       {.file_id = 3, .path = "/c", .bytes = gb, .relayed = true}, {.file_id = 4, .path = "/d", .bytes = 90 * gb},
+                       {.file_id = 5, .path = "/e", .bytes = gb},
+                       {.file_id = 0, .path = "/f", .bytes = gb, .direction = Direction::Down}},
+                      removals, 4);
+            return pass;
+        };
+        {
+            const auto pass = start(0);
+            pass.transfer(1).start();
+            pass.transfer(1).failed("the connection was lost");
+            pass.finish("error", "1 async sync operation(s) failed");
+        }
+        last = ops::sync_status::passJson(*registry->read(remote).last, {true}, true);
+
+        const auto pass = start(2);
+        pass.removed();
+        for (std::size_t i = 0; i < 4; ++i) pass.transfer(i).start();
+        for (int s = 1; s <= 20; ++s) {
+            steady += seconds(1);
+            for (const std::size_t i : {0U, 1U, 3U}) pass.transfer(i).sent(static_cast<uint64_t>(s) * 9'000'000);
+            pass.transfer(2).received(static_cast<uint64_t>(s) * 9'000'000);
+        }
+        pass.transfer(0).done();
+        pass.transfer(1).retrying({.part = 2, .parts = 16, .attempt = 1, .attempts = 6, .pause = seconds(2),
+                                   .connection = true});
+        const auto read = *registry->read(remote).running;
+        running = ops::sync_status::passJson(read, std::vector<bool>(6, true), true);
+        blind = ops::sync_status::passJson(read, std::vector<bool>(6, false), false);
+    }
+};
+
+ops::sync_status::RemoteHead syncRemoteHead() {
+    return {.remote_id = 1, .name = "aws", .provider = "AWS", .storage_tier = "DEEP_ARCHIVE", .bucket = "films", .state = "active", .access = "full"};
+}
+
 }
 
 namespace vh::test::contract_models {
@@ -50,6 +104,38 @@ void checkSyncModels(Checker& c) {
         .resolved = 1,
         .failed = 1};
     c.check(json(result), "SyncConflictResolveResult", "sync.conflicts.resolve");
+
+    namespace st = ops::sync_status;
+    const test_contract_models_sync::SyncPasses passes;
+    const auto remote = test_contract_models_sync::syncRemoteHead();
+    const st::VaultHead vault{.vault_id = 3, .vault_name = "films", .whole_vault = true, .names_hidden = false};
+    c.check(st::toJson(vault, std::vector<st::RemoteProgress>{
+                                  {.remote = remote, .running = passes.running, .last = passes.last,
+                                   .next = {.state = "after_running", .due_at = {}, .after_seconds = 600}},
+                                  {.remote = {.remote_id = 2, .name = "b2", .provider = {}, .storage_tier = {}, .bucket = {}, .state = "paused",
+                                              .access = "none"},
+                                   .running = passes.blind, .last = nullptr,
+                                   .next = {.state = "scheduled", .due_at = 1760000300, .after_seconds = {}}}}),
+            "SyncVaultProgress", "sync.progress.get vaults[]");
+    c.check(passes.running, "SyncPass", "running");
+    c.check(passes.last, "SyncPass", "last");
+    c.check(passes.running.at("time_left"), "SyncTimeLeft", "time left");
+    c.check(passes.running.at("active").at(0), "SyncFile", "a moving file");
+    c.check(passes.last.at("failures").at(0), "SyncFile", "a failed file");
+    c.check(passes.running.at("active").at(1), "SyncFile", "a relayed file");
+    c.check(passes.running.at("total"), "SyncTally", "total");
+    const st::RemoteParity parity{.remote = remote, .all = {.files = 9, .bytes = 90}, .held = {.files = 6, .bytes = 60},
+                                  .listed = {.files = 3, .bytes = 30}, .checksum = {.files = 2, .bytes = 20},
+                                  .records = {.files = 1, .bytes = 10}, .missing = {{"waiting", {.files = 3, .bytes = 30}}},
+                                  .listed_at = 1760000000, .last_success_at = 1760000100, .surveyed_at = 1760000200};
+    c.check(st::toJson(vault, std::vector{parity}), "SyncVaultParity", "sync.parity.get");
+    c.check(st::toJson(vault, std::vector{parity}).at("remotes").at(0), "SyncRemoteParity", "sync.parity.get remotes[]");
+    c.check(st::toJson(vault, std::vector<st::RemoteProgress>{{.remote = remote, .running = nullptr, .last = nullptr, .next = {}}})
+                .at("remotes").at(0), "SyncRemoteProgress", "an idle bucket");
+    c.check(st::toJson(st::MissingPage{.vault_id = 3, .remote_id = 1, .names_hidden = false, .offset = 0, .total = 1,
+                                       .files = {{.file_id = 4, .path = "/d", .bytes = 90, .bytes_done = 10,
+                                                  .reason = "failed", .error = "the connection was lost"}}}),
+            "SyncMissingPage", "sync.parity.missing");
 }
 
 }

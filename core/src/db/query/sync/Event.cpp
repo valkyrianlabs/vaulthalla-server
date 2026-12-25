@@ -198,6 +198,14 @@ std::optional<Event::LastPass> Event::lastPass(const ::vh::vault::model::RemoteR
     });
 }
 
+std::optional<std::time_t> Event::lastSuccess(const ::vh::vault::model::RemoteRef remote) {
+    return Transactions::exec("SyncQueries::lastSuccess", [&](pqxx::work& txn) {
+        return txn.exec("SELECT EXTRACT(EPOCH FROM MAX(timestamp_end))::bigint FROM sync_event "
+                        "WHERE vault_id = $1 AND remote_id = $2 AND status = 'success'",
+                        pqxx::params{remote.vault_id, remote.id}).one_field_ref().as<std::optional<std::time_t>>();
+    });
+}
+
 void Event::heartbeat(const EventPtr& event) {
     requireRecordedEvent(event);
     Transactions::exec("SyncQueries::heartbeat", [&](pqxx::work& txn) {

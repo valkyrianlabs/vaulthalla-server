@@ -66,9 +66,9 @@ LIVE_CREDENTIAL_READERS = {
     "tools/smoke/s3_gateway_scoped_budget_smoke.sh", "tools/e2e/load_env.sh",
     # The live restore drill (#371) hands the key to its private daemons over their sockets; its bucket is created and
     # deleted by vh_live_bucket.
-    "tools/harness/drill_recover_r2.sh", "tools/harness/vhh/drill.py",
+    "tools/harness/drill_recover_r2.sh", "tools/harness/vhh/drill.py", "tools/harness/vhh/drill_sync.py",
 }
-FIXED_TEST_BUCKETS = ["vh-test-gateway-smoke", "vh-test-recover-drill"]
+FIXED_TEST_BUCKETS = ["vh-test-gateway-smoke", "vh-test-recover-drill", "vh-test-sync-drill"]
 TOOL = TESTS / "helpers" / "live_bucket_tool.cpp"
 
 REAL_ADAPTER = re.compile(r"\b(AwsAdmin|R2Admin|B2Admin|AwsEvents|R2Events)\s*[(>{]")

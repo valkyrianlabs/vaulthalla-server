@@ -603,7 +603,13 @@ namespace vh::storage::s3 {
         enum class RequestKind { List, Head, Get, Put, MultipartPut, Copy, Delete, DownloadBytes };
         class RetryableUploadPartError : public std::runtime_error {
         public:
-            using std::runtime_error::runtime_error;
+            // `connection`: the connection failed; false: the provider answered that it is busy.
+            explicit RetryableUploadPartError(const std::string& what, const bool connection = true)
+                : std::runtime_error(what), connection_(connection) {}
+            [[nodiscard]] bool connection() const noexcept { return connection_; }
+
+        private:
+            bool connection_;
         };
         // The typed failure of a GET the provider answered with a non-2xx status.
         [[noreturn]] static void throwGetFailed(const std::string &key, long status, const std::string &errorBody);

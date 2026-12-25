@@ -7,6 +7,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_set>
 #include <vector>
 #include <pqxx/transaction>
 #include "fs/Fwd.hpp"
@@ -46,6 +47,14 @@ public:
     // An archived object's restore state (s3::archive::indexValue), on the row as it is; no row is not an error.
     static void setRestoreStatus(RemoteRef remote, const std::string& objectKey, const std::optional<std::string>& status);
     static void replaceFromListObjects(RemoteRef remote, const std::vector<FilePtr>& files);
+    // The rows the provider's own list confirmed and nothing replaced since, and when it was last asked. A complete
+    // listing fills them (replaceFromListObjects), or confirms rows that are there already (markListed).
+    struct Listed {
+        std::unordered_set<std::string> keys;   // as stored: no leading slash
+        std::optional<std::time_t> at;
+    };
+    [[nodiscard]] static Listed listed(RemoteRef remote);
+    static void markListed(RemoteRef remote, const std::vector<std::string>& keys);
     static void replaceFromManifest(RemoteRef remote, const std::vector<FilePtr>& files);
     static void replace(RemoteRef remote, const std::vector<FilePtr>& files, const std::string& source);
     static void upsert(pqxx::work& txn, RemoteRef remote, const vh::sync::model::RemoteObject& object);

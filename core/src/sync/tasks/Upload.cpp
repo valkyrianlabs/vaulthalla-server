@@ -10,6 +10,7 @@
 #include "sync/model/ScopedOp.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/tasks/Baseline.hpp"
+#include "storage/s3/TransferObserver.hpp"
 
 using namespace vh::sync::tasks;
 using namespace vh::storage;
@@ -31,11 +32,12 @@ void takeCurrentContent(const CloudEngine& engine, File& file) {
 
 Upload::Upload(std::shared_ptr<CloudEngine> eng, const Remote& to, std::shared_ptr<File> f,
                std::shared_ptr<model::ScopedOp> op,
-               std::optional<std::string> previousETag)
+               std::optional<std::string> previousETag, progress::Pass::Transfer shown)
     : engine(std::move(eng)), remote(to), file(std::move(f)), op(std::move(op)),
-        previousETag(std::move(previousETag)) {}
+        previousETag(std::move(previousETag)), shown(std::move(shown)) {}
 
 void Upload::operator()() {
+    shown.start();
     try {
         if (!op) throw std::runtime_error("UploadTask: null scoped operation");
         takeCurrentContent(*engine, *file);
@@ -44,16 +46,23 @@ void Upload::operator()() {
         // replay holds this upload back; the next pass retries both.
         if (const auto replay = vh::recovery::local::backlog::replayBeforeUpload(*engine, *file); replay.blocked)
             throw std::runtime_error("earlier versions could not be replayed upstream: " + replay.error.value_or("unknown"));
-        if (previousETag && engine->matchesPublishedUpload(remote, file, *previousETag)) op->size_bytes = 0;
-        else engine->upload(remote, file);
+        const bool there = previousETag && engine->matchesPublishedUpload(remote, file, *previousETag);
+        if (there) op->size_bytes = 0;
+        else {
+            const s3::ScopedTransferObserver watched(shown);
+            engine->upload(remote, file);
+        }
         op->success = true;
         recordBaseline(remote.ref(), vh::sync::model::Baseline::afterUpload(*file));
+        shown.done(!there);
     } catch (const storage::s3::RequestBudgetExceeded& e) {
         // Not done, not an error of its own: the pass stops as STALLED with the budget's reason (Local::processFutures).
         log::Registry::sync()->debug("[UploadTask] Not uploaded (request budget): {} - {}", log::file(file->id, file->path),
                                      e.what());
+        shown.notDone();
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[UploadTask] Failed to upload file: {} - {}", log::file(file->id, file->path), e.what());
+        shown.failed(e.what());
     }
 
     if (op) op->stop();

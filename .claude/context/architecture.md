@@ -81,6 +81,11 @@ and an open resumable upload uses the cap as a checkpoint until the session fini
 collect in one pending window and respect failure backoff. Explicit sync requests make the slot immediately due or
 schedule one immediate follow-up. A pass publishes its event after PostgreSQL creates its UUID and retries a
 failed final event save once at the start of a later pass of the same remote.
+A pass of a cloud vault reports what it does to `sync::progress::Registry` (memory only: plan, files with their own
+progress through `storage::s3::TransferObserver`, retries, failures, speeds by streams at once); `sync::parity::survey`
+answers how complete each bucket is by the planner's own test. `ops::sync_status` turns both into what a person may see,
+`protocols::ws::SyncNotifier` pushes it (`sync.progress.changed`, capability `sync.progress`). Rules:
+`design/sync/progress.md`. Neither asks a provider, and a moving file writes nothing to the database.
 
 `core/src/runtime/Manager.cpp` owns the service lifecycle. It runs a watchdog every 2s and restarts
 a service after 500ms. Start order:

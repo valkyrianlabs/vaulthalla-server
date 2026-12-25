@@ -167,6 +167,10 @@ public:
     }
     // True from the first close() on: nothing more is run for this session.
     [[nodiscard]] bool closing() const noexcept { return closing_.load(std::memory_order_acquire); }
+    // Which sign-in this is: another number once it ended (session::Manager::invalidate; the socket may stay open) or
+    // somebody else signed in. For threads that push to the session, which can't read `user` and `tokens` safely.
+    [[nodiscard]] uint32_t signInEpoch() const noexcept { return signInEpoch_.load(std::memory_order_acquire); }
+    void endSignIn() noexcept { signInEpoch_.fetch_add(1, std::memory_order_acq_rel); }
     // The share identity is read and re-set from several threads at once (the socket's strand, HTTP connection
     // threads that resolved this session, resumable-upload commit workers), so these return copies taken under
     // shareMutex_, never references into strings another thread may be replacing.
@@ -251,6 +255,7 @@ private:
     std::function<void()> onClose_;  // run once by the first close() (device HTTP principals, Peer sessions)
 
     std::atomic_bool closing_{false};
+    std::atomic<uint32_t> signInEpoch_{0};
     std::unique_ptr<ConnectionSlot> connectionSlot_;  // set before accept(); reset by the first close()
 
     bool writing_ = false;                 // only touched on strand

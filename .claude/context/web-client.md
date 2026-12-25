@@ -567,6 +567,9 @@ relay switch through a scripted step-up, every relay state's words, viewer and n
 capability; each layout is screenshotted at 1280 and 390 px into `test-results/` and fails on sideways scrolling or a
 control past its panel's edge. No harness daemon can be linked to a fake cloud yet, so these never ran against a real
 linked server.
+`sync.spec.ts` scripts `meta.hello`, `sync.*` and the vault for the Sync & cost tab's live panels (round by push and by
+polling, a dropped part, a failure during and after a round, copies with what vouches for them, the missing list, nothing
+on an older server); `scriptWs`'s `onSocket` hands a spec the way to push an event.
 
 ## Packaging
 

@@ -6,6 +6,7 @@
 #include "fs/Fwd.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
+#include "sync/Progress.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
 #include "db/query/sync/Conflict.hpp"
@@ -17,6 +18,7 @@
 #include <unordered_set>
 
 #include <memory>
+#include <optional>
 #include <unordered_map>
 #include <string>
 #include <vector>
@@ -103,9 +105,21 @@ namespace vh::sync {
 
         [[nodiscard]] bool requeueAfterRun() const override { return scope == nullptr; }
 
+        // What this pass shows of itself (sync/Progress.hpp).
+        progress::Pass live;
+
+        // A long upload keeps the event's heartbeat going for as long as bytes move; without one the pass looks stuck.
+        void whileWaiting() override;
+
     private:
         bool passLeaseAdopted_ = false;
+        std::unordered_map<const fs::model::File *, std::size_t> shownFiles_;   // of the plan, by the file they move
+        void showPlan(const std::vector<model::Action> &plan);
+        [[nodiscard]] progress::Pass::Transfer shown(const fs::model::File &file) const;
+        void showEnd(bool stopped) const;
+        bool stopped_ = false;   // the remote was paused or taken away while the pass ran
         uint64_t relayedBytes_{};   // fetched from other buckets by this pass
+        std::optional<std::chrono::steady_clock::time_point> lastBeat_{};   // tried by whileWaiting()
         uint64_t relayed_{};
         std::size_t lastPlanned_{};  // actions of the last plan
         bool ran_ = false;

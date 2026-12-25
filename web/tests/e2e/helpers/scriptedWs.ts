@@ -55,12 +55,12 @@ export const reply = (frame: Frame, a: Answer) =>
   )
 
 // Scripts the commands `owns` claims and records every frame of theirs the console sent; an owned command `answer`
-// returns nothing for is refused `invalid` ("not scripted").
+// returns nothing for is refused `invalid` ("not scripted"). `onSocket` gets each console socket's way to push an event.
 export const scriptWs = async (
   page: Page,
   owns: (command: string) => boolean,
   answer: (frame: Frame) => Answer | undefined,
-  { superAdmin }: { superAdmin?: ScriptedRole } = {},
+  { superAdmin, onSocket }: { superAdmin?: ScriptedRole; onSocket?: (push: (command: string, data: unknown) => void) => void } = {},
 ) => {
   const role: ScriptedRole = superAdmin ?? false
   const sent: Frame[] = []
@@ -73,6 +73,7 @@ export const scriptWs = async (
     ws => {
       const server = OFFLINE ? null : ws.connectToServer()
       const refreshes = new Set<string>()
+      onSocket?.((command, data) => ws.send(JSON.stringify({ command, data })))
       ws.onMessage(message => {
         let frame: Frame | null = null
         if (typeof message === 'string') {

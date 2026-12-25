@@ -3,6 +3,7 @@
 #include "concurrency/Backoff.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/TransferObserver.hpp"
 
 #include <pugixml.hpp>
 #include <algorithm>
@@ -72,6 +73,10 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
                         log::Registry::cloud()->warn("[S3Provider] {} ({} parts): {}; retry {} of {} in {} ms",
                                                      key.string(), parts, e.what(), retry + 1,
                                                      MULTIPART_PART_RETRIES, pause.count());
+                        if (auto* watching = ScopedTransferObserver::current())
+                            watching->retrying({.part = etags.size() + 1, .parts = parts, .attempt = retry + 1,
+                                                .attempts = MULTIPART_PART_RETRIES, .pause = pause,
+                                                .connection = e.connection()});
                         pauseBeforePartRetry(pause);
                     }
                 }
@@ -84,6 +89,7 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
                                                      key.string(), number, e.what()));
             }
             offset += length;
+            if (auto* watching = ScopedTransferObserver::current()) watching->confirmed(offset);
         }
         completeMultipartUpload(key, uploadId, etags);
     } catch (...) {
@@ -208,15 +214,17 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &respHdr);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToString);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
+    observeTransfer(curl);
 
     const CURLcode res = curl_easy_perform(curl);
     long httpCode = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
 
+    if (res == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (res != CURLE_OK || httpCode != 200) {
         const auto error = fmt::format("Failed to upload part {}: CURL={} HTTP={}{}", partNumber, res, httpCode,
                                        res == CURLE_OK ? "" : fmt::format(" ({})", curl_easy_strerror(res)));
-        if (retryableUploadFailure(res, httpCode, respBody)) throw RetryableUploadPartError(error);
+        if (retryableUploadFailure(res, httpCode, respBody)) throw RetryableUploadPartError(error, res != CURLE_OK);
         throw std::runtime_error(error);
     }
 

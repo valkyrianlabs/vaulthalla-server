@@ -1,13 +1,8 @@
 #include "ops/FsChanges.hpp"
 
 #include "db/encoding/timestamp.hpp"
-#include "fs/cache/Registry.hpp"
-#include "fs/model/Directory.hpp"
-#include "fs/model/Entry.hpp"
-#include "fs/model/File.hpp"
-#include "fs/model/Symlink.hpp"
+#include "ops/PathVisibility.hpp"
 #include "rbac/identities/User.hpp"
-#include "rbac/fs/Visibility.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "runtime/Deps.hpp"
@@ -26,7 +21,6 @@ namespace vh::ops::fs_changes {
 namespace {
 
 using Change = db::query::fs::Change;
-using EntryPtr = std::shared_ptr<vh::fs::model::Entry>;
 using FsAction = rbac::permission::vault::FilesystemAction;
 
 std::shared_ptr<storage::Engine> engineFor(const uint32_t vaultId) {
@@ -34,34 +28,11 @@ std::shared_ptr<storage::Engine> engineFor(const uint32_t vaultId) {
     return manager ? manager->getEngine(vaultId) : nullptr;
 }
 
-// Lookup on what a change names, judged on a stand-in entry of its type at its path (a deleted entry has no other).
-class Visibility {
-public:
-    Visibility(Actor actor, std::shared_ptr<storage::Engine> engine) : actor_(std::move(actor)), engine_(std::move(engine)) {
-        const auto root = runtime::Deps::get().fsCache->getEntry(engine_->vaultPathToFusePath("/"));
-        whole_ = root && rbac::fs::visibility::seesWholeSubtree(actor_, root);
-    }
-
-    [[nodiscard]] bool sees(const Change& change, const std::string& path, const std::optional<uint32_t> parentId) const {
-        if (whole_) return true;
-        EntryPtr probe;
-        if (change.entry_type == "directory") probe = std::make_shared<vh::fs::model::Directory>();
-        else if (change.entry_type == "symlink") probe = std::make_shared<vh::fs::model::Symlink>();
-        else probe = std::make_shared<vh::fs::model::File>();
-        probe->id = change.entry_id;
-        probe->vault_id = static_cast<int32_t>(change.vault_id);
-        if (parentId) probe->parent_id = static_cast<int32_t>(*parentId);
-        probe->name = std::filesystem::path(path).filename().string();
-        probe->path = path;
-        probe->fuse_path = engine_->vaultPathToFusePath(path);
-        return rbac::fs::visibility::canLookup(actor_, probe);
-    }
-
-private:
-    Actor actor_;
-    std::shared_ptr<storage::Engine> engine_;
-    bool whole_{false};
-};
+// A change's entry_type is null once its entry is gone.
+bool changeVisible(const PathVisibility& visibility, const Change& change, const std::string& path,
+                   const std::optional<uint32_t> parentId) {
+    return visibility.sees(change.entry_type.value_or("file"), change.entry_id, parentId, path);
+}
 
 }
 
@@ -77,16 +48,16 @@ bool canFollow(const Actor& actor, const uint32_t vaultId) {
 std::vector<Change> visibleTo(const Actor& actor, const uint32_t vaultId, std::vector<Change> changes) {
     const auto engine = engineFor(vaultId);
     if (!engine) return {};
-    const Visibility visibility(actor, engine);
+    const PathVisibility visibility(actor, engine);
     std::vector<Change> out;
     out.reserve(changes.size());
     for (auto& change : changes) {
-        const bool now = visibility.sees(change, change.path, change.parent_id);
+        const bool now = changeVisible(visibility, change, change.path, change.parent_id);
         if (!change.old_path) {
             if (now) out.push_back(std::move(change));
             continue;
         }
-        const bool before = visibility.sees(change, *change.old_path, change.old_parent_id);
+        const bool before = changeVisible(visibility, change, *change.old_path, change.old_parent_id);
         if (!now && !before) continue;
         if (now && !before) change.kind = "create";
         if (!now) {

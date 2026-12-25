@@ -19,6 +19,7 @@
 #include "storage/RemoteAccess.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ManifestStore.hpp"
+#include "storage/s3/TransferObserver.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/upstream/Guard.hpp"
 #include "vault/model/APIKey.hpp"
@@ -812,6 +813,48 @@ TEST_F(S3MultipartConnections, APartS3TimedOutOnIsSentAgain) {
     ASSERT_NO_THROW(upload());
     EXPECT_EQ(uploader.pauses.size(), 1u);
     EXPECT_EQ(received(), (std::vector<std::string>{"initiate", "012", "345", "345", "678", "9", "complete"}));
+}
+
+// Whoever shows the upload hears of every confirmed part and of a part that has to go again, from the upload itself.
+TEST_F(S3MultipartConnections, AnUploadTellsItsObserverHowFarItIs) {
+    struct Heard final : s3wire::s3::TransferObserver {
+        std::vector<std::uint64_t> bytes;
+        std::vector<s3wire::s3::PartRetry> retries;
+        void sent(const std::uint64_t now) noexcept override { bytes.push_back(now); }
+        void received(std::uint64_t) noexcept override { ADD_FAILURE() << "nothing is downloaded"; }
+        void retrying(const s3wire::s3::PartRetry& retry) noexcept override { retries.push_back(retry); }
+    } heard;
+
+    uploader.cutHandshakes(2, 1);
+    bool answered = false;
+    partAnswer = [&](const Captured& r) {
+        if (r.body != "678" || std::exchange(answered, true)) return std::string{};
+        return s3wire::httpResponse(503, "Slow Down", "<Error><Code>SlowDown</Code></Error>");
+    };
+    {
+        const s3wire::s3::ScopedTransferObserver watching(heard);
+        ASSERT_NO_THROW(upload());
+    }
+    // Each part counts once the provider has it. What libcurl reports in between depends on timing.
+    for (const std::uint64_t confirmed : {3U, 6U, 9U, 10U})
+        EXPECT_NE(std::ranges::find(heard.bytes, confirmed), heard.bytes.end()) << confirmed;
+    ASSERT_FALSE(heard.bytes.empty());
+    EXPECT_EQ(heard.bytes.back(), 10u);
+    EXPECT_LE(std::ranges::max(heard.bytes), 10u);
+
+    ASSERT_EQ(heard.retries.size(), 2u);
+    EXPECT_EQ(heard.retries[0].part, 2u);
+    EXPECT_EQ(heard.retries[0].parts, 4u);
+    EXPECT_EQ(heard.retries[0].attempt, 1u);
+    EXPECT_EQ(heard.retries[0].attempts, s3wire::s3::Controller::MULTIPART_PART_RETRIES);
+    EXPECT_EQ(heard.retries[0].pause, uploader.pauses.at(0));
+    EXPECT_TRUE(heard.retries[0].connection);
+    EXPECT_EQ(heard.retries[1].part, 3u);
+    EXPECT_FALSE(heard.retries[1].connection) << "the provider answered that it is busy";
+
+    const auto before = heard.bytes.size();
+    upload();
+    EXPECT_EQ(heard.bytes.size(), before) << "nobody watches this one";
 }
 
 TEST(S3RetryableUploadFailure, OnlyWhatMayPassByItself) {
