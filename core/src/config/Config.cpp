@@ -157,6 +157,14 @@ Config& Config::operator=(Config&&) noexcept = default;
                 throw std::invalid_argument(std::string("config.yaml: ") + e.what());
             }
         }
+        if (auto node = root["disk"]) {
+            try {
+                YAML::convert<DiskConfig>::decode(node, cfg.disk);
+                validateDisk(cfg.disk);
+            } catch (const std::invalid_argument& e) {
+                throw std::invalid_argument(std::string("config.yaml: ") + e.what());
+            }
+        }
         if (auto node = root["trash"]) {
             try {
                 YAML::convert<TrashConfig>::decode(node, cfg.trash);
@@ -271,6 +279,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("stats_snapshots", stats_snapshots);
         put("sharing", sharing);
         put("lockbox", lockbox);
+        put("disk", disk);
         put("trash", trash);
         put("vaults", vaults);
         put("email", email);
@@ -1401,6 +1410,16 @@ Config& Config::operator=(Config&&) noexcept = default;
              "default_expiry_days must be 1 to max_expiry_days");
         need(c.sealed_retention_days >= 1 && c.sealed_retention_days <= 90, "sealed_retention_days must be 1 to 90");
         need(c.max_active_per_user >= 1 && c.max_active_per_user <= 10000, "max_active_per_user must be 1 to 10000");
+    }
+
+    void validateDisk(const DiskConfig &c) {
+        if (c.keep_free && (c.keep_free->none() || c.keep_free->percent > 50))
+            throw std::invalid_argument("disk.keep_free must be auto, 1% to 50% of the disk, or a size");
+    }
+
+    uint64_t DiskConfig::keptOf(const uint64_t capacity) const {
+        const auto kept = keep_free ? keep_free->of(capacity) : std::min<uint64_t>(5ULL << 30, capacity / 20);
+        return std::min(kept, capacity / 2);
     }
 
     void validateTrash(const TrashConfig &c) {

@@ -48,7 +48,7 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
     check: 'Deleted files can be restored from the trash for 24 hours.',
     whole: {
       keep: '24h', keep_seconds: DAY, max_size: '5%', low_space: '10%', limit_bytes: 200 * GIB,
-      disk: { size_bytes: 4000 * GIB, used_bytes: 2600 * GIB, free_bytes: 1400 * GIB, low_below_bytes: 400 * GIB, low: false },
+      disk: { size_bytes: 4000 * GIB, used_bytes: 2600 * GIB, free_bytes: 1400 * GIB, low_below_bytes: 400 * GIB, low: false, kept_free_bytes: 5 * GIB, full: false, warning: '' },
       files: 214, bytes: 96 * GIB, here_bytes: 61 * GIB, bucket_bytes: 48 * GIB,
       vaults: [
         { vault_id: 5, name: 'Family', files: 180, bytes: 80 * GIB, here_bytes: 45 * GIB, bucket_bytes: 48 * GIB, keep_seconds: DAY, own_time: false, managed: false },
@@ -293,8 +293,8 @@ test('storage shows the trash as a figure of its own, with a button to empty it'
   await page.getByRole('dialog').getByRole('button', { name: 'Delete for good' }).click()
   await expect(page.getByText('Deleted 4 files for good')).toBeVisible()
   expect(sent.filter(f => f.command === 'trash.empty').at(-1)?.payload).toEqual({ vault_id: 5, all: true, confirm: true })
-  s.state.whole = { ...s.state.whole, disk: { size_bytes: 4000 * GIB, used_bytes: 3962 * GIB, free_bytes: 38 * GIB, low_below_bytes: 400 * GIB, low: true } }
+  s.state.whole = { ...s.state.whole, disk: { size_bytes: 4000 * GIB, used_bytes: 3962 * GIB, free_bytes: 38 * GIB, low_below_bytes: 400 * GIB, low: true, kept_free_bytes: 5 * GIB, full: false, warning: 'This server is low on disk space: 38GB free. 12GB of trash was emptied early.' } }
   await page.reload()
-  await expect(panel).toContainText('This server is low on disk space: 38.0 GB free')
+  await expect(panel).toContainText('38GB free. 12GB of trash was emptied early. The oldest files leave the trash early until 400 GB are free again.')
   await shot(page, '10-storage-low')
 })

@@ -65,10 +65,10 @@ export default function ServerTrash() {
         const own = s.vaults.filter(v => !v.managed)
         return (
           <div className="space-y-4" data-testid="server-trash">
-            {s.disk?.low ?
+            {s.disk?.warning ?
               <Notice tone="warn" icon={TriangleExclamationIcon}>
-                This server is low on disk space: {formatBytes(s.disk.free_bytes)} free. The oldest files leave the trash early until{' '}
-                {formatBytes(s.disk.low_below_bytes)} are free again.
+                {s.disk.warning}
+                {s.disk.low ? ` The oldest files leave the trash early until ${formatBytes(s.disk.low_below_bytes)} are free again.` : null}
               </Notice>
             : null}
             <StatGrid className="xl:grid-cols-5">

@@ -24,6 +24,7 @@ FindingClass cls(std::string code, std::string cardId, std::string title, std::s
 constexpr auto kRuntime = "/health/runtime";
 constexpr auto kFilesystem = "/health/filesystem#fuse";
 constexpr auto kStorage = "/health/storage#storage-backend";
+constexpr auto kTrash = "/health/storage#trash";
 constexpr auto kDatabase = "/health/storage#database";
 constexpr auto kRetention = "/health/storage#retention";
 constexpr auto kOperations = "/health/activity#operation-queue";
@@ -63,6 +64,10 @@ std::vector<FindingClass> build() {
             {open("Open storage", kStorage)}),
         cls("system.storage.sync_failing", "system.storage", "A vault keeps failing to sync", "error", true,
             {open("Open storage", kStorage)}),
+        // trash/Room.hpp: less of the disk is free than trash.low_space, or trash went early for it within a day; an error
+        // once new files are refused (disk.keep_free).
+        cls("system.storage.low_disk", "system.storage", "This server is low on disk space", "error", true,
+            {open("Open storage", kTrash)}),
         // vault/LocalSpace.hpp: the vault keeps more on this disk than its limit, since what stays may not go.
         cls("system.storage.local_limit_unmet", "system.storage", "A vault's local limit can't be met", "warning", false,
             {open("Open storage", kStorage)}),

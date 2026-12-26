@@ -4,6 +4,7 @@
 #include "crypto/SecretKey.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Remote.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "sync/events/Subscriptions.hpp"
@@ -381,10 +382,10 @@ namespace cloud_remote_read_detail {
 
 void requireSpace(const std::filesystem::path& dir, const FileModel& f, const unsigned copies) {
     const auto needed = copies * vh::vault::content::newSealedSize(f.size_bytes);
-    if (const auto space = std::filesystem::space(dir); space.available < needed + CloudEngine::MIN_FREE_SPACE)
+    if (const auto space = disk::space(dir); space && space->writable() < needed)
         throw FetchRefused("fetch_no_space", fmt::format(
-            "fetch_no_space: no room on this server's disk to fetch {} from a bucket: {} needed, {} available",
-            f.path.string(), ::vh::fs::ops::bytesToSize(needed), ::vh::fs::ops::bytesToSize(space.available)));
+            "fetch_no_space: no room on this server's disk to fetch {} from a bucket: {} needed, and {}",
+            f.path.string(), ::vh::fs::ops::bytesToSize(needed), disk::whyFull(*space)));
 }
 
 // A private directory with room for `copies` sealed copies of the file.

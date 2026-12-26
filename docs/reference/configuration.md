@@ -485,6 +485,18 @@ for them. Passes run on threads of their own (`max_concurrent_passes` of them), 
 operation needs. Operations mostly wait on the network, so one worker per CPU core is the default. Both are read at
 startup. More workers need more database connections: see `database.pool_size`.
 
+## Disk
+
+::docs-table[Disk]{#disk-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `disk.keep_free` | `auto` | What always stays free on the disk that holds the vaults' files: a share of it (at most `50%`), a size (`20GB`), or `auto`, which is 5 GB, or 5 % of a disk smaller than 100 GB. |
+
+Below it, uploads and other new files are refused, and downloads from buckets and copies of linked servers' vaults wait.
+Reading, deleting, emptying the trash and signing in go on. A server that is already below it after an upgrade starts and
+works the same way. It is measured on the real disk and doesn't take anything from a vault's quota. Read at startup. See
+[When the disk is low](/vaults/trash#when-the-disk-is-low).
+
 ## Trash
 
 ::docs-table[Trash]{#trash-keys kind="fields" from="config:"}

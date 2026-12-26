@@ -5,6 +5,7 @@
 #include "log/Registry.hpp"
 #include "protocols/s3/RequestBody.hpp"
 #include "protocols/s3/Xml.hpp"
+#include "storage/DiskSpace.hpp"
 
 #include <algorithm>
 #include <array>
@@ -26,6 +27,7 @@ namespace vh::protocols::s3 {
 namespace {
 constexpr std::size_t kReadBufferBytes = 64u * 1024u;
 constexpr std::size_t kMaxBufferedBodyBytes = 16u * 1024u * 1024u;
+constexpr uint64_t kAskDiskEvery = 16ull * 1024 * 1024;
 // One chunk of a streamed GET: what a request holds of its object at a time (as the web download does).
 constexpr std::size_t kStreamChunkBytes = ObjectContent::kFirstBytes;
 
@@ -256,6 +258,15 @@ bool Session::handleBufferedRequest(http::request_parser<http::buffer_body>& par
 }
 
 bool Session::handleStreamedRequest(http::request_parser<http::buffer_body>& parser) {
+    const auto refuse = [&] {
+        log::Registry::runtime()->warn("[S3Gateway] Refused a request body: no disk space");
+        (void)writeReadError(parser.get(), http::status::insufficient_storage, "InsufficientStorage",
+                             "This server has no disk space for new objects");
+        return false;
+    };
+    const auto announced = parser.content_length();
+    if (!storage::disk::fitsStaged(announced ? *announced : 1)) return refuse();
+
     // The body is staged as ciphertext under the process key (#345) and gone with its last reference: on every
     // return, and with any exception.
     ensureRequestBodyRoot();
@@ -275,6 +286,8 @@ bool Session::handleStreamedRequest(http::request_parser<http::buffer_body>& par
 
         const auto used = storage.size() - parser.get().body().size;
         if (used > 0) {
+            // Again now and then: a body needn't announce its length, and others are staged at the same time.
+            if (bytes % kAskDiskEvery < used && !storage::disk::fitsStaged(used)) return refuse();
             file->append({reinterpret_cast<const uint8_t*>(storage.data()), used});
             rawHash.update(storage.data(), used);
             bytes += static_cast<uint64_t>(used);

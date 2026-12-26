@@ -8,8 +8,10 @@
 #include "protocols/s3/Error.hpp"
 #include "protocols/s3/PartCipher.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "trash/Room.hpp"
 #include "vault/EncryptionManager.hpp"
 
 #include <sodium.h>
@@ -197,6 +199,8 @@ db::query::s3::MultipartPart MultipartStore::uploadPartFromSource(
     const auto upload = requireUploadFor(bucket, key, uploadId);
     const auto& keys = keysFor(bucket.engine, bucket.vault_id);
 
+    vh::trash::makeRoomOnDisk(*bucket.engine, body.size);
+    storage::disk::require(body.size);
     const auto path = newPartPath(ensureUploadDirFor(upload), partNumber);
     const auto sealed = part_cipher::seal(keys, bindingOf(upload, partNumber), body, path);
 

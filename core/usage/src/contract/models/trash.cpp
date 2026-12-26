@@ -34,7 +34,10 @@ std::vector<WsModel> trashModels() {
          str("max_size").desc("trash.max_size: 5%, 200GB or off."), str("low_space").desc("trash.low_space: 10% or 50GB."),
          uinteger("limit_bytes").nullable().desc("max_size of this disk. null: no limit."),
          object("disk", "", {uinteger("size_bytes"), uinteger("used_bytes").desc("With the trash in it."), uinteger("free_bytes"),
-                             uinteger("low_below_bytes"), boolean("low").desc("Less is free than low_below_bytes: the oldest "
+                             uinteger("low_below_bytes"),
+                             uinteger("kept_free_bytes").desc("disk.keep_free: with no more than this free, nothing new is written."),
+                             boolean("full").desc("That is so now."),
+                             str("warning").desc("What the health finding system.storage.low_disk says, or empty."), boolean("low").desc("Less is free than low_below_bytes: the oldest "
                                                                               "files leave the trash early.")})
              .nullable().desc("The disk with the vaults' files. null: it doesn't say."),
          uinteger("files"), uinteger("bytes"), uinteger("here_bytes").desc("What the trash takes of the disk, with that of "

@@ -22,6 +22,7 @@
 #include "peer/OpaqueClient.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/device/PeerOpaque.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/opaque/Store.hpp"
@@ -426,6 +427,24 @@ TEST_F(OpaqueLaneDbTest, WritesDuringADumpAreToldToRetry) {
     EXPECT_EQ(reading->result.outcome, Outcome::Complete);   // reads never wait on a dump
     // Afterwards the same writes go through.
     EXPECT_EQ(commit(t, v, 1, std::nullopt, cipher(10, 19), {held}).outcome, Outcome::Committed);
+}
+
+// The key owner tries again later, as while the vault is dumped: an older one knows that answer too.
+TEST_F(OpaqueLaneDbTest, WritesWithoutDiskSpaceAreToldToRetry) {
+    const auto v = host();
+    HandlerTransport t(v.owner.principal);
+    const auto id = vl::keykit::newUid();
+    const auto disk = [](const uint64_t gigabytes) {
+        vh::storage::disk::setSpaceForTesting([gigabytes] {
+            return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = gigabytes << 30, .available = gigabytes << 30};
+        });
+    };
+    disk(4);
+    const auto refused = put(t, v, id, cipher(100, 17), 1);
+    disk(500);
+    EXPECT_EQ(refused.outcome, Outcome::Busy);
+    EXPECT_EQ(refused.retry_after, std::chrono::seconds(lane::kRetryAfterSeconds));
+    EXPECT_EQ(put(t, v, id, cipher(100, 17), 1).outcome, Outcome::Stored);
 }
 
 TEST_F(OpaqueLaneDbTest, NotYoursUnknownAndNotOpaqueGetTheSameAnswer) {

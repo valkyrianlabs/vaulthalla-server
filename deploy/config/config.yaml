@@ -250,6 +250,14 @@ lockbox:
   max_active_per_user: 100     # Open and sealed lockboxes one user may have at once
 
 
+# === 💽 DISK ===
+# The disk that holds your vaults' files. A part of it always stays free, so that the database, signing in and deleting
+# files go on working. Below it, new files are refused, and downloads from buckets and copies of linked servers' vaults
+# wait. The trash gives way long before that (trash.low_space).
+disk:
+  keep_free: auto              # auto: 5GB, or 5% of a disk smaller than 100 GB. Or a share (2%) or a size (20GB)
+
+
 # === 🗑️ TRASH ===
 # A deleted or replaced file stays in its vault's trash for a while, on this server and in every bucket, and can be
 # restored (vh trash). It goes when its time is over, when the trash is full, or when the disk is low, the oldest first.

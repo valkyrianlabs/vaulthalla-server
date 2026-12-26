@@ -6,6 +6,7 @@
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
+#include "trash/Room.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -149,6 +150,8 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
 
 // system.storage.local_limit_unmet: the vaults with more on this server's disk than their limit, and nothing left that may
 // be freed (vault/LocalSpace.hpp).
+// system.storage.low_disk: a warning, and an error once new files are refused.
+void addLowDiskFinding(DashboardCardSummary& card, const std::optional<trash::DiskState>& state);
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::Unmet>& vaults);
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds);

@@ -13,8 +13,10 @@
 #include "platform/Durable.hpp"
 #include "platform/StagedFile.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "trash/Room.hpp"
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 
@@ -305,6 +307,7 @@ std::string_view codeOf(const Reason r) {
         case Reason::TimedOut: return "mirror_fetch_timeout";
         case Reason::Failed: return "mirror_fetch_failed";
         case Reason::Missing: return "mirror_contents_missing";
+        case Reason::NoSpace: return "mirror_no_space";
     }
     return "mirror_fetch_failed";
 }
@@ -315,6 +318,7 @@ int errnoOf(const Reason r) {
         case Reason::TimedOut: return ETIMEDOUT;
         case Reason::Failed:
         case Reason::Missing: return ENODATA;
+        case Reason::NoSpace: return ENOSPC;
     }
     return ENODATA;
 }
@@ -324,7 +328,7 @@ NotReceived::NotReceived(const Reason reason, const std::string& detail)
       reason_(reason) {}
 
 std::optional<std::string_view> reasonCodeIn(const std::string_view message) {
-    for (const auto r : {Reason::LinkDown, Reason::TimedOut, Reason::Failed, Reason::Missing}) {
+    for (const auto r : {Reason::LinkDown, Reason::TimedOut, Reason::Failed, Reason::Missing, Reason::NoSpace}) {
         const auto code = codeOf(r);
         if (message.starts_with(code) && message.size() > code.size() && message[code.size()] == ':') return code;
     }
@@ -473,6 +477,10 @@ bool awaitIfPending(const vh::fs::model::File& file, const std::chrono::millisec
     // The link down: said at once, without a transfer that could only find it down.
     if (const auto why = linkDownReason(*mirror, *links)) throw NotReceived(Reason::LinkDown, *why);
     const Key key{vaultId, vh::crypto::id::toUuid(*file.object_uid), expected->generation};
+    if (const auto sealed = vh::vault::content::newSealedSize(expected->size_bytes); !vh::storage::disk::fits(sealed)) {
+        if (const auto engine = engineOf(vaultId)) vh::trash::makeRoomOnDisk(*engine, sealed);
+        if (!vh::storage::disk::fits(sealed)) throw NotReceived(Reason::NoSpace, "this server's disk has no room for the file now");
+    }
     std::shared_future<Result> outcome;
     {
         std::scoped_lock lock(inflightMutex());
@@ -550,7 +558,11 @@ std::size_t fetchOutstanding(const uint32_t vaultId, const std::size_t max) {
     const auto links = peer::linkService();
     if (!links) return 0;
     std::size_t received = 0;
-    for (const auto& e : PendingContents::outstanding(vaultId, max)) {
+    // What the disk has no room for waits, and holds up nothing behind it.
+    const auto disk = vh::storage::disk::space();
+    for (const auto& e : PendingContents::outstanding(vaultId, max, false,
+                                                      disk ? std::make_optional<uint64_t>(disk->writable()) : std::nullopt)) {
+        if (!vh::storage::disk::fits(vh::vault::content::newSealedSize(e.size_bytes))) continue;
         auto slot = links->transfers().acquire(mirror->peer_id, peer::TransferPriority::Background, Clock::now());
         if (!slot) break;
         const auto source = sourceFor(*mirror, e);

@@ -5,6 +5,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/SystemHealth.hpp"
+#include "trash/Room.hpp"
 #include "usage/include/UsageManager.hpp"
 
 #include <version.h>
@@ -39,6 +40,16 @@ std::string renderDepsCoreReady(const stats::model::HealthSummary& summary) {
     std::ostringstream out;
     out << summary.depsReady << "/" << summary.depsTotal << " ready";
     return out.str();
+}
+
+// What the health finding system.storage.low_disk says. Like the limits below it changes no status: every service runs.
+std::string diskWarning() {
+    try {
+        const auto state = ::vh::trash::diskState();
+        return state ? ::vh::trash::describe(*state) : std::string{};
+    } catch (const std::exception&) {   // vh status answers without the database too
+        return {};
+    }
 }
 
 // Nothing when the database doesn't answer: the snapshot says that.
@@ -153,6 +164,8 @@ CommandResult handleStatus(const CommandCall& call) {
                 << ::vh::fs::ops::bytesToSize(v.limit) << "\n";
         out << "  see what stays and why: vh fs free <vault> /\n";
     }
+    if (const auto disk = health.database && health.database->reachable ? diskWarning() : std::string{}; !disk.empty())
+        out << "disk: " << disk << "\n  see what the trash takes: vh trash server\n";
     if (health.cloudAccountKey)
         out << "account recovery key (" << health.cloudAccountKey->issue << "): " << health.cloudAccountKey->detail << "\n";
     if (!health.remoteDetachesUnfinished.empty())
