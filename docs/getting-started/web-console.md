@@ -105,7 +105,7 @@ The first super admin who signs in to a new server is led through a guide: 13 qu
 
 A server that was in use before the guide existed gets one line that offers it. Opened there, the guide starts with your own settings chosen, so going through it without changing anything leaves the server as it is. A value of your own that the guide doesn't offer, such as 6 hours, is shown and stays. Later, open it with **Open the setup guide** on the Settings page.
 
-Only super admins see the guide. Settings ask for the usual [confirmation that it's you](/admin/mfa#step-up-confirmation). A server on a Mac can't write its `config.yaml`, so there the guide shows the settings but can't save them.
+In a terminal, [`vh setup guide`](/cli/setup#vh-setup-guide) asks the same questions. Only super admins see the guide. Settings ask for the usual [confirmation that it's you](/admin/mfa#step-up-confirmation). A server on a Mac can't write its `config.yaml`, so there the guide shows the settings but can't save them.
 
 ## Main Areas
 

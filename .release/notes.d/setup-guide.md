@@ -14,6 +14,8 @@ what is set now, what is recommended, and what people often don't expect.
 **On a server you already use,** nothing changes. The console offers the guide in one line, which you can send away. It opens
 with your own settings chosen. Later you find it under **Settings → Open the setup guide**.
 
+**In a terminal,** `vh setup guide` asks the same questions and goes on at the same place.
+
 ### A paired Mac can save the guide's answers
 
 A super admin's Mac, paired with full access and connected directly, can answer the guide without an approval in the web

@@ -18,6 +18,7 @@ namespace setup {
     CommandResult handleNginx(const CommandCall& call);
     CommandResult handleLocalTls(const CommandCall& call);
     CommandResult handleSetSuperAdminPassword(const CommandCall& call);
+    CommandResult handleGuide(const CommandCall& call);
 }
 
 }

@@ -27,6 +27,8 @@ CommandResult handleSetup(const CommandCall& call) {
     if (isSetupMatch("local-tls", sub)) return setup::handleLocalTls(subcall);
     if (isSetupMatch("set-super-admin-password", sub)) return setup::handleSetSuperAdminPassword(subcall);
 
+    if (isSetupMatch("guide", sub)) return setup::handleGuide(subcall);
+
     return invalid(call.constructFullArgs(), "Unknown setup subcommand: '" + std::string(sub) + "'");
 }
 
