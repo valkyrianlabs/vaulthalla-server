@@ -4152,7 +4152,7 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
-        EXPECT_EQ(report.applied, std::vector<std::string>{"209_trash_keeps.sql"});
+        EXPECT_EQ(report.applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql"}));
         const auto waits = [&](const int id) {
             return txn.exec("SELECT concat_ws('|', held_since = now(), trashed_at < now() - interval '8 days', cause, by_program, "
                             "COALESCE(remote_etag, '-'), encryption_iv, encrypted_with_key_version, content_hash, "

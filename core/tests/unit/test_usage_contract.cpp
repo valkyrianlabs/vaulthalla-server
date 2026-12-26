@@ -533,6 +533,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.opaque.removed", "peer.opaque.verifier", "peer.opaque.orphans",
                               "peer.opaque.claim", "peer.opaque.claim.end",
                               "peer.opaque.claim.envelopes", "peer.opaque.rebind", "peer.opaque.rebind.state"}},
+            {"bucket_not_stopped", {"sync.bucket.resend"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},
             {"vault_replicated", {"mirror.add"}}, {"vault_attach_running", {"mirror.add"}},
             {"vault_detach_running", {"mirror.add"}}, {"layout_migration_running", {"mirror.add"}},

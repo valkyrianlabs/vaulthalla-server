@@ -6,8 +6,13 @@
 
 namespace vh::test {
 
-// The schema as 1.43.0 leaves it, as far as the trash goes: without migration 209, so that applying the directory runs it.
+// The schema as 1.43.0 leaves it, as far as the trash goes: without migrations 209 and 210, so that applying the directory
+// runs them.
 inline void undoTrashKeeps(pqxx::work& txn) {
+    txn.exec("DROP TABLE content_facts");
+    txn.exec("ALTER TABLE upload_session_file DROP COLUMN source_modified_at, DROP COLUMN confirmed");
+    txn.exec("ALTER TABLE files_trashed DROP COLUMN content_of CASCADE");
+    txn.exec("DELETE FROM schema_migrations WHERE filename = '210_replaced_files.sql'");
     txn.exec("DROP TRIGGER vh_trash_ended ON files_trashed");
     txn.exec("DROP FUNCTION vh_trash_ended()");
     txn.exec("ALTER TABLE vault_recovery_policy DROP COLUMN trash_keep_seconds, DROP COLUMN trash_max_bytes");

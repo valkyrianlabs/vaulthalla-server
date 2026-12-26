@@ -49,7 +49,8 @@ void Upload::operator()() {
         op->start(file->size_bytes);
         // Local versioning's backlog first: the provider's history keeps the local order (recovery.md). A failed
         // replay holds this upload back; the next pass retries both.
-        if (const auto replay = vh::recovery::local::backlog::replayBeforeUpload(*engine, *file); replay.blocked)
+        if (const auto replay = vh::recovery::local::backlog::replayBeforeUpload(*engine, *file, over ? &*over : nullptr);
+            replay.blocked)
             throw std::runtime_error("earlier versions could not be replayed upstream: " + replay.error.value_or("unknown"));
         const bool there = previousETag && engine->matchesPublishedUpload(remote, file, *previousETag);
         if (there) op->size_bytes = 0;

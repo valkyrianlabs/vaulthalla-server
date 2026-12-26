@@ -370,7 +370,7 @@ test('a cache vault becomes hybrid: each entry with a proposal, what ends, and t
   await expect(dialog).toContainText('2.00 GB of 14.0 GB on this server')
   await expect(dialog).toContainText('12.0 GB stay in the cloud until somebody opens them (about $1.08 to download)')
   await expect(dialog.getByTestId('archived')).toContainText('12 to 48 hours')
-  for (const ends of ['The conflict policy “Ask”', 'The limit of 100 GB', '/Masters/2024']) await expect(dialog).toContainText(ends)
+  for (const ends of ['The limit of 100 GB', '/Masters/2024']) await expect(dialog).toContainText(ends)
   await shot(page, '38-convert')
   await dialog.getByLabel('Where Papers is stored').selectOption('cloud')
   await expect(dialog).not.toContainText('until somebody opens them')

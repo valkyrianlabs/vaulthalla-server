@@ -1390,19 +1390,14 @@ TEST(S3CostSafetyTest, EngineFreeSpaceTreatsZeroQuotaAsUnlimitedWithoutUnderflow
     std::filesystem::create_directories(engine.paths->cacheRoot);
 
     // Free space moves while the test runs (a shared CI disk): the engine's reading must fall between the readings
-    // taken just before and just after it, less the reserve, never an underflowed huge value.
-    const auto usable = [](const std::uintmax_t free) {
-        return free > vh::storage::Engine::MIN_FREE_SPACE ? free - vh::storage::Engine::MIN_FREE_SPACE : 0;
-    };
-    std::error_code ec;
-    const auto before = std::filesystem::space(engine.paths->backingRoot, ec).available;
-    ASSERT_FALSE(ec);
+    // taken just before and just after it, less what stays free (disk.keep_free), never an underflowed huge value.
+    const auto before = vh::storage::disk::space(engine.paths->backingRoot);
     const auto reported = engine.freeSpace();
-    const auto after = std::filesystem::space(engine.paths->backingRoot, ec).available;
-    ASSERT_FALSE(ec);
+    const auto after = vh::storage::disk::space(engine.paths->backingRoot);
+    ASSERT_TRUE(before && after);
 
-    EXPECT_GE(reported, usable(std::min(before, after)));
-    EXPECT_LE(reported, usable(std::max(before, after)));
+    EXPECT_GE(reported, std::min(before->writable(), after->writable()));
+    EXPECT_LE(reported, std::max(before->writable(), after->writable()));
 }
 
 TEST(S3CostSafetyTest, UnlimitedBudgetPolicyPrintsLegacyWarning) {

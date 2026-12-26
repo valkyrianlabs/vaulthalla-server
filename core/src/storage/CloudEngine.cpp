@@ -238,6 +238,21 @@ struct CloudEngine::Bound {
     }
 };
 
+namespace {
+[[noreturn]] void anotherIsThere(const Remote& remote, const std::string& key) {
+    remote.relearnObject(key);
+    throw SyncStalled(fmt::format("{} changed in the bucket while it was being uploaded; the next pass decides what becomes "
+                                  "of it", key));
+}
+}
+
+void CloudEngine::requireThere(const Remote& remote, const std::string& key, const Over& over) const {
+    if (over.etag && over.etag->empty()) return;   // nothing to compare it with
+    const auto head = remote.headObjectKeyStrict(key);
+    if (over.etag ? !head || s3::etag::unquoted(head->etag) != s3::etag::unquoted(*over.etag) : head.has_value())
+        anotherIsThere(remote, key);
+}
+
 void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, const std::optional<Over>& over) const {
     if (!over || opaqueLayout()) {
         uploadTo(remote, f, nullptr);
@@ -245,11 +260,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, c
     }
     if (!f->content_hash && f->id) f->content_hash = db::query::fs::File::getContentHash(vault->id, f->path);
     Bound bound(remote, *f, *over);
-    const auto waits = [&] {
-        remote.relearnObject(bound.key);
-        throw SyncStalled(fmt::format("{} changed in the bucket while it was being uploaded; the next pass decides what becomes "
-                                      "of it", bound.key));
-    };
+    const auto waits = [&] { anotherIsThere(remote, bound.key); };
     try {
         uploadTo(remote, f, &bound);
     } catch (const s3::ConditionalRequestFailed&) {

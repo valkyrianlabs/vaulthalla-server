@@ -139,6 +139,9 @@ namespace vh::storage {
         // and sync::model::SyncStalled says that the next pass decides.
         void upload(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f,
                     const std::optional<Over> &over = std::nullopt) const;
+        // Whether `over` is still what is at `key` ("/folder/file"): one HEAD. SyncStalled when it isn't; the index then
+        // knows what is there, and the next pass decides.
+        void requireThere(const Remote &remote, const std::string &key, const Over &over) const;
         // Uploads a file that is not on disk to `to`: its sealed bytes from another of the vault's buckets (readSources,
         // the price preflight of every remote read), through a file in `dir` that is gone afterwards. Refused when the
         // disk has no room for it. Throws what a read throws, and what an upload throws.

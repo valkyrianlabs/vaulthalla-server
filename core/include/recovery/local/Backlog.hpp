@@ -3,6 +3,7 @@
 #include "fs/Fwd.hpp"
 #include "recovery/Model.hpp"
 #include "storage/Fwd.hpp"
+#include "storage/Over.hpp"
 #include "sync/Fwd.hpp"
 
 #include <cstddef>
@@ -40,8 +41,10 @@ struct ReplayReport {
 };
 
 // Before the current content of `file` (a live file of the engine's vault) is uploaded. Pending generations of the
-// file that were retained under another key (renamed since) are skipped.
-ReplayReport replayBeforeUpload(const storage::CloudEngine& engine, const fs::model::File& file);
+// file that were retained under another key (renamed since) are skipped. `over`: what the upload may take the place of. The first
+// replay looks whether that is still there (sync::model::SyncStalled when it isn't, with nothing sent), and afterwards it
+// is what the last one put there.
+ReplayReport replayBeforeUpload(const storage::CloudEngine& engine, const fs::model::File& file, storage::Over* over = nullptr);
 
 // Before Vaulthalla deletes the object at `vaultPath` upstream (opaque_v1: the object of the file there, live or
 // trashed), or the object `key` of the file that was at `vaultPath`.
