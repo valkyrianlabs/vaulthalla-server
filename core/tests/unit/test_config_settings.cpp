@@ -201,7 +201,7 @@ TEST_F(ConfigSettingsTest, MountStatusWhereTheServerNeverMounts) {
     }
 }
 
-// What the console edits and Config::save writes back: the new keys only, so a save migrates an old file.
+// What a saved setting is written as (config::Registry::save): the new keys only.
 TEST(ConfigSettingsSerialization, YamlRoundTripWritesOnlyTheNewKeys) {
     config::Config cfg;
     cfg.sharing.enable_anonymous = false;

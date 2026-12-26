@@ -59,7 +59,9 @@ STATEMENT_CHECKS: dict[str, Callable[[str], bool]] = {
 
 # (file, kind) -> (count, why it never writes a backing file in place)
 ALLOWED: dict[tuple[str, str], tuple[int, str]] = {
-    ("core/src/config/Config.cpp", "ofstream"): (1, "writes the YAML config file"),
+    ("core/src/config/File.cpp", "write_open"): (2, "config.yaml, where a setting is saved and where a cut-off save is undone at the next start; never a backing file"),
+    ("core/src/config/File.cpp", "pwrite"): (1, "config.yaml, and the record of a save (<state>/.config-save) in its own O_EXCL temp"),
+    ("core/src/config/File.cpp", "truncate"): (2, "the same files as the pwrite above"),
     ("core/src/crypto/ScratchFile.cpp", "pwrite"): (1, "writes encrypted blocks of a scratch file (FUSE working copy, upload staging) it created exclusively under the state directory, never a backing path"),
     ("core/src/crypto/ScratchFile.cpp", "truncate"): (1, "shrinks its own scratch file, never a backing path"),
     ("core/src/fs/file/ops.cpp", "o_trunc"): (1, "writeFileAtomic writes its own private O_EXCL temp before the rename"),
