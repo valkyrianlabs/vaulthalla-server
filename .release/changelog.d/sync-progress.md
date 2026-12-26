@@ -3,3 +3,4 @@
   `sync.progress.get|subscribe|unsubscribe`, event `sync.progress.changed`, capability `sync.progress`.
 - S3 sync: how complete each bucket's copy is, what confirms it and which files are missing and why:
   `sync.parity.get`, `sync.parity.missing`.
+- Web console: a Sync page over all vaults, and a sign on its sidebar entry while a sync runs or needs a look.
