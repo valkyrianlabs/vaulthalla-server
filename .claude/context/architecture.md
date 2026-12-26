@@ -1341,7 +1341,11 @@ recovery cooldown (`stepup::deviceSessionSatisfies`, audited `auth.stepup.grant`
 creates S3 gateway keys on RBAC alone (Cooper, 2026-11-23). Second exception, by action not family
 (`stepup::deviceSessionSatisfiesAction`, Cooper, 2026-12-09): the same session satisfies `mirror.opaque.offer:<id>`
 (keys), `mirror.opaque.end:<id>` and `mirror.opaque.remove:<id>` (data.destroy), after the recovery cooldown gate (the
-offer still waits it out), audited the same way; every other keys/data.destroy target still needs an approval. A device's
+offer still waits it out), audited the same way; every other keys/data.destroy target still needs an approval. Third,
+`stepup::requireForEmailSettings` (Cooper, 2026-12-26): the same session confirms `email.config.update`
+(`ops::config::saveEmailSettings`, which takes the two email sections only), after the cooldown gate and without marking
+`settings` satisfied; a new `email.resend.endpoint` still asks `settings`, since the stored key is sent there. Capability
+`email.settings.device`; any saved email change is audited `email.settings.change`. A device's
 `vault.keys.export` needs no step-up for a vault its live, unsuspended key-backup grant names (`ops::backup_grants::covering`,
 #362, below); anything else is the keys step-up. Web: a grant on
 `ws::Session::stepUp()` bound to user + refresh jti + family (+ target), `auth.mfa.step_up_ttl_seconds` (default 300,
