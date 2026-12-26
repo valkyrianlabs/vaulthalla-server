@@ -107,6 +107,7 @@ test('recommended settings fill in the rest and leave the keys open', async ({ p
   await page.getByRole('button', { name: 'Use recommended settings' }).click()
   await expect(page.getByRole('heading', { name: 'Still open' })).toBeVisible()
   await expect(page.getByText('Your keys aren’t backed up.')).toBeVisible()
+  await expect(page.getByRole('link', { name: /^How to use Vaulthalla well/ })).toHaveAttribute('href', /\/docs\/server\/getting-started\/use-vaulthalla-well$/)
   expect(sent.filter(f => f.command === 'setup.guide.recommended')).toHaveLength(1)
 
   await page.getByRole('button', { name: 'Back up' }).click()
