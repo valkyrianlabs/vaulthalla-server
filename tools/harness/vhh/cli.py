@@ -222,6 +222,9 @@ def cmd_drill(a) -> int:
     from vhh import drill
     argv = [a.kind, "--build", a.build, "--files", str(a.files), "--s3", a.s3]
     argv += ["--mb", str(a.mb)] if a.kind == "sync" else []
+    if a.kind == "upgrade":
+        argv += [x for flag, value in (("--from", a.old), ("--packages", a.packages), ("--scale", a.scale), ("--stages", a.stages),
+                                       ("--worlds", a.worlds)) if value is not None for x in (flag, str(value))]
     argv += ["--no-negative"] if a.no_negative else []
     argv += ["--keep"] if a.keep else []
     argv += ["--size-mib", str(a.size_mib)]
@@ -589,13 +592,21 @@ def parser() -> argparse.ArgumentParser:
                                      "teardown (#554); sync = live sync progress and copies "
                                      "watched during an upload over a slow line that fails once (design/sync/progress.md); "
                                      "packages = a server without a public address sends a package through a linked one "
-                                     "(design/sharing/linked-delivery.md)")
-    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages"))
-    p.add_argument("--build", required=True)
+                                     "(design/sharing/linked-delivery.md); "
+                                     "upgrade = real servers upgraded with apt from a released package to --build's .debs, "
+                                     "and nothing lost, changed or transferred")
+    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "upgrade"))
+    p.add_argument("--build", required=True, help="a Meson build directory; for upgrade: the folder with the new .deb files")
     p.add_argument("--files", type=int, default=2000)
     p.add_argument("--s3", choices=("fake", "r2"), default="fake")
     p.add_argument("--no-negative", action="store_true")
     p.add_argument("--mb", type=int, default=500, help="drill sync: how much it uploads")
+    p.add_argument("--from", dest="old", help="drill upgrade: the released version to start from, e.g. 1.43.0")
+    p.add_argument("--packages", help="drill upgrade: folder with <version>/ and common/ .deb files")
+    p.add_argument("--scale", type=float, help="drill upgrade: share of the real number of files (default 1)")
+    p.add_argument("--stages", help="drill upgrade: comma-separated (home-first, public-first, home-back, others, interrupted, "
+                                    "way-back, late-restore, faults); default all")
+    p.add_argument("--worlds", help="drill upgrade: keep the seeded worlds in this folder and use them again")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")
     p.add_argument("--out")

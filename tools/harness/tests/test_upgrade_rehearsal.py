@@ -1,0 +1,350 @@
+"""The upgrade rehearsal's parts that need no server: its plans, the comparisons (each fed with planted damage it has to
+name), the provider's request log, archive tiers and outages, and the agent that reads files inside a server."""
+from __future__ import annotations
+
+import copy
+import http.client
+import os
+import tempfile
+import unittest
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+from vhh.upgrade import agent, judge, plan, trouble
+from vhh.upgrade.bucket import Provider, operation
+
+
+def record() -> dict:
+    return {"home/Library": {
+        "/a": {"kind": "d", "mode": 0o755, "uid": 0, "gid": 0},
+        "/a/one.txt": {"kind": "f", "size": 3, "mtime": 10, "mode": 0o644, "uid": 0, "gid": 0, "sha256": "11"},
+        "/a/two.txt": {"kind": "f", "size": 4, "mtime": 20, "mode": 0o600, "uid": 5, "gid": 5, "sha256": "22"},
+        "/link": {"kind": "l", "target": "a/one.txt", "mode": 0o777, "uid": 0, "gid": 0}}}
+
+
+class CompareFiles(unittest.TestCase):
+    def damaged(self, change) -> list[str]:
+        after = record()
+        change(after["home/Library"])
+        found = judge.compare_files(record(), after)
+        self.assertTrue(found, "the damage was not found")
+        return found
+
+    def test_nothing_changed_is_nothing_found(self):
+        self.assertEqual(judge.compare_files(record(), record()), [])
+
+    def test_every_kind_of_damage_is_named(self):
+        self.assertIn("/a/one.txt: lost", self.damaged(lambda f: f.pop("/a/one.txt"))[0])
+        self.assertIn("/a/new: appeared", self.damaged(lambda f: f.update({"/a/new": {"kind": "f", "size": 1}}))[0])
+        self.assertIn("sha256 was 11, is 99", self.damaged(lambda f: f["/a/one.txt"].update(sha256="99"))[0])
+        for field, value in (("size", 5), ("mtime", 11), ("mode", 0o777), ("uid", 7), ("gid", 7), ("kind", "d")):
+            with self.subTest(field):
+                self.assertIn(f"{field} was", self.damaged(lambda f: f["/a/one.txt"].update({field: value}))[0])
+        self.assertIn("target was", self.damaged(lambda f: f["/link"].update(target="elsewhere"))[0])
+
+    def test_a_file_that_opens_no_more_is_found_even_with_everything_else_equal(self):
+        found = self.damaged(lambda f: (f["/a/one.txt"].pop("sha256"), f["/a/one.txt"].update(error=5)))
+        self.assertEqual(found, ["home/Library/a/one.txt: can't be read (errno 5)"])
+        self.assertIn("only 1 of 3 bytes", self.damaged(lambda f: f["/a/one.txt"].update(read=1))[0])
+
+    def test_a_missing_vault_is_one_finding(self):
+        self.assertEqual(judge.compare_files(record(), {}), ["home/Library: the whole vault is missing"])
+
+    def test_a_file_left_unread_on_purpose_still_needs_its_name_and_size(self):
+        after = record()
+        after["home/Library"]["/a/one.txt"].pop("sha256")
+        unread = {"home/Library": ["/a/one.txt"]}
+        self.assertEqual(judge.compare_files(record(), after, unread=unread), [])
+        self.assertTrue(judge.compare_files(record(), after))
+        after["home/Library"]["/a/one.txt"]["size"] = 0
+        self.assertIn("size was 3, is 0", judge.compare_files(record(), after, unread=unread)[0])
+
+    def test_the_plan_is_the_measure(self):
+        v = plan.Vault("home", "Library", [plan.File("/x/a.txt", 5, "seed"), plan.File("/l", link="x")], ["/x"])
+        want = plan.expected([v])
+        seen = {"home/Library": {"/x": {"kind": "d"}, "/l": {"kind": "l", "target": "x"},
+                                 "/x/a.txt": {"kind": "f", "size": 5, "sha256": agent.blob_hash("seed", 5)}}}
+        self.assertEqual(judge.against_plan(want, seen), [])
+        seen["home/Library"]["/x/a.txt"]["sha256"] = agent.blob_hash("other", 5)
+        self.assertEqual(len(judge.against_plan(want, seen)), 1)
+        self.assertEqual(judge.against_plan(want, {}), ["home/Library: the whole vault is missing"])
+
+
+def held(version="v1", digest="d1", **more) -> dict:
+    return {"version": version, "etag": digest, "size": 3, "class": None, "digest": digest, "deleted": False, **more}
+
+
+class CompareObjects(unittest.TestCase):
+    before = {"b": {"a.txt": [held()], "c.txt": [held("v2", "d2")]}}
+
+    def found(self, objects: dict) -> list[str]:
+        return judge.compare_objects(self.before, {"b": objects})
+
+    def test_same(self):
+        self.assertEqual(judge.compare_objects(self.before, copy.deepcopy(self.before)), [])
+
+    def test_changes(self):
+        a, c = self.before["b"]["a.txt"], self.before["b"]["c.txt"]
+        self.assertEqual(self.found({"a.txt": a}), ["b/c.txt: gone, all 1 version(s)"])
+        self.assertEqual(self.found({"a.txt": a, "c.txt": [held("v9", "", deleted=True), *c]}), ["b/c.txt: deleted (delete marker)"])
+        self.assertEqual(self.found({"a.txt": a, "c.txt": [held("v9", "d9"), *c]}), ["b/c.txt: new version (3 bytes)"])
+        self.assertEqual(self.found({"a.txt": a, "c.txt": c, "z": [held()]}), ["b/z: new object (3 bytes)"])
+        self.assertIn("rewritten in place", self.found({"a.txt": a, "c.txt": [held("v2", "dX")]})[0])
+        self.assertIn("rewritten in place (class)", self.found({"a.txt": a, "c.txt": [{**c[0], "class": "GLACIER"}]})[0])
+        self.assertEqual(judge.compare_objects(self.before, {}), ["b: the bucket is gone"])
+
+    def test_two_outcomes(self):
+        a = {"clear": {"x": [held()]}, "sealed": {"o/1": [held()], "o/2": [held()]}}
+        b = {"clear": {"x": [held()]}, "sealed": {"o/7": [held()], "o/8": [held("v3", "d3")]}}
+        self.assertEqual(judge.compare_outcome(a, b), [])          # random object names are no difference
+        b["sealed"].pop("o/8")
+        b["clear"]["x"] = [held("v2", "other")]
+        self.assertEqual(judge.compare_outcome(a, b), ["clear/x: other content", "sealed: 2 encrypted objects, now 1"])
+
+
+def request(op, bucket="b", key="f", **more) -> dict:
+    return {"op": op, "bucket": bucket, "key": key, "method": "?", "who": "home", "status": 200, "bytes_in": 0, "bytes_out": 0, **more}
+
+
+class Requests(unittest.TestCase):
+    def test_only_what_moves_a_file_is_reported(self):
+        quiet = [request("HeadObject"), request("ListObjects", key=""), request("GetObject", key=".vaulthalla/manifest"),
+                 request("PutObject", bucket="another")]
+        self.assertEqual(judge.unasked_transfers(quiet, {"b"}), [])
+        for op in ("PutObject", "GetObject", "DeleteObject", "DeleteObjectVersion", "CopyObject", "CreateMultipartUpload", "RestoreObject"):
+            with self.subTest(op):
+                self.assertEqual(len(judge.unasked_transfers([*quiet, request(op)], {"b"})), 1)
+        self.assertEqual(len(judge.unasked_transfers([request("DeleteObjects", key="", keys=["x", "y"])], {"b"})), 1)
+
+    def test_index_writes_are_held_against_the_usual(self):
+        usual = [request("PutObject", key=".vaulthalla/root"), request("GetObject", key=".vaulthalla/root")]
+        self.assertEqual(judge.unasked_transfers(usual, {"b"}), [])
+        self.assertEqual(judge.more_index_writes(usual, usual), [])
+        self.assertEqual(judge.more_index_writes(usual, [*usual, usual[0], request("DeleteObject", key=".vaulthalla/x")]),
+                         ["b: DeleteObject on the index 1 times, usually 0", "b: PutObject on the index 2 times, usually 1"])
+
+    def test_beside_a_control_only_the_difference_counts(self):
+        both = [request("GetObject", key="a"), request("PutObject", key="o/random1", bucket="s")]
+        after = [request("GetObject", key="a"), request("PutObject", key="o/random2", bucket="s")]
+        self.assertEqual(judge.beyond_control(both, after), ([], []))
+        extra, missing = judge.beyond_control(both, [*after, request("DeleteObject", key="a"), request("PutObject", key="o/3", bucket="s")])
+        self.assertEqual((extra, missing), (["DeleteObject b/a", "PutObject s/o/…"], []))
+        self.assertEqual(judge.beyond_control(both, after[1:]), ([], ["GetObject b/a"]))
+
+    def test_the_tally_leaves_nothing_out(self):
+        rows = [request("GetObject"), request("GetObject", key=".vaulthalla/x"), request("ListBuckets", bucket="", key="")]
+        self.assertEqual(judge.tally(rows), {"-": {"ListBuckets": 1}, "b": {"GetObject": 1, "GetObject (index)": 1}})
+
+
+class TheRest(unittest.TestCase):
+    def test_database(self):
+        self.assertEqual(judge.compare_database({"files": 3, "samples": 1}, {"files": 3, "samples": 9, "new": 1}, {"samples"}), [])
+        self.assertEqual(judge.compare_database({"files": 3, "gone": 2}, {"files": 2}, set()),
+                         ["table files: 3 rows, now 2", "table gone: gone (held 2 rows)"])
+
+    def test_settings(self):
+        was = {"roles": [{"name": "Rules", "role": "reader"}], "peers": []}
+        self.assertEqual(judge.compare_settings(was, copy.deepcopy(was)), [])
+        now = {"roles": [{"name": "Rules", "role": "editor"}], "peers": []}
+        self.assertEqual(len(judge.compare_settings(was, now)), 2)
+        self.assertEqual(len(judge.compare_settings(was, {"roles": "not readable: x", "peers": []})), 1)
+
+    def test_rights_and_gateway(self):
+        self.assertEqual(judge.compare_rights({"reader": {"read x": "errno 13"}}, {"reader": {"read x": "errno 13"}}), [])
+        self.assertEqual(judge.compare_rights({"reader": {"read x": "errno 13"}}, {"reader": {"read x": "ab12"}}),
+                         ["reader read x: was errno 13, is ab12"])
+        was = {"gw": {"k": {"size": 1, "etag": "e", "status": 200, "sha256": "s"}}}
+        self.assertEqual(judge.compare_gateway(was, copy.deepcopy(was)), [])
+        self.assertIn("no longer listed", judge.compare_gateway(was, {"gw": {}})[0])
+        self.assertIn("not served", judge.compare_gateway(was, {"gw": {"error": 404}})[0])
+        self.assertIn("etag was e, is f", judge.compare_gateway(was, {"gw": {"k": {**was["gw"]["k"], "etag": "f"}}})[0])
+
+    def test_a_role_that_allows_something_else_is_found(self):
+        role = {"kind": "vault_role", "name": "reader", "rights": "files_permissions", "bits": "0001"}
+        new = {"kind": "admin_role", "name": "admin", "rights": "gift_permissions", "bits": "0"}
+        self.assertEqual(judge.compare_settings({"role_rights": [role]}, {"role_rights": [role]}), [])
+        self.assertEqual(len(judge.compare_settings({"role_rights": [role]}, {"role_rights": [{**role, "bits": "0011"}]})), 2)
+        self.assertEqual(len(judge.compare_settings({"role_rights": [role]}, {"role_rights": [role, new]})), 1)
+
+    def test_a_migration_excuses_only_what_it_adds(self):
+        allow = judge.by_design(["208_package_delivery.sql"])
+        self.assertTrue(allow("table permission: 140 rows, now 142"))
+        self.assertIsNone(allow("table permission: 142 rows, now 140"))
+        self.assertIsNone(allow("table share_link: 140 rows, now 142"))
+
+    def test_a_file_with_content_nobody_wrote_is_found(self):
+        may = {"v": {"/a": {"here", "there"}, "/gone": {"x"}}}
+        for digest in ("here", "there"):
+            self.assertEqual(judge.nobodys_content({"v": {"/a": {"kind": "f", "size": 3, "sha256": digest}}}, may), [])
+        self.assertEqual(judge.nobodys_content({"v": {"/a": {"kind": "f", "size": 0, "sha256": "empty"}}}, may),
+                         ["v/a: holds 0 bytes that nobody wrote"])
+        self.assertEqual(judge.nobodys_content({"v": {"/a": {"kind": "f", "size": 3, "error": 5}}}, may),
+                         ["v/a: can't be read (errno 5)"])
+
+    def test_a_late_restore_that_loses_the_days_work_is_told(self):
+        def top(digest, deleted=False):
+            return [{"version": "1", "digest": digest, "deleted": deleted}]
+        did = {"new": "/n", "changed": "/c", "deleted": "/d", "moved": "/m"}
+        day = {"/n": {"sha256": "n"}, "/c": {"sha256": "c2"}}
+        held = {"n": top("n"), "c": top("c2"), "d": top("", True)}
+        ask = lambda files, now, layout="transparent": judge.after_a_late_restore(layout, did, day, files, held, now)
+        old = {"/c": {"sha256": "c1"}, "/d": {"sha256": "d"}, "/m": {"sha256": "m"}}
+        self.assertEqual(ask(old, held)[1], [])                                       # the bucket still has it
+        self.assertEqual(ask({**old, "/n": {"sha256": "n"}, "/c": {"sha256": "c2"}}, {})[1], [])   # the server took it in
+        told, lost = ask(old, {"n": top("", True), "c": top("c1"), "d": top("d")})
+        self.assertEqual(lost, ["/n: deleted from the bucket, not on the server",
+                                "/c: overwritten in the bucket, another content on the server"])
+        self.assertEqual(told["the deleted file"], "in the bucket again, on the server")
+        self.assertEqual(ask(old, held, "opaque_v1")[1], [])
+        self.assertEqual(ask(old, {**held, "n": top("", True)}, "opaque_v1")[1],
+                         [": 1 objects of the bucket are no longer current"])
+
+    def test_only_the_drills_own_file_is_the_drills_doing(self):
+        self.assertTrue(trouble.own_file("DeleteObject b/written offline.txt by others -> 204 (0 in, 0 out)"))
+        self.assertTrue(trouble.own_file("table files_trashed: 3 rows, now 4"))
+        for finding in ("table files_trashed: 3 rows, now 5", "table files_trashed: 3 rows, now 2", "table files: 3 rows, now 4",
+                        "DeleteObject b/other.txt by others -> 204 (0 in, 0 out)"):
+            self.assertIsNone(trouble.own_file(finding))
+
+    def test_a_change_is_explained_only_by_the_migration_that_makes_it(self):
+        def etag(key, was, now):
+            row = {"size": 1, "status": 200, "sha256": "x"}
+            return judge.compare_gateway({"gw": {key: {**row, "etag": was}}}, {"gw": {key: {**row, "etag": now}}})[0]
+        derived, indexed = etag("a b.txt", '"vh-meta-0a1"', '"vh-meta-0b2"'), etag("c", '"900150983cd2"', '"vh-meta-0b2"')
+        new = judge.by_design(["206_s3_gateway_object_generation.sql"])
+        self.assertTrue(new(derived) and new(indexed))
+        self.assertIsNone(judge.by_design([])(derived))
+        self.assertIsNone(new(etag("put/1.bin", '"900150983cd2"', '"vh-meta-0b2"')))    # what a PUT stated has to stay
+        self.assertIsNone(new(etag("c", '"vh-meta-0b2"', '"900150983cd2"')))
+
+    def test_disk(self):
+        was = {"v/a": {"size": 1, "sha256": "1"}, "cache/x": {"size": 1, "sha256": "1"}}
+        ours = lambda p: not p.startswith("cache")  # noqa: E731
+        self.assertEqual(judge.compare_disk(was, {"v/a": was["v/a"], "v/new": {"size": 2}}, ours=ours), [])
+        self.assertIn("gone from the disk", judge.compare_disk(was, {}, ours=ours)[0])
+        self.assertIn("other bytes", judge.compare_disk(was, {"v/a": {"size": 1, "sha256": "2"}}, ours=ours)[0])
+
+
+class Plans(unittest.TestCase):
+    def test_the_pair_has_the_real_shape(self):
+        vaults = plan.pair(1.0)
+        home, public = ([v for v in vaults if v.server == s] for s in ("home", "public"))
+        self.assertEqual([v.strategy for v in home].count(None), 17)
+        self.assertEqual([v.policy for v in home if v.strategy is None].count("overwrite"), 1)
+        archive = next(v for v in home if v.strategy)
+        self.assertEqual((archive.strategy, archive.policy, archive.layout, archive.tier), ("mirror", "keep_local", "opaque_v1", "deep_archive"))
+        self.assertEqual(sum(f.size > 5 * plan.MIB for f in archive.files), 52)
+        self.assertEqual(sum(f.size for v in home for f in v.files) < 2 * sum(f.size for f in archive.files), True)
+        self.assertEqual([(v.strategy, v.layout, v.publishes) for v in public if v.strategy], [("mirror", "transparent", True)] * 10)
+        self.assertEqual(sum(v.mirrored for v in public), 9)
+        self.assertEqual(sum(len(v.daily) for v in public), 8)
+        entries = sum(len(rows) for rows in plan.expected([*home, *(v for v in public if v.mirrored)]).values())
+        self.assertGreater(entries, 53_000)
+        self.assertLess(entries, 57_000)
+
+    def test_a_plan_is_the_same_every_time_and_has_no_path_twice(self):
+        for make in (plan.pair, plan.others):
+            a, b = make(0.02), make(0.02)
+            self.assertEqual(plan.expected(a), plan.expected(b))
+            for v in a:
+                self.assertEqual(len({f.path for f in v.files}), len(v.files), v.key())
+
+    def test_others_covers_every_combination(self):
+        got = {(v.strategy, v.policy, v.layout) for v in plan.others(0.1) if "/drift" in v.dirs}
+        self.assertEqual(got, {(s, p, layout) for s in plan.STRATEGIES for p in plan.POLICIES for layout in ("opaque_v1", "transparent")})
+
+    def test_the_plan_follows_changes(self):
+        v = plan.Vault("s", "v", [plan.File("/a/x", 1, "1"), plan.File("/a/y", 1, "2"), plan.File("/ab", 1, "3")], ["/a"])
+        v.move("/a", "/b")
+        v.write("/b/x", 2, "4")
+        v.remove("/b/y")
+        self.assertEqual(sorted(f.path for f in v.files), ["/ab", "/b/x"])
+        self.assertEqual((v.dirs, v.file("/b/x").size), (["/b"], 2))
+
+
+class TheProvider(unittest.TestCase):
+    def setUp(self):
+        self.p = Provider("127.0.0.1", 0)
+        self.p.__enter__()
+        self.addCleanup(self.p.__exit__, None, None, None)
+        self.p.hosts["127.0.0.1"] = "home"
+        self.p.create_bucket("b", "Enabled")
+        self.url = f"http://127.0.0.1:{self.p.httpd.server_address[1]}/b/"
+
+    def ask(self, method: str, key: str = "", body: bytes | None = None, **headers) -> int:
+        req = urllib.request.Request(self.url + key, data=body, method=method, headers={k.replace("_", "-"): v for k, v in headers.items()})
+        try:
+            with urllib.request.urlopen(req, timeout=10) as r:
+                r.read()
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+
+    def test_the_log_says_who_did_what_to_which_object(self):
+        self.assertEqual(self.ask("PUT", "k", b"hello"), 200)
+        mark = self.p.mark()
+        self.ask("GET", "k")
+        self.ask("DELETE", "k")
+        self.assertEqual([(r["who"], r["op"], r["key"], r["bytes_out"]) for r in self.p.since(mark)],
+                         [("home", "GetObject", "k", 5), ("home", "DeleteObject", "k", 0)])
+        self.assertEqual([v["deleted"] for v in self.p.inventory()["b"]["k"]], [True, False])
+
+    def test_archived_objects_have_to_be_restored_first(self):
+        self.ask("PUT", "k", b"hello", x_amz_storage_class="DEEP_ARCHIVE")
+        self.assertEqual(self.ask("GET", "k"), 403)
+        self.assertEqual(self.ask("HEAD", "k"), 200)
+        self.assertEqual(self.ask("POST", "k?restore", b"<RestoreRequest/>"), 202)
+        self.assertEqual(self.ask("GET", "k"), 200)
+
+    def test_an_outage_gives_no_answer_and_ends(self):
+        self.p.down.add("b")
+        with self.assertRaises((http.client.HTTPException, urllib.error.URLError, OSError)):
+            self.ask("GET", "k")
+        self.p.down.clear()
+        self.assertEqual(self.ask("GET", "k"), 404)
+
+    def test_a_state_put_away_comes_back_whole(self):
+        self.ask("PUT", "k", b"hello")
+        before = self.p.inventory()
+        with tempfile.TemporaryDirectory() as d:
+            self.p.save(Path(d) / "s")
+            self.ask("PUT", "k", b"changed")
+            self.ask("DELETE", "k")
+            self.assertTrue(judge.compare_objects(before, self.p.inventory()))
+            self.p.load(Path(d) / "s")
+        self.assertEqual(judge.compare_objects(before, self.p.inventory()), [])
+
+    def test_operations_have_their_names(self):
+        for method, key, query, copied, name in (
+                ("GET", "", ["list-type"], False, "ListObjects"), ("GET", "", ["versions"], False, "ListObjectVersions"),
+                ("POST", "", ["delete"], False, "DeleteObjects"), ("PUT", "k", [], True, "CopyObject"),
+                ("PUT", "k", ["partNumber", "uploadId"], False, "UploadPart"), ("POST", "k", ["uploads"], False, "CreateMultipartUpload"),
+                ("DELETE", "k", ["versionId"], False, "DeleteObjectVersion"), ("DELETE", "k", ["uploadId"], False, "AbortMultipartUpload")):
+            self.assertEqual(operation(method, key, query, copied), name)
+
+
+class TheAgent(unittest.TestCase):
+    def test_what_it_writes_is_what_the_plan_says_it_reads(self):
+        v = plan.Vault("s", "v", [*plan.odd_names(), plan.File("/big.bin", 3 * plan.MIB + 7, "big")], ["/empty folder"])
+        with tempfile.TemporaryDirectory() as d:
+            # A disk that folds letters or normal forms (a Mac's) can't hold these names side by side.
+            Path(d, "a").touch()
+            if Path(d, "A").exists():
+                v.files = [f for f in v.files if f.path not in ("/odd names/upper.txt", "/odd names/Café composed.txt")]
+            os.unlink(Path(d, "a"))
+            links = [f.to_task() for f in v.files if f.link is not None]
+            self.assertEqual(agent.write(d, [f.to_task() for f in v.files if f.link is None], v.dirs)["failed"], [])
+            self.assertEqual(agent.write(d, links)["failed"], [])
+            seen = agent.scan(d)
+            self.assertEqual(judge.against_plan(plan.expected([v]), {"s/v": seen}), [])
+            self.assertEqual(seen["/odd names/script.sh"]["mode"], 0o755)
+            with open(Path(d, "big.bin"), "r+b") as f:
+                f.seek(2_000_000)
+                f.write(b"!")
+            self.assertEqual(len(judge.against_plan(plan.expected([v]), {"s/v": agent.scan(d)})), 1)
+            self.assertNotIn("sha256", agent.scan(d, skip=["/big.bin"])["/big.bin"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -332,6 +332,7 @@ sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque co
 sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
 sudo tools/harness/vhh.sh drill sync --build build [--mb 500]        # live sync progress over a slow line that fails once
 sudo tools/harness/drill_recover_r2.sh --drill sync --build build   # the same on live R2 (vh-test-sync-drill)
+sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build <dir of .debs>  # upgrade rehearsal: real packages, apt, two worlds
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations
 bash tools/dev/verify.sh harness                                   # unit + self tests (CI tooling job)
 ```
@@ -401,6 +402,7 @@ bash tools/dev/verify.sh harness                                   # unit + self
   until told otherwise; the time left is held against what really was left, and the bucket's log must show that watching
   asked it nothing. `drill_recover_r2.sh --drill sync` does the same against live R2 without the faults.
   `python3 -m vhh.drill_sync serve` is the slow bucket alone, for Desktop's `LiveSyncProgressTests`.
+- Upgrade rehearsal: `vhh/drill_upgrade.py` + `vhh/upgrade/` (`vhh drill upgrade`); see [below](#upgrade-rehearsal).
 - Opaque copy drill (#554, `opaque-mirror.md`): `vhh/drill_opaque.py` (`vhh drill opaque`, ~2 min, 300 files; `--files`
   only lowers it). Three private instances with their own database and swtpm, A and B on device listeners, linked by
   the real pairing (helpers imported from `drill_peers.py`), C never linked; their debug sync log goes to the console
@@ -768,3 +770,60 @@ factory and the envelope store factory point at it) and the attach/detach engine
 setKeyProbeForTesting` replaces the bucket key probe; `tick(true)` forces a fetch. The suites share one schema, so the
 sweep also sees earlier tests' vaults: assert on your own vault ids.
 
+## Upgrade rehearsal
+
+`vhh drill upgrade` answers one question before a release: does upgrading a server that is full of files lose, change,
+transfer or delete anything? It installs a **released** package on private servers, fills them, upgrades them with
+`apt upgrade` to the packages in `--build`, and compares. It never touches a real server or a real bucket.
+
+```bash
+P=/var/cache/vhh-upgrade/packages          # <version>/*.deb, and common/*.deb: what `vaulthalla` depends on outside Ubuntu
+tools/harness/upgrade/fetch-release.sh 1.43.0 $P   # released packages from GitHub, checked against SHA256SUMS
+sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate-debs [--scale 1] [--stages ...] \
+     [--worlds /var/tmp/vhh_worlds] [--keep] [--out report.json]
+```
+
+- **Servers** (`upgrade/machines.py`): whole systems (systemd, PostgreSQL, nginx, swtpm, FUSE) in rootful Podman
+  containers, each on an ext4 image of its own, on an `--internal` network without a route anywhere. They run under the
+  AppArmor profile `tools/harness/upgrade/apparmor.profile`, so that the host's own profiles and services stay out of it.
+  Needs `podman`, `dpkg-dev`, `apparmor`, about 3 GB of memory per server and about 12 GB of disk at scale 1.
+- **Buckets** (`upgrade/bucket.py`): the harness's fake S3, with archive tiers that refuse a read before a restore,
+  outages, and a log of every request with the server that sent it. That log is the witness for "nothing was transferred".
+- **Worlds** (`upgrade/plan.py`, pure and repeatable): `pair` is a home server (17 local vaults and one encrypted
+  `mirror`+`keep_local` archive in `deep_archive`) and a public server (ten clear `mirror`+`keep_local` vaults, three local
+  ones), linked, nine of the public vaults mirrored home; about 55,000 entries at scale 1, bytes scaled to a thousandth.
+  `others` is one server with every strategy × policy × layout, and freed, archived, kept and limited files, two buckets,
+  versions, a snapshot, trash, share links, a gift, path rules, a gateway key, a paired device and a recovery kit
+  (`upgrade/features.py`). A world is seeded once on the old release and put away (`--worlds` keeps it for the next run);
+  every stage starts from those same bytes.
+- **What it compares** (`upgrade/record.py`, `upgrade/judge.py`): each file, folder and link through the mount (content,
+  size, time, mode, owner) against what it was *and* against the plan that generated it; the stored bytes on the disk; the
+  gateway's listings and bodies; rows per table; vault, sync, role, tier, bucket and device settings; what each account can
+  really do; every object version in every bucket; every request.
+- **Stages** (`--stages`): `home-first` and `public-first` (both orders, a spell with mixed versions, a day's use, the
+  archive rebuilt from its bucket and kit on an empty server); `home-back` (only the home server restored from its backup
+  on the old release, beside a public one that moved on); `others` (beside a **control** that stays on the old release
+  and gets the same changes and rounds: a request only the upgraded server makes is a finding); `interrupted` (killed inside
+  each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
+  answer); `way-back` (the old package over the upgraded server; the documented backup restored, with time and size);
+  `late-restore` (that backup restored after a day's work has reached the buckets, which no restore takes back);
+  `faults` (damage planted on purpose, each of which has to be found).
+- **A difference that is right** is not silenced: `Rehearsal.same(..., allow=)` takes a function that returns *why* a finding
+  is expected, and the report counts it under "explained". What a migration changes on purpose goes into `judge.BY_DESIGN`
+  under its file name, and counts only while that migration is among the new ones.
+- **When the next release changes behaviour** (hybrid vaults, `mirror` without a conflict policy, …): add its vaults to
+  `plan.py` (raise `SHAPE`), its setup to `features.py`, its settings to `record.settings`, and what may differ from the old
+  release as `allow` in the stage that sees it. New steps after the upgrade go into `Rehearsal.use_pair` and
+  `features.after_use`; a new stage is a method and a name in `STAGES`.
+- **Red on 1.43.0 and on `main` at 0c09b236** (2026-12-26), none of it caused by the upgrade: in `others`, a vault listed with
+  `vh vault sync reconcile` can't be rebuilt from its bucket (the listing drops each object's IV from the index and so from
+  the manifest), and a file that reached a clear `cache` vault through its bucket is empty on the mount until a restart;
+  in `late-restore`, a server restored from an older backup deletes or overwrites newer files in clear `keep_local` buckets.
+  A check that turns green with a fix needs no change here but this line.
+- Seeding the full `pair` takes about 50 minutes (`Registry::cacheEntry` walks every cached path per file, so a server gets
+  slower as it fills); keep the world with `--worlds`. `others` takes 3, and its stages can run side by side.
+- The judges, plans, provider and agent have unit tests without a server: `tests/test_upgrade_rehearsal.py`.
+- **It can't show**: a TPM chip (swtpm stands in), a provider's own behaviour (real S3 or R2: consistency, throttling,
+  retrieval times, bills), files of real size (over 5 GB they are a few MB here) and the hours a real archive takes,
+  another kernel or Ubuntu release than the image's, a remote PostgreSQL, Desktop as a client (a stand-in pairs and lists),
+  and what a server gathered over months that the plan doesn't have.
