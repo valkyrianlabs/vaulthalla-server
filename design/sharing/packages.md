@@ -24,6 +24,9 @@ The token is derived, not random: its secret is a BLAKE2b MAC of the link's look
 its own domain (`Token::forPackage`). The database holds only the hash, as for every token, yet the sender can copy the link
 again whenever they like. "Replace link" gives it a new lookup id, which makes a new token.
 
+A package can also be handed out by a linked server that has a public address. Its link then has that server's address and this
+server's node id: [`linked-delivery.md`](linked-delivery.md).
+
 ## Packing
 
 What goes in is decided once, when the package is packed. The picks are rules: an entry is in when the nearest rule on its

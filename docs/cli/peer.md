@@ -45,6 +45,7 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 | `info` | `<peer>` | `show` | read | Show one linked server: its key, keys, endpoints and the link's health. |
 | `rename` | `<peer> <name>` |  | write | Rename a linked server here (the other server keeps its own name for this one). |
 | `introduce` | `<peer> <address>` |  | write | Allow this peer to introduce this server's device address to other price scrapers, or stop. |
+| `packages` | `<peer>` |  | write | Hand out a linked server's packages here, or let it hand out this one's (super admins). |
 | `publisher-key` |  |  | read | Print this server's loaded public price verification key in PEM format (super admins). |
 | `unlink` | `<peer>` |  | destructive | Unlink a server: its key is refused from now on, its connections close, and it is told if it is connected. |
 | `policy` |  |  |  | A linked server's default vault role on this server: the role it holds on every vault mirrored with it; a vault's own assignment for it overrides it, implicit_deny meaning no access. |
@@ -105,6 +106,20 @@ level on both servers. When approving with `--code`, specify the same `--trust` 
 Run `vh peer introduce 3 a.example.com:36972` to let peer 3 pass this server's address to its other
 price scrapers. Stop future announcements with `vh peer introduce 3 off`. See
 [Linking Servers](/mirroring/linking-servers) for the consent and verification steps.
+
+## `vh peer packages`
+
+::usage[vh peer packages <peer> [--serve <address|off>] [--send <on|off>]]
+
+Lets a server with a public address hand out the gifts of a linked one. On the public server, `--serve https://files.example.com`
+hands out the linked server's gifts at that address. On the server that has the files, `--send on` allows it. Without options the
+command shows how it is now. See [Gifts Through A Linked Server](/mirroring/gifts-through-a-server).
+
+::docs-table[vh peer packages]{kind="options" from="cli:peer packages" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--serve` |  | `address\|off` |  | Hand out that server's packages at this https address of this one's web console, or off. |
+| `--send` |  | `on\|off` |  | Whether that server may hand out packages of this one. |
 
 ## `vh peer publisher-key`
 

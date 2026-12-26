@@ -1869,7 +1869,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `CloudEngine::presence` and the HEAD header `X-Vaulthalla-On-Server` say whether a read would download first;
   `storage::FetchRefused` why it can't (HTTP 507 `fetch_no_space`, 503 `fetch_budget`). A rename of a file without local
   bytes moves the row alone (`Filesystem::handleRename`), only under `opaque_v1`. Tests: `test_local_space.cpp`.
-- **"Only in the bucket"** (migration 209, any strategy; design section 5): `vault::local_space::Mover`
+- **"Only in the bucket"** (migration 210, any strategy; design section 5): `vault::local_space::Mover`
   (`vault/LocalSpaceMover.hpp`, the runtime service) is the only automatic caller besides the limit. It is woken by a pass, by
   `Cloud::recordFinished` in the middle of one (uploads that are done are recorded and the manifest published while others
   still go up) and by the setting itself; `ByHand` makes it wait for a person's run. Whatever plans or purges must treat a live

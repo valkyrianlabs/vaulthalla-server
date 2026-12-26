@@ -13,7 +13,7 @@
 
 namespace vh::db::query::fs {
 
-// What stays on this server's disk (migrations 205 and 209; design/storage/several-buckets.md §5): the settings of files and
+// What stays on this server's disk (migrations 205 and 210; design/storage/several-buckets.md §5): the settings of files and
 // folders, when files were last used, a vault's limit, and the files that are nowhere any more. Trusted primitives:
 // ops::fs::local and ops::vaults check and audit.
 class LocalSpace {

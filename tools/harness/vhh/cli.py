@@ -224,6 +224,7 @@ def cmd_drill(a) -> int:
     argv += ["--mb", str(a.mb)] if a.kind == "sync" else []
     argv += ["--no-negative"] if a.no_negative else []
     argv += ["--keep"] if a.keep else []
+    argv += ["--size-mib", str(a.size_mib)]
     argv += ["--out", a.out] if a.out else []
     return {0: PASS, 2: REFUSED}.get(drill.main(argv), FAIL)
 
@@ -587,14 +588,17 @@ def parser() -> argparse.ArgumentParser:
                                      "published as an opaque copy between two linked daemons, replay, recovery, "
                                      "teardown (#554); sync = live sync progress and copies "
                                      "watched during an upload over a slow line that fails once (design/sync/progress.md); "
-                                     "bucket-only = files that leave this disk once an archive has them, with the daemon killed meanwhile")
-    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "bucket-only"))
+                                     "packages = a server without a public address sends a package through a linked one "
+                                     "(design/sharing/linked-delivery.md); bucket-only = files that leave this disk once "
+                                     "an archive has them, with the daemon killed meanwhile")
+    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "bucket-only"))
     p.add_argument("--build", required=True)
     p.add_argument("--files", type=int, default=2000)
     p.add_argument("--s3", choices=("fake", "r2"), default="fake")
     p.add_argument("--no-negative", action="store_true")
     p.add_argument("--mb", type=int, default=500, help="drill sync: how much it uploads")
     p.add_argument("--keep", action="store_true")
+    p.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")
     p.add_argument("--out")
     p.set_defaults(fn=cmd_drill)
 

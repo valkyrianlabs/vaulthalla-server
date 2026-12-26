@@ -16,11 +16,11 @@ import { Segmented } from '@/components/ui/Tabs'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
 import {
-  ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon,
+  ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon, TriangleExclamationIcon,
 } from '@/components/ui/icons'
 import { ContentsList } from '@/features/packages/ContentsList'
 import { CopyUrl } from '@/features/packages/CopyUrl'
-import { NAME } from '@/features/packages/name'
+import { NAME, THROUGH_SERVER } from '@/features/packages/name'
 import { STATE, toPackage, type PackageInfo } from '@/features/packages/model'
 import { Since, sinceText, tells } from '@/features/packages/Since'
 import { countFiles } from '@/features/packages/selection'
@@ -108,6 +108,11 @@ export const PackagesPage = () => {
                         {p.emails.length ? (
                           <span title={`Email code: ${p.emails.join(', ')}`}>
                             <EnvelopeIcon className="size-3.5 text-fg-subtle" aria-label="Confirmed by email" />
+                          </span>
+                        ) : null}
+                        {isCutOff(p) ? (
+                          <span title={p.viaDenied ? `It may not be sent through ${p.via?.name} any more` : `${p.via?.name} doesn’t hand it out at the moment`}>
+                            <TriangleExclamationIcon className="size-3.5 text-warn" aria-label="Its link doesn’t work at the moment" />
                           </span>
                         ) : null}
                       </span>
@@ -235,8 +240,12 @@ const remove = async (p: PackageInfo) => {
     await run(packageAction(p.id, 'package.delete'), 'Could not delete it')
 }
 
+// Given to a linked server that doesn't hand out packages at the moment, or whose sender may not send that way any more:
+// nobody can open it there.
+const isCutOff = (p: PackageInfo) => Boolean(p.via && (!p.via.url || p.viaDenied)) && p.state !== 'ended'
+
 const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void }) => {
-  const link = usePackageLink(p.id, p.mine && (p.state === 'active' || p.state === 'paused')).data
+  const link = usePackageLink(p.id, p.mine && !isCutOff(p) && (p.state === 'active' || p.state === 'paused')).data
   const now = usePackage(p.mine && tells(p) ? p.id : undefined).data
   return (
     <SheetContent
@@ -264,12 +273,21 @@ const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void })
       }>
       <div className="space-y-5">
         {link ? <CopyUrl url={link} /> : null}
+        {isCutOff(p) ? (
+          <p className="flex gap-2 rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn">
+            <TriangleExclamationIcon className="mt-px size-3.5 shrink-0 text-inherit" aria-hidden />
+            {p.viaDenied ?
+              `${p.mine ? 'You' : p.owner} may not send files of this vault through ${p.via?.name} any more, so the link doesn’t work. ${p.mine ? `Let it open at this server under Change, or ask an admin for the permission “${THROUGH_SERVER}”.` : ''}`
+            : `${p.via?.name} doesn’t hand out ${NAME.many} of this server at the moment, so the link doesn’t work. Choose where it opens under Change, or ask an admin to switch it on again.`}
+          </p>
+        ) : null}
         <Since pack={now ? toPackage(now.package) : p} lists={now} onRepack={() => void again(p)} />
         <DefinitionList
           items={[
             ['State', <Badge key="s" tone={STATE[p.state].tone} dot>{STATE[p.state].label}</Badge>],
             ['Active until', untilText(p) || '—'],
             ['Who can open it', p.emails.length ? `${p.emails.join(', ')}, with a code by email` : 'Anyone with the link'],
+            ...(p.via ? [['Link opens at', p.via.url ? `${p.via.name} (${new URL(p.via.url).host})` : p.via.name] as [React.ReactNode, React.ReactNode]] : []),
             ...(p.mine ? [] : [['Sent by', p.owner] as [React.ReactNode, React.ReactNode]]),
             ['Downloads', p.downloads ? `${formatInt(p.downloads)}, last ${formatRelative(p.lastDownload)}` : `None yet${p.opens ? `, opened ${formatInt(p.opens)} times` : ''}`],
           ]}

@@ -16,12 +16,13 @@ export const usePackageOptions = () => useWs('package.options', {}, { staleTime:
 
 export const refresh = () => invalidate('package.list', 'package.get', 'package.link')
 
-const linkOf = (path: string) => new URL(path, window.location.origin).toString()
+// Where its recipient opens it: here, or at the linked server that hands it out.
+const linkOf = ({ origin, url_path }: WsContract['package.link']['response']) => new URL(url_path, origin ?? window.location.origin).toString()
 
 export const usePackageLink = (id: string, enabled: boolean) =>
-  useWs<'package.link', string>('package.link', { id }, { enabled, staleTime: 60_000, select: ({ url_path }) => linkOf(url_path) })
+  useWs<'package.link', string>('package.link', { id }, { enabled, staleTime: 60_000, select: linkOf })
 
-export const packageUrl = async (id: string) => linkOf((await api.send('package.link', { id })).url_path)
+export const packageUrl = async (id: string) => linkOf(await api.send('package.link', { id }))
 
 export const packageAction = async (id: string, command: 'package.pause' | 'package.resume' | 'package.end' | 'package.delete') => {
   await api.send(command, { id })
@@ -29,9 +30,9 @@ export const packageAction = async (id: string, command: 'package.pause' | 'pack
 }
 
 export const replaceLink = async (id: string) => {
-  const { url_path } = await api.send('package.link.replace', { id })
+  const link = await api.send('package.link.replace', { id })
   await refresh()
-  return linkOf(url_path)
+  return linkOf(link)
 }
 
 const picksOf = (selection: Selection) => selection.map(({ id, include }) => ({ entry_id: id, include }))
@@ -45,7 +46,7 @@ export const savePackage = async ({ id, vaultId, selection, ...fields }: Fields 
       await api.send('package.update', { id, ...fields, ...(selection ? { picks: picksOf(selection) } : {}) })
     : await api.send('package.create', { vault_id: vaultId, ...fields, picks: picksOf(selection ?? []) })
   await refresh()
-  return { url: saved.link ? linkOf(saved.link.url_path) : null }
+  return { url: saved.link ? linkOf(saved.link) : null }
 }
 
 export const repack = async (id: string) => {

@@ -622,13 +622,14 @@ Node.key_status_any = _key_status_any
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="vhh drill", description=__doc__.split("\n\n")[0])
-    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "bucket-only"))
+    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "bucket-only"))
     ap.add_argument("--build", required=True)
     ap.add_argument("--files", type=int, default=2000)
     ap.add_argument("--s3", choices=("fake", "r2"), default="fake")
     ap.add_argument("--no-negative", action="store_true")
     ap.add_argument("--mb", type=int, default=500, help="drill sync: how much it uploads")
     ap.add_argument("--keep", action="store_true", help="keep the drill's private directory (kits, exports)")
+    ap.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     if os.geteuid() != 0:
@@ -638,6 +639,12 @@ def main(argv: list[str] | None = None) -> int:
         from vhh import drill_peers
         ok, summary = drill_peers.run(Path(a.build).resolve(), keep=a.keep, out=Path(a.out) if a.out else None)
         print(f"vhh drill peers: {'PASS' if ok else 'FAIL'}: {sum(c['ok'] for c in summary.get('checks', []))}/"
+              f"{len(summary.get('checks', []))} checks; report {a.out or summary.get('report')}")
+        return 0 if ok else 1
+    if a.kind == "packages":
+        from vhh import drill_packages
+        ok, summary = drill_packages.run(Path(a.build).resolve(), size_mib=a.size_mib, keep=a.keep, out=Path(a.out) if a.out else None)
+        print(f"vhh drill packages: {'PASS' if ok else 'FAIL'}: {sum(c['ok'] for c in summary.get('checks', []))}/"
               f"{len(summary.get('checks', []))} checks; report {a.out or summary.get('report')}")
         return 0 if ok else 1
     if a.kind == "opaque":

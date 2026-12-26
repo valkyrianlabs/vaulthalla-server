@@ -325,6 +325,7 @@ sudo tools/harness/vhh.sh drill migrate --build build --files 300    # layout mi
 sudo tools/harness/vhh.sh drill mirror --build build                 # two writers on one bucket (design/sync/manifest-applier.md)
 sudo tools/harness/vhh.sh drill peers --build build                  # two linked servers (design/peers/link.md)
 sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque copies between two linked daemons (#554)
+sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
 sudo tools/harness/vhh.sh drill sync --build build [--mb 500]        # live sync progress over a slow line that fails once
 sudo tools/harness/drill_recover_r2.sh --drill sync --build build   # the same on live R2 (vh-test-sync-drill)
 sudo tools/harness/vhh.sh drill bucket-only --build build            # files that leave the disk once an archive has them, daemon killed meanwhile

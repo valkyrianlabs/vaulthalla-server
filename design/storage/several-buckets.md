@@ -495,7 +495,7 @@ must say "Keep on server".
 
 ### Only in the bucket
 
-The third setting (migration 209), beside "keep" and the vault's own behaviour. `local_pin` has it as `bucket_only`; the
+The third setting (migration 210), beside "keep" and the vault's own behaviour. `local_pin` has it as `bucket_only`; the
 nearest setting at or above a file holds, as before. It overrides the vault's strategy for what stays on this disk and for
 nothing else: direction, deletion and conflicts stay the vault's. A sync policy per folder was the alternative and was
 dropped, since the need is only about room on the server's disk.

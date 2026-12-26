@@ -66,7 +66,7 @@ std::vector<FindingClass> build() {
         // vault/LocalSpace.hpp: the vault keeps more on this disk than its limit, since what stays may not go.
         cls("system.storage.local_limit_unmet", "system.storage", "A vault's local limit can't be met", "warning", false,
             {open("Open storage", kStorage)}),
-        // file_lost (migration 209): a sync pass found files whose content is on no disk and in no bucket.
+        // file_lost (migration 210): a sync pass found files whose content is on no disk and in no bucket.
         cls("system.storage.files_lost", "system.storage", "Files are missing from their bucket", "error", true,
             {open("Open storage", kStorage)}),
         // vault/LocalSpaceMover.hpp: files set to "Only in the bucket" that can't go until somebody does something.

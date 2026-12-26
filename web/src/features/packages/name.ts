@@ -6,3 +6,6 @@ export const NAME = {
   Many: 'Gifts',
   href: '/gifts',
 }
+
+// The permission it takes to let a linked server hand one out (vault.fs.*.share.through_server), as the role editor calls it.
+export const THROUGH_SERVER = `Send ${NAME.many} through a linked server`

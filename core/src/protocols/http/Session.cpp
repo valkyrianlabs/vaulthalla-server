@@ -13,6 +13,7 @@
 #include "protocols/device/PeerObject.hpp"
 #include "protocols/device/PeerOpaque.hpp"
 #include "protocols/device/Transfer.hpp"
+#include "protocols/packages/Front.hpp"
 #include "protocols/http/upload/Resumable.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Session.hpp"
@@ -463,9 +464,11 @@ bool Session::serve(HeaderParser& parser) {
         if (device_->connection.linked) {
             ++device_->linkedRequests;
             const bool opaqueLane = protocols::device::peer_opaque::isTarget(target);
-            if (!opaqueLane && !protocols::device::peer_object::isTarget(target))
+            const bool packageLane = protocols::packages::front::isTarget(target);
+            if (!opaqueLane && !packageLane && !protocols::device::peer_object::isTarget(target))
                 return refuse("Not found", status::not_found);
             if (stopping()) return false;
+            if (packageLane) return handle_peer_package(parser);
             return opaqueLane ? handle_peer_opaque(parser) : handle_peer_object(parser);
         }
         const bool transfer = protocols::device::transfer::isTarget(target);
@@ -836,31 +839,7 @@ bool Session::handle_peer_opaque_put(HeaderParser& parser) {
     const auto contentLength = parser.chunked() || !parser.content_length()
                                    ? std::optional<uint64_t>{}
                                    : std::make_optional(static_cast<uint64_t>(*parser.content_length()));
-    const bool expectsContinue = boost::beast::iequals(req[field::expect], "100-continue");
-    bool continued = false;
-    protocols::device::peer_opaque::BodyStream body([&](const std::span<char> out) -> std::size_t {
-        if (expectsContinue && !continued) {
-            continued = true;
-            boost::beast::http::response<boost::beast::http::empty_body> cont{status::continue_, req.version()};
-            stream_->setTimeout(std::chrono::milliseconds(writeTimeoutMs.load()));
-            beast::error_code ec;
-            boost::beast::http::write(*stream_, cont, ec);
-            stream_->setTimeout(std::chrono::milliseconds(readTimeoutMs.load()));
-            if (ec) throw boost::system::system_error(ec);
-        }
-        beast::error_code ec;
-        while (!parser.is_done()) {
-            if (stopping()) throw std::runtime_error("the session is stopping");
-            parser.get().body().data = out.data();
-            parser.get().body().size = out.size();
-            boost::beast::http::read(*stream_, buffer_, parser, ec);
-            const auto used = out.size() - parser.get().body().size;
-            if (ec == boost::beast::http::error::need_buffer) ec = {};
-            if (ec) throw boost::system::system_error(ec);
-            if (used > 0) return used;
-        }
-        return 0;
-    });
+    protocols::device::peer_opaque::BodyStream body(pullBody(parser, req));
     model::preview::Response response;
     bool failed = false;
     try {
@@ -879,6 +858,59 @@ bool Session::handle_peer_opaque_put(HeaderParser& parser) {
                                                                       contentLength);
     std::visit([keep](auto& res) { res.keep_alive(keep); }, response);
     return write_response(std::move(response)) && keep;
+}
+
+std::function<std::size_t(std::span<char>)> Session::pullBody(HeaderParser& parser, const request& req,
+                                                              const std::optional<std::chrono::milliseconds> silence) {
+    const bool expectsContinue = boost::beast::iequals(req[field::expect], "100-continue");
+    const auto patience = silence.value_or(std::chrono::milliseconds(readTimeoutMs.load()));
+    stream_->setTimeout(patience);
+    // Beast reads as much at a time as this buffer has room for, and until here that was a header's 8 KiB. On a TLS stream each
+    // read is a trip to the listener's threads, so a body would crawl. The parser still limits the next header by itself.
+    buffer_.max_size(std::max(buffer_.max_size(), kReadBufferBytes));
+    buffer_.reserve(kReadBufferBytes);
+    return [this, &parser, patience, version = req.version(), owed = expectsContinue](const std::span<char> out) mutable -> std::size_t {
+        if (std::exchange(owed, false)) {
+            boost::beast::http::response<boost::beast::http::empty_body> cont{status::continue_, version};
+            stream_->setTimeout(std::chrono::milliseconds(writeTimeoutMs.load()));
+            beast::error_code ec;
+            boost::beast::http::write(*stream_, cont, ec);
+            stream_->setTimeout(patience);
+            if (ec) throw boost::system::system_error(ec);
+        }
+        beast::error_code ec;
+        while (!parser.is_done()) {
+            if (stopping()) throw std::runtime_error("the session is stopping");
+            parser.get().body().data = out.data();
+            parser.get().body().size = out.size();
+            boost::beast::http::read(*stream_, buffer_, parser, ec);
+            const auto used = out.size() - parser.get().body().size;
+            if (ec == boost::beast::http::error::need_buffer) ec = {};
+            if (ec) throw boost::system::system_error(ec);
+            if (used > 0) return used;
+        }
+        return 0;
+    };
+}
+
+// PUT /peer/package/<request> (protocols/packages/Front.hpp): the bytes go from this connection to a visitor's as they
+// come. One request per connection.
+bool Session::handle_peer_package(HeaderParser& parser) {
+    auto req = make_request_from_parser(parser);
+    const auto contentLength = parser.chunked() || !parser.content_length()
+                                   ? std::optional<uint64_t>{}
+                                   : std::make_optional(static_cast<uint64_t>(*parser.content_length()));
+    try {
+        auto response = protocols::packages::front::receive(req, *device_->connection.linked, contentLength,
+                                                             pullBody(parser, req, protocols::packages::front::kSilence));
+        std::visit([](auto& res) { res.keep_alive(false); }, response);
+        (void)write_response(std::move(response));
+    } catch (const std::exception& e) {
+        // The visitor's download has failed by now too: that is how it is told.
+        log::Registry::http()->debug("[Session] A package's body from linked server {} ended early: {}",
+                                     device_->connection.linked->peer_id, e.what());
+    }
+    return false;
 }
 
 // PUT /upload/sessions/<id>/files/<file_id>?offset=: every rule is checked from the header (a refusal closes the

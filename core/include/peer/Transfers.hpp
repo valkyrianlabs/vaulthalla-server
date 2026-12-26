@@ -69,7 +69,8 @@ public:
 
     // Tells every transfer to stop (stopping() turns true at once), wakes every waiter without a slot, then joins every
     // spawned thread. Transfers end within their client's cancellation slice (protocols: a fraction of a second).
-    void shutdown();
+    // `alsoStop` runs before the joining, once stopping() is true: for jobs that watch something else.
+    void shutdown(const std::function<void()>& alsoStop = {});
     // After shutdown(): accepts work again (the link service restarted).
     void resume();
     [[nodiscard]] bool stopping() const noexcept { return stopping_.load(std::memory_order_acquire); }
