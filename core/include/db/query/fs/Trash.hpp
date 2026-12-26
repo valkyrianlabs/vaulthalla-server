@@ -104,6 +104,10 @@ public:
     };
     [[nodiscard]] static Files filesAt(uint32_t vaultId, const std::vector<std::string>& paths, uint64_t above);
 
+    // Where objects lie under their files' names: a file that was deleted before its upload was in the index (a pass records
+    // what it sent when it ends) has the object the index names now. Without it the object would be somebody else's.
+    static void noteObject(uint32_t vaultId, const std::string& objectUid, const std::string& path);
+
     // The names of accounts that trashed files; accounts that are gone aren't in it.
     [[nodiscard]] static std::map<uint32_t, std::string> accountNames(const std::vector<uint32_t>& ids);
 
