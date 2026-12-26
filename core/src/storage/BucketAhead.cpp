@@ -1,11 +1,13 @@
 #include "storage/BucketAhead.hpp"
 
+#include "audit/Trail.hpp"
 #include "log/Registry.hpp"
 #include "notifications/OperatorNotificationBus.hpp"
 #include "storage/RemoteAccess.hpp"
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <mutex>
 
 namespace vh::storage::bucket_ahead {
@@ -35,12 +37,15 @@ void tell(const Row& row) {
     n.eventType = "sync";
     n.severity = row.moved() ? "critical" : "warning";
     n.recipientGroup = "security";
-    n.fingerprint = fmt::format("{}:{}:{}", kStop, row.remote_id, row.moved() ? "moved" : "found");
+    n.fingerprint = row.moved() ? fmt::format("{}:{}:moved", kStop, row.remote_id) : fmt::format("{}:found", kStop);
     n.rendered.subject = row.moved()
         ? fmt::format("[Vaulthalla] Another server writes to vault {} under this server's name", row.vault_id)
-        : fmt::format("[Vaulthalla] Vault {} waits for a decision: its bucket is newer than this server", row.vault_id);
-    n.rendered.text = text + "\n";
-    n.rendered.html = "<p>" + text + "</p>";
+        : std::string("[Vaulthalla] This server waits for a decision: its buckets are newer than its database");
+    const auto once = row.moved() ? std::string{}
+                                  : std::string("Other vaults may be affected too. One answer is enough for all of them: vh vault "
+                                                "remote catch-up all, or Health > Storage in the console.");
+    n.rendered.text = text + "\n" + (once.empty() ? "" : "\n" + once + "\n");
+    n.rendered.html = "<p>" + text + "</p>" + (once.empty() ? "" : "<p>" + once + "</p>");
     n.tags = {{"event_type", "sync"}, {"severity", n.severity}, {"vault_id", std::to_string(row.vault_id)},
               {"reason", kStop}};
     if (!notifications::OperatorNotificationBus::instance().enqueue(std::move(n)))
@@ -70,21 +75,41 @@ std::string message(const Row& row) {
                        "written under this server's own name, and {}. Most likely this server was restored from an older "
                        "backup; if it was not, another server is running with a copy of its database. Nothing was changed, "
                        "and nothing is written to the bucket until someone decides. What going on would change: vh vault "
-                       "remote catch-up {}",
+                       "remote catch-up {} (or all, for every vault of this server at once)",
                        row.vault_id, d::recordOf(row.epoch, row.key_version, row.published_at), last, row.vault_id);
 }
 
-Row note(const vault::model::RemoteRef remote, const Found& found) {
+Row note(const vault::model::RemoteRef remote, const Found& found, const bool own) {
+    using Q = bucket_ahead_detail::Q;
+    bool tell = false;
     const auto noted = [&] {
         std::scoped_lock lock(bucket_ahead_detail::gateMutex());
-        auto n = bucket_ahead_detail::Q::note(remote, found);
+        auto n = Q::note(remote, found);
         if (n.row.waiting()) remote_access::hold(remote);
+        if (own && n.row.waiting() && !n.row.accepted() && !n.row.moved() && Q::accept(remote, found.seen, kItself)) {
+            n.row = Q::get(remote).value_or(n.row);
+            log::Registry::sync()->info("[BucketAhead] Vault {}: this server was set back to an older state of its database. Its "
+                                        "bucket holds {}, which this server published itself before that; it is taken in now",
+                                        remote.vault_id,
+                                        bucket_ahead_detail::recordOf(n.row.epoch, n.row.key_version, n.row.published_at));
+            audit::record({.action = "vault.remote.catch_up", .outcome = audit::Outcome::Success, .actor_id = std::nullopt,
+                           .actor = "system", .vault_id = remote.vault_id,
+                           .details = {{"remote_id", static_cast<int64_t>(remote.id)}, {"root_sha256", n.row.seen},
+                                       {"epoch", static_cast<int64_t>(n.row.epoch.value_or(0))},
+                                       {"known_epoch", static_cast<int64_t>(n.row.known_epoch.value_or(0))}}},
+                          fmt::format("[BucketAhead] vault {} takes in the state this server published before its database was "
+                                      "restored: epoch {}", remote.vault_id, n.row.epoch.value_or(0)));
+        }
+        // One message for the server: this one is the first bucket that waits for a person.
+        tell = n.moved_now || (n.first && !n.row.accepted() &&
+                               std::ranges::none_of(Q::waiting(), [&](const Row& other) {
+                                   return other.remote_id != remote.id && !other.accepted();
+                               }));
         return n;
     }();
-    if (noted.first || noted.moved_now) {
+    if ((noted.first && !noted.row.accepted()) || noted.moved_now)
         log::Registry::sync()->warn("[BucketAhead] {}", message(noted.row));
-        bucket_ahead_detail::tell(noted.row);
-    }
+    if (tell) bucket_ahead_detail::tell(noted.row);
     return noted.row;
 }
 

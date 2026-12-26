@@ -256,6 +256,23 @@ struct CatchUpResult {
 [[nodiscard]] CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request);
 [[nodiscard]] nlohmann::json toJson(const CatchUpResult& result);
 
+struct CatchUpAllRequest {
+    bool other_server_off{false};
+    bool confirm{false};                       // false: only what it would mean
+};
+struct CatchUpAllResult {
+    std::vector<CatchUpResult> vaults;         // those with a bucket ahead of this server
+    struct Unasked { unsigned int vault_id{}; std::string vault_name; std::string why; };
+    std::vector<Unasked> unasked;              // their buckets couldn't be asked now; nothing is known about them
+    bool started{false};
+};
+// The same for the whole server, which was restored as a whole: one report and one answer for every encrypted vault the actor
+// may decide about. A vault with a blocker is left out (its `started` stays false) and the others start. Refusals: Denied (the
+// actor may decide about none), and with `confirm` Refused with bucket_not_ahead (nothing waits), bucket_still_changing (one
+// bucket showed that another server is running, which holds for them all) or the first blocker when no vault can start.
+[[nodiscard]] CatchUpAllResult catchUpAll(const Actor& actor, const CatchUpAllRequest& request);
+[[nodiscard]] nlohmann::json toJson(const CatchUpAllResult& result);
+
 // ---- managed storage (ops::cloud_storage only) -------------------------------------------------------------------------
 // The managed-storage service's own path (design/cloud/managed-remotes.md): no actor, permission or step-up, because
 // the decision is the vault's managed-storage switch, which a person turned on (or the server's default for new

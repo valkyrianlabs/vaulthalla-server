@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '964508daa61dadd826a6dcff8246709ce12eb65cabcc62559bb986b52398f481'
+export const WS_CONTRACT_HASH = '3a9c7e517c71cb0a7d8d2e7a6eac7c37a2cfa8d653c43868d61e2856e327d57f'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '1d3de3fcda33422a80a58dfdf59f63bac412595a694ddab2c4fd9b7c43d4d42c'
+export const WS_MODELS_HASH = '9abba2d44f35751be782f3335901246708e2fa2671cf6c2e7b470fb6b5c19e1e'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -771,7 +771,8 @@ export interface WsModels {
    */
   'EncryptionWaiverConfig': { retention_days: number }
   /**
-   * auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)).
+   * auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long the record of a file is kept
+   * that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).
    */
   'FilesTrashedConfig': { retention_days: number }
   /**
@@ -2317,6 +2318,7 @@ export interface WsModels {
     scope: 'system' | 'vault'
     cleanup_status: 'healthy' | 'warning' | 'overdue' | 'unknown'
     trash_retention_days: number
+    trash_keep_seconds: number
     sync_event_retention_days: number
     sync_event_max_entries: number
     audit_log_retention_days: number
@@ -3329,6 +3331,94 @@ export interface WsModels {
    */
   'TransferHttpConfig': { max_part_bytes: number }
   /**
+   * What a delete or a replacement can undo (ops::trash::toJson(Check)).
+   */
+  'TrashCheck': { undo: boolean; files: number; too_large: number; low_space: boolean; text: string; seconds: number }
+  /**
+   * What trash.empty did (ops::trash::toJson(EmptyReport)).
+   */
+  'TrashEmptyResult': { files: number; bytes: number; kept: number }
+  /**
+   * A file in the trash (ops::trash::toJson(Listing)).
+   */
+  'TrashItem': {
+    id: number
+    path: string
+    name: string
+    size_bytes: number
+    trashed_at: string
+    trashed_by: string | null
+    cause: 'deleted' | 'replaced' | 'sync'
+    seconds_left: number | null
+    name_in_use: boolean
+    content: 'here' | 'bucket' | 'archived' | 'managed'
+    bucket: string | null
+    cost: string | null
+    conditions: string[]
+  }
+  /**
+   * How long a deleted or replaced file stays in a vault's trash (ops::trash::toJson(Keep)).
+   */
+  'TrashKeep': {
+    seconds: number
+    setting_seconds: number | null
+    server_seconds: number
+    least_seconds: number
+    max_bytes: number | null
+    limit_bytes: number | null
+    warning: string | null
+    managed_by: string | null
+  }
+  /**
+   * A vault's trash (ops::trash::toJson(Listing)).
+   */
+  'TrashListing': {
+    keep: WsModels['TrashKeep']
+    files: number
+    bytes: number
+    here_bytes: number
+    bucket_bytes: number
+    items: WsModels['TrashItem'][]
+    next: number | null
+    currency: string | null
+    unpriced: string | null
+  }
+  /**
+   * What trash.restore did (ops::trash::toJson(RestoreReport)).
+   */
+  'TrashRestoreResult': {
+    files: { id: number; path: string; restored_to: string | null; archived: string | null; error: string | null }[]
+    restored: number
+    failed: number
+    left: number[]
+  }
+  /**
+   * The trash of the whole server (ops::trash::toJson(Server)).
+   */
+  'TrashServer': {
+    keep: string
+    keep_seconds: number
+    max_size: string
+    low_space: string
+    limit_bytes: number | null
+    disk: { size_bytes: number; used_bytes: number; free_bytes: number; low_below_bytes: number; low: boolean } | null
+    files: number
+    bytes: number
+    here_bytes: number
+    bucket_bytes: number
+    vaults: {
+      vault_id: number
+      name: string
+      files: number
+      bytes: number
+      here_bytes: number
+      bucket_bytes: number
+      keep_seconds: number
+      own_time: boolean
+      managed: boolean
+    }[]
+  }
+  /**
    * The provider account behind an API key (storage::s3::provider::admin::to_json(AccountIdentity)).
    */
   'UpstreamAccountIdentity': { provider: string; account_ref: string; principal: string }
@@ -4060,7 +4150,7 @@ export interface WsModels {
     last_apply: WsModels['ManifestApplyReport'] | null
     replicas: WsModels['ManifestReplica'][]
     writers_change: WsModels['ManifestWritersChange'] | null
-    ahead: { epoch: number; published_at: string | null; found_at: number; moved: boolean; accepted: boolean } | null
+    ahead: { epoch: number | null; published_at: string | null; found_at: number; moved: boolean; accepted: boolean } | null
     behind: boolean
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
@@ -4350,14 +4440,14 @@ export interface WsModels {
       remote_id: number
       remote: string
       bucket: string
-      epoch: number
+      epoch: number | null
       published_at: string | null
       known_epoch: number | null
       known_at: string | null
       found_at: number
       moved_at: number | null
       blockers: {
-        code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor'
+        code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
         message: string
       }[]
       plan: {
@@ -4372,6 +4462,14 @@ export interface WsModels {
         nothing_deleted: boolean
       } | null
     }[]
+  }
+  /**
+   * ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.
+   */
+  'VaultRemoteCatchUpAll': {
+    started: boolean
+    vaults: WsModels['VaultRemoteCatchUp'][]
+    unasked: { vault_id: number; vault_name: string; message: string }[]
   }
   /**
    * A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).
@@ -12657,6 +12755,81 @@ export interface WsContract {
     response: { subscribed: boolean }
   }
   /**
+   * Before files are deleted or replaced: whether they can be brought back and for how long, in words for the
+   * person who is asked. Files that are too large for the trash are gone at once. Needs Lookup on each path.
+   */
+  'trash.check': {
+    payload: { vault_id: number; paths: string[] }
+    response: { check: WsModels['TrashCheck'] }
+  }
+  /**
+   * Deletes files in the trash for good, here and in every bucket of the vault: these ids, or everything the
+   * caller may delete (all). Needs Delete at each old path, a confirmation (trash_empty) and a data.destroy
+   * step-up. Refused (read_only) on a vault held here as another server's copy.
+   */
+  'trash.empty': {
+    payload: { vault_id: number; ids?: number[]; all?: boolean; confirm?: boolean }
+    response: { result: WsModels['TrashEmptyResult'] }
+  }
+  /**
+   * How long a file stays in the vault's trash. Needs the permission to view the vault's sync settings.
+   */
+  'trash.keep.get': {
+    payload: { vault_id: number }
+    response: { keep: WsModels['TrashKeep'] }
+  }
+  /**
+   * Sets how long a file stays in the vault's trash (seconds; null follows the server's setting, trash.keep,
+   * as it changes), or how much of this server's disk the vault's trash may take (max_bytes; null: only the
+   * server's limit), one of the two. A vault whose sync can replace files (cache, sync) keeps them for at
+   * least an hour. What ends the time of files needs a confirmation (trash_keep_less) and a data.destroy
+   * step-up. Needs the permission to edit the vault's sync settings.
+   */
+  'trash.keep.set': {
+    payload: { vault_id: number; seconds?: number | null; max_bytes?: number | null; confirm?: boolean }
+    response: { keep: WsModels['TrashKeep'] }
+  }
+  /**
+   * The deleted and replaced files that wait in a vault's trash, the newest first: who took them away, how
+   * much time each has left, where its content is and what bringing it back costs. Files the caller may not
+   * look up are left out without a word. 200 at a time: go on with before set to `next`.
+   */
+  'trash.list': {
+    payload: { vault_id: number; path?: string | null; before?: number | null; limit?: number | null }
+    response: { trash: WsModels['TrashListing'] }
+  }
+  /**
+   * Puts files back where they were; folders that are gone are made again, and nothing is ever replaced: a
+   * file whose name is in use comes back beside it. Needs Write at each old path (Touch for the folders).
+   * Content that only a bucket has is downloaded first, except where files may stay in the bucket. What goes
+   * wrong with one file is in its line. After 20 seconds no further file is begun: ask again with the ids in
+   * `left`. Refused (read_only) on a vault held here as another server's copy.
+   */
+  'trash.restore': {
+    payload: { vault_id: number; ids: number[] }
+    response: { result: WsModels['TrashRestoreResult'] }
+  }
+  /**
+   * The trash of all vaults together beside the disk it is on: how large the disk is, how much of it is used
+   * and free, what the trash takes here and in the buckets, by vault, and the server's settings for it. Needs
+   * the permission to view system statistics.
+   */
+  'trash.server.get': {
+    payload: Record<string, never>
+    response: { server: WsModels['TrashServer'] }
+  }
+  /**
+   * Sets the server's trash.* in config.yaml, without a restart: how long files stay (keep, for every vault
+   * without a time of its own), what the trash of all vaults together may take of the disk (max_size), and
+   * how much of the disk stays free before the trash is emptied early (low_space). It counts for files that
+   * are in the trash already: when some would go, that needs a confirmation (trash_keep_less) and a
+   * data.destroy step-up. Super admins only.
+   */
+  'trash.server.set': {
+    payload: { keep?: string | null; max_size?: string | null; low_space?: string | null; confirm?: boolean }
+    response: { server: WsModels['TrashServer'] }
+  }
+  /**
    * Turn provider administration off. Refused while an event subscription runs through the key.
    */
   'upstream.admin.disable': {
@@ -13402,13 +13575,14 @@ export interface WsContract {
   /**
    * Buckets that hold a newer state of the vault than this server remembers, written under its own name
    * (design/sync/restored-server.md): the server was restored from an older backup, or another one runs with
-   * a copy of its database. Nothing is written to such a bucket until someone decides. Asks the buckets now.
-   * Without confirm it only reports what was found and what taking it in would change here. With confirm (the
-   * vault's name) exactly the reported state is taken in by the vault's next sync pass, which is started:
-   * what changed there comes in, what is gone there goes to the trash here, and what changed here since is
-   * kept and sent. Refused (bucket_still_changing) once the bucket changed while this server only watched,
-   * unless other_server_off says that the other server is switched off. With a keys step-up bound to the
-   * vault (#359) to start. The permissions of vault.remote.detach.
+   * a copy of its database. A state that this server can prove to have published itself is taken in by the
+   * next pass without a question; for any other one nothing is written to the bucket until someone decides.
+   * Asks the buckets now. Without confirm it only reports what was found and what taking it in would change
+   * here. With confirm (the vault's name) exactly the reported state is taken in by the vault's next sync
+   * pass, which is started: what changed there comes in, what is gone there goes to the trash here, and what
+   * changed here since is kept and sent. Refused (bucket_still_changing) once the bucket changed while this
+   * server only watched, unless other_server_off says that the other server is switched off. With a keys
+   * step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.
    */
   'vault.remote.catch_up': {
     payload: { vault_id: number; remote_id?: number | null; confirm?: string | null; other_server_off?: boolean }
@@ -13420,14 +13594,14 @@ export interface WsContract {
         remote_id: number
         remote: string
         bucket: string
-        epoch: number
+        epoch: number | null
         published_at: string | null
         known_epoch: number | null
         known_at: string | null
         found_at: number
         moved_at: number | null
         blockers: {
-          code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor'
+          code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
           message: string
         }[]
         plan: {
@@ -13442,6 +13616,21 @@ export interface WsContract {
           nothing_deleted: boolean
         } | null
       }[]
+    }
+  }
+  /**
+   * vault.remote.catch_up for the whole server, which was restored as a whole: asks the buckets of every
+   * encrypted vault the user may decide about, and one confirm takes them all in. A vault with a blocker is
+   * left out (its started stays false), and the others start. Refused as a whole (bucket_still_changing) when
+   * one of the buckets shows that another server is running, unless other_server_off says that it is switched
+   * off. With a keys step-up to start.
+   */
+  'vault.remote.catch_up_all': {
+    payload: { confirm?: boolean; other_server_off?: boolean }
+    response: {
+      started: boolean
+      vaults: WsModels['VaultRemoteCatchUp'][]
+      unasked: { vault_id: number; vault_name: string; message: string }[]
     }
   }
   /**
@@ -14047,6 +14236,14 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'sync.progress.get',
   'sync.progress.subscribe',
   'sync.progress.unsubscribe',
+  'trash.check',
+  'trash.empty',
+  'trash.keep.get',
+  'trash.keep.set',
+  'trash.list',
+  'trash.restore',
+  'trash.server.get',
+  'trash.server.set',
   'upstream.admin.disable',
   'upstream.admin.enable',
   'upstream.admin.status',
@@ -14087,6 +14284,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.remote.add',
   'vault.remote.attach',
   'vault.remote.catch_up',
+  'vault.remote.catch_up_all',
   'vault.remote.detach',
   'vault.remote.list',
   'vault.remote.remove',
@@ -14126,6 +14324,9 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
     { code: 'vault_delete_now', accept_field: 'confirm_now' },
   ],
   'storage.vault.update': [{ code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' }],
+  'trash.empty': [{ code: 'trash_empty', accept_field: 'confirm' }],
+  'trash.keep.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
+  'trash.server.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'upstream.bucket.cleanup': [{ code: 'upstream_cleanup', accept_field: 'confirm_token' }],
   'upstream.bucket.lifecycle.set': [
     { code: 'upstream_destructive_lifecycle', accept_field: 'accept_destructive' },
@@ -14228,6 +14429,9 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'storage.apiKey.remove': 'secrets',
   'storage.apiKey.update': 'secrets',
   'storage.vault.remove': 'data.destroy',
+  'trash.empty': 'data.destroy',
+  'trash.keep.set': 'data.destroy',
+  'trash.server.set': 'data.destroy',
   'upstream.admin.enable': 'secrets',
   'upstream.bucket.cleanup': 'data.destroy',
   'upstream.bucket.lifecycle.set': 'data.destroy',
@@ -14245,6 +14449,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'vault.remote.add': 'keys',
   'vault.remote.attach': 'keys',
   'vault.remote.catch_up': 'keys',
+  'vault.remote.catch_up_all': 'keys',
   'vault.remote.detach': 'keys',
   'vault.remote.remove': 'keys',
 }
@@ -14311,6 +14516,11 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'sync.conflicts.resolve': 600000,
   'sync.parity.get': 60000,
   'sync.parity.missing': 60000,
+  'trash.empty': 60000,
+  'trash.list': 60000,
+  'trash.restore': 1800000,
+  'trash.server.get': 60000,
+  'trash.server.set': 60000,
   'upstream.admin.enable': 60000,
   'upstream.admin.status': 60000,
   'upstream.bucket.adopt.preflight': 180000,
@@ -14336,6 +14546,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'vault.remote.add': 120000,
   'vault.remote.attach': 120000,
   'vault.remote.catch_up': 60000,
+  'vault.remote.catch_up_all': 120000,
   'vault.remote.detach': 60000,
   'vault.remote.remove': 60000,
   'vault.storage.probe': 60000,

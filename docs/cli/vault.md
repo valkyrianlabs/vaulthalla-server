@@ -663,7 +663,7 @@ vh vault remote add <vault> --api-key <key> --bucket <name> [--name <remote>] [-
 vh vault remote list <vault>
 vh vault remote set <vault> <remote> --read-rank <n>|auto | --pause | --resume | --tier <tier>
 vh vault remote remove <vault> <remote> [--fetch-first] [--archived-ok] [--confirm <vault name>]
-vh vault remote catch-up <vault> [--other-server-off] [--confirm <vault name>]
+vh vault remote catch-up <vault>|all [--other-server-off] [--confirm <vault name>|all]
 ```
 
 ::docs-table[vh vault remote]{#vh-vault-remote-commands kind="commands" from="cli:vault remote" complete omit="join, leave, replica"}
@@ -802,7 +802,10 @@ itself is never changed. See [Taking A Bucket Away](/vaults/s3-r2-vaults#taking-
 
 ### `vh vault remote catch-up`
 
-::usage[vh vault remote catch-up <vault> [--owner id|name] [--remote <remote>] [--confirm <name>] [--json] [--other-server-off]]
+::usage[vh vault remote catch-up <vault>|all [--owner id|name] [--remote <remote>] [--confirm <name>] [--json] [--other-server-off]]
+
+When this server can prove that it published the bucket's newer state itself, it takes that in on its own, and this command
+isn't needed. For the rest, `all` asks about every vault of the server at once, and one answer (`--confirm all`) covers them.
 
 Without `--confirm` nothing changes: the command asks the bucket, and shows how many files would come in, be replaced, or go
 to the trash here because they were deleted after the backup was made. With it, the next sync, which starts at once, takes in
@@ -814,7 +817,7 @@ exactly the state that was shown. Only encrypted vaults with opaque storage can 
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
-| `--confirm` |  | `name` |  | The vault's name, confirming that the bucket's state is taken in; without it the command only reports. |
+| `--confirm` |  | `name` |  | The vault's name (or `all`), confirming that the bucket's state is taken in; without it the command only reports. |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 | `--other-server-off` |  | `flag` |  | The other server that wrote to the bucket is switched off. |
 

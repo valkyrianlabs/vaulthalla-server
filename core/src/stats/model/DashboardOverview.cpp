@@ -1362,6 +1362,7 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigne
 void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::storage::bucket_ahead::Row>& buckets) {
     std::vector<unsigned int> restored, copied;   // vaults, each once
     for (const auto& b : buckets) {
+        if (b.accepted()) continue;   // the next pass takes it in
         auto& of = b.moved() ? copied : restored;
         if (of.empty() || of.back() != b.vault_id) of.push_back(b.vault_id);
     }
@@ -1380,7 +1381,8 @@ void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::sto
                    "state than this server remembers, most likely because it was restored from an older backup.";
     if (message.empty()) return;
     dashboardOverviewAddIssue(card, "system.storage.bucket_ahead", "error",
-                              message + " Nothing is written there until someone decides: vh vault remote catch-up <vault>.",
+                              message + " Nothing is written there until someone decides, once for all of them: vh vault remote "
+                                        "catch-up all.",
                               "vaults");
     card.severity = "error";
 }

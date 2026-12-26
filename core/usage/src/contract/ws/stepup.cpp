@@ -31,6 +31,7 @@ std::vector<WsStepUp> stepUpTable() {
         {"vault.remote.detach", "keys", kTarget, ""},
         {"vault.remote.remove", "keys", kTarget, "when it starts (with confirm), not for the report"},
         {"vault.remote.catch_up", "keys", kTarget, "when it starts (with confirm), not for the report"},
+        {"vault.remote.catch_up_all", "keys", kTarget, "when it starts (with confirm), not for the report"},
         {"vault.remote.abort", "keys", kTarget, ""},
         {"mirror.add", "keys", kTarget, "in the web console (bound to the vault): its keys go to another server"},
         {"mirror.opaque.offer", "keys", kTarget,

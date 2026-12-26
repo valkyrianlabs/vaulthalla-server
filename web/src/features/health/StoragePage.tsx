@@ -1,6 +1,6 @@
 'use client'
 
-import React from 'react'
+import React, { useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { useWs } from '@/lib/query'
@@ -17,6 +17,7 @@ import { Panel } from '@/components/ui/Panel'
 import { hostsOpaqueVaults } from '@/features/vaults/opaque/model'
 import { bool, bytes, int, list, num, obj, pair, percent, seconds, text, type Raw } from '@/features/health/read'
 
+const RestoredServer = dynamic(() => import('@/features/health/RestoredServer'), { ssr: false })
 const ServerTrash = dynamic(() => import('@/features/trash/ServerTrash'), { ssr: false })
 
 const CARDS = ['system.storage', 'system.db', 'system.retention']
@@ -228,8 +229,20 @@ export function StoragePage() {
   const storage = useWs('stats.system.storage', null, detailPoll)
   const db = useWs('stats.system.db', null, detailPoll)
   const retention = useWs('stats.system.retention', null, detailPoll)
+  // Stays once shown: the finding is gone as soon as the answer was given, and the panel says what happens then.
+  const ahead = cards.get('system.storage')?.errors.some(e => e.code === 'system.storage.bucket_ahead') ?? false
+  const [asked, setAsked] = useState(false)
+  if (ahead && !asked) setAsked(true)
   return (
     <div className="space-y-5">
+      {asked ? (
+        <Panel
+          id="restored-server"
+          title="Was this server restored from a backup?"
+          description="These buckets hold newer files than this server knows, written under its own name. Nothing is uploaded or deleted there until you answer. One answer is enough for all of them.">
+          <RestoredServer />
+        </Panel>
+      ) : null}
       <HealthSection id="storage-backend" title="Storage backends" card={cards.get('system.storage')} cardPending={pending} query={storage}>
         {data => <StorageBody stats={obj(data.stats)} />}
       </HealthSection>

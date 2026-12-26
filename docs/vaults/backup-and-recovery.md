@@ -294,30 +294,34 @@ vh vault sync <vault>
 
 New and changed files come in. A file that was deleted after the backup comes back, because the restored server still has it. Settle open conflicts (`vh sync resolve --list`, `vh sync resolve`), check the vault, and set its strategy and conflict policy back.
 
-### Encrypted vaults: decide once
+### Encrypted vaults: one answer at most
 
-Vaults with [opaque storage](/vaults/encryption) notice by themselves that their bucket is newer, and write nothing to it until you decide. Give the bucket back to the vault, and look at what taking its state in would change:
+Vaults with [opaque storage](/vaults/encryption) notice by themselves that their bucket is newer. Give them their buckets back:
 
 ```bash
 vh vault remote access <vault> --set full
 ```
 
-```bash
-vh vault remote catch-up <vault>
-```
+Restored on the same machine, the server usually finds proof that it published the newer state itself: a small list beside its logs (`/var/log/vaulthalla/published-roots`, on macOS `/Library/Logs/Vaulthalla/published-roots`), which isn't part of the backup and shouldn't be restored with it. The next sync then takes the state in without asking.
 
-If it fits, take it in:
+On new hardware there is no such list, and a second server that still runs with a copy of the database would look the same. The server then writes nothing to those buckets and asks once for all of them, in the console under **Health › Storage** or here:
 
 ```bash
-vh vault remote catch-up <vault> --confirm <vault name>
+vh vault remote catch-up all
 ```
 
-Files added or changed after the backup come in, and files deleted after it go to the trash here. What you changed on the server since the restore is kept and uploaded; a file changed on both sides waits as a conflict. If the vault's key was rotated after the backup, the server says that it lacks the new one: import it first (`vh vault keys import <vault> --file <export>`), then look again.
+It shows what would change in each vault. Make sure that the old machine and every copy of it are switched off, then take it all in:
+
+```bash
+vh vault remote catch-up all --confirm all
+```
+
+Either way, files added or changed after the backup come in, and files deleted after it go to the trash here. What you changed on the server since the restore is kept and uploaded; a file changed on both sides waits as a conflict. If the vault's key was rotated after the backup, the server says that it lacks the new one: import it (`vh vault keys import <vault> --file <export>`), and it goes on from there.
 
 :::
 
 :::callout[Never run two servers from one backup]{variant="warning"}
-A second server with a copy of the database looks exactly like a restored one at first. Encrypted vaults notice it once their bucket changes although this server wrote nothing: they stay paused, say that another server is writing, and take the bucket's state in only after you switched the other one off and said so with `--other-server-off`. Clear vaults have no such check.
+A second server with a copy of the database looks exactly like a restored one at first. Encrypted vaults notice it once their bucket changes although this server wrote nothing: they stay paused, say that another server is writing, and take the bucket's state in only after you have switched the other one off and said so with `--other-server-off`. Clear vaults have no such check.
 :::
 
 ## Preserved Database Reinstall

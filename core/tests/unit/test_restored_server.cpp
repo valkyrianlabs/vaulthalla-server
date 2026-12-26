@@ -42,6 +42,7 @@
 #include "storage/RemoteAccess.hpp"
 #include "storage/s3/Capability.hpp"
 #include "storage/s3/ManifestStore.hpp"
+#include "sync/vault_manifest/PublishedRoots.hpp"
 #include "sync/Cloud.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/vault_manifest/Service.hpp"
@@ -101,6 +102,8 @@ protected:
     // A new vault whose files are in its bucket: the state the backup was made of.
     //   /Docs/report.pdf, /Docs/notes.txt, /gone.txt, /top.txt, and /old.txt, which lies in the trash.
     void fresh(const bool backblaze = false) {
+        // Every test is about a server whose other vaults wait for nothing.
+        db::Transactions::exec("RestoredServerDb::fresh", [&](pqxx::work& txn) { txn.exec("DELETE FROM remote_ahead"); });
         versionLog = backblaze;
         v = test_support::versioned::makeCloudVault(superUser, "rst", Versioning::Enabled, true,
                                                     sync::model::RemotePolicy::Strategy::Cache);
@@ -263,6 +266,17 @@ protected:
         });
         restart();
         v.bucket->resetCounters();
+    }
+
+    // What this machine's own list holds, had it published the bucket's last two roots itself (vault_manifest/
+    // PublishedRoots.hpp): the restore set back the database, not the list.
+    void onTheSameMachine() const {
+        namespace roots = sync::vault_manifest::published_roots;
+        const auto h = head();
+        for (const auto& sha : {h.root.prev.value(), h.acceptance.root_sha256}) {
+            roots::noteSending(remote(), uid(), sha);
+            roots::noteSent(remote(), uid(), sha);
+        }
     }
 
     void expectNothingWritten() const {
@@ -595,6 +609,7 @@ TEST_F(RestoredServerDb, ARootSealedWithAKeyTheBackupLacksHoldsTheBucketUntilThe
 TEST_F(RestoredServerDb, AChangeThatWaitsForAnOpenFileKeepsTheMergeOpen) {
     aDayLater();
     auto& copies = fuse::WorkingCopies::instance();
+    std::filesystem::create_directories(copies.root());   // one per process: an earlier suite may have cleared its folder
     const auto file = row("/Docs/report.pdf");
     auto handle = copies.open(*file->inode, file, O_RDWR);
     EXPECT_EQ(pass().status, "stalled");
@@ -669,6 +684,166 @@ TEST_F(RestoredServerDb, ARecordOfAnEarlierDecisionIsNoSecondServer) {
     EXPECT_FALSE(found.accepted());
     EXPECT_EQ(rac::mode(remote()), rac::Mode::ReadOnly);
     EXPECT_TRUE(note(first).moved()) << "and one more change is another server's";
+}
+
+// The list this machine keeps beside its database proves that it published the bucket's newest state itself. The next pass
+// takes it in without a question or an alert, whatever the vault's conflict setting is, and everything it did is on record.
+TEST_F(RestoredServerDb, WhatThisServerPublishedItselfIsTakenInWithoutAQuestion) {
+    using Policy = sync::model::RemotePolicy::ConflictPolicy;
+    for (const auto [backblaze, policy] : {std::pair{false, Policy::KeepLocal}, std::pair{false, Policy::KeepRemote},
+                                           std::pair{false, Policy::KeepNewest}, std::pair{true, Policy::Ask}}) {
+        SCOPED_TRACE(static_cast<int>(policy));
+        fresh(backblaze);
+        v.engine->remote_policy()->conflict_policy = policy;
+        aDayLater();
+        onTheSameMachine();
+        write("/since.txt", "written after the restore");
+        const auto theirs = head();
+        (void)notifications::OperatorNotificationBus::instance().drain(512);
+
+        const auto done = pass();
+        EXPECT_EQ(done.status, "success") << done.reason;
+        for (const auto& n : notifications::OperatorNotificationBus::instance().drain(512))
+            EXPECT_NE(n.eventKey, "bucket_ahead") << n.rendered.text;
+        EXPECT_EQ(rac::mode(remote()), rac::Mode::Full);
+        EXPECT_FALSE(Ahead::get(remote())) << "nothing left open";
+        EXPECT_EQ(read("/Docs/new.txt"), "written after the backup");
+        EXPECT_EQ(read("/Docs/report.pdf"), "report v2");
+        EXPECT_EQ(read("/old.txt"), "in the trash when the backup was made");
+        EXPECT_EQ(keptInTrash("/gone.txt"), 1);
+        EXPECT_EQ(read("/since.txt"), "written after the restore");
+        const auto now = head();
+        EXPECT_EQ(now.root.prev, theirs.acceptance.root_sha256);
+        EXPECT_TRUE(byName(now.content, "since.txt"));
+        EXPECT_EQ(pass().status, "success");
+    }
+}
+
+// The list proves nothing about a state this server published something after, about one it never sent, and about a bucket
+// that changed while it watched. Each of them is a question.
+TEST_F(RestoredServerDb, AListThatDoesNotEndWithTheBucketsStateProvesNothing) {
+    namespace roots = sync::vault_manifest::published_roots;
+    EXPECT_EQ(roots::standingOf(remote(), uid(), head().acceptance.root_sha256), roots::Standing::Newest)
+        << "the server's own passes keep the list";
+
+    aDayLater();
+    EXPECT_EQ(roots::standingOf(remote(), uid(), head().acceptance.root_sha256), roots::Standing::Unknown);
+    EXPECT_EQ(pass().status, "stalled") << "new hardware, or another server";
+    onTheSameMachine();
+    EXPECT_EQ(roots::standingOf(remote(), uid(), head().acceptance.root_sha256), roots::Standing::Newest);
+
+    // It changes while this server watches: somebody else is there, whatever the list says.
+    later([&](mf::Content& c) { at(c, "top.txt").name = "top-2.txt"; });
+    EXPECT_EQ(pass().status, "stalled");
+    ASSERT_TRUE(Ahead::get(remote())->moved());
+    onTheSameMachine();
+    EXPECT_EQ(pass().status, "stalled");
+    EXPECT_FALSE(Ahead::get(remote())->accepted());
+
+    // The bucket was set back to an earlier state of this server.
+    fresh();
+    aDayLater();
+    onTheSameMachine();
+    roots::noteSending(remote(), uid(), std::string(64, 'c'));
+    EXPECT_EQ(roots::standingOf(remote(), uid(), head().acceptance.root_sha256), roots::Standing::Newest)
+        << "one that may never have arrived";
+    roots::noteSent(remote(), uid(), std::string(64, 'c'));
+    EXPECT_EQ(roots::standingOf(remote(), uid(), head().acceptance.root_sha256), roots::Standing::Passed);
+    EXPECT_EQ(pass().status, "stalled");
+}
+
+TEST_F(RestoredServerDb, TheListStaysSmallAndSurvivesACutLine) {
+    namespace roots = sync::vault_manifest::published_roots;
+    const auto file = roots::fileOf(remote(), uid());
+    const auto sha = [](const unsigned n) { return fmt::format("{:064x}", n); };
+    {
+        std::ofstream out(file, std::ios::app);
+        for (unsigned n = 0; n < 1095; ++n) out << "sent " << sha(n) << "\n";
+    }
+    for (unsigned n = 1095; n < 1100; ++n) roots::noteSent(remote(), uid(), sha(n));
+    EXPECT_LT(std::filesystem::file_size(file), 80u * 1024);
+    EXPECT_EQ(roots::standingOf(remote(), uid(), sha(1099)), roots::Standing::Newest);
+    EXPECT_EQ(roots::standingOf(remote(), uid(), sha(1098)), roots::Standing::Passed);
+    EXPECT_EQ(roots::standingOf(remote(), uid(), sha(1)), roots::Standing::Unknown);
+    roots::noteSent(remote(), uid(), sha(1098));
+    EXPECT_EQ(roots::standingOf(remote(), uid(), sha(1099)), roots::Standing::Newest) << "recorded again, not published again";
+    std::ofstream(file, std::ios::app) << "sent 00";
+    EXPECT_EQ(roots::standingOf(remote(), uid(), sha(1099)), roots::Standing::Passed) << "a question more, never one less";
+    std::filesystem::remove(file);
+    std::filesystem::create_directory(file);
+    EXPECT_NO_THROW(roots::noteSent(remote(), uid(), sha(1))) << "a list that can't be written stops no publish";
+    std::filesystem::remove(file);
+}
+
+// The server was restored as a whole, so one report and one answer cover all its vaults, and people hear of it once. A vault
+// that can't start is left out and the others go on; a second server that shows itself on one bucket is one for them all.
+TEST_F(RestoredServerDb, OneAnswerCoversEveryVault) {
+    const auto first = v;
+    for (const auto& other : runtime::Deps::get().storageManager->getEngines())   // the vaults of the tests before
+        if (other && other->sync && other != first.engine) other->sync->enabled = false;
+    aDayLater();
+    v = test_support::versioned::makeCloudVault(superUser, "rs2", Versioning::Enabled, true,
+                                                sync::model::RemotePolicy::Strategy::Cache);
+    write("/top.txt", "top");
+    inlinePass();
+    top_ = byName(head().content, "top.txt")->uid;
+    const auto second = v;
+    later([&](mf::Content& c) { at(c, "top.txt").name = "second.txt"; });
+    restart();
+    (void)notifications::OperatorNotificationBus::instance().drain(512);
+    EXPECT_EQ(pass().status, "stalled");
+    v = first;
+    EXPECT_EQ(pass().status, "stalled");
+    unsigned told = 0;
+    for (const auto& n : notifications::OperatorNotificationBus::instance().drain(512))
+        if (n.eventKey == "bucket_ahead") ++told;
+    EXPECT_EQ(told, 1u);
+
+    const auto of = [&](const vr::CatchUpAllResult& r, const uint32_t vault) -> const vr::CatchUpResult* {
+        const auto it = std::ranges::find(r.vaults, vault, &vr::CatchUpResult::vault_id);
+        return it == r.vaults.end() ? nullptr : &*it;
+    };
+    const auto report = vr::catchUpAll(superUser, {});
+    EXPECT_FALSE(report.started);
+    ASSERT_TRUE(of(report, first.id()));
+    ASSERT_TRUE(of(report, second.id()));
+    EXPECT_EQ(of(report, second.id())->buckets.front().plan.moved, 1u);
+    const auto text = cli("vault remote catch-up all");
+    EXPECT_EQ(text.first, 0) << text.second;
+    EXPECT_NE(text.second.find("Add --confirm all to take in 2 vault(s)."), std::string::npos) << text.second;
+    EXPECT_NE(cli("vault remote catch-up all --confirm " + first.engine->vault->name).first, 0);
+    EXPECT_FALSE(Ahead::get(remoteOf(first.id()))->accepted());
+
+    // One of them can't start now.
+    second.engine->sync->enabled = false;
+    const auto one = vr::catchUpAll(superUser, {.confirm = true});
+    EXPECT_TRUE(one.started);
+    EXPECT_TRUE(of(one, first.id())->started);
+    EXPECT_FALSE(of(one, second.id())->started);
+    EXPECT_EQ(pass().status, "success");
+    try {
+        (void)vr::catchUpAll(superUser, {.confirm = true});
+        ADD_FAILURE() << "nothing could start";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, "sync_disabled");
+    }
+    second.engine->sync->enabled = true;
+
+    // Another server shows itself.
+    v = second;
+    later([&](mf::Content& c) { at(c, "second.txt").name = "third.txt"; });
+    try {
+        (void)vr::catchUpAll(superUser, {.confirm = true});
+        ADD_FAILURE() << "decided although another server is running";
+    } catch (const ops::Refused& e) {
+        EXPECT_EQ(e.code, "bucket_still_changing");
+    }
+    EXPECT_TRUE(vr::catchUpAll(superUser, {.other_server_off = true, .confirm = true}).started);
+    EXPECT_EQ(pass().status, "success");
+    EXPECT_TRUE(row("/third.txt"));
+    const auto none = vr::catchUpAll(superUser, {});
+    EXPECT_FALSE(of(none, first.id()));
+    EXPECT_FALSE(of(none, second.id()));
 }
 
 }

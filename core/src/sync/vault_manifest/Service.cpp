@@ -6,6 +6,7 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "log/Registry.hpp"
 #include "notifications/OperatorNotificationBus.hpp"
+#include "sync/vault_manifest/PublishedRoots.hpp"
 #include "vault/EncryptionManager.hpp"
 
 #include <vl/vaultfmt/manifest/Objects.hpp>
@@ -25,20 +26,23 @@ namespace vh::sync::vault_manifest {
 namespace service_detail {
 
 // The session's memory in PostgreSQL: one remote's rows of remote_manifest_state, remote_manifest_root and
-// remote_manifest_gc.
+// remote_manifest_gc. What it publishes also goes into the server's list beside the database (PublishedRoots.hpp).
 class DatabaseState final : public vl::vaultfmt::manifest::StateStore {
 public:
-    explicit DatabaseState(const db::query::RemoteRef remote) : remote_(remote) {}
+    DatabaseState(const db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid)
+        : remote_(remote), vaultUid_(vaultUid) {}
 
     vl::vaultfmt::manifest::ChainState state() override { return db::query::sync::Manifest::state(remote_); }
     void recordRoot(const vl::vaultfmt::manifest::RootRecord& record) override {
         db::query::sync::Manifest::recordRoot(remote_, record);
+        if (record.own) published_roots::noteSent(remote_, vaultUid_, record.root_sha256);
     }
     std::optional<vl::vaultfmt::manifest::BaseCopy> base() override { return db::query::sync::Manifest::base(remote_); }
     void markApplying(const uint64_t epoch, const std::string& rootSha256) override {
         db::query::sync::Manifest::markApplying(remote_, epoch, rootSha256);
     }
     void notePublishing(const std::string& rootSha256, const vl::vaultfmt::manifest::BaseCopy& pending) override {
+        published_roots::noteSending(remote_, vaultUid_, rootSha256);
         db::query::sync::Manifest::notePublishing(remote_, rootSha256, pending);
     }
     std::optional<vl::vaultfmt::manifest::BaseCopy> pendingBase(const std::string& rootSha256) override {
@@ -58,6 +62,7 @@ public:
 
 private:
     db::query::RemoteRef remote_;
+    vl::vaultfmt::manifest::Uid vaultUid_;
 };
 
 vl::vaultfmt::vhf1::KeyLookup lookupOf(std::shared_ptr<vault::EncryptionManager> keys) {
@@ -195,7 +200,7 @@ Service::Service(const db::query::RemoteRef remote, const vl::vaultfmt::manifest
 std::shared_ptr<vl::vaultfmt::manifest::Session> Service::newSession() const {
     return std::make_shared<vl::vaultfmt::manifest::Session>(
         vaultUid_, std::make_shared<service_detail::RootKeepingStore>(store_, vaultUid_, keys_),
-        std::make_shared<service_detail::DatabaseState>(remote_),
+        std::make_shared<service_detail::DatabaseState>(remote_, vaultUid_),
         service_detail::hostOf(remote_, keys_, writerRevision_, keyMissed_));
 }
 
@@ -317,7 +322,9 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
 storage::bucket_ahead::Row Service::noteAhead(const vl::vaultfmt::manifest::RemoteHead& verified) const {
     return storage::bucket_ahead::note(remote_, {.seen = verified.root_sha256, .etag = verified.head->etag,
                                                  .epoch = verified.epoch,
-                                                 .published_at = verified.head->root.published_at});
+                                                 .published_at = verified.head->root.published_at},
+                                       published_roots::standingOf(remote_, vaultUid_, verified.root_sha256) ==
+                                           published_roots::Standing::Newest);
 }
 
 std::optional<storage::bucket_ahead::Row> Service::noteSealed() const {

@@ -32,8 +32,8 @@ struct Held {
     std::map<uint32_t, uint32_t> ahead; // remotes hold() keeps to reads, with their vault
 };
 
-constexpr std::string_view kAhead = "waiting for a decision, as the bucket holds a newer state of the vault than this server "
-                                    "remembers (vh vault remote catch-up)";
+constexpr std::string_view kAhead = "only read, as the bucket holds a newer state of the vault than this server remembers "
+                                    "(vh vault remote catch-up)";
 
 Held& held() {
     static Held h;

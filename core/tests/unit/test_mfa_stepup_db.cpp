@@ -265,6 +265,8 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
                                 "confirm (VaultBucketsTest)"},
         {"vault.remote.catch_up", "needs a bucket that is ahead of the server and the vault's name; the ops gate runs after the "
                                   "checks, only with confirm (RestoredServerDb)"},
+        {"vault.remote.catch_up_all", "needs a bucket that is ahead of the server; the ops gate runs after the checks, only "
+                                      "with confirm (RestoredServerDb)"},
         {"vault.remote.abort", "needs an attach before its cutover and the vault's name; the gate runs after those "
                                "checks (RemoteAttachTest)"},
     };

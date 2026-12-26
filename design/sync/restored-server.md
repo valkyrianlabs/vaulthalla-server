@@ -1,7 +1,8 @@
 # A server restored from an older backup, and its buckets
 
-Status: part 1 (encrypted vaults, `opaque_v1`) is built with this document. Part 2 (clear vaults, `path_v0`) is a
-design for review: it changes what a restored server does by itself, so it waits for the maintainer's decision.
+Status: built for encrypted vaults (`opaque_v1`). Vaults with readable names (`path_v0`) follow the general sync rule
+(decided by the maintainer on 2026-12-26: what is in the bucket counts, nothing pauses); this document only says how they
+recognise what the server published itself.
 
 A database backup can be restored. A bucket can't be: it has moved on. After a restore the server therefore knows less
 than its buckets hold, and what it does next decides whether the newer files survive. The upgrade rehearsal
@@ -20,11 +21,14 @@ every pass, so a backup rarely has such rows; with a trash that waits for hours 
 
 ## The rule
 
-**A server writes to a bucket only while it knows what the bucket holds.** When the bucket's own record (the manifest
-root, or the index of a clear vault) is newer than the one this server remembers, the vault pauses before its first
-write to that bucket. Reading goes on: files here open, files that are only in the bucket are fetched, and local changes
-wait. The server says what it found in plain words, and a person decides how to go on. Nothing times out into a
-decision.
+**A server writes to an encrypted vault's bucket only while it knows what the bucket holds.** When the bucket's newest root
+is newer than the one this server remembers, nothing is written there first. Then:
+
+- **It can prove that it published that root itself:** the next pass takes the bucket's state in, without a question, whatever
+  the vault's conflict setting is.
+- **It can't:** a second installation can't be ruled out. The server asks, once for all its vaults, in plain words. Until it
+  is answered, reading goes on: files here open, files that are only in the bucket are fetched, and local changes wait.
+  Nothing times out into an answer.
 
 ## What the server can and can't know
 
@@ -48,8 +52,26 @@ What tells them apart is time: in the second case the bucket goes on changing wh
   finds a root that names it and that it doesn't remember, and it stops by the same rule. At most one of the two writes
   at any time, and neither overwrites what the other published.
 
-A machine id or a marker file outside the backup could give a hint, but it proves nothing: a restore on new hardware
-looks like a copy, and a cloned disk looks like the original. The server doesn't guess.
+### The proof
+
+The server keeps a list of the roots it published beside its logs, one small file per vault and bucket
+(`published-roots/<vault uid>-<remote id>`, `vault_manifest/PublishedRoots.hpp`): a line before each root is sent, and one
+once it is the bucket's. It isn't in the database, and the documented backup doesn't contain the log directory, so a restore
+sets back the one and not the other. The bucket's root is proven when it is in the list and no later root of this server is
+known to have reached the bucket (`Standing::Newest`). Why that is enough:
+
+- **Another installation with a copy of the database** publishes roots of its own, which are not in this list. If it exists
+  and has not published since, nothing is lost by taking in what this server published itself. It then finds a root that names
+  it and that isn't in *its* list, and asks.
+- **A cloned machine** has a copy of the list up to the moment of the clone. From then on the same holds.
+- **The bucket was set back** to an earlier root of this server: a later one is in the list as sent (`Passed`), so it asks.
+- **The list is missing or older** (new hardware, the whole machine set back to a snapshot, the logs deleted, a release before
+  this one): it asks.
+- **The bucket changed while this server watched** (`moved_at`): it asks, whatever the list says.
+
+So the list can only save a question. A root is authenticated with the vault's key before any of this, and whoever can write
+to the log directory already runs as the server. A machine id would prove less: a restore on new hardware looks like a copy,
+and a cloned disk looks like the original.
 
 A third case can't even be read: **the vault's key was rotated after the backup**, so the newest root is sealed with a
 version this server doesn't have. Without more care that reads as "no root", or an older root that a versioned bucket keeps
@@ -59,7 +81,7 @@ bucket, whoever wrote it. The blocker is `manifest_key_missing`; once the key is
 above. The session's repair of a version log never deletes such a root version (`RootKeepingStore`). If somebody put a root
 there that no key opens, deleting that object from the bucket ends the wait.
 
-## Part 1: encrypted vaults (built)
+## Encrypted vaults
 
 **Before the first write.** `storage::Remote` compares its recorded root with the bucket's once per start, before a pass
 does anything else (`requireKnownState`: trash purge and key rotation included) and before any other write to the bucket
@@ -67,10 +89,15 @@ does anything else (`requireKnownState`: trash purge and key rotation included) 
 the access gate holds the remote read-only (`remote_access::hold`), so the last line in front of every PUT, COPY and DELETE
 refuses as well. If the bucket can't be reached, the check is made with the next request that can.
 
-**Going on.** `vh vault remote catch-up <vault>` (ws `vault.remote.catch_up`) asks the bucket and says what was found and
-what taking it in would do here: files that come in, change, move, and go. `--confirm <vault name>` decides, with a `keys`
-step-up. The next pass, which starts at once, applies the bucket's root as it applies another server's
-(`vault_manifest::apply`, manifest-applier.md): a three-way merge with the root this server remembers as the base. So:
+**Going on.** With the proof, the find is recorded as accepted by "this server" (`accepted_by`, and an audit event), and the
+same pass goes on. Without it, `vh vault remote catch-up all` (ws `vault.remote.catch_up_all`, and a panel under Health ›
+Storage in the console) asks every bucket and says per vault what taking its state in would do here: files that come in,
+change, move, and go. `--confirm all` decides for all of them, with a `keys` step-up. A vault that can't start is left out
+with its reason; a second server that shows itself on one bucket stops the answer for all. One vault alone:
+`vh vault remote catch-up <vault>` (`vault.remote.catch_up`).
+
+The next pass, which starts at once, applies the bucket's root as it applies another server's (`vault_manifest::apply`,
+manifest-applier.md): a three-way merge with the root this server remembers as the base. So:
 
 - what changed only in the bucket is taken in, deletions included (the restored backup still has those files). What sync
   takes away waits in the trash with its content (`.claude/context/trash.md`), as does a file that is in the trash here and
@@ -90,8 +117,8 @@ bucket isn't full (`remote_access_limited`), or the vault's sync is off (`sync_d
 and the vault syncs on.
 
 **Where it shows.** The pass is `stalled` with the reason (`bucket_ahead: …`); `vh vault sync info` and `storage.vault.get`
-have it under the manifest (`ahead`); the operators get one alert when it is found and one when the bucket first moves; the
-health finding `system.storage.bucket_ahead` lists the vaults that wait. Agents can't decide it: the command isn't in their
+have it under the manifest (`ahead`); the operators get one alert for the server, however many vaults wait, and one for each
+bucket that moves; the health finding `system.storage.bucket_ahead` lists the vaults that wait. Agents can't decide it: the command isn't in their
 catalog and refuses them.
 
 **Several buckets on one vault.** Each bucket is compared and decided on its own. The second one usually has nothing left
@@ -107,50 +134,39 @@ to take in.
   answers it. (A backup made after the decision, while its conflicts were still open, doesn't do that: the row says that the
   state was taken in, so a newer one is a new finding.)
 
-## Part 2: clear vaults (for review)
+## Vaults with readable names
 
-**Noticing it.** A clear vault's bucket has an index (`.vaulthalla/index-v1.json`) that this server rewrites after each
-pass that changed something, and the database keeps its ETag and checksum. If the bucket's index has another checksum
-than the recorded one, and it isn't one that this server was about to write (the checksum is noted before each PUT, as
-for roots, so a crash between the PUT and its record explains itself), the bucket is ahead. Today the server silently
-takes over that index and plans from it, which is how it comes to delete files it has never heard of.
+There is no pause and no question: one side changed since the last sync, the other follows. After a restore that already
+takes in what changed only in the bucket, for every conflict setting. One case needs more: the restored server's **own** newer
+content also has to win where `keep_local` would put the restored content back. The bucket's index
+(`.vaulthalla/index-v1.json`) says which content that is, because only a Vaulthalla server writes it. For a file unchanged
+here since the restored database's last sync:
 
-This also covers files that were overwritten, which holding back deletions alone would not.
+| The bucket now | The bucket's index | The restored database | Meaning |
+| --- | --- | --- | --- |
+| ETag B | B | A, or no row | this server's own later upload: taken in, also with `keep_local` |
+| ETag C | B, or nothing | anything | somebody else's change: the vault's setting decides |
+| no object | not listed | A | this server deleted it later: to the trash here, also with `keep_local` |
+| no object | still listed | A | deleted directly in the bucket: the vault's setting decides |
 
-**The pause** is part 1's: the same table, gate, health finding, command and rule about a bucket that keeps changing.
+- An upload by somebody else is not in the index, so it is never mistaken for the server's own.
+- A repeated or slow sync and a crash while publishing don't look like this: the database is written before the index is sent.
+- Index and database rows are kept per bucket, so a second bucket changes nothing.
 
-**Two ways on**, because in a clear vault both make sense:
+The comparison needs the restored `remote_object_index` rows as they were. Today
+`Remote::refreshRemoteIndexFromManifestIfChanged` replaces them with the bucket's index before the pass is planned, which is
+how 1.43.0 comes to delete files it has never heard of. It has to compare first.
 
-| | `--take-newer` (recommended) | `--keep-restored` |
-| --- | --- | --- |
-| new in the bucket | comes in | the vault's own rule: `mirror` + `keep_local` deletes it |
-| changed in the bucket only | comes in | the vault's own rule: `keep_local` overwrites it |
-| changed on both sides | an open conflict, whatever the policy | the vault's own rule |
-| deleted from the bucket | goes to the trash here | uploaded again |
-| changed here only | uploaded | uploaded |
-
-The comparison needs what the bucket held at the time of the backup: that is the restored `remote_object_index`, so it is
-kept until the decision and not replaced by the bucket's newer index. `--take-newer` is one round with its own plan;
-after it the vault's settings apply again. `--keep-restored` shows how many objects it would delete and overwrite before
-it asks, and says that only provider versioning could bring them back.
-
-**A layout migrated after the backup.** A backup from before `vh vault migrate-layout` meets a bucket with
-`.vaulthalla/root`, which a clear vault has no use for. That vault stays paused, and neither way on is offered: the way back
-is `vh vault recover` from the bucket.
-
-**What it costs.** A restored server with clear vaults waits for a person, where 1.43.0 went on (and lost files). It can
-also ask once without need: when a release before this one crashed between writing the index and recording it, and the
-server was upgraded before its next pass.
-
-**What it can't notice:** a bucket whose index was deleted, and changes made by other tools since the last index. Both
-are as today.
-
-**Until it is built**, `docs/vaults/backup-and-recovery.md` describes how to restore without that loss.
+This isn't built here: it is part of the general rule. `vhh drill upgrade` proves it, stage `late-restore`, for every type
+of vault and all four conflict settings. **Until it is released**, `docs/vaults/backup-and-recovery.md` describes how to
+restore without that loss.
 
 ## Rejected
 
-- **Adopting the bucket's root automatically when it descends from the recorded one.** A copy of the database passes that
-  test too, so two servers would take turns publishing.
+- **Adopting the bucket's root automatically because it descends from the recorded one.** A copy of the database passes that
+  test too, so two servers would take turns publishing. The server's own list of what it sent is what makes the difference.
+- **Pausing vaults with readable names until a person decides.** Permissions already say who may write to a bucket, and what is
+  in it counts as newer.
 - **Giving the restored server a new node id.** Links, paired devices and recovery envelopes name it, and the bucket would
   still have to be taken in first.
-- **Pausing deletions only** (a clear vault). It keeps new files and still overwrites changed ones.
+- **Holding back deletions only** (readable names). It keeps new files and still overwrites changed ones.

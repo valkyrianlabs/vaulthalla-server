@@ -511,6 +511,35 @@ std::string catchUpText(const vrops::CatchUpResult& r) {
     return out;
 }
 
+// Every vault of the server with one answer. ops::Error is the caller's to catch.
+CommandResult catchUpAll(const CommandCall& call, const bool json) {
+    const auto confirm = optVal(call, "confirm");
+    if (confirm && *confirm != "all") return invalid("vault remote catch-up: for every vault the confirmation is --confirm all");
+    if (!std::holds_alternative<std::monostate>(remoteFromOption(call)))
+        return invalid("vault remote catch-up: --remote goes with one vault");
+    const auto result = vrops::catchUpAll(call.user, {.other_server_off = hasFlag(call, "other-server-off"),
+                                                      .confirm = confirm.has_value()});
+    if (json) return ok(vrops::toJson(result).dump(4));
+    std::string out, started;
+    std::size_t possible = 0;
+    for (const auto& v : result.vaults) {
+        if (v.started) {
+            started += fmt::format("  {} (ID {})\n", v.vault_name, v.vault_id);
+            continue;
+        }
+        out += fmt::format("Vault '{}' (ID {}):\n{}", v.vault_name, v.vault_id, catchUpText(v));
+        if (std::ranges::all_of(v.buckets, [](const auto& b) { return b.blockers.empty(); })) ++possible;
+    }
+    for (const auto& u : result.unasked) out += fmt::format("Vault '{}' (ID {}) is left out: {}.\n", u.vault_name, u.vault_id, u.why);
+    if (result.started)
+        return ok("These vaults take in the state of their buckets now, and go on syncing after that:\n" + started + out);
+    if (result.vaults.empty())
+        return ok(out + "No bucket that was asked holds anything under this server's name that this server doesn't know. There "
+                        "is nothing to decide.\n");
+    if (possible > 0) out += fmt::format("Add --confirm all to take in {} vault(s).\n", possible);
+    return ok(out + "Nothing was changed.\n");
+}
+
 CommandResult catchUpCmd(const CommandCall& call) {
     constexpr const auto* ERR = "vault remote catch-up";
     const auto book = resolveUsage({"vault", "remote", "catch-up"});
@@ -518,6 +547,7 @@ CommandResult catchUpCmd(const CommandCall& call) {
     if (AgentCallScope::active())
         return invalid(std::string(ERR) + ": which server goes on with a bucket is not available to agents");
     try {
+        if (call.positionals[0] == "all") return catchUpAll(call, hasFlag(call, book->resolveFlag("json_output")->aliases));
         const auto lookup = resolveVault(call, call.positionals[0], book, ERR);
         if (!lookup || !lookup.ptr) return invalid(lookup.error);
         const auto result = vrops::catchUp(call.user, {.vault_id = lookup.ptr->id, .remote = remoteFromOption(call),

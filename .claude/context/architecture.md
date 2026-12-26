@@ -2093,11 +2093,14 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `Service::applyRemote` / `bucketAhead`, which `storage::Remote` asks once per start before anything is written
   (`requireKnownState` at the start of a pass, before the trash purge; `requireWrite` for every other write). While it waits
   the access gate holds the remote read-only (`remote_access::hold`, in memory from the row; it can only tighten the mode an
-  operator set) and passes stall with `bucket_ahead`. `ops::vault_remote::catchUp` (`vh vault remote catch-up`, ws
-  `vault.remote.catch_up`) binds a person's decision to one root hash (`accepted_at`); the next pass applies it like another
+  operator set). Proven to be this server's own (`vault_manifest/PublishedRoots.hpp`: a list beside the logs, outside the
+  database and the documented backup, whose last sent root is the bucket's), it is accepted at once and the same pass goes on.
+  Otherwise passes stall with `bucket_ahead` and one answer covers the server: `ops::vault_remote::catchUpAll` (`vh vault
+  remote catch-up all`, ws `vault.remote.catch_up_all`, console Health › Storage `RestoredServer.tsx`; `catchUp` for one
+  vault). A decision is bound to one root hash (`accepted_at`); the next pass applies it like another
   writer's (deletions wait in the trash, `trash.md`), and two-sided content changes stay conflicts
   whatever the policy until none is open (`taken_at`, `Cloud::mergingAhead`). A bucket that changes meanwhile sets
-  `moved_at`, voids the decision and needs `other_server_off`. Clear vaults have no such check yet (part 2 of the design).
+  `moved_at`, voids the decision and needs `other_server_off`. Vaults with readable names have no such check (the design says how the general rule recognises the server's own content).
   A root sealed with a newer key than this server has (a backup from before a key rotation) is held the same way until the
   key is imported (`Service::look`, `noteSealed`).
   Tests `RestoredServerDb` (`test_restored_server.cpp`).

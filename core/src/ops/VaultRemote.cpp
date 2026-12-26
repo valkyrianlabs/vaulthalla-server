@@ -850,33 +850,20 @@ nlohmann::json toJson(const RemoveResult& r) {
                       {"unpriced", d::opt(p.unpriced)}}}};
 }
 
-CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request) {
-    namespace d = vault_remote_detail;
-    namespace manifest = vh::sync::vault_manifest;
-    requireActor(actor);
-    const auto vault = d::liveVault(request.vault_id);
-    d::requireAttach(actor, vault, std::nullopt);
-    vh::mirror::access::refuseIfHeld(vault->id, "vault.remote.catch_up");
-    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
-    if (!s3) throw Conflict("vault '" + vault->name + "' is a local vault: it has no remote");
-    const auto engine = d::engineOf(vault->id);
-    if (!engine) throw Conflict("vault '" + vault->name + "' is not loaded on this host");
-    if (!engine->opaqueLayout())
-        throw Conflict("vault '" + vault->name + "' stores its files under their names, so its bucket has no record of who "
-                       "published last: this server can't tell whether it is ahead (see Backup And Recovery, Buckets That "
-                       "Have Moved On)");
-    const bool named = !std::holds_alternative<std::monostate>(request.remote);
-    const auto wanted = named ? vault::remotes::resolve(*s3, request.remote).id : 0;
+namespace vault_remote_detail {
 
+// Which of the vault's buckets (`wanted`; 0: all) are ahead of this server, asked now. Conflict and Refused as catchUp's.
+CatchUpResult aheadOf(const std::shared_ptr<vault::model::Vault>& vault, const std::shared_ptr<storage::CloudEngine>& engine,
+                      const unsigned int wanted, const bool otherServerOff) {
+    namespace manifest = vh::sync::vault_manifest;
+    namespace access = storage::remote_access;
     const bool syncs = [&] {
         std::shared_lock lock(engine->mutex);
         return engine->sync && engine->sync->enabled;
     }();
-
     CatchUpResult out{.vault_id = vault->id, .vault_name = vault->name, .buckets = {}};
     for (const auto& remote : engine->remotes()) {
-        if ((named && remote->ref().id != wanted) || !remote->syncs()) continue;   // a paused one gets no request
-        namespace access = storage::remote_access;
+        if ((wanted != 0 && remote->ref().id != wanted) || !remote->syncs()) continue;   // a paused one gets no request
         const auto name = "bucket '" + remote->row().bucket + "' of vault '" + vault->name + "'";
         const auto gate = remote->access();
         const auto giveBack = fmt::format("give the vault its bucket back first: vh vault remote access {} --set full", vault->id);
@@ -897,7 +884,7 @@ CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request) {
         if (!report) continue;
         CatchUpResult::Bucket bucket{.remote = remote->row(), .found = std::move(report->row),
                                      .plan = std::move(report->preview)};
-        if (bucket.found.moved() && !request.other_server_off)
+        if (bucket.found.moved() && !otherServerOff)
             bucket.blockers.push_back({"bucket_still_changing",
                                        "the bucket changed while this server only watched: another server writes to it with a "
                                        "copy of this server's database. Switch that one off first, then say so "
@@ -909,35 +896,128 @@ CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request) {
         if (!syncs) bucket.blockers.push_back({"sync_disabled", "syncing is switched off for vault '" + vault->name + "'"});
         out.buckets.push_back(std::move(bucket));
     }
+    return out;
+}
+
+const vault::remotes::Blocker* firstBlocker(const CatchUpResult& r) {
+    for (const auto& b : r.buckets)
+        if (!b.blockers.empty()) return &b.blockers.front();
+    return nullptr;
+}
+
+// Records the decision for exactly the states that were found, and starts the pass that takes them in.
+void startCatchUp(const Actor& actor, CatchUpResult& r, const bool otherServerOff) {
+    for (const auto& b : r.buckets) {
+        if (!db::query::vault::RemoteAhead::accept({.vault_id = r.vault_id, .id = b.remote.id}, b.found.seen, actor->name()))
+            throw Conflict("the bucket of vault '" + r.vault_name + "' changed meanwhile: look again");
+        r.started = true;
+        vh::audit::record({.action = "vault.remote.catch_up", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                           .actor = actor->name(), .vault_id = r.vault_id,
+                           .details = {{"remote_id", static_cast<int64_t>(b.remote.id)},
+                                       {"epoch", static_cast<int64_t>(b.found.epoch.value_or(0))}, {"root_sha256", b.found.seen},
+                                       {"known_epoch", static_cast<int64_t>(b.found.known_epoch.value_or(0))},
+                                       {"other_server_off", otherServerOff},
+                                       {"files_new", static_cast<int64_t>(b.plan.files_new)},
+                                       {"files_changed", static_cast<int64_t>(b.plan.files_changed)},
+                                       {"files_deleted", static_cast<int64_t>(b.plan.files_deleted)}}},
+                          fmt::format("[ops::vault_remote] {} decided that this server takes in the newer state of remote {} of "
+                                      "vault {}: epoch {}{}", actor->name(), b.remote.id, r.vault_id, b.found.epoch.value_or(0),
+                                      otherServerOff ? " (the other server is said to be off)" : ""));
+    }
+    if (const auto& controller = runtime::Deps::get().syncController) (void)controller->runNow(r.vault_id);
+}
+
+}
+
+CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request) {
+    namespace d = vault_remote_detail;
+    requireActor(actor);
+    const auto vault = d::liveVault(request.vault_id);
+    d::requireAttach(actor, vault, std::nullopt);
+    vh::mirror::access::refuseIfHeld(vault->id, "vault.remote.catch_up");
+    const auto s3 = std::dynamic_pointer_cast<vault::model::S3Vault>(vault);
+    if (!s3) throw Conflict("vault '" + vault->name + "' is a local vault: it has no remote");
+    const auto engine = d::engineOf(vault->id);
+    if (!engine) throw Conflict("vault '" + vault->name + "' is not loaded on this host");
+    if (!engine->opaqueLayout())
+        throw Conflict("vault '" + vault->name + "' stores its files under their names, so its bucket has no record of who "
+                       "published last: this server can't tell whether it is ahead (see Backup And Recovery, Buckets That "
+                       "Have Moved On)");
+    const bool named = !std::holds_alternative<std::monostate>(request.remote);
+    auto out = d::aheadOf(vault, engine, named ? vault::remotes::resolve(*s3, request.remote).id : 0, request.other_server_off);
     if (!request.confirm) return out;
     if (*request.confirm != vault->name)
         throw Invalid("the confirmation must be the vault's name exactly ('" + vault->name + "')");
     if (out.buckets.empty())
         throw Refused("bucket_not_ahead", "no bucket of vault '" + vault->name + "' holds a state newer than this server "
                       "remembers under its own name: there is nothing to decide");
-    for (const auto& b : out.buckets)
-        if (!b.blockers.empty()) throw Refused(b.blockers.front().code, b.blockers.front().text);
+    if (const auto* b = d::firstBlocker(out)) throw Refused(b->code, b->text);
     auth::stepup::require(auth::stepup::Family::Keys, "vault.remote.catch_up:" + std::to_string(vault->id));
-
-    for (const auto& b : out.buckets) {
-        if (!db::query::vault::RemoteAhead::accept({.vault_id = vault->id, .id = b.remote.id}, b.found.seen, actor->name()))
-            throw Conflict("the bucket of vault '" + vault->name + "' changed meanwhile: look again");
-        out.started = true;
-        vh::audit::record({.action = "vault.remote.catch_up", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
-                           .actor = actor->name(), .vault_id = vault->id,
-                           .details = {{"remote_id", static_cast<int64_t>(b.remote.id)},
-                                       {"epoch", static_cast<int64_t>(b.found.epoch.value_or(0))}, {"root_sha256", b.found.seen},
-                                       {"known_epoch", static_cast<int64_t>(b.found.known_epoch.value_or(0))},
-                                       {"other_server_off", request.other_server_off},
-                                       {"files_new", static_cast<int64_t>(b.plan.files_new)},
-                                       {"files_changed", static_cast<int64_t>(b.plan.files_changed)},
-                                       {"files_deleted", static_cast<int64_t>(b.plan.files_deleted)}}},
-                          fmt::format("[ops::vault_remote] {} decided that this server takes in the newer state of remote {} of "
-                                      "vault {}: epoch {}{}", actor->name(), b.remote.id, vault->id, b.found.epoch.value_or(0),
-                                      request.other_server_off ? " (the other server is said to be off)" : ""));
-    }
-    if (const auto& controller = runtime::Deps::get().syncController) (void)controller->runNow(vault->id);
+    d::startCatchUp(actor, out, request.other_server_off);
     return out;
+}
+
+CatchUpAllResult catchUpAll(const Actor& actor, const CatchUpAllRequest& request) {
+    namespace d = vault_remote_detail;
+    requireActor(actor);
+    const auto& manager = runtime::Deps::get().storageManager;
+    CatchUpAllResult out;
+    std::string denied;
+    bool allowed = false;
+    for (const auto& any : manager ? manager->getEngines() : std::vector<std::shared_ptr<storage::Engine>>{}) {
+        const auto engine = std::dynamic_pointer_cast<storage::CloudEngine>(any);
+        if (!engine || !engine->vault || !engine->opaqueLayout()) continue;
+        const auto vault = engine->vault;
+        try {
+            d::requireAttach(actor, vault, std::nullopt);
+        } catch (const Denied& e) {
+            denied = e.what();
+            continue;
+        }
+        allowed = true;
+        if (vh::mirror::access::held(vault->id)) continue;   // its bucket is another server's business
+        try {
+            auto found = d::aheadOf(vault, engine, 0, request.other_server_off);
+            if (!found.buckets.empty()) out.vaults.push_back(std::move(found));
+        } catch (const Error& e) {
+            out.unasked.push_back({.vault_id = vault->id, .vault_name = vault->name, .why = e.what()});
+        }
+    }
+    if (!allowed && !denied.empty()) throw Denied(denied);
+    std::ranges::sort(out.vaults, {}, &CatchUpResult::vault_id);
+    std::ranges::sort(out.unasked, {}, &CatchUpAllResult::Unasked::vault_id);
+    if (!request.confirm) return out;
+
+    if (out.vaults.empty())
+        throw Refused("bucket_not_ahead", "no bucket that could be asked holds a state newer than this server remembers under "
+                                          "its own name: there is nothing to decide");
+    const vault::remotes::Blocker* blocker = nullptr;
+    bool any = false;
+    for (const auto& v : out.vaults) {
+        const auto* b = d::firstBlocker(v);
+        if (!b) any = true;
+        else if (!blocker || b->code == "bucket_still_changing") blocker = b;
+    }
+    if (blocker && (!any || blocker->code == "bucket_still_changing")) throw Refused(blocker->code, blocker->text);
+    auth::stepup::require(auth::stepup::Family::Keys, "vault.remote.catch_up_all");
+    for (auto& v : out.vaults) {
+        if (d::firstBlocker(v)) continue;
+        try {
+            d::startCatchUp(actor, v, request.other_server_off);
+            out.started = true;
+        } catch (const Conflict& e) {   // changed since it was asked a moment ago: the others go on
+            out.unasked.push_back({.vault_id = v.vault_id, .vault_name = v.vault_name, .why = e.what()});
+        }
+    }
+    return out;
+}
+
+nlohmann::json toJson(const CatchUpAllResult& r) {
+    auto vaults = nlohmann::json::array(), unasked = nlohmann::json::array();
+    for (const auto& v : r.vaults) vaults.push_back(toJson(v));
+    for (const auto& u : r.unasked)
+        unasked.push_back({{"vault_id", u.vault_id}, {"vault_name", u.vault_name}, {"message", u.why}});
+    return {{"started", r.started}, {"vaults", std::move(vaults)}, {"unasked", std::move(unasked)}};
 }
 
 nlohmann::json toJson(const CatchUpResult& r) {

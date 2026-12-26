@@ -614,6 +614,12 @@ void vaultRemoteModels(std::vector<WsModel>& out) {
                                                       "so nothing is deleted here.")})
                   .nullable().desc("null: the state can't be taken in as it is (blockers says why).")})
              .desc("Empty: no bucket is ahead of this server.")}));
+
+    out.push_back(model("VaultRemoteCatchUpAll", "ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.",
+        {boolean("started").desc("At least one vault takes its buckets' state in now (its own started says which)."),
+         objectArray("vaults", "VaultRemoteCatchUp").desc("Those with a bucket ahead of this server."),
+         objectArray("unasked", "", {vaultId(), str("vault_name"), str("message")})
+             .desc("Vaults whose buckets could not be asked now, or changed since: nothing is known about them.")}));
 }
 
 void vaultStorageAndKeyModels(std::vector<WsModel>& out) {

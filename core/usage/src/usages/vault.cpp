@@ -1401,24 +1401,27 @@ static std::shared_ptr<CommandUsage> remote_catch_up(const std::weak_ptr<Command
     cmd->aliases = {"catch-up"};
     cmd->effect = CommandEffect::Destructive;
     cmd->description =
-        "After this server was restored from an older backup: take in what an encrypted vault's bucket gained since. Such a "
-        "bucket holds a newer state than this server remembers, and until someone decides nothing is written to it; files "
-        "still open, and local changes wait. Without --confirm nothing is changed: it asks the bucket, and shows how many files "
-        "would come in, be replaced, or go to the trash here because they were deleted after the backup was made. With "
+        "After this server was restored from an older backup: take in what an encrypted vault's bucket gained since. When "
+        "this server can prove that it published that state itself, it does so on its own. This command is for the rest: "
+        "until someone decides nothing is written to the bucket; files still open, and local changes wait. all asks about "
+        "every vault of the server at once, and one answer (--confirm all) is enough. Without --confirm nothing is changed: "
+        "it asks the bucket, and shows how many files would come in, be replaced, or go to the trash here because they were deleted after the backup was made. With "
         "--confirm the next sync, which starts at once, takes exactly that state in. What was changed here since the restore "
         "is kept and uploaded; a file changed on both sides waits as a conflict (vh sync resolve). If another server is "
         "running with a copy of this server's database, the two look the same at first; once the bucket changes while this "
         "server only watches, it says so and refuses, until the other one is switched off and --other-server-off says it.";
-    cmd->positionals = {vaultPos};
+    cmd->positionals = {vaultOrAll};
     cmd->optional = {owner, remoteOpt,
-                     Optional::Single("confirm", "The vault's name, confirming that the bucket's state is taken in; without it "
-                                                 "the command only reports", "confirm", "name")
+                     Optional::Single("confirm", "The vault's name (or all), confirming that the bucket's state is taken in; "
+                                                 "without it the command only reports", "confirm", "name")
                          .withGen("name", contract::gen::ref("vault", {"name"}))};
     cmd->optional_flags = {jsonFlag,
                            Flag::Alias("other_server_off", "The other server that wrote to the bucket is switched off",
                                        "other-server-off")};
     cmd->examples = {
-        {"vh vault remote catch-up finance", "Show what the bucket of vault 'finance' holds that this server doesn't know."},
+        {"vh vault remote catch-up all", "Show what every bucket holds that this restored server doesn't know."},
+        {"vh vault remote catch-up all --confirm all", "Take it all in and go on syncing."},
+        {"vh vault remote catch-up finance", "The same for the bucket of vault 'finance' alone."},
         {"vh vault remote catch-up finance --confirm finance", "Take it in and go on syncing."}
     };
     return cmd;

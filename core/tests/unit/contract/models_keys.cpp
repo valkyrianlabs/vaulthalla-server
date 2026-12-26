@@ -667,6 +667,9 @@ void checkVaultKeyModels(Checker& c) {
     ahead.buckets.front().plan.stop = {.code = "manifest_key_missing", .why = "a key this server lacks"};
     ahead.buckets.front().blockers = {{.code = "bucket_still_changing", .text = "another server writes to it"}};
     c.check(vr::toJson(ahead), "VaultRemoteCatchUp", "vault.remote.catch_up (another server, a key is missing)");
+    vr::CatchUpAllResult everything{.vaults = {ahead}, .unasked = {{.vault_id = 5, .vault_name = "papers", .why = "no answer"}}};
+    c.check(vr::toJson(everything), "VaultRemoteCatchUpAll", "vault.remote.catch_up_all");
+    c.check(vr::toJson(vr::CatchUpAllResult{}), "VaultRemoteCatchUpAll", "vault.remote.catch_up_all (nothing is ahead)");
     vr::Status two = untouched;
     two.type = "s3";
     two.remote = "attached";
