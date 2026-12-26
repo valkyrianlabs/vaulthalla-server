@@ -386,7 +386,7 @@ private:
             if (const auto refusal = takeInjected(op)) return refusedChange(*refusal);
             if (data.size() > config::Registry::get().transfer.maxFileBytes())
                 return refusedChange(Refusal::TooLarge);
-            if (engineOf(id)->freeSpace() < data.size()) return refusedChange(Refusal::NoSpace);
+            if (engineOf(id)->freeSpaceFor(data.size()) < data.size()) return refusedChange(Refusal::NoSpace);
             if (const auto& hook = beforeWriteCommit()) hook();
             const auto file = ops::fs::commitPlaintext(
                 user_, {.vault_id = id, .path = path, .base = std::move(base),

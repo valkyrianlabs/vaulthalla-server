@@ -253,6 +253,7 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     const auto before = vh::config::Registry::get().auth;
     const auto sesBefore = vh::config::Registry::get().email.ses;
     Config next(settings);
+    if (!settings.contains("trash")) next.trash = vh::config::Registry::get().trash;   // a client from before it
     // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
     if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
         auth::identity::requireVerifiedForChange(std::nullopt);

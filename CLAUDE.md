@@ -36,6 +36,8 @@ Upstream control plane (S3/R2 bucket administration, protection locks, event-dri
 grants, migration 155): `.claude/context/upstream-control-plane.md`.
 File recovery (local snapshots, local versioning, AWS provider versioning, cost disclosure; migration 111):
 `.claude/context/recovery.md`.
+The trash (how long deleted and replaced files wait, restore, low disk, repeated saves; `ops::trash`, migration 209):
+`.claude/context/trash.md`.
 Sync direction (`mirror` goes one way, no conflict policy, mirrors that wait for a confirmation; migration 210):
 `.claude/context/sync-direction.md`.
 Hybrid vaults (each top-level entry stored on disk or in the cloud only, conversions; migration 211):

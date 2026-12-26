@@ -3,12 +3,21 @@
 void vh::db::Connection::initPreparedRetentionStats() const {
     conn_->prepare("retention_stats.system",
         R"SQL(
+            -- Files whose time in the trash was over a day ago, and which no pass has removed. A copy of another server's
+            -- vault doesn't count: its trash ends when that server says so.
+            WITH trash_overdue AS (
+                SELECT t.size_bytes FROM files_trashed t
+                LEFT JOIN vault_recovery_policy p ON p.vault_id = t.vault_id
+                WHERE t.deleted_at IS NULL AND t.emptied_at IS NULL
+                  AND t.held_since < CURRENT_TIMESTAMP - (COALESCE(p.trash_keep_seconds, $1::bigint) + 86400) * INTERVAL '1 second'
+                  AND NOT EXISTS (SELECT 1 FROM mirror_vault m WHERE m.vault_id = t.vault_id AND m.role <> 'core')
+            )
             SELECT
-                (SELECT COUNT(*) FROM files_trashed WHERE deleted_at IS NULL) AS trashed_files_count,
-                (SELECT COALESCE(SUM(size_bytes), 0) FROM files_trashed WHERE deleted_at IS NULL) AS trashed_bytes_total,
-                (SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(trashed_at))) FROM files_trashed WHERE deleted_at IS NULL) AS oldest_trashed_age_seconds,
-                (SELECT COUNT(*) FROM files_trashed WHERE deleted_at IS NULL AND trashed_at < CURRENT_TIMESTAMP - ($1::int * INTERVAL '1 day')) AS trashed_files_past_retention_count,
-                (SELECT COALESCE(SUM(size_bytes), 0) FROM files_trashed WHERE deleted_at IS NULL AND trashed_at < CURRENT_TIMESTAMP - ($1::int * INTERVAL '1 day')) AS trashed_bytes_past_retention,
+                (SELECT COUNT(*) FROM files_trashed WHERE deleted_at IS NULL AND emptied_at IS NULL) AS trashed_files_count,
+                (SELECT COALESCE(SUM(size_bytes), 0) FROM files_trashed WHERE deleted_at IS NULL AND emptied_at IS NULL) AS trashed_bytes_total,
+                (SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(held_since))) FROM files_trashed WHERE deleted_at IS NULL AND emptied_at IS NULL) AS oldest_trashed_age_seconds,
+                (SELECT COUNT(*) FROM trash_overdue) AS trashed_files_past_retention_count,
+                (SELECT COALESCE(SUM(size_bytes), 0) FROM trash_overdue) AS trashed_bytes_past_retention,
 
                 (SELECT COUNT(*) FROM sync_event) AS sync_events_total,
                 (SELECT COUNT(*) FROM sync_event WHERE timestamp_begin < CURRENT_TIMESTAMP - ($2::int * INTERVAL '1 day')) AS sync_events_past_retention_count,
@@ -35,12 +44,22 @@ void vh::db::Connection::initPreparedRetentionStats() const {
 
     conn_->prepare("retention_stats.vault",
         R"SQL(
+            -- Files whose time in the trash was over a day ago, and which no pass has removed. A copy of another server's
+            -- vault doesn't count: its trash ends when that server says so.
+            WITH trash_overdue AS (
+                SELECT t.size_bytes FROM files_trashed t
+                LEFT JOIN vault_recovery_policy p ON p.vault_id = t.vault_id
+                WHERE t.vault_id = $1 AND t.deleted_at IS NULL AND t.emptied_at IS NULL
+                  AND t.held_since < CURRENT_TIMESTAMP - (COALESCE(p.trash_keep_seconds, $2::bigint) + 86400) * INTERVAL '1 second'
+                  AND NOT EXISTS (SELECT 1 FROM mirror_vault m WHERE m.vault_id = t.vault_id AND m.role <> 'core')
+            )
             SELECT
-                (SELECT COUNT(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL) AS trashed_files_count,
-                (SELECT COALESCE(SUM(size_bytes), 0) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL) AS trashed_bytes_total,
-                (SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(trashed_at))) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL) AS oldest_trashed_age_seconds,
-                (SELECT COUNT(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL AND trashed_at < CURRENT_TIMESTAMP - ($2::int * INTERVAL '1 day')) AS trashed_files_past_retention_count,
-                (SELECT COALESCE(SUM(size_bytes), 0) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL AND trashed_at < CURRENT_TIMESTAMP - ($2::int * INTERVAL '1 day')) AS trashed_bytes_past_retention,
+                (SELECT trash_keep_seconds FROM vault_recovery_policy WHERE vault_id = $1) AS trash_keep_seconds,
+                (SELECT COUNT(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL AND emptied_at IS NULL) AS trashed_files_count,
+                (SELECT COALESCE(SUM(size_bytes), 0) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL AND emptied_at IS NULL) AS trashed_bytes_total,
+                (SELECT EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - MIN(held_since))) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL AND emptied_at IS NULL) AS oldest_trashed_age_seconds,
+                (SELECT COUNT(*) FROM trash_overdue) AS trashed_files_past_retention_count,
+                (SELECT COALESCE(SUM(size_bytes), 0) FROM trash_overdue) AS trashed_bytes_past_retention,
 
                 (SELECT COUNT(*) FROM sync_event WHERE vault_id = $1) AS sync_events_total,
                 (SELECT COUNT(*) FROM sync_event WHERE vault_id = $1 AND timestamp_begin < CURRENT_TIMESTAMP - ($3::int * INTERVAL '1 day')) AS sync_events_past_retention_count,

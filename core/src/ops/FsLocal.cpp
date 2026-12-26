@@ -34,6 +34,7 @@
 #include "storage/s3/curl/Http.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
+#include "trash/Purge.hpp"
 #include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -413,6 +414,7 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
             report.sources.push_back({.bucket = std::move(part.bucket), .part = part.count, .cost = std::move(part.cost)});
         report.currency = reading.currency;
         report.unpriced = reading.unpriced;
+        report.free_space = vh::trash::roomFor(engine, report.wanted.bytes);
         if (report.wanted.bytes > report.free_space)
             throw Refused("fetch_no_space", fmt::format(
                 "{} file(s), {}, would have to be downloaded to keep {} on this server, and the vault may only store {} more "

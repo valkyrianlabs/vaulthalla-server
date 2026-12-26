@@ -9,12 +9,14 @@
 #include "db/query/recovery/Generation.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/LayoutMigration.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
+#include "fs/model/file/Trashed.hpp"
 #include "log/Registry.hpp"
 #include "platform/Durable.hpp"
 #include "recovery/Store.hpp"
@@ -556,11 +558,48 @@ bool hasLocalCopy(const storage::Engine& engine, const fs::model::File& f) {
 constexpr int kBacklogSeqBase = 1'000'000;
 constexpr int kCurrentSeq = INT_MAX;
 
+// The files in the trash whose content nothing here holds.
+std::vector<db::query::fs::Trash::Row> waitingInBucketOnly(const uint32_t vaultId) {
+    auto rows = db::query::fs::Trash::waiting(vaultId);
+    std::erase_if(rows, [](const auto& t) { return !t->object_uid || t->blob_id || t->size_bytes == 0; });
+    return rows;
+}
+
+// An object a file in the trash left under its name is that file's, also when another file has the name by now: its
+// generation says so, or (not readable now) its ETag or its age.
+void giveToTrashed(const std::vector<db::query::fs::Trash::Row>& waiting, std::vector<Item>& items) {
+    using storage::s3::etag::unquoted;
+    for (const auto& t : waiting) {
+        const auto same = [&](const Item& it) {
+            if (it.kind != ItemKind::Version || !it.legacy_latest || !it.legacy_key || it.object_uid == t->object_uid ||
+                fs::model::makeAbsolute(*it.legacy_key) != t->path)
+                return false;
+            if (it.source_generation)
+                return it.source_generation == t->encryption_iv && it.key_version == t->encrypted_with_key_version;
+            if (it.state != ItemState::Skipped || !t->remote_etag) return false;
+            const auto noted = unquoted(*t->remote_etag);
+            if (!noted.empty() && !noted.starts_with("iv:") && !noted.starts_with("hash:"))
+                return it.legacy_etag && unquoted(*it.legacy_etag) == noted;
+            return it.legacy_last_modified && *it.legacy_last_modified <= t->trashed_at;
+        };
+        const auto own = std::ranges::find_if(items, same);
+        if (own == items.end()) continue;
+        const auto key = own->legacy_key;
+        for (auto& it : items) {
+            if (it.legacy_key != key) continue;
+            it.object_uid = t->object_uid;
+            Q::updateItem(it);
+        }
+    }
+}
+
 // Assigns every live file its current content: a current item (uploaded from its local copy), or the legacy version
 // it is indexed from. Marks the latest legacy version a local copy supersedes, and refuses a bucket that changed
 // since the last sync.
 void planFiles(Ctx& ctx) {
     auto items = Q::items(ctx.vaultId);
+    const auto waiting = waitingInBucketOnly(ctx.vaultId);
+    giveToTrashed(waiting, items);
     std::map<crypto::id::ObjectUid, Item*> latest;   // newest legacy content version of each uid
     std::map<uint32_t, Item*> currentOf;
     for (auto& it : items) {
@@ -652,6 +691,18 @@ void planFiles(Ctx& ctx) {
             source->file_id = f->id;
             Q::updateItem(*source);
         }
+    }
+
+    // A file in the trash that nothing here holds needs its object to be readable, as a live one does.
+    for (const auto& t : waiting) {
+        const auto it = latest.find(*t->object_uid);
+        if (it == latest.end() || it->second->state != ItemState::Skipped) continue;
+        it->second->state = ItemState::Failed;
+        it->second->error = "it is the only copy of a file in the trash and can't be re-sealed now (" +
+                            it->second->reason.value_or("?") + "); restore that file and its content, or delete it for good "
+                            "(vh trash), then start again";
+        it->second->reason = it->second->error;
+        Q::updateItem(*it->second);
     }
 }
 
@@ -1190,6 +1241,24 @@ Q::CutoverInput cutoverInput(const Ctx& ctx, const unsigned int waitDays) {
         f.to_generation = it->target_generation.value_or("");
         if (f.empty_object) f.from_generation = f.to_generation = "";
         in.files.push_back(std::move(f));
+    }
+
+    // Files in the trash: a restore finds their objects by the index.
+    std::map<crypto::id::ObjectUid, const Item*> latest;
+    for (const auto& it : items)
+        if (it.kind == ItemKind::Version && it.legacy_latest && it.object_uid && it.state == ItemState::Verified)
+            latest[*it.object_uid] = &it;
+    for (const auto& t : waitingInBucketOnly(ctx.vaultId)) {
+        const auto at = latest.find(*t->object_uid);
+        if (at == latest.end()) continue;
+        const auto& it = *at->second;
+        in.trashed.push_back({.file_id = t->id, .path = t->path.string(), .object_key = keys::contentKey(*t->object_uid),
+                              .from_generation = it.source_generation.value_or(""), .to_generation = it.target_generation.value_or(""),
+                              .key_version = it.key_version.value_or(0),
+                              .plaintext_bytes = it.plaintext_bytes.value_or(t->size_bytes),
+                              .content_hash = it.content_hash, .etag = it.target_etag, .version_id = it.target_version_id,
+                              .storage_class = ctx.engine->onlyRemote().writeStorageClass(t->path.string()),
+                              .empty_object = false});
     }
 
     // Legacy versions in key order, to know each one's successor's time.

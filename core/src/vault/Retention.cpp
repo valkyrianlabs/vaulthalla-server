@@ -16,6 +16,7 @@
 #include "crypto/util/encrypt.hpp"
 #include "db/query/vault/Deletion.hpp"
 #include "log/Registry.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "recovery/Store.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Manager.hpp"
@@ -249,6 +250,7 @@ DeletionPtr schedule(const unsigned int vaultId, const std::optional<unsigned in
 
 std::shared_ptr<model::Vault> restore(const unsigned int vaultId) {
     if (!DeletionQuery::restore(vaultId)) return nullptr;
+    db::query::fs::Trash::restartWait(vaultId);   // its trash had no passes meanwhile: nothing goes the moment it is back
     vh::mirror::leave::restored(vaultId);   // a mirror paused for the deletion follows again where it was
     vh::mirror::opaque::restored(vaultId);  // its opaque copies as they were, published to again
     auto vault = runtime::Deps::get().storageManager->reinstateVault(vaultId);

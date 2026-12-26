@@ -352,6 +352,17 @@ struct LockboxConfig {
 // Throws std::invalid_argument naming the first range a LockboxConfig breaks.
 void validateLockbox(const LockboxConfig& c);
 
+// trash.* (trash/Hold.hpp): how long a deleted or replaced file stays in the trash, with its content, in a vault without
+// a time of its own (vh trash keep). 1 to 8760.
+struct TrashConfig {
+    unsigned int keep_hours = 24;  // @fact config:trash.keep_hours
+};
+
+// Throws std::invalid_argument.
+void validateTrash(const TrashConfig& c);
+void to_json(nlohmann::json& j, const TrashConfig& c);
+void from_json(const nlohmann::json& j, TrashConfig& c);
+
 // vaults.s3.*: defaults for S3/R2 (remote) vaults, used when a vault is created without an explicit sync strategy
 // or conflict policy. Lowercase spellings of sync::model::RemotePolicy (validated here, parsed by ops::vaults).
 struct VaultsS3Config {
@@ -506,6 +517,7 @@ struct EncryptionWaiverConfig {
     std::chrono::days retention_days = std::chrono::days(180);
 };
 
+// The records of files that have left the trash. How long a file stays in it is trash.keep_hours.
 struct FilesTrashedConfig {
     std::chrono::days retention_days = std::chrono::days(60);
 };
@@ -646,6 +658,7 @@ struct Config {
     StatsSnapshotsConfig stats_snapshots;
     SharingConfig sharing;
     LockboxConfig lockbox;
+    TrashConfig trash;
     VaultsConfig vaults;
     EmailConfig email;
     OperatorEmailsConfig operator_emails;

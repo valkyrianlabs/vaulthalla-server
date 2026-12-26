@@ -85,6 +85,8 @@ export interface FileBrowserProps {
   onPack?: { label: string; start: (targets: Entry[]) => void }
   // Console only (FilesPage): opens the recovery history of a file or folder. Share pages never pass it.
   onRecoveryHistory?: (target: Entry) => void
+  // Console only: opens the vault's trash.
+  onTrash?: () => void
   // Console only: where these are stored, or what of them stays on this server's disk (FilesPage). No entries: nothing to offer.
   serverActions?: (targets: Entry[]) => MenuEntry[]
   ServerMark?: Mark
@@ -98,7 +100,7 @@ const ROW_HEIGHT = 52
 
 const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
+export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, onTrash, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
   const current = normalizePath(path)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
@@ -186,13 +188,10 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
   const remove = useCallback(
     async (targets: Entry[]) => {
       if (!targets.length) return
-      const dirs = targets.filter(t => t.kind === 'dir').length
+      const undo = (await source.trashText?.()) ?? ''
       const ok = await confirm({
         title: targets.length === 1 ? `Delete “${targets[0].name}”?` : `Delete ${targets.length} items?`,
-        description:
-          dirs > 0 ?
-            'Folders are deleted with everything inside them. Deleted items move to the vault’s trash retention.'
-          : 'Deleted items move to the vault’s trash retention.',
+        description: targets.some(t => t.kind === 'dir') ? `Folders are deleted with everything inside them. ${undo}` : undo,
         confirmLabel: 'Delete',
       })
       if (!ok) return
@@ -537,6 +536,9 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               />
             </div>
             <IconButton label="Refresh" icon={ArrowsRotateIcon} size="icon-sm" onClick={() => void refresh()} />
+            {onTrash ?
+              <IconButton label="Trash" icon={TrashIcon} size="icon-sm" onClick={onTrash} />
+            : null}
             <IconButton
               label={view === 'list' ? 'Grid view' : 'List view'}
               icon={view === 'list' ? Grid2Icon : ListIcon}

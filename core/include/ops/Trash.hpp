@@ -1,0 +1,110 @@
+#pragma once
+
+#include "ops/Actor.hpp"
+
+#include <nlohmann/json_fwd.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <ctime>
+#include <optional>
+#include <string>
+#include <vector>
+
+// The trash of a vault as people use it: `vh trash …`, trash.* over ws, the console and Desktop. What it holds and for how
+// long is trash/Hold.hpp's; see .claude/context/trash.md.
+//
+// Who (a file in the trash is judged at the path it had, as recovery points are: ops/RecoveryAccess.hpp):
+//   list       Lookup on the file. Others are left out without a word
+//   restore    + Write at its old path, and Touch for each folder that has to be made again
+//   empty      + Delete on the file; a data.destroy step-up, and the caller's confirmation
+//   keep       see it: what reads the vault's sync settings (sync.config.view). Set it: sync.config.edit; less time than now
+//              takes a confirmation and the step-up too, as it can end the wait of files that are there
+// On a vault held here as another server's copy, only list and keep's reading work: that server is in charge of its trash.
+// Audited trash.restore, trash.empty and trash.keep.set.
+namespace vh::ops::trash {
+
+inline constexpr const char* EMPTY_CONFIRM = "trash_empty";     // NeedsConfirmation codes
+inline constexpr const char* KEEP_CONFIRM = "trash_keep_less";
+inline constexpr std::size_t kPage = 200;                       // the most items of one listing
+inline constexpr std::size_t kMaxNamed = 1000;                  // the most ids of one call
+// restore() begins no further file after this long, as content may have to come from a bucket; `left` says how many.
+inline constexpr unsigned int kMaxRestoreSeconds = 20;
+
+struct Keep {
+    int64_t seconds{};                      // how long a file stays; 0: the vault has no trash
+    std::optional<int64_t> setting{};       // the vault's own; none: it follows config.yaml's trash.keep_hours
+    int64_t server_seconds{};
+    int64_t least_seconds{};                // less can't be set here (cache and sync: an hour)
+    std::string warning{};                  // what this time means for the vault's files, when it is less than a day
+    std::optional<std::string> managed_by{};// another server is in charge of the vault, and of its trash
+};
+[[nodiscard]] Keep keep(const Actor& actor, uint32_t vaultId);
+// nullopt: as the server's setting. Invalid outside [least_seconds, 8760 hours].
+Keep setKeep(const Actor& actor, uint32_t vaultId, std::optional<int64_t> seconds, bool confirm = false);
+
+struct Item {
+    uint32_t id{};
+    std::string path{}, name{};
+    uint64_t size_bytes{};
+    std::time_t trashed_at{};
+    std::optional<std::string> trashed_by{};        // the account's name; none: sync, or an account that is gone
+    std::string cause{};                            // deleted | replaced | sync
+    std::optional<int64_t> seconds_left{};          // none: this server doesn't end it (another one's vault)
+    bool name_in_use{false};                        // it comes back beside the file that has its name now
+    // Where its content is: here (free) | bucket | archived | gone.
+    std::string content{};
+    std::optional<std::string> bucket{};
+    std::optional<std::string> cost{};              // of downloading it, list price, when it has to be
+    std::vector<std::string> conditions{};          // archived: the wait and the cost of reading it
+};
+
+struct Listing {
+    Keep keep{};
+    uint64_t files{}, bytes{};                      // everything in the trash the caller may see (and that matches)
+    uint64_t here_bytes{};                          // what the vault's trash takes of this disk, whoever may see it
+    std::vector<Item> items{};                      // the newest first
+    std::optional<uint32_t> next{};                 // more: list again before this id
+    std::string currency{};                         // of the costs
+    std::optional<std::string> unpriced{};
+};
+struct Ask {
+    std::optional<std::string> under{};             // only what was at or below this path
+    std::optional<uint32_t> before{};
+    std::size_t limit{kPage};
+};
+[[nodiscard]] Listing list(const Actor& actor, uint32_t vaultId, const Ask& ask = {});
+
+struct RestoreReport {
+    struct One {
+        uint32_t id{};
+        std::string path{};                         // where it was
+        std::optional<std::string> restored_to{};
+        std::optional<std::string> archived{};      // its content is back only after a restore in the bucket: the class
+        std::optional<std::string> error{};
+    };
+    std::vector<One> files{};
+    uint64_t restored{}, failed{};
+    std::vector<uint32_t> left{};                   // not begun, for lack of time: ask again with these
+};
+// Throws NotFound when an id isn't in the trash or the caller may not see it. Whatever goes wrong with one file is in its
+// line, and the others go on.
+RestoreReport restore(const Actor& actor, uint32_t vaultId, const std::vector<uint32_t>& ids);
+
+struct EmptyAsk {
+    std::vector<uint32_t> ids{};                    // empty with `all`: everything the caller may delete
+    bool all{false};
+    bool confirm{false};                            // else NeedsConfirmation says what goes
+};
+struct EmptyReport {
+    uint64_t files{}, bytes{};
+    uint64_t kept{};                                // `all`: the caller sees these but may not delete them
+};
+EmptyReport empty(const Actor& actor, uint32_t vaultId, const EmptyAsk& ask);
+
+[[nodiscard]] nlohmann::json toJson(const Keep& keep);
+[[nodiscard]] nlohmann::json toJson(const Listing& listing);
+[[nodiscard]] nlohmann::json toJson(const RestoreReport& report);
+[[nodiscard]] nlohmann::json toJson(const EmptyReport& report);
+
+}

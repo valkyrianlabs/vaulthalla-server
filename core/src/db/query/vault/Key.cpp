@@ -338,6 +338,8 @@ constexpr const char* kSealedVersionsSql =
     "SELECT 'file' AS source, f.encrypted_with_key_version AS v FROM files f JOIN fs_entry fs ON f.fs_entry_id = fs.id "
     "  WHERE fs.vault_id = $1 AND f.encryption_iv IS NOT NULL AND f.encryption_iv <> '' "
     "UNION ALL SELECT 'recovery blob', key_version FROM recovery_blob WHERE vault_id = $1 AND key_version > 0 "
+    "UNION ALL SELECT 'trashed file', encrypted_with_key_version FROM files_trashed "
+    "  WHERE vault_id = $1 AND deleted_at IS NULL AND blob_id IS NULL AND encrypted_with_key_version > 0 "
     "UNION ALL SELECT 'provider version', key_version FROM upstream_object_version "
     "  WHERE vault_id = $1 AND gone_at IS NULL AND key_version IS NOT NULL AND key_version > 0 "
     "UNION ALL SELECT 'remote object', encrypted_with_key_version FROM remote_object_index "

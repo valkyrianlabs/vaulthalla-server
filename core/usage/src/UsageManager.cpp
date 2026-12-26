@@ -45,6 +45,7 @@ UsageManager::UsageManager() {
     registerBook(health_book::get(root_->weak_from_this()));
     registerBook(recovery_book::get(root_->weak_from_this()));
     registerBook(recovery_book::getSnapshot(root_->weak_from_this()));
+    registerBook(trash_book::get(root_->weak_from_this()));
     registerBook(role::get(root_->weak_from_this()));
     registerBook(permissions::get(root_->weak_from_this()));
     registerBook(setup::get(root_->weak_from_this()));

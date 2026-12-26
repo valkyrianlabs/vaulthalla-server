@@ -319,8 +319,8 @@ key) is a transfer re-sealed into the destination's uid.
 - **Plans** (`planFor`, `planOne`, `planAt`): Skip when the destination already is the version (current, same ETag
   or same IV + key version); Conflict for a directory, an open sync conflict or local changes not uploaded yet
   (baseline); `provider_copy` only for the same object key, ≤ 5 GiB, and sealed under the current key (or plaintext in
-  a plaintext-upstream vault); otherwise `provider_transfer`. Prune removals are `local_remove` (trash; the next sync
-  deletes upstream → delete marker).
+  a plaintext-upstream vault); otherwise `provider_transfer`. Prune removals are `local_remove` (the trash; when its
+  time is over a sync deletes upstream → delete marker).
 - **Restore** (`restore(engine, item, expectedSourceId, {accept_unverified, user_id, hooks})`): order is CAS precheck
   (stale → `conflict`, already that generation → `skipped`) → origin check (`UnverifiedVersion`) → pass lease
   (`PassBusy`) → price preflight (`recovery_restore`, worst case) → HEAD `?versionId` → verification → copy or

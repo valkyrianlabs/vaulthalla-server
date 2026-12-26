@@ -5,6 +5,7 @@
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/Entry.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "db/query/fs/Symlink.hpp"
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/ManifestApply.hpp"
@@ -162,8 +163,10 @@ Outcome create(const Ctx& c, const mf::Op& op) {
     const auto path = joinPath(parent->second, t.name);
     std::optional<uint64_t> inode;
     if (c.cache) inode = c.cache->assignInode(c.fuse(path));
-    const auto trash = op.kind == mf::OpKind::Restore ? Q::row(c.remote, op.uid) : std::nullopt;
-    if (op.kind == mf::OpKind::Restore && (!trash || !trash->trashed)) return Outcome::Skipped;
+    // A trash row of ours under its uid: what it restores, or a file sync took away here that the other writer has again.
+    auto trash = Q::row(c.remote, op.uid);
+    if (trash && !trash->trashed) trash.reset();
+    if (op.kind == mf::OpKind::Restore && !trash) return Outcome::Skipped;
     std::shared_ptr<vh::fs::model::file::Trashed> trashedFile;
     if (trash)
         for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
@@ -239,9 +242,12 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
     if (!cur) return Outcome::Applied;   // gone already
     if (op.kind == mf::OpKind::Purge) {
         if (!cur->trashed) return Outcome::Skipped;
-        for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
-            if (f && f->id == cur->id) c.engine->removeLocally(f);
-        db::query::fs::File::markTrashedFileDeleted(cur->id);
+        // Another writer's trash has let it go, and with it the bucket. What this server holds of it stays for its own time.
+        if (!db::query::fs::Trash::keepHere(cur->id)) {
+            for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
+                if (f && f->id == cur->id) c.engine->removeLocally(f);
+            db::query::fs::File::markTrashedFileDeleted(cur->id);
+        }
         db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.remote, op.uid); });
         return Outcome::Applied;
     }

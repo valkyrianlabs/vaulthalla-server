@@ -648,6 +648,7 @@ TEST_F(OpaqueLayoutTest, OpaqueRequestCountsMatchSpec01Section5) {
     // Delete: one DELETE of the object, then a publish.
     t = step([&] {
         fs::Filesystem::remove(v.engine->vaultPathToFusePath("/moved.txt"), superUser->id);
+        test_support::versioned::trashTimeIsOver(v.id());
         (void)pass(v);
     });
     EXPECT_EQ(t.objectDelete, 1u);

@@ -25,11 +25,14 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "ops/MirrorLeave.hpp"
 #include "ops/PeerPolicy.hpp"
+#include "ops/Trash.hpp"
 #include "ops/Users.hpp"
 #include "rbac/Mirrored.hpp"
 #include "rbac/PolicyEpoch.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "recovery/local/Versions.hpp"
+#include "sync/Local.hpp"
+#include "trash/Purge.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -1090,6 +1093,66 @@ TEST_F(MirrorSubmitDbTest, TheWireAnswersNotFoundToAnyoneButTheVaultsMirrorAndRe
 }
 
 // ---- versions on the mirror (wave 5 piece A) -------------------------------------------------------------------------
+
+// The trash of a mirror is its core's: a file waits here as long as it waits there, with its content on both, whatever
+// time, room or people on this side say, and comes back or goes with the core's restore or delete for good.
+TEST_F(MirrorSubmitDbTest, TheTrashOfAMirrorIsItsCoresAndHoldsTheContentHereToo) {
+    auto s = begin([](const EnginePtr& e) {
+        write(e, "/back.txt", "comes back");
+        write(e, "/gone.txt", "goes for good");
+    });
+    Wire wire(s);
+    followAll(wire, s);
+    receiveAll(s);
+    expectSettled(s);
+    const auto rows = [&](const uint32_t vault, const std::string& what) {
+        return one<int>("SELECT count(*) FROM files_trashed WHERE vault_id = " + std::to_string(vault) +
+                        " AND deleted_at IS NULL AND emptied_at IS NULL" + what);
+    };
+    coreChange(s, [](const EnginePtr& e) {
+        for (const auto* path : {"/back.txt", "/gone.txt"}) ops::fs::remove(superUser, e->vault->id, path);
+    });
+    followAll(wire, s);
+    expectSettled(s);
+    EXPECT_EQ(rows(s.mirrorId, " AND blob_id IS NOT NULL"), 2) << "the content waits here too";
+
+    const auto engine = runtime::Deps::get().storageManager->getEngine(s.mirrorId);
+    db::Transactions::exec("test_mirror_submit::age", [&](pqxx::work& txn) {
+        db::query::mirror::Log::markMirrorLocal(txn);
+        txn.exec("UPDATE files_trashed SET held_since = held_since - INTERVAL '2 years' WHERE vault_id = $1", pqxx::params{s.mirrorId});
+    });
+    trash::expire(*engine);
+    (void)trash::makeRoom(*engine, uintmax_t{1} << 60);
+    EXPECT_EQ(rows(s.mirrorId, " AND blob_id IS NOT NULL"), 2) << "neither time nor a full disk here";
+    const auto list = ops::trash::list(superUser, s.mirrorId);
+    ASSERT_EQ(list.items.size(), 2u);
+    EXPECT_TRUE(list.keep.managed_by);
+    EXPECT_FALSE(list.items.front().seconds_left) << "how long is the core's to say";
+    const auto id = list.items.front().id;
+    for (const auto& change : std::vector<std::function<void()>>{
+             [&] { (void)ops::trash::restore(superUser, s.mirrorId, {id}); },
+             [&] { (void)ops::trash::empty(superUser, s.mirrorId, {.ids = {id}, .confirm = true}); },
+             [&] { (void)ops::trash::setKeep(superUser, s.mirrorId, 7200, true); }}) {
+        std::string code;
+        try { change(); } catch (const ops::Refused& e) { code = e.code; }
+        EXPECT_EQ(code, "read_only");
+    }
+    EXPECT_EQ(rows(s.mirrorId, ""), 2);
+
+    coreChange(s, [](const EnginePtr& e) {
+        for (const auto& item : ops::trash::list(superUser, e->vault->id).items)
+            if (item.path == "/back.txt") (void)ops::trash::restore(superUser, e->vault->id, {item.id});
+            else (void)ops::trash::empty(superUser, e->vault->id, {.ids = {item.id}, .confirm = true});
+        (*std::make_shared<sync::Local>(e))();
+    });
+    followAll(wire, s);
+    receiveAll(s);
+    expectSettled(s);
+    EXPECT_EQ(rows(s.mirrorId, ""), 0);
+    EXPECT_EQ(pathsOf(s.mirrorId), corePaths(s));
+    EXPECT_TRUE(pathsOf(s.mirrorId).contains("/back.txt"));
+    EXPECT_FALSE(pathsOf(s.mirrorId).contains("/gone.txt"));
+}
 
 // The applier keeps the prior generation of what the core replaces, trashes or deletes, only while the mirror's setting
 // is on, bounded by it; the digest never moves for them and nothing of them is logged or submitted.

@@ -118,6 +118,8 @@ public:
     // piece B's submit path): it passes migration 165's backstop of a held vault. Nothing calls it on piece A's branch
     // but tests.
     static void markMirrorLocal(pqxx::work& txn);
+    // Ends that before `txn` does, when the rest of it is not such a change.
+    static void endMirrorLocal(pqxx::work& txn);
 };
 
 class Digests {

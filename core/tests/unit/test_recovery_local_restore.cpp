@@ -255,8 +255,8 @@ TEST_F(RecoveryLocalRestoreTest, MissingBlobsAndDestinationConflictsAreReportedN
     write("/m/dir-later.txt", "file");
     const auto snap = snapshot("/m");
     const auto lost = *member(snap.snapshot_id, "/m/lost.txt");
+    remove("/m/lost.txt");   // first: on its way to the trash a file's content would replace a missing blob
     std::filesystem::remove(store::open(store::vaultRef(*engine->vault), *lost.blob_id)->path);
-    remove("/m/lost.txt");
     remove("/m/dir-later.txt");
     mkdir("/m/dir-later.txt");   // a directory where the file goes
 

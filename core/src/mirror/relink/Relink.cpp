@@ -5,6 +5,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/fs/Entry.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/mirror/Pending.hpp"
 #include "db/query/mirror/Relink.hpp"
@@ -14,6 +15,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
+#include "fs/model/file/Trashed.hpp"
 #include "fs/tree_apply/TreeApply.hpp"
 #include "identities/Manager.hpp"
 #include "rbac/identities/User.hpp"
@@ -27,7 +29,10 @@
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 #include "rbac/Mirrored.hpp"
+#include "recovery/Store.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/Engine.hpp"
+#include "storage/Manager.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
@@ -565,12 +570,18 @@ std::optional<FileHere> relinkFileHere(const uint32_t vaultId, const std::string
     const auto at = ta::locate(vaultId, uid);
     if (!at) return std::nullopt;
     if (at->trashed) {
-        const auto b = vh::db::Transactions::exec("relink trash backing", [&](pqxx::work& txn) {
-            const auto r = txn.exec("SELECT backing_path, size_bytes FROM files_trashed WHERE id = $1", pqxx::params{at->id});
-            return r.empty() ? std::pair<std::string, uint64_t>{} : std::pair{r[0][0].as<std::string>(), r[0][1].as<uint64_t>()};
-        });
-        if (b.first.empty()) return std::nullopt;
-        return FileHere{.backing = b.first, .size = b.second};
+        const auto t = vh::db::query::fs::Trash::get(at->id);
+        if (!t) return std::nullopt;
+        if (t->blob_id)
+            if (const auto& manager = vh::runtime::Deps::get().storageManager)
+                if (const auto engine = manager->getEngine(vaultId); engine && engine->vault)
+                    if (const auto blob = vh::recovery::store::open(vh::recovery::store::vaultRef(*engine->vault), *t->blob_id);
+                        blob && blob->present)
+                        return FileHere{.backing = blob->path, .generation = blob->row.encryption_iv,
+                                        .key_version = blob->row.key_version, .size = t->size_bytes,
+                                        .content_hash = t->content_hash.value_or(""), .mime = t->mime_type};
+        if (t->backing_path.empty()) return std::nullopt;
+        return FileHere{.backing = t->backing_path, .size = t->size_bytes};
     }
     const auto file = std::dynamic_pointer_cast<vh::fs::model::File>(vh::db::query::fs::Entry::getFSEntryById(at->id));
     if (!file) return std::nullopt;

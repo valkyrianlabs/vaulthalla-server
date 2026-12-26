@@ -41,6 +41,8 @@
 #include "mirror/switching/Switch.hpp"
 #include "mirror/takeover/Takeover.hpp"
 #include "ops/PeerPolicy.hpp"
+#include "ops/Trash.hpp"
+#include "trash/Purge.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/permission/admin/Mirror.hpp"
@@ -297,6 +299,39 @@ TEST_F(MirrorTakeoverDbTest, AMirrorWhoseCoreIsGoneTakesOverWithItsPendingChange
     EXPECT_EQ(one<int>("SELECT count(*)::int FROM audit_event WHERE action = 'mirror.takeover' AND vault_id = " +
                        std::to_string(s.mirrorId)),
               1);
+    vh::mirror::access::linkChanged(corePeer, true);
+}
+
+// The vault's own time in the trash is the core's setting: whoever takes the vault over keeps to it, and what waits gets it
+// in full again.
+TEST_F(MirrorTakeoverDbTest, TheTrashKeepsTheVaultsTimeOnTheServerThatTakesOver) {
+    auto s = settledPair();
+    Wire wire(s);
+    coreChange(s, [](const EnginePtr& e) {
+        write(e, "/docs/waits.txt", "waits");
+        (void)ops::trash::setKeep(superUser, e->vault->id, 30 * 86400);
+    });
+    followAll(wire, s);
+    receiveAll(s);
+    coreChange(s, [](const EnginePtr& e) { ops::fs::remove(superUser, e->vault->id, "/docs/waits.txt"); });
+    followAll(wire, s);
+    expectSettled(s);
+    db::Transactions::exec("test_mirror_takeover::age", [&](pqxx::work& txn) {
+        mq::Log::markMirrorLocal(txn);
+        txn.exec("UPDATE files_trashed SET held_since = held_since - INTERVAL '40 days' WHERE vault_id = $1",
+                 pqxx::params{s.mirrorId});
+    });
+    vh::mirror::access::linkChanged(corePeer, false);
+    Down down;
+    (void)tk::take(s.mirrorId, vaultName(s), superUser->id, "admin", down);
+    EXPECT_EQ(ops::trash::keep(superUser, s.mirrorId).setting.value_or(0), 30 * 86400);
+    const auto engine = runtime::Deps::get().storageManager->getEngine(s.mirrorId);
+    trash::expire(*engine);
+    const auto items = ops::trash::list(superUser, s.mirrorId).items;
+    ASSERT_EQ(items.size(), 1u);
+    EXPECT_EQ(items[0].content, "here");
+    EXPECT_GT(items[0].seconds_left.value_or(0), 29 * 86400);
+    EXPECT_EQ(mirrorRow(s).digest, mq::Digests::recompute(s.mirrorId));
     vh::mirror::access::linkChanged(corePeer, true);
 }
 

@@ -436,7 +436,7 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const RemoteRef remote,
 
         // The remote index and the sync baselines: every o/<uid> object as Vaulthalla's own upload of its file.
         txn.exec(pqxx::prepped{"remote_object_index.delete_all"}, pqxx::params{remote.id});
-        for (const auto& f : input.files) {
+        const auto index = [&](const CutoverFile& f) {
             auto indexed = std::make_shared<::vh::fs::model::File>();
             indexed->path = "/" + f.object_key;
             indexed->size_bytes = f.plaintext_bytes;
@@ -450,6 +450,15 @@ LayoutMigration::CutoverOutcome LayoutMigration::cutover(const RemoteRef remote,
             indexed->updated_at = std::time(nullptr);
             const ::vh::sync::model::RemoteObject object(vaultId, indexed, "manifest");
             sync::RemoteObjectIndex::upsert(txn, remote, object);
+        };
+        for (const auto& f : input.trashed) {
+            index(f);
+            txn.exec("UPDATE files_trashed SET encryption_iv = $2, encrypted_with_key_version = $3, remote_etag = NULL "
+                     "WHERE id = $1 AND blob_id IS NULL AND deleted_at IS NULL",
+                     pqxx::params{f.file_id, f.to_generation, f.key_version});
+        }
+        for (const auto& f : input.files) {
+            index(f);
             txn.exec("INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag, "
                      "  remote_size_bytes, remote_content_hash, remote_id, synced_at) "
                      "SELECT $1, $2, $3, $4, $5, $4, $3, $6, now() WHERE EXISTS (SELECT 1 FROM files WHERE fs_entry_id = $1) "

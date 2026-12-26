@@ -772,6 +772,21 @@ struct convert<SharingConfig> {
 };
 
 template<>
+struct convert<TrashConfig> {
+    static Node encode(const TrashConfig& rhs) {
+        Node node;
+        node["keep_hours"] = rhs.keep_hours;
+        return node;
+    }
+
+    static bool decode(const Node& node, TrashConfig& rhs) {
+        if (!node.IsMap()) return false;
+        rhs.keep_hours = node["keep_hours"].as<unsigned int>(24);
+        return true;
+    }
+};
+
+template<>
 struct convert<LockboxConfig> {
     static Node encode(const LockboxConfig& rhs) {
         Node node;

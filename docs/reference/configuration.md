@@ -485,6 +485,16 @@ for them. Passes run on threads of their own (`max_concurrent_passes` of them), 
 operation needs. Operations mostly wait on the network, so one worker per CPU core is the default. Both are read at
 startup. More workers need more database connections: see `database.pool_size`.
 
+## Trash
+
+::docs-table[Trash]{#trash-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `trash.keep_hours` | `24` | How long a deleted or replaced file can be restored, 1 to 8760 (a year), in vaults without a time of their own (`vh trash keep`). |
+| `auditing.files_trashed.retention_days` | `60` | How long the record of a file is kept that has left the trash, at least 7. |
+
+Applies immediately, also to files that are in the trash already. See [The Trash](/vaults/trash).
+
 ## Vault Deletion
 
 ::docs-table[Vault deletion]{#vault-deletion-keys kind="fields" from="config:"}

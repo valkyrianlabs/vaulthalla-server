@@ -26,6 +26,7 @@
 #include "mirror/submit/Local.hpp"
 #include "mirror/versions/Versions.hpp"
 #include "recovery/local/Versions.hpp"
+#include "trash/Hold.hpp"
 #include "mirror/submit/Submit.hpp"
 #include "ops/Error.hpp"
 #include "paths.h"
@@ -1101,6 +1102,33 @@ std::vector<vh::recovery::local::versions::Pending> keepVersions(const Run& r,
     return kept;
 }
 
+// A file the core trashes: this server's copy of its content stays with the trash row, until the core's log ends it. The core
+// has its own; this one is for the day this server takes the vault over.
+std::vector<vh::trash::Hold> holdTrashed(const Run& r) {
+    std::vector<vh::trash::Hold> held;
+    if (!r.target.engine) return held;
+    for (const auto& c : r.batch->changes) {
+        if (c.type != "file" || c.revert || c.aside || c.outcome != Outcome::Trashed) continue;
+        const auto it = r.before.find(c.uid);
+        if (it == r.before.end() || !it->second.located || it->second.located->trashed ||
+            it->second.located->kind != ta::Located::Kind::File)
+            continue;
+        const auto prior = db::query::fs::File::getFileById(it->second.located->id);
+        if (!prior) continue;
+        if (prior->object_uid)   // contents that never arrived here
+            if (const auto waiting = mq::PendingContents::get(r.vaultId, *prior->object_uid);
+                waiting && waiting->generation == it->second.located->generation)
+                continue;
+        try {
+            held.push_back(vh::trash::Hold::stage(*r.target.engine, *prior));
+        } catch (const std::exception& e) {
+            log::Registry::sync()->warn("[MirrorApply] Vault {}: a file the core trashed is not kept here: {}", r.vaultId,
+                                        e.what());
+        }
+    }
+    return held;
+}
+
 // `removes`: the change takes the entry away. New content leaves a reader of the mount on the version it opened (a
 // read stream, fuse/WorkingCopies.hpp), so only a working copy holds a replacement back; without the entry its next
 // read fails, so a removal waits for readers too.
@@ -1177,11 +1205,15 @@ Result run(const uint32_t vaultId, const TreePage* page, const LogGroup* group, 
     if (group)
         if (const auto policy = vh::mirror::versions::policyFor(vaultId)) kept = keepVersions(r, *policy);
 
+    auto held = group ? holdTrashed(r) : std::vector<vh::trash::Hold>{};
+
     Committed done;
     try {
         done = db::Transactions::exec("mirror::apply", [&](pqxx::work& txn) {
             for (auto& k : kept) k.attach(txn);
-            return applyInTransaction(txn, r);
+            auto out = applyInTransaction(txn, r);
+            for (auto& h : held) h.note(txn);
+            return out;
         });
     } catch (const Halt& h) {
         if (!h.state.empty()) {
@@ -1199,6 +1231,7 @@ Result run(const uint32_t vaultId, const TreePage* page, const LogGroup* group, 
         return out;
     }
     for (auto& k : kept) k.committed();
+    for (auto& h : held) h.committed();
     vh::db::query::fs::DirectoryTier::changed();   // folders may have moved or gone
     afterCommit(r, done.effects);
     // The first copy is complete: the write gate's reason changes (mirror_first_copy no more) before this returns.

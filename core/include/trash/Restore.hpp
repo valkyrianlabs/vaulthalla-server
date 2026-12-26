@@ -1,0 +1,43 @@
+#pragma once
+
+#include "fs/Fwd.hpp"
+#include "rbac/identities/Fwd.hpp"
+#include "storage/Fwd.hpp"
+
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+// A file back out of the trash.
+namespace vh::trash {
+
+// Where a trashed file's content can come from now, by what the database and this disk say. No request.
+struct Source {
+    bool here{false};                     // on this server: a restore costs nothing
+    const storage::Remote* bucket{};      // else the one to read it from
+    std::string archived{};               // the storage class it is archived in there, which has to be restored first
+    bool stays_in_bucket{false};          // it comes back as a file whose content is only in the bucket: others there are
+                                          // too, or it is archived (nothing downloads it until a person has it restored)
+    [[nodiscard]] bool any() const { return here || bucket; }
+};
+[[nodiscard]] Source sourceOf(const storage::Engine& engine, const fs::model::file::Trashed& file);
+
+struct Restored {
+    uint32_t id{};                        // the file's entry
+    std::filesystem::path path{};         // where it is now: beside the file that has its name, when one does
+    bool renamed{false};
+    bool only_in_bucket{false};
+    std::string archived{};               // and archived there, in this storage class
+};
+
+// Puts the file back where it was, in its folders (made again if they are gone), as the file it was: its object in the
+// buckets is named again and nothing is sent. Content that has to come from a bucket is fetched first (metered; it throws
+// what a read throws). The name is in use: "name (restored).ext". Throws ops::Conflict when the file doesn't wait any more or
+// something that isn't a folder is in the way, ops::Refused "trash_content_gone" when nobody holds its content.
+[[nodiscard]] Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& file,
+                               const std::shared_ptr<rbac::identities::User>& user);
+
+}

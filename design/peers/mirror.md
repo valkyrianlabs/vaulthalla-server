@@ -640,7 +640,8 @@ without waiting for review); each is listed for confirmation in the hand-off:
   piece A proves delivered keys). Unknown ops (`history`) stop it as `mirror_unknown_op`.
 - **Vault settings** (`op = vault`, and the baseline's vault document on the first page): name (unless another vault
   here holds it), description, quota and owner (mapped) applied, the whole document recorded in
-  `mirror_vault.vault_state`; its sync and recovery policies are never acted on (remote sync runs on the core only).
+  `mirror_vault.vault_state`; its sync and recovery policies are never acted on (remote sync runs on the core only),
+  except that the time files stay in the trash becomes the vault's own setting when this server takes it over.
   After the commit the engine is rebuilt (`storage::Manager::updateVault`).
 - **Expired:** `{expired: true}` (below retention, the baseline gone before the copy finished) or `not_found` (the core
   no longer mirrors the vault with this server) stops the vault as `expired` (`mirror_log_expired`,

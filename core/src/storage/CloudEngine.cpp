@@ -2,6 +2,7 @@
 #include "storage/ObjectHeaders.hpp"
 #include "storage/Remote.hpp"
 #include "crypto/SecretKey.hpp"
+#include "trash/Purge.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "storage/s3/Controller.hpp"
 #include "storage/s3/ETagProof.hpp"
@@ -172,6 +173,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f) c
     const auto backingPath = resolvedBackingPath(*this, f);
     if (!fs::exists(backingPath) || !fs::is_regular_file(backingPath))
         throw std::runtime_error("[CloudStorageEngine] Invalid file: " + f->path.string());
+    vh::trash::keepBeforeOverwrite(*this, remote, makeAbsolute(f->path).generic_string());
 
     const fs::path s3Key = objectKeyOf(*f);
     const auto backingSize = fs::file_size(backingPath);
@@ -215,6 +217,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, c
     remote.requireWrite("upload");
     if (buffer.empty()) throw std::invalid_argument("[CloudStorageEngine] Buffer for upload cannot be empty");
     if (!f) throw std::invalid_argument("[CloudStorageEngine] Invalid file or buffer for upload");
+    vh::trash::keepBeforeOverwrite(*this, remote, makeAbsolute(f->path).generic_string());
 
     if (!s3Vault()->encrypt_upstream) {
         const auto key = objectKeyOf(*f);
@@ -856,7 +859,7 @@ void CloudEngine::purge(const fs::path& rel_path) const {
     // Before anything goes locally: a purge a bucket can't take leaves every copy as it is.
     for (const auto& remote : remotes_) remote->requireWrite("delete");
     const auto key = objectKeyForPath(rel_path);   // before the row goes: opaque_v1 resolves the uid through it
-    removeLocally(rel_path);
+    discardLocally(rel_path);
     for (const auto& remote : remotes_) removeRemoteKey(*remote, key, rel_path);
 }
 

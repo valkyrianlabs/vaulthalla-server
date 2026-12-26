@@ -44,7 +44,7 @@ The macOS server never mounts vaults. Finder access comes from Vaulthalla Deskto
 | Upload a file | `vh fs put <vault> <local-file> <path> [--overwrite]` | Stores nothing unless the whole file arrives. `--overwrite` replaces an existing file and needs Overwrite on it. |
 | Create a folder | `vh fs mkdir <vault> <path>` | Creates one folder in an existing one. |
 | Move or rename | `vh fs mv <vault> <from> <to>` | Never replaces an entry at the destination. |
-| Delete | `vh fs rm <vault> <path> [--recursive]` | Moves a file to the vault's trash, from where it can be restored. A folder that isn't empty needs `--recursive`. |
+| Delete | `vh fs rm <vault> <path> [--recursive]` | Moves a file to the vault's [trash](/vaults/trash), from where `vh trash restore` brings it back. A folder that isn't empty needs `--recursive`. |
 
 `mkdir`, `mv` and `rm` do what the web console's folder, move, rename and delete actions do, with the same permissions and audit events.
 

@@ -262,13 +262,29 @@ def run(build: Path, *, keep: bool = False, out: Path | None = None) -> tuple[bo
             report.check(f"1: {who}'s change journal holds creates, updates, renames, moves and deletes",
                          all(kinds.get(k, 0) > 0 for k in ("create", "update", "rename", "move", "delete")),
                          json.dumps(kinds))
-        # trash and restore: B restores what A trashed before A's pass purges it is not possible on a cloud vault
-        # (the trash is purged at the start of the trashing node's next pass), so the restore is the trashing node's
+        # The trash: a deleted file waits on the node that deleted it, passes or not, and comes back on both. Deleted
+        # for good, its object stays in the shared bucket for the orphan collection.
         pair.a_sh("rm M/Keep/trash2.txt")
-        report.check("1: A's trash row exists until its pass", _sql(a, f"SELECT count(*) FROM files_trashed WHERE "
-                                                                    f"vault_id = {va} AND deleted_at IS NULL") != "0")
         ta, _ = pair.converged("1 trash")
         report.check("1: the trashed file is gone on both", "/Keep/trash2.txt" not in ta)
+        waits = (f"SELECT id FROM files_trashed WHERE vault_id = {va} AND path LIKE '%/trash2.txt' "
+                 f"AND deleted_at IS NULL AND emptied_at IS NULL")
+        trash_id = _sql(a, waits)
+        report.check("1: it still waits in A's trash after the passes", trash_id != "")
+        a.vh("trash", "restore", str(va), trash_id)
+        ta, _ = pair.converged("1 restore from the trash")
+        report.check("1: restored, it is back on both", "/Keep/trash2.txt" in ta)
+        trash2_uid = _sql(a, f"SELECT f.object_uid FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id WHERE "
+                             f"e.vault_id = {va} AND e.path = '/Keep/trash2.txt'")
+        fake.clear_requests()
+        pair.a_sh("rm M/Keep/trash2.txt")
+        a.vh("trash", "empty", str(va), _sql(a, waits), "--yes")
+        pair.converged("1 deleted for good")
+        report.check("1: deleted for good, A remembered it for the orphan collection and sent no DELETE",
+                     object_key(trash2_uid) in _sql(a, f"SELECT object_key FROM manifest_shared_purge "
+                                                       f"WHERE vault_id = {va}").split()
+                     and not [r for r in fake.requests() if r.get("method") == "DELETE"
+                              and str(r.get("key", "")).startswith("o/")])
 
         # ------------------------------------------------------------------ 2. the conflict table, with real files
         print("vhh drill mirror: the conflict table", flush=True)
@@ -380,11 +396,9 @@ def run(build: Path, *, keep: bool = False, out: Path | None = None) -> tuple[bo
         report.check("6: the edit beats the delete on both", ta.get("/Keep/race.txt") is not None)
         report.check("6: no remote DELETE of an object from either node's shared trash purge", not deletes,
                      json.dumps(deletes[:5]))
-        purged = _sql(a, f"SELECT object_key FROM manifest_shared_purge WHERE vault_id = {va}").split()
-        report.check("6: A remembered its local purge (beside its earlier shared purges) for the orphan collection "
-                     "(deleted after 7 days only, and only if no root names it: B's edit names it again)",
-                     object_key(race_uid) in purged,
-                     json.dumps(purged[:5]))
+        report.check("6: nothing of it waits in A's trash: the file is live again",
+                     _sql(a, f"SELECT count(*) FROM files_trashed WHERE vault_id = {va} AND object_uid = '{race_uid}' "
+                             f"AND deleted_at IS NULL AND emptied_at IS NULL") == "0")
         report.check("6: the object is still in the bucket", fake.current(bucket.name, object_key(race_uid)) is not None,
                      race_uid[:8])
 

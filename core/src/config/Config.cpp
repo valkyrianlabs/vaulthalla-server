@@ -157,6 +157,14 @@ Config& Config::operator=(Config&&) noexcept = default;
                 throw std::invalid_argument(std::string("config.yaml: ") + e.what());
             }
         }
+        if (auto node = root["trash"]) {
+            YAML::convert<TrashConfig>::decode(node, cfg.trash);
+            try {
+                validateTrash(cfg.trash);
+            } catch (const std::invalid_argument& e) {
+                throw std::invalid_argument(std::string("config.yaml: ") + e.what());
+            }
+        }
         if (auto node = root["vaults"]) YAML::convert<VaultsConfig>::decode(node, cfg.vaults);
         if (auto node = root["email"]) YAML::convert<EmailConfig>::decode(node, cfg.email);
         if (auto node = root["operator_emails"]) YAML::convert<OperatorEmailsConfig>::decode(node, cfg.operator_emails);
@@ -263,6 +271,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("stats_snapshots", stats_snapshots);
         put("sharing", sharing);
         put("lockbox", lockbox);
+        put("trash", trash);
         put("vaults", vaults);
         put("email", email);
         put("operator_emails", operator_emails);
@@ -301,6 +310,7 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"services", c.services},
             {"stats_snapshots", c.stats_snapshots},
             {"sharing", c.sharing},
+            {"trash", c.trash},
             {"vaults", c.vaults},
             {"email", c.email},
             {"operator_emails", c.operator_emails},
@@ -329,6 +339,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         j.at("services").get_to(c.services);
         if (j.contains("stats_snapshots")) j.at("stats_snapshots").get_to(c.stats_snapshots);
         j.at("sharing").get_to(c.sharing);
+        if (j.contains("trash")) j.at("trash").get_to(c.trash);
         if (j.contains("vaults")) j.at("vaults").get_to(c.vaults);
         // Pre-#164 spelling from API clients: s3_gateway.default_remote_* when vaults.s3.* doesn't name the key.
         if (j.contains("s3_gateway") && j.at("s3_gateway").is_object()) {
@@ -349,6 +360,15 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (j.contains("logging")) j.at("logging").get_to(c.logging);
         j.at("dev").get_to(c.dev);
         if (j.contains("transfer")) j.at("transfer").get_to(c.transfer);
+    }
+
+    void to_json(nlohmann::json &j, const TrashConfig &c) { j = {{"keep_hours", c.keep_hours}}; }
+
+    void from_json(const nlohmann::json &j, TrashConfig &c) {
+        TrashConfig next = c;
+        if (j.contains("keep_hours")) j.at("keep_hours").get_to(next.keep_hours);
+        validateTrash(next);
+        c = next;
     }
 
     void to_json(nlohmann::json &j, const WebsocketConfig &c) {
@@ -1392,6 +1412,11 @@ Config& Config::operator=(Config&&) noexcept = default;
              "default_expiry_days must be 1 to max_expiry_days");
         need(c.sealed_retention_days >= 1 && c.sealed_retention_days <= 90, "sealed_retention_days must be 1 to 90");
         need(c.max_active_per_user >= 1 && c.max_active_per_user <= 10000, "max_active_per_user must be 1 to 10000");
+    }
+
+    void validateTrash(const TrashConfig &c) {
+        if (c.keep_hours < 1 || c.keep_hours > 8760)
+            throw std::invalid_argument("trash: keep_hours must be 1 to 8760");
     }
 
     void validateTransfer(const TransferConfig &c) {

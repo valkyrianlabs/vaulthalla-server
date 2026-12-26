@@ -243,6 +243,8 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
         {"upstream.bucket.lifecycle.set", "needs a provider bucket"},
         {"storage.vault.remove", "covered by ATargetBoundGrantBindsTheExactAction"},
         {"recovery.point.delete", "needs a recovery point"},
+        {"trash.empty", "needs a file in a vault's trash (TrashTest)"},
+        {"trash.keep.set", "only for less time than now (TrashTest)"},
         {"vault.recovery.suspend", "needs a versioned provider bucket"},
         {"vault.recovery.update", "only when the provider would delete history sooner: needs a provider bucket "
                                   "(RecoveryB2Test.DeletingProviderHistoryIsADataDestroyStepUp)"},
