@@ -9,6 +9,7 @@
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/LocalSpace.hpp"
+#include "db/query/vault/BucketCapability.hpp"
 #include "fs/model/Directory.hpp"
 #include "fs/model/File.hpp"
 #include "fs/Filesystem.hpp"
@@ -673,6 +674,13 @@ S3CostEstimate Planner::estimateS3Cost(const std::vector<Action>& plan, const bo
                                       const storage::CloudEngine* engine) {
     S3CostEstimate estimate;
     bool mutatesRemoteIndex = false;
+    auto asksFirst = [&, known = std::optional<bool>{}]() mutable {
+        if (!known)
+            known = engine && engine->vault && engine->vault->id &&
+                    !vl::vaultfmt::manifest::sendsPreconditions(
+                        vh::db::query::vault::BucketCapability::get(engine->onlyRemote().ref()).capability);
+        return *known;
+    };
 
     for (const auto& action : plan) {
         switch (action.type) {
@@ -687,8 +695,9 @@ S3CostEstimate Planner::estimateS3Cost(const std::vector<Action>& plan, const bo
             } else {
                 ++estimate.put_requests;
             }
-            // Readable names: a look at what a large upload, or one over an object, takes the place of (storage::Over).
-            if (!opaque && (action.remote || (action.local && action.local->size_bytes >= storage::s3::Controller::MIN_PART_SIZE)))
+            // Readable names: a look at what an upload takes the place of, but where the bucket checks it (storage::Over).
+            if (!opaque && (action.remote || (action.local && action.local->size_bytes >= storage::s3::Controller::MIN_PART_SIZE) ||
+                            asksFirst()))
                 ++estimate.head_requests;
             mutatesRemoteIndex = true;
             break;
@@ -704,6 +713,7 @@ S3CostEstimate Planner::estimateS3Cost(const std::vector<Action>& plan, const bo
             break;
         case ActionType::DeleteRemote:
             ++estimate.delete_requests;
+            if (!opaque) ++estimate.head_requests;   // whether it is still the one that is meant
             mutatesRemoteIndex = true;
             break;
         case ActionType::DeleteLocal:

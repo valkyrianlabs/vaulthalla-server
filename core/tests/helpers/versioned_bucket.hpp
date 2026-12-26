@@ -220,6 +220,7 @@ public:
     std::atomic<bool> blockBodies{false};  // a GET stops after its first 16 KiB until released or cancelled the same way
     std::atomic<bool> failPuts{false};     // uploads throw before metering
     std::function<void(const std::string& key)> beforePut{};   // on the uploading thread, before a file or buffer is stored; set it first
+    std::function<void(const std::string& key)> beforeGet{};   // on the downloading thread; the same
     std::atomic<bool> md5Etags{false};     // S3 MD5 ETags (see the header comment)
     mutable std::atomic<bool> corruptNextPut{false};  // the next buffer or file PUT stores (and answers for) other bytes
     std::atomic<bool> refuseDeletes{false};  // every DELETE answers 403 AccessDenied
@@ -575,6 +576,7 @@ public:
     void downloadToBuffer(const std::filesystem::path& key, std::vector<uint8_t>& out) const override {
         audit(Op::Get, storage::s3::RequestOp::Get, key.string());
         recordRequest(RequestKind::Get);
+        if (beforeGet) beforeGet(key.string());
         std::vector<uint8_t> body;
         {
             std::scoped_lock lock(mutex_);

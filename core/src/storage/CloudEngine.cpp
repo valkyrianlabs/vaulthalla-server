@@ -26,6 +26,7 @@
 #include "concurrency/ThreadPoolManager.hpp"
 #include "concurrency/ThreadPool.hpp"
 #include "fs/Filesystem.hpp"
+#include "fuse/WorkingCopies.hpp"
 #include "runtime/Deps.hpp"
 #include "config/Registry.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -424,7 +425,7 @@ void CloudEngine::putContent(const Remote& remote, const std::string& key, const
     const auto partSize = single ? 0 : uploadPartSize(bytes.size(), s3Vault()->encrypt_upstream);
     const auto expected = s3::etag::of(bytes, partSize);
     if (bound) {
-        if (!single || (!bound->conditions && bound->over.etag)) bound->look();
+        if (!single || !bound->conditions) bound->look();
         bound->sending(expected);
     }
     if (bound && bound->conditions && single)
@@ -562,15 +563,17 @@ std::shared_ptr<File> CloudEngine::downloadFile(const Remote& remote, const fs::
     return downloadFileWithRemoteMetadata(remote, rel_path, nullptr);
 }
 
-std::shared_ptr<File> CloudEngine::downloadFile(const Remote& remote, const std::shared_ptr<File>& remoteFile) {
+std::shared_ptr<File> CloudEngine::downloadFile(const Remote& remote, const std::shared_ptr<File>& remoteFile,
+                                                const std::optional<std::string>& expectedSourceId) {
     if (!remoteFile) throw std::invalid_argument("[CloudStorageEngine] Cannot download null remote file");
-    return downloadFileWithRemoteMetadata(remote, remoteFile->path, remoteFile);
+    return downloadFileWithRemoteMetadata(remote, remoteFile->path, remoteFile, expectedSourceId);
 }
 
 std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
     const Remote& remote,
     const fs::path& rel_path,
-    const std::shared_ptr<File>& remoteFile) {
+    const std::shared_ptr<File>& remoteFile,
+    const std::optional<std::string>& expectedSourceId) {
     std::vector<uint8_t> buffer;
     if (opaqueLayout() && remoteFile && remoteFile->object_uid)
         remote.controller()->downloadToBuffer(vl::vaultfmt::keys::contentKey(*remoteFile->object_uid), buffer);
@@ -601,6 +604,7 @@ std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
             .engine = shared_from_this(),
             .user = owner,
             .overwrite = true,
+            .expected_source_id = expectedSourceId,
             .version_reason = recovery::local::Reason::Download,
             .mtime = mtime
         });
@@ -610,7 +614,8 @@ std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
     return f;
 }
 
-std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, const std::shared_ptr<File>& listed) {
+std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, const std::shared_ptr<File>& listed,
+                                                      const std::optional<std::string>& expectedSourceId) {
     if (!listed) throw std::invalid_argument("[CloudStorageEngine] Cannot index null remote file");
     auto remoteFile = listed;
     if (opaqueLayout() && listed->object_uid && (listed->encryption_iv.empty() || listed->encrypted_with_key_version == 0)) {
@@ -631,6 +636,7 @@ std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, cons
     const auto rel_path = makeAbsolute(remoteFile->path);
     auto indexed = db::query::fs::File::getFileByPath(vault->id, rel_path);
     const bool existed = indexed != nullptr;
+    auto expected = expectedSourceId;
     if (!indexed) {
         indexed = Filesystem::createFile({
             .path = rel_path,
@@ -638,14 +644,23 @@ std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, cons
             .buffer = {},
             .engine = shared_from_this(),
             .user = owner,
-            .overwrite = true
+            .overwrite = true,
+            .expected_source_id = expected
         });
+        if (expected) expected = generationOf(*indexed).sourceId();
     }
 
     // Under the file's content lock with the row re-read: a seal or overwrite that renamed new bytes over the backing
     // file since the lookup would otherwise be retained (linked) under the old IV, then dropped as "index-only".
     std::scoped_lock contentLock(Filesystem::contentWriteMutex(indexed->id));
     if (auto fresh = db::query::fs::File::getFileById(indexed->id)) indexed = std::move(fresh);
+    else if (expected) throw ContentConflict("The file was removed meanwhile");
+    if (expected) {
+        if (indexed->path != rel_path || generationOf(*indexed).sourceId() != *expected)
+            throw ContentConflict("The file changed meanwhile");
+        if (indexed->inode && vh::fuse::WorkingCopies::instance().isOpen(*indexed->inode))
+            throw ContentConflict("The file is open through the mounted filesystem");
+    }
     // The local copy this download replaces (cache strategy: index-only), when it holds other content.
     std::optional<File> replaced;
     if (existed && !(remoteFile->encryption_iv == indexed->encryption_iv &&

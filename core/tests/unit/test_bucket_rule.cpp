@@ -435,6 +435,56 @@ TEST_F(BucketRuleTest, AnUploadReplacesOnlyWhatThePassKnew) {
     v.bucket->beforePut = {};
 }
 
+// The same for a file nobody knew of there, which a pass that doesn't list can't see: with conditional writes and without.
+TEST_F(BucketRuleTest, ANewFileReplacesNothingSomebodyElsePutThere) {
+    for (const bool conditional : {true, false}) {
+        SCOPED_TRACE(conditional);
+        auto v = vault({{"/x.txt", "x"}}, Setting::Ask);
+        if (!conditional) {
+            v.bucket->conditionalPuts = VersionedBucket::ConditionalPuts::Reject501;
+            v.sql("UPDATE vault_remote SET manifest_publish = 'version_log', bucket_probe = '{}' WHERE vault_id = $1");
+        }
+        v.put("/report.txt", "from there");
+        v.write("/report.txt", "from here");
+        EXPECT_EQ(v.pass(false)->status, Status::STALLED);
+        EXPECT_EQ(v.there("/report.txt"), "from there");
+        EXPECT_EQ(v.here("/report.txt"), "from here");
+        (void)v.pass(false);
+        EXPECT_EQ(db::query::sync::Conflict::openForVault(v.id()).size(), 1u) << "the next pass knows of it";
+    }
+}
+
+// A download can take long, and what is saved here meanwhile stays.
+TEST_F(BucketRuleTest, TakingInAFileReplacesNothingSavedHereMeanwhile) {
+    auto v = vault({{"/x.txt", "x"}}, Setting::Ask);
+    v.put("/video.mov", "from there");
+    v.bucket->beforeGet = [&, done = false](const std::string& key) mutable {
+        if (key == "video.mov" && !std::exchange(done, true)) v.write("/video.mov", "from here");
+    };
+    (void)v.pass();
+    v.bucket->beforeGet = {};
+    EXPECT_EQ(v.here("/video.mov"), "from here");
+    EXPECT_EQ(v.there("/video.mov"), "from there");
+    (void)v.pass();
+    EXPECT_EQ(db::query::sync::Conflict::openForVault(v.id()).size(), 1u) << "the next pass knows of both";
+}
+
+TEST_F(BucketRuleTest, ARecordReplacesOnlyTheContentItWasMeantFor) {
+    auto v = vault({{"/x.txt", "x"}}, Setting::Auto, Strategy::Cache);
+    v.put("/x.txt", "from there");
+    const auto& remote = v.engine->onlyRemote();
+    ASSERT_TRUE(remote.relearnObject("/x.txt"));
+    const auto object = Index::getFile(v.ref(), "x.txt");
+    ASSERT_TRUE(object);
+    const auto old = storage::generationOf(*v.row("/x.txt")).sourceId();
+    v.write("/x.txt", "saved here");
+    EXPECT_THROW((void)v.engine->indexAndDeleteFile(remote, object, old), fs::ContentConflict);
+    EXPECT_THROW((void)v.engine->indexAndDeleteFile(remote, object, ""), fs::ContentConflict);
+    EXPECT_EQ(v.here("/x.txt"), "saved here");
+    (void)v.engine->indexAndDeleteFile(remote, object, storage::generationOf(*v.row("/x.txt")).sourceId());
+    EXPECT_EQ(v.here("/x.txt"), "(record)");
+}
+
 // Deleted or renamed while the upload was under way: the object is this server's own, not somebody's new file.
 TEST_F(BucketRuleTest, AnOwnUploadWithoutAFileIsNoNewFile) {
     auto v = vault({{"/x.txt", "x"}});
@@ -458,6 +508,31 @@ TEST_F(BucketRuleTest, ARenameLeavesAFormerNameThatSomebodyChanged) {
     v.sync();
     EXPECT_EQ(v.here("/b.txt") + "|" + v.there("/b.txt"), "old|old");
     EXPECT_EQ(v.here("/a.txt") + "|" + v.there("/a.txt"), "a new one there|a new one there");
+}
+
+// Changed there since the bucket was last listed.
+TEST_F(BucketRuleTest, ARenameAsksBeforeItDeletesTheFormerName) {
+    auto v = vault({{"/a.txt", "old"}});
+    v.put("/a.txt", "a new one there");
+    v.engine->rename("/a.txt", "/b.txt", superUser);
+    EXPECT_EQ(v.pass(false)->status, Status::STALLED);
+    EXPECT_EQ(v.there("/b.txt") + "|" + v.there("/a.txt"), "old|a new one there");
+    (void)v.pass(false);
+    EXPECT_EQ(v.here("/b.txt") + "|" + v.here("/a.txt"), "old|a new one there");
+}
+
+// Where objects are named after their files, one whose content isn't here can't be renamed: nothing could be sent.
+TEST_F(BucketRuleTest, ARecordCannotBeRenamed) {
+    auto v = vault({{"/x.txt", "x"}}, Setting::Auto, Strategy::Cache);
+    v.put("/folder/new.txt", "hello");
+    v.sync();
+    ASSERT_EQ(v.here("/folder/new.txt"), "(record)");
+    EXPECT_ANY_THROW(v.engine->rename("/folder/new.txt", "/other.txt", superUser));
+    EXPECT_ANY_THROW(v.engine->rename("/folder", "/moved", superUser));
+    v.sync();
+    EXPECT_EQ(v.here("/folder/new.txt"), "(record)");
+    EXPECT_EQ(v.here("/other.txt"), "-");
+    EXPECT_EQ(v.count("SELECT count(*) FROM file_lost l JOIN fs_entry e ON e.id = l.file_id WHERE e.vault_id = $1"), 0u);
 }
 
 // ---- a server restored from a backup -----------------------------------------------------------------------------------
@@ -506,6 +581,12 @@ TEST_F(BucketRuleTest, ARestoredServerTakesInWhatItPublishedLater) {
         EXPECT_EQ(v.here("/new.txt"), "later");
         EXPECT_EQ(v.here("/deleted.txt"), "-") << "its own later deletion";
         EXPECT_EQ(v.here("/theirs.txt"), setting == Setting::KeepLocal ? "y" : "-") << "deleted in the bucket directly";
+        // That deletion was this one: a file saved under the name since is followed or put back as any other.
+        v.write("/deleted.txt", "again");
+        v.sync();
+        v.drop("/deleted.txt");
+        v.sync();
+        EXPECT_EQ(v.here("/deleted.txt"), setting == Setting::KeepLocal ? "again" : "-");
         EXPECT_TRUE(db::query::sync::Conflict::openForVault(v.id()).empty());
     }
 }

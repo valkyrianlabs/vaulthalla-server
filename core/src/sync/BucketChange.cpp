@@ -87,7 +87,11 @@ Result replace(storage::CloudEngine& engine, const Change& c) {
     object->remote_etag = head->etag;
     FilePtr now;
     if (c.record_only) {
-        now = engine.indexAndDeleteFile(c.remote, object);
+        try {
+            now = engine.indexAndDeleteFile(c.remote, object, storage::generationOf(*c.previous).sourceId());
+        } catch (const fs::ContentConflict&) {
+            return later(c, "it changed here meanwhile");
+        }
     } else {
         std::vector<uint8_t> plaintext;
         try {
@@ -116,11 +120,15 @@ Result add(storage::CloudEngine& engine, const Change& c) {
     if (db::query::fs::File::getFileByPath(engine.vault->id, c.object->path))
         return later(c, "a file of that name was saved here meanwhile");
     FilePtr now;
-    if (c.record_only) {
-        now = engine.indexAndDeleteFile(c.remote, c.object);
-    } else {
-        if (const auto blocked = engine.selectedDownloadBlocked(c.remote, c.object)) throw *blocked;
-        now = engine.downloadFile(c.remote, c.object);
+    try {
+        if (c.record_only) {
+            now = engine.indexAndDeleteFile(c.remote, c.object, "");
+        } else {
+            if (const auto blocked = engine.selectedDownloadBlocked(c.remote, c.object)) throw *blocked;
+            now = engine.downloadFile(c.remote, c.object, "");
+        }
+    } catch (const fs::ContentConflict&) {   // a download can take long
+        return later(c, "a file of that name was saved here meanwhile");
     }
     if (now)
         tasks::recordBaseline(c.remote.ref(), tasks::at(engine, model::Baseline::afterDownload(*now, *c.object), now->path));

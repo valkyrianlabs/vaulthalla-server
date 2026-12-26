@@ -119,7 +119,7 @@ void upsertBaselineTxn(pqxx::work& txn, const RemoteRef remote, const Baseline& 
         txn.exec("DELETE FROM sync_left WHERE remote_id = $1 AND object_key = $2", pqxx::params{remote.id, *b.object_key});
         // Both sides have this content now, so what was on its way is there.
         if (b.content_hash)
-            txn.exec("DELETE FROM sync_sent WHERE remote_id = $1 AND object_key = $2 AND content_hash IN ($3, 'vh-published')",
+            txn.exec("DELETE FROM sync_sent WHERE remote_id = $1 AND object_key = $2 AND content_hash IN ($3, 'vh-published', 'vh-removed')",
                      pqxx::params{remote.id, *b.object_key, *b.content_hash});
     }
     txn.exec(R"SQL(

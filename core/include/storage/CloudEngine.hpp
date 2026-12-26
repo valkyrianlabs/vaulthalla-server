@@ -183,8 +183,11 @@ namespace vh::storage {
             std::optional<std::string> contentHash = std::nullopt) const;
 
         std::shared_ptr<vh::fs::model::File> downloadFile(const Remote &remote, const std::filesystem::path &rel_path);
+        // expectedSourceId (here and below): the content that may be replaced here, "" for none (no such file). Anything
+        // else by then: fs::ContentConflict, and nothing is changed.
         std::shared_ptr<vh::fs::model::File> downloadFile(const Remote &remote,
-                                                          const std::shared_ptr<vh::fs::model::File> &remoteFile);
+                                                          const std::shared_ptr<vh::fs::model::File> &remoteFile,
+                                                          const std::optional<std::string> &expectedSourceId = std::nullopt);
 
         std::vector<uint8_t> downloadToBuffer(const Remote &remote, const std::filesystem::path &rel_path) const;
         [[nodiscard]] std::vector<uint8_t> decryptRemotePayload(const Remote &remote,
@@ -200,7 +203,8 @@ namespace vh::storage {
 
         // Records a remote object as a local row without a local copy; returns the row as written.
         std::shared_ptr<vh::fs::model::File> indexAndDeleteFile(const Remote &remote,
-                                                                const std::shared_ptr<vh::fs::model::File> &remoteFile);
+                                                                const std::shared_ptr<vh::fs::model::File> &remoteFile,
+                                                                const std::optional<std::string> &expectedSourceId = std::nullopt);
 
         // Writes the KEV1 envelopes still missing for the key versions this engine holds (vault/RecoveryEnvelopes.hpp;
         // no request when the vault has no usable recovery recipient) and, when it wrote any, requests a manifest
@@ -434,7 +438,8 @@ namespace vh::storage {
 
         std::shared_ptr<vh::fs::model::File> downloadFileWithRemoteMetadata(const Remote &remote,
             const std::filesystem::path &rel_path,
-            const std::shared_ptr<vh::fs::model::File> &remoteFile);
+            const std::shared_ptr<vh::fs::model::File> &remoteFile,
+            const std::optional<std::string> &expectedSourceId = std::nullopt);
 
         [[nodiscard]] RemoteEncryptionContext resolveRemoteEncryptionContext(const Remote &remote,
             const std::filesystem::path &rel_path,

@@ -26,6 +26,9 @@ object is never deleted. Both changed: the conflict setting.** Which kind of buc
   object was that both sides agreed on.
 - **Noticing**: `Cloud::listingDue`: hourly up to `kListedHourlyUpTo` objects, daily above, `rsync.list_every_seconds` overrides, not while
   event-driven sync is in order. Costs come out of the pass's request budget.
+- **Nor does anything else act on what a pass only remembers**: the object under a file's former name is asked about (HEAD) before
+  it is deleted (`sync/tasks/Delete.cpp`), and what is taken in replaces only the content the plan knew here (`expectedSourceId`).
+  Otherwise the pass stalls or leaves it, and the next one decides.
 - **Uploads never go over something unseen**: `storage::Over{etag}` (`storage/Over.hpp`): If-Match, or a HEAD first where the provider
   has no conditional writes. A lost race is `Later`, not a failure.
 - **Another bucket**: `Cloud::requireSameBucket(plan)`: known objects are gone and the vault's own index
