@@ -6,6 +6,7 @@
 #include "db/query/fs/Directory.hpp"
 #include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Conflict.hpp"
+#include "db/query/sync/Event.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/ops/file.hpp"
 #include "ops/BucketRule.hpp"
@@ -256,6 +257,24 @@ TEST_F(BucketRuleTest, OneCheckOfTheBucketIsOneEvent) {
     v.write("/both.txt", "from here, and later");
     v.write("/mine.txt", "new");
     v.sql("UPDATE vault_remote SET listed_at = NULL WHERE vault_id = $1");
+    using What = sync::bucket_change::Change::What;
+    std::map<std::string, std::pair<What, bool>> seen;   // what each is handed on as, and whether it changed here too
+    const auto planned = std::make_shared<sync::Cloud>(v.engine);
+    planned->event = std::make_shared<sync::model::Event>();
+    planned->event->vault_id = v.id();
+    planned->event->timestamp_begin = std::time(nullptr);
+    db::query::sync::Event::create(planned->event);
+    planned->initBins();
+    for (const auto& a : planned->planPass()) {
+        if (a.type == sync::model::ActionType::EnsureDirectories || (a.type == sync::model::ActionType::Upload && !a.overrules)) continue;
+        const auto change = planned->changeOf(a);
+        seen[change.key] = {change.what, change.changed_here};
+    }
+    planned->clearBins();
+    EXPECT_EQ(seen, (std::map<std::string, std::pair<What, bool>>{{"/edited.txt", {What::Replaced, false}},
+                                                                 {"/deleted.txt", {What::Removed, false}},
+                                                                 {"/both.txt", {What::Overruled, true}},
+                                                                 {"/new.txt", {What::Added, false}}}));
     const auto task = std::make_shared<sync::Cloud>(v.engine);
     (*task)();
     EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message << task->event->stall_reason;

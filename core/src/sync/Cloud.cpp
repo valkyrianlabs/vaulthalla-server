@@ -946,6 +946,7 @@ bucket_change::Change Cloud::changeOf(const Action& action) const {
             .key = db::encoding::to_utf8_string(action.key.rel),
             .previous = action.local,
             .object = action.remote,
+            .changed_here = action.changed_here,
             .record_only = action.type == ActionType::IndexRemoteOnly || action.freeAfterDownload,
             .event = bucketEvent_};
 }

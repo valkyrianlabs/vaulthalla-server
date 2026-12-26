@@ -277,7 +277,7 @@ private:
     void inSync(const File& L, const File& R) { ctx_->noteInSync(L, R); }
 
     void send(const EntryKey& k, const std::shared_ptr<File>& L, const std::shared_ptr<File>& R, const char* closes,
-              const bool overrules = false) {
+              const bool overrules = false, const bool changedHere = false) {
         if (L->size_bytes && !engine_->onDisk(L)) {
             // Nothing here to send (a cache's record, or a freed file).
             if (R) take(k, L, R);
@@ -288,7 +288,8 @@ private:
             return;
         }
         if (ctx_->hasOpenConflict(L->id)) ctx_->closeOpenConflict(L->id, closes);
-        plan_.push_back({.type = ActionType::Upload, .key = k, .local = L, .remote = R, .overrules = overrules});
+        plan_.push_back({.type = ActionType::Upload, .key = k, .local = L, .remote = R, .overrules = overrules,
+                         .changed_here = changedHere});
         if (const auto* base = ctx_->baselineFor(L->id); !base && !R) {
             ++ctx_->tally.unsent_files;
             ctx_->tally.unsent_bytes += L->size_bytes;
@@ -307,12 +308,13 @@ private:
         if (L) ++ctx_->tally.held;
     }
 
-    void take(const EntryKey& k, const std::shared_ptr<File>& L, const std::shared_ptr<File>& R) {
+    void take(const EntryKey& k, const std::shared_ptr<File>& L, const std::shared_ptr<File>& R, const bool changedHere = false) {
         // A cache keeps no content of a file nobody opened here.
         const bool recordOnly = cache_ && (!L || (L->size_bytes && !engine_->onDisk(L)));
         if (!recordOnly && skippedAsArchived(ctx_, R, notes_)) return leave(k, L, *R, Why::Archived);
         if (L && ctx_->hasOpenConflict(L->id)) ctx_->closeOpenConflict(L->id, "kept_remote");
-        plan_.push_back({recordOnly ? ActionType::IndexRemoteOnly : ActionType::Download, k, L, R, recordOnly});
+        plan_.push_back({.type = recordOnly ? ActionType::IndexRemoteOnly : ActionType::Download, .key = k, .local = L, .remote = R,
+                         .freeAfterDownload = recordOnly, .changed_here = changedHere});
         ++ctx_->tally.followed;
     }
 
@@ -329,7 +331,7 @@ private:
             ++ctx_->tally.put_back;
             return send(k, L, nullptr, "superseded");
         }
-        plan_.push_back({ActionType::DeleteLocal, k, L, nullptr});
+        plan_.push_back({.type = ActionType::DeleteLocal, .key = k, .local = L, .remote = nullptr, .changed_here = changed});
         ++ctx_->tally.followed;
     }
 
@@ -388,9 +390,9 @@ private:
             ++ctx_->tally.conflicts;
         } else if (conflict->resolution == Conflict::Resolution::KEPT_LOCAL) {
             if (base) ++ctx_->tally.put_back;
-            send(k, L, R, "kept_local", true);
+            send(k, L, R, "kept_local", true, true);
         } else {
-            take(k, L, R);
+            take(k, L, R, true);
         }
     }
 

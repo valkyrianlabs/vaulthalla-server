@@ -34,6 +34,7 @@ struct Change {
     std::string key;                               // the object, as the vault names it: "/folder/file"
     std::shared_ptr<fs::model::File> previous{};   // the file as the pass knew it; Added: none
     std::shared_ptr<fs::model::File> object{};     // what the index says is there; Removed: none
+    bool changed_here{};                           // the file was changed here as well: the vault's conflict setting decided
     bool record_only{};                            // the content stays in the bucket (cache vaults)
     Event event{};
 };
