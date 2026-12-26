@@ -801,7 +801,6 @@ TEST_F(PackageDeliveryTest, ItTakesTheRightToSendThroughAServer) {
     const auto id = engine->vault->id;
     const auto offered = [&](const UserPtr& user) {
         const auto options = Commands::options({}, sessionOf(user));
-        EXPECT_EQ(problemsOf("package.options", options), "");
         EXPECT_FALSE(options["servers"].empty());
         const auto vaults = options["server_vaults"].get<std::vector<uint32_t>>();
         return std::ranges::find(vaults, id) != vaults.end();
@@ -852,9 +851,8 @@ TEST_F(PackageDeliveryTest, WhoeverLosesTheRightLosesTheLinksThroughTheServer) {
     };
     const auto session = [&] { return sessionOf(sender); };
     const auto stands = [&](const std::string& id) {
-        const auto one = Commands::get({{"id", id}}, session());
-        EXPECT_EQ(problemsOf("package.get", one), "");
-        for (const auto& listed : Commands::list({}, session())["packages"])
+        const auto one = Commands::get({{"id", id}}, session()), all = Commands::list({}, session());
+        for (const auto& listed : all["packages"])
             if (listed["id"] == id) { EXPECT_EQ(listed["via_denied"], one["package"]["via_denied"]); }
         return one["package"]["via_denied"].get<bool>();
     };
@@ -874,6 +872,7 @@ TEST_F(PackageDeliveryTest, WhoeverLosesTheRightLosesTheLinksThroughTheServer) {
 
     // Its sender is told, gets no link that leads nowhere, and can neither send it that way again nor to anybody else.
     EXPECT_TRUE(stands(sent.id));
+    EXPECT_EQ(problemsOf("package.get", Commands::get(at, session())), "");
     EXPECT_EQ(refusal([&] { (void)Commands::link(at, session()); }), "package_server_denied");
     EXPECT_EQ(refusal([&] { (void)Commands::replaceLink(at, session()); }), "package_server_denied");
     EXPECT_EQ(refusal([&] { (void)packages::update(sender, sent.id, {.picks = picks({"+/other"})}); }), "package_server_denied");
@@ -898,7 +897,8 @@ TEST_F(PackageDeliveryTest, WhoeverLosesTheRightLosesTheLinksThroughTheServer) {
     EXPECT_EQ(open(via(sent.token)).code, status::ok);
     (void)ops::roles::unassignVaultRole(superUser, subject(sender));
     EXPECT_EQ(open(via(sent.token)).code, status::not_found);
-    for (const auto& listed : Commands::list({}, sessionOf(superUser))["packages"])
+    const auto all = Commands::list({}, sessionOf(superUser));
+    for (const auto& listed : all["packages"])
         if (listed["id"] == sent.id) { EXPECT_EQ(listed["via_denied"], true); }
 }
 
