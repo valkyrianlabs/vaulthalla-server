@@ -298,9 +298,19 @@ TEST_F(MfaPolicyDb, WeakeningThePolicyIsAuditedAndMailedToSecurity) {
     EXPECT_EQ(detailsOf(events.front()).at("weakened"), "policy");
     EXPECT_EQ(events.front().actor_id, superAdmin()->id);
 
-    // Turning an admin flag off weakens too.
-    (void)ops::config::saveSettings(superAdmin(),
-                                    settingsWith([](json& d) { d["auth"]["mfa"]["admin_webauthn_only"] = true; }));
+    // Turning an admin flag off weakens too. Without passkeys the server could not start with it, so turning it on is refused.
+    struct Restore {
+        config::Config was = config::Registry::get();
+        ~Restore() { config::Registry::set(was); }
+    } restore;
+    EXPECT_THROW((void)ops::config::saveSettings(
+                     superAdmin(), settingsWith([](json& d) { d["auth"]["mfa"]["admin_webauthn_only"] = true; })),
+                 std::exception);
+    (void)ops::config::saveSettings(superAdmin(), settingsWith([](json& d) {
+        d["auth"]["webauthn"]["rp_id"] = "vault.example.com";
+        d["auth"]["webauthn"]["origins"] = json::array({"https://vault.example.com"});
+        d["auth"]["mfa"]["admin_webauthn_only"] = true;
+    }));
     notices.sent.clear();
     (void)ops::config::saveSettings(superAdmin(),
                                     settingsWith([](json& d) { d["auth"]["mfa"]["admin_webauthn_only"] = false; }));
@@ -310,6 +320,30 @@ TEST_F(MfaPolicyDb, WeakeningThePolicyIsAuditedAndMailedToSecurity) {
     const auto quiet = nowUs();
     (void)ops::config::saveSettings(superAdmin(), settingsWith([](json&) {}));
     EXPECT_TRUE(trail(quiet, {"auth.mfa.policy."}).empty());
+}
+
+// The settings document has no lockbox, mount or secrets section and not every vaults group. Saving it used to put all
+// of them back to their defaults, whatever was changed: a Lockbox somebody had turned off was on again.
+TEST_F(MfaPolicyDb, ASavedSettingLeavesWhatTheDocumentDoesNotCarry) {
+    struct Restore {
+        config::Config was = config::Registry::get();
+        ~Restore() { config::Registry::set(was); }
+    } restore;
+    auto cfg = restore.was;
+    cfg.lockbox.enabled = false;
+    cfg.vaults.read_grants.max_per_vault = 7;
+    cfg.secrets.require_hardware = true;
+    config::Registry::set(cfg);
+
+    const auto document = settingsWith([](json& d) { d["auth"]["mfa"]["policy"] = "all"; });
+    ASSERT_FALSE(document.contains("lockbox")) << "the document carries it now: this test needs another setting";
+    const auto saved = ops::config::saveSettings(superAdmin(), document);
+    for (const auto& after : {saved, config::Registry::get()}) {
+        EXPECT_EQ(policy::level(), policy::Level::All);
+        EXPECT_FALSE(after.lockbox.enabled);
+        EXPECT_EQ(after.vaults.read_grants.max_per_vault, 7u);
+        EXPECT_TRUE(after.secrets.require_hardware);
+    }
 }
 
 TEST_F(MfaPolicyDb, AdminWebAuthnOnlyRefusesAuthenticatorApps) {
