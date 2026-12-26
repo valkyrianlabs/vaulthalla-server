@@ -213,22 +213,29 @@ Covered::~Covered() {
 
 namespace {
 
-// A full-access, directly connected paired device's own session (not scoped, not reached through the relay, not inside
-// an outer operation's approval) confirming a device.trust operation on RBAC alone, the recovery cooldown still
-// holding it back. Audited auth.stepup.grant, method device_session. false when the caller in scope is anything else.
-bool stepUpDeviceSessionTrust(const std::string& target, const std::string& what) {
-    auto* scope = Scope::current();
-    if (!scope || scope->channel() != Channel::Device || scope->covered()) return false;
+// The session in scope when it is a full-access, directly connected paired device's own (not scoped, not reached
+// through the relay, not inside an outer operation's approval); null for any other caller.
+std::shared_ptr<protocols::ws::Session> stepUpFullDirectDevice() {
+    const auto* scope = Scope::current();
+    if (!scope || scope->channel() != Channel::Device || scope->covered()) return nullptr;
     const auto& session = scope->session();
     const auto& peer = session ? session->devicePeer() : nullptr;
-    if (!session || !session->user || !peer || peer->readOnly() || peer->scoped()) return false;
+    if (!session || !session->user || !peer || peer->readOnly() || peer->scoped()) return nullptr;
+    return session;
+}
+
+// Such a session confirming a device.trust operation on RBAC alone, the recovery cooldown still holding it back.
+// Audited auth.stepup.grant, method device_session. false when the caller in scope is anything else.
+bool stepUpDeviceSessionTrust(const std::string& target, const std::string& what) {
+    const auto session = stepUpFullDirectDevice();
+    if (!session) return false;
     const auto bound = stepUpBoundTarget(Family::DeviceTrust, target);
     requireNoCooldown(session->user->id, Family::DeviceTrust);
     audit::record({.action = "auth.stepup.grant", .actor_id = session->user->id, .actor = session->user->name(),
                    .details = {{"family", "device.trust"}, {"target", stepUpTargetJson(bound)},
                                {"channel", "device"}, {"method", "device_session"}}},
                   "[auth::stepup] a paired device's session confirmed " + what);
-    scope->markSatisfied(Family::DeviceTrust, bound);
+    Scope::current()->markSatisfied(Family::DeviceTrust, bound);
     return true;
 }
 
@@ -242,6 +249,21 @@ bool requireForFirstApprovalKey(const std::string& target) {
     if (stepUpDeviceSessionTrust(target, "registering its first approval key")) return true;
     require(Family::DeviceTrust, target);
     return false;
+}
+
+void requireForEmailSettings() {
+    const auto session = stepUpFullDirectDevice();
+    if (!session) {
+        require(Family::Settings);
+        return;
+    }
+    const auto& user = *session->user;
+    stepUpCooldownGate(user.id, user.name(), Family::Settings, std::nullopt, "device");
+    // Not marked satisfied: settings is family-wide, so that would open every other setting to this request.
+    audit::record({.action = "auth.stepup.grant", .actor_id = user.id, .actor = user.name(),
+                   .details = {{"family", "settings"}, {"target", "email.config.update"}, {"channel", "device"},
+                               {"method", "device_session"}}},
+                  "[auth::stepup] a paired device's session confirmed a change to the email settings");
 }
 
 std::vector<std::string> methods(const rbac::identities::User& user, const Family family) {

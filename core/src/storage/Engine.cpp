@@ -273,9 +273,16 @@ namespace vh::storage {
     }
 
     uintmax_t Engine::diskLeft() const {
-        if (!paths) return 0;
-        const auto space = disk::space(paths->backingRoot);
-        return space ? space->writable() : 0;
+        const auto space = paths ? disk::space(paths->backingRoot) : std::nullopt;
+        if (space) return space->writable();
+        return vault && vault->quota ? std::numeric_limits<uintmax_t>::max() : 0;   // not known: the quota alone decides
+    }
+
+    bool Engine::takes(const uintmax_t needed, const uintmax_t beside) const {
+        if (freeSpaceFor(needed) < needed) return false;
+        if (beside == 0 || diskLeft() >= needed + beside) return true;
+        vh::trash::makeRoomOnDisk(*this, needed + beside);
+        return diskLeft() >= needed + beside;
     }
 
     std::string Engine::whyNoRoom(const uintmax_t needed) const {

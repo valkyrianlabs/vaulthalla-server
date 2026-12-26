@@ -78,5 +78,6 @@ uintmax_t makeRoom(const storage::Engine& engine, uintmax_t needed);
 [[nodiscard]] uintmax_t roomFor(const storage::Engine& engine, uintmax_t needed);
 // The same for the disk alone, whatever the vault's quota: before bytes are written that no quota was asked for.
 void makeRoomOnDisk(const storage::Engine& engine, uintmax_t needed) noexcept;
+void makeRoomOnDisk(uintmax_t needed) noexcept;   // for whoever writes for no vault with an engine
 
 }

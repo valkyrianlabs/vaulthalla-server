@@ -945,7 +945,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
     if (const auto size = ctx.source ? ctx.source->size : ctx.buffer.size()) {
         const auto needed = vh::vault::content::newSealedSize(size);
         vh::trash::makeRoomOnDisk(*engine, needed);
-        storage::disk::require(needed);
+        if (!ctx.accepted) storage::disk::require(needed);
     }
     if (cache->entryExists(ctx.fuse_path)) {
         // A create (overwrite false) never returns what is already there: a caller that lost a create race must not
@@ -1183,7 +1183,10 @@ Filesystem::createFileImpl(const FuseCreateFileContext& ctx) {
         if (!resolved.user) return {-EACCES, nullptr};
         if (!resolved.path || !resolved.engine || !resolved.parentEntry) return {-EINVAL, nullptr};
         if (filesystemMirrorRefused(resolved.engine, "create")) return {-EROFS, nullptr};
-        if (!storage::disk::fits(1)) return {-ENOSPC, nullptr};
+        if (!storage::disk::fits(1)) {
+            vh::trash::makeRoomOnDisk(*resolved.engine, 1ULL << 20);   // nothing is known yet of what will be written
+            if (!storage::disk::fits(1)) return {-ENOSPC, nullptr};
+        }
 
         if (!storageManager_) {
             log::Registry::fs()->error("[Filesystem::createFile] StorageManager is not initialized");

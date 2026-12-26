@@ -12,8 +12,10 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace vh::auth::session::test_refresh {
 
@@ -46,10 +48,10 @@ std::shared_ptr<protocols::ws::Session> pendingShareSession() {
     return session;
 }
 
-std::shared_ptr<rbac::identities::User> testUser() {
+std::shared_ptr<rbac::identities::User> testUser(const uint32_t id = 17) {
     vh::rbac::identities::UserState userState;
     userState.name = "session-refresh-human";
-    auto user = vh::rbac::identities::User::detached(17, std::move(userState));
+    auto user = vh::rbac::identities::User::detached(id, std::move(userState));
     return user;
 }
 
@@ -195,6 +197,53 @@ TEST_F(SessionManagerRefreshTest, RemoveEvictsHumanIndexesWithoutRevokingRefresh
     EXPECT_FALSE(session->tokens->refreshToken->revoked);
     EXPECT_EQ(raw, session->tokens->refreshToken->rawToken);
     EXPECT_EQ(hash, session->tokens->refreshToken->hashedToken);
+}
+
+// Every command of a signed-in connection caches its session again: the account's list still holds it once.
+TEST_F(SessionManagerRefreshTest, AConnectionIsListedOnceForItsUserHoweverManyCommandsItSends) {
+    Manager manager;
+    const auto signedIn = [&] {
+        auto session = baseSession();
+        manager.rotateRefreshToken(session);
+        session->setAuthenticatedUser(testUser());
+        Issuer::accessToken(session);
+        manager.cache(session);
+        return session;
+    };
+    const auto session = signedIn();
+    const auto otherTab = signedIn();
+
+    for (int i = 0; i < 50; ++i)
+        for (const auto& s : {session, otherTab})
+            ASSERT_TRUE(manager.validate(s, s->tokens->accessToken->rawToken));
+
+    const auto listed = manager.getSessionsByUserId(17);
+    EXPECT_EQ(2u, listed.size());
+    EXPECT_EQ(1, std::ranges::count(listed, session));
+    EXPECT_EQ(1, std::ranges::count(listed, otherTab));
+
+    manager.remove(session);
+    EXPECT_EQ(std::vector{otherTab}, manager.getSessionsByUserId(17));
+    manager.remove(otherTab);
+    EXPECT_TRUE(manager.getSessionsByUserId(17).empty());
+}
+
+TEST_F(SessionManagerRefreshTest, AConnectionWhoseUserChangesIsListedForTheNewUserOnly) {
+    Manager manager;
+    const auto session = baseSession();
+    manager.rotateRefreshToken(session);
+    session->setAuthenticatedUser(testUser(17));
+    manager.cache(session);
+
+    session->setAuthenticatedUser(testUser(18));
+    manager.cache(session);
+    EXPECT_TRUE(manager.getSessionsByUserId(17).empty());
+    EXPECT_EQ(std::vector{session}, manager.getSessionsByUserId(18));
+
+    session->user = nullptr;
+    manager.cache(session);
+    EXPECT_TRUE(manager.getSessionsByUserId(18).empty());
+    EXPECT_EQ(session, manager.get(session->uuid));
 }
 
 TEST_F(SessionManagerRefreshTest, RemoveEvictsShareIndexesWithoutRevokingRefreshToken) {

@@ -102,6 +102,9 @@ struct NewFileContext {
     // produced) through the same overwrite and new-file branches: content lock, CAS, refusals, rows, cache. The
     // writer runs under the content lock on an overwrite.
     SealedWriter sealed{};
+    // Whoever sent the content was told already that it is taken (an upload whose space was asked for when it began, what a
+    // program wrote through the mount): it is stored whatever stays free on the disk (storage/DiskSpace.hpp).
+    bool accepted = false;
 };
 
 struct ContentConflict final : std::runtime_error {

@@ -28,6 +28,7 @@
 #include "peer/Links.hpp"
 #include "peer/Transfers.hpp"
 #include "storage/Engine.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "vault/Content.hpp"
@@ -442,6 +443,39 @@ TEST_F(MirrorContentsDbTest, AnOpenFetchesAheadAndAWaitingReaderIsServedOnceVeri
     EXPECT_EQ(waiting.get(), h.plaintext);
     EXPECT_EQ(s->reads.load(), 1) << "one transfer, however many waited";
     EXPECT_FALSE(PendingContents::get(h.expected.vault_id, h.expected.object_uid));
+}
+
+TEST_F(MirrorContentsDbTest, WhatTheDiskHasNoRoomForWaitsAndHoldsUpNothing) {
+    db::Transactions::exec("clean", [](pqxx::work& txn) { txn.exec("DELETE FROM mirror_content_pending"); });
+    const auto large = notYetReceived("/no-room.bin", 3'000'000, 5);
+    const auto small = notYetReceived("/room.bin", 10'000, 0);
+    contents::setSourceFactoryForTesting([&](const auto&, const Expected& e) {
+        auto s = std::make_shared<Script>();
+        s->bytes = e.object_uid == large.expected.object_uid ? large.sealed : small.sealed;
+        return std::make_unique<ScriptedSource>(s);
+    });
+    const auto disk = [](const uint64_t writable) {
+        return storage::disk::setSpaceForTesting([writable] {
+            const auto free = (5ULL << 30) + writable;
+            return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = free, .available = free};
+        });
+    };
+    const auto before = disk(1'000'000);
+    EXPECT_EQ(contents::fetchOutstanding(engine->vault->id, 1), 1u) << "also when only one is asked for";
+    EXPECT_FALSE(PendingContents::get(small.expected.vault_id, small.expected.object_uid));
+    try {
+        (void)contents::awaitIfPending(*large.file, 2s);
+        ADD_FAILURE() << "it was written below what stays free";
+    } catch (const contents::NotReceived& e) {
+        EXPECT_EQ(e.reason(), contents::Reason::NoSpace);
+        EXPECT_EQ(e.code().value(), ENOSPC);
+        EXPECT_EQ(contents::reasonCodeIn(e.what()), "mirror_no_space");
+    }
+    EXPECT_EQ(PendingContents::get(large.expected.vault_id, large.expected.object_uid)->attempts, 0u);
+    disk(10'000'000);
+    EXPECT_EQ(contents::fetchOutstanding(engine->vault->id, 10), 1u);
+    storage::disk::setSpaceForTesting(before);
+    EXPECT_EQ(readBack(large), large.plaintext);
 }
 
 TEST_F(MirrorContentsDbTest, WithTheLinkDownAnOpenFailsWithItsReasonWithinTheBound) {

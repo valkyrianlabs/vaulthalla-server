@@ -5,6 +5,7 @@
 // (cloud/RelayProtocol.hpp), then the device listener's /ws or an HTTP lane. It runs over any connected stream socket
 // (one end of a socketpair the test or a fake relay pumps). Every operation is async with a deadline.
 
+#include "client_deadline.hpp"
 #include "cloud/RelayProtocol.hpp"
 #include "device/Crypto.hpp"
 #include "device/ServerIdentity.hpp"
@@ -226,11 +227,7 @@ private:
     using Ws = beast::websocket::stream<ssl::stream<tcp::socket>>;
     ssl::stream<tcp::socket>& stream() { return ws_->next_layer(); }
 
-    bool run(const std::chrono::milliseconds timeout = std::chrono::seconds(10)) {
-        ioc_.restart();
-        ioc_.run_for(timeout);
-        return ioc_.stopped();
-    }
+    bool run() { return runToDeadline(ioc_, beast::get_lowest_layer(*ws_)); }
 
     const BrowserKey& key_;
     std::string jti_;

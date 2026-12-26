@@ -757,8 +757,8 @@ internal API do.
   verification; not link down, cancellation or a superseded row.
 - **Open-time fetch:** `mirror::contents::awaitIfPending(file, kOpenWait = 15 s)` from `Engine::openPlaintextReader`
   (downloads, previews, the ws/share download, CLI, S3 gateway: `ContentUnavailable` with `mirror_link_down|
-  mirror_fetch_timeout|mirror_fetch_failed: …`, which `handler::errorFor` answers as 503 with that code) and from the
-  working copies' materialize hook (FUSE open: `NotReceived`, a `std::system_error` with ENOLINK | ETIMEDOUT | ENODATA,
+  mirror_fetch_timeout|mirror_fetch_failed|mirror_no_space: …`, which `handler::errorFor` answers as 503 with that code) and from the
+  working copies' materialize hook (FUSE open: `NotReceived`, a `std::system_error` with ENOLINK | ETIMEDOUT | ENODATA | ENOSPC,
   which `fuse::errnoFrom` returns; only `mountWaitCap()` mount opens wait at once, a quarter of the FUSE pool within
   1..4, the rest get ETIMEDOUT at once with their fetch started). Link down is said at once (no transfer); one transfer per file however many wait,
   on an interactive slot, continuing after a waiter gives up. `fetchOutstanding(vault, max)` drains background slots.
@@ -1227,6 +1227,8 @@ invalidates and closes every live socket holding them (the caller's after its re
 cookie on the next request. `auth.logout` ends the whole sign-in the same way (`Manager::signOut`: the row, then every
 other tab's socket; the asking socket stays open for its answer). `tryRehydrate` reads the row once more after caching a
 socket and refuses the handshake when the sign-in ended meanwhile: a tab that was opening is in nobody's list of sockets.
+`Manager::cache` runs on every validated command and lists a socket once, under its current user:
+`auth.approval.pending` and `lockbox.changed` are pushed to every entry of `getSessionsByUserId`.
 Console: Account › Security › Sessions (`web/src/features/account/SessionsPanel.tsx`).
 Tabs on the sign-in page each get their own cookie (the last handshake's wins), so the console's `login()` reconnects
 first (`WsClient.reconnect`): the socket that signs in is the one that set the browser's current cookie, and a
@@ -1339,7 +1341,11 @@ recovery cooldown (`stepup::deviceSessionSatisfies`, audited `auth.stepup.grant`
 creates S3 gateway keys on RBAC alone (Cooper, 2026-11-23). Second exception, by action not family
 (`stepup::deviceSessionSatisfiesAction`, Cooper, 2026-12-09): the same session satisfies `mirror.opaque.offer:<id>`
 (keys), `mirror.opaque.end:<id>` and `mirror.opaque.remove:<id>` (data.destroy), after the recovery cooldown gate (the
-offer still waits it out), audited the same way; every other keys/data.destroy target still needs an approval. A device's
+offer still waits it out), audited the same way; every other keys/data.destroy target still needs an approval. Third,
+`stepup::requireForEmailSettings` (Cooper, 2026-12-26): the same session confirms `email.config.update`
+(`ops::config::saveEmailSettings`, which takes the two email sections only), after the cooldown gate and without marking
+`settings` satisfied; a new `email.resend.endpoint` still asks `settings`, since the stored key is sent there. Capability
+`email.settings.device`; any saved email change is audited `email.settings.change`. A device's
 `vault.keys.export` needs no step-up for a vault its live, unsuspended key-backup grant names (`ops::backup_grants::covering`,
 #362, below); anything else is the keys step-up. Web: a grant on
 `ws::Session::stepUp()` bound to user + refresh jti + family (+ target), `auth.mfa.step_up_ttl_seconds` (default 300,

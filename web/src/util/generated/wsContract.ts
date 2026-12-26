@@ -33,6 +33,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'device.mcp',
   'device.scope',
   'device.server.identity',
+  'email.settings.device',
   'errors.unknown_command_code',
   'fs.entry.content_version',
   'fs.entry.metadata_version',
