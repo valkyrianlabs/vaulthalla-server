@@ -192,7 +192,7 @@ export const removalProblems = (report: BucketRemoval, choices: RemovalChoices, 
       out.push({
         key: 'trash',
         title: `${count(plan.trash.files, 'file', 'files')} in the trash ${plan.trash.files === 1 ? 'is' : 'are'} only in this bucket`,
-        todo: 'Restore them, or wait until the next sync has emptied the trash.',
+        todo: 'Restore them, or delete them for good (Trash, in Files).',
         ...named(plan.trash),
       })
     if (plan.versions)

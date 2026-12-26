@@ -449,8 +449,23 @@ def _whole_mirror(a: Node, b: Node, faults_b: Path, node_a: str, node_b: str, re
     report.check("7e: what A deleted is gone on B",
                  _sql(b, f"SELECT count(*) FROM symlinks WHERE uid = '{link_uid}'") == "0"
                  and _sql(b, f"SELECT count(*) FROM fs_entry WHERE vault_id = {vb} AND name = 'fresh'") == "0")
-    # Restore and purge have no person's command on a local vault (the trash is purged by a bucket vault's pass; a
-    # restore is the manifest applier's): MirrorFollowDbTest applies both from a real core's log.
+    # A restore from the trash and a delete for good, both by hand on A (`vh trash`): B follows, and refuses its own.
+    def waits(who, vid) -> str:
+        return _sql(who, f"SELECT id FROM files_trashed WHERE vault_id = {vid} AND path LIKE '%/renamed.txt' "
+                         f"AND deleted_at IS NULL AND emptied_at IS NULL")
+
+    held = b.vh("trash", "empty", str(vb), waits(b, vb) or "0", "--yes", check=False)
+    report.check("7e: B, the copy, shows the trashed file but changes nothing in its trash",
+                 waits(b, vb) != "" and held.returncode != 0, (held.stdout + held.stderr)[-200:])
+    a.vh("trash", "restore", str(va), waits(a, va))
+    report.check("7e: restored on A, the file is back on B", bool(_wait_synced(a, va, b, vb, "B following: a restore"))
+                 and _plain(b, "whole/docs/renamed.txt") == _plain(a, "whole/docs/renamed.txt"))
+    a.sh("rm MNT/whole/docs/renamed.txt")
+    a.vh("trash", "empty", str(va), waits(a, va), "--yes")
+    a.vh("vault", "sync", str(va))   # what is deleted for good goes with A's next pass, and then the log says so
+    report.check("7e: deleted for good on A, it is out of B's trash too",
+                 _wait("the file out of B's trash", lambda: waits(b, vb) == "" or None, timeout=60) is not None
+                 and bool(_wait_synced(a, va, b, vb, "B following: a delete for good")))
 
     # ---- 7f. Access on B: exactly the grant
     report.check("7f: B's super admin reads within the grant (reader)", _plain(b, "whole/other/y.txt") ==

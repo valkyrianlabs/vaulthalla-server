@@ -165,7 +165,10 @@ public:
     static int copy(const CopyContext& ctx, bool checkOnly = false);
     // `authorize` (a user's delete): run under mutex_ first, and the removal holds it to the end. Without one (the
     // daemon's own removals) the removal takes no lock, as always.
-    static void remove(const std::filesystem::path& path, unsigned int userId, const ChangeAuthorizer& authorize = {});
+    // Files go to the trash with their content (trash/Hold.hpp): the removal stops, with an exception, at one whose
+    // content can't be kept. `byProgram`: the S3 gateway, which can't ask anybody.
+    static void remove(const std::filesystem::path& path, unsigned int userId, const ChangeAuthorizer& authorize = {},
+                       bool byProgram = false);
     // Moves an entry (with everything under it) within one vault. Nothing changes on a refusal or a failure: -ENOENT,
     // -EXDEV (other vault), -EINVAL (into itself), -EBUSY (a vault root), -EEXIST (destination taken, NoReplace).
     // With RenameMode::Replace an existing destination is replaced as rename(2) replaces it (the FUSE handler, after
@@ -210,7 +213,8 @@ private:
     static int renameImpl(const std::filesystem::path& oldPath, const std::filesystem::path& newPath,
                           const std::shared_ptr<rbac::identities::User>& user, std::shared_ptr<storage::Engine> engine,
                           RenameMode mode, const ChangeAuthorizer& authorize);
-    static void removeImpl(const std::filesystem::path& path, unsigned int userId, const ChangeAuthorizer& authorize);
+    static void removeImpl(const std::filesystem::path& path, unsigned int userId, const ChangeAuthorizer& authorize,
+                           bool byProgram);
     static std::shared_ptr<model::File> createFileImpl(const NewFileContext& ctx);
     static std::pair<int, std::shared_ptr<model::Entry>> createFileImpl(const FuseCreateFileContext& ctx);
 

@@ -19,6 +19,8 @@ File recovery brings back earlier versions of files and folders: an overwritten 
 it was last Tuesday. Vaulthalla keeps that history in up to three places, decides which one to use for each restore,
 encrypts what it keeps on the host, and prices what the provider keeps before you turn it on.
 
+A file deleted by mistake a moment ago is still in the [trash](/vaults/trash), whether or not any of this is turned on.
+
 File recovery is not a backup. Snapshots and local versions live on the same host as the vault, and provider versions
 live in the same bucket. Keep a real recovery set as described in [Backup And Recovery](/vaults/backup-and-recovery).
 

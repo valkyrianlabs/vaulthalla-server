@@ -772,6 +772,25 @@ struct convert<SharingConfig> {
 };
 
 template<>
+struct convert<TrashConfig> {
+    static Node encode(const TrashConfig& rhs) {
+        Node node;
+        node["keep"] = keepTimeToString(rhs.keep);
+        node["max_size"] = diskShareToString(rhs.max_size);
+        node["low_space"] = diskShareToString(rhs.low_space);
+        return node;
+    }
+
+    static bool decode(const Node& node, TrashConfig& rhs) {
+        if (!node.IsMap()) return false;
+        if (node["keep"]) rhs.keep = parseKeepTime(node["keep"].as<std::string>());
+        if (node["max_size"]) rhs.max_size = parseDiskShare(node["max_size"].as<std::string>());
+        if (node["low_space"]) rhs.low_space = parseDiskShare(node["low_space"].as<std::string>());
+        return true;
+    }
+};
+
+template<>
 struct convert<LockboxConfig> {
     static Node encode(const LockboxConfig& rhs) {
         Node node;

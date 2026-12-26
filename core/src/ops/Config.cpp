@@ -129,7 +129,9 @@ void validateEmail(const Config& cfg) {
 }
 
 // `restartGateway`: restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands).
-Config commit(const Config& next, const bool restartGateway = false) {
+// `trash`: the only one that changes trash.*; everybody else keeps what config.yaml has, also after an edit by hand.
+Config commit(Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
+    next.trash = trash ? *trash : vh::config::Registry::trash(true);
     const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
     const auto deviceServerWas = nlohmann::json(vh::config::Registry::get().device_server);
     const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);
@@ -350,6 +352,13 @@ Config saveEmailSettings(const Actor& actor, const nlohmann::json& patch) {
     sesSignInChanged(actor, emailBefore.ses, out.email.ses);
     recordEmailChange(actor, emailBefore, operatorsBefore, out);
     return out;
+}
+
+void setTrash(const Actor& actor, const vh::config::TrashConfig& trash) {
+    requireActor(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+    vh::config::validateTrash(trash);
+    (void)commit(vh::config::Registry::get(), false, &trash);
 }
 
 Config setDeviceRemote(const Actor& actor, const bool enabled) {

@@ -43,10 +43,10 @@ WRITERS: dict[str, dict[tuple[str, str], int]] = {
     # upsert_file_full: create (files insert) or update (content); update_file_only (the FUSE seal and overwrite):
     # update; set/compare_and_set IV and version (for key rotation also the sealed-bytes hash, under vh.key_rotation:
     # migration 170): update for a new seal, nothing for key rotation;
-    # mark_file_trashed(_by_id): delete.
+    # mark_file_trashed: delete.
     "core/src/db/preparedStatements/fs/files.cpp": {
         ("INSERT INTO", "files"): 1, ("UPDATE", "fs_entry"): 1, ("UPDATE", "files"): 4, ("INSERT INTO", "fs_entry"): 1,
-        ("DELETE FROM", "files"): 2, ("DELETE FROM", "fs_entry"): 2,
+        ("DELETE FROM", "files"): 1, ("DELETE FROM", "fs_entry"): 1,
     },
     # update_fs_entry_by_inode / rename_fs_entry: move, rename or update; delete_fs_entry*: delete.
     "core/src/db/preparedStatements/fs/fsEntries.cpp": {("UPDATE", "fs_entry"): 2, ("DELETE FROM", "fs_entry"): 3},
@@ -88,6 +88,11 @@ WRITERS: dict[str, dict[tuple[str, str], int]] = {
     # Detach a copy (wave 5 piece C): the new vault's entries take their source's mode and modification time in one
     # statement, as a setattr does (mode: update; time: nothing). Covered in MirrorCopyDbTest.
     "core/src/db/query/mirror/Copy.cpp": {("UPDATE", "fs_entry"): 1},
+    # Out of the trash (ops::trash::restore): the file is back in its folder: create. Covered in TrashTest.
+    "core/src/db/query/fs/Trash.cpp": {("INSERT INTO", "fs_entry"): 1, ("INSERT INTO", "files"): 1},
+    # Into the trash: a file an older build left unsealed is sealed on its way, and the row says so (update) right before
+    # it is removed.
+    "core/src/trash/Hold.cpp": {("UPDATE", "files"): 1},
     # Vault deletion/revival re-parents the vault root and clears inodes: the root is never journaled, inodes aren't
     # changes, and a purge's cascade skips a deleted vault.
     "core/src/db/query/vault/Deletion.cpp": {("UPDATE", "fs_entry"): 3},

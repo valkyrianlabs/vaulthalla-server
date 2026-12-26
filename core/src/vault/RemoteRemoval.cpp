@@ -1,8 +1,8 @@
 #include "vault/RemoteRemoval.hpp"
 
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
-#include "db/query/sync/TrashPurge.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/File.hpp"
@@ -12,6 +12,7 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/Remote.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
+#include "trash/Room.hpp"
 #include "vault/Content.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -20,7 +21,6 @@
 #include <fmt/ranges.h>
 
 #include <filesystem>
-#include <unordered_set>
 
 namespace vh::vault::remotes {
 
@@ -78,17 +78,9 @@ RemovalPlan planRemoval(const storage::CloudEngine& engine, const storage::Remot
         out.needed.push_back(f);
     }
 
-    // A file in the trash can be restored until the first bucket has deleted it.
-    std::unordered_set<uint32_t> purging;
-    for (const auto& each : engine.remotes())
-        for (const auto& [id, _] : db::query::sync::TrashPurge::deletedIn(each->ref())) purging.insert(id);
-    for (const auto& t : db::query::fs::File::listTrashedFiles(vaultId)) {
-        if (!t || !t->object_uid || t->size_bytes == 0 || purging.contains(t->id)) continue;
-        std::error_code ec;
-        auto path = t->backing_path;
-        if (!path.empty() && !path.is_absolute() && engine.paths)
-            path = engine.paths->absPath(path, fs::model::PathType::BACKING_ROOT);
-        if (!path.empty() && std::filesystem::exists(path, ec)) continue;
+    // A file in the trash whose content isn't on this server.
+    for (const auto& t : db::query::fs::Trash::waiting(vaultId)) {
+        if (!t->object_uid || t->size_bytes == 0 || t->blob_id) continue;
         const auto key = engine.objectKeyOf(*t);
         bool here = false, elsewhere = false;
         for (const auto& each : engine.remotes())
@@ -97,7 +89,7 @@ RemovalPlan planRemoval(const storage::CloudEngine& engine, const storage::Remot
     }
     out.versions = db::query::vault::RemoteDetach::historyInBucketOnly(remote.ref());
 
-    out.free_space = engine.freeSpace();
+    out.free_space = trash::roomFor(engine, out.only_copy.bytes);
     if (out.only_copy.files) {
         namespace pricing = storage::s3::pricing;
         sync::model::S3CostEstimate fetched;
@@ -137,7 +129,7 @@ std::vector<Blocker> removalBlockers(const RemovalPlan& plan, const model::Vault
             d::sized(plan.only_copy), remote.name, vh::fs::ops::bytesToSize(plan.free_space))});
     if (plan.trash.files)
         out.push_back({"only_copy", fmt::format(
-            "{} in the trash are only in remote {}: {}. Restore them, or let the next sync pass empty the trash",
+            "{} in the trash are only in remote {}: {}. Restore them, or delete them for good (vh trash)",
             d::sized(plan.trash), remote.name, d::named(plan.trash))});
     if (plan.versions)
         out.push_back({"only_copy", fmt::format(

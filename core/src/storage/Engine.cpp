@@ -28,6 +28,8 @@
 #include "crypto/util/encrypt.hpp"
 #include "preview/cache/Store.hpp"
 #include "recovery/Store.hpp"
+#include "trash/Hold.hpp"
+#include "trash/Room.hpp"
 #include "recovery/local/Versions.hpp"
 #include "db/Transactions.hpp"
 #include "mirror/Contents.hpp"
@@ -275,7 +277,9 @@ namespace vh::storage {
         return vault->quota > usedWithReserve ? vault->quota - usedWithReserve : 0;
     }
 
-    // Retained generations (snapshots, local versions) count against the vault quota: the deduplicated bytes of the
+    uintmax_t Engine::freeSpaceFor(const uintmax_t needed) const { return vh::trash::makeRoom(*this, needed); }
+
+    // Retained generations (snapshots, local versions, the trash) count against the vault quota: the deduplicated bytes of the
     // blobs that are not a live file's current generation (from recovery_blob, no walk; cached briefly by the store).
     // A blob linked from a live backing file shares its inode, which getVaultSize already counts. The store is outside
     // backingVaultRoot, so getVaultSize never sees it. Without a quota the filesystem's free space already reflects
@@ -355,11 +359,15 @@ namespace vh::storage {
     }
 
     void Engine::remove(const fs::path &rel_path, const unsigned int userId,
-                        const std::function<void()> &authorize) const {
-        Filesystem::remove(vaultPathToFusePath(rel_path), userId, authorize);
+                        const std::function<void()> &authorize, const bool byProgram) const {
+        Filesystem::remove(vaultPathToFusePath(rel_path), userId, authorize, byProgram);
     }
 
-    void Engine::removeLocally(const fs::path &rel_path) const {
+    void Engine::removeLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, true); }
+
+    void Engine::discardLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, false); }
+
+    void Engine::takeAwayLocally(const fs::path &rel_path, const bool toTrash) const {
         const auto path = rel_path.string().front() != '/' ? fs::path("/" / rel_path) : rel_path;
         const auto found = db::query::fs::File::getFileByPath(vault->id, path);
         if (!found) return;
@@ -374,11 +382,15 @@ namespace vh::storage {
             // The provider removed it, so it is not upstream backlog.
             auto kept = vh::recovery::local::versions::retain(*this, *file, vh::recovery::local::Reason::Delete,
                                                               {.actor = std::nullopt, .upstream = false});
+            std::optional<vh::trash::Hold> hold;
+            if (toTrash) hold.emplace(vh::trash::Hold::stage(*this, *file, {.cause = "sync"}));
             vh::db::Transactions::exec("Engine::removeLocally", [&](pqxx::work& txn) {
                 kept.attach(txn);
-                db::query::fs::File::deleteFile(txn, vault->owner_id, file);
+                if (hold) hold->trash(txn, vault->owner_id);
+                else db::query::fs::File::deleteFile(txn, vault->owner_id, file);
             });
             kept.committed();
+            if (hold) hold->committed();
             if (const auto& cache = runtime::Deps::get().fsCache) cache->evictId(file->id);
             // The file's own backing path (alias layout), not BACKING_VAULT_ROOT/<vault path>: nothing is stored there.
             std::error_code ec;

@@ -5,6 +5,7 @@
 // inside a transaction that is rolled back, so they leave the test database exactly as they found it (apart from
 // bringing it up to the current schema once, which init_tables_if_not_exists() does in other suites too).
 
+#include "../helpers/before_trash_keeps.hpp"
 #include "seed/include/SqlDeployer.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "rbac/role/Admin.hpp"
@@ -4104,6 +4105,66 @@ TEST_F(SqlDeployerHistoryDb, PackageDelivery208GrantsNobodyTheRightToSendThrough
             EXPECT_EQ(rows[0][1].as<std::string>(), known->description) << name;
         }
 
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+    });
+}
+
+// 209 (the trash keeps files): what waits already gets its whole time from the upgrade on, and what the bucket index knows
+// of it, under either way of naming objects. A row that is gone stays as it is, and one of a vault without a bucket is over:
+// its content went with the delete. A linked server's copy is that server's to end.
+TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirObject) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        vh::test::undoTrashKeeps(txn);
+
+        const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_208', 'x') RETURNING id")
+                               .one_field_ref().as<int>();
+        const auto key = txn.exec("INSERT INTO api_keys (user_id, name, provider, access_key, encrypted_secret_access_key, "
+                                  "iv, region) VALUES ($1, 'claude_test_208', 'AWS', 'x', '\\x00', '\\x00', 'us-east-1') "
+                                  "RETURNING id", pqxx::params{owner}).one_field_ref().as<int>();
+        const std::string uid = "0f8fad5b-d9cb-469f-a165-70867728950e";
+        const auto vault = [&](const std::string& name, const std::string& layout) {
+            const auto id = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES ($1, $2, 's3', $3, "
+                                     "gen_random_uuid()) RETURNING id", pqxx::params{name, owner, name}).one_field_ref().as<int>();
+            txn.exec("INSERT INTO s3 (vault_id, storage_layout) VALUES ($1, $2)", pqxx::params{id, layout});
+            txn.exec("INSERT INTO vault_remote (vault_id, api_key_id, bucket, name) VALUES ($1, $2, $3, 'aws')",
+                     pqxx::params{id, key, name});
+            for (const auto& [path, gone] : {std::pair{"/dir/waits.txt", false}, {"/gone.txt", true}})
+                txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, object_uid, trashed_at, "
+                         "deleted_at) VALUES ($1, $2, '/x', 'x', $3::uuid, now() - interval '9 days', "
+                         "CASE WHEN $4 THEN now() - interval '8 days' END)",
+                         pqxx::params{id, path, gone ? "00000000-0000-4000-8000-000000000001" : uid, gone});
+            const auto object = layout == "opaque_v1"
+                                    ? "o/" + vl::keykit::toBase32(vh::crypto::id::fromUuid(uid)) : std::string("dir/waits.txt");
+            txn.exec("INSERT INTO remote_object_index (vault_id, remote_id, object_key, size_bytes, etag, source, "
+                     "encryption_iv, encrypted_with_key_version, content_hash) SELECT vault_id, id, $2, 1, 'etag-1', 'manifest', "
+                     "'iv-1', 3, 'hash-1' FROM vault_remote WHERE vault_id = $1", pqxx::params{id, object});
+            return id;
+        };
+        const auto opaque = vault("claude_test_209_opaque", "opaque_v1"), named = vault("claude_test_209_named", "path_v0");
+        const auto local = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES ('claude_test_209_local', $1, "
+                                    "'local', 'claude_test_209_local', gen_random_uuid()) RETURNING id", pqxx::params{owner})
+                               .one_field_ref().as<int>();
+        txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, object_uid, trashed_at) "
+                 "SELECT $1, '/' || n, '/x', 'x' || n, gen_random_uuid(), now() - n * interval '1 day' FROM generate_series(1, 30) n",
+                 pqxx::params{local});
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_EQ(report.applied, std::vector<std::string>{"209_trash_keeps.sql"});
+        const auto waits = [&](const int id) {
+            return txn.exec("SELECT concat_ws('|', held_since = now(), trashed_at < now() - interval '8 days', cause, by_program, "
+                            "COALESCE(remote_etag, '-'), encryption_iv, encrypted_with_key_version, content_hash, "
+                            "COALESCE(emptied_why, '-')) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL",
+                            pqxx::params{id}).one_field_ref().as<std::string>();
+        };
+        EXPECT_EQ(waits(opaque), "t|t|deleted|f|-|iv-1|3|hash-1|-");
+        EXPECT_EQ(waits(named), "t|t|deleted|f|etag-1|iv-1|3|hash-1|-") << "its name can be in use again: the object is noted";
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM files_trashed WHERE vault_id IN ($1, $2) AND deleted_at IS NOT NULL AND "
+                           "encryption_iv IS NULL", pqxx::params{opaque, named}).one_field_ref().as<int>(), 2);
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at = now() AND blob_id IS NULL",
+                           pqxx::params{local}).one_field_ref().as<int>(), 30) << "nothing is left of them";
         migseed::SqlDeployReport again;
         ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
         EXPECT_TRUE(again.applied.empty());

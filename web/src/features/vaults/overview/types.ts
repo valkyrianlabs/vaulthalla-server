@@ -175,6 +175,7 @@ export interface RetentionStats {
   trashed_files_past_retention_count?: N
   trashed_bytes_past_retention?: N
   trash_retention_days?: N
+  trash_keep_seconds?: N
   oldest_trashed_age_seconds?: N
   cache_entries_total?: N
   cache_entries_expired?: N

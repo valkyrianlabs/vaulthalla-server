@@ -52,9 +52,14 @@ void applyRetentionStatsRow(RetentionModel& stats, pqxx::row_ref row) {
     stats.cacheEntriesExpired = retentionStatsUInt64(row, "cache_entries_expired");
 }
 
+std::int64_t serverTrashSeconds() { return config::Registry::trash().keep.count(); }
+
+std::uint64_t daysOf(const std::int64_t seconds) { return static_cast<std::uint64_t>((seconds + 86399) / 86400); }
+
 void applyRetentionStatsConfig(RetentionModel& stats) {
     const auto& config = config::Registry::get();
-    stats.trashRetentionDays = static_cast<std::uint64_t>(config.auditing.files_trashed.retention_days.count());
+    stats.trashKeepSeconds = static_cast<std::uint64_t>(serverTrashSeconds());
+    stats.trashRetentionDays = daysOf(serverTrashSeconds());
     stats.syncEventRetentionDays = config.sync.event_audit_retention_days;
     stats.syncEventMaxEntries = config.sync.event_audit_max_entries;
     stats.auditLogRetentionDays = static_cast<std::uint64_t>(config.auditing.trail.retention_days.count());
@@ -64,7 +69,7 @@ void applyRetentionStatsConfig(RetentionModel& stats) {
 
 pqxx::params retentionStatsQueryParams(const RetentionModel& stats) {
     return pqxx::params{
-        stats.trashRetentionDays,
+        serverTrashSeconds(),
         stats.syncEventRetentionDays,
         stats.auditLogRetentionDays,
         stats.cacheExpiryDays,
@@ -75,7 +80,7 @@ pqxx::params retentionStatsQueryParams(const RetentionModel& stats) {
 pqxx::params retentionStatsQueryParamsForVault(const RetentionModel& stats, const std::uint32_t vaultId) {
     return pqxx::params{
         vaultId,
-        stats.trashRetentionDays,
+        serverTrashSeconds(),
         stats.syncEventRetentionDays,
         stats.auditLogRetentionDays,
         stats.cacheExpiryDays,
@@ -109,7 +114,13 @@ std::shared_ptr<::vh::stats::model::RetentionStats> RetentionStats::snapshotForV
         applyRetentionStatsConfig(*stats);
 
         const auto res = txn.exec(pqxx::prepped{"retention_stats.vault"}, retentionStatsQueryParamsForVault(*stats, vaultId));
-        if (!res.empty()) applyRetentionStatsRow(*stats, res.one_row_ref());
+        if (!res.empty()) {
+            applyRetentionStatsRow(*stats, res.one_row_ref());
+            if (const auto own = res.one_row_ref()["trash_keep_seconds"]; !own.is_null()) {
+                stats->trashKeepSeconds = own.as<std::uint64_t>();
+                stats->trashRetentionDays = daysOf(own.as<std::int64_t>());
+            }
+        }
 
         stats->finalize();
         return stats;

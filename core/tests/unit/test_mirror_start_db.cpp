@@ -1339,7 +1339,7 @@ TEST_F(MirrorStartDbTest, TheFollowerAsksForTheTreeOnlyOnceTheCoresBeginArrived)
 TEST_F(MirrorStartDbTest, TheLocalSyncPassLeavesTheTrashOfAMirrorAndOfAnOrphanedCopyAlone) {
     // The design's rule ("Background work on the mirror"), enforced while building the wave 3 drill: the local sync
     // pass runs none of its content-changing jobs (the at-rest repair, the trash purge, rotation) on a vault held here
-    // as another server's copy. Shown with the trash (rows the pass would end on a vault whose engine purges).
+    // as another server's copy. Shown with the trash (rows whose time is over, which a pass ends on a vault of its own).
     const auto core = newPeer(true);
     const auto v = coreVault("trash");
     const auto engine = runtime::Deps::get().storageManager->getEngine(v);
@@ -1348,14 +1348,13 @@ TEST_F(MirrorStartDbTest, TheLocalSyncPassLeavesTheTrashOfAMirrorAndOfAnOrphaned
         return scalar("SELECT count(*) FROM files_trashed WHERE deleted_at IS NULL AND vault_id = " + std::to_string(v));
     };
     ASSERT_EQ(trashed(), "1");
+    sql("UPDATE files_trashed SET held_since = held_since - INTERVAL '2 years' WHERE vault_id = " + std::to_string(v));
     (void)MirrorVaults::startMirror(v, core.id);
     (*std::make_shared<sync::Local>(engine))();
     EXPECT_EQ(trashed(), "1") << "a mirror's trash changes only by its core's log";
     (void)MirrorVaults::orphan(v);
     (*std::make_shared<sync::Local>(engine))();
     EXPECT_EQ(trashed(), "1") << "an orphaned copy is still another server's vault";
-    // (An ordinary vault's pass purges it: SyncPassSchedulingDb runs those, on the sync pools this suite doesn't
-    // start.)
     (void)MirrorVaults::remove(v);
 }
 

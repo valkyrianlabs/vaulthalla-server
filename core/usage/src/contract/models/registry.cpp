@@ -14,7 +14,7 @@ std::vector<WsModel> models() {
                         detail::syncModels(), detail::statsModels(), detail::s3GatewayModels(), detail::adminModels(),
                         detail::recoveryModels(), detail::upstreamModels(), detail::deviceModels(),
                         detail::vaultKeyModels(), detail::healthModels(), detail::lockboxModels(), detail::packageModels(),
-                        detail::opaqueVaultModels()})
+                        detail::opaqueVaultModels(), detail::trashModels()})
         all.insert(all.end(), std::make_move_iterator(part.begin()), std::make_move_iterator(part.end()));
 
     std::ranges::sort(all, {}, &WsModel::name);

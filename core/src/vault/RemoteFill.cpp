@@ -237,7 +237,8 @@ std::vector<OlderKeyUse> olderKeyUse(const storage::CloudEngine& engine, const u
         if (f && f->object_uid) live.emplace(engine.objectKeyOf(*f), std::move(f));
     std::unordered_map<std::string, uint32_t> trash;
     for (const auto& t : db::query::fs::File::listTrashedFiles(vaultId))
-        if (t && t->object_uid) trash.emplace(engine.objectKeyOf(*t), t->id);
+        if (t && t->object_uid && !t->encrypted_with_key_version)   // else its row keeps that key (migration 209)
+            trash.emplace(engine.objectKeyOf(*t), t->id);
     const auto salvaged = db::query::vault::Key::salvageVersions(vaultId);   // nothing re-seals what is under these
 
     std::vector<OlderKeyUse> out;

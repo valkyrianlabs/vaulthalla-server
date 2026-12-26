@@ -72,7 +72,7 @@ on its disk.
 | Scheduled for deletion | The vault is deleted and waiting for its purge | Restore it first (`vh vault restore`). |
 | Legacy format | It still holds files in the legacy `gcm0` format or unencrypted files | Convert them first (`vh vault format status <vault>`). |
 | A key version is missing or not attested | This server can't prove one of the vault's key versions | See [Secrets And Key Export](/vaults/secrets-and-key-export#key-checks-and-attestations). |
-| Trashed files from before permanent ids | Its trash holds files deleted before 1.27.1, which a mirror can't name | Restore or purge them from the trash first. |
+| Trashed files from before permanent ids | Its trash holds files deleted before 1.27.1, which a mirror can't name | Restore them (`vh trash restore`) or delete them for good (`vh trash empty`) first. |
 | Files only in its bucket | Some files' bytes are only in the vault's bucket; a mirror gets what this server holds | Download them here first: open them, or set the vault's sync strategy to keep everything on disk. |
 
 ## Mirror Automatically

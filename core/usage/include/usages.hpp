@@ -46,6 +46,7 @@ namespace peer_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<Comma
 namespace mirror_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace audit_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 namespace health_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
+namespace trash_book { std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent); }
 // File recovery: `vh recovery …` (get), `vh snapshot …` (getSnapshot) and the `vh vault recovery …` subtree.
 namespace recovery_book {
 std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent);

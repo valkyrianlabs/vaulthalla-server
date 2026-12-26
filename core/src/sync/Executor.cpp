@@ -3,9 +3,11 @@
 #include "sync/model/Action.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/s3/Controller.hpp"
+#include "trash/Room.hpp"
 #include "log/Registry.hpp"
 
 #include <exception>
+#include <utility>
 
 using namespace vh::sync;
 
@@ -31,8 +33,11 @@ void Executor::run(const std::shared_ptr<Cloud>& ctx, const std::vector<model::A
         std::vector<const model::Action*> pushed;
         std::exception_ptr stopped;
         try {
+            bool first = true;
             for (const auto& a : plan) {
                 if (a.type != type) continue;
+                if (std::exchange(first, false) && type == model::ActionType::Download && !a.freeAfterDownload)
+                    vh::trash::requireRoomForSync(*ctx->cloudEngine());
                 const auto before = ctx->futures.size();
                 dispatch(ctx, a);
                 for (auto i = before; i < ctx->futures.size(); ++i) pushed.push_back(&a);

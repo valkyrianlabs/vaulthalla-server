@@ -53,6 +53,7 @@ These commands are never available to agents:
 | `vh device pair`, `approve`, `deny`; `vh device remote enable` and `disable` | Pairing decisions and who may connect. |
 | `vh cloud link`, `unlink`; `vh cloud key confirm`, `confirm-policy`, `forget` | Account link, key and recovery policy decisions. |
 | `vh secret master rotate`, `finalize`, `rollback`; `vh secret jwt rotate`; `vh secret device-identity rotate` | Master secret rotations. |
+| `vh trash empty`, `vh trash keep`, `vh trash server` | They end files for good. Agents can list the trash and restore from it. |
 | `vh vault remote attach`, `detach`, `access` | Where a vault's data is stored is your decision. Agents can read `vh vault remote status`. |
 
 :::callout[Your account, your blast radius]{variant="warning"}
@@ -119,7 +120,7 @@ Vaulthalla account (see [Users, Groups And Roles](/admin/users-groups-roles)).
 | `fs_read` | Reads up to 256 KiB of a file, as text or base64, with its size and version. Read. |
 | `fs_write` | Creates a file of up to 256 KiB. Replacing a file needs `replace_version`, the version last read; if the file changed since, nothing is written. Missing folders are not created. Write. |
 | `fs_mkdir`, `fs_copy`, `fs_rename` | Create a folder; copy, rename or move a file or folder. They never replace what is already there. Write. |
-| `fs_delete` | Deletes a file, link or folder (a folder with something in it only with `recursive`). Files go to the vault's trash. Destructive. |
+| `fs_delete` | Deletes a file, link or folder (a folder with something in it only with `recursive`). Files go to the vault's [trash](/vaults/trash). Destructive. |
 
 Each command is marked **read** (changes nothing), **write** (changes something that can be changed back) or
 **destructive** (deletes, revokes, rotates keys, or can't be undone). The tools carry the matching MCP hints, so a
