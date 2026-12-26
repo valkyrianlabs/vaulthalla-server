@@ -7,6 +7,7 @@
 #include "sync/model/RemoteManifest.hpp"
 #include "sync/model/RemoteObject.hpp"
 
+#include <nlohmann/json.hpp>
 #include <algorithm>
 #include <cctype>
 #include <optional>
@@ -109,6 +110,28 @@ void RemoteObjectIndex::setRestoreStatus(const RemoteRef remote, const std::stri
 
 void RemoteObjectIndex::replaceFromListObjects(const RemoteRef remote, const std::vector<FilePtr>& files) {
     replace(remote, files, "list_objects_v2");
+}
+
+RemoteObjectIndex::Listed RemoteObjectIndex::listed(const RemoteRef remote) {
+    return Transactions::exec("RemoteObjectIndex::listed", [&](pqxx::work& txn) {
+        Listed out;
+        for (const auto& row : txn.exec("SELECT object_key, EXTRACT(EPOCH FROM indexed_at)::bigint FROM remote_object_index "
+                                        "WHERE remote_id = $1 AND source = 'list_objects_v2'", pqxx::params{remote.id})) {
+            out.keys.insert(row[0].as<std::string>());
+            const auto at = row[1].as<std::optional<std::time_t>>();
+            if (at && (!out.at || *at > *out.at)) out.at = at;
+        }
+        return out;
+    });
+}
+
+void RemoteObjectIndex::markListed(const RemoteRef remote, const std::vector<std::string>& keys) {
+    if (keys.empty()) return;
+    Transactions::exec("RemoteObjectIndex::markListed", [&](pqxx::work& txn) {
+        txn.exec("UPDATE remote_object_index SET source = 'list_objects_v2', indexed_at = CURRENT_TIMESTAMP "
+                 "WHERE remote_id = $1 AND object_key IN (SELECT jsonb_array_elements_text($2::jsonb))",
+                 pqxx::params{remote.id, nlohmann::json(keys).dump()});
+    });
 }
 
 void RemoteObjectIndex::replaceFromManifest(const RemoteRef remote, const std::vector<FilePtr>& files) {

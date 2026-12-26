@@ -144,6 +144,11 @@ std::vector<Capability> capabilities() {
                         "auth.identity_check.idle_seconds. auth.identity.status, auth.identity.lock, auth.stepup.cancel, "
                         "vault.identity.status and vault.identity.set; vaults carry identity_check. Agents are refused "
                         "(identity_check_required_person)."},
+        {.name = "sync.progress",
+         .since = "1.44.0",
+         .description = "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited "
+                        "sync.progress.changed event, sync.parity.get and sync.parity.missing (design/sync/progress.md). "
+                        "Without it, vault.remote.list has each bucket's last pass and what a filling one still lacks."},
     };
     std::ranges::sort(out, {}, &Capability::name);
     if (const auto dup = std::ranges::adjacent_find(out, {}, &Capability::name); dup != out.end())

@@ -83,6 +83,9 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     std::shared_ptr<model::ScopedOp> op(const model::Throughput::Metric& metric) const;
 
     virtual void processFutures();
+    // Called every kWaitBeat while processFutures() waits for one operation.
+    static constexpr std::chrono::seconds kWaitBeat{10};
+    virtual void whileWaiting() {}
 
     void push(const std::shared_ptr<Task>& task);
     void handleInterrupt() const;

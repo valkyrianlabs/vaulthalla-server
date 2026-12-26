@@ -131,6 +131,11 @@
       "since": "1.43.0"
     },
     {
+      "description": "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited sync.progress.changed event, sync.parity.get and sync.parity.missing (design/sync/progress.md). Without it, vault.remote.list has each bucket's last pass and what a filling one still lacks.",
+      "name": "sync.progress",
+      "since": "1.44.0"
+    },
+    {
       "description": "A request frame without `payload` reads as {} (daemons before 1.16 refused it).",
       "name": "ws.envelope.optional_payload",
       "since": "1.16.0"
@@ -19545,6 +19550,845 @@
       "name": "SyncEvent"
     },
     {
+      "description": "A file a sync pass moves.",
+      "fields": [
+        {
+          "description": "null for a download of something the vault doesn't have yet.",
+          "minimum": 0,
+          "name": "file_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Vault-relative path.",
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "enum": [
+            "up",
+            "down"
+          ],
+          "name": "direction",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "retrying: a part failed in passing and is sent again (`retry`). failed: the next round takes it again.",
+          "enum": [
+            "waiting",
+            "active",
+            "retrying",
+            "failed"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Of `bytes`, counted inside a part too. Falls back when a part is sent again.",
+          "minimum": 0,
+          "name": "bytes_done",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Of a file that is not on this server's disk: what arrived from another of the vault's buckets, before it is sent on. null for any other.",
+          "minimum": 0,
+          "name": "bytes_fetched",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Over the last few seconds; null when nothing moved.",
+          "minimum": 0,
+          "name": "bytes_per_second",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Epoch seconds.",
+          "name": "started_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "When it failed.",
+          "name": "ended_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Parts sent again so far.",
+          "minimum": 0,
+          "name": "parts_retried",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Why it failed; without the provider's words for who doesn't see the whole vault.",
+          "name": "error",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "While state is retrying.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "part",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "parts",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "attempt",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "attempts",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Epoch seconds.",
+              "name": "next_try_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "enum": [
+                "connection",
+                "provider_busy"
+              ],
+              "name": "cause",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "retry",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "name": "SyncFile"
+    },
+    {
+      "description": "The files a bucket lacks: ops::sync_status::toJson(MissingPage).",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "offset",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Files the bucket lacks and the caller can see.",
+          "minimum": 0,
+          "name": "total",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "file_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "While it is sent.",
+              "minimum": 0,
+              "name": "bytes_done",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "As in SyncRemoteParity.missing.",
+              "name": "reason",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Why the last try failed, as in SyncFile.",
+              "name": "error",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "files",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "SyncMissingPage"
+    },
+    {
+      "description": "One round of a bucket's sync: ops::sync_status::passJson. Of a pass that ended only the failed files are listed.",
+      "fields": [
+        {
+          "description": "The sync event's run id.",
+          "name": "run",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "schedule",
+            "manual",
+            "startup",
+            "webhook",
+            "retry"
+          ],
+          "name": "trigger",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Only the files a provider event named.",
+          "name": "scoped",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "null once it ended.",
+          "enum": [
+            "preparing",
+            "comparing",
+            "transferring",
+            "finishing"
+          ],
+          "name": "phase",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "running",
+            "success",
+            "stalled",
+            "error",
+            "cancelled",
+            "pending"
+          ],
+          "name": "status",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Why it stopped, for a caller who may view the vault's settings.",
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Epoch seconds.",
+          "name": "started_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Epoch seconds.",
+          "name": "ended_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "model": "SyncTally",
+          "name": "total",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "SyncTally",
+          "name": "done",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Shown as it happens, not when the round ends.",
+          "model": "SyncTally",
+          "name": "failed",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "model": "SyncTally",
+          "name": "waiting",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Of total.bytes: finished files, and what moved of the others so far.",
+          "minimum": 0,
+          "name": "bytes_moved",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Files to delete, in the bucket or here.",
+          "minimum": 0,
+          "name": "removals",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "removals_done",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Over the last half minute; null when nothing moves.",
+          "minimum": 0,
+          "name": "bytes_per_second",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "null until enough was measured.",
+          "model": "SyncTimeLeft",
+          "name": "time_left",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "The files moving now (at most 64).",
+          "items": "object",
+          "model": "SyncFile",
+          "name": "active",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Files moving now that the caller can't see.",
+          "minimum": 0,
+          "name": "active_hidden",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "At most 50; `failed` counts them all.",
+          "items": "object",
+          "model": "SyncFile",
+          "name": "failures",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "The first few that wait.",
+          "items": "object",
+          "model": "SyncFile",
+          "name": "next",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "SyncPass"
+    },
+    {
+      "description": "How much of the vault one bucket holds in its current content, and how the server knows. From its own records and disk: asking makes no request to the provider.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The bucket's name in the vault.",
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The API key's provider; null when the key is gone.",
+          "name": "provider",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The storage class files are written in; null: the provider's default.",
+          "name": "storage_tier",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "null for a caller who may not view the vault's settings.",
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Where the bucket is in its life in the vault.",
+          "enum": [
+            "filling",
+            "active",
+            "paused",
+            "removing"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What may be done with the bucket now; nothing is sent below full.",
+          "enum": [
+            "full",
+            "read_only",
+            "none"
+          ],
+          "name": "access",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The vault's files.",
+          "model": "SyncTally",
+          "name": "all",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Up to date in the bucket.",
+          "model": "SyncTally",
+          "name": "held",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "What says so for each file of `held`, the strongest that applies.",
+          "fields": [
+            {
+              "description": "The provider's own list named the object, at listed_at or before.",
+              "model": "SyncTally",
+              "name": "listed",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "The provider's answer to the upload carried the checksum of what was sent.",
+              "model": "SyncTally",
+              "name": "checksum",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            },
+            {
+              "description": "Only this server's records of a finished upload say so.",
+              "model": "SyncTally",
+              "name": "records",
+              "required": true,
+              "types": [
+                "object"
+              ]
+            }
+          ],
+          "name": "proof",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "What is not up to date, by reason; what needs somebody first.",
+          "fields": [
+            {
+              "enum": [
+                "lost",
+                "conflict",
+                "failed",
+                "unavailable",
+                "archived",
+                "not_sent",
+                "sending",
+                "waiting",
+                "incoming",
+                "in_use"
+              ],
+              "name": "reason",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "missing",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "The last complete list from the provider that still says something.",
+          "name": "listed_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "When a round last ended without a failure.",
+          "name": "last_success_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "When this was worked out; answers are shared for a few seconds.",
+          "name": "surveyed_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "SyncRemoteParity"
+    },
+    {
+      "description": "What the sync of one bucket is doing: ops::sync_status::toJson.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The bucket's name in the vault.",
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The API key's provider; null when the key is gone.",
+          "name": "provider",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The storage class files are written in; null: the provider's default.",
+          "name": "storage_tier",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "null for a caller who may not view the vault's settings.",
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Where the bucket is in its life in the vault.",
+          "enum": [
+            "filling",
+            "active",
+            "paused",
+            "removing"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What may be done with the bucket now; nothing is sent below full.",
+          "enum": [
+            "full",
+            "read_only",
+            "none"
+          ],
+          "name": "access",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "model": "SyncPass",
+          "name": "running",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "The last round that did something or didn't succeed; its failures stay until a later round settles them. Forgotten when the server restarts.",
+          "model": "SyncPass",
+          "name": "last",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "The next round. none: paused, or sync is off.",
+          "fields": [
+            {
+              "enum": [
+                "none",
+                "scheduled",
+                "after_running",
+                "starting"
+              ],
+              "name": "state",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "With scheduled.",
+              "name": "due_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "With after_running: from the end of the running round.",
+              "minimum": 0,
+              "name": "after_seconds",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "name": "next",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "SyncRemoteProgress"
+    },
+    {
       "description": "A conflict recorded by a sync run (core/src/sync/model/Conflict.cpp to_json).",
       "fields": [
         {
@@ -19710,6 +20554,28 @@
       "name": "SyncRunConflictArtifact"
     },
     {
+      "description": "A number of files and their size.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "files",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "SyncTally"
+    },
+    {
       "description": "One metric bucket of a sync run (core/src/sync/model/Throughput.cpp to_json).",
       "fields": [
         {
@@ -19777,6 +20643,163 @@
         }
       ],
       "name": "SyncThroughput"
+    },
+    {
+      "description": "How long the running pass still takes, as a range. Made from the speeds measured for as many files at once as will be moving, so the last large file counts at the speed of one.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "low_seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "high_seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The end where only the last one or two large files are still moving, when that is a good part of the time.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "seconds",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes_per_second",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "alone",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "name": "SyncTimeLeft"
+    },
+    {
+      "description": "What each of a vault's buckets holds: ops::sync_status::toJson.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Totals are over the whole vault; false: over the files the caller can see.",
+          "name": "whole_vault",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The vault is behind an identity check this sign-in hasn't passed: no file is named.",
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "SyncRemoteParity",
+          "name": "remotes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "SyncVaultParity"
+    },
+    {
+      "description": "Live sync progress of one vault, bucket by bucket: ops::sync_status::toJson.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Totals are over the whole vault; false: over the files the caller can see.",
+          "name": "whole_vault",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The vault is behind an identity check this sign-in hasn't passed: no file is named.",
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "SyncRemoteProgress",
+          "name": "remotes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "SyncVaultProgress"
     },
     {
       "description": "Runtime services, protocols, dependencies and the database pool (core/src/stats/model/SystemHealth.cpp to_json).",
@@ -31010,7 +32033,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "d42118032bbf4ceb2e7906357d9990646eec71657efc2d80e4fb844b926c8140",
+  "models_hash": "e8b3d9395a97f21543d2f173417c882f8ca66c52eaba672f4bc06e1cfac70a09",
   "protocol": {
     "min": 1,
     "version": 1
@@ -94988,6 +96011,442 @@
     },
     {
       "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "sync.parity.get",
+      "confirmations": [],
+      "description": "How much of a vault each of its buckets holds in its current content, what says so for each file (the provider's list, its checksum, or only this server's records), and what is missing and why.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Totals are over the whole vault; false: over the files the caller can see.",
+          "name": "whole_vault",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The vault is behind an identity check this sign-in hasn't passed: no file is named.",
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "SyncRemoteParity",
+          "name": "remotes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": "SyncVaultParity",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "sync.parity.missing",
+      "confirmations": [],
+      "description": "The files one bucket lacks, page by page: what needs somebody first, then what is on its way.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Which bucket (vault.remote.list); needed with several.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "offset",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Default 100.",
+          "maximum": 500,
+          "minimum": 1,
+          "name": "limit",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "offset",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Files the bucket lacks and the caller can see.",
+          "minimum": 0,
+          "name": "total",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "file_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "While it is sent.",
+              "minimum": 0,
+              "name": "bytes_done",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "As in SyncRemoteParity.missing.",
+              "name": "reason",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Why the last try failed, as in SyncFile.",
+              "name": "error",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "files",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": "SyncMissingPage",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "sync.progress.get",
+      "confirmations": [],
+      "description": "What the sync of each bucket is doing now: the running round file by file, what failed or is retried, the time left, and when the next round is due. Files the caller can't see are never named. Reading it asks neither the provider nor the database.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "One vault; without it every cloud vault the caller may follow.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "The server's clock, epoch seconds: what the times in the answer are compared with.",
+          "name": "now",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "SyncVaultProgress",
+          "name": "vaults",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "sync.progress.subscribe",
+      "confirmations": [],
+      "description": "Follow the sync by push (design/sync/progress.md): answers as sync.progress.get, then sends unsolicited frames {\"command\": \"sync.progress.changed\", \"data\": {\"now\", \"vault\": SyncVaultProgress}} (no requestId) for each followed vault when something moved, at most once a second, and every 5 seconds while a round runs without news. Each frame is complete, so a missed one costs nothing. Without vault_id every cloud vault the caller may follow, later ones included. What the caller may see is checked again every 30 seconds; a vault they lost ends with {\"vault_id\", \"subscribed\": false}. The subscription ends with the session.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "One vault; without it every cloud vault the caller may follow.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "The server's clock, epoch seconds: what the times in the answer are compared with.",
+          "name": "now",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "SyncVaultProgress",
+          "name": "vaults",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "sync.progress.unsubscribe",
+      "confirmations": [],
+      "description": "Stop following the sync of one vault, or without vault_id of all of them. Harmless when not subscribed.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "One vault; without it every cloud vault the caller may follow.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "invalid",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "description": "Always false.",
+          "name": "subscribed",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
       "client_timeout_ms": 15000,
       "command": "upstream.admin.disable",
       "confirmations": [],
@@ -102083,5 +103542,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "56b62c5ac06f95d6536ccfab48a5e9dcb1e6c8aa7339e9bc0add9f326cc170e6"
+  "ws_hash": "50e3b62dd98ffca8a8b81e65ded233cf9e200be717e94bb9268d984cd23dbf92"
 }

@@ -1,5 +1,6 @@
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/TransferObserver.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "log/Registry.hpp"
 
@@ -198,6 +199,7 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
         return bytes;
     });
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &writeCtx);
+    observeTransfer(curl);
 
     const CURLcode res = curl_easy_perform(curl);
     long status = 0;

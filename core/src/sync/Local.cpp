@@ -331,6 +331,7 @@ void Local::processFutures() {
     for (std::size_t i = 0; i < futures.size(); ++i) {
         auto& f = futures[i];
         try {
+            while (f.wait_for(kWaitBeat) != std::future_status::ready) whileWaiting();
             const auto result = f.get();
             const auto* ok = std::get_if<bool>(&result);
             if (ok && !*ok) {

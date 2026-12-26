@@ -14,6 +14,7 @@ import { Kbd } from '@/components/ui/Badge'
 import dynamic from 'next/dynamic'
 import { useCommandPalette } from '@/components/shell/commandPaletteStore'
 import { useStepUp } from '@/lib/stepUp'
+import { useHelloCapability } from '@/lib/hello'
 import { useVisibleNav } from '@/components/shell/useVisibleNav'
 import { UserMenu } from '@/components/shell/UserMenu'
 import { ConnectionIndicator } from '@/components/shell/ConnectionIndicator'
@@ -26,6 +27,9 @@ const CommandPalette = dynamic(() => import('@/components/shell/CommandPalette')
 
 // The Step-up dialog (#359) loads the first time a command asks for a step-up.
 const StepUpDialog = dynamic(() => import('@/features/auth/stepup/StepUpDialog').then(m => m.StepUpDialog), { ssr: false })
+
+// Follows the syncs for the sidebar's Sync entry: loaded once the server says it reports them.
+const NavSync = dynamic(() => import('@/features/vaults/progress/NavSync').then(m => m.NavSync), { ssr: false })
 
 const isActive = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
@@ -45,10 +49,16 @@ const NavLink = ({ item, collapsed, onNavigate }: { item: NavItem; collapsed: bo
       {active ? <span aria-hidden className="absolute top-2 bottom-2 -left-2 w-[3px] rounded-full bg-accent shadow-[0_0_10px_var(--accent-glow)]" /> : null}
       <item.icon aria-hidden className={cn('size-[18px] shrink-0 text-fg-subtle transition-colors group-hover:text-fg-muted', active && 'text-accent-text group-hover:text-accent-text')} />
       {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
+      {item.sign ? <span className="sr-only">, {item.sign.text}</span> : null}
+      {item.sign?.percent != null && !collapsed ? (
+        <span aria-hidden className="ml-auto text-xs text-fg-subtle tabular">
+          {item.sign.percent}%
+        </span>
+      ) : null}
     </Link>
   )
   return collapsed ? (
-    <Tooltip content={item.label} side="right" wrapperClassName="flex">
+    <Tooltip content={item.sign ? `${item.label}: ${item.sign.text}` : item.label} side="right" wrapperClassName="flex">
       {link}
     </Tooltip>
   ) : (
@@ -183,6 +193,8 @@ const StepUpMount = () => {
   return prompt ? <StepUpDialog key={prompt.id} /> : null
 }
 
+const SyncMount = () => (useHelloCapability('sync.progress') ? <NavSync /> : null)
+
 export const AppShell = ({ children }: { children: React.ReactNode }) => (
   <div className="flex min-h-dvh">
     <Rail />
@@ -196,6 +208,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => (
       </main>
     </div>
     <PaletteMount />
+    <SyncMount />
     <StepUpMount />
   </div>
 )

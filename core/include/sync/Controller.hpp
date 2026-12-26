@@ -92,6 +92,19 @@ public:
 
     void refreshEngines();
 
+    // When a remote's next regular pass starts, as things stand now.
+    struct NextPass {
+        enum class State {
+            None,        // no pass is planned: sync is off, or its engine isn't loaded
+            Scheduled,   // at `at`
+            Started      // it was handed to the pool: running, or waiting for a free place there
+        };
+        State state{State::None};
+        std::chrono::system_clock::time_point at{};
+        Clock::time_point due{};   // `at`, on the scheduler's clock: moves only when the pass is moved
+    };
+    [[nodiscard]] NextPass nextPass(vault::model::RemoteRef remote) const;
+
     // The tasks waiting in the run queue, earliest first (tests and diagnostics).
     [[nodiscard]] std::vector<std::shared_ptr<Local>> queuedTasks() const;
 

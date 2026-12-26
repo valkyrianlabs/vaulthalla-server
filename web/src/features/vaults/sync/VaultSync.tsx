@@ -22,6 +22,8 @@ import type { PricingStats, SyncHealthStats } from '@/features/vaults/overview/t
 import { hasSeveralBuckets, MIRROR_NEEDS_LOCAL } from '@/models/vaultBuckets'
 
 const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
+const SyncProgress = dynamic(() => import('@/features/vaults/progress/SyncProgress'), { ssr: false })
+const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
 
 export const VaultSync = () => {
@@ -31,6 +33,9 @@ export const VaultSync = () => {
       <div className="min-w-0 space-y-4">
         {vault.type === 's3' ? (
           <>
+            {/* Both show nothing on a server without the sync.progress capability. */}
+            <SyncProgress vaultId={vault.id} />
+            <Copies vaultId={vault.id} />
             <SyncPolicyForm />
             {/* The cost of keeping versions in the bucket: that works with one bucket only. */}
             {hasSeveralBuckets(vault) ? null : <RecoveryCostPanel vaultId={vault.id} />}

@@ -583,6 +583,7 @@ void Manager::invalidate(const std::shared_ptr<Session>& session) {
 
     if (session->tokens)
         session->tokens->invalidate();
+    session->endSignIn();
     // #359: logout, idle sign-out, revocation and the MFA policy all end here, and the step-up grants with them.
     session->stepUp().clear();
     // design/core/identity-gates.md: and the sign-in's identity check (its HTTP lanes included).

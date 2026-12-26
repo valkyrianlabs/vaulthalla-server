@@ -1,11 +1,147 @@
-// ws models: sync conflicts (#187). ops::conflicts::to_json (core/src/ops/Conflicts.cpp).
+// ws models: sync conflicts (#187), ops::conflicts::to_json (core/src/ops/Conflicts.cpp); live progress and parity,
+// ops::sync_status::toJson and passJson (core/src/ops/SyncStatus.cpp, design/sync/progress.md).
 
 #include "models.hpp"
 
+#include <iterator>
+#include <utility>
+
 namespace vh::contract::ws::detail {
+
+namespace {
+
+WsField syncTime(std::string name) { return integer(std::move(name)).desc("Epoch seconds."); }
+
+WsField syncTally(std::string name) { return object(std::move(name), "SyncTally"); }
+
+WsField syncRemoteState() {
+    return str("state").oneOf({"filling", "active", "paused", "removing"}).desc("Where the bucket is in its life in the vault.");
+}
+
+WsField syncRemoteAccess() {
+    return str("access").oneOf({"full", "read_only", "none"}).desc("What may be done with the bucket now; nothing is sent below full.");
+}
+
+// What names one of the vault's buckets, in every answer.
+std::vector<WsField> syncRemoteFields(std::vector<WsField> more) {
+    std::vector<WsField> out{
+        uinteger("remote_id"), str("name").desc("The bucket's name in the vault."),
+        str("provider").nullable().desc("The API key's provider; null when the key is gone."),
+        str("storage_tier").nullable().desc("The storage class files are written in; null: the provider's default."),
+        str("bucket").nullable().desc("null for a caller who may not view the vault's settings."),
+        syncRemoteState(), syncRemoteAccess()};
+    out.insert(out.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+    return out;
+}
+
+std::vector<WsField> syncVaultFields(WsField remotes) {
+    return {uinteger("vault_id"), str("vault_name"),
+            boolean("whole_vault").desc("Totals are over the whole vault; false: over the files the caller can see."),
+            boolean("names_hidden").desc("The vault is behind an identity check this sign-in hasn't passed: no file is named."),
+            std::move(remotes)};
+}
+
+}
 
 std::vector<WsModel> syncModels() {
     std::vector<WsModel> out;
+
+    out.push_back(model("SyncTally", "A number of files and their size.", {uinteger("files"), uinteger("bytes")}));
+
+    out.push_back(model("SyncFile", "A file a sync pass moves.",
+        {uinteger("file_id").nullable().desc("null for a download of something the vault doesn't have yet."),
+         str("path").desc("Vault-relative path."),
+         uinteger("bytes"),
+         str("direction").oneOf({"up", "down"}),
+         str("state").oneOf({"waiting", "active", "retrying", "failed"})
+             .desc("retrying: a part failed in passing and is sent again (`retry`). failed: the next round takes it again."),
+         uinteger("bytes_done").desc("Of `bytes`, counted inside a part too. Falls back when a part is sent again."),
+         uinteger("bytes_fetched").nullable().desc(
+             "Of a file that is not on this server's disk: what arrived from another of the vault's buckets, before it "
+             "is sent on. null for any other."),
+         uinteger("bytes_per_second").nullable().desc("Over the last few seconds; null when nothing moved."),
+         syncTime("started_at").nullable(),
+         syncTime("ended_at").nullable().desc("When it failed."),
+         uinteger("parts_retried").desc("Parts sent again so far."),
+         str("error").nullable().desc("Why it failed; without the provider's words for who doesn't see the whole vault."),
+         object("retry", "",
+                {uinteger("part"), uinteger("parts"), uinteger("attempt"), uinteger("attempts"), syncTime("next_try_at"),
+                 str("cause").oneOf({"connection", "provider_busy"})})
+             .nullable().desc("While state is retrying.")}));
+
+    out.push_back(model("SyncTimeLeft",
+        "How long the running pass still takes, as a range. Made from the speeds measured for as many files at once as "
+        "will be moving, so the last large file counts at the speed of one.",
+        {uinteger("low_seconds"), uinteger("high_seconds"),
+         object("alone", "",
+                {uinteger("files"), uinteger("bytes"), uinteger("seconds"), uinteger("bytes_per_second")})
+             .nullable().desc("The end where only the last one or two large files are still moving, when that is a good "
+                              "part of the time.")}));
+
+    out.push_back(model("SyncPass",
+        "One round of a bucket's sync: ops::sync_status::passJson. Of a pass that ended only the failed files are listed.",
+        {str("run").desc("The sync event's run id."),
+         str("trigger").oneOf({"schedule", "manual", "startup", "webhook", "retry"}),
+         boolean("scoped").desc("Only the files a provider event named."),
+         str("phase").oneOf({"preparing", "comparing", "transferring", "finishing"}).nullable().desc("null once it ended."),
+         str("status").oneOf({"running", "success", "stalled", "error", "cancelled", "pending"}),
+         str("reason").nullable().desc("Why it stopped, for a caller who may view the vault's settings."),
+         syncTime("started_at"), syncTime("ended_at").nullable(),
+         syncTally("total"), syncTally("done"), syncTally("failed").desc("Shown as it happens, not when the round ends."),
+         syncTally("waiting"),
+         uinteger("bytes_moved").desc("Of total.bytes: finished files, and what moved of the others so far."),
+         uinteger("removals").desc("Files to delete, in the bucket or here."), uinteger("removals_done"),
+         uinteger("bytes_per_second").nullable().desc("Over the last half minute; null when nothing moves."),
+         object("time_left", "SyncTimeLeft").nullable().desc("null until enough was measured."),
+         objectArray("active", "SyncFile").desc("The files moving now (at most 64)."),
+         uinteger("active_hidden").desc("Files moving now that the caller can't see."),
+         objectArray("failures", "SyncFile").desc("At most 50; `failed` counts them all."),
+         objectArray("next", "SyncFile").desc("The first few that wait.")}));
+
+    out.push_back(model("SyncRemoteProgress", "What the sync of one bucket is doing: ops::sync_status::toJson.",
+        syncRemoteFields(
+            {object("running", "SyncPass").nullable(),
+             object("last", "SyncPass").nullable().desc(
+                 "The last round that did something or didn't succeed; its failures stay until a later round settles them. "
+                 "Forgotten when the server restarts."),
+             object("next", "",
+                    {str("state").oneOf({"none", "scheduled", "after_running", "starting"}),
+                     syncTime("due_at").nullable().desc("With scheduled."),
+                     uinteger("after_seconds").nullable().desc("With after_running: from the end of the running round.")})
+                 .desc("The next round. none: paused, or sync is off.")})));
+
+    out.push_back(model("SyncVaultProgress", "Live sync progress of one vault, bucket by bucket: ops::sync_status::toJson.",
+        syncVaultFields(objectArray("remotes", "SyncRemoteProgress"))));
+
+    out.push_back(model("SyncRemoteParity",
+        "How much of the vault one bucket holds in its current content, and how the server knows. From its own records and "
+        "disk: asking makes no request to the provider.",
+        syncRemoteFields(
+            {syncTally("all").desc("The vault's files."), syncTally("held").desc("Up to date in the bucket."),
+             object("proof", "",
+                    {syncTally("listed").desc("The provider's own list named the object, at listed_at or before."),
+                     syncTally("checksum").desc("The provider's answer to the upload carried the checksum of what was sent."),
+                     syncTally("records").desc("Only this server's records of a finished upload say so.")})
+                 .desc("What says so for each file of `held`, the strongest that applies."),
+             objectArray("missing", "",
+                         {str("reason").oneOf({"lost", "conflict", "failed", "unavailable", "archived", "not_sent", "sending",
+                                               "waiting", "incoming", "in_use"}),
+                          uinteger("files"), uinteger("bytes")})
+                 .desc("What is not up to date, by reason; what needs somebody first."),
+             syncTime("listed_at").nullable().desc("The last complete list from the provider that still says something."),
+             syncTime("last_success_at").nullable().desc("When a round last ended without a failure."),
+             syncTime("surveyed_at").desc("When this was worked out; answers are shared for a few seconds.")})));
+
+    out.push_back(model("SyncVaultParity", "What each of a vault's buckets holds: ops::sync_status::toJson.",
+        syncVaultFields(objectArray("remotes", "SyncRemoteParity"))));
+
+    out.push_back(model("SyncMissingPage", "The files a bucket lacks: ops::sync_status::toJson(MissingPage).",
+        {uinteger("vault_id"), uinteger("remote_id"), boolean("names_hidden"), uinteger("offset"),
+         uinteger("total").desc("Files the bucket lacks and the caller can see."),
+         objectArray("files", "",
+                     {uinteger("file_id"), str("path"), uinteger("bytes"), uinteger("bytes_done").desc("While it is sent."),
+                      str("reason").desc("As in SyncRemoteParity.missing."),
+                      str("error").nullable().desc("Why the last try failed, as in SyncFile.")})}));
 
     out.push_back(model("SyncConflictSide",
         "One side of a sync conflict: the local copy or the bucket copy (sideJson in core/src/ops/Conflicts.cpp).",

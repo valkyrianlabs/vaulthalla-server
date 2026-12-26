@@ -1,0 +1,68 @@
+#include "protocols/ws/handler/SyncProgress.hpp"
+
+#include "ops/Error.hpp"
+#include "ops/SyncStatus.hpp"
+#include "protocols/ws/Session.hpp"
+#include "protocols/ws/SyncNotifier.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <cstdint>
+#include <limits>
+#include <optional>
+#include <string>
+
+namespace vh::protocols::ws::handler {
+
+namespace {
+
+// Unity build: every handler shares this anonymous namespace, so the helpers carry the area's name.
+std::optional<uint64_t> syncProgressNumber(const json& payload, const char* key) {
+    if (!payload.is_object() || !payload.contains(key) || payload.at(key).is_null()) return std::nullopt;
+    if (!payload.at(key).is_number_unsigned()) throw ops::Invalid(std::string(key) + " must be a number of 0 or more");
+    return payload.at(key).get<uint64_t>();
+}
+
+std::optional<uint32_t> syncProgressId(const json& payload, const char* key) {
+    const auto id = syncProgressNumber(payload, key);
+    if (id && (*id == 0 || *id > std::numeric_limits<uint32_t>::max())) throw ops::Invalid(std::string(key) + " is no id");
+    return id;
+}
+
+uint32_t syncProgressVault(const json& payload) {
+    const auto id = syncProgressId(payload, "vault_id");
+    if (!id) throw ops::Invalid("vault_id is required");
+    return *id;
+}
+
+ops::Actor syncProgressActor(const std::shared_ptr<Session>& session) { return session ? session->user : nullptr; }
+
+}
+
+json SyncProgress::get(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::sync_status::progress(syncProgressActor(session), syncProgressId(payload, "vault_id"),
+                                      SyncNotifier::namesFor(session));
+}
+
+json SyncProgress::subscribe(const json& payload, const std::shared_ptr<Session>& session) {
+    return SyncNotifier::instance()->subscribe(session, syncProgressId(payload, "vault_id"));
+}
+
+json SyncProgress::unsubscribe(const json& payload, const std::shared_ptr<Session>& session) {
+    SyncNotifier::instance()->unsubscribe(session, syncProgressId(payload, "vault_id"));
+    return {{"subscribed", false}};
+}
+
+json SyncProgress::parity(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::sync_status::parity(syncProgressActor(session), syncProgressVault(payload), SyncNotifier::namesFor(session));
+}
+
+json SyncProgress::missing(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::sync_status::missing(syncProgressActor(session), syncProgressVault(payload),
+                                     {.remote_id = syncProgressId(payload, "remote_id"),
+                                      .offset = syncProgressNumber(payload, "offset").value_or(0),
+                                      .limit = syncProgressNumber(payload, "limit").value_or(ops::sync_status::kDefaultLimit)},
+                                     SyncNotifier::namesFor(session));
+}
+
+}

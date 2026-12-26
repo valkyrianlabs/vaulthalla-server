@@ -110,6 +110,7 @@ void Session::setAuthenticatedUser(const std::shared_ptr<User>& u) {
     if (u->systemOnly()) throw std::runtime_error("System-only users cannot authenticate WebSocket sessions");
 
     clearShareSession();
+    if (user && user->id != u->id) endSignIn();
     user = u;
     mode_.store(SessionMode::Human, std::memory_order_release);
     if (!tokens->refreshToken) throw std::runtime_error("Cannot set authenticated user without a refresh token in session");

@@ -44,6 +44,7 @@ void Executor::run(const std::shared_ptr<Cloud>& ctx, const std::vector<model::A
         if (ctx->futureOutcomes.size() == phaseStart + pushed.size()) {
             for (std::size_t i = 0; i < pushed.size(); ++i) {
                 if (!ctx->futureOutcomes[phaseStart + i]) continue;
+                if (type == model::ActionType::DeleteRemote || type == model::ActionType::DeleteLocal) ctx->live.removed();
                 if (pushed[i]->type == model::ActionType::Upload || pushed[i]->type == model::ActionType::DeleteRemote)
                     ctx->completedActions.push_back(*pushed[i]);
             }

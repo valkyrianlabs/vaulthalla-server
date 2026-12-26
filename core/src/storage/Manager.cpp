@@ -2,7 +2,10 @@
 #include "mirror/submit/Contents.hpp"
 #include "storage/Engine.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/Remote.hpp"
 #include "storage/RemoteAccess.hpp"
+#include "sync/Parity.hpp"
+#include "sync/Progress.hpp"
 #include "sync/events/Subscriptions.hpp"
 #include "config/Registry.hpp"
 #include "vault/model/Vault.hpp"
@@ -331,6 +334,10 @@ void Manager::removeVault(const unsigned int vaultId) {
         unavailable_.erase(vaultId);
         evictCachedVault(vaultId, fuseRootOf(removed));
     }
+
+    vh::sync::progress::registry()->forget(vaultId);
+    if (const auto cloud = std::dynamic_pointer_cast<CloudEngine>(removed))
+        for (const auto& remote : cloud->remotes()) vh::sync::parity::expire(remote->ref());
 
     // A mirrored vault's sealed bytes kept for its changes (pending, held, staged), which its rows went with.
     vh::mirror::submit::contents::dropVault(vaultId);

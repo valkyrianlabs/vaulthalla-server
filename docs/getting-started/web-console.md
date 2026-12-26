@@ -101,7 +101,7 @@ One sidebar groups the console. It only shows the areas your role can use:
 ::docs-table[Sidebar sections]{kind="generic"}
 | Section | Pages |
 |---|---|
-| (top) | **Files**, **Shares**, **Vaults** |
+| (top) | **Files**, **Shares**, **Vaults**, **Sync** (running syncs and how complete each copy is, once a vault has a bucket) |
 | Access | **Users**, **Groups**, **Roles** (admin and vault roles in one list) |
 | Storage & cost | **Provider credentials** (S3/R2 API keys), **Cost control**, **S3 gateway** |
 | System | **Health** (runtime, filesystem, storage and activity telemetry), **Notifications** (operator email), **Settings** |

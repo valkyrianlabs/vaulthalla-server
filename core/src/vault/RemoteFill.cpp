@@ -465,6 +465,10 @@ bool finishFilling(const storage::CloudEngine& engine, const storage::Remote& re
     }
 
     if (!remote.finishFilling()) return false;
+    std::vector<std::string> confirmed;
+    confirmed.reserve(now.held.size());
+    for (const auto& [f, _] : now.held) confirmed.push_back(engine.objectKeyOf(*f));
+    Index::markListed(remote.ref(), confirmed);
     log::Registry::audit()->info("[RemoteFill] Vault {}: remote {} holds all {} file(s) and is active ({} listing "
                                  "request(s), {} object(s) in a class that can't be read back)", vaultId, name,
                                  now.files.size(), pages, unreadable);
