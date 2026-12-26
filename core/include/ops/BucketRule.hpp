@@ -3,6 +3,7 @@
 #include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Event.hpp"
 #include "ops/Actor.hpp"
+#include "vault/Fwd.hpp"
 
 #include <cstdint>
 #include <ctime>

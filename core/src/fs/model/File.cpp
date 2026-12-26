@@ -1,4 +1,5 @@
 #include "fs/model/File.hpp"
+#include "fs/model/Path.hpp"
 #include "preview/FilePlan.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
