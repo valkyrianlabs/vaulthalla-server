@@ -44,8 +44,9 @@ public:
 
     static void markTrashedFileDeleted(unsigned int id);
 
+    // Past the trash: the file is gone, nothing can restore it (an upload's staging file, an empty target nobody saw).
     static void deleteFile(unsigned int userId, const FilePtr& file);
-    static void deleteFile(pqxx::work& txn, unsigned int userId, const FilePtr& file);
+    static void deleteFile(pqxx::work& txn, std::optional<unsigned int> userId, const FilePtr& file);
 
     [[nodiscard]] static std::string getMimeType(unsigned int vaultId, const std::filesystem::path& relPath);
 
@@ -63,17 +64,16 @@ public:
 
     static std::vector<TrashedFilePtr> listTrashedFiles(unsigned int vaultId);
 
-    static void markFileAsTrashed(unsigned int userId, unsigned int vaultId, const std::filesystem::path& relPath);
-
-    static void markFileAsTrashed(unsigned int userId, unsigned int fsId);
-
-    // In the caller's transaction (a rename replacing the file, a delete capturing its generation). `backingPath` is
-    // what the trash row records; the caller removes the bytes once the transaction has committed. Throws when the
-    // file is gone.
-    static void markFileAsTrashed(pqxx::work& txn, unsigned int userId, unsigned int vaultId,
-                                  const std::filesystem::path& relPath, const std::filesystem::path& backingPath);
+    // What a trash row says besides what the file's own rows said.
+    struct Trashing {
+        std::optional<int64_t> blob_id{};       // its content, held on this server (recovery_blob)
+        std::string_view cause{"deleted"};      // deleted | replaced | sync
+        bool by_program{false};                 // the mounted drive or the S3 gateway, which can't ask anybody
+    };
+    // In the caller's transaction. Only trash::Hold calls it: that is what keeps the content. `backingPath` is what the
+    // trash row records; the caller removes the bytes once the transaction has committed. Throws when the file is gone.
     static void markFileAsTrashed(pqxx::work& txn, std::optional<unsigned int> userId, unsigned int fsId,
-                                  const std::filesystem::path& backingPath);
+                                  const std::filesystem::path& backingPath, const Trashing& how);
 
     static void markRemoteFileAsTrashed(
         unsigned int userId,

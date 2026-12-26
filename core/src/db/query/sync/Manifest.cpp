@@ -706,11 +706,12 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         }
         if (!sawRoot && !c.entries.empty()) throw std::runtime_error("manifest: the vault's tree has no root");
 
-        // ---- trash
+        // ---- trash (what sync itself took away waits on this server only: the bucket's own state had it gone already)
         if (!options.local_files) for (const auto row : txn.exec(
-                 fmt::format("SELECT t.object_uid, t.path, t.size_bytes, {}, u.name AS trashed_by "
+                 fmt::format("SELECT t.object_uid, t.path, t.size_bytes, {}, COALESCE(t.trashed_by_name, u.name) AS trashed_by "
                              "FROM files_trashed t LEFT JOIN users u ON u.id = t.trashed_by "
-                             "WHERE t.vault_id = $1 AND t.deleted_at IS NULL AND t.object_uid IS NOT NULL",
+                             "WHERE t.vault_id = $1 AND t.deleted_at IS NULL AND t.object_uid IS NOT NULL "
+                             "AND t.cause <> 'sync'",
                              iso("t.trashed_at") + " AS trashed_at"),
                  pqxx::params{vaultId})) {
             mf::Entry e;

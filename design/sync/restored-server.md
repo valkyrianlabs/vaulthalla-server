@@ -51,6 +51,14 @@ What tells them apart is time: in the second case the bucket goes on changing wh
 A machine id or a marker file outside the backup could give a hint, but it proves nothing: a restore on new hardware
 looks like a copy, and a cloned disk looks like the original. The server doesn't guess.
 
+A third case can't even be read: **the vault's key was rotated after the backup**, so the newest root is sealed with a
+version this server doesn't have. Without more care that reads as "no root", or an older root that a versioned bucket keeps
+stands in for it, and the server would publish over the newest one. The key version is in the root's clear header, so a root
+of this vault under a newer version than the server's current one is recorded too (`key_version`, no epoch) and holds the
+bucket, whoever wrote it. The blocker is `manifest_key_missing`; once the key is imported, the root is opened and judged as
+above. The session's repair of a version log never deletes such a root version (`RootKeepingStore`). If somebody put a root
+there that no key opens, deleting that object from the bucket ends the wait.
+
 ## Part 1: encrypted vaults (built)
 
 **Before the first write.** `storage::Remote` compares its recorded root with the bucket's once per start, before a pass
@@ -64,16 +72,19 @@ what taking it in would do here: files that come in, change, move, and go. `--co
 step-up. The next pass, which starts at once, applies the bucket's root as it applies another server's
 (`vault_manifest::apply`, manifest-applier.md): a three-way merge with the root this server remembers as the base. So:
 
-- what changed only in the bucket is taken in, deletions included (the restored backup still has those files). A file that
-  is deleted here this way goes through the trash, and stays there as long as the trash keeps files;
+- what changed only in the bucket is taken in, deletions included (the restored backup still has those files). What sync
+  takes away waits in the trash with its content (`.claude/context/trash.md`), as does a file that is in the trash here and
+  gone in the bucket;
 - what changed only here since the restore is kept and published next;
 - a file whose content changed on both sides is an open conflict **whatever the vault's policy says**
-  (`bucket_ahead::merging`), until a pass finds no conflict left: the policy was chosen for a server that knows its bucket.
+  (`bucket_ahead::merging`), until a pass finds no conflict left and no change waits for an open file: the policy was chosen
+  for a server that knows its bucket.
   Names and folders follow the applier's rules (the bucket's win);
 - a key version that the backup doesn't have stops it (`manifest_key_missing`); `vh vault keys import` brings it back;
 - a root written by a newer Vaulthalla stops it (`manifest_writer_floor`).
 
-The report names these reasons before anyone decides. Without a usable base copy the merge is a union and deletes nothing.
+The report names these reasons before anyone decides, and refuses a decision that no pass would carry out: access to the
+bucket isn't full (`remote_access_limited`), or the vault's sync is off (`sync_disabled`). Without a usable base copy the merge is a union and deletes nothing.
 
 **Nothing left to decide.** If the bucket holds a root this server knows again (someone put the old one back), the row goes
 and the vault syncs on.
@@ -93,7 +104,8 @@ to take in.
   into that gap, as before.
 - A backup made while a bucket was waiting brings that row back. The bucket then usually has another root than the row says,
   and the server reports another installation although there is none. That errs on the safe side; `--other-server-off`
-  answers it.
+  answers it. (A backup made after the decision, while its conflicts were still open, doesn't do that: the row says that the
+  state was taken in, so a newer one is a new finding.)
 
 ## Part 2: clear vaults (for review)
 

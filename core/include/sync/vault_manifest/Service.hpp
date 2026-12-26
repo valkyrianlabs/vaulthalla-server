@@ -5,6 +5,7 @@
 #include "sync/vault_manifest/Applier.hpp"
 #include "vault/Fwd.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <ctime>
 #include <memory>
@@ -72,8 +73,9 @@ public:
     //
     // A head this server is named as the producer of and doesn't know (it was restored from an older backup, or another
     // server runs with a copy of its database) is recorded and holds the bucket (storage/BucketAhead.hpp), and the pass
-    // stops with that code. Once a person has accepted exactly that root, it is applied like another writer's; what the
-    // merge deletes goes to the trash (ApplyOptions::keepDeleted), and the bucket is released.
+    // stops with that code. Once a person has accepted exactly that root, it is applied like another writer's, and the
+    // bucket is released. A root sealed with a newer key than this server has (the backup is from before a key rotation) is
+    // held the same way, whoever wrote it, until the key is back.
     std::optional<ApplyReport> applyRemote(const ApplyOptions& options = {});
 
     // Whether the bucket's head is such a root now, recorded and held if so: one HEAD while the head is the recorded root.
@@ -98,6 +100,16 @@ public:
     [[nodiscard]] vl::vaultfmt::vhf1::KeyLookup keyLookup() const;
 
 private:
+    // What the bucket's root is now: verified, or `sealed` with a newer key than this server has (recorded and held).
+    struct Look {
+        std::optional<vl::vaultfmt::manifest::RemoteHead> verified;
+        std::optional<storage::bucket_ahead::Row> sealed;
+    };
+    [[nodiscard]] Look look(const std::optional<storage::bucket_ahead::Row>& before);
+    [[nodiscard]] std::optional<storage::bucket_ahead::Row> noteSealed() const;
+    [[nodiscard]] std::shared_ptr<vl::vaultfmt::manifest::Session> newSession() const;
+    [[nodiscard]] std::shared_ptr<vl::vaultfmt::manifest::Session> session() const;
+
     template <typename F>
     auto publishRounds(F&& once) -> decltype(once());
     // Records a head this server is named as the producer of and doesn't know.
@@ -115,7 +127,10 @@ private:
     vl::vaultfmt::manifest::Uid vaultUid_;
     std::shared_ptr<vault::EncryptionManager> keys_;
     std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store_;
-    vl::vaultfmt::manifest::Session session_;
+    // A key the session asked for and this server doesn't hold.
+    std::shared_ptr<std::atomic<bool>> keyMissed_ = std::make_shared<std::atomic<bool>>(false);
+    mutable std::mutex sessionMutex_;   // the pointer only
+    std::shared_ptr<vl::vaultfmt::manifest::Session> session_;
 };
 
 // The vault's keys as the manifest opens documents (every version it holds) and seals new ones (the current version):

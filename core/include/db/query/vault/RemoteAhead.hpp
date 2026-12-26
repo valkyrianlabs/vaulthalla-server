@@ -18,7 +18,8 @@ public:
         uint32_t vault_id{}, remote_id{};
         std::string seen;                          // SHA-256 of the bucket's root
         std::optional<std::string> etag;
-        uint64_t epoch{};
+        std::optional<uint64_t> epoch;             // none: this server can't open the root
+        std::optional<uint32_t> key_version;       // the newer key it is sealed with, which this server doesn't hold
         std::optional<std::string> published_at;   // ISO 8601, UTC, as the root says
         std::optional<uint64_t> known_epoch;       // the last root this server remembers
         std::optional<std::string> known_at;       // ISO 8601, UTC: when it recorded that one
@@ -34,15 +35,18 @@ public:
     struct Found {
         std::string seen;
         std::optional<std::string> etag;
-        uint64_t epoch{};
+        std::optional<uint64_t> epoch;             // one of these two
+        std::optional<uint32_t> key_version;
         std::string published_at;                  // as the root says; empty: unknown
     };
     struct Noted {
         Row row;
-        bool first{false};                         // the first time this bucket was found ahead
+        bool first{false};                         // this bucket was not waiting before
         bool moved_now{false};                     // the first change seen since
     };
-    // What a look at the bucket found. Another state than the recorded one: the bucket moved, and a decision is void.
+    // What a look at the bucket found. Another state than the waiting one: the bucket moved, and a decision is void. Another
+    // state than one that was taken in already (a backup made while its conflicts were open brings that row back) is a new
+    // finding.
     [[nodiscard]] static Noted note(RemoteRef remote, const Found& found);
 
     [[nodiscard]] static std::optional<Row> get(RemoteRef remote);

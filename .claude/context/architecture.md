@@ -2095,9 +2095,11 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   the access gate holds the remote read-only (`remote_access::hold`, in memory from the row; it can only tighten the mode an
   operator set) and passes stall with `bucket_ahead`. `ops::vault_remote::catchUp` (`vh vault remote catch-up`, ws
   `vault.remote.catch_up`) binds a person's decision to one root hash (`accepted_at`); the next pass applies it like another
-  writer's, with deletions through the trash (`ApplyOptions::keepDeleted`), and two-sided content changes stay conflicts
+  writer's (deletions wait in the trash, `trash.md`), and two-sided content changes stay conflicts
   whatever the policy until none is open (`taken_at`, `Cloud::mergingAhead`). A bucket that changes meanwhile sets
   `moved_at`, voids the decision and needs `other_server_off`. Clear vaults have no such check yet (part 2 of the design).
+  A root sealed with a newer key than this server has (a backup from before a key rotation) is held the same way until the
+  key is imported (`Service::look`, `noteSealed`).
   Tests `RestoredServerDb` (`test_restored_server.cpp`).
 - **Local-vault recovery envelopes** (attach-remote open question 2): `vault::envelopes::storeFor(vaultId)` returns a
   database-backed `ObjectStore` for a local vault (bytes in `vault_key_envelope.envelope`, written in the transaction

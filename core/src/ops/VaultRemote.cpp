@@ -868,14 +868,31 @@ CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request) {
     const bool named = !std::holds_alternative<std::monostate>(request.remote);
     const auto wanted = named ? vault::remotes::resolve(*s3, request.remote).id : 0;
 
+    const bool syncs = [&] {
+        std::shared_lock lock(engine->mutex);
+        return engine->sync && engine->sync->enabled;
+    }();
+
     CatchUpResult out{.vault_id = vault->id, .vault_name = vault->name, .buckets = {}};
     for (const auto& remote : engine->remotes()) {
         if ((named && remote->ref().id != wanted) || !remote->syncs()) continue;   // a paused one gets no request
+        namespace access = storage::remote_access;
+        const auto name = "bucket '" + remote->row().bucket + "' of vault '" + vault->name + "'";
+        const auto gate = remote->access();
+        const auto giveBack = fmt::format("give the vault its bucket back first: vh vault remote access {} --set full", vault->id);
+        if (gate.mode == access::Mode::None)
+            throw Refused("remote_access_limited", name + " may not be asked, as its access is set to none; " + giveBack);
         std::optional<manifest::AheadReport> report;
         try {
             report = remote->previewAhead();
         } catch (const manifest::ApplyStopped& e) {
             throw Conflict(e.what());
+        } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
+            throw Conflict(name + " holds a record this server refuses: " + e.what());
+        } catch (const std::exception& e) {
+            log::Registry::sync()->warn("[ops::vault_remote] Vault {}: remote {} was not asked what it holds: {}", vault->id,
+                                        remote->ref().id, e.what());
+            throw Conflict(name + " could not be asked what it holds; nothing was changed: " + e.what());
         }
         if (!report) continue;
         CatchUpResult::Bucket bucket{.remote = remote->row(), .found = std::move(report->row),
@@ -886,6 +903,10 @@ CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request) {
                                        "copy of this server's database. Switch that one off first, then say so "
                                        "(--other-server-off)"});
         if (bucket.plan.stop) bucket.blockers.push_back({bucket.plan.stop->code, bucket.plan.stop->why});
+        // A sync pass takes the state in, and none would.
+        if (gate.mode != access::Mode::Full)
+            bucket.blockers.push_back({"remote_access_limited", name + " is set to read-only, so no sync runs; " + giveBack});
+        if (!syncs) bucket.blockers.push_back({"sync_disabled", "syncing is switched off for vault '" + vault->name + "'"});
         out.buckets.push_back(std::move(bucket));
     }
     if (!request.confirm) return out;
@@ -905,14 +926,14 @@ CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request) {
         vh::audit::record({.action = "vault.remote.catch_up", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                            .actor = actor->name(), .vault_id = vault->id,
                            .details = {{"remote_id", static_cast<int64_t>(b.remote.id)},
-                                       {"epoch", static_cast<int64_t>(b.found.epoch)}, {"root_sha256", b.found.seen},
+                                       {"epoch", static_cast<int64_t>(b.found.epoch.value_or(0))}, {"root_sha256", b.found.seen},
                                        {"known_epoch", static_cast<int64_t>(b.found.known_epoch.value_or(0))},
                                        {"other_server_off", request.other_server_off},
                                        {"files_new", static_cast<int64_t>(b.plan.files_new)},
                                        {"files_changed", static_cast<int64_t>(b.plan.files_changed)},
                                        {"files_deleted", static_cast<int64_t>(b.plan.files_deleted)}}},
                           fmt::format("[ops::vault_remote] {} decided that this server takes in the newer state of remote {} of "
-                                      "vault {}: epoch {}{}", actor->name(), b.remote.id, vault->id, b.found.epoch,
+                                      "vault {}: epoch {}{}", actor->name(), b.remote.id, vault->id, b.found.epoch.value_or(0),
                                       request.other_server_off ? " (the other server is said to be off)" : ""));
     }
     if (const auto& controller = runtime::Deps::get().syncController) (void)controller->runNow(vault->id);
@@ -929,7 +950,7 @@ nlohmann::json toJson(const CatchUpResult& r) {
         buckets.push_back({{"remote_id", b.remote.id},
                            {"remote", b.remote.name},
                            {"bucket", b.remote.bucket},
-                           {"epoch", b.found.epoch},
+                           {"epoch", d::opt(b.found.epoch)},
                            {"published_at", d::opt(b.found.published_at)},
                            {"known_epoch", d::opt(b.found.known_epoch)},
                            {"known_at", d::opt(b.found.known_at)},

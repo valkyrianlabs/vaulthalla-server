@@ -152,6 +152,8 @@ namespace vh::sync {
         void loadRemovedKeys();
         // opaque_v1: re-keys localMap and s3Map by object key and binds remote rows to their files (see `opaque`).
         void keyByObjectUid();
+        // Every other layout: takes the objects of files in the trash off s3Map.
+        void hideTrashed();
         // opaque_v1: foreign keys of a listing or an event scope, reported or imported (see `opaque`).
         void handleForeignObjects(const std::vector<std::string>& keys);
 

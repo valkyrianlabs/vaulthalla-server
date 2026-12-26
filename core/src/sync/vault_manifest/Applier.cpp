@@ -5,6 +5,7 @@
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/Entry.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "db/query/fs/Symlink.hpp"
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/ManifestApply.hpp"
@@ -97,11 +98,6 @@ std::optional<std::pair<unsigned int, std::string>> liveDir(const Ctx& c, const 
     return std::make_pair(r->id, r->path);
 }
 
-bool hasLocalBytes(const ApplyRow& r) {
-    std::error_code ec;
-    return r.backing_path && !r.backing_path->empty() && std::filesystem::is_regular_file(*r.backing_path, ec);
-}
-
 // The local copy is the generation the bucket's object holds (no change waiting for its upload).
 bool inSync(const ApplyRow& r) { return r.files_generation == r.index_generation; }
 
@@ -157,7 +153,7 @@ Outcome create(const Ctx& c, const mf::Op& op) {
         const auto parent = liveDir(c, t.parent);
         const auto path = t.trashed->path.value_or(joinPath(parent ? parent->second : "/", t.name));
         db::Transactions::exec("ManifestApply::createTrashed", [&](pqxx::work& txn) {
-            Q::createTrashed(txn, c.vaultId, c.owner, t, path);
+            Q::createTrashed(txn, c.vaultId, t, path);
             Q::upsertIndex(txn, c.remote, t);
         });
         return Outcome::Applied;
@@ -167,8 +163,10 @@ Outcome create(const Ctx& c, const mf::Op& op) {
     const auto path = joinPath(parent->second, t.name);
     std::optional<uint64_t> inode;
     if (c.cache) inode = c.cache->assignInode(c.fuse(path));
-    const auto trash = op.kind == mf::OpKind::Restore ? Q::row(c.remote, op.uid) : std::nullopt;
-    if (op.kind == mf::OpKind::Restore && (!trash || !trash->trashed)) return Outcome::Skipped;
+    // A trash row of ours under its uid: what it restores, or a file sync took away here that the other writer has again.
+    auto trash = Q::row(c.remote, op.uid);
+    if (trash && !trash->trashed) trash.reset();
+    if (op.kind == mf::OpKind::Restore && !trash) return Outcome::Skipped;
     std::shared_ptr<vh::fs::model::file::Trashed> trashedFile;
     if (trash)
         for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
@@ -244,9 +242,12 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
     if (!cur) return Outcome::Applied;   // gone already
     if (op.kind == mf::OpKind::Purge) {
         if (!cur->trashed) return Outcome::Skipped;
-        for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
-            if (f && f->id == cur->id) c.engine->removeLocally(f);
-        db::query::fs::File::markTrashedFileDeleted(cur->id);
+        // Another writer's trash has let it go, and with it the bucket. What this server holds of it stays for its own time.
+        if (!db::query::fs::Trash::keepHere(cur->id)) {
+            for (const auto& f : db::query::fs::File::listTrashedFiles(c.vaultId))
+                if (f && f->id == cur->id) c.engine->removeLocally(f);
+            db::query::fs::File::markTrashedFileDeleted(cur->id);
+        }
         db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.remote, op.uid); });
         return Outcome::Applied;
     }
@@ -264,8 +265,7 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
         return Outcome::Applied;
     }
     if (cur->index_generation != op.ours->generation) return Outcome::Skipped;
-    const bool toTrash = op.kind == mf::OpKind::Trash || (c.options->keepDeleted && hasLocalBytes(*cur));
-    const auto kind = toTrash ? "trash" : "delete";
+    const auto kind = op.kind == mf::OpKind::Trash ? "trash" : "delete";
     if (inUse(*c.options, cur->inode)) {
         db::Transactions::exec("ManifestApply::defer", [&](pqxx::work& txn) {
             Q::defer(txn, c.vaultId, {op.uid, kind, op.kind == mf::OpKind::Trash ? op.target : std::nullopt,
@@ -274,10 +274,8 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
         return Outcome::Deferred;
     }
     if (!inSync(*cur)) return Outcome::Kept;   // an edit not yet uploaded beats the delete; the next publish carries it
-    if (toTrash) {
+    if (op.kind == mf::OpKind::Trash) {
         fs::Filesystem::remove(c.fuse(cur->path), c.owner);
-        if (op.kind == mf::OpKind::Delete)   // the bucket has no object of it any more
-            db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.remote, op.uid); });
         return Outcome::Applied;
     }
     return deleteFile(c, *cur, op.uid);
@@ -516,6 +514,9 @@ std::size_t finishDeferred(const db::query::RemoteRef remote, const ApplyOptions
                 (void)d::deleteFile(c, *cur, row.uid);
             } else if (unchanged && row.op == "trash") {
                 fs::Filesystem::remove(c.fuse(cur->path), c.owner);
+                if (row.target) db::Transactions::exec("ManifestApply::adoptTrashRecord", [&](pqxx::work& txn) {
+                    d::Q::adoptTrashRecord(txn, vaultId, *row.target);
+                });
             }
             // a delete or trash of a file the close changed: the edit wins, the next publish carries it
         }
@@ -613,7 +614,17 @@ ApplyReport apply(const db::query::RemoteRef remote, const vl::vaultfmt::manifes
         return report;
     }
 
+    std::vector<const mf::Entry*> trashedThere;   // whose record this server has not, or words differently
+    {
+        std::map<std::string_view, const mf::Trashed*> here;
+        for (const auto& e : ours.entries)
+            if (e.trashed) here.emplace(e.uid, &*e.trashed);
+        for (const auto& e : head.content.entries)
+            if (const auto it = here.find(e.uid); e.trashed && (it == here.end() || *it->second != *e.trashed))
+                trashedThere.push_back(&e);
+    }
     db::Transactions::exec("ManifestApply::record", [&](pqxx::work& txn) {
+        for (const auto* e : trashedThere) d::Q::adoptTrashRecord(txn, vaultId, *e);
         db::query::sync::Manifest::recordRoot(
             txn, remote,
             {.epoch = head.acceptance.epoch,

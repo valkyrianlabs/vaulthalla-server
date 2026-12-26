@@ -78,9 +78,6 @@ struct ApplyOptions {
     std::function<bool(uint64_t inode)> isRead{};
     std::function<void(const vl::vaultfmt::manifest::Op& op)> beforeOp{};         // tests: a local write or a crash before an op
     vl::vaultfmt::manifest::ObjectStore* store{};                                // the bucket (other writers' envelopes); the service's
-    // A file whose content is on this server's disk and that the head no longer has goes to the trash here, never away at
-    // once: this server was restored from a backup that still had it (design/sync/restored-server.md).
-    bool keepDeleted{false};
 };
 
 struct ApplyReport {

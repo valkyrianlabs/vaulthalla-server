@@ -589,6 +589,7 @@ TEST_F(SyncPassSchedulingDb, APassSendsTheRequestsItSentBeforeRemotes) {
     EXPECT_EQ(pass(), (Requests{"HEAD .vaulthalla/", "PUT o/", "PUT .vaulthalla/seg/", "PUT .vaulthalla/"}));
     write(v, "/a.txt", "ALPHA");
     fs::Filesystem::remove(v.engine->vaultPathToFusePath("/b.txt"), superUser->id);
+    test_support::versioned::trashTimeIsOver(v.id());
     EXPECT_EQ(pass(), (Requests{"DELETE o/", "PUT .vaulthalla/seg/", "PUT .vaulthalla/", "HEAD .vaulthalla/", "PUT o/",
                                 "PUT .vaulthalla/seg/", "PUT .vaulthalla/"}));
 }

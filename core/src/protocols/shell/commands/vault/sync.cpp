@@ -655,7 +655,9 @@ static std::string manifestStatusString(const std::shared_ptr<vh::storage::Engin
     out << "\nManifest:\n  root epoch: " << num(st["epoch"]) << " (last own: " << num(st["own_epoch"]) << ")\n";
     if (!st["applying_epoch"].is_null()) out << "  applying: epoch " << num(st["applying_epoch"]) << " (incomplete)\n";
     if (const auto& a = st["ahead"]; !a.is_null())
-        out << "  the bucket is newer than this server: epoch " << a["epoch"].get<uint64_t>()
+        out << "  the bucket is newer than this server: "
+            << (a["epoch"].is_null() ? std::string("sealed with a key this server doesn't have")
+                                     : "epoch " + std::to_string(a["epoch"].get<uint64_t>()))
             << (a["published_at"].is_null() ? "" : " of " + a["published_at"].get<std::string>())
             << (a["moved"].get<bool>() ? ", and another server keeps writing to it under this server's name" : "") << "\n"
             << (a["accepted"].get<bool>() ? "    it is taken in by the next sync\n"

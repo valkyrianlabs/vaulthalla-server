@@ -1710,7 +1710,7 @@ struct NewFile {
     vh::mirror::access::requireWritable(vaultId, "an upload");
 
     const auto reserved = reservedBytes(vaultId);
-    const auto available = engine->freeSpace();
+    const auto available = engine->freeSpaceFor(reserved + total);
     if (total > available || reserved > available - total)
         throw HttpError(status::insufficient_storage, "insufficient_storage", "Not enough space in the vault");
 

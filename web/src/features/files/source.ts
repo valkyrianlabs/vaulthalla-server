@@ -34,6 +34,8 @@ export interface FsSource {
   move: (from: string, to: string) => Promise<void>
   copy: (from: string, to: string) => Promise<void>
   remove: (path: string) => Promise<void>
+  // What becomes of deleted files here, for the question before; null when it isn't known.
+  trashText?: (paths: string[]) => Promise<string | null>
   // File lanes address an entry by its opaque id (`entry=<id>`) whenever the id is known, so file names and paths
   // never appear in URLs, proxy access logs or browser history (#327). A bare path (a sibling resource of a 3D model,
   // an entry without an id) still works.
@@ -87,6 +89,7 @@ export const authSource = (vault: { id: number; name: string }): FsSource => ({
   remove: async path => {
     await api.send('fs.entry.delete', { vault_id: vault.id, path })
   },
+  trashText: async paths => (await import('@/features/trash/deleteText')).deleteText(vault.id, paths),
   previewUrl: (target, size = 128, page) => `/preview?${query({ vault_id: vault.id, ...addressOf(target), size, ...(page ? { page } : {}) })}`,
   downloadUrl: target => `/download?${query({ vault_id: vault.id, ...addressOf(target) })}`,
   contentUrl: (target, disposition = 'inline') => `/download/content?${query({ vault_id: vault.id, ...addressOf(target), disposition })}`,

@@ -30,6 +30,8 @@
 #include "vault/model/Vault.hpp"
 #include "db/Transactions.hpp"
 #include "recovery/local/Versions.hpp"
+#include "trash/Hold.hpp"
+#include "trash/Room.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -67,6 +69,9 @@ namespace {
 // lookup and getattr reaches the resolver and is authorized for the calling uid. Sizes stay coherent mid-write
 // because statFromEntry reports an open working copy's size (writeback cache is off, handles are direct_io).
 constexpr double kKernelMetadataTimeout = 0.0;
+
+// What a write on a full disk asks the trash for: it doesn't know how much more follows.
+constexpr uintmax_t kRoomForWrites = 256ULL << 20;
 
 using stats::model::FuseOperation;
 using stats::model::ScopedFuseOpTimer;
@@ -636,11 +641,19 @@ void write(const fuse_req_t req, const fuse_ino_t ino, const char* buf,
     }
 
     ssize_t res = 0;
-    try {
-        res = WorkingCopies::instance().write(workingHandle(*fh), buf, size, off, userIdOf(resolved.user));
-    } catch (const std::exception& e) {
-        replyError(req, timer, errnoFrom(e));
-        return;
+    for (bool again = false;; again = true) {
+        try {
+            res = WorkingCopies::instance().write(workingHandle(*fh), buf, size, off, userIdOf(resolved.user));
+            break;
+        } catch (const std::exception& e) {
+            const auto err = errnoFrom(e);
+            if (err == ENOSPC && !again && resolved.engine) {
+                vh::trash::makeRoomOnDisk(*resolved.engine, kRoomForWrites);
+                continue;
+            }
+            replyError(req, timer, err);
+            return;
+        }
     }
 
     fuse_lowlevel_notify_inval_inode(runtime::Deps::get().fuseSession, ino, 0, 0);
@@ -984,24 +997,23 @@ void unlink(const fuse_req_t req, const fuse_ino_t parent, const char* name) {
         }
 
         {
-            // Local versioning keeps the file's last generation (a link, staged before the row goes); the backing
-            // file is unlinked only after the trash committed. Under the file's content lock, with the row re-read: a
+            // The trash keeps the file's content, and local versioning its last generation (links, staged before the row
+            // goes); the backing file is unlinked only after the trash committed. Under the file's content lock, with the row re-read: a
             // seal (or overwrite, rotation) renaming new bytes over the backing file since the lookup would otherwise
             // be linked under the old IV. The lock is held until the backing file and the cache entry are gone, so a
             // seal that waited for it finds nothing to write back to.
             std::scoped_lock contentLock(vh::fs::Filesystem::contentWriteMutex(entry->id));
             const auto current = db::query::fs::File::getFileById(entry->id);
-            auto kept = resolved.engine && current
-                ? vh::recovery::local::versions::retain(*resolved.engine, *current, vh::recovery::local::Reason::Delete,
-                                                        {.actor = resolved.user->id})
-                : vh::recovery::local::versions::Pending{};
+            if (!resolved.engine || !current) throw std::runtime_error("the file is gone");
+            auto kept = vh::recovery::local::versions::retain(*resolved.engine, *current, vh::recovery::local::Reason::Delete,
+                                                              {.actor = resolved.user->id});
+            auto hold = vh::trash::Hold::stage(*resolved.engine, *current, {.cause = "deleted", .by_program = true});
             vh::db::Transactions::exec("fuse::unlink", [&](pqxx::work& txn) {
                 kept.attach(txn);
-                db::query::fs::File::markFileAsTrashed(txn, resolved.user->id,
-                                                       static_cast<unsigned int>(*entry->vault_id), entry->path,
-                                                       entry->backing_path);
+                hold.trash(txn, resolved.user->id);
             });
             kept.committed();
+            hold.committed();
 
             if (::unlink(entry->backing_path.c_str()) < 0)
                 log::Registry::fuse()->debug("[unlink] Failed to remove backing file: {}: {}", log::file(entry->id, entry->backing_path), strerror(errno));

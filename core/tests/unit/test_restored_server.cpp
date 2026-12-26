@@ -22,10 +22,12 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/query/vault/BucketCapability.hpp"
 #include "db/query/vault/RemoteAhead.hpp"
+#include "crypto/SecretKey.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
+#include "fuse/WorkingCopies.hpp"
 #include "notifications/OperatorNotificationBus.hpp"
 #include "ops/Conflicts.hpp"
 #include "ops/Error.hpp"
@@ -50,7 +52,10 @@
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include <vl/vaultfmt/vhf1/Writer.hpp>
 
+#include <fcntl.h>
+
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <functional>
 
@@ -144,11 +149,11 @@ protected:
         const auto reader = v.engine->openPlaintextReader(row(path));
         return str(storage::readAll(*reader, 1 << 20));
     }
-    // Records of the trash for `path`, emptied since or not.
-    [[nodiscard]] int trashed(const std::string& path) const {
-        return db::Transactions::exec("RestoredServerDb::trashed", [&](pqxx::work& txn) {
-            return txn.exec("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND path = $2", pqxx::params{id(), path})
-                .one_field_ref().as<int>();
+    // Files called `path` that wait in the trash with their content on this server's disk.
+    [[nodiscard]] int keptInTrash(const std::string& path) const {
+        return db::Transactions::exec("RestoredServerDb::keptInTrash", [&](pqxx::work& txn) {
+            return txn.exec("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND path = $2 AND deleted_at IS NULL AND "
+                            "emptied_at IS NULL AND blob_id IS NOT NULL", pqxx::params{id(), path}).one_field_ref().as<int>();
         });
     }
     [[nodiscard]] bool inTrash(const std::string& path) const {
@@ -217,10 +222,13 @@ protected:
 
     // This server, before it was set back: publishes `change` of what the bucket holds, twice (the second root changes a
     // date only), so the backup's database is two roots behind.
-    void later(const std::function<void(mf::Content&)>& change) const {
+    // `newer`: the key was rotated before that, so both roots are sealed with one the backup doesn't have.
+    void later(const std::function<void(mf::Content&)>& change, const std::optional<mf::SealingKey>& newer = std::nullopt) const {
         v.bucket->setUsageRemote({});   // not this server's requests: its access gate says nothing about them
         for (int round = 0; round < 2; ++round) {
-            const auto h = head();
+            const auto lookup = [ours = sync::vault_manifest::keyLookupOf(v.engine->encryptionManager), &newer]
+                                (const uint32_t version) { return newer && version == newer->version ? newer->key : ours(version); };
+            const auto h = mf::load(*store(), uid(), lookup);
             auto c = h.content;
             c.producer.node_id = db::query::device::Devices::nodeId();
             c.producer.vault_id = id();
@@ -232,8 +240,7 @@ protected:
             mf::PublisherCache cache;
             mf::PublishOptions o;
             o.now = mf::isoTime(std::time(nullptr));
-            (void)mf::publish(*store(), uid(), sync::vault_manifest::keyLookupOf(v.engine->encryptionManager), {k.version, k.key},
-                              c, h.known(), cache, o);
+            (void)mf::publish(*store(), uid(), lookup, newer ? *newer : mf::SealingKey{k.version, k.key}, c, h.known(), cache, o);
         }
         v.bucket->setUsageRemote(remote());
     }
@@ -377,7 +384,7 @@ TEST_F(RestoredServerDb, OnceDecidedTheBucketsStateIsTakenInAndSyncGoesOn) {
         EXPECT_EQ(read("/old.txt"), "in the trash when the backup was made");
         EXPECT_FALSE(inTrash("/old.txt"));
         EXPECT_FALSE(row("/gone.txt"));
-        EXPECT_EQ(trashed("/gone.txt"), 1) << "deleted after the backup: through the trash, for as long as it keeps files";
+        EXPECT_EQ(keptInTrash("/gone.txt"), 1) << "deleted after the backup: through the trash, for as long as it keeps files";
 
         const auto now = head();
         EXPECT_EQ(now.acceptance.epoch, theirs.acceptance.epoch + 1) << "published on the root that was taken in";
@@ -526,6 +533,142 @@ TEST_F(RestoredServerDb, AKeyTheBackupDoesNotHaveIsNamedAndNothingIsTakenIn) {
     EXPECT_THROW((void)vr::catchUp(superUser, {.vault_id = id(), .confirm = v.engine->vault->name}), ops::Refused);
     EXPECT_FALSE(Ahead::get(remote())->accepted());
     expectNothingWritten();
+}
+
+// A backup from before a key rotation: the bucket's newest root is sealed with a key this server doesn't have. An older root
+// that the versions still hold doesn't stand in for it, nothing is written and no root version is deleted, and the reason
+// names the key. Once the key is back, the state is judged like any other.
+TEST_F(RestoredServerDb, ARootSealedWithAKeyTheBackupLacksHoldsTheBucketUntilTheKeyIsBack) {
+    for (const bool backblaze : {false, true}) {
+        SCOPED_TRACE(backblaze ? "version log" : "conditional writes");
+        if (backblaze) fresh(true);
+        const mf::SealingKey rotated{v.engine->encryptionManager->currentKey().version + 1,
+                                     std::make_shared<const crypto::SecretKey>(std::vector<uint8_t>(32, 0x5a))};
+        later([&](mf::Content& c) {
+            auto k = c.keys.back();
+            k.version = rotated.version;
+            k.key_check = std::string(32, '0');
+            c.keys.push_back(k);
+            at(c, "top.txt").name = "after-the-rotation.txt";
+        }, rotated);
+        restart();
+        const auto versions = v.bucket->history(std::string(mf::kRootKey)).size();
+        const auto newest = v.bucket->current(std::string(mf::kRootKey))->etag;
+        v.bucket->resetCounters();
+
+        for (int i = 0; i < 2; ++i) {
+            const auto stopped = pass();
+            EXPECT_EQ(stopped.status, "stalled");
+            EXPECT_NE(stopped.reason.find("sealed with key version " + std::to_string(rotated.version)), std::string::npos)
+                << stopped.reason;
+        }
+        EXPECT_THROW(v.engine->purge(std::filesystem::path("/top.txt")), rac::Restricted);
+        expectNothingWritten();
+        EXPECT_EQ(v.bucket->history(std::string(mf::kRootKey)).size(), versions);
+        EXPECT_EQ(v.bucket->current(std::string(mf::kRootKey))->etag, newest);
+        const auto found = Ahead::get(remote());
+        ASSERT_TRUE(found);
+        EXPECT_FALSE(found->epoch);
+        EXPECT_FALSE(found->moved()) << "looked at twice, and it is the same";
+
+        const auto report = vr::catchUp(superUser, {.vault_id = id()});
+        ASSERT_EQ(report.buckets.size(), 1u);
+        ASSERT_EQ(report.buckets.front().blockers.size(), 1u);
+        EXPECT_EQ(report.buckets.front().blockers.front().code, "manifest_key_missing");
+        EXPECT_THROW((void)vr::catchUp(superUser, {.vault_id = id(), .confirm = v.engine->vault->name}), ops::Refused);
+        EXPECT_TRUE(cli("vault sync info " + std::to_string(id())).second.contains("sealed with a key this server doesn't have"));
+
+        v.engine->encryptionManager->cacheHistoricalKeyForTesting(rotated.version, rotated.key->bytes(),
+                                                                  std::chrono::steady_clock::now());
+        EXPECT_EQ(pass().status, "stalled") << "it waits for the decision now";
+        const auto opened = Ahead::get(remote());
+        ASSERT_TRUE(opened);
+        EXPECT_TRUE(opened->epoch);
+        EXPECT_FALSE(opened->key_version);
+        EXPECT_FALSE(opened->moved());
+        expectNothingWritten();
+    }
+}
+
+// A file that was open while the state was taken in keeps the merge open: closed with new content it is a change on both
+// sides, which waits for a person like any other.
+TEST_F(RestoredServerDb, AChangeThatWaitsForAnOpenFileKeepsTheMergeOpen) {
+    aDayLater();
+    auto& copies = fuse::WorkingCopies::instance();
+    const auto file = row("/Docs/report.pdf");
+    auto handle = copies.open(*file->inode, file, O_RDWR);
+    EXPECT_EQ(pass().status, "stalled");
+    ASSERT_TRUE(vr::catchUp(superUser, {.vault_id = id(), .confirm = v.engine->vault->name}).started);
+    const auto uidOf = byName(head().content, "report.pdf")->uid;
+    const auto theirs = v.bucket->current("o/" + uidOf)->etag;
+
+    for (int i = 0; i < 2; ++i) {
+        const auto done = pass();
+        EXPECT_EQ(done.status, "success") << done.reason;
+        ASSERT_TRUE(Ahead::get(remote())) << "a change still waits for the open file";
+        EXPECT_FALSE(Ahead::get(remote())->waiting());
+    }
+    const std::string mine = "typed while it was open";
+    EXPECT_EQ(copies.write(handle, mine.data(), mine.size(), 0, std::nullopt), static_cast<ssize_t>(mine.size()));
+    copies.release(handle);
+
+    const auto done = pass();
+    EXPECT_EQ(done.status, "success") << done.reason;
+    EXPECT_EQ(db::query::sync::Conflict::listOpen(std::vector<uint32_t>{id()}).size(), 1u);
+    EXPECT_EQ(v.bucket->current("o/" + uidOf)->etag, theirs) << "not overwritten";
+    EXPECT_EQ(read("/Docs/report.pdf"), mine);
+    EXPECT_TRUE(Ahead::get(remote()));
+}
+
+// A confirmed decision that no pass would carry out is refused, and says what to do first.
+TEST_F(RestoredServerDb, ADecisionNoPassWouldCarryOutIsRefused) {
+    aDayLater();
+    EXPECT_EQ(pass().status, "stalled");
+    const auto refusedWith = [&] {
+        try {
+            (void)vr::catchUp(superUser, {.vault_id = id(), .confirm = v.engine->vault->name});
+        } catch (const ops::Refused& e) {
+            return e.code;
+        }
+        return std::string("nothing");
+    };
+    for (const auto mode : {rac::Mode::ReadOnly, rac::Mode::None}) {
+        (void)rac::set(remote(), mode, "restored from a backup", "test");
+        EXPECT_EQ(refusedWith(), "remote_access_limited");
+    }
+    (void)rac::set(remote(), rac::Mode::Full, std::nullopt, "test");
+    v.engine->sync->enabled = false;
+    EXPECT_EQ(refusedWith(), "sync_disabled");
+    v.engine->sync->enabled = true;
+    EXPECT_FALSE(Ahead::get(remote())->accepted());
+
+    // The bucket doesn't answer: an error a person can read, not an internal one.
+    v.bucket->failNext(VersionedBucket::Op::Any, VersionedBucket::Failure::Transport, 4);
+    EXPECT_THROW((void)vr::catchUp(superUser, {.vault_id = id()}), ops::Conflict);
+    v.bucket->clearFailures();
+    EXPECT_TRUE(vr::catchUp(superUser, {.vault_id = id(), .confirm = v.engine->vault->name}).started);
+}
+
+// The backup was made while the conflicts of an earlier decision were still open, so it brings that record back. What the
+// bucket holds by now is a new finding, not the trace of a second server; and a look that ends late holds nothing.
+TEST_F(RestoredServerDb, ARecordOfAnEarlierDecisionIsNoSecondServer) {
+    const auto note = [&](const std::string& seen) {
+        return ahead::note(remote(), {.seen = seen, .etag = "e", .epoch = 7, .key_version = std::nullopt, .published_at = {}});
+    };
+    const std::string first(64, 'a'), second(64, 'b');
+    EXPECT_TRUE(note(first).waiting());
+    ASSERT_TRUE(Ahead::accept(remote(), first, "test"));
+    ahead::taken(remote());
+    EXPECT_EQ(rac::mode(remote()), rac::Mode::Full);
+    EXPECT_FALSE(note(first).waiting()) << "the look was under way when the state was taken in";
+    EXPECT_EQ(rac::mode(remote()), rac::Mode::Full);
+
+    const auto found = note(second);
+    EXPECT_TRUE(found.waiting());
+    EXPECT_FALSE(found.moved());
+    EXPECT_FALSE(found.accepted());
+    EXPECT_EQ(rac::mode(remote()), rac::Mode::ReadOnly);
+    EXPECT_TRUE(note(first).moved()) << "and one more change is another server's";
 }
 
 }

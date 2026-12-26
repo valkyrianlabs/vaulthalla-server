@@ -659,6 +659,8 @@ void checkVaultKeyModels(Checker& c) {
     ahead.buckets = {bucket};
     c.check(vr::toJson(ahead), "VaultRemoteCatchUp", "vault.remote.catch_up (report)");
     ahead.buckets.front().found.published_at.reset();
+    ahead.buckets.front().found.epoch.reset();
+    ahead.buckets.front().found.key_version = 3;
     ahead.buckets.front().found.known_epoch.reset();
     ahead.buckets.front().found.known_at.reset();
     ahead.buckets.front().found.moved_at = 1'766'000'100;

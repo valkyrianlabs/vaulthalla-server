@@ -6,6 +6,9 @@
 --
 -- seen         which state of the bucket: the SHA-256 of its manifest root. A decision holds for exactly this one.
 -- etag         of the root object, so that a waiting vault costs one HEAD per pass.
+-- epoch        of that root; NULL while this server can't open it.
+-- key_version  the key it is sealed with, when that is newer than any this server holds (the backup is from before a key
+--              rotation); NULL once it could be opened.
 -- known_*      the last root this server remembers.
 -- moved_at     the bucket changed while this server only watched: another server is writing to it.
 -- accepted_*   a person decided to take the state `seen` in; cleared when the bucket changes before that has happened.
@@ -18,7 +21,8 @@ CREATE TABLE remote_ahead
     vault_id     INTEGER     NOT NULL REFERENCES vault (id) ON DELETE CASCADE,
     seen         TEXT        NOT NULL CHECK (seen <> ''),
     etag         TEXT        DEFAULT NULL,
-    epoch        BIGINT      NOT NULL,
+    epoch        BIGINT      DEFAULT NULL,
+    key_version  INTEGER     DEFAULT NULL,
     published_at TIMESTAMPTZ DEFAULT NULL,
     known_epoch  BIGINT      DEFAULT NULL,
     known_at     TIMESTAMPTZ DEFAULT NULL,
@@ -26,7 +30,8 @@ CREATE TABLE remote_ahead
     moved_at     TIMESTAMPTZ DEFAULT NULL,
     accepted_at  TIMESTAMPTZ DEFAULT NULL,
     accepted_by  TEXT        DEFAULT NULL,
-    taken_at     TIMESTAMPTZ DEFAULT NULL
+    taken_at     TIMESTAMPTZ DEFAULT NULL,
+    CHECK (epoch IS NOT NULL OR key_version IS NOT NULL)
 );
 
 CREATE INDEX remote_ahead_vault_idx ON remote_ahead (vault_id);

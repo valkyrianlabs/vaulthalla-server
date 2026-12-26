@@ -365,6 +365,7 @@ TEST_F(SyncRemotesDb, ATrashedFileIsDoneWhenEveryRemoteDeletedAndPublished) {
     fs::Filesystem::remove(t.first.engine->vaultPathToFusePath("/gone.txt"), superUser->id);
     const auto waiting = [&] { return db::query::fs::File::listTrashedFiles(t.id()).size(); };
     ASSERT_EQ(waiting(), 1u);
+    test_support::versioned::trashTimeIsOver(t.id());
     const auto before = recorded(t.remoteB());
 
     t.b->refuseDeletes = true;

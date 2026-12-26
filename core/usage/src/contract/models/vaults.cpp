@@ -76,7 +76,8 @@ std::vector<WsModel> vaultModels() {
          object("writers_change", "ManifestWritersChange").nullable().desc(
              "A join, leave or replica removal this server's publishes carry until a recorded root shows it."),
          object("ahead", "",
-                {uinteger("epoch").desc("Of the bucket's newest root."), str("published_at").nullable(),
+                {uinteger("epoch").nullable().desc("Of the bucket's newest root; null: sealed with a key this server doesn't have."),
+                 str("published_at").nullable(),
                  integer("found_at").desc("Unix seconds."),
                  boolean("moved").desc("The bucket changed while this server only watched: another server writes to it."),
                  boolean("accepted").desc("Someone decided to take it in; the next pass does.")})

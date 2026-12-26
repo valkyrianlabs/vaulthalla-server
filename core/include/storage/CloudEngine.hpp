@@ -152,6 +152,9 @@ namespace vh::storage {
         // Reads the file's object of `from` back, whole, and authenticates it as the file's current generation (through a
         // temporary file in `dir`; nothing is kept). Throws IntegrityError when it isn't, and what a read throws.
         void readBack(const Remote &from, const vh::fs::model::File &f, const std::filesystem::path &dir) const;
+        // Brings the content of a file in the trash from `from` to this server (the recovery store, where the trash keeps
+        // it), whole and authenticated, by the price preflight of every remote read. Throws what a read throws.
+        void fetchTrashed(const Remote &from, const vh::fs::model::file::Trashed &f) const;
         // The file's sealed bytes are here.
         [[nodiscard]] bool onDisk(const std::shared_ptr<vh::fs::model::File> &f) const;
         [[nodiscard]] static uint64_t uploadPutRequests(uint64_t storedSize, bool encryptedUpstream);

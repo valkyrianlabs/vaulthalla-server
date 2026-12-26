@@ -154,13 +154,23 @@ std::optional<unsigned int> ManifestApply::createEntry(pqxx::work& txn, const Re
     return id;
 }
 
-void ManifestApply::createTrashed(pqxx::work& txn, const uint32_t vaultId, const unsigned int ownerId,
-                                  const vl::vaultfmt::manifest::Entry& e, const std::string& path) {
+void ManifestApply::createTrashed(pqxx::work& txn, const uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e,
+                                  const std::string& path) {
     using namespace manifest_apply_detail;
-    txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, trashed_by, "
-             "  object_uid) VALUES ($1, $2, '', $3, $4, COALESCE(NULLIF($5, '')::timestamptz, NOW()), $6, $7)",
+    txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, "
+             "  trashed_by_name, object_uid) VALUES ($1, $2, '', $3, $4, COALESCE(NULLIF($5, '')::timestamptz, NOW()), $6, $7)",
              pqxx::params{vaultId, path, alias(path + ":" + e.uid), static_cast<int64_t>(e.size.value_or(0)),
-                          e.trashed ? std::optional(e.trashed->at) : std::nullopt, ownerId, uuidOf(e.uid)});
+                          e.trashed ? std::optional(e.trashed->at) : std::nullopt,
+                          e.trashed ? e.trashed->by : std::nullopt, uuidOf(e.uid)});
+}
+
+void ManifestApply::adoptTrashRecord(pqxx::work& txn, const uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e) {
+    using namespace manifest_apply_detail;
+    if (!e.trashed) return;
+    txn.exec("UPDATE files_trashed SET trashed_at = COALESCE(NULLIF($3, '')::timestamptz, trashed_at), trashed_by = NULL, "
+             "  trashed_by_name = $4, path = COALESCE($5, path) "
+             "WHERE vault_id = $1 AND object_uid = $2::uuid AND deleted_at IS NULL AND cause <> 'sync'",
+             pqxx::params{vaultId, uuidOf(e.uid), e.trashed->at, e.trashed->by, e.trashed->path});
 }
 
 void ManifestApply::upsertIndex(pqxx::work& txn, const RemoteRef remote, const vl::vaultfmt::manifest::Entry& e) {
@@ -490,7 +500,7 @@ nlohmann::json ManifestApply::status(const RemoteRef remote) {
                                     "FROM remote_ahead WHERE remote_id = $1 AND taken_at IS NULL",
                                     pqxx::params{remote.id});
             !w.empty())
-            out["ahead"] = {{"epoch", w[0][0].as<uint64_t>()},
+            out["ahead"] = {{"epoch", w[0][0].is_null() ? nlohmann::json(nullptr) : nlohmann::json(w[0][0].as<uint64_t>())},
                             {"published_at", w[0][1].is_null() ? nlohmann::json(nullptr)
                                                                : nlohmann::json(w[0][1].as<std::string>())},
                             {"found_at", w[0][2].as<int64_t>()},

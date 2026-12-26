@@ -19,7 +19,7 @@ std::uint64_t twiceDaysAsSeconds(const std::uint64_t days) {
 }
 
 void RetentionStats::finalize() {
-    if (trashRetentionDays == 0 || syncEventRetentionDays == 0 || syncEventMaxEntries == 0 ||
+    if (syncEventRetentionDays == 0 || syncEventMaxEntries == 0 ||
         auditLogRetentionDays == 0 || cacheExpiryDays == 0) {
         cleanupStatus = "unknown";
         return;
@@ -29,10 +29,9 @@ void RetentionStats::finalize() {
     const auto largeSyncBacklog = syncEventsPastRetentionCount > std::max<std::uint64_t>(1000, syncEventMaxEntries / 10);
     const auto largeAuditBacklog = auditLogEntriesPastRetentionCount > 1000;
     const auto largeCacheBacklog = cacheEntriesExpired > 1000 || (cacheMaxSizeBytes > 0 && cacheBytesTotal > cacheMaxSizeBytes);
-    const auto veryOldTrash = oldestTrashedAgeSeconds && *oldestTrashedAgeSeconds > twiceDaysAsSeconds(trashRetentionDays);
     const auto veryOldAudit = oldestAuditLogAgeSeconds && *oldestAuditLogAgeSeconds > twiceDaysAsSeconds(auditLogRetentionDays);
 
-    if (largeTrashBacklog || largeSyncBacklog || largeAuditBacklog || largeCacheBacklog || veryOldTrash || veryOldAudit) {
+    if (largeTrashBacklog || largeSyncBacklog || largeAuditBacklog || largeCacheBacklog || veryOldAudit) {
         cleanupStatus = "overdue";
         return;
     }
@@ -52,6 +51,7 @@ void to_json(nlohmann::json& j, const RetentionStats& stats) {
         {"scope", stats.scope},
         {"cleanup_status", stats.cleanupStatus},
         {"trash_retention_days", stats.trashRetentionDays},
+        {"trash_keep_seconds", stats.trashKeepSeconds},
         {"sync_event_retention_days", stats.syncEventRetentionDays},
         {"sync_event_max_entries", stats.syncEventMaxEntries},
         {"audit_log_retention_days", stats.auditLogRetentionDays},

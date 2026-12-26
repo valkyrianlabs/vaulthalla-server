@@ -268,6 +268,12 @@ With PostgreSQL running and the Vaulthalla services still stopped:
 sudo -u postgres psql vaulthalla -c "INSERT INTO vault_remote_access (vault_id, remote_id, access, reason, set_by) SELECT vault_id, id, 'read_only', 'restored from a backup', 'system:restore' FROM vault_remote ON CONFLICT (remote_id) DO UPDATE SET access = excluded.access, reason = excluded.reason, set_by = excluded.set_by, set_at = now()"
 ```
 
+If this ends with `relation "vault_remote" does not exist`, the backup was made by an older release, before a vault could have several buckets. Use this one instead; the first start carries the setting over:
+
+```bash
+sudo -u postgres psql vaulthalla -c "INSERT INTO vault_remote_access (vault_id, access, reason, set_by) SELECT vault_id, 'read_only', 'restored from a backup', 'system:restore' FROM s3 ON CONFLICT (vault_id) DO UPDATE SET access = excluded.access, reason = excluded.reason, set_by = excluded.set_by, set_at = now()"
+```
+
 Then start the services. Files open as usual, nothing is written to a bucket, and local changes wait.
 
 ### Clear vaults: let the newer files in first
@@ -306,7 +312,7 @@ If it fits, take it in:
 vh vault remote catch-up <vault> --confirm <vault name>
 ```
 
-Files added or changed after the backup come in, and files deleted after it go to the trash here. What you changed on the server since the restore is kept and uploaded; a file changed on both sides waits as a conflict. If the backup lacks a key that was made later, the command says so: import it first (`vh vault keys import`).
+Files added or changed after the backup come in, and files deleted after it go to the trash here. What you changed on the server since the restore is kept and uploaded; a file changed on both sides waits as a conflict. If the vault's key was rotated after the backup, the server says that it lacks the new one: import it first (`vh vault keys import <vault> --file <export>`), then look again.
 
 :::
 

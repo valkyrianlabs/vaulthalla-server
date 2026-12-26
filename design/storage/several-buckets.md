@@ -230,9 +230,9 @@ would invite a restore that costs money and is not needed.
 ### Delete
 
 A user's delete goes to every remote, as today. **Two buckets do not protect against your own delete**; trash, snapshots
-and provider versions do. Trash finishes when every remote has deleted its object and published. A remote that is down
-holds up only its own part, and the others are not asked again. Once the first bucket has deleted, the file can no
-longer be restored from trash. A deleted object in AWS may still bill its minimum storage time; that is unchanged.
+and provider versions do. A file waits in the trash for the vault's time (`.claude/context/trash.md`); until then its
+object stays in every bucket. After that it can't be restored any more, and the trash finishes when every remote has
+deleted its object and published. A remote that is down holds up only its own part, and the others are not asked again. A deleted object in AWS may still bill its minimum storage time; that is unchanged.
 
 ### Sync pass and jobs
 
@@ -307,8 +307,8 @@ set as its access stays as it was. The rule for everything else is that nothing 
   its manifest is not published. A large file on its way stops at its next part and is sent again from the start later;
   the one request that still goes out takes back the parts already sent, which the provider would bill. The other
   remotes' passes go on; pausing does not swap the engine under them.
-- A trashed file stays in the trash until the paused bucket has deleted it too. What asks every bucket at once (emptying
-  the trash by hand) is refused with that reason.
+- Emptying the trash, by its time or by hand, ends the files at once here and in the other buckets; the paused bucket
+  deletes its objects when it is resumed.
 - Files are read from the other buckets. One that only the paused bucket has in readable form is "temporarily
   unavailable", never "archived" (the rule in section 4).
 - It counts as not holding a file (section 5).
@@ -337,8 +337,8 @@ held and verified on this disk, the envelopes stay where the other buckets have 
   stops sending, and multipart parts already sent are taken back, as for a pause. After the cutover the gate stays closed
   for whatever still holds the old remote. With nothing to fetch, no request goes to the bucket at all.
 - A file on disk that no other bucket has yet is allowed, after its local copy authenticated: it would be the only one.
-- Trash: a file that can still be restored and whose content is only there blocks the removal; the next pass's purge ends
-  that. Files that waited only for this bucket's deletion are finished at the cutover.
+- Trash: a file that can still be restored and whose content is only there blocks the removal, until its time is over, it is
+  restored or it is deleted for good. Files that waited only for this bucket's deletion are finished at the cutover.
 - `file_versions` replayed to a bucket without a kept local blob count as only copies. Versions merely seen in a bucket's
   history (`upstream_object_version`) don't: with several buckets they are no recovery points.
 - With one bucket left that is still filling, `keep_remote` for a mirror stays refused until it is full, since it would
@@ -627,7 +627,7 @@ archive classes), one B2-like (version log, `501` on conditional PUT).
 - Object missing in A: repaired from disk; repaired from B when not on disk; never deletes the file.
 - Reads: rank, fallback, skipping an older generation, archived never requested, down is not archived.
 - Every row of the section 4 table, both columns.
-- Trash: one bucket down, then back. No restore after the first bucket deleted.
+- Trash: one bucket down, then back. No restore after the file's time is over.
 - A B2 upload does not mark an AWS version replaced.
 - Every refusal, in both directions.
 

@@ -249,9 +249,10 @@ struct CatchUpResult {
 // buckets now. With `confirm` each one's state, exactly as it is now, is taken in by the vault's next pass, which is started:
 // what changed there comes in, what is gone there goes to the trash here, and what changed here since is kept and sent.
 // Refusals: Denied, NotFound, Invalid (confirm), Conflict (a local vault, one that isn't encrypted under opaque names, the
-// vault isn't loaded, a pass is taking it in) and
-// Refused with remote_not_found, bucket_not_ahead, bucket_still_changing (without other_server_off), and why the state can't
-// be taken in: manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete, manifest_writer_floor.
+// vault isn't loaded, a pass is taking it in, the bucket doesn't answer or holds a refused root) and Refused with
+// remote_not_found, bucket_not_ahead, bucket_still_changing (without other_server_off), why the state can't be taken in
+// (manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete, manifest_writer_floor), and why no pass would do it
+// (remote_access_limited, sync_disabled).
 [[nodiscard]] CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request);
 [[nodiscard]] nlohmann::json toJson(const CatchUpResult& result);
 

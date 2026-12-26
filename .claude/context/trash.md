@@ -1,0 +1,118 @@
+# The trash
+
+Migration 209. A deleted or replaced file waits in its vault's trash for a time, on this server and in every bucket, and
+can be restored until then. Before it, `Local::removeTrashedFiles` purged every row in the next pass, whatever its age.
+
+Principle for open questions: **Vaulthalla never destroys the last copy it holds on its own. People can.** So the limits below
+(size, low disk) may end what a person deleted, whom the question told, and never what sync took away within the hour.
+
+## Parts
+
+| Part | Where |
+|---|---|
+| Rows and their states | `db::query::fs::Trash`, `db::query::fs::File::{markFileAsTrashed,Trashing}` |
+| Into the trash (content linked into the recovery store, row in the delete's transaction) | `trash::Hold` (`trash/Hold.*`), and the keep time (`keepOf`) |
+| Out of it: time, content nobody has, objects in buckets | `trash::{expire,empty,hasObjectToDelete,keepBeforeOverwrite}` (`trash/Purge.*`) |
+| How much of the disk it may take, and what goes early | `trash::{disk,limitsOf,makeRoomInTrash,keepWithinLimits,requireRoomForSync,makeRoom,roomFor,makeRoomOnDisk}` (`trash/Room.*`) |
+| The server's settings, as they are now | `config::Registry::trash()` |
+| Back into the tree | `trash::{sourceOf,restore}` (`trash/Restore.*`) |
+| The one authorizing boundary | `ops::trash` (`ops/Trash.*`); ws `trash.*`, `vh trash`, console `features/trash` are adapters |
+
+## States of a `files_trashed` row
+
+waiting (`deleted_at`, `emptied_at` NULL) → emptied (`emptied_at`, `emptied_why` time/person/room (the vault's quota)/disk (low or full)/size/superseded/missing: not
+restorable, its blob freed, buckets still to be cleaned by passes) → gone (`deleted_at`; trigger `vh_trash_ended` drops
+`blob_id`). `held_since` runs the clock: the delete, the upgrade (backfill), or a deleted vault's restore
+(`Trash::restartWait`). `trashed_at` stays the delete's time. `cause` is deleted, replaced or sync; `by_program` marks what
+the mount and the S3 gateway did.
+
+`auditing.files_trashed.retention_days` is only how long records of *gone* files are kept, and never was a waiting time.
+
+A row whose content nobody holds is ended (`missing`), not retried in every pass and not offered (`trash::whereabouts`). A
+local vault's passes never ended a row before 209 (`tasks::Delete` type LOCAL only removes the file, which the delete itself had
+removed already, and nothing set `deleted_at`), so 209 ends every open row of a vault without a bucket. In an S3 vault every
+readable bucket is asked by HEAD first (`endMissing`, 50 a pass); one that doesn't answer hasn't said no.
+
+## Settings
+
+`trash.*` in `config.yaml`: `keep` (24h), `max_size` (5% of the disk), `low_space` (10% of the disk).
+
+- `Registry::trash()` is the only way to read them: it takes a hand edit of the file into account within seconds (its mtime,
+  looked at every 5 s), so nothing needs a restart. They are not in the `settings.get`/`settings.update` document, because a
+  change has to say first what goes: `trash.server.set` (`vh trash server`, Settings > Trash) does.
+- Per vault: `vault_recovery_policy.trash_keep_seconds` and `trash_max_bytes`; null follows the server live. Vaults with the
+  strategy `cache` or `sync` keep at least `trash::kFloor` (1 h) whatever the setting says; the others may be shorter or 0 (no
+  trash). It ends at the next pass after it.
+- What ends files needs `trash_keep_less` and a `data.destroy` step-up, and says how many files and bytes.
+
+## Content
+
+- `Hold::stage` links the sealed backing file into the recovery store (`recovery_blob`, deduplicated with snapshots and
+  versions by generation), under the content lock, before the row changes. If that fails the delete is refused. A file whose
+  bytes only a bucket has gets a row without a blob.
+- The trash's reference counts like a version's: `recovery` ref counts, the unreferenced sweep, quota usage (kind `t`), key
+  versions still needed (`vaultKeys`), and the last-copy checks of bucket removal and fill.
+- An object isn't touched while its file waits. Opaque: `o/<uid>` stays. Path-named: an index row of a waiting file is
+  hidden from the planner (`Cloud::hideTrashed`), so it is neither downloaded nor treated as new; before another file is
+  uploaded under the name, content only the bucket has is fetched (`keepBeforeOverwrite`; if that fails the upload waits).
+  At the end `hasObjectToDelete` asks the bucket (one HEAD per path-named delete) whether the object there is still this
+  file's, because the index can be older than what another client put there; if it isn't, it stays and the index is corrected.
+- Whose object it is, path-named (`isObjectOf`): `files_trashed.remote_etag` notes the object at the delete: its ETag; before a
+  listing gave one (every own upload) `iv:<generation>` or `hash:<content hash>` of what was sent; null when nothing was there.
+  It is the object's own identity, not the file's: a file edited after its upload has a newer generation than its object.
+  An object that doesn't match is somebody else's; one that can't be compared is, when it is from after the delete.
+- An upload whose name still has archived content only the bucket has waits, and its error says how to go on.
+- The layout migration (`migrate-layout`) re-seals what waits in the bucket only like a live file's object, under the trashed
+  file's uid also when the name is in use (`giveToTrashed`), indexes it and moves the row to the new generation. One it can't
+  read stops the migration before the cutover.
+- What sync takes away (`cause` sync) sends no DELETE when the index has no object, and stays out of the manifest: another
+  writer's root had it gone already. A Purge by another writer turns our row into such a one (`Trash::keepHere`).
+- Two writers of one bucket describe a trashed file in the same words, the head's: when, by whom, from where
+  (`ManifestApply::adoptTrashRecord`; `trashed_by_name` holds the other server's account). Otherwise each would publish its own
+  words over the other's in turn while the file waits. The wait itself (`held_since`) stays each server's own.
+
+## Repeated saves
+
+`thin_trashed_saves`, run in the transaction of each trash row a program made: when the row before it was a program's too and
+came less than an hour after the one before that, it goes (`superseded`). So one an hour and the newest stay, at most about 26
+a day per path. What a person does (console, `vh`, Desktop, uploads) is never thinned.
+
+## Size and low disk (`trash/Room.*`)
+
+What the trash takes here is what only the trash keeps (`Trash::hereBytes`; content a snapshot or version keeps too isn't its).
+Buckets have no size limit: they follow the time, and their figure is shown.
+
+- **Size**: the vault's own limit, and the server's for all vaults together. `makeRoomInTrash` runs before content goes in
+  (`Hold::stage`), `keepWithinLimits` with every pass. `TooLarge`: the content isn't kept, and the row ends at once (`size`)
+  unless a bucket has it (`Hold::endIfNowhere`). `ops::trash::check` told whoever deletes it before, in the server's words.
+- **Low disk**: while less than `low_space` is free, every pass lets the oldest go, whatever their time and the trash's size,
+  as much as is missing. One round a pass, and what it freed isn't freed again for a minute while the disk doesn't show it yet
+  (`stillComing`): some file systems give space back later, and a loop would empty everything. A linked server's vault has no
+  trash jobs of its own, so its pass calls `keepWithinLimits` alone (`Local::processSharedOps`). `disk()` measures the real disk below `paths::getBackingPath()`, never a quota.
+- **Order**: copies of content that is somewhere else too (a bucket, proven: index row verified, same generation, readable; or
+  the server in charge of a mirrored vault), whose files stay restorable. Then whole entries, oldest first, of any vault.
+- **What needs no room, or no last copy's room**: content that a snapshot or version keeps isn't weighed at all
+  (`needsNoRoom`). Content that is somewhere else too makes room only from other such copies, and else isn't kept here: its row
+  waits in its bucket, or with the server in charge.
+- **Deleted vaults** that can still be restored have no engine, but their trash counts and gives way like any other.
+- **Protected**: `cause` sync, younger than an hour, in a `cache` or `sync` vault. Instead of taking it, sync waits: a delete
+  throws `SyncStalled` through its task (`Local::processFutures` makes the pass STALLED, not failed), and downloads don't start
+  (`requireRoomForSync`). One file of sync's larger than the whole limit is kept for its hour when nothing of sync's is in the way.
+- **A write that doesn't fit** (`Engine::freeSpaceFor`) frees in the same order, but only when that is enough for it; `roomFor`
+  answers without freeing (plans). A quota frees only from its own vault, a full disk from every vault on it.
+
+`setDiskForTesting` gives tests a disk. The DB suites always have one of 1 TB that is half free: a developer's machine with
+less than a tenth free would empty the trash under them.
+
+## Mirrored vaults
+
+The server in charge decides. Its `purge` and `restore` arrive by the log; a held copy never expires here, its
+content is the first to go when room is needed (a restore fetches it from that server again), and `ops::trash` refuses to change it (`read_only`, `managed_by`). The housekeeping columns are this
+server's own: they write no log row, and pass the held-vault backstop under `Log::markMirrorLocal`.
+When the copy becomes this server's own vault (take over, switch, detach), `Trash::takeCharge` sets the time the other server
+had (from the mirrored vault document) and gives what waits all of it again.
+
+## Tests
+
+`TrashTest` (`test_trash.cpp`), the trash cases in `VaultBucketsTest`, `ManifestApplyDb`, `Mirror*DbTest`,
+`models_trash.cpp`, `web/src/models/trash.test.ts`. In a test, `versioned::trashTimeIsOver(vault)` ends every wait.

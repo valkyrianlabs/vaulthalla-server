@@ -232,7 +232,7 @@ What to know:
 
 - Earlier versions whose contents only the bucket holds (released from this server once the provider kept them) stay
   in the bucket's history and can't be restored from this server afterwards. Trashed files without a local copy stay
-  in the bucket too. `vh vault remote status` counts both before the switch.
+  in the bucket too: restore them from the [trash](/vaults/trash) first. `vh vault remote status` counts both before the switch.
 - Provider versioning as the vault's recovery mode becomes local snapshots; queued uploads of earlier versions are
   dropped (the versions stay local recovery points).
 - An S3 gateway bucket bound to the vault serves it as a local bucket from then on.
@@ -321,8 +321,8 @@ is written or deleted there. It keeps costing storage until you empty it at its 
 It works whether the bucket is still filling, active, paused, limited in its [access](#remote-access) or out of reach, and
 for the first bucket as well as for a later one. It is refused:
 
-- while a file, a file in the trash or an earlier version has its only copy in that bucket. Wait until the others have it,
-  or add `--fetch-first`: such files are downloaded to this server's disk first, which the provider bills as egress and
+- while a file, a file in the [trash](/vaults/trash) or an earlier version has its only copy in that bucket. Wait until
+  the others have it, restore the files from the trash or delete them for good, or add `--fetch-first`: such files are downloaded to this server's disk first, which the provider bills as egress and
   which is checked against the [price budget](/cost-control/price-budgets);
 - when files that aren't on this server's disk would be left only in archived copies, so that opening one would need a
   restore first. `--archived-ok` accepts that;

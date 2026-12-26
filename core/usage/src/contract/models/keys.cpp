@@ -590,7 +590,8 @@ void vaultRemoteModels(std::vector<WsModel>& out) {
         {vaultId(), str("vault_name"), boolean("started"),
          objectArray("buckets", "",
              {uinteger("remote_id"), str("remote").desc("Its name."), str("bucket"),
-              uinteger("epoch").desc("Of the bucket's newest manifest root."),
+              uinteger("epoch").nullable().desc("Of the bucket's newest manifest root; null: it is sealed with a key this server "
+                                                 "doesn't have (the blocker manifest_key_missing)."),
               str("published_at").nullable().desc("ISO-8601 UTC, as that root says."),
               uinteger("known_epoch").nullable().desc("The last root this server remembers; null: none."),
               str("known_at").nullable().desc("ISO-8601 UTC: when it recorded that one."),
@@ -599,7 +600,8 @@ void vaultRemoteModels(std::vector<WsModel>& out) {
                                                   "server writes to it."),
               objectArray("blockers", "",
                           {str("code").oneOf({"bucket_still_changing", "manifest_key_missing", "manifest_key_mismatch",
-                                              "manifest_head_incomplete", "manifest_writer_floor"}), str("message")})
+                                              "manifest_head_incomplete", "manifest_writer_floor",
+                                              "remote_access_limited", "sync_disabled"}), str("message")})
                   .desc("What is in the way of the request as it was made; empty: it can start."),
               object("plan", "",
                      {uinteger("files_new").desc("Only in the bucket: they come in."), uinteger("bytes_new"),

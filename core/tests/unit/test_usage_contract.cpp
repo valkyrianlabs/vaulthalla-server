@@ -464,6 +464,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"bucket_not_ahead", {"vault.remote.catch_up"}}, {"bucket_still_changing", {"vault.remote.catch_up"}},
         {"manifest_key_missing", {"vault.remote.catch_up"}}, {"manifest_key_mismatch", {"vault.remote.catch_up"}},
         {"manifest_head_incomplete", {"vault.remote.catch_up"}}, {"manifest_writer_floor", {"vault.remote.catch_up"}},
+        {"remote_access_limited", {"vault.remote.catch_up"}}, {"sync_disabled", {"vault.remote.catch_up"}},
         {"last_remote", {"vault.remote.remove"}}, {"only_copy", {"vault.remote.remove"}},
         {"only_archived_copies", {"vault.remote.remove"}}, {"fetch_no_space", {"fs.keep.set", "vault.remote.remove"}},
         {"not_releasable", {"fs.free"}}, {"local_job_running", {"fs.free", "fs.keep.set"}},
@@ -512,6 +513,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         if (code == "peer_forbidden")
             return command.starts_with("peer.") || command.starts_with("mirror.") || command == "role.vault.assign" ||
                    command == "role.vault.unassign" || command == "storage.vault.remove";
+        // A vault held here as another server's copy (mirror::access::refuseIfHeld): its trash is that server's.
+        if (code == "read_only") return command == "trash.restore" || command == "trash.empty" || command == "trash.keep.set";
         // Starting a mirror (ops::mirrors, mirror::start): each refusal on the commands that send it.
         static const std::map<std::string, std::set<std::string>> kMirrorCodes{
             {"peer_revoked", {"peer.mirror.offer", "peer.mirror.answer", "peer.mirror.keys", "peer.mirror.begin",

@@ -480,7 +480,7 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
             .response = modelFields("VaultRemoteCatchUp"),
             .refusal_codes = remoteRefusals({"bucket_not_ahead", "bucket_still_changing", "manifest_key_missing",
                                              "manifest_key_mismatch", "manifest_head_incomplete", "manifest_writer_floor",
-                                             "remote_not_found"}),
+                                             "remote_access_limited", "remote_not_found", "sync_disabled"}),
             .response_model = "VaultRemoteCatchUp",
             .client_timeout = std::chrono::milliseconds(60'000),
         });

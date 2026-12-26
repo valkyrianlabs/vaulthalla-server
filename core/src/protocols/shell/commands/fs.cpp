@@ -26,6 +26,7 @@
 #include "ops/FsLocal.hpp"
 #include "ops/FsRestore.hpp"
 #include "ops/FsTier.hpp"
+#include "ops/Trash.hpp"
 #include "rbac/fs/Visibility.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "runtime/Deps.hpp"
@@ -379,7 +380,7 @@ CommandResult handlePut(const CommandCall& call) {
     } catch (...) {
         return accessFailure(prefix);
     }
-    if (engine->freeSpace() < size) return fail(1, prefix, "not enough space in the vault");
+    if (engine->freeSpaceFor(size) < size) return fail(1, prefix, "not enough space in the vault");
 
     const Slot slot(activePuts, kMaxConcurrentPuts);
     if (!slot) return fail(tx::exitcode::kTempFail, prefix, "too many file transfers in progress; try again shortly");
@@ -519,6 +520,7 @@ CommandResult handleRm(const CommandCall& call) {
     const auto vaultId = ref->vault->id;
 
     std::shared_ptr<fs::model::Entry> entry;
+    ::vh::ops::trash::Check undo;
     try {
         // Delete on the path first, telling a missing entry from a refusal without an existence oracle (ops::fs::check).
         switch (::vh::ops::fs::check(call.user, vaultId, *path, FsAction::Delete)) {
@@ -532,14 +534,20 @@ CommandResult handleRm(const CommandCall& call) {
         if (entry->isDirectory() && !hasFlag(call, std::vector<std::string>{"recursive", "r"}) &&
             !runtime::Deps::get().fsCache->listDir(entry->id, false).empty())
             return fail(1, prefix, *path + " is a folder that isn't empty; --recursive removes it and everything in it");
+        undo = ::vh::ops::trash::check(call.user, vaultId, {*path});
+        if (undo.files && (!undo.undo || undo.too_large) && call.io && !hasFlag(call, "yes") &&
+            !call.io->confirm(undo.text + " Delete " + *path + "? [y/N]"))
+            return fail(1, prefix, "not confirmed; nothing was deleted");
         ::vh::ops::fs::remove(call.user, vaultId, *path);
     } catch (...) {
         return opsFailure(prefix);
     }
-    const auto what = entry->isDirectory() ? "removed folder " + *path + " (its files are in the vault's trash)\n"
+    const auto what = entry->isDirectory() ? "removed folder " + *path + (undo.files && undo.undo && !undo.too_large
+                                                                              ? " (its files are in the vault's trash)\n" : "\n")
                     : entry->isSymlink()   ? "removed link " + *path + "\n"
-                                           : "moved " + *path + " to the vault's trash\n";
-    return {0, what, ""};
+                    : undo.undo            ? "moved " + *path + " to the vault's trash\n"
+                                           : "deleted " + *path + " for good\n";
+    return {0, undo.files && (!undo.undo || undo.too_large || undo.low_space) ? what + undo.text + "\n" : what, ""};
 }
 
 CommandResult handleMkdir(const CommandCall& call) {

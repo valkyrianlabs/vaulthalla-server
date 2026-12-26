@@ -19,6 +19,7 @@ import dynamic from 'next/dynamic'
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
 const DownloadLinkDialog = dynamic(() => import('@/features/shares/DownloadLinkDialog').then(m => m.DownloadLinkDialog), { ssr: false })
 const RecoveryHistorySheet = dynamic(() => import('@/features/recovery/RecoveryHistorySheet'), { ssr: false })
+const TrashSheet = dynamic(() => import('@/features/trash/TrashSheet'), { ssr: false })
 const ServerSpaceDialog = dynamic(() => import('@/features/files/server/ServerSpaceDialog').then(m => m.ServerSpaceDialog), { ssr: false })
 import { useCan } from '@/lib/permissions'
 import { useSharingPolicy } from '@/features/shares/policy'
@@ -50,6 +51,7 @@ export function FilesPage() {
   const [shareTarget, setShareTarget] = useState<Entry | null>(null)
   const [linkTarget, setLinkTarget] = useState<Entry | null>(null)
   const [historyTarget, setHistoryTarget] = useState<Entry | null>(null)
+  const [trashOpen, setTrashOpen] = useState(false)
   const canEditVault = useCan({ anyOf: ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.vaults.admin.edit'] })
   const [space, setSpace] = useState<{ action: ServerAction; entries: Entry[] } | null>(null)
   // `kept` is listed only where files may leave the server's disk (an S3 vault with the sync strategy cache).
@@ -161,9 +163,11 @@ export function FilesPage() {
         onDownloadLink={modes.includes('public') ? setLinkTarget : undefined}
         onPack={canShare ? { label: `New ${NAME.one}…`, start: targets => void openPacking(vault.id, targets) } : undefined}
         onRecoveryHistory={setHistoryTarget}
+        onTrash={() => setTrashOpen(true)}
         serverActions={serverActions}
       />
       {space ? <ServerSpaceDialog {...space} vault={vault} onClose={() => setSpace(null)} /> : null}
+      {trashOpen ? <TrashSheet vault={vault} onClose={() => setTrashOpen(false)} /> : null}
       {shareTarget ? <ShareDialog vaultId={vault.id} target={shareTarget} onClose={() => setShareTarget(null)} /> : null}
       {linkTarget ? <DownloadLinkDialog vaultId={vault.id} target={linkTarget} onClose={() => setLinkTarget(null)} /> : null}
       {historyTarget ? (

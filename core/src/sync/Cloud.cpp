@@ -2,17 +2,20 @@
 #include "vault/LocalSpace.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
+#include "db/query/sync/ManifestApply.hpp"
 #include "storage/BucketAhead.hpp"
 #include "storage/RemoteAccess.hpp"
 
 #include "storage/CloudEngine.hpp"
 #include "storage/ScopedS3RequestBudget.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/tasks/Download.hpp"
 #include "sync/tasks/Relay.hpp"
 #include "sync/tasks/Upload.hpp"
 #include "sync/tasks/Delete.hpp"
+#include "trash/Purge.hpp"
 #include "sync/Executor.hpp"
 #include "concurrency/ThreadPoolManager.hpp"
 
@@ -22,6 +25,7 @@
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
+#include "fs/model/file/Trashed.hpp"
 #include "fs/model/Directory.hpp"
 #include "fs/model/Path.hpp"
 #include "runtime/Deps.hpp"
@@ -246,7 +250,9 @@ void Cloud::operator()() {
             fillTally.total() == 0 && event->num_failed_ops == 0)
             (void)vh::vault::remotes::finishFilling(*cloudEngine(), *bucket);
 
+        // Nothing left open: no conflict, and no change that waits for an open file (it may become one).
         if (!scope && mergingAhead && !passEnded() && event->num_failed_ops == 0 &&
+            db::query::sync::ManifestApply::deferred(vaultId()).empty() &&
             db::query::sync::Conflict::listOpen(std::vector<uint32_t>{vaultId()}).empty())
             vh::storage::bucket_ahead::merged(bucket->ref());
 
@@ -586,7 +592,28 @@ void Cloud::loadLocalBins() {
     localFiles = db::query::fs::File::listFilesInDir(engine->vault->id);
     localMap = groupEntriesByPath(localFiles);
     if (opaque) keyByObjectUid();
+    else hideTrashed();
     loadConflictState();
+}
+
+// Objects under their files' names: the one a file in the trash left there is nobody's to download, and no other side of a
+// file that has its name now. It stays until the file's time is over (trash/Purge.hpp), or an upload takes its place.
+void Cloud::hideTrashed() {
+    const auto cloud = cloudEngine();
+    std::size_t hidden = 0;
+    for (const auto& t : db::query::fs::File::listTrashedFiles(engine->vault->id)) {
+        const auto it = s3Map.find(vh::fs::model::makeAbsolute(t->path).u8string());
+        if (it == s3Map.end() || !it->second || !vh::trash::isObjectOf(*cloud, *t, *it->second)) continue;
+        // The file that has the name now was synced with this very object: the same content, stored under the same ETag.
+        if (const auto live = localMap.find(it->first); live != localMap.end() && live->second)
+            if (const auto base = db::query::sync::Conflict::baseline(remote().ref(), live->second->id);
+                base && base->remote_etag && it->second->remote_etag &&
+                vh::storage::s3::etag::unquoted(*base->remote_etag) == vh::storage::s3::etag::unquoted(*it->second->remote_etag))
+                continue;
+        s3Map.erase(it);
+        ++hidden;
+    }
+    if (hidden) s3Files = uMap2Vector(s3Map);
 }
 
 void Cloud::initScopedBins() {
@@ -632,6 +659,7 @@ void Cloud::initScopedBins() {
     }
     s3Files = uMap2Vector(s3Map);
     localFiles = uMap2Vector(localMap);
+    hideTrashed();
     loadConflictState();
     log::Registry::sync()->debug("[CloudSync] Vault {}: scoped pass over {} key(s) ({} remote, {} local, {} removed)",
                                  engine->vault->id, scope->keys.size(), s3Map.size(), localMap.size(),

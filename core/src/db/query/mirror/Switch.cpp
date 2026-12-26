@@ -1,6 +1,7 @@
 #include "db/query/mirror/Switch.hpp"
 
 #include "db/Transactions.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "rbac/Mirrored.hpp"
@@ -489,6 +490,7 @@ std::string Switches::becomeCore(const uint64_t id) {
         } catch (const vh::ops::Error& e) {
             return e.what();
         }
+        db::query::fs::Trash::takeCharge(txn, sw->vault_id);
         // The core in term + 1: live, its log from (term + 1, 1), the baseline position (term + 1, 0) at the digest
         // both servers hold (what the new mirror's first acknowledgement is compared with), nothing acknowledged yet,
         // the grant gone (a core holds none).
