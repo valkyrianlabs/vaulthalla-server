@@ -1,7 +1,7 @@
 // Session assurance on refresh tokens (#354, MFA design note section 5.3): a refresh row is written once, at sign-in,
 // with aal / amr / auth_time; a socket signs in once; a planted cookie never becomes the victim's session; the MFA
-// policy hook is checked against the row on every use; and a user can list and revoke their own sessions, with
-// revocation immediate on the socket and the HTTP lanes.
+// policy hook is checked against the row on every use; a user can list and revoke their own sessions, with revocation
+// immediate on the socket and the HTTP lanes; and signing out ends every tab of that browser, and only those.
 #include "../helpers/db_suite.hpp"
 #include "../helpers/web_session.hpp"
 #include "auth/session/Validator.hpp"
@@ -21,6 +21,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace vh::auth::session::test_assurance {
 
@@ -309,6 +310,73 @@ TEST_F(SessionAssuranceDb, SigningOutEveryOtherSessionKeepsTheCurrentOne) {
     EXPECT_EQ(protocols::ws::handler::Auth::revokeSessions(json{{"id", id}}, here).at("revoked"), 1);
     EXPECT_FALSE(httpLaneAccepts(cookieOf(here)));
     EXPECT_TRUE(here->closing());
+}
+
+// Every tab of a browser holds the same refresh cookie, so signing out in one of them ends the sign-in in all of them:
+// sockets, access tokens and HTTP lanes. The account's other browsers and paired devices stay signed in.
+TEST_F(SessionAssuranceDb, SigningOutEndsEveryTabOfThatBrowserAndNothingElse) {
+    const auto tab = connect({}, "laptop-browser", "10.0.0.20");
+    login(alice, tab);
+    const auto cookie = cookieOf(tab);
+    const auto secondTab = connect(cookie, "laptop-browser", "10.0.0.20");
+    const auto thirdTab = connect(cookie, "laptop-browser", "10.0.0.20");
+    ASSERT_TRUE(secondTab->user && thirdTab->user);
+    ASSERT_EQ(jtiOf(secondTab), jtiOf(tab));
+    const auto secondToken = secondTab->tokens->accessToken->rawToken;
+    ASSERT_TRUE(sessions().validate(secondTab, secondToken));
+    ASSERT_TRUE(httpLaneAccepts(cookie));  // warms the 30 s cache
+    const auto epoch = secondTab->signInEpoch();
+
+    const auto phone = connect({}, "phone-browser", "10.0.0.21");
+    login(alice, phone);
+    const auto phoneToken = phone->tokens->accessToken->rawToken;
+    const auto device = pairedDevice(alice);
+    const auto other = connect({}, "mallory-browser", "10.0.0.30");
+    login(mallory, other);
+
+    (void)protocols::ws::handler::Auth::logout(tab);
+
+    EXPECT_FALSE(rowLive(jtiOf(tab)));
+    for (const auto& s : {secondTab, thirdTab}) {
+        EXPECT_TRUE(s->closing()) << "another tab's socket is still open";
+        EXPECT_FALSE(sessions().validate(s, s->tokens->accessToken->rawToken));
+    }
+    EXPECT_FALSE(sessions().validate(secondTab, secondToken)) << "another tab may still read and change things";
+    EXPECT_NE(secondTab->signInEpoch(), epoch) << "pushes still go to the ended sign-in";
+    EXPECT_THROW(sessions().renewAccessToken(secondTab, secondToken), std::invalid_argument) << "auth.refresh revived it";
+    EXPECT_FALSE(httpLaneAccepts(cookie)) << "downloads, previews and uploads still accept the cookie";
+    EXPECT_FALSE(connect(cookie, "laptop-browser", "10.0.0.20")->user) << "the cookie signs in again";
+    EXPECT_FALSE(tab->closing()) << "the tab that signed out gets its answer";
+
+    EXPECT_FALSE(phone->closing());
+    EXPECT_TRUE(sessions().validate(phone, phoneToken)) << "another browser was signed out";
+    EXPECT_TRUE(httpLaneAccepts(cookieOf(phone)));
+    EXPECT_FALSE(device.session->closing());
+    EXPECT_TRUE(sessions().validate(device.session, "")) << "a paired device was signed out";
+    EXPECT_FALSE(other->closing());
+    EXPECT_TRUE(httpLaneAccepts(cookieOf(other))) << "another account was signed out";
+}
+
+// A tab that is opening while its browser signs out: its handshake read the row before the sign-out revoked it, and its
+// socket was not there yet for the sign-out to end.
+TEST_F(SessionAssuranceDb, ATabOpenedWhileItsBrowserSignsOutIsNotSignedIn) {
+    const auto tab = connect();
+    login(alice, tab);
+    const auto cookie = cookieOf(tab);
+    ASSERT_TRUE(connect(cookie)->user);
+
+    // The policy runs between the handshake's read of the row and its session being signed in.
+    bool signedOut = false;
+    assurance::setPolicy([&](const rbac::identities::User&, const model::RefreshToken&) {
+        if (!std::exchange(signedOut, true)) (void)protocols::ws::handler::Auth::logout(tab);
+        return true;
+    });
+    EXPECT_THROW((void)connect(cookie), std::runtime_error) << "the handshake went on with an ended sign-in";
+    assurance::setPolicy(nullptr);
+
+    EXPECT_TRUE(signedOut);
+    EXPECT_TRUE(sessions().getSessionsByUserId(alice->id).empty()) << "a signed-in socket was left behind";
+    EXPECT_FALSE(httpLaneAccepts(cookie));
 }
 
 // The MFA policy hook, against the stored row, on every use: a live socket, the HTTP lanes (cached and not), a
