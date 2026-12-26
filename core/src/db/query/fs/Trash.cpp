@@ -243,6 +243,16 @@ std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) 
     });
 }
 
+void Trash::noteObject(const uint32_t vaultId, const std::string& objectUid, const std::string& path) {
+    Transactions::exec("Trash::noteObject", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed t SET remote_etag = "
+                 "  COALESCE(i.etag, 'iv:' || NULLIF(i.encryption_iv, ''), 'hash:' || i.content_hash, '') "
+                 "FROM remote_object_index i WHERE t.vault_id = $1 AND t.path = $3 AND t.deleted_at IS NULL "
+                 "  AND t.object_uid = $2::uuid AND i.vault_id = t.vault_id AND i.object_key = ltrim(t.path, '/')",
+                 pqxx::params{vaultId, objectUid, path});
+    });
+}
+
 bool Trash::keptByVersion(const uint32_t vaultId, const std::string& iv, const unsigned int keyVersion) {
     if (iv.empty()) return false;
     return Transactions::read("Trash::keptByVersion", [&](pqxx::transaction_base& txn) {

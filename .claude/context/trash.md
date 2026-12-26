@@ -60,6 +60,9 @@ readable bucket is asked by HEAD first (`endMissing`, 50 a pass); one that doesn
 - Whose object it is, path-named (`isObjectOf`): `files_trashed.remote_etag` notes the object at the delete: its ETag; before a
   listing gave one (every own upload) `iv:<generation>` or `hash:<content hash>` of what was sent; null when nothing was there.
   It is the object's own identity, not the file's: a file edited after its upload has a newer generation than its object.
+  A pass puts what it sent into the index only when it ends, which can take hours; a file deleted meanwhile gets its object
+  noted then (`Remote::recordOwnUpload` → `Trash::noteObject`). Without that an empty file, or one changed since, whose
+  generation isn't its object's, came back in a `sync` vault and its object stayed for good.
   An object that doesn't match is somebody else's; one that can't be compared is, when it is from after the delete.
 - An upload whose name still has archived content only the bucket has waits, and its error says how to go on.
 - The layout migration (`migrate-layout`) re-seals what waits in the bucket only like a live file's object, under the trashed

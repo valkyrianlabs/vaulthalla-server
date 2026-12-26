@@ -203,6 +203,36 @@ TEST_F(TrashTest, ADeletedFileOfAPathNamedBucketIsKeptAndDoesNotComeBack) {
     EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), "/a.txt")) << "it came back by itself";
 }
 
+// A pass records what it uploaded when it ends, hours later with large files. What is deleted until then has its object all
+// the same: also an empty file, and one that was changed since, whose generation isn't the object's.
+TEST_F(TrashTest, AFileDeletedBeforeThePassThatSentItEndsLeavesNothingBehind) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    std::vector<sync::model::Action> sent;
+    for (const auto& [path, content] : {std::pair{"/empty.txt", ""}, {"/changed.txt", "first"}, {"/plain.txt", "plain"}}) {
+        put(v.engine, path, content);
+        const auto file = db::query::fs::File::getFileByPath(v.id(), path);
+        v.engine->upload(v.engine->onlyRemote(), file);
+        sync::model::Action action;
+        action.type = sync::model::ActionType::Upload;
+        action.local = file;
+        sent.push_back(action);
+    }
+    put(v.engine, "/changed.txt", "second");
+    for (const auto* p : {"/empty.txt", "/changed.txt", "/plain.txt"}) del(v.engine, p);
+    v.engine->onlyRemote().applyRemoteIndexMutation(sent);
+
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    run<sync::Cloud>(v.engine);
+    for (const auto* p : {"/empty.txt", "/changed.txt", "/plain.txt"}) {
+        EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), p)) << p << " came back by itself";
+        EXPECT_TRUE(v.bucket->current(std::string(p).substr(1))) << p;
+    }
+    age(v.id(), "25 hours");
+    for (int i = 0; i < 2; ++i) run<sync::Cloud>(v.engine);
+    for (const auto* p : {"empty.txt", "changed.txt", "plain.txt"}) EXPECT_FALSE(v.bucket->current(p)) << p;
+    EXPECT_EQ(waiting(v.id()), 0u);
+}
+
 // ---- the end of the wait ----
 
 TEST_F(TrashTest, AfterItsTimeAFileGoesHereAndFromEveryBucket) {
