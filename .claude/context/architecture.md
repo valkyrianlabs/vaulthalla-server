@@ -2521,12 +2521,26 @@ rows `rbac-rules`, `identity-models` and `rbac-resolvers` left `tools/contracts/
 the old spellings: `sharing.enable_public_links` → `sharing.enable_email_validated`, and
 `s3_gateway.default_remote_{sync_strategy,conflict_policy}` → `vaults.s3.*` (new key wins; an invalid old value is
 ignored; an invalid new value refuses to start). It collects one message per old key and `main.cpp` logs them via
-`config::Registry::deprecations()` after the log registry is up (config loads before logging). `Config::save`
-writes only the new keys, so a console save migrates the file. The settings JSON accepts the old spellings when the
-new ones are absent. `ops::vaults::create` starts S3 policies from `vaults.s3.*` (CLI interactive prompts offer the
+`config::Registry::deprecations()` after the log registry is up (config loads before logging). A saved setting is
+written under its new key; an old spelling stays in the file and is ignored from then on. The settings JSON accepts the
+old spellings when the new ones are absent. `ops::vaults::create` starts S3 policies from `vaults.s3.*` (CLI interactive prompts offer the
 same defaults); gateway remote-cache buckets stay explicit `cache` + `keep_local`. Since #187 the remote default is
 `ask` (conflicts are resolvable; see "Sync conflicts" below); existing vaults keep their stored policy.
 `settings.policy.get` (any signed-in user) returns `{policy: {sharing, vaults}}`; `settings.get` stays super admin only.
+
+**Saving settings (`config::Registry::save`, `config/File.hpp`).** The one way the daemon changes `config.yaml`:
+- It compares the current configuration with the next one (`writableSections`, both as the YAML encoders spell them) and
+  edits only those values in the text of the file **as it is on disk now**. Comments, order, unknown keys and
+  commented-out examples stay byte for byte; a missing key joins its section, a missing section goes to the end.
+  `file::apply` parses its own result and refuses (`SaveError`) unless exactly the wanted values changed.
+- A hand edit since the daemon read the file is kept. Only a change to that same setting is refused.
+- `/etc/vaulthalla` is root's and the daemon owns only the file, so it can't write a temporary file beside it and
+  rename. `file::replace` puts the old and the new text into `<state>/.config-save` first and then writes in place;
+  `Registry::init` calls `file::recover`, which puts the old text back after a crash in between.
+- On macOS `config.yaml` is `root:_vaulthalla 0640`: the daemon can't write it, and saving a setting is refused.
+- `mount`, `secrets` and `cloud` are never written. The settings JSON lacks them, `lockbox` and several `vaults.*`
+  groups, so `ops::config` applies it **onto** the current configuration (never `Config(json)`, which resets them).
+- yaml-cpp: `a = b` on two `YAML::Node`s rewrites the node all copies of `a` share. Use `reset`.
 
 ### Converter helpers (`core/tools`, `preview::derive`)
 

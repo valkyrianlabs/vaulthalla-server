@@ -43,6 +43,8 @@ The keys are the same on both platforms. Installs write the file only when it is
 
 Most operators should use CLI setup commands for lifecycle changes and edit `config.yaml` only for settings that are intentionally file-based.
 
+Settings changed in the web console or with `vh` are saved to the same file. Only the values you change are written: your comments, the order of the keys and everything else stay as they are. If you edited the file and haven't restarted yet, your edits stay too. Only a change to a setting you also edited by hand is refused, with a message that names it: restart the server first, then change it again.
+
 The **Default** column of each table is the built-in default: what the daemon uses when the key is missing. The shipped `config.yaml` sets most keys explicitly, sometimes to another value; where that matters the row says so.
 
 :::toc[On this page]{depth="3" theme="compact"}
@@ -294,7 +296,7 @@ Web-console users are signed out after a period without using the console:
 
 Only real input counts: keyboard, pointer and scrolling in an open console tab. Background activity (pages refreshing their data, reconnects, token renewal) never keeps a session alive, and the server keeps the time itself. Once a session has been idle for longer than the timeout, its sign-in is revoked: the page shows the sign-in screen, and reloading or reopening the console doesn't sign in again until the password is entered. Several tabs of one sign-in count as one, so working in any of them keeps all of them signed in.
 
-Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings › Services › Connections** in the web console.
+Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings › Background services › Connections** in the web console. A change made in the console applies right away, also to people who are already signed in.
 
 ## Sharing
 

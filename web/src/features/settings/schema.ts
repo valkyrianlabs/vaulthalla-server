@@ -96,7 +96,7 @@ export const SECTIONS: SectionDef[] = [
     key: 'http_preview_server',
     label: 'Preview & download server',
     description: 'Serves file previews, thumbnails and HTTP downloads.',
-    applies: 'The connection cap applies to new connections right away; the rest after the daemon restarts.',
+    applies: 'The connection cap and the preview size apply right away; the rest after the daemon restarts.',
     fields: [
       { key: 'enabled', label: 'Enabled', type: bool, restart: true },
       { key: 'host', label: 'Listen address', type: host, restart: true },
@@ -107,7 +107,7 @@ export const SECTIONS: SectionDef[] = [
         hint: 'Each connection (a preview, download or media stream) has its own thread; more get 503.',
         type: int(undefined, 1, 1_000_000),
       },
-      { key: 'max_preview_size_bytes', label: 'Largest file to preview', type: { kind: 'bytes' }, restart: true },
+      { key: 'max_preview_size_bytes', label: 'Largest file to preview', type: { kind: 'bytes' } },
     ],
   },
   {
@@ -491,14 +491,13 @@ export const SECTIONS: SectionDef[] = [
     key: 'services',
     label: 'Background services',
     description: 'Database cleanup and connection housekeeping.',
-    restart: true,
-    applies: 'Applies after the daemon restarts.',
+    applies: 'Idle sign-out changes right away, also for people already signed in; the rest after the daemon restarts.',
     fields: [],
     groups: [
       {
         key: 'db_sweeper',
         label: 'Database sweeper',
-        fields: [{ key: 'sweep_interval_minutes', label: 'Sweep every', type: int('minutes', 5) }],
+        fields: [{ key: 'sweep_interval_minutes', label: 'Sweep every', type: int('minutes', 5), restart: true }],
       },
       {
         key: 'connection_lifecycle_manager',
@@ -514,8 +513,9 @@ export const SECTIONS: SectionDef[] = [
             key: 'unauthenticated_timeout_seconds',
             label: 'Close unauthenticated connections after',
             type: int('seconds', 30),
+            restart: true,
           },
-          { key: 'sweep_interval_seconds', label: 'Check every', type: int('seconds', 15) },
+          { key: 'sweep_interval_seconds', label: 'Check every', type: int('seconds', 15), restart: true },
         ],
       },
     ],
@@ -524,17 +524,16 @@ export const SECTIONS: SectionDef[] = [
     key: 'auditing',
     label: 'Audit & retention',
     description: 'Audit log rotation and how long records are kept.',
-    restart: true,
-    applies: 'Audit log rotation settings apply after the daemon restarts.',
+    applies: 'Audit log settings apply after the daemon restarts.',
     fields: [],
     groups: [
       {
         key: 'audit_log',
         label: 'Audit log',
         fields: [
-          { key: 'retention_days', label: 'Keep logs for', type: int('days', 1) },
-          { key: 'rotate_max_size', label: 'Rotate at', type: { kind: 'sizeString' } },
-          { key: 'rotate_interval', label: 'Rotate every', type: { kind: 'intervalString' } },
+          { key: 'retention_days', label: 'Keep logs for', type: int('days', 1), restart: true },
+          { key: 'rotate_max_size', label: 'Rotate at', type: { kind: 'sizeString' }, restart: true },
+          { key: 'rotate_interval', label: 'Rotate every', type: { kind: 'intervalString' }, restart: true },
           {
             key: 'compression',
             label: 'Compression',
@@ -546,13 +545,15 @@ export const SECTIONS: SectionDef[] = [
                 { value: 'none', label: 'None' },
               ],
             },
+            restart: true,
           },
-          { key: 'max_retained_logs_size', label: 'Total size limit', type: { kind: 'sizeString' } },
+          { key: 'max_retained_logs_size', label: 'Total size limit', type: { kind: 'sizeString' }, restart: true },
           {
             key: 'strict_retention',
             label: 'Always keep the full retention period',
             hint: 'Even past the size limit.',
             type: bool,
+            restart: true,
           },
         ],
       },
@@ -631,3 +632,13 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
 ]
+
+// Whether a changed setting (its full path, e.g. services.db_sweeper.sweep_interval_minutes) waits for a restart.
+export const needsRestart = (path: string) =>
+  SECTIONS.some(
+    section =>
+      path.startsWith(`${section.key}.`)
+      && (section.restart
+        || section.fields.some(f => f.restart && path === `${section.key}.${f.key}`)
+        || section.groups?.some(g => g.fields.some(f => f.restart && path === `${section.key}.${g.key}.${f.key}`))),
+  )

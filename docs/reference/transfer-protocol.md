@@ -428,7 +428,7 @@ transfer:
 `device_server.advertise` validation: every host is a DNS name or IP literal (letters, digits, `.-_:`, at most 253
 characters; no scheme, path or spaces), every `kind` is one of the four, no glob is empty. A malformed entry
 refuses to start (config load) and `settings.update` refuses it with `invalid`. Absent keys keep the defaults
-above; the section round-trips through `Config::save` and the settings JSON.
+above; the section round-trips through `config.yaml` and the settings JSON.
 
 Validation: `1 ≤ part_min_bytes ≤ part_default_bytes ≤ max_part_bytes ≤ 4 GiB`, `part_min_bytes ≤
 http.max_part_bytes ≤ max_part_bytes` (a listener whose cap is below the minimum could never take a full part),
