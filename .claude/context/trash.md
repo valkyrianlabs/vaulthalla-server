@@ -101,6 +101,14 @@ Buckets have no size limit: they follow the time, and their figure is shown.
 - **A write that doesn't fit** (`Engine::freeSpaceFor`) frees in the same order, but only when that is enough for it; `roomFor`
   answers without freeing (plans). A quota frees only from its own vault, a full disk from every vault on it.
 
+**The disk's reserve** (`storage/DiskSpace.*`, `disk.keep_free`, default min(5 GB, 5%)): what always stays free. Every writer
+of new bytes asks it: `Engine::freeSpace` (the least of quota and disk), `Filesystem::createFile` (throws `storage::disk::Full`,
+ENOSPC; the S3 gateway answers 507), the mount's create and write, multipart parts, fetches from a bucket, a mirror's background
+contents, the opaque lane (503 busy, which every key owner retries), and the space checks of offers. What was accepted is
+finished whatever the disk has left (a mount's seal, an upload's commit), and nothing that deletes or restores from this disk
+asks. `Engine::MIN_FREE_SPACE` (10 MB) is only a quota's remainder now. A sync pass whose downloads don't fit is STALLED
+with the reason while the disk is low, not failed; the planner refuses the whole plan then, uploads included.
+
 `setDiskForTesting` gives tests a disk. The DB suites always have one of 1 TB that is half free: a developer's machine with
 less than a tenth free would empty the trash under them.
 

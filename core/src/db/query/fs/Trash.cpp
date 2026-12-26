@@ -243,6 +243,15 @@ std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) 
     });
 }
 
+Trash::Usage Trash::emptiedForDisk(const std::chrono::seconds within) {
+    return Transactions::read("Trash::emptiedForDisk", [&](pqxx::transaction_base& txn) {
+        const auto r = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0)::bigint FROM files_trashed "
+                                "WHERE emptied_why = 'disk' AND emptied_at > CURRENT_TIMESTAMP - make_interval(secs => $1)",
+                                pqxx::params{static_cast<double>(within.count())}).one_row();
+        return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>()};
+    });
+}
+
 bool Trash::keptByVersion(const uint32_t vaultId, const std::string& iv, const unsigned int keyVersion) {
     if (iv.empty()) return false;
     return Transactions::read("Trash::keptByVersion", [&](pqxx::transaction_base& txn) {

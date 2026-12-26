@@ -9,6 +9,7 @@
 #include "peer/OpaqueClient.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/http/handler/Common.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "vault/opaque/Store.hpp"
 
@@ -89,6 +90,9 @@ Response ok(const http::request& req, const status code, const nlohmann::json& b
     res.keep_alive(req.keep_alive());
     return res;
 }
+
+// A full disk waits like a busy vault: every version of the key owner tries again later.
+constexpr std::string_view kNoSpace = "This server has no disk space for the copy now";
 
 // What a failure of the store becomes on the lane.
 Response refusalFor(const http::request& req, const std::exception& e) {
@@ -221,6 +225,7 @@ Response putObject(const http::request& req, const Resolved& v, const uint64_t c
         return refusal(req, lane::kInvalid, "The object's facts are missing or malformed");
     if (contentLength != *size) return refusal(req, lane::kInvalid, "The body is not the stated size");
     const auto id = vl::keykit::toBase32(v.address.object);
+    if (!vh::storage::disk::fits(contentLength)) return refusal(req, store::kBusy, kNoSpace);
     try {
         const auto outcome = store::putObject(v.record.vault_id, v.caller,
                                               {.id = v.address.object, .seq = *seq, .size = *size, .hash = hash}, body);
@@ -245,6 +250,7 @@ Response putGeneration(const http::request& req, const Resolved& v, const uint64
     if (*size > std::numeric_limits<uint64_t>::max() - *introducesLength || contentLength != *introducesLength + *size)
         return refusal(req, lane::kInvalid, "The body is not the introduced objects' list and the stated size");
 
+    if (!vh::storage::disk::fits(contentLength)) return refusal(req, store::kBusy, kNoSpace);
     store::CommitGeneration request{.generation = v.address.generation, .parent_hash = parent, .size = *size,
                                     .hash = hash};
     try {

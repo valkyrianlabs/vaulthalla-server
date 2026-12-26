@@ -359,7 +359,9 @@ Server server(const Actor& actor) {
                .low_space = vh::config::diskShareToString(settings.low_space), .keep_seconds = settings.keep.count()};
     if (const auto disk = vh::trash::disk()) {
         out.disk = {.size_bytes = disk->capacity, .used_bytes = disk->capacity - std::min(disk->capacity, disk->free),
-                    .free_bytes = disk->free, .low_below_bytes = disk->low_below, .low = disk->low()};
+                    .free_bytes = disk->free, .low_below_bytes = disk->low_below, .low = disk->low(),
+                    .kept_free_bytes = disk->kept_free, .full = disk->full()};
+        if (const auto state = vh::trash::diskState()) out.disk->warning = vh::trash::describe(*state);
         if (settings.max_size.percent) out.limit_bytes = settings.max_size.of(disk->capacity);
     }
     if (settings.max_size.bytes) out.limit_bytes = settings.max_size.bytes;
@@ -596,6 +598,8 @@ nlohmann::json toJson(const Server& s) {
             {"limit_bytes", d::orNull(s.limit_bytes)},
             {"disk", s.disk ? nlohmann::json{{"size_bytes", s.disk->size_bytes}, {"used_bytes", s.disk->used_bytes},
                                              {"free_bytes", s.disk->free_bytes}, {"low_below_bytes", s.disk->low_below_bytes},
+                                             {"kept_free_bytes", s.disk->kept_free_bytes}, {"full", s.disk->full},
+                                             {"warning", s.disk->warning},
                                              {"low", s.disk->low}}
                             : nlohmann::json(nullptr)},
             {"files", s.files}, {"bytes", s.bytes}, {"here_bytes", s.here_bytes}, {"bucket_bytes", s.bucket_bytes},

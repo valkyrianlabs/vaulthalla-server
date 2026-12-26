@@ -12,12 +12,15 @@
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
+#include "health/Catalog.hpp"
 #include "ops/Config.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/Trash.hpp"
 #include "protocols/ws/handler/Trash.hpp"
 #include "recovery/Store.hpp"
 #include "seed/include/SqlDeployer.hpp"
+#include "stats/model/DashboardOverview.hpp"
+#include "storage/DiskSpace.hpp"
 #include "sync/Local.hpp"
 #include "sync/model/Throughput.hpp"
 #include "sync/tasks/Delete.hpp"
@@ -845,7 +848,7 @@ TEST_F(TrashTest, OnALowDiskWhatSyncTookAwayStaysForItsHourAndSyncWaits) {
     v.engine->removeLocally(sfs::path("/sync"));
     EXPECT_NO_THROW(trash::requireRoomForSync(*v.engine));
     del(v.engine, "/mine");
-    disk([] { return 1ULL << 30; });
+    disk([] { return 8ULL << 30; });   // low, and more than what always stays free
     trash::expire(*v.engine);
     EXPECT_TRUE(inTrash(v.id(), "/sync"));
     EXPECT_FALSE(inTrash(v.id(), "/mine"));
@@ -954,6 +957,137 @@ TEST_F(TrashTest, TheQuestionWeighsAFileAsTheTrashDoes) {
     EXPECT_FALSE(ops::trash::check(superUser, id, {"/edge"}).undo);
     del(engine, "/edge");
     EXPECT_FALSE(inTrash(id, "/edge"));
+}
+
+// ---- the warning, and what always stays free ----
+
+TEST_F(TrashTest, ALowDiskIsToldAlsoWhenTheTrashMadeRoomAgain) {
+    server("24h", "off", "10%");
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    db::Transactions::exec("test_trash::forget", [](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed SET emptied_at = emptied_at - interval '2 days' WHERE emptied_why = 'disk'");
+    });
+    const auto finding = [] {
+        stats::model::DashboardCardSummary card;
+        card.severity = "healthy";
+        stats::model::addLowDiskFinding(card, trash::diskState());
+        return card;
+    };
+    disk([] { return 50ULL << 30; });
+    EXPECT_TRUE(finding().warnings.empty());
+    EXPECT_EQ(ops::trash::server(superUser).disk->warning, "");
+
+    for (const auto* p : {"/1", "/2"}) {
+        put(engine, p, megabyte());
+        del(engine, p);
+        age(id, "1 minute");
+    }
+    const auto gone = [id] { return 2 - db::query::fs::Trash::waiting(id).size(); };
+    disk([&] { return (10ULL << 30) - kMegabyte / 2 + gone() * kMegabyte; });
+    auto card = finding();
+    ASSERT_EQ(card.warnings.size(), 1u);
+    EXPECT_EQ(card.warnings[0].code, "system.storage.low_disk");
+    EXPECT_NE(card.warnings[0].message.find("is low on disk space"), std::string::npos) << card.warnings[0].message;
+    EXPECT_EQ(card.warnings[0].message.find("emptied early"), std::string::npos) << card.warnings[0].message;
+    EXPECT_EQ(card.severity, "warning");
+
+    trash::keepWithinLimits(*engine);
+    ASSERT_FALSE(trash::disk()->low()) << "one file was enough";
+    card = finding();
+    ASSERT_EQ(card.warnings.size(), 1u) << "nobody would hear of it otherwise";
+    EXPECT_NE(card.warnings[0].message.find("1MB of trash was emptied early"), std::string::npos) << card.warnings[0].message;
+    EXPECT_EQ(card.severity, "healthy");
+    EXPECT_EQ(ops::trash::server(superUser).disk->warning, card.warnings[0].message) << "the same words everywhere";
+    EXPECT_NE(cli("trash server").second.find(card.warnings[0].message), std::string::npos);
+
+    db::Transactions::exec("test_trash::later", [](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed SET emptied_at = emptied_at - interval '25 hours' WHERE emptied_why = 'disk'");
+    });
+    EXPECT_TRUE(finding().warnings.empty()) << "it goes by itself";
+    ASSERT_TRUE(health::findClass("system.storage.low_disk"));
+    EXPECT_TRUE(health::findClass("system.storage.low_disk")->notifies);
+}
+
+TEST_F(TrashTest, ADiskThatIsLowWithNothingToEmptyIsToldToo) {
+    disk([] { return 6ULL << 30; });
+    const auto state = trash::diskState();
+    ASSERT_TRUE(state);
+    EXPECT_NE(trash::describe(*state).find("Nothing is left in the trash"), std::string::npos) << trash::describe(*state);
+    EXPECT_EQ(trash::describe(*state).find("wait until"), std::string::npos);
+}
+
+TEST_F(TrashTest, BelowWhatStaysFreeNothingNewIsWrittenAndTheRestGoesOn) {
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    put(engine, "/old", "content");
+    put(engine, "/other", "content");
+    disk([] { return 4ULL << 30; });              // of 100 GB, 5 GB stay free
+    ASSERT_TRUE(trash::disk()->full());
+    EXPECT_EQ(engine->freeSpace(), 0u);
+    try {
+        put(engine, "/new", "x");
+        FAIL() << "it was written";
+    } catch (const storage::disk::Full& e) {
+        EXPECT_EQ(e.code().value(), ENOSPC);
+        EXPECT_NE(std::string(e.what()).find("disk.keep_free"), std::string::npos) << e.what();
+    }
+    EXPECT_FALSE(db::query::fs::File::getFileByPath(id, "/new"));
+    EXPECT_FALSE(storage::disk::fitsNow(1)) << "the mounted drive";
+    EXPECT_NE(engine->whyNoRoom(1).find("disk space"), std::string::npos) << engine->whyNoRoom(1);
+    stats::model::DashboardCardSummary card;
+    card.severity = "healthy";
+    stats::model::addLowDiskFinding(card, trash::diskState());
+    ASSERT_EQ(card.errors.size(), 1u);
+    EXPECT_NE(card.errors[0].message.find("New files"), std::string::npos) << card.errors[0].message;
+
+    EXPECT_EQ(body(engine, "/old"), "content");
+    del(engine, "/old");
+    ASSERT_TRUE(inTrash(id, "/old"));
+    EXPECT_EQ(back(id, "/old").restored_to, "/old") << "its content is here, nothing is written";
+    del(engine, "/other");
+    EXPECT_EQ(ops::trash::empty(superUser, id, {.all = true, .confirm = true}).files, 1u);
+    disk([] { return 6ULL << 30; });
+    put(engine, "/new", "x");
+    EXPECT_EQ(body(engine, "/new"), "x");
+}
+
+// The disk's reserve is the disk's: a small quota loses nothing to it, and a large one promises nothing the disk hasn't got.
+TEST_F(TrashTest, WhatStaysFreeIsNotTakenFromAQuota) {
+    const auto engine = localVault();
+    engine->vault->quota = 1ULL << 30;
+    disk([] { return 50ULL << 30; });
+    EXPECT_GT(engine->freeSpace(), 900ULL << 20);
+    EXPECT_EQ(engine->whyNoRoom(2ULL << 30), "Not enough space in the vault");
+    engine->vault->quota = 80ULL << 30;
+    EXPECT_EQ(engine->freeSpace(), 45ULL << 30);
+}
+
+TEST_F(TrashTest, SyncWaitsForDiskSpaceAndSaysWhy) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, true);
+    disk([] { return 4ULL << 30; });
+    try {
+        trash::requireRoomForSync(*v.engine);
+        FAIL() << "sync went on";
+    } catch (const sync::model::SyncStalled& e) {
+        EXPECT_NE(std::string(e.what()).find("waiting for disk space"), std::string::npos) << e.what();
+    }
+    disk([] { return 20ULL << 30; });
+    EXPECT_NO_THROW(trash::requireRoomForSync(*v.engine));
+}
+
+TEST(DiskConfig, WhatStaysFreeFollowsTheDiskUnlessItIsSet) {
+    config::DiskConfig c;
+    EXPECT_EQ(c.keptOf(1ULL << 40), 5ULL << 30);
+    EXPECT_EQ(c.keptOf(20ULL << 30), 1ULL << 30);
+    c.keep_free = config::parseDiskShare("20GB");
+    EXPECT_EQ(c.keptOf(1ULL << 40), 20ULL << 30);
+    EXPECT_EQ(c.keptOf(10ULL << 30), 5ULL << 30) << "never more than half";
+    EXPECT_NO_THROW(config::validateDisk(c));
+    c.keep_free = config::parseDiskShare("off");
+    EXPECT_THROW(config::validateDisk(c), std::invalid_argument);
+    c.keep_free = config::parseDiskShare("60%");
+    EXPECT_THROW(config::validateDisk(c), std::invalid_argument);
 }
 
 // ---- who may know ----

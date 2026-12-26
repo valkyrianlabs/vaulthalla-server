@@ -500,7 +500,8 @@ void reserveUploadSpace(
     const auto available = engine ? engine->freeSpaceFor(planned + requested) : 0;
 
     if (requested > available || planned > available - requested)
-        throw std::runtime_error(message);
+        throw std::runtime_error(engine && engine->diskLeft() < planned + requested ? engine->whyNoRoom(planned + requested)
+                                                                                    : std::string(message));
 
     planned += requested;
 }

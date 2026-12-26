@@ -91,6 +91,8 @@ public:
         uint64_t here_bytes{};              // of its content on this disk that nothing else keeps, sealed
     };
     [[nodiscard]] static Usage usage(uint32_t vaultId);
+    // What left the trash early for the disk (Why::Disk) since then, in all vaults.
+    [[nodiscard]] static Usage emptiedForDisk(std::chrono::seconds within);
     // here_bytes alone, of one vault or of all.
     [[nodiscard]] static uint64_t hereBytes(std::optional<uint32_t> vaultId);
 

@@ -380,7 +380,7 @@ CommandResult handlePut(const CommandCall& call) {
     } catch (...) {
         return accessFailure(prefix);
     }
-    if (engine->freeSpaceFor(size) < size) return fail(1, prefix, "not enough space in the vault");
+    if (engine->freeSpaceFor(size) < size) return fail(1, prefix, engine->whyNoRoom(size));
 
     const Slot slot(activePuts, kMaxConcurrentPuts);
     if (!slot) return fail(tx::exitcode::kTempFail, prefix, "too many file transfers in progress; try again shortly");

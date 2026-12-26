@@ -1,5 +1,6 @@
 #include "fs/Filesystem.hpp"
 #include "crypto/id/ObjectUid.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "storage/Engine.hpp"
 #include "storage/CloudEngine.hpp"
@@ -938,7 +939,11 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
 
     if (ctx.path.empty()) throw std::runtime_error("Cannot create file at empty path");
     // Whoever writes asked for the vault's quota already, or has none to ask for (the S3 gateway): this is the disk's.
-    vh::trash::makeRoomOnDisk(*engine, vh::vault::content::newSealedSize(ctx.source ? ctx.source->size : ctx.buffer.size()));
+    if (const auto size = ctx.source ? ctx.source->size : ctx.buffer.size()) {
+        const auto needed = vh::vault::content::newSealedSize(size);
+        vh::trash::makeRoomOnDisk(*engine, needed);
+        storage::disk::require(needed);
+    }
     if (cache->entryExists(ctx.fuse_path)) {
         // A create (overwrite false) never returns what is already there: a caller that lost a create race must not
         // report its bytes as stored (`vh fs put`, share uploads, restores of a new file). EEXIST either way.
@@ -1170,6 +1175,7 @@ Filesystem::createFileImpl(const FuseCreateFileContext& ctx) {
         if (!resolved.user) return {-EACCES, nullptr};
         if (!resolved.path || !resolved.engine || !resolved.parentEntry) return {-EINVAL, nullptr};
         if (filesystemMirrorRefused(resolved.engine, "create")) return {-EROFS, nullptr};
+        if (!storage::disk::fits(1)) return {-ENOSPC, nullptr};
 
         if (!storageManager_) {
             log::Registry::fs()->error("[Filesystem::createFile] StorageManager is not initialized");

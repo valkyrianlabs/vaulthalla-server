@@ -14,6 +14,7 @@
 #include "sync/tasks/Upload.hpp"
 #include "sync/tasks/Delete.hpp"
 #include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "sync/Executor.hpp"
 #include "concurrency/ThreadPoolManager.hpp"
 
@@ -333,7 +334,16 @@ void Cloud::reportScopedFinish() noexcept {
 
 std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
     const auto self = std::static_pointer_cast<Cloud>(shared_from_this());
-    auto plan = Planner::build(self, cloudEngine()->remote_policy(), planningNotes);
+    auto plan = [&] {
+        try {
+            return Planner::build(self, cloudEngine()->remote_policy(), planningNotes);
+        } catch (const std::exception&) {
+            // The plan's downloads don't fit. While the disk is low the pass waits, which is no failure.
+            if (const auto d = vh::trash::disk(); event && event->error_code == "Insufficient Disk Space" && d && d->low())
+                throw SyncStalled("waiting for disk space: " + event->error_message);
+            throw;
+        }
+    }();
     if (planningNotes && planningNotes->archive_tier_downloads_skipped)
         log::Registry::sync()->info("[CloudSync] Vault {}: {} archived object(s) not downloaded: each needs a restore "
                                     "first (vh fs restore)", vaultId(), planningNotes->archive_tier_downloads_skipped);
