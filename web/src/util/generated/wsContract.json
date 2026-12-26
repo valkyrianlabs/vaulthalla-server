@@ -68126,7 +68126,8 @@
         "conflict",
         "unauthorized",
         "share_email_unavailable",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
@@ -68135,7 +68136,8 @@
         "conflict",
         "unauthorized",
         "share_email_unavailable",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -104676,5 +104678,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "332e9400c9a50fa05dd416d67281c9a4ed0016663d87bd2cb7b97ca3d7ae7dc8"
+  "ws_hash": "992a14d5cf506953f757b57942abf6e8abe9822f6bbe0b65894ff811695746fa"
 }

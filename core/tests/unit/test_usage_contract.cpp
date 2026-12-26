@@ -418,6 +418,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"package_unavailable", {"package.public.open", "package.public.code", "package.public.confirm", "peer.package.visit", "peer.package.fetch"}},
         {"package_server_away", {"package.public.open", "package.public.code", "package.public.confirm"}},
         {"package_server_unavailable", {"package.create", "package.update", "package.link", "package.link.replace"}},
+        {"package_server_denied", {"package.create", "package.update", "package.resume", "package.link", "package.link.replace"}},
         {"package_busy", {"peer.package.visit", "peer.package.fetch"}},
         {"package_code_refused", {"package.public.confirm", "peer.package.visit"}},
         // design/core/lockbox.md: lockbox::Manager's own refusals (ops Refused).

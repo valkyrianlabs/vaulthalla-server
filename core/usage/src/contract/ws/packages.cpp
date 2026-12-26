@@ -178,7 +178,7 @@ std::vector<WsCommandUsage> packageCommands() {
         .description = "The link of a paused package works again. Its sender only, who needs the right to share the files still.",
         .payload = {packageId()},
         .response = {boolean("paused")},
-        .refusal_codes = packageRefusals({"share_email_unavailable", "identity_check_shares_not_allowed"}),
+        .refusal_codes = packageRefusals({"share_email_unavailable", "identity_check_shares_not_allowed", "package_server_denied"}),
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
