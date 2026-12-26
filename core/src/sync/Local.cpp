@@ -31,6 +31,7 @@
 #include "sync/rotation/Runtime.hpp"
 #include "storage/s3/Controller.hpp"
 #include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/query/sync/TrashPurge.hpp"
@@ -159,7 +160,11 @@ void Local::processSharedOps() {
     // its core's log says (design/peers/mirror.md "Background work on the mirror"): none of this pass's jobs that
     // change content run here (the at-rest repair re-seals files, the trash purge, key rotation). A file re-sealed here
     // would carry a generation the core never wrote, and the next group naming it would stop the vault as diverged.
-    if (engine && engine->vault && vh::rbac::mirrored::find(engine->vault->id)) return;
+    // What its trash holds here is only a copy, though, and gives way on this server's disk like any other.
+    if (engine && engine->vault && vh::rbac::mirrored::find(engine->vault->id)) {
+        vh::trash::keepWithinLimits(*engine);
+        return;
+    }
 
     const std::vector<NamedOp> ops = {
         {"repairAtRest", [this]{ repairAtRestOnce(); }},
@@ -328,6 +333,7 @@ void Local::newEvent() {
 void Local::processFutures() {
     std::size_t failed = 0;
     std::vector<std::string> failures;
+    std::string waitsFor;
     futureOutcomes.assign(futures.size(), false);
     for (std::size_t i = 0; i < futures.size(); ++i) {
         auto& f = futures[i];
@@ -341,6 +347,8 @@ void Local::processFutures() {
             } else {
                 futureOutcomes[i] = true;
             }
+        } catch (const SyncStalled& e) {
+            waitsFor = e.what();
         } catch (const std::exception& e) {
             ++failed;
             failures.emplace_back(e.what());
@@ -350,6 +358,11 @@ void Local::processFutures() {
         }
     }
     futures.clear();
+    // What waits (for room in the trash) isn't done and no failure: the next pass plans it again.
+    if (!waitsFor.empty() && event && event->status != Event::Status::ERROR) {
+        event->status = Event::Status::STALLED;
+        event->stall_reason = waitsFor;
+    }
     if (failed == 0) return;
 
     // The request budget ran out: the operations it refused are simply not done (they are planned again next

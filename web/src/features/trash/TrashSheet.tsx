@@ -273,14 +273,14 @@ const Row = ({
           <Button
             size="sm"
             variant="secondary"
-            disabled={busy || item.content === 'gone'}
+            disabled={busy}
             onClick={() => onRestore(Boolean(item.earlier_content && item.file))}>
             <RotateLeftIcon aria-hidden />
             {item.earlier_content && item.file ? 'Put back' : 'Restore'}
           </Button>
         : null}
         {onRestore && item.earlier_content && item.file ?
-          <Button size="sm" variant="ghost" disabled={busy || item.content === 'gone'} onClick={() => onRestore(false)}>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => onRestore(false)}>
             Restore beside it
           </Button>
         : null}

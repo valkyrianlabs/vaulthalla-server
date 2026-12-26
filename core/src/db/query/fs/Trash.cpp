@@ -11,6 +11,7 @@
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
+#include <nlohmann/json.hpp>
 #include <pqxx/pqxx>
 
 namespace vh::db::query::fs {
@@ -72,6 +73,9 @@ std::string_view Trash::code(const Why why) {
     case Why::Time: return "time";
     case Why::Person: return "person";
     case Why::Room: return "room";
+    case Why::Disk: return "disk";
+    case Why::Size: return "size";
+    case Why::Missing: return "missing";
     case Why::Superseded: return "superseded";
     }
     return "time";
@@ -88,12 +92,13 @@ uint64_t Trash::endDue(const uint32_t vaultId, const int64_t keepSeconds) {
     });
 }
 
-void Trash::endWithoutContent(const uint32_t vaultId) {
-    Transactions::exec("Trash::endWithoutContent", [&](pqxx::work& txn) {
-        txn.exec(fmt::format("UPDATE files_trashed t SET emptied_at = CURRENT_TIMESTAMP, emptied_why = 'time' "
-                             "WHERE t.vault_id = $1 AND {} AND t.blob_id IS NULL AND t.size_bytes > 0 "
-                             "AND NOT EXISTS (SELECT 1 FROM vault_remote r WHERE r.vault_id = t.vault_id)", trash_detail::kWaits),
-                 pqxx::params{vaultId});
+uint64_t Trash::endWithoutContent(const uint32_t vaultId) {
+    return Transactions::exec("Trash::endWithoutContent", [&](pqxx::work& txn) {
+        return static_cast<uint64_t>(
+            txn.exec(fmt::format("UPDATE files_trashed t SET emptied_at = CURRENT_TIMESTAMP, emptied_why = 'missing' "
+                                 "WHERE t.vault_id = $1 AND {} AND t.blob_id IS NULL AND t.size_bytes > 0 "
+                                 "AND NOT EXISTS (SELECT 1 FROM vault_remote r WHERE r.vault_id = t.vault_id)", trash_detail::kWaits),
+                     pqxx::params{vaultId}).affected_rows());
     });
 }
 
@@ -111,16 +116,19 @@ void Trash::restartWait(const uint32_t vaultId) {
 }
 
 void Trash::takeCharge(pqxx::work& txn, const uint32_t vaultId) {
-    const auto held = txn.exec("SELECT (vault_state #>> '{recovery,trash_keep_seconds}')::bigint FROM mirror_vault "
+    const auto held = txn.exec("SELECT (vault_state #>> '{recovery,trash_keep_seconds}')::bigint, "
+                               "  (vault_state #>> '{recovery,trash_max_bytes}')::bigint FROM mirror_vault "
                                "WHERE vault_id = $1 AND role IN ('mirror', 'orphaned')", pqxx::params{vaultId});
     if (held.empty()) return;
-    const auto seconds = held[0][0].as<std::optional<int64_t>>();
-    if (seconds)
-        txn.exec("INSERT INTO vault_recovery_policy (vault_id, trash_keep_seconds) VALUES ($1, $2) "
+    const auto seconds = held[0][0].as<std::optional<int64_t>>(), bytes = held[0][1].as<std::optional<int64_t>>();
+    if (seconds || bytes)
+        txn.exec("INSERT INTO vault_recovery_policy (vault_id, trash_keep_seconds, trash_max_bytes) VALUES ($1, $2, $3) "
                  "ON CONFLICT (vault_id) DO UPDATE SET trash_keep_seconds = EXCLUDED.trash_keep_seconds, "
-                 "  updated_at = CURRENT_TIMESTAMP", pqxx::params{vaultId, *seconds});
+                 "  trash_max_bytes = EXCLUDED.trash_max_bytes, updated_at = CURRENT_TIMESTAMP",
+                 pqxx::params{vaultId, seconds, bytes});
     else
-        txn.exec("UPDATE vault_recovery_policy SET trash_keep_seconds = NULL WHERE vault_id = $1", pqxx::params{vaultId});
+        txn.exec("UPDATE vault_recovery_policy SET trash_keep_seconds = NULL, trash_max_bytes = NULL WHERE vault_id = $1",
+                 pqxx::params{vaultId});
     mirror::Log::markMirrorLocal(txn);
     txn.exec(fmt::format("UPDATE files_trashed t SET held_since = CURRENT_TIMESTAMP WHERE t.vault_id = $1 AND {}", trash_detail::kWaits),
              pqxx::params{vaultId});
@@ -252,30 +260,91 @@ bool Trash::finishRestored(const uint32_t id) {
 std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) {
     return Transactions::read("Trash::heldHere", [&](pqxx::transaction_base& txn) {
         return mapRows(
-            txn.exec(fmt::format("SELECT t.id, t.vault_id, b.id, b.cipher_bytes, NOT ({}), "
-                                 "  extract(epoch FROM CURRENT_TIMESTAMP - t.held_since)::bigint "
-                                 "FROM files_trashed t JOIN recovery_blob b ON b.id = t.blob_id "
-                                 "WHERE {} AND ($1::int IS NULL OR t.vault_id = $1) "
-                                 "AND NOT EXISTS (SELECT 1 FROM mirror_vault m WHERE m.vault_id = t.vault_id "
-                                 "                AND m.role IN ('mirror', 'orphaned')) "
-                                 "ORDER BY t.held_since, t.id", trash_detail::kNothingElseKeeps, trash_detail::kWaits),
+            txn.exec(fmt::format("SELECT t.id, t.vault_id, b.id, b.storage_name, b.cipher_bytes, NOT ({}), t.cause = 'sync', "
+                                 "  COALESCE((SELECT m.role FROM mirror_vault m WHERE m.vault_id = t.vault_id "
+                                 "            AND m.role IN ('mirror', 'orphaned')), ''), "
+                                 "  extract(epoch FROM CURRENT_TIMESTAMP - t.held_since)::bigint, rtrim(v.mount_point) "
+                                 "FROM files_trashed t JOIN recovery_blob b ON b.id = t.blob_id JOIN vault v ON v.id = t.vault_id "
+                                 "WHERE {} AND ($1::int IS NULL OR t.vault_id = $1) ORDER BY t.held_since, t.id",
+                                 trash_detail::kNothingElseKeeps, trash_detail::kWaits),
                      pqxx::params{vaultId}),
             [](const pqxx::row_ref r) {
                 return Held{.id = r[0].as<uint32_t>(), .vault_id = r[1].as<uint32_t>(), .blob_id = r[2].as<int64_t>(),
-                            .bytes = r[3].as<uint64_t>(), .shared = r[4].as<bool>(), .age_seconds = r[5].as<int64_t>()};
+                            .storage_name = r[3].as<std::string>(), .alias = r[9].as<std::string>(), .bytes = r[4].as<uint64_t>(),
+                            .shared = r[5].as<bool>(), .by_sync = r[6].as<bool>(), .role = r[7].as<std::string>(), .age_seconds = r[8].as<int64_t>()};
             });
     });
 }
 
+Trash::Usage Trash::emptiedForDisk(const std::chrono::seconds within) {
+    return Transactions::read("Trash::emptiedForDisk", [&](pqxx::transaction_base& txn) {
+        const auto r = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0)::bigint FROM files_trashed "
+                                "WHERE emptied_why = 'disk' AND emptied_at > CURRENT_TIMESTAMP - make_interval(secs => $1)",
+                                pqxx::params{static_cast<double>(within.count())}).one_row();
+        return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>()};
+    });
+}
+
+void Trash::noteObject(const uint32_t vaultId, const std::string& objectUid, const std::string& path) {
+    Transactions::exec("Trash::noteObject", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed t SET remote_etag = "
+                 "  COALESCE(i.etag, 'iv:' || NULLIF(i.encryption_iv, ''), 'hash:' || i.content_hash, '') "
+                 "FROM remote_object_index i WHERE t.vault_id = $1 AND t.path = $3 AND t.deleted_at IS NULL "
+                 "  AND t.object_uid = $2::uuid AND i.vault_id = t.vault_id AND i.object_key = ltrim(t.path, '/')",
+                 pqxx::params{vaultId, objectUid, path});
+    });
+}
+
+bool Trash::keptByVersion(const uint32_t vaultId, const std::string& iv, const unsigned int keyVersion) {
+    if (iv.empty()) return false;
+    return Transactions::read("Trash::keptByVersion", [&](pqxx::transaction_base& txn) {
+        return txn.exec("SELECT EXISTS (SELECT 1 FROM recovery_blob b JOIN file_versions v ON v.blob_id = b.id "
+                        "WHERE b.vault_id = $1 AND b.encryption_iv = $2 AND b.key_version = $3)",
+                        pqxx::params{vaultId, iv, keyVersion}).one_field().as<bool>();
+    });
+}
+
+uint64_t Trash::hereBytes(const std::optional<uint32_t> vaultId) {
+    return Transactions::read("Trash::hereBytes", [&](pqxx::transaction_base& txn) {
+        return txn.exec(fmt::format("SELECT COALESCE(sum(b.cipher_bytes), 0)::bigint FROM recovery_blob b "
+                                    "WHERE ($1::int IS NULL OR b.vault_id = $1) AND {} AND EXISTS (SELECT 1 FROM files_trashed t "
+                                    "  WHERE t.blob_id = b.id AND {})", trash_detail::kNothingElseKeeps, trash_detail::kWaits),
+                        pqxx::params{vaultId}).one_field().as<uint64_t>();
+    });
+}
+
 Trash::Usage Trash::usage(const uint32_t vaultId) {
-    return Transactions::read("Trash::usage", [&](pqxx::transaction_base& txn) {
+    auto out = olderThan(vaultId, 0);
+    out.here_bytes = hereBytes(vaultId);
+    return out;
+}
+
+Trash::Usage Trash::olderThan(const uint32_t vaultId, const int64_t keepSeconds) {
+    return Transactions::read("Trash::olderThan", [&](pqxx::transaction_base& txn) {
         const auto r = txn.exec(fmt::format("SELECT count(*), COALESCE(sum(t.size_bytes), 0)::bigint FROM files_trashed t "
-                                            "WHERE t.vault_id = $1 AND {}", trash_detail::kWaits), pqxx::params{vaultId}).one_row();
-        const auto here = txn.exec(fmt::format("SELECT COALESCE(sum(b.cipher_bytes), 0)::bigint FROM recovery_blob b "
-                                               "WHERE b.vault_id = $1 AND {} AND EXISTS (SELECT 1 FROM files_trashed t "
-                                               "  WHERE t.blob_id = b.id AND {})", trash_detail::kNothingElseKeeps, trash_detail::kWaits),
-                                   pqxx::params{vaultId}).one_field();
-        return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>(), .here_bytes = here.as<uint64_t>()};
+                                            "WHERE t.vault_id = $1 AND {} "
+                                            "AND t.held_since <= CURRENT_TIMESTAMP - make_interval(secs => $2)", trash_detail::kWaits),
+                                pqxx::params{vaultId, static_cast<double>(keepSeconds)}).one_row();
+        return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>(), .here_bytes = 0};
+    });
+}
+
+Trash::Files Trash::filesAt(const uint32_t vaultId, const std::vector<std::string>& paths, const uint64_t above) {
+    // Below a path: compared by its beginning, as names may hold what LIKE reads as a pattern.
+    constexpr std::string_view kAt = "FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id "
+                                     "WHERE e.vault_id = $1 AND EXISTS (SELECT 1 FROM jsonb_array_elements_text($2::jsonb) p "
+                                     "  WHERE p = '/' OR e.path = p OR starts_with(e.path, p || '/'))";
+    return Transactions::read("Trash::filesAt", [&](pqxx::transaction_base& txn) {
+        const auto json = nlohmann::json(paths).dump();
+        const auto r = txn.exec(fmt::format("SELECT count(*), COALESCE(sum(f.size_bytes), 0)::bigint, "
+                                            "  count(*) FILTER (WHERE f.size_bytes > $3) {}", kAt),
+                                pqxx::params{vaultId, json, above}).one_row();
+        Files out{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>(), .large = {}, .larger = r[2].as<uint64_t>()};
+        if (out.larger)
+            out.large = mapRows(txn.exec(fmt::format("SELECT e.id {} AND f.size_bytes > $3 ORDER BY f.size_bytes DESC LIMIT 100", kAt),
+                                         pqxx::params{vaultId, json, above}),
+                                [](const pqxx::row_ref row) { return row[0].as<uint32_t>(); });
+        return out;
     });
 }
 
@@ -289,19 +358,21 @@ std::map<uint32_t, std::string> Trash::accountNames(const std::vector<uint32_t>&
     return out;
 }
 
-std::optional<int64_t> Trash::keepSetting(const uint32_t vaultId) {
-    return Transactions::read("Trash::keepSetting", [&](pqxx::transaction_base& txn) -> std::optional<int64_t> {
-        const auto res = txn.exec("SELECT trash_keep_seconds FROM vault_recovery_policy WHERE vault_id = $1", pqxx::params{vaultId});
-        return res.empty() ? std::nullopt : res[0][0].as<std::optional<int64_t>>();
+Trash::Setting Trash::setting(const uint32_t vaultId) {
+    return Transactions::read("Trash::setting", [&](pqxx::transaction_base& txn) -> Setting {
+        const auto res = txn.exec("SELECT trash_keep_seconds, trash_max_bytes FROM vault_recovery_policy WHERE vault_id = $1",
+                                  pqxx::params{vaultId});
+        if (res.empty()) return {};
+        return {.keep_seconds = res[0][0].as<std::optional<int64_t>>(), .max_bytes = res[0][1].as<std::optional<uint64_t>>()};
     });
 }
 
-void Trash::setKeep(const uint32_t vaultId, const std::optional<int64_t> seconds, const std::optional<uint32_t> by) {
-    Transactions::exec("Trash::setKeep", [&](pqxx::work& txn) {
-        txn.exec("INSERT INTO vault_recovery_policy (vault_id, trash_keep_seconds, updated_by) VALUES ($1, $2, $3) "
-                 "ON CONFLICT (vault_id) DO UPDATE SET trash_keep_seconds = EXCLUDED.trash_keep_seconds, "
-                 "  updated_at = CURRENT_TIMESTAMP, updated_by = EXCLUDED.updated_by",
-                 pqxx::params{vaultId, seconds, by});
+void Trash::setSetting(const uint32_t vaultId, const Setting& setting, const std::optional<uint32_t> by) {
+    Transactions::exec("Trash::setSetting", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO vault_recovery_policy (vault_id, trash_keep_seconds, trash_max_bytes, updated_by) "
+                 "VALUES ($1, $2, $3, $4) ON CONFLICT (vault_id) DO UPDATE SET trash_keep_seconds = EXCLUDED.trash_keep_seconds, "
+                 "  trash_max_bytes = EXCLUDED.trash_max_bytes, updated_at = CURRENT_TIMESTAMP, updated_by = EXCLUDED.updated_by",
+                 pqxx::params{vaultId, setting.keep_seconds, setting.max_bytes, by});
     });
 }
 

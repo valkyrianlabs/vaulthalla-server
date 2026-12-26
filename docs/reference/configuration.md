@@ -485,15 +485,31 @@ for them. Passes run on threads of their own (`max_concurrent_passes` of them), 
 operation needs. Operations mostly wait on the network, so one worker per CPU core is the default. Both are read at
 startup. More workers need more database connections: see `database.pool_size`.
 
+## Disk
+
+::docs-table[Disk]{#disk-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `disk.keep_free` | `auto` | What always stays free on the disk that holds the vaults' files: a share of it (at most `50%`), a size (`20GB`), or `auto`, which is 5 GB, or 5 % of a disk smaller than 100 GB. |
+
+Below it, uploads and other new files are refused, and downloads from buckets and copies of linked servers' vaults wait.
+Reading, deleting, emptying the trash and signing in go on. A server that is already below it after an upgrade starts and
+works the same way. It is measured on the real disk and doesn't take anything from a vault's quota. Read at startup. See
+[When the disk is low](/vaults/trash#when-the-disk-is-low).
+
 ## Trash
 
 ::docs-table[Trash]{#trash-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `trash.keep_hours` | `24` | How long a deleted or replaced file can be restored, 1 to 8760 (a year), in vaults without a time of their own (`vh trash keep`). |
-| `auditing.files_trashed.retention_days` | `60` | How long the record of a file is kept that has left the trash, at least 7. |
+| `trash.keep` | `24h` | How long a deleted or replaced file can be restored, in every vault without a time of its own (`vh trash keep`): minutes, hours or days (`90m`, `2h`, `7d`), or `off`. At most a year. Vaults whose sync can replace files keep them for at least an hour. |
+| `trash.max_size` | `5%` | The most the trash of all vaults together may take of this server's disk: a share of the disk (`5%`), a size (`200GB`) or `off`. |
+| `trash.low_space` | `10%` | While less of the disk is free than this, the trash is emptied early, the oldest files first: a share of the disk (at most `50%`) or a size (`50GB`). |
+| `auditing.files_trashed.retention_days` | `60` | How long the record of a file is kept that has left the trash, at least 7. It has no say in how long a file can be restored. |
 
-Applies immediately, also to files that are in the trash already. See [The Trash](/vaults/trash).
+Applies within seconds and without a restart, however you change it: with `vh trash server`, in Settings > Trash, or in the
+file. It also counts for files that are in the trash already, so a shorter time or a lower limit ends some of them with the
+next sync. `vh trash server` and the console say first how many. See [The Trash](/vaults/trash).
 
 ## Vault Deletion
 

@@ -23,6 +23,11 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
   (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
+- **`system.storage.low_disk`** (card `system.storage`, warning, an error once new files are refused, notifies, remedy
+  Health › Storage › Disk and trash): one per node, from `trash::diskState()` (`addLowDiskFinding`): less free than
+  `trash.low_space`, or rows that ended with `emptied_why` disk within `trash::kTellFor` (24 h), because emptying the trash
+  often ends the low disk at once and nobody would hear of it. `trash::describe` words it for `vh status`,
+  `vh trash server` and `trash.server.get` too. Tests: `TrashTest.*Disk*`.
 - **`system.storage.local_limit_unmet`** (card `system.storage`, warning, doesn't notify, leaves the card's severity alone,
   remedy Health › Storage): one per node listing the vaults with more on this disk than their limit and nothing left that may
   be freed (`db::query::fs::LocalSpace::unmet`, `addLocalLimitFinding`); what is only waiting, as an upload does

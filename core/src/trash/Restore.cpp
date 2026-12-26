@@ -129,6 +129,31 @@ Source sourceOf(const storage::Engine& engine, const fs::model::file::Trashed& f
     return out;
 }
 
+std::unordered_map<uint32_t, Whereabouts> whereabouts(const storage::Engine& engine,
+                                                      const std::vector<std::shared_ptr<fs::model::file::Trashed>>& files) {
+    std::unordered_map<uint32_t, Whereabouts> out;
+    for (const auto& f : files) out[f->id].here = f->blob_id || f->size_bytes == 0;
+    const auto* cloud = dynamic_cast<const storage::CloudEngine*>(&engine);
+    if (!cloud || files.empty()) return out;
+    std::unordered_map<uint32_t, std::string> keys;
+    std::vector<std::string> all;
+    for (const auto& f : files)
+        if (!cloud->opaqueLayout() || f->object_uid) all.push_back(keys[f->id] = cloud->objectKeyOf(*f));
+    for (const auto& remote : cloud->remotes()) {
+        const auto indexed = db::query::sync::RemoteObjectIndex::getFiles(remote->ref(), all);
+        for (const auto& f : files) {
+            const auto key = keys.find(f->id);
+            const auto row = key == keys.end() ? indexed.end() : indexed.find(key->second);
+            if (row == indexed.end() || !isObjectOf(*cloud, *f, *row->second)) continue;
+            auto& w = out[f->id];
+            ++w.buckets;
+            w.bucket_bytes += row->second->size_bytes;
+            w.bucket = remote->row().name;
+        }
+    }
+    return out;
+}
+
 Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& file,
                  const std::shared_ptr<rbac::identities::User>& user) {
     using namespace restore_detail;
@@ -158,8 +183,12 @@ Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model
 
         // Content only a bucket has comes here first, but where files may stay there: under the same key.
         const auto source = sourceOf(*engine, *row);
-        if (!source.any())
+        if (!source.any()) {
+            if (const auto at = whereabouts(*engine, {row}).at(row->id); at.buckets)
+                throw ops::Conflict("the content of " + file.path.string() + " is only in remote " + at.bucket +
+                                    ", which can't be read now");
             throw ops::Refused("trash_content_gone", "nobody holds the content of " + file.path.string() + " any more");
+        }
         const bool inBucket = !source.here && source.stays_in_bucket && (cloud->opaqueLayout() || attempt == 0);
         if (!source.here && !inBucket) {
             cloud->fetchTrashed(*source.bucket, *row);

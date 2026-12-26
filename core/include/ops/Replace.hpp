@@ -40,6 +40,7 @@ struct Answer {
     bool comparable{false};                       // a digest can tell more: a content of this size was or is there
     std::string same{};                           // "" (not known to be) | now | earlier
     std::optional<std::time_t> same_since{};      // earlier: when that content was stored
+    bool too_large{false};                        // for the trash: once replaced, what is there can't be brought back
     bool older{false};                            // its own date is before the own date of what is there
     std::string free_name{};                      // to keep both: not taken, nor given to another file of this call
 };
@@ -50,6 +51,7 @@ struct Report {
     // "nothing" (the vault's trash is off).
     std::string kept{};
     int64_t kept_seconds{};
+    bool low_space{false};                        // trash: this server is low on disk space, so it may go earlier
 };
 
 [[nodiscard]] Report check(const Actor& actor, uint32_t vaultId, const std::string& folder,

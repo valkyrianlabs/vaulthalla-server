@@ -64,10 +64,35 @@ json Trash::keepGet(const json& payload, const std::shared_ptr<Session>& session
 
 json Trash::keepSet(const json& payload, const std::shared_ptr<Session>& session) try {
     namespace d = trash_payload;
-    if (!payload.contains("seconds")) throw vh::ops::Invalid("seconds is required (null: as the server's setting)");
-    return {{"keep", vh::ops::trash::toJson(vh::ops::trash::setKeep(session->user, d::vault(payload),
-                                                                    d::field<int64_t>(payload, "seconds"),
-                                                                    d::field<bool>(payload, "confirm").value_or(false)))}};
+    const bool time = payload.contains("seconds"), size = payload.contains("max_bytes");
+    if (time == size) throw vh::ops::Invalid("give seconds or max_bytes, one of them (null: as the server's setting)");
+    const auto confirm = d::field<bool>(payload, "confirm").value_or(false);
+    return {{"keep", vh::ops::trash::toJson(
+                         time ? vh::ops::trash::setKeep(session->user, d::vault(payload), d::field<int64_t>(payload, "seconds"), confirm)
+                              : vh::ops::trash::setMaxBytes(session->user, d::vault(payload), d::field<uint64_t>(payload, "max_bytes"),
+                                                            confirm))}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Trash::check(const json& payload, const std::shared_ptr<Session>& session) try {
+    return {{"check", vh::ops::trash::toJson(vh::ops::trash::check(session->user, trash_payload::vault(payload),
+                                                                   payload.at("paths").get<std::vector<std::string>>()))}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Trash::serverGet(const std::shared_ptr<Session>& session) {
+    return {{"server", vh::ops::trash::toJson(vh::ops::trash::server(session->user))}};
+}
+
+json Trash::serverSet(const json& payload, const std::shared_ptr<Session>& session) try {
+    namespace d = trash_payload;
+    return {{"server", vh::ops::trash::toJson(vh::ops::trash::setServer(
+                           session->user, {.keep = d::field<std::string>(payload, "keep"),
+                                           .max_size = d::field<std::string>(payload, "max_size"),
+                                           .low_space = d::field<std::string>(payload, "low_space"),
+                                           .confirm = d::field<bool>(payload, "confirm").value_or(false)}))}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

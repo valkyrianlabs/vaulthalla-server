@@ -9,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 // A file back out of the trash.
@@ -24,6 +25,18 @@ struct Source {
     [[nodiscard]] bool any() const { return here || bucket; }
 };
 [[nodiscard]] Source sourceOf(const storage::Engine& engine, const fs::model::file::Trashed& file);
+
+// Who holds the content of these, by their ids: this server, and how many of the vault's buckets, by what their indexes say.
+// For many files at once; sourceOf says how one comes back.
+struct Whereabouts {
+    bool here{false};
+    unsigned int buckets{};
+    uint64_t bucket_bytes{};              // what they take there, in all of them
+    std::string bucket{};                 // one of them
+    [[nodiscard]] bool any() const { return here || buckets; }
+};
+[[nodiscard]] std::unordered_map<uint32_t, Whereabouts> whereabouts(
+    const storage::Engine& engine, const std::vector<std::shared_ptr<fs::model::file::Trashed>>& files);
 
 struct Restored {
     uint32_t id{};                        // the file's entry

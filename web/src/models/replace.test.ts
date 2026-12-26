@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fateOf, incomingText, keptText, noteOf, summaryOf, summaryText, thereText, titleOf, type ReplaceCheck, type Taken } from './replace.ts'
+import { fateOf, incomingText, keptNote, noteOf, summaryOf, summaryText, thereText, titleOf, type ReplaceCheck, type Taken } from './replace.ts'
 
 const check = (over: Partial<ReplaceCheck> = {}): ReplaceCheck => ({
   name: 'report.pdf', there: 'file', content_version: '"g1-aa"', size_bytes: 2048, stored_at: 1_795_700_000, modified_at: 1_795_600_000,
-  may_replace: true, refusal: null, comparable: false, same: null, same_since: null, older: false, free_name: 'report (2).pdf', ...over,
+  may_replace: true, refusal: null, comparable: false, same: null, same_since: null, too_large: false, older: false, free_name: 'report (2).pdf', ...over,
 })
 const taken = (over: Partial<ReplaceCheck> = {}): Taken => ({ check: check(over), size: 1024, modified: 1_795_650_000_000 })
 
@@ -24,14 +24,19 @@ test('what is said of one file', () => {
 })
 
 test('where the content goes', () => {
-  assert.match(keptText({ kept: 'trash', kept_seconds: 86400 }, 1), /The file here goes to the trash .* 24 hours/)
-  assert.match(keptText({ kept: 'version', kept_seconds: 0 }, 2), /The files here stay as an earlier version/)
-  assert.match(keptText({ kept: 'nothing', kept_seconds: 0 }, 2), /no trash: the files here are gone for good/)
+  const trash = { kept: 'trash' as const, kept_seconds: 86400, low_space: false }
+  assert.match(keptNote(trash, 1).text, /The file here goes to the trash .* 24 hours\.$/)
+  assert.equal(keptNote(trash, 1).tone, 'info')
+  assert.match(keptNote({ ...trash, kept: 'version' }, 2).text, /The files here stay as an earlier version/)
+  assert.match(keptNote({ ...trash, kept: 'nothing' }, 2).text, /no trash: the files here are gone for good/)
+  assert.deepEqual(keptNote(trash, 1, 1), { tone: 'warn', text: 'The file here is too large for the trash, and gone for good once replaced.' })
+  assert.match(keptNote(trash, 3, 1).text, /can be restored for 24 hours\. 1 file is too large for it/)
+  assert.match(keptNote({ ...trash, low_space: true }, 1).text, /low on disk space, so it may leave the trash early/)
 })
 
 test('many files in a few sentences', () => {
-  const all = [taken(), taken({ same: 'now' }), taken({ same: 'earlier', same_since: 1, older: true }), taken({ older: true }), taken({ may_replace: false, there: 'folder' })]
-  assert.deepEqual(summaryOf(all), { replaceable: 4, same: 1, earlier: 1, older: 1, fixed: 1 })
+  const all = [taken({ too_large: true }), taken({ same: 'now' }), taken({ same: 'earlier', same_since: 1, older: true }), taken({ older: true }), taken({ may_replace: false, there: 'folder' })]
+  assert.deepEqual(summaryOf(all), { replaceable: 4, same: 1, earlier: 1, older: 1, large: 1, fixed: 1 })
   assert.equal(summaryText(summaryOf(all)).length, 4)
   assert.equal(titleOf(all), '5 files are already here')
   assert.equal(titleOf([taken({ name: 'photos/a.jpg' })]), '“a.jpg” is already here')

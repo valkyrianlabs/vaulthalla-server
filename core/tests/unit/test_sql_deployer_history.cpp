@@ -5,6 +5,7 @@
 // inside a transaction that is rolled back, so they leave the test database exactly as they found it (apart from
 // bringing it up to the current schema once, which init_tables_if_not_exists() does in other suites too).
 
+#include "../helpers/before_trash_keeps.hpp"
 #include "seed/include/SqlDeployer.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "rbac/role/Admin.hpp"
@@ -4111,18 +4112,11 @@ TEST_F(SqlDeployerHistoryDb, PackageDelivery208GrantsNobodyTheRightToSendThrough
 }
 
 // 209 (the trash keeps files): what waits already gets its whole time from the upgrade on, and what the bucket index knows
-// of it, under either way of naming objects. A row that is gone stays as it is.
+// of it, under either way of naming objects. A row that is gone stays as it is, and one of a vault without a bucket is over:
+// its content went with the delete. A linked server's copy is that server's to end.
 TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirObject) {
     inRolledBackTxn([](pqxx::work& txn) {
-        txn.exec("DROP TRIGGER vh_trash_ended ON files_trashed");
-        txn.exec("DROP FUNCTION vh_trash_ended()");
-        txn.exec("ALTER TABLE vault_recovery_policy DROP COLUMN trash_keep_seconds");
-        for (const auto* c : {"held_since", "cause", "by_program", "blob_id", "emptied_at", "emptied_why", "remote_etag",
-                              "encryption_iv", "encrypted_with_key_version", "content_hash", "mime_type", "mode", "owner_uid",
-                              "group_gid", "created_at", "modified_at", "created_by", "last_modified_by"})
-            txn.exec(std::string("ALTER TABLE files_trashed DROP COLUMN ") + c + " CASCADE");
-        txn.exec("DROP INDEX idx_files_trashed_vault_path");
-        txn.exec("DELETE FROM schema_migrations WHERE filename = '209_trash_keeps.sql'");
+        vh::test::undoTrashKeeps(txn);
 
         const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_208', 'x') RETURNING id")
                                .one_field_ref().as<int>();
@@ -4149,6 +4143,12 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
             return id;
         };
         const auto opaque = vault("claude_test_209_opaque", "opaque_v1"), named = vault("claude_test_209_named", "path_v0");
+        const auto local = txn.exec("INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES ('claude_test_209_local', $1, "
+                                    "'local', 'claude_test_209_local', gen_random_uuid()) RETURNING id", pqxx::params{owner})
+                               .one_field_ref().as<int>();
+        txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, object_uid, trashed_at) "
+                 "SELECT $1, '/' || n, '/x', 'x' || n, gen_random_uuid(), now() - n * interval '1 day' FROM generate_series(1, 30) n",
+                 pqxx::params{local});
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
@@ -4163,6 +4163,8 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
         EXPECT_EQ(waits(named), "t|t|deleted|f|etag-1|iv-1|3|hash-1|-") << "its name can be in use again: the object is noted";
         EXPECT_EQ(txn.exec("SELECT count(*) FROM files_trashed WHERE vault_id IN ($1, $2) AND deleted_at IS NOT NULL AND "
                            "encryption_iv IS NULL", pqxx::params{opaque, named}).one_field_ref().as<int>(), 2);
+        EXPECT_EQ(txn.exec("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at = now() AND blob_id IS NULL",
+                           pqxx::params{local}).one_field_ref().as<int>(), 30) << "nothing is left of them";
         migseed::SqlDeployReport again;
         ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
         EXPECT_TRUE(again.applied.empty());

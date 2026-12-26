@@ -6,6 +6,7 @@ import type { WsModels } from '../util/generated/wsContract.ts'
 export type TrashKeep = WsModels['TrashKeep']
 export type TrashItem = WsModels['TrashItem']
 export type TrashListing = WsModels['TrashListing']
+export type TrashServer = WsModels['TrashServer']
 
 const HOUR = 3600
 const DAY = 24 * HOUR
@@ -18,6 +19,13 @@ export const keepText = (seconds: number) =>
   : seconds % HOUR === 0 ? count(seconds / HOUR, 'hour')
   : count(Math.max(1, Math.round(seconds / 60)), 'minute')
 
+// The same for config.yaml and trash.server.set: "2d", "24h", "90m", "off".
+export const keepValue = (seconds: number) =>
+  seconds <= 0 ? 'off'
+  : seconds >= 2 * DAY && seconds % DAY === 0 ? `${seconds / DAY}d`
+  : seconds % HOUR === 0 ? `${seconds / HOUR}h`
+  : `${Math.max(1, Math.round(seconds / 60))}m`
+
 // How long a file still has, rounded down: never more than it has.
 export const leftText = (seconds: number | null | undefined) => {
   if (seconds === null || seconds === undefined) return null
@@ -27,12 +35,6 @@ export const leftText = (seconds: number | null | undefined) => {
   if (seconds < 2 * DAY) return `${count(Math.floor(seconds / HOUR), 'hour')} left`
   return `${count(Math.floor(seconds / DAY), 'day')} left`
 }
-
-// Before deleting: what can still be undone. A vault another server is in charge of follows that server's time.
-export const deletedText = (keep: Pick<TrashKeep, 'seconds' | 'managed_by'>) =>
-  keep.managed_by ? 'Deleted files wait in the trash of the server in charge of this vault.'
-  : keep.seconds <= 0 ? 'This vault has no trash, so this can’t be undone.'
-  : `Deleted files can be restored from the trash for ${keepText(keep.seconds)}.`
 
 export const causeText = (item: Pick<TrashItem, 'cause' | 'trashed_by'> & { earlier_content?: boolean }) =>
   item.cause === 'sync' ? `${item.earlier_content ? 'Replaced' : 'Removed'} by sync`
@@ -49,7 +51,7 @@ export const contentText = (item: Pick<TrashItem, 'content' | 'bucket' | 'cost'>
     case 'archived':
       return `Archived in ${bucket}: it comes back at once, but its content has to be fetched from the archive before it opens`
     default:
-      return 'Its content is gone'
+      return 'Its content is with the server in charge of this vault'
   }
 }
 
@@ -62,6 +64,7 @@ export const contentNote = (item: Pick<TrashItem, 'earlier_content' | 'file' | '
 export const KEEP_CHOICES: readonly { seconds: number; label: string }[] = [
   { seconds: 0, label: 'No trash' },
   { seconds: HOUR, label: '1 hour' },
+  { seconds: 2 * HOUR, label: '2 hours' },
   { seconds: 12 * HOUR, label: '12 hours' },
   { seconds: DAY, label: '24 hours' },
   { seconds: 3 * DAY, label: '3 days' },

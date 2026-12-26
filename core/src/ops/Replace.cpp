@@ -13,6 +13,7 @@
 #include "storage/PlaintextReader.hpp"
 #include "storage/Manager.hpp"
 #include "trash/Hold.hpp"
+#include "trash/Room.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/Facts.hpp"
 #include "vault/model/Vault.hpp"
@@ -120,6 +121,10 @@ Report check(const Actor& actor, const uint32_t vaultId, const std::string& fold
     Report report;
     report.kept_seconds = vh::trash::keepOf(*engine).time.count();
     report.kept = vh::recovery::local::versioningPolicy(vaultId).enabled ? "version" : report.kept_seconds > 0 ? "trash" : "nothing";
+    const bool inTrash = report.kept == "trash";
+    const auto largest = inTrash ? vh::trash::largestThatFits(*engine) : std::nullopt;
+    if (inTrash)
+        if (const auto disk = vh::trash::disk()) report.low_space = disk->low();
     auto& out = report.files;
     for (const auto& asked : files) {
         Answer a{.name = asked.name};
@@ -148,6 +153,11 @@ Report check(const Actor& actor, const uint32_t vaultId, const std::string& fold
         if (readOnly) a.refusal = vh::mirror::access::sentence(*readOnly);
         else if (!gate.allows(path, d::Action::Overwrite)) a.refusal = "you may not replace this file";
         a.may_replace = !a.refusal;
+        if (largest) {
+            std::error_code ec;
+            const auto sealed = std::filesystem::file_size(file->backing_path, ec);
+            a.too_large = !ec && sealed > *largest && !vh::trash::needsNoRoom(*engine, *file);
+        }
 
         if (!file->encryption_iv.empty()) {
             const auto known = d::ContentFacts::of(vaultId, {file->encryption_iv});
@@ -179,9 +189,10 @@ nlohmann::json toJson(const Report& report) {
                          {"modified_at", at(a.modified_at)}, {"may_replace", a.may_replace},
                          {"refusal", a.refusal ? nlohmann::json(*a.refusal) : nlohmann::json(nullptr)},
                          {"comparable", a.comparable}, {"same", text(a.same)}, {"same_since", at(a.same_since)},
-                         {"older", a.older}, {"free_name", text(a.free_name)}});
+                         {"too_large", a.too_large}, {"older", a.older}, {"free_name", text(a.free_name)}});
     }
-    return {{"files", std::move(files)}, {"kept", report.kept}, {"kept_seconds", report.kept_seconds}};
+    return {{"files", std::move(files)}, {"kept", report.kept}, {"kept_seconds", report.kept_seconds},
+            {"low_space", report.low_space}};
 }
 
 }

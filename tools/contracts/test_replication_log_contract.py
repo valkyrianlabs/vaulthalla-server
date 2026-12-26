@@ -56,12 +56,12 @@ TRASH_WRITERS: dict[str, dict[str, int]] = {
     # mark_trashed_file_deleted_by_*: `purge`; thin_trashed_saves: this server's bookkeeping, nothing;
     # trash_replaced_content (what a file held before, no object_uid): this server's own, nothing.
     "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 2, "UPDATE": 3},
-    # The trash's own clock and content (held_since, emptied_*, blob_id, cause): nothing, no other server's state depends
+    # The trash's own clock and content (held_since, emptied_*, blob_id, cause, remote_etag): nothing, no other server's state depends
     # on them; the content's new seal when a vault held here got it from its core, and the wait that starts again when this
     # server takes the vault over (takeCharge): under markMirrorLocal. bringBack ends
     # the row after the live file is back under its uid: `restore`.
     # finishRestored ends replaced content (no object_uid): nothing.
-    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 12},
+    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 13},
     # cutover (a waiting file's object was re-sealed for the new layout): its generation, nothing logged.
     "core/src/db/query/vault/LayoutMigration.cpp": {"UPDATE": 1},
     # finish (every bucket of the vault has deleted the object): `purge`.

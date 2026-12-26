@@ -175,7 +175,8 @@ std::vector<WsCommandUsage> fsCommands() {
         .response = {objectArray("files", "ReplaceCheck"),
                      str("kept").oneOf({"version", "trash", "nothing"})
                          .desc("What becomes of content that is replaced: kept as a version, in the trash, or gone."),
-                     uinteger("kept_seconds").desc("trash: for how long.")},
+                     uinteger("kept_seconds").desc("trash: for how long."),
+                     boolean("low_space").desc("This server is low on disk space, so it may leave the trash early.")},
         .refusal_codes = {"unauthorized", "denied", "not_found", "invalid"},
         .client_timeout = 60s,
     });

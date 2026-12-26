@@ -19,6 +19,7 @@
 #include "fs/model/file/Trashed.hpp"
 #include "fs/model/File.hpp"
 #include "rbac/identities/User.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/GcmFileReader.hpp"
 #include "storage/Vhf1FileReader.hpp"
 #include "vault/Content.hpp"
@@ -29,7 +30,7 @@
 #include "preview/cache/Store.hpp"
 #include "recovery/Store.hpp"
 #include "trash/Hold.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "recovery/local/Versions.hpp"
 #include "db/Transactions.hpp"
 #include "mirror/Contents.hpp"
@@ -262,19 +263,25 @@ namespace vh::storage {
     }
     uintmax_t Engine::getVaultAndCacheTotalSize() const { return getVaultSize() + getCacheSize(); }
     uintmax_t Engine::freeSpace() const {
-        if (!vault) return 0;
+        return vault ? std::min(quotaLeft(), diskLeft()) : 0;
+    }
 
-        if (vault->quota == 0) {
-            if (!paths) return 0;
-
-            std::error_code ec;
-            const auto info = fs::space(paths->backingRoot, ec);
-            if (ec || info.available <= MIN_FREE_SPACE) return 0;
-            return info.available - MIN_FREE_SPACE;
-        }
-
+    uintmax_t Engine::quotaLeft() const {
+        if (!vault || vault->quota == 0) return std::numeric_limits<uintmax_t>::max();
         const auto usedWithReserve = getVaultAndCacheTotalSize() + getRecoverySize() + MIN_FREE_SPACE;
         return vault->quota > usedWithReserve ? vault->quota - usedWithReserve : 0;
+    }
+
+    uintmax_t Engine::diskLeft() const {
+        if (!paths) return 0;
+        const auto space = disk::space(paths->backingRoot);
+        return space ? space->writable() : 0;
+    }
+
+    std::string Engine::whyNoRoom(const uintmax_t needed) const {
+        const auto space = paths ? disk::space(paths->backingRoot) : std::nullopt;
+        if (space && space->writable() < needed) return "Not enough disk space: " + disk::whyFull(*space);
+        return "Not enough space in the vault";
     }
 
     uintmax_t Engine::freeSpaceFor(const uintmax_t needed) const { return vh::trash::makeRoom(*this, needed); }
@@ -349,7 +356,7 @@ namespace vh::storage {
             case EEXIST: return "the destination already exists";
             case EXDEV: return "copying between vaults is not supported";
             case EINVAL: return "a folder cannot be copied into itself, and a symlink in it may not point outside the vault";
-            case ENOSPC: return "not enough space left in the vault's quota";
+            case ENOSPC: return "not enough space left in the vault's quota or on this server's disk";
             case ENODATA: return "a file's content is not stored locally and could not be fetched (an "
                                  "archived object needs a restore first)";
             default: return std::strerror(-err);
@@ -383,10 +390,10 @@ namespace vh::storage {
             auto kept = vh::recovery::local::versions::retain(*this, *file, vh::recovery::local::Reason::Delete,
                                                               {.actor = std::nullopt, .upstream = false});
             std::optional<vh::trash::Hold> hold;
-            if (toTrash) hold.emplace(vh::trash::Hold::stage(*this, *file));
+            if (toTrash) hold.emplace(vh::trash::Hold::stage(*this, *file, {.cause = "sync"}));
             vh::db::Transactions::exec("Engine::removeLocally", [&](pqxx::work& txn) {
                 kept.attach(txn);
-                if (hold) hold->trash(txn, vault->owner_id, {.cause = "sync"});
+                if (hold) hold->trash(txn, vault->owner_id);
                 else db::query::fs::File::deleteFile(txn, vault->owner_id, file);
             });
             kept.committed();

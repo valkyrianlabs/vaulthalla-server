@@ -48,7 +48,7 @@ export const planUpload = async (
 ): Promise<Plan> => {
   const check = (asked: ReturnType<typeof askedOf>[]) => api.send('fs.replace.check', { vault_id: vaultId, path: folder, files: asked }, { signal })
   const checks: ReplaceCheck[] = []
-  let kept: Kept = { kept: 'nothing', kept_seconds: 0 }
+  let kept: Kept = { kept: 'nothing', kept_seconds: 0, low_space: false }
   try {
     for (let at = 0; at < files.length; at += MOST) {
       const answer = await check(files.slice(at, at + MOST).map(item => askedOf(item)))

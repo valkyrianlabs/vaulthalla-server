@@ -8,8 +8,9 @@
 --                   one an hour and the newest stay.
 --   blob_id         the content this server holds of it (recovery_blob); null: only a bucket has it, or nobody
 --   emptied_at/why  the end of its wait: from then on it can't be restored, and passes delete it from the vault's
---                   buckets. time | person | room (space ran out) | superseded (a later save of the same file waits).
---                   deleted_at is set when that is done everywhere.
+--                   buckets. time | person | room (the disk was low, or a vault's quota used up) | size (larger than the
+--                   trash may be, or the oldest in a full one) | superseded (a later save of the same file waits) |
+--                   missing (nobody holds its content). deleted_at is set when that is done everywhere.
 --   remote_etag     path-named buckets: the object the bucket had under the file's name when it was deleted; null: none. Its
 --                   ETag, or before a listing gave one: iv:<its generation>, hash:<its content hash> or nothing known ('').
 --                   The name can be in use again, and then the object may be another file's.
@@ -18,9 +19,11 @@
 --   the rest        what the file's rows said of it, so that a restore brings all of it back. Null on older rows, except
 --                   what the bucket index knows.
 --
--- vault_recovery_policy.trash_keep_seconds   the vault's own time; null: the server's (config.yaml trash.keep_hours);
---                                            0: off. Vaults where sync itself replaces files keep an hour at least
---                                            whatever it says (trash/Hold.hpp).
+-- vault_recovery_policy
+--   trash_keep_seconds   the vault's own time; null: the server's (config.yaml trash.keep), as it changes; 0: off. Vaults
+--                        where sync itself replaces files keep an hour at least whatever it says (trash/Hold.hpp).
+--   trash_max_bytes      what the vault's trash may take of this server's disk, below the server's own limit
+--                        (trash.max_size); null: only that one.
 
 ALTER TABLE files_trashed
     ADD COLUMN held_since                 TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -30,7 +33,7 @@ ALTER TABLE files_trashed
     ADD COLUMN blob_id                    BIGINT      REFERENCES recovery_blob (id),
     ADD COLUMN emptied_at                 TIMESTAMPTZ,
     ADD COLUMN emptied_why                TEXT
-        CONSTRAINT files_trashed_emptied_why_check CHECK (emptied_why IN ('time', 'person', 'room', 'superseded')),
+        CONSTRAINT files_trashed_emptied_why_check CHECK (emptied_why IN ('time', 'person', 'room', 'disk', 'size', 'superseded', 'missing')),
     ADD COLUMN remote_etag                TEXT,
     ADD COLUMN trashed_by_name            TEXT,
     ADD COLUMN encryption_iv              TEXT,
@@ -49,6 +52,14 @@ ALTER TABLE files_trashed
 CREATE INDEX idx_files_trashed_blob ON files_trashed (blob_id) WHERE blob_id IS NOT NULL;
 CREATE INDEX idx_files_trashed_held ON files_trashed (held_since) WHERE deleted_at IS NULL AND emptied_at IS NULL;
 CREATE INDEX idx_files_trashed_vault_path ON files_trashed (vault_id, path) WHERE deleted_at IS NULL;
+
+-- In a vault without a bucket nothing of them is left: until now a delete took the content off the disk at once, the trash
+-- was emptied again with every pass, and nothing ever ended the row. They are over, and don't get a new time. (A linked
+-- server's copy follows its core, whose own upgrade ends them.)
+UPDATE files_trashed t SET deleted_at = CURRENT_TIMESTAMP
+WHERE t.deleted_at IS NULL
+  AND NOT EXISTS (SELECT 1 FROM vault_remote r WHERE r.vault_id = t.vault_id)
+  AND NOT EXISTS (SELECT 1 FROM mirror_vault m WHERE m.vault_id = t.vault_id AND m.role IN ('mirror', 'orphaned'));
 
 -- What the bucket index knows of files that wait already: their generation, and the object of a path-named bucket. A linked
 -- server's copy of a vault is written only as its core says (vh_mirror_gate), and this is this server's own note.
@@ -104,4 +115,6 @@ $$ LANGUAGE plpgsql;
 
 ALTER TABLE vault_recovery_policy
     ADD COLUMN trash_keep_seconds BIGINT
-        CONSTRAINT vault_recovery_policy_trash_keep_check CHECK (trash_keep_seconds BETWEEN 0 AND 31536000);
+        CONSTRAINT vault_recovery_policy_trash_keep_check CHECK (trash_keep_seconds BETWEEN 0 AND 31536000),
+    ADD COLUMN trash_max_bytes BIGINT
+        CONSTRAINT vault_recovery_policy_trash_max_check CHECK (trash_max_bytes > 0);

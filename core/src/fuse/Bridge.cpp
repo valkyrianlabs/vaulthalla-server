@@ -1,4 +1,5 @@
 #include "fuse/Bridge.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "storage/Engine.hpp"
 #include "rbac/identities/User.hpp"
@@ -31,7 +32,7 @@
 #include "db/Transactions.hpp"
 #include "recovery/local/Versions.hpp"
 #include "trash/Hold.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -643,6 +644,8 @@ void write(const fuse_req_t req, const fuse_ino_t ino, const char* buf,
     ssize_t res = 0;
     for (bool again = false;; again = true) {
         try {
+            // Refused here, while the program can still say so: what it was told is written is sealed whatever the disk has left.
+            if (!storage::disk::fitsNow(size)) throw std::system_error(ENOSPC, std::generic_category(), "the mounted drive");
             res = WorkingCopies::instance().write(workingHandle(*fh), buf, size, off, userIdOf(resolved.user));
             break;
         } catch (const std::exception& e) {
@@ -1007,10 +1010,10 @@ void unlink(const fuse_req_t req, const fuse_ino_t parent, const char* name) {
             if (!resolved.engine || !current) throw std::runtime_error("the file is gone");
             auto kept = vh::recovery::local::versions::retain(*resolved.engine, *current, vh::recovery::local::Reason::Delete,
                                                               {.actor = resolved.user->id});
-            auto hold = vh::trash::Hold::stage(*resolved.engine, *current);
+            auto hold = vh::trash::Hold::stage(*resolved.engine, *current, {.cause = "deleted", .by_program = true});
             vh::db::Transactions::exec("fuse::unlink", [&](pqxx::work& txn) {
                 kept.attach(txn);
-                hold.trash(txn, resolved.user->id, {.cause = "deleted", .by_program = true});
+                hold.trash(txn, resolved.user->id);
             });
             kept.committed();
             hold.committed();

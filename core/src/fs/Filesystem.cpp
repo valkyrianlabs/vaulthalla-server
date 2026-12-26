@@ -1,5 +1,6 @@
 #include "fs/Filesystem.hpp"
 #include "crypto/id/ObjectUid.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "storage/Engine.hpp"
 #include "storage/CloudEngine.hpp"
@@ -37,7 +38,7 @@
 #include "fuse/WorkingCopies.hpp"
 #include "recovery/local/Versions.hpp"
 #include "trash/Hold.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "vault/Content.hpp"
 #include "vault/Facts.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -877,10 +878,10 @@ void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned in
         const auto current = db::query::fs::File::getFileById(file.id);
         if (!current) return;   // deleted meanwhile
         auto kept = recovery::local::versions::retain(*engine, *current, recovery::local::Reason::Delete, {.actor = userId});
-        auto hold = vh::trash::Hold::stage(*engine, *current);
+        auto hold = vh::trash::Hold::stage(*engine, *current, {.cause = "deleted", .by_program = byProgram});
         db::Transactions::exec("Filesystem::remove", [&](pqxx::work& txn) {
             kept.attach(txn);
-            hold.trash(txn, userId, {.cause = "deleted", .by_program = byProgram});
+            hold.trash(txn, userId);
         });
         kept.committed();
         hold.committed();
@@ -941,7 +942,11 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
 
     if (ctx.path.empty()) throw std::runtime_error("Cannot create file at empty path");
     // Whoever writes asked for the vault's quota already, or has none to ask for (the S3 gateway): this is the disk's.
-    vh::trash::makeRoomOnDisk(*engine, vh::vault::content::newSealedSize(ctx.source ? ctx.source->size : ctx.buffer.size()));
+    if (const auto size = ctx.source ? ctx.source->size : ctx.buffer.size()) {
+        const auto needed = vh::vault::content::newSealedSize(size);
+        vh::trash::makeRoomOnDisk(*engine, needed);
+        storage::disk::require(needed);
+    }
     if (cache->entryExists(ctx.fuse_path)) {
         // A create (overwrite false) never returns what is already there: a caller that lost a create race must not
         // report its bytes as stored (`vh fs put`, share uploads, restores of a new file). EEXIST either way.
@@ -1178,6 +1183,7 @@ Filesystem::createFileImpl(const FuseCreateFileContext& ctx) {
         if (!resolved.user) return {-EACCES, nullptr};
         if (!resolved.path || !resolved.engine || !resolved.parentEntry) return {-EINVAL, nullptr};
         if (filesystemMirrorRefused(resolved.engine, "create")) return {-EROFS, nullptr};
+        if (!storage::disk::fits(1)) return {-ENOSPC, nullptr};
 
         if (!storageManager_) {
             log::Registry::fs()->error("[Filesystem::createFile] StorageManager is not initialized");
@@ -1603,7 +1609,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
             keptReplaced.emplace(recovery::local::versions::asVersion(
                 *engine, *current, recovery::local::Reason::Overwrite,
                 {.actor = user ? std::make_optional(user->id) : std::nullopt}));
-            heldReplaced.emplace(vh::trash::Hold::stage(*engine, *current));
+            heldReplaced.emplace(vh::trash::Hold::stage(*engine, *current, {.cause = "replaced", .by_program = true}));
         }
 
         db::Transactions::exec("Filesystem::rename", [&](pqxx::work& txn) {
@@ -1623,7 +1629,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                         db::query::fs::LocalSpace::passPin(txn, replaced->id, entry->id);
                         db::query::share::Package::passEntry(txn, replaced->id, entry->id);
                     }
-                    heldReplaced->trash(txn, uid, {.cause = "replaced", .by_program = true});
+                    heldReplaced->trash(txn, uid);
                 }
             }
 

@@ -772,16 +772,38 @@ struct convert<SharingConfig> {
 };
 
 template<>
+struct convert<DiskConfig> {
+    static Node encode(const DiskConfig& rhs) {
+        Node node;
+        node["keep_free"] = rhs.keep_free ? diskShareToString(*rhs.keep_free) : std::string("auto");
+        return node;
+    }
+
+    static bool decode(const Node& node, DiskConfig& rhs) {
+        if (!node.IsMap()) return false;
+        if (node["keep_free"]) {
+            const auto text = node["keep_free"].as<std::string>();
+            rhs.keep_free = text == "auto" ? std::nullopt : std::make_optional(parseDiskShare(text));
+        }
+        return true;
+    }
+};
+
+template<>
 struct convert<TrashConfig> {
     static Node encode(const TrashConfig& rhs) {
         Node node;
-        node["keep_hours"] = rhs.keep_hours;
+        node["keep"] = keepTimeToString(rhs.keep);
+        node["max_size"] = diskShareToString(rhs.max_size);
+        node["low_space"] = diskShareToString(rhs.low_space);
         return node;
     }
 
     static bool decode(const Node& node, TrashConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.keep_hours = node["keep_hours"].as<unsigned int>(24);
+        if (node["keep"]) rhs.keep = parseKeepTime(node["keep"].as<std::string>());
+        if (node["max_size"]) rhs.max_size = parseDiskShare(node["max_size"].as<std::string>());
+        if (node["low_space"]) rhs.low_space = parseDiskShare(node["low_space"].as<std::string>());
         return true;
     }
 };

@@ -20,6 +20,9 @@ public:
     static const Config& get();
     static ServicePolicy servicePolicy();
     static void set(const Config& config);
+    // trash.* as it is now. An edit of config.yaml by hand counts within seconds (`look`: at once), without a restart; one
+    // that doesn't parse changes nothing, and is logged once. For any thread.
+    static TrashConfig trash(bool look = false);
     // Deprecated config.yaml keys seen by init() (see loadConfig); the daemon logs them once logging is up.
     static const std::vector<std::string>& deprecations();
 

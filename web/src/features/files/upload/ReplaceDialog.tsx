@@ -7,7 +7,7 @@ import { Spinner } from '@/components/ui/Spinner'
 import { CircleExclamationIcon } from '@/components/ui/icons'
 import { cn } from '@/util/cn'
 import { formatInt } from '@/lib/format'
-import { incomingText, keptText, noteOf, summaryOf, summaryText, thereText, titleOf, type Note, type Taken } from '@/models/replace'
+import { incomingText, keptNote, noteOf, summaryOf, summaryText, thereText, titleOf, type Note, type Taken } from '@/models/replace'
 import type { ReplaceQuestion } from '@/features/files/upload/replace'
 
 const LISTED = 50
@@ -54,7 +54,7 @@ export default function ReplaceDialog({ question }: { question: ReplaceQuestion 
           : null}
           {one ? null : summaryText(sum).map(note => <Line key={note.text} note={note} />)}
           {sum.replaceable && !unchanged ?
-            <Line note={{ tone: kept.kept === 'nothing' ? 'warn' : 'info', text: keptText(kept, sum.replaceable) }} />
+            <Line note={keptNote(kept, sum.replaceable - sum.same, sum.large)} />
           : null}
           {others ?
             <p className="text-fg-subtle">{others === 1 ? '1 other file is new here.' : `${formatInt(others)} other files are new here.`}</p>

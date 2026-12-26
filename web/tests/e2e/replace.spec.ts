@@ -37,7 +37,7 @@ interface Stored {
 type Asked = { name: string; size_bytes: number; modified_at?: number | null; digest?: string }
 
 // The daemon's side of fs.replace.check, as far as the window needs it.
-const server = (files: Record<string, Stored>, kept: Record<string, unknown> = { kept: 'trash', kept_seconds: DAY }) => {
+const server = (files: Record<string, Stored>, kept: Record<string, unknown> = { kept: 'trash', kept_seconds: DAY, low_space: false }) => {
   const check = (asked: Asked) => {
     const there = files[asked.name]
     const base = {
@@ -233,7 +233,7 @@ test('who may not replace is offered to keep both; without a trash it says so', 
 })
 
 test('a vault without a trash warns that the file is gone for good', async ({ page }) => {
-  await start(page, { 'plan.txt': old }, { kept: 'nothing', kept_seconds: 0 })
+  await start(page, { 'plan.txt': old }, { kept: 'nothing', kept_seconds: 0, low_space: false })
   await choose(page, [{ name: 'plan.txt', body: 'mine', modified: NOW }])
   await expect(dialog(page)).toContainText('This vault has no trash: the file here is gone for good once replaced.')
   await shot(page, '16-replace-no-trash')

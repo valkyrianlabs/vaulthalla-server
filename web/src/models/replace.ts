@@ -6,7 +6,7 @@ import type { WsModels, WsContract } from '../util/generated/wsContract.ts'
 import { keepText } from './trash.ts'
 
 export type ReplaceCheck = WsModels['ReplaceCheck']
-export type Kept = Pick<WsContract['fs.replace.check']['response'], 'kept' | 'kept_seconds'>
+export type Kept = Pick<WsContract['fs.replace.check']['response'], 'kept' | 'kept_seconds' | 'low_space'>
 export type Choice = 'replace' | 'both'
 
 export interface Incoming {
@@ -44,15 +44,19 @@ export const noteOf = ({ check }: Taken): Note | null =>
   : check.older ? { tone: 'warn', text: 'Older than the file here' }
   : null
 
-// What becomes of the content that is there.
-export const keptText = ({ kept, kept_seconds }: Kept, files: number) => {
+// What becomes of the content that is there. `large` of the files are larger than the trash may be.
+export const keptNote = ({ kept, kept_seconds, low_space }: Kept, files: number, large = 0): Note => {
   const what = files === 1 ? 'The file here' : 'The files here'
-  const [stay, go, be] = files === 1 ? ['stays', 'goes', 'is'] : ['stay', 'go', 'are']
-  return (
-    kept === 'version' ? `${what} ${stay} as an earlier version.`
-    : kept === 'trash' ? `${what} ${go} to the trash and can be restored for ${keepText(kept_seconds)}.`
-    : `This vault has no trash: ${what.toLowerCase()} ${be} gone for good once replaced.`
-  )
+  const [stay, go, be, they] = files === 1 ? ['stays', 'goes', 'is', 'it'] : ['stay', 'go', 'are', 'they']
+  if (kept === 'version') return { tone: 'info', text: `${what} ${stay} as an earlier version.` }
+  if (kept !== 'trash') return { tone: 'warn', text: `This vault has no trash: ${what.toLowerCase()} ${be} gone for good once replaced.` }
+  if (large >= files) return { tone: 'warn', text: `${what} ${be} too large for the trash, and gone for good once replaced.` }
+  const early = low_space ? ` This server is low on disk space, so ${they} may leave the trash early.` : ''
+  const lost = large ? ` ${count(large, 'file is', 'files are')} too large for it, and gone for good once replaced.` : ''
+  return {
+    tone: early || lost ? 'warn' : 'info',
+    text: `${what} ${go} to the trash and can be restored for ${keepText(kept_seconds)}.${lost}${early}`,
+  }
 }
 
 export interface Summary {
@@ -60,6 +64,7 @@ export interface Summary {
   same: number
   earlier: number
   older: number
+  large: number // of those to be replaced: larger than the trash may be
   fixed: number // can't be replaced
 }
 
@@ -70,6 +75,7 @@ export const summaryOf = (taken: readonly Taken[]): Summary => {
     same: can.filter(t => t.check.same === 'now').length,
     earlier: can.filter(t => t.check.same === 'earlier').length,
     older: can.filter(t => t.check.same === null && t.check.older).length,
+    large: can.filter(t => t.check.same !== 'now' && t.check.too_large).length,
     fixed: taken.length - can.length,
   }
 }

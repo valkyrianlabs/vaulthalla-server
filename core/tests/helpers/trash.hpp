@@ -3,19 +3,33 @@
 // A vault's trash in tests: TrashTest (test_trash.cpp: files that were deleted; test_replace.cpp: contents that were
 // replaced). DB-backed; skipped without the VH_TEST_DB_* environment.
 
+#include "before_trash_keeps.hpp"
 #include "vault_buckets.hpp"
 
+#include "config/Registry.hpp"
 #include "db/query/fs/Trash.hpp"
+#include "db/query/mirror/Log.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
+#include "health/Catalog.hpp"
+#include "ops/Config.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/Trash.hpp"
 #include "protocols/ws/handler/Trash.hpp"
 #include "recovery/Store.hpp"
+#include "seed/include/SqlDeployer.hpp"
+#include "stats/model/DashboardOverview.hpp"
+#include "storage/DiskSpace.hpp"
 #include "sync/Local.hpp"
+#include "sync/model/Throughput.hpp"
+#include "sync/tasks/Delete.hpp"
 #include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/Retention.hpp"
+
+#include <paths.h>
 
 namespace vh::test_trash {
 
@@ -103,6 +117,59 @@ protected:
     }
     static void inCache(const std::shared_ptr<storage::CloudEngine>& engine) {
         engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Cache;
+    }
+
+    static constexpr uint64_t kMegabyte = 1 << 20;
+    static std::string megabyte() { return std::string(kMegabyte, 'x'); }
+    // The server's trash.* (config.yaml), as `vh trash server` sets it.
+    static void server(const std::string& keep, const std::string& maxSize = "5%", const std::string& lowSpace = "10%") {
+        (void)ops::trash::setServer(superUser, {.keep = keep, .max_size = maxSize, .low_space = lowSpace, .confirm = true});
+    }
+    // A disk of 100 GB with this much free.
+    static void disk(const std::function<uint64_t()>& free) {
+        trash::setDiskForTesting([free] {
+            const auto n = free();
+            return sfs::space_info{.capacity = 100ULL << 30, .free = n, .available = n};
+        });
+    }
+    static bool inTrash(const uint32_t vaultId, const std::string& path) {
+        return !db::query::fs::Trash::waitingAt(vaultId, path).empty();
+    }
+    static std::string whyGone(const uint32_t vaultId, const std::string& path) {
+        return db::Transactions::exec("test_trash::why", [&](pqxx::work& txn) {
+            const auto res = txn.exec("SELECT emptied_why FROM files_trashed WHERE vault_id = $1 AND path = $2 "
+                                      "ORDER BY id DESC LIMIT 1", pqxx::params{vaultId, path});
+            return res.empty() || res.one_field_ref().is_null() ? std::string{} : res.one_field_ref().as<std::string>();
+        });
+    }
+    // A row as every server before the trash kept anything left it: the content went with the delete.
+    static void leftBehind(const uint32_t vaultId, const std::string& path) {
+        db::Transactions::exec("test_trash::leftBehind", [&](pqxx::work& txn) {
+            txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, object_uid, size_bytes, trashed_at) "
+                     "VALUES ($1, $2, '/x', md5($2), gen_random_uuid(), 1000, now() - interval '20 days')",
+                     pqxx::params{vaultId, path});
+        });
+    }
+
+    // The limits are those of all vaults together, so what an earlier test left is over.
+    void SetUp() override {
+        VaultBucketsTest::SetUp();
+        if (skipTests) return;
+        db::Transactions::exec("test_trash::over", [&](pqxx::work& txn) {
+            db::query::mirror::Log::markMirrorLocal(txn);
+            txn.exec("UPDATE files_trashed SET deleted_at = CURRENT_TIMESTAMP WHERE deleted_at IS NULL");
+        });
+    }
+    void TearDown() override {
+        if (skipTests) return;
+        auto config = config::Registry::get();
+        config.trash = {};
+        config.save();
+        config::Registry::set(config);
+        trash::setDiskForTesting([] {
+            return sfs::space_info{.capacity = 1ULL << 40, .free = 1ULL << 39, .available = 1ULL << 39};
+        });
+        VaultBucketsTest::TearDown();
     }
 };
 

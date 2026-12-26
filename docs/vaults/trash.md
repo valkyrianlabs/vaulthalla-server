@@ -1,7 +1,7 @@
 ---
 title: The Trash
 navTitle: Trash
-description: Deleted and replaced files stay in their vault's trash for a time and can be brought back - how long, what a full disk changes, what buckets charge, and how to turn it off.
+description: Deleted and replaced files stay in their vault's trash for a time and can be brought back - how long, how much of the disk it may take, what buckets charge, and how to turn it off.
 order: 256
 status: published
 tags:
@@ -14,7 +14,8 @@ tags:
 # The Trash
 
 A deleted file waits in its vault's trash before it is gone for good, 24 hours unless you change it. Until then it is
-kept on this server and in every bucket of the vault, encrypted as before, and you can bring it back.
+kept on this server and in every bucket of the vault, encrypted as before, and you can bring it back. The trash never takes
+more than a set part of the disk, and gives way when the disk is low.
 
 ::docs-table[Common trash tasks]{kind="generic"}
 | I want to | Web console | CLI |
@@ -23,7 +24,8 @@ kept on this server and in every bucket of the vault, encrypted as before, and y
 | Bring a file back | Restore | `vh trash restore <vault> <id>` |
 | Delete a file for good now | Delete for good | `vh trash empty <vault> <id>` |
 | Keep files longer in one vault | Vault > Settings > Trash | `vh trash keep <vault> 7d` |
-| Keep files longer in every vault | Settings > Trash | `trash.keep_hours` in `config.yaml` |
+| Keep files longer in every vault | Settings > Trash | `vh trash server --keep 7d` |
+| See how much of the disk it takes | Health > Storage | `vh trash server` |
 
 :::toc[On this page]{depth="2" theme="compact"}
 :::
@@ -74,7 +76,8 @@ When the content of a file was replaced, the trash shows the old one as "old con
 
 When you upload a file to the web console and its name is taken, you are asked once for all files:
 
-- **Replace** puts the new content into the file that is here. The old content goes into the trash.
+- **Replace** puts the new content into the file that is here. The old content goes into the trash. When it is too large for the trash, or the
+  server is low on disk space, the window says so first.
 - **Keep both** uploads the new one as `name (2).ext`.
 - **Cancel** uploads nothing.
 
@@ -87,30 +90,62 @@ Replacing needs the **Overwrite** permission. A visitor with a share link can't 
 
 ## How Long Files Stay
 
-`trash.keep_hours` in `config.yaml` sets it for every vault, `24` by default. A vault can have a time of its own, from
-an hour to a year. The time runs from the deletion, and ends with the first sync after it.
+`trash.keep` in `config.yaml` sets it for every vault: `24h` by default, or for example `2h`, `90m`, `7d` or `off`. A vault
+can have a time of its own. One that has none follows the server's setting, also when you change it later. The time runs
+from the deletion, and ends with the first sync after it.
 
 ::docs-table[Limits by vault]{kind="generic"}
 | Vault | Shortest time |
 | --- | --- |
 | S3 vaults with the strategy `cache` or `sync` | 1 hour. Sync itself can replace or remove files there, so the trash can't be turned off. |
-| Local vaults, and S3 vaults with the strategy `mirror` | None: it can be turned off. A deleted file is then gone with the next sync, and nothing but a snapshot, an earlier version or a backup brings it back. |
+| Local vaults, and S3 vaults with the strategy `mirror` | None: it can be turned off. A deleted file is then gone at once, and nothing but a snapshot, an earlier version or a backup brings it back. |
 
-Shortening the time asks first, because files that have waited longer than the new time go with the next sync.
+A change counts for files that are in the trash already. A shorter time asks first and says how many files, and how much
+data, go with the next sync.
 
-Files in the trash use space: here, where they count toward the vault's quota, and in the bucket, which bills them as
-before.
+## How Much Space It Takes
 
-## When The Disk Is Nearly Full
+The trash of all vaults together takes at most 5 % of this server's disk. `trash.max_size` changes that, as a share of the
+disk (`5%`) or a size (`200GB`), and one vault can have a lower limit of its own (`vh trash keep <vault> --max-size 20GB`).
+When it is full, the oldest files go first, whatever time they have left.
 
-Vaulthalla makes room from the trash when a write would not fit otherwise, or when less than 5 % of the disk (at most
-10 GiB) is free:
+A file larger than the limit is not kept. The console, `vh` and Desktop say so before you delete it: this can't be undone.
+If a bucket of the vault holds the file, it waits there instead. A file whose content an
+[earlier version or a snapshot](/vaults/recovery) keeps takes no room in the trash and has no limit.
 
-1. First it removes copies from this disk that a bucket provably holds too. Those files can still be restored.
-2. Then the oldest files leave the trash early. Files in their first hour always stay.
+You see the trash as a figure of its own in Health > Storage, on each vault's page and with `vh trash server`, with a
+button to empty it. It is never counted as a part of your files. What waits in a bucket is shown too, because your provider
+bills it as before. It has no size limit there and goes when its time is over. Files in the trash of a vault with a quota
+count toward that quota. The trash of a deleted vault that can still be restored counts toward the server's limit.
 
-If that would not be enough, nothing is removed. An upload is then refused because the disk is full, and sync waits and
-says why. Nothing is destroyed to make room.
+## When The Disk Is Low
+
+While less than 10 % of the disk is free (`trash.low_space`), the trash is emptied early, although its files are within
+their time and the trash within its size:
+
+1. First, copies that are somewhere else too: a bucket provably holds the content, or the server in charge of a
+   [mirrored](/mirroring) vault does. Those files can still be restored.
+2. Then the oldest files, until enough is free again or the trash is empty.
+
+The question before a delete says when that is so, because the file may not stay in the trash for its whole time.
+
+You are warned, for example: "This server is low on disk space: 38 GB free. 12 GB of trash was emptied early." The warning is
+the [health finding](/admin/health) `system.storage.low_disk`. It shows up in the console, in Vaulthalla Desktop's notifications,
+in `vh status` and `vh trash server`, also when nothing is left in the trash. It goes by itself once enough is free, at the
+latest a day after the last file went early.
+
+When even less is free, 5 GB on most servers (`disk.keep_free`), the server takes no new files: uploads are refused with the
+reason, and downloads from buckets and copies of linked servers' vaults wait. Reading and deleting go on, and deleting for
+good or emptying the trash makes room at once.
+
+## What Sync Takes Away
+
+Nobody is asked before sync replaces or removes a file, so what it took away in a `cache` or `sync` vault always stays for
+an hour. Neither the size limit nor a low disk ends it sooner. When there is no room for more, sync waits and its status
+says why. It goes on by itself when the hour is over. A single file larger than the whole limit is kept for its hour all
+the same.
+
+Files you delete yourself can go earlier.
 
 ## Buckets
 
@@ -128,5 +163,11 @@ trash. The other one keeps its copy as long, and shows the trash without offerin
 
 ## Upgrades
 
-Earlier versions emptied the trash with every sync. After the upgrade, files that were still waiting get the full time
-from the moment of the upgrade.
+Earlier versions emptied the trash with every sync, so nothing could be restored.
+
+- Files of S3 vaults that were still waiting at the upgrade get the full time from that moment, as long as a bucket has
+  them. The bucket is asked before a file is called gone.
+- Vaults without a bucket kept the records of deleted files, but not the files. Those records are closed with the upgrade
+  and no longer counted as trash.
+- `auditing.files_trashed.retention_days` stays in `config.yaml` and only says how long the *record* of a file is kept that
+  has left the trash. It never was a waiting time, and isn't read as one.

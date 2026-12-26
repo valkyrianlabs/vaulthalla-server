@@ -54,7 +54,7 @@ VaultIdentityPtr vaultIdentityCopy(const VaultIdentityPtr& v) {
 
 // Whether the S3 gateway, and share links, reach a vault in this state.
 bool vaultIdentityProtected(const bool required) {
-    return required || config::Registry::get().auth.identity_check.all_vaults;
+    return required || vh::config::Registry::get().auth.identity_check.all_vaults;
 }
 
 // Gateway credentials that reach the vault: only through a bucket bound to it, with a scope that includes it.

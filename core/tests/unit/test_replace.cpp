@@ -272,6 +272,47 @@ TEST_F(ReplaceTest, APersonIsToldWhatIsKnownOfBothContents) {
     EXPECT_EQ(both.files[1].there, "nothing");
 }
 
+// What was replaced counts like what was deleted, and one that is too large is said to be, before.
+TEST_F(ReplaceTest, WhatAFileHeldFollowsTheTrashsSizeToo) {
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    const auto replacedBy = [&](const char c) { replaceAsked(engine, "/a.txt", std::string(kMegabyte, c)); };
+    server("24h", "2500KB");
+    put(engine, "/a.txt", megabyte());
+    EXPECT_FALSE(ask(id, "a.txt", "new").too_large);
+    for (const char c : {'1', '2', '3'}) replacedBy(c);
+    EXPECT_EQ(contents(id).size(), 2u) << "the oldest went";
+    EXPECT_EQ(body(engine, "/a.txt"), std::string(kMegabyte, '3'));
+
+    server("24h", "500KB");
+    EXPECT_TRUE(ask(id, "a.txt", "new").too_large);
+    const auto before = contents(id).size();
+    replaceAsked(engine, "/a.txt", "new");
+    EXPECT_EQ(contents(id).size(), before) << "larger than the trash may be";
+    EXPECT_EQ(body(engine, "/a.txt"), "new");
+
+    server("24h");
+    disk([] { return 6ULL << 30; });
+    EXPECT_TRUE(ops::replace::check(superUser, id, "/", {{.name = "a.txt", .size_bytes = 1}}).low_space);
+}
+
+// Nobody was asked, so sync waits rather than lose what it replaced within the hour.
+TEST_F(ReplaceTest, SyncWaitsForRoomForWhatItWouldReplace) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    server("24h", "1500KB");
+    put(v.engine, "/a.txt", megabyte());
+    const auto file = [&] { return *db::query::fs::File::getFileByPath(v.id(), "/a.txt"); };
+    {
+        auto first = trash::Replaced::stage(*v.engine, file(), {.user = std::nullopt, .sync = true});
+        ASSERT_TRUE(first.active());
+        db::Transactions::exec("test", [&](pqxx::work& txn) { first.attach(txn); });
+        first.committed();
+    }
+    EXPECT_THROW((void)trash::Replaced::stage(*v.engine, file(), {.user = std::nullopt, .sync = true}), sync::model::SyncStalled);
+    EXPECT_EQ(contents(v.id()).size(), 1u);
+}
+
 TEST_F(ReplaceTest, WhoMayNotSeeAFileLearnsNothingOfIt) {
     const auto engine = localVault();
     put(engine, "/a.txt", "secret");

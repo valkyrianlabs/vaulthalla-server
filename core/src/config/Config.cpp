@@ -157,9 +157,17 @@ Config& Config::operator=(Config&&) noexcept = default;
                 throw std::invalid_argument(std::string("config.yaml: ") + e.what());
             }
         }
-        if (auto node = root["trash"]) {
-            YAML::convert<TrashConfig>::decode(node, cfg.trash);
+        if (auto node = root["disk"]) {
             try {
+                YAML::convert<DiskConfig>::decode(node, cfg.disk);
+                validateDisk(cfg.disk);
+            } catch (const std::invalid_argument& e) {
+                throw std::invalid_argument(std::string("config.yaml: ") + e.what());
+            }
+        }
+        if (auto node = root["trash"]) {
+            try {
+                YAML::convert<TrashConfig>::decode(node, cfg.trash);
                 validateTrash(cfg.trash);
             } catch (const std::invalid_argument& e) {
                 throw std::invalid_argument(std::string("config.yaml: ") + e.what());
@@ -271,6 +279,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("stats_snapshots", stats_snapshots);
         put("sharing", sharing);
         put("lockbox", lockbox);
+        put("disk", disk);
         put("trash", trash);
         put("vaults", vaults);
         put("email", email);
@@ -310,7 +319,6 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"services", c.services},
             {"stats_snapshots", c.stats_snapshots},
             {"sharing", c.sharing},
-            {"trash", c.trash},
             {"vaults", c.vaults},
             {"email", c.email},
             {"operator_emails", c.operator_emails},
@@ -339,7 +347,6 @@ Config& Config::operator=(Config&&) noexcept = default;
         j.at("services").get_to(c.services);
         if (j.contains("stats_snapshots")) j.at("stats_snapshots").get_to(c.stats_snapshots);
         j.at("sharing").get_to(c.sharing);
-        if (j.contains("trash")) j.at("trash").get_to(c.trash);
         if (j.contains("vaults")) j.at("vaults").get_to(c.vaults);
         // Pre-#164 spelling from API clients: s3_gateway.default_remote_* when vaults.s3.* doesn't name the key.
         if (j.contains("s3_gateway") && j.at("s3_gateway").is_object()) {
@@ -360,15 +367,6 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (j.contains("logging")) j.at("logging").get_to(c.logging);
         j.at("dev").get_to(c.dev);
         if (j.contains("transfer")) j.at("transfer").get_to(c.transfer);
-    }
-
-    void to_json(nlohmann::json &j, const TrashConfig &c) { j = {{"keep_hours", c.keep_hours}}; }
-
-    void from_json(const nlohmann::json &j, TrashConfig &c) {
-        TrashConfig next = c;
-        if (j.contains("keep_hours")) j.at("keep_hours").get_to(next.keep_hours);
-        validateTrash(next);
-        c = next;
     }
 
     void to_json(nlohmann::json &j, const WebsocketConfig &c) {
@@ -1414,9 +1412,35 @@ Config& Config::operator=(Config&&) noexcept = default;
         need(c.max_active_per_user >= 1 && c.max_active_per_user <= 10000, "max_active_per_user must be 1 to 10000");
     }
 
+    void validateDisk(const DiskConfig &c) {
+        if (c.keep_free && (c.keep_free->none() || c.keep_free->percent > 50))
+            throw std::invalid_argument("disk.keep_free must be auto, 1% to 50% of the disk, or a size");
+    }
+
+    uint64_t DiskConfig::keptOf(const uint64_t capacity) const {
+        const auto kept = keep_free ? keep_free->of(capacity) : std::min<uint64_t>(5ULL << 30, capacity / 20);
+        return std::min(kept, capacity / 2);
+    }
+
     void validateTrash(const TrashConfig &c) {
-        if (c.keep_hours < 1 || c.keep_hours > 8760)
-            throw std::invalid_argument("trash: keep_hours must be 1 to 8760");
+        if (c.keep.count() != 0 && (c.keep < std::chrono::minutes(1) || c.keep > std::chrono::hours(8760)))
+            throw std::invalid_argument("trash.keep must be 1m to 365d, or off");
+        if (c.low_space.none() || c.low_space.percent > 50)
+            throw std::invalid_argument("trash.low_space must be 1% to 50% of the disk, or a size");
+    }
+
+    std::chrono::seconds parseKeepTime(const std::string &text) {
+        if (text == "off" || text == "0") return std::chrono::seconds(0);
+        if (text.empty() || !std::isalpha(static_cast<unsigned char>(text.back())))
+            throw std::invalid_argument("trash.keep: '" + text + "' has no unit: give minutes, hours or days (90m, 2h, 7d), or off");
+        return parseDuration(text);
+    }
+
+    std::string keepTimeToString(const std::chrono::seconds time) {
+        if (time.count() == 0) return "off";
+        // Hours up to two days, as people say it: "24h", "36h", "7d".
+        if (time < std::chrono::hours(48) && time.count() % 3600 == 0) return std::to_string(time.count() / 3600) + "h";
+        return durationToString(time);
     }
 
     void validateTransfer(const TransferConfig &c) {

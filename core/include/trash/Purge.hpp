@@ -7,17 +7,16 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 // The end of a file's wait in the trash.
 namespace vh::trash {
 
-// A disk with less than this free, or less than a twentieth of it, is low: the trash makes room before anybody has to ask.
-inline constexpr uintmax_t kLowDisk = 10ULL << 30;
-
-// Ends what has waited the vault's time, and what neither this server nor a bucket holds (rows from before migration 209).
-// The content this server holds of everything that has ended goes; the buckets' part is the sync passes'. On a low disk
-// more goes (makeRoomOnDisk).
+// Ends what has waited the vault's time, and what nobody holds: content that is gone from this disk (rows of releases before
+// migration 209, or a lost file), in a vault with buckets only once every one of them has said that it hasn't got it either.
+// The content this server holds of everything that has ended goes; the buckets' part is the sync passes'. Then the trash is
+// brought within its limits (trash/Room.hpp).
 void expire(const storage::Engine& engine);
 
 // Ends these at once. The ones that still waited.
@@ -46,13 +45,9 @@ void freeContent(const recovery::store::VaultRef& vault, const std::vector<uint3
 // upload waits then, and says why.
 void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const fs::model::File& file);
 
-// Room on the engine's disk, or in its quota: frees what the trash keeps until `needed` bytes are free, but only when that
-// is enough for them. First the copies here of what a bucket holds readable and proven (those files still wait), then the
-// longest waiting files, none before kFloor. Returns what is free then.
-uintmax_t makeRoom(const storage::Engine& engine, uintmax_t needed);
-// How much makeRoom could free, without doing it: for plans and reports.
-[[nodiscard]] uintmax_t roomFor(const storage::Engine& engine, uintmax_t needed);
-// The same for the disk alone, whatever the vault's quota: before bytes are written that no quota was asked for.
-void makeRoomOnDisk(const storage::Engine& engine, uintmax_t needed) noexcept;
+// Of these, by their ids, the ones whose very content a bucket holds, checked against its checksum when it was sent, and
+// gives back at once.
+[[nodiscard]] std::unordered_set<uint32_t> provenInBucket(const storage::CloudEngine& engine,
+                                                          const std::vector<db::query::fs::Trash::Row>& files);
 
 }

@@ -53,7 +53,7 @@ These commands are never available to agents:
 | `vh device pair`, `approve`, `deny`; `vh device remote enable` and `disable` | Pairing decisions and who may connect. |
 | `vh cloud link`, `unlink`; `vh cloud key confirm`, `confirm-policy`, `forget` | Account link, key and recovery policy decisions. |
 | `vh secret master rotate`, `finalize`, `rollback`; `vh secret jwt rotate`; `vh secret device-identity rotate` | Master secret rotations. |
-| `vh trash empty`, `vh trash keep` | They end files for good. Agents can list the trash and restore from it. |
+| `vh trash empty`, `vh trash keep`, `vh trash server` | They end files for good. Agents can list the trash and restore from it. |
 | `vh vault remote attach`, `detach`, `access` | Where a vault's data is stored is your decision. Agents can read `vh vault remote status`. |
 
 :::callout[Your account, your blast radius]{variant="warning"}

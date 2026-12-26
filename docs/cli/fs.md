@@ -138,17 +138,20 @@ and a rename within a folder needs Rename at the new name of everything it holds
 
 ## `vh fs rm`
 
-::usage[vh fs rm <vault> <path> [--owner id|name] [--recursive]]
+::usage[vh fs rm <vault> <path> [--owner id|name] [--recursive] [--yes]]
 
 `rm` moves a file to the vault's trash, from where [`vh trash restore`](/cli/trash) brings it back until its time is
 over (24 hours unless changed). A folder is removed with its files going to the trash, and one that isn't empty needs
-`--recursive`.
+`--recursive`. When files can't be brought back, because the vault has no trash or they are
+[too large for it](/vaults/trash#how-much-space-it-takes), `rm` asks first in a terminal. A script is not asked; the
+output says what was deleted for good.
 
 ::docs-table[vh fs rm]{kind="options" from="cli:fs rm" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--recursive` | `-r` | `flag` |  | Remove a folder that isn't empty, with everything in it. |
+| `--yes` |  | `flag` |  | Don't ask. |
 
 ## `vh fs restore`
 

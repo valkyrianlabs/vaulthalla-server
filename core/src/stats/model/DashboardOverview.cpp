@@ -602,6 +602,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
     addAwsFindings(card, vh::aws::overview());
     addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
+    addLowDiskFinding(card, vh::trash::diskState());
 
     return card;
 }
@@ -662,7 +663,7 @@ DashboardCardSummary dashboardOverviewBuildRetention(const DashboardOverviewCard
     dashboardOverviewAddMetric(card, "cache_expired", "Expired Cache", dashboardOverviewFormatCount(stats->cacheEntriesExpired), stats->cacheEntriesExpired == 0 ? "healthy" : "warning", static_cast<double>(stats->cacheEntriesExpired));
     dashboardOverviewAddMetric(card, "cache_candidates", "Evictable", dashboardOverviewFormatCount(stats->cacheEvictionCandidates), stats->cacheEvictionCandidates == 0 ? "healthy" : "info", static_cast<double>(stats->cacheEvictionCandidates));
     dashboardOverviewAddMetric(card, "cache_bytes", "Cache", dashboardOverviewFormatBytes(stats->cacheBytesTotal), "info", static_cast<double>(stats->cacheBytesTotal), "bytes");
-    dashboardOverviewAddMetric(card, "trash_retention", "Trash Retention", dashboardOverviewFormatDuration(stats->trashRetentionDays * 86400), "info", static_cast<double>(stats->trashRetentionDays * 86400), "seconds");
+    dashboardOverviewAddMetric(card, "trash_retention", "Trash Retention", dashboardOverviewFormatDuration(stats->trashKeepSeconds), "info", static_cast<double>(stats->trashRetentionDays * 86400), "seconds");
     dashboardOverviewAddMetric(card, "cache_expiry", "Cache Expiry", dashboardOverviewFormatDuration(stats->cacheExpiryDays * 86400), "info", static_cast<double>(stats->cacheExpiryDays * 86400), "seconds");
 
     if (stats->cleanupStatus == "overdue") {
@@ -1356,6 +1357,14 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigne
                                   " failed every recent sync. Changes may not be reaching the upstream storage.",
                               "vaults");
     card.severity = "error";
+}
+
+void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash::DiskState>& state) {
+    if (!state || !state->warns()) return;
+    dashboardOverviewAddIssue(card, "system.storage.low_disk", state->disk.full() ? "error" : "warning", vh::trash::describe(*state),
+                              "disk");
+    if (state->disk.full()) card.severity = "error";
+    else if (state->disk.low() && card.severity == "healthy") card.severity = "warning";
 }
 
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::Unmet>& vaults) {

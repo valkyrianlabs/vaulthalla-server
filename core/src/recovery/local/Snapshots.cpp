@@ -219,8 +219,8 @@ Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared
     }
     if (const auto required = copyBytes + hydrateBytes; required > 0) {
         if (const auto free = engine->freeSpaceFor(required); required > free)
-            throw ops::Conflict("the snapshot needs " + std::to_string(required) + " bytes but the vault has " +
-                                std::to_string(free) + " left in its quota");
+            throw ops::Conflict("the snapshot needs " + std::to_string(required) + " bytes but the vault may only store " +
+                                std::to_string(free) + " more: " + engine->whyNoRoom(required));
     }
 
     // 4. The snapshot row; from here a failure marks it failed and releases what it captured.

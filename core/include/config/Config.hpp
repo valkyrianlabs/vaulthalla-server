@@ -1,6 +1,7 @@
 #pragma once
 
 #include "aws/RolesAnywhere.hpp"
+#include "config/util.hpp"
 #include "log/Rotator.hpp"
 #include "preview/contract/Thumbnails.hpp"
 
@@ -352,16 +353,36 @@ struct LockboxConfig {
 // Throws std::invalid_argument naming the first range a LockboxConfig breaks.
 void validateLockbox(const LockboxConfig& c);
 
-// trash.* (trash/Hold.hpp): how long a deleted or replaced file stays in the trash, with its content, in a vault without
-// a time of its own (vh trash keep). 1 to 8760.
-struct TrashConfig {
-    unsigned int keep_hours = 24;  // @fact config:trash.keep_hours
+// disk.* (storage/DiskSpace.hpp): the disk that holds the vaults' files.
+struct DiskConfig {
+    // What always stays free. None ("auto"): 5 GB, or 5% of a disk smaller than 100 GB.
+    std::optional<DiskShare> keep_free;  // @fact config:disk.keep_free default=auto
+    [[nodiscard]] uint64_t keptOf(uint64_t capacity) const;
+
+    bool operator==(const DiskConfig&) const = default;
 };
 
 // Throws std::invalid_argument.
+void validateDisk(const DiskConfig& c);
+
+// trash.* (trash/Hold.hpp, trash/Purge.hpp), of the whole server. Read through Registry::trash(): a change counts at once.
+struct TrashConfig {
+    // How long a deleted or replaced file stays, with its content, in a vault without a time of its own. 0: no trash.
+    std::chrono::seconds keep = std::chrono::hours(24);  // @fact config:trash.keep default=24h
+    // What the trash of all vaults together may take of this server's disk; the oldest files go first. None: no limit.
+    DiskShare max_size{.percent = 5, .bytes = 0};  // @fact config:trash.max_size default="5%"
+    // With less of the disk free than this the oldest files leave the trash, whatever the two above allow.
+    DiskShare low_space{.percent = 10, .bytes = 0};  // @fact config:trash.low_space default="10%"
+
+    bool operator==(const TrashConfig&) const = default;
+};
+
+// "2h", "90m", "7d" or "off". Throws std::invalid_argument, also for a number without a unit.
+[[nodiscard]] std::chrono::seconds parseKeepTime(const std::string& text);
+[[nodiscard]] std::string keepTimeToString(std::chrono::seconds time);
+
+// Throws std::invalid_argument.
 void validateTrash(const TrashConfig& c);
-void to_json(nlohmann::json& j, const TrashConfig& c);
-void from_json(const nlohmann::json& j, TrashConfig& c);
 
 // vaults.s3.*: defaults for S3/R2 (remote) vaults, used when a vault is created without an explicit sync strategy
 // or conflict policy. Lowercase spellings of sync::model::RemotePolicy (validated here, parsed by ops::vaults).
@@ -517,7 +538,7 @@ struct EncryptionWaiverConfig {
     std::chrono::days retention_days = std::chrono::days(180);
 };
 
-// The records of files that have left the trash. How long a file stays in it is trash.keep_hours.
+// The records of files that have left the trash. How long a file stays in it is trash.keep.
 struct FilesTrashedConfig {
     std::chrono::days retention_days = std::chrono::days(60);  // @fact config:auditing.files_trashed.retention_days default=60
 };
@@ -658,6 +679,7 @@ struct Config {
     StatsSnapshotsConfig stats_snapshots;
     SharingConfig sharing;
     LockboxConfig lockbox;
+    DiskConfig disk;
     TrashConfig trash;
     VaultsConfig vaults;
     EmailConfig email;
