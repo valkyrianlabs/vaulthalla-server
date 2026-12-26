@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '3a9c7e517c71cb0a7d8d2e7a6eac7c37a2cfa8d653c43868d61e2856e327d57f'
+export const WS_CONTRACT_HASH = '4af6f44f46e032cc2441d24ea3b63f3cd68a3d07cbadfa227bb8a4b1a8cba7c5'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '9abba2d44f35751be782f3335901246708e2fa2671cf6c2e7b470fb6b5c19e1e'
+export const WS_MODELS_HASH = '3b8b3df8efde3c55d58cd5010ce56a45b510cc414016f13d8e63e32611297b76'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -4468,6 +4468,7 @@ export interface WsModels {
    */
   'VaultRemoteCatchUpAll': {
     started: boolean
+    second_server: boolean
     vaults: WsModels['VaultRemoteCatchUp'][]
     unasked: { vault_id: number; vault_name: string; message: string }[]
   }
@@ -13629,6 +13630,7 @@ export interface WsContract {
     payload: { confirm?: boolean; other_server_off?: boolean }
     response: {
       started: boolean
+      second_server: boolean
       vaults: WsModels['VaultRemoteCatchUp'][]
       unasked: { vault_id: number; vault_name: string; message: string }[]
     }

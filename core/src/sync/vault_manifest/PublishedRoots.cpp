@@ -72,6 +72,14 @@ std::vector<std::string> linesOf(const std::filesystem::path& file) {
     return out;
 }
 
+// False after a write that was cut short: what follows must not become part of that line.
+bool endsWithALine(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary | std::ios::ate);
+    if (!in || in.tellg() <= 0) return true;
+    in.seekg(-1, std::ios::end);
+    return in.get() == '\n';
+}
+
 void shorten(const std::filesystem::path& file) {
     const auto lines = linesOf(file);
     std::string kept;
@@ -106,7 +114,7 @@ void append(const vault::model::RemoteRef remote, const vl::vaultfmt::manifest::
         }
         {
             const Descriptor out(::open(file.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NOFOLLOW, 0640));
-            out.write(line + "\n");
+            out.write((endsWithALine(file) ? "" : "\n") + line + "\n");
             out.sync();
         }
         if (fresh) syncDirectory(file.parent_path());

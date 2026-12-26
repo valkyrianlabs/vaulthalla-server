@@ -46,8 +46,9 @@ public:
     };
     // What a look at the bucket found. Another state than the waiting one: the bucket moved, and a decision is void. Another
     // state than one that was taken in already (a backup made while its conflicts were open brings that row back) is a new
-    // finding.
-    [[nodiscard]] static Noted note(RemoteRef remote, const Found& found);
+    // finding. So is one that this server published itself (`own`, by its list beside the database), unless the bucket was
+    // seen moving before: it writes nothing while it waits, so the backup was made while an earlier find waited.
+    [[nodiscard]] static Noted note(RemoteRef remote, const Found& found, bool own = false);
 
     [[nodiscard]] static std::optional<Row> get(RemoteRef remote);
     // The waiting ones of live vaults, by vault and remote.

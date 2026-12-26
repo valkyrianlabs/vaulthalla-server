@@ -84,7 +84,7 @@ Row note(const vault::model::RemoteRef remote, const Found& found, const bool ow
     bool tell = false;
     const auto noted = [&] {
         std::scoped_lock lock(bucket_ahead_detail::gateMutex());
-        auto n = Q::note(remote, found);
+        auto n = Q::note(remote, found, own);
         if (n.row.waiting()) remote_access::hold(remote);
         if (own && n.row.waiting() && !n.row.accepted() && !n.row.moved() && Q::accept(remote, found.seen, kItself)) {
             n.row = Q::get(remote).value_or(n.row);

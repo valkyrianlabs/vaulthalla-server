@@ -45,7 +45,8 @@ const columns: Column<VaultAhead>[] = [
 export default function RestoredServer() {
   const id = useId()
   const query = useWs('vault.remote.catch_up_all', {}, { retry: false, staleTime: 30_000, refetchOnWindowFocus: false })
-  const [otherOff, setOtherOff] = useState(false)
+  // The statement that was ticked. Another server that shows up changes the question, and the old tick doesn't answer it.
+  const [ticked, setTicked] = useState<'only' | 'off' | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
 
@@ -71,7 +72,8 @@ export default function RestoredServer() {
     <QueryState query={query}>
       {report => {
         const blockers = report.vaults.flatMap(v => v.buckets.flatMap(b => b.blockers.map(x => ({ ...x, vault: v.vault_name }))))
-        const second = blockers.some(b => b.code === 'bucket_still_changing')
+        const second = report.second_server
+        const statement = second ? 'off' : 'only'
         const others = blockers.filter(b => b.code !== 'bucket_still_changing')
         const possible = report.vaults.some(v => v.buckets.every(b => b.blockers.every(x => x.code === 'bucket_still_changing')))
         const bytes = report.vaults.reduce((n, v) => n + sum(v, p => p.bytes_new), 0)
@@ -106,14 +108,14 @@ export default function RestoredServer() {
                   changed on this server since the restore is kept and uploaded. A file changed on both sides waits for you as a conflict.
                 </p>
                 <label htmlFor={`${id}-off`} className="flex items-start gap-2.5 text-sm text-fg">
-                  <Checkbox id={`${id}-off`} className="mt-0.5" checked={otherOff} disabled={busy} onCheckedChange={next => setOtherOff(next === true)} />
+                  <Checkbox id={`${id}-off`} className="mt-0.5" checked={ticked === statement} disabled={busy} onCheckedChange={next => setTicked(next === true ? statement : null)} />
                   <span>
                     {second ?
                       'The other server is switched off.'
                     : 'This is the only server running with this database. There is no old machine or copy that is still on.'}
                   </span>
                 </label>
-                <Button variant="primary" loading={busy} disabled={!otherOff} onClick={() => void start(second)} data-testid="restored-server-start">
+                <Button variant="primary" loading={busy} disabled={ticked !== statement} onClick={() => void start(second)} data-testid="restored-server-start">
                   Take the newer files in
                 </Button>
               </>

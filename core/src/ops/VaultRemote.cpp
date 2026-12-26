@@ -884,7 +884,7 @@ CatchUpResult aheadOf(const std::shared_ptr<vault::model::Vault>& vault, const s
         if (!report) continue;
         CatchUpResult::Bucket bucket{.remote = remote->row(), .found = std::move(report->row),
                                      .plan = std::move(report->preview)};
-        if (bucket.found.moved() && !otherServerOff)
+        if (bucket.found.moved() && !bucket.found.accepted() && !otherServerOff)
             bucket.blockers.push_back({"bucket_still_changing",
                                        "the bucket changed while this server only watched: another server writes to it with a "
                                        "copy of this server's database. Switch that one off first, then say so "
@@ -906,10 +906,17 @@ const vault::remotes::Blocker* firstBlocker(const CatchUpResult& r) {
 }
 
 // Records the decision for exactly the states that were found, and starts the pass that takes them in.
+// Conflict when a bucket changed since; what was accepted before it goes on (`started`).
 void startCatchUp(const Actor& actor, CatchUpResult& r, const bool otherServerOff) {
+    const auto run = [&] {
+        if (const auto& controller = runtime::Deps::get().syncController; controller && r.started)
+            (void)controller->runNow(r.vault_id);
+    };
     for (const auto& b : r.buckets) {
-        if (!db::query::vault::RemoteAhead::accept({.vault_id = r.vault_id, .id = b.remote.id}, b.found.seen, actor->name()))
-            throw Conflict("the bucket of vault '" + r.vault_name + "' changed meanwhile: look again");
+        if (!db::query::vault::RemoteAhead::accept({.vault_id = r.vault_id, .id = b.remote.id}, b.found.seen, actor->name())) {
+            run();
+            throw Conflict("the bucket '" + b.remote.bucket + "' of vault '" + r.vault_name + "' changed meanwhile: look again");
+        }
         r.started = true;
         vh::audit::record({.action = "vault.remote.catch_up", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                            .actor = actor->name(), .vault_id = r.vault_id,
@@ -924,7 +931,7 @@ void startCatchUp(const Actor& actor, CatchUpResult& r, const bool otherServerOf
                                       "vault {}: epoch {}{}", actor->name(), b.remote.id, r.vault_id, b.found.epoch.value_or(0),
                                       otherServerOff ? " (the other server is said to be off)" : ""));
     }
-    if (const auto& controller = runtime::Deps::get().syncController) (void)controller->runNow(r.vault_id);
+    run();
 }
 
 }
@@ -986,8 +993,15 @@ CatchUpAllResult catchUpAll(const Actor& actor, const CatchUpAllRequest& request
     if (!allowed && !denied.empty()) throw Denied(denied);
     std::ranges::sort(out.vaults, {}, &CatchUpResult::vault_id);
     std::ranges::sort(out.unasked, {}, &CatchUpAllResult::Unasked::vault_id);
+    // Also of a bucket that can't be asked now: it was seen changing, and nobody has said since that the other one is off.
+    out.second_server = std::ranges::any_of(db::query::vault::RemoteAhead::waiting(),
+                                            [](const auto& row) { return row.moved() && !row.accepted(); });
     if (!request.confirm) return out;
 
+    if (out.second_server && !request.other_server_off)
+        throw Refused("bucket_still_changing", "a bucket changed while this server only watched: another server writes with a "
+                                               "copy of this server's database. Switch that one off first, then say so "
+                                               "(--other-server-off)");
     if (out.vaults.empty())
         throw Refused("bucket_not_ahead", "no bucket that could be asked holds a state newer than this server remembers under "
                                           "its own name: there is nothing to decide");
@@ -996,18 +1010,18 @@ CatchUpAllResult catchUpAll(const Actor& actor, const CatchUpAllRequest& request
     for (const auto& v : out.vaults) {
         const auto* b = d::firstBlocker(v);
         if (!b) any = true;
-        else if (!blocker || b->code == "bucket_still_changing") blocker = b;
+        else if (!blocker) blocker = b;
     }
-    if (blocker && (!any || blocker->code == "bucket_still_changing")) throw Refused(blocker->code, blocker->text);
+    if (!any) throw Refused(blocker->code, blocker->text);
     auth::stepup::require(auth::stepup::Family::Keys, "vault.remote.catch_up_all");
     for (auto& v : out.vaults) {
         if (d::firstBlocker(v)) continue;
         try {
             d::startCatchUp(actor, v, request.other_server_off);
-            out.started = true;
         } catch (const Conflict& e) {   // changed since it was asked a moment ago: the others go on
             out.unasked.push_back({.vault_id = v.vault_id, .vault_name = v.vault_name, .why = e.what()});
         }
+        out.started |= v.started;
     }
     return out;
 }
@@ -1017,7 +1031,8 @@ nlohmann::json toJson(const CatchUpAllResult& r) {
     for (const auto& v : r.vaults) vaults.push_back(toJson(v));
     for (const auto& u : r.unasked)
         unasked.push_back({{"vault_id", u.vault_id}, {"vault_name", u.vault_name}, {"message", u.why}});
-    return {{"started", r.started}, {"vaults", std::move(vaults)}, {"unasked", std::move(unasked)}};
+    return {{"started", r.started}, {"second_server", r.second_server}, {"vaults", std::move(vaults)},
+            {"unasked", std::move(unasked)}};
 }
 
 nlohmann::json toJson(const CatchUpResult& r) {

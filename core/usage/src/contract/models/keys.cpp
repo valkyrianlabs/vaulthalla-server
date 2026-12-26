@@ -617,6 +617,9 @@ void vaultRemoteModels(std::vector<WsModel>& out) {
 
     out.push_back(model("VaultRemoteCatchUpAll", "ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.",
         {boolean("started").desc("At least one vault takes its buckets' state in now (its own started says which)."),
+         boolean("second_server").desc("A bucket changed while this server only watched, so another server runs with a copy of "
+                                       "its database; confirm then needs other_server_off. That bucket may be one of a vault "
+                                       "that could not be asked now."),
          objectArray("vaults", "VaultRemoteCatchUp").desc("Those with a bucket ahead of this server."),
          objectArray("unasked", "", {vaultId(), str("vault_name"), str("message")})
              .desc("Vaults whose buckets could not be asked now, or changed since: nothing is known about them.")}));

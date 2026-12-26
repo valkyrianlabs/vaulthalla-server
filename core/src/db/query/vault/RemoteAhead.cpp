@@ -54,7 +54,7 @@ std::optional<RemoteAhead::Row> read(pqxx::transaction_base& txn, const RemoteRe
 
 }
 
-RemoteAhead::Noted RemoteAhead::note(const RemoteRef remote, const Found& found) {
+RemoteAhead::Noted RemoteAhead::note(const RemoteRef remote, const Found& found, const bool own) {
     namespace d = remote_ahead_detail;
     return Transactions::exec("RemoteAhead::note", [&](pqxx::work& txn) {
         const auto epoch = found.epoch ? std::make_optional(static_cast<int64_t>(*found.epoch)) : std::nullopt;
@@ -66,7 +66,7 @@ RemoteAhead::Noted RemoteAhead::note(const RemoteRef remote, const Found& found)
             txn.exec("UPDATE remote_ahead SET etag = $2, epoch = $3, key_version = $4, "
                      "  published_at = NULLIF($5, '')::timestamptz WHERE remote_id = $1",
                      pqxx::params{remote.id, found.etag, epoch, found.key_version, found.published_at});
-        } else if (!before.empty() && !before[0][2].as<bool>()) {
+        } else if (!before.empty() && !before[0][2].as<bool>() && !(own && !before[0][1].as<bool>())) {
             // Another state than the waiting one, while this server wrote nothing: somebody else did.
             txn.exec("UPDATE remote_ahead SET seen = $2, etag = $3, epoch = $4, key_version = $5, "
                      "  published_at = NULLIF($6, '')::timestamptz, moved_at = CURRENT_TIMESTAMP, accepted_at = NULL, "

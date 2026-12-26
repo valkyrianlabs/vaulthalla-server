@@ -36,7 +36,8 @@ const ahead = (id: number, name: string, over: { plan?: unknown; blockers?: Bloc
 })
 
 const server = (vaults: ReturnType<typeof ahead>[], unasked: unknown[] = []) => {
-  const state = { vaults, waiting: true }
+  const state = { vaults, waiting: true, shows: false }   // shows: another server is noticed with the first answer
+  const second = () => state.vaults.some(v => v.buckets.some(b => b.moved_at !== null))
   const card = () => ({
     id: 'system.storage', title: 'Storage', severity: state.waiting ? 'error' : 'healthy', available: true, summary: '', metrics: [], warnings: [],
     errors: state.waiting ? [{ code: 'system.storage.bucket_ahead', severity: 'error', title: 'A bucket is newer than this server', message: 'The buckets of vaults 5 and 6 hold a newer state than this server remembers.' }] : [],
@@ -45,12 +46,15 @@ const server = (vaults: ReturnType<typeof ahead>[], unasked: unknown[] = []) => 
     const p = frame.payload ?? {}
     if (frame.command === 'stats.dashboard.overview') return { data: { stats: { overall_status: state.waiting ? 'error' : 'healthy', sections: [], attention: [], cards: [card()] } } }
     if (frame.command !== 'vault.remote.catch_up_all') return undefined
-    if (!p.confirm) return { data: { started: false, vaults: state.vaults, unasked } }
+    if (!p.confirm) return { data: { started: false, second_server: second(), vaults: state.vaults, unasked } }
+    if (state.shows) for (const v of state.vaults) v.buckets[0].moved_at = NOW
+    if (second() && !p.other_server_off)
+      return { error: 'a bucket changed while this server only watched', code: 'bucket_still_changing' }
     const can = (v: ReturnType<typeof ahead>) => v.buckets.every(b => b.blockers.every(x => x.code === 'bucket_still_changing' && p.other_server_off))
     const answered = state.vaults.map(v => ({ ...v, started: can(v) }))
     state.vaults = state.vaults.filter(v => !can(v))
     state.waiting = state.vaults.length > 0
-    return { data: { started: true, vaults: answered, unasked } }
+    return { data: { started: true, second_server: false, vaults: answered, unasked } }
   }
   return { answer, state }
 }
@@ -110,4 +114,15 @@ test('a vault that can’t start is left out, with its reason', async ({ page })
   await page.getByTestId('restored-server-start').click()
   await expect(panel).toContainText('Scans is left out')
   await expect(panel).not.toContainText('Family')
+})
+
+test('another server that shows up changes the question, and the old tick doesn’t answer it', async ({ page }) => {
+  const s = server([ahead(5, 'Family', { plan: plan({ files_new: 2, bytes_new: 1_000 }) })])
+  s.state.shows = true
+  const { panel } = await open(page, s)
+  await panel.getByLabel(/only server running with this database/).check()
+  await page.getByTestId('restored-server-start').click()
+  await expect(page.getByTestId('restored-server-second')).toContainText('Another server is running')
+  await expect(panel.getByLabel('The other server is switched off.')).not.toBeChecked()
+  await expect(page.getByTestId('restored-server-start')).toBeDisabled()
 })

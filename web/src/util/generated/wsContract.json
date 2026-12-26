@@ -30152,6 +30152,14 @@
           ]
         },
         {
+          "description": "A bucket changed while this server only watched, so another server runs with a copy of its database; confirm then needs other_server_off. That bucket may be one of a vault that could not be asked now.",
+          "name": "second_server",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
           "description": "Those with a bucket ahead of this server.",
           "items": "object",
           "model": "VaultRemoteCatchUp",
@@ -33124,7 +33132,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "9abba2d44f35751be782f3335901246708e2fa2671cf6c2e7b470fb6b5c19e1e",
+  "models_hash": "3b8b3df8efde3c55d58cd5010ce56a45b510cc414016f13d8e63e32611297b76",
   "protocol": {
     "min": 1,
     "version": 1
@@ -105548,6 +105556,14 @@
           ]
         },
         {
+          "description": "A bucket changed while this server only watched, so another server runs with a copy of its database; confirm then needs other_server_off. That bucket may be one of a vault that could not be asked now.",
+          "name": "second_server",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
           "description": "Those with a bucket ahead of this server.",
           "items": "object",
           "model": "VaultRemoteCatchUp",
@@ -106809,5 +106825,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "3a9c7e517c71cb0a7d8d2e7a6eac7c37a2cfa8d653c43868d61e2856e327d57f"
+  "ws_hash": "4af6f44f46e032cc2441d24ea3b63f3cd68a3d07cbadfa227bb8a4b1a8cba7c5"
 }

@@ -719,6 +719,23 @@ TEST_F(RestoredServerDb, WhatThisServerPublishedItselfIsTakenInWithoutAQuestion)
     }
 }
 
+// The backup was made while a find of an earlier restore still waited, so it brings that record back. What the bucket holds by
+// now is on this server's list: it is taken in, and nobody is told of a second server.
+TEST_F(RestoredServerDb, ABackupMadeWhileABucketWaitedIsNoSecondServer) {
+    aDayLater();
+    EXPECT_EQ(pass().status, "stalled");
+    later([&](mf::Content& c) { at(c, "top.txt").name = "top-2.txt"; });   // the server went on after that backup
+    onTheSameMachine();
+    restart();
+    (void)notifications::OperatorNotificationBus::instance().drain(512);
+    const auto done = pass();
+    EXPECT_EQ(done.status, "success") << done.reason;
+    for (const auto& n : notifications::OperatorNotificationBus::instance().drain(512))
+        EXPECT_NE(n.eventKey, "bucket_ahead") << n.rendered.text;
+    EXPECT_FALSE(Ahead::get(remote()));
+    EXPECT_TRUE(row("/top-2.txt"));
+}
+
 // The list proves nothing about a state this server published something after, about one it never sent, and about a bucket
 // that changed while it watched. Each of them is a question.
 TEST_F(RestoredServerDb, AListThatDoesNotEndWithTheBucketsStateProvesNothing) {
@@ -769,6 +786,8 @@ TEST_F(RestoredServerDb, TheListStaysSmallAndSurvivesACutLine) {
     EXPECT_EQ(roots::standingOf(remote(), uid(), sha(1099)), roots::Standing::Newest) << "recorded again, not published again";
     std::ofstream(file, std::ios::app) << "sent 00";
     EXPECT_EQ(roots::standingOf(remote(), uid(), sha(1099)), roots::Standing::Passed) << "a question more, never one less";
+    roots::noteSending(remote(), uid(), sha(2000));
+    EXPECT_EQ(roots::standingOf(remote(), uid(), sha(2000)), roots::Standing::Newest) << "not part of the cut line";
     std::filesystem::remove(file);
     std::filesystem::create_directory(file);
     EXPECT_NO_THROW(roots::noteSent(remote(), uid(), sha(1))) << "a list that can't be written stops no publish";
@@ -838,7 +857,27 @@ TEST_F(RestoredServerDb, OneAnswerCoversEveryVault) {
     } catch (const ops::Refused& e) {
         EXPECT_EQ(e.code, "bucket_still_changing");
     }
+    EXPECT_TRUE(vr::catchUpAll(superUser, {}).second_server);
+
+    // Its bucket doesn't answer now, which makes it no less running: no other vault starts next to it.
+    v = first;
+    later([&](mf::Content& c) { at(c, "top.txt").name = "top-3.txt"; });
+    restart();
+    second.bucket->failNext(VersionedBucket::Op::Any, VersionedBucket::Failure::Transport, 8);
+    const auto silent = vr::catchUpAll(superUser, {});
+    EXPECT_FALSE(of(silent, second.id()));
+    ASSERT_TRUE(of(silent, first.id()));
+    EXPECT_TRUE(silent.second_server);
+    second.bucket->failNext(VersionedBucket::Op::Any, VersionedBucket::Failure::Transport, 8);
+    EXPECT_THROW((void)vr::catchUpAll(superUser, {.confirm = true}), ops::Refused);
+    EXPECT_FALSE(Ahead::get(remoteOf(first.id()))->accepted());
+    second.bucket->clearFailures();
+    v = second;
     EXPECT_TRUE(vr::catchUpAll(superUser, {.other_server_off = true, .confirm = true}).started);
+    EXPECT_FALSE(vr::catchUpAll(superUser, {}).second_server) << "said to be off, for exactly this state";
+    v = first;
+    EXPECT_EQ(pass().status, "success");
+    v = second;
     EXPECT_EQ(pass().status, "success");
     EXPECT_TRUE(row("/third.txt"));
     const auto none = vr::catchUpAll(superUser, {});

@@ -264,6 +264,7 @@ struct CatchUpAllResult {
     std::vector<CatchUpResult> vaults;         // those with a bucket ahead of this server
     struct Unasked { unsigned int vault_id{}; std::string vault_name; std::string why; };
     std::vector<Unasked> unasked;              // their buckets couldn't be asked now; nothing is known about them
+    bool second_server{false};                 // a bucket changed while this server only watched
     bool started{false};
 };
 // The same for the whole server, which was restored as a whole: one report and one answer for every encrypted vault the actor
