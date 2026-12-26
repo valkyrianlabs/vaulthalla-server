@@ -54,10 +54,10 @@ std::optional<Space> space(const std::filesystem::path& at) {
                  .kept = config::Registry::get().disk.keptOf(info.capacity)};
 }
 
-void setSpaceForTesting(std::function<std::filesystem::space_info()> space) {
+std::function<std::filesystem::space_info()> setSpaceForTesting(std::function<std::filesystem::space_info()> space) {
     std::scoped_lock lock(disk_space_detail::mutex());
-    disk_space_detail::forTesting() = std::move(space);
     disk_space_detail::seen() = {};
+    return std::exchange(disk_space_detail::forTesting(), std::move(space));
 }
 
 bool fits(const uintmax_t bytes, const std::filesystem::path& at) {

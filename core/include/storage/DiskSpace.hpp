@@ -20,7 +20,8 @@ struct Space {
 
 // The disk `at` is on; without it, that of the vaults' files. nullopt: it doesn't say, which is no reason to refuse.
 [[nodiscard]] std::optional<Space> space(const std::filesystem::path& at = {});
-void setSpaceForTesting(std::function<std::filesystem::space_info()> space);    // {}: the real one
+// {}: the real one. Returns the one before.
+std::function<std::filesystem::space_info()> setSpaceForTesting(std::function<std::filesystem::space_info()> space);
 
 // Whether this many bytes may be written.
 [[nodiscard]] bool fits(uintmax_t bytes, const std::filesystem::path& at = {});
