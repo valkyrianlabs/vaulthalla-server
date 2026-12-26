@@ -2446,7 +2446,7 @@ TEST_F(S3GatewayDbTest, WithoutDiskSpaceAnObjectIsRefusedWithInsufficientStorage
     });
     const vh::protocols::s3::Router router;
     const auto send = [&](const http::verb verb, const std::string& body = {}) {
-        vh::protocols::s3::Router::Request request{verb, "/" + bucketName + "/key.txt", 11};
+        vh::protocols::s3::Router::Request request{verb, "/" + bucketName + "/full-disk.txt", 11};
         request.set(http::field::host, "localhost:39000");
         request.body() = body;
         request.prepare_payload();
@@ -2462,7 +2462,7 @@ TEST_F(S3GatewayDbTest, WithoutDiskSpaceAnObjectIsRefusedWithInsufficientStorage
     const auto refused = send(http::verb::put, "body");
     EXPECT_EQ(refused.result(), http::status::insufficient_storage) << refused.body();
     EXPECT_NE(refused.body().find("<Code>InsufficientStorage</Code>"), std::string::npos) << refused.body();
-    EXPECT_EQ(send(http::verb::get).result(), http::status::not_found);
+    EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(vaultId, "full-disk.txt"));
     disk(500);
     EXPECT_EQ(send(http::verb::put, "body").result(), http::status::ok);
     disk(4);
