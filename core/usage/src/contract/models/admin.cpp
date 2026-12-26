@@ -162,7 +162,7 @@ std::vector<WsModel> adminSettingsModels() {
          object("sync", "SyncConfig"), object("discovery", "DiscoveryConfig"),
          object("pricing", "PricingConfig"), object("services", "ServicesConfig"),
          object("stats_snapshots", "StatsSnapshotsConfig"), object("sharing", "SharingConfig"),
-         object("trash", "TrashConfig").opt(), object("vaults", "VaultsConfig"), object("email", "EmailConfig"),
+         object("vaults", "VaultsConfig"), object("email", "EmailConfig"),
          object("operator_emails", "OperatorEmailsConfig"), object("auditing", "AuditConfig"),
          object("logging", "LoggingConfig"), object("dev", "DevConfig"),
          object("transfer", "TransferConfig")}));
@@ -443,11 +443,8 @@ std::vector<WsModel> adminSettingsModels() {
     out.push_back(model("EncryptionWaiverConfig",
         "auditing.encryption_waivers.* (Config.cpp to_json(EncryptionWaiverConfig)).", {uinteger("retention_days")}));
     out.push_back(model("FilesTrashedConfig", "auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long "
-        "the record of a file is kept that has left the trash. How long it stays in the trash is trash.keep_hours.",
+        "the record of a file is kept that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).",
         {uinteger("retention_days")}));
-    out.push_back(model("TrashConfig", "trash.* (Config.cpp to_json(TrashConfig)).",
-        {uinteger("keep_hours").min(1).max(8760).desc("How long a deleted or replaced file stays in the trash, in a vault without "
-                                                      "a time of its own (trash.keep.set).")}));
 
     out.push_back(model("LoggingConfig", "logging.* (Config.cpp to_json(LoggingConfig)).",
         {object("levels", "LogLevelsConfig"),

@@ -13,7 +13,8 @@ struct RetentionStats {
     std::string scope = "system";
     std::string cleanupStatus = "unknown";
 
-    std::uint64_t trashRetentionDays = 0;
+    std::uint64_t trashRetentionDays = 0;     // rounded up
+    std::uint64_t trashKeepSeconds = 0;       // 0: no trash
     std::uint64_t syncEventRetentionDays = 0;
     std::uint64_t syncEventMaxEntries = 0;
     std::uint64_t auditLogRetentionDays = 0;

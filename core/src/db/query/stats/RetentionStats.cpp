@@ -52,12 +52,13 @@ void applyRetentionStatsRow(RetentionModel& stats, pqxx::row_ref row) {
     stats.cacheEntriesExpired = retentionStatsUInt64(row, "cache_entries_expired");
 }
 
-std::int64_t serverTrashSeconds() { return static_cast<std::int64_t>(config::Registry::get().trash.keep_hours) * 3600; }
+std::int64_t serverTrashSeconds() { return config::Registry::trash().keep.count(); }
 
 std::uint64_t daysOf(const std::int64_t seconds) { return static_cast<std::uint64_t>((seconds + 86399) / 86400); }
 
 void applyRetentionStatsConfig(RetentionModel& stats) {
     const auto& config = config::Registry::get();
+    stats.trashKeepSeconds = static_cast<std::uint64_t>(serverTrashSeconds());
     stats.trashRetentionDays = daysOf(serverTrashSeconds());
     stats.syncEventRetentionDays = config.sync.event_audit_retention_days;
     stats.syncEventMaxEntries = config.sync.event_audit_max_entries;
@@ -115,8 +116,10 @@ std::shared_ptr<::vh::stats::model::RetentionStats> RetentionStats::snapshotForV
         const auto res = txn.exec(pqxx::prepped{"retention_stats.vault"}, retentionStatsQueryParamsForVault(*stats, vaultId));
         if (!res.empty()) {
             applyRetentionStatsRow(*stats, res.one_row_ref());
-            if (const auto own = res.one_row_ref()["trash_keep_seconds"]; !own.is_null())
+            if (const auto own = res.one_row_ref()["trash_keep_seconds"]; !own.is_null()) {
+                stats->trashKeepSeconds = own.as<std::uint64_t>();
                 stats->trashRetentionDays = daysOf(own.as<std::int64_t>());
+            }
         }
 
         stats->finalize();

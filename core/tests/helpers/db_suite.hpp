@@ -26,6 +26,7 @@
 #include "seed/include/init_db_tables.hpp"
 #include "seed/include/seed_db.hpp"
 #include "storage/Manager.hpp"
+#include "trash/Room.hpp"
 #include "vault/opaque/Gate.hpp"
 
 #include <gtest/gtest.h>
@@ -61,6 +62,10 @@ inline void resetIdKeyedState(const bool seeded = true) {
     // Local recovery policies cached by vault id: a vault of the new schema would keep the policy of the dropped
     // one's (OpaqueLayoutTest's local versioning made RecoverySmartCacheTest retain local history, 2026-12-08).
     vh::recovery::local::invalidateAllPolicies();
+    // Half of a disk of 1 TB is free, whatever the machine has: on one that is nearly full the trash is emptied early.
+    vh::trash::setDiskForTesting([] {
+        return std::filesystem::space_info{.capacity = 1ULL << 40, .free = 1ULL << 39, .available = 1ULL << 39};
+    });
     auto& deps = vh::runtime::Deps::get();
     deps.fsCache = seeded ? std::make_shared<vh::fs::cache::Registry>() : nullptr;
     if (deps.storageManager) deps.storageManager->initStorageEngines();

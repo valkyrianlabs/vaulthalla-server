@@ -2,6 +2,7 @@
 
 import React from 'react'
 import Link from 'next/link'
+import dynamic from 'next/dynamic'
 import { useWs } from '@/lib/query'
 import { Badge } from '@/components/ui/Badge'
 import { DataTable, type Column } from '@/components/ui/DataTable'
@@ -11,8 +12,12 @@ import { detailPoll, useHealthCards } from '@/features/health/hooks'
 import { Fact, HealthSection, SubHeading } from '@/features/health/components'
 import { BarList } from '@/features/health/charts'
 import { statusTone } from '@/features/health/model'
+import { keepText } from '@/models/trash'
+import { Panel } from '@/components/ui/Panel'
 import { hostsOpaqueVaults } from '@/features/vaults/opaque/model'
 import { bool, bytes, int, list, num, obj, pair, percent, seconds, text, type Raw } from '@/features/health/read'
+
+const ServerTrash = dynamic(() => import('@/features/trash/ServerTrash'), { ssr: false })
 
 const CARDS = ['system.storage', 'system.db', 'system.retention']
 const right = { className: 'text-right', headerClassName: 'text-right' }
@@ -167,7 +172,7 @@ const RetentionBody = ({ stats }: { stats: Raw }) => {
       label: 'Trash',
       items: orDash(withBytes(stats.trashed_files_count, stats.trashed_bytes_total)),
       overdue: orDash(withBytes(stats.trashed_files_past_retention_count, stats.trashed_bytes_past_retention)),
-      policy: orDash(days(stats.trash_retention_days)),
+      policy: orDash(num(stats.trash_keep_seconds) === null ? null : keepText(Number(stats.trash_keep_seconds))),
       oldest: num(stats.trashed_files_count) === 0 ? muted('none') : orDash(seconds(stats.oldest_trashed_age_seconds)),
     },
     {
@@ -228,6 +233,9 @@ export function StoragePage() {
       <HealthSection id="storage-backend" title="Storage backends" card={cards.get('system.storage')} cardPending={pending} query={storage}>
         {data => <StorageBody stats={obj(data.stats)} />}
       </HealthSection>
+      <Panel id="trash" title="Disk and trash" description="Deleted and replaced files wait in the trash for a while, and take space until they are gone.">
+        <ServerTrash />
+      </Panel>
       <HealthSection id="database" title="Database" card={cards.get('system.db')} cardPending={pending} query={db}>
         {data => <DbBody stats={obj(data.stats)} />}
       </HealthSection>

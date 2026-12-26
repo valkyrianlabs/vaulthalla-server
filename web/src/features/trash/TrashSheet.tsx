@@ -263,7 +263,7 @@ const Row = ({
           <Badge tone={(item.seconds_left ?? 0) < 3600 ? 'warn' : 'neutral'}>{left}</Badge>
         : null}
         {onRestore ?
-          <Button size="sm" variant="secondary" disabled={busy || item.content === 'gone'} onClick={onRestore}>
+          <Button size="sm" variant="secondary" disabled={busy} onClick={onRestore}>
             <RotateLeftIcon aria-hidden />
             Restore
           </Button>

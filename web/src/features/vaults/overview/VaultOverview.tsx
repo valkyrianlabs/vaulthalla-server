@@ -16,6 +16,7 @@ import {
 import { STATS_POLL_MS, useCurrentVault, useVaultBackend } from '@/features/vaults/VaultShell'
 import { realTimestamp } from '@/features/vaults/model'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
+import { keepText } from '@/models/trash'
 import { Metric, MetricGrid, MiniList, NA, Note, StatPanel, yesNo } from '@/features/vaults/overview/blocks'
 import { ProportionBar, SplitBar, TrendChart } from '@/features/vaults/overview/charts'
 import type {
@@ -31,6 +32,7 @@ import type {
   VaultStatsPayload,
 } from '@/features/vaults/overview/types'
 
+const VaultTrashFigure = dynamic(() => import('@/features/trash/VaultTrashFigure'), { ssr: false })
 const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
 
 // The vault's health at a glance. One cached query per stats command, polled every 15 s while this tab is mounted
@@ -207,6 +209,7 @@ export const VaultOverview = () => {
                 <Metric label="Last success" value={ago(b.last_provider_success_at)} />
               </MetricGrid>
               {b.last_provider_error ? <Note tone="danger">{b.last_provider_error}</Note> : null}
+              <VaultTrashFigure vault={vault} />
             </>
           ) : (
             <p className="text-sm text-fg-faint">The server reported no backend for this vault.</p>
@@ -218,7 +221,7 @@ export const VaultOverview = () => {
         {r => (
           <MetricGrid>
             <Metric label="In trash" value={count(r.trashed_files_count)} hint={bytes(r.trashed_bytes_total) ?? undefined} />
-            <Metric label="Overdue" value={count(r.trashed_files_past_retention_count)} hint={days(r.trash_retention_days) ? `kept ${days(r.trash_retention_days)}` : undefined} />
+            <Metric label="Overdue" value={count(r.trashed_files_past_retention_count)} hint={typeof r.trash_keep_seconds === 'number' ? `kept for ${keepText(r.trash_keep_seconds)}` : undefined} />
             <Metric label="Cached" value={count(r.cache_entries_total)} hint={r.cache_entries_expired ? `${formatInt(r.cache_entries_expired)} expired` : undefined} />
             <Metric label="Cache size" value={bytes(r.cache_bytes_total)} hint={r.cache_max_size_bytes ? `of ${formatBytes(r.cache_max_size_bytes)}` : undefined} />
             <Metric label="Sync events" value={count(r.sync_events_total)} hint={r.sync_events_past_retention_count ? `${formatInt(r.sync_events_past_retention_count)} past retention` : days(r.sync_event_retention_days) ? `kept ${days(r.sync_event_retention_days)}` : undefined} />

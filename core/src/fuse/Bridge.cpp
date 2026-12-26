@@ -31,7 +31,7 @@
 #include "db/Transactions.hpp"
 #include "recovery/local/Versions.hpp"
 #include "trash/Hold.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 
 #include <cerrno>
 #include <chrono>
@@ -1007,10 +1007,10 @@ void unlink(const fuse_req_t req, const fuse_ino_t parent, const char* name) {
             if (!resolved.engine || !current) throw std::runtime_error("the file is gone");
             auto kept = vh::recovery::local::versions::retain(*resolved.engine, *current, vh::recovery::local::Reason::Delete,
                                                               {.actor = resolved.user->id});
-            auto hold = vh::trash::Hold::stage(*resolved.engine, *current);
+            auto hold = vh::trash::Hold::stage(*resolved.engine, *current, {.cause = "deleted", .by_program = true});
             vh::db::Transactions::exec("fuse::unlink", [&](pqxx::work& txn) {
                 kept.attach(txn);
-                hold.trash(txn, resolved.user->id, {.cause = "deleted", .by_program = true});
+                hold.trash(txn, resolved.user->id);
             });
             kept.committed();
             hold.committed();

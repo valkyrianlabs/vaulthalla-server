@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace vh::config {
 
@@ -86,6 +87,42 @@ inline uintmax_t parseMbOrGbToByte(const std::string& str) {
     // Assume MB if no suffix
     const auto mb = std::stoull(str);
     return mb * 1024 * 1024;
+}
+
+// A part of a disk: a share of it ("5%") or a size ("200GB", "1.5TB" is "1536GB"). Neither: none ("off").
+struct DiskShare {
+    unsigned int percent{};
+    uint64_t bytes{};
+
+    [[nodiscard]] bool none() const { return !percent && !bytes; }
+    [[nodiscard]] uint64_t of(const uint64_t capacity) const {
+        return percent ? capacity / 100 * percent : bytes;
+    }
+    bool operator==(const DiskShare&) const = default;
+};
+
+// Throws std::invalid_argument, also for a number without a unit: 50 of what isn't said.
+inline DiskShare parseDiskShare(const std::string& text) {
+    if (text == "off" || text == "0") return {};
+    const auto digits = static_cast<std::size_t>(std::ranges::find_if_not(text, [](const unsigned char c) {
+        return std::isdigit(c) != 0; }) - text.begin());
+    auto unit = text.substr(digits);
+    std::ranges::transform(unit, unit.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
+    const int shift = unit == "MB" || unit == "M" ? 20 : unit == "GB" || unit == "G" ? 30 : unit == "TB" || unit == "T" ? 40 : 0;
+    if (digits && digits <= 9) {
+        const auto n = std::stoull(text.substr(0, digits));
+        if (unit == "%" && n >= 1 && n <= 100) return {.percent = static_cast<unsigned int>(n), .bytes = 0};
+        if (shift && n >= 1 && n <= (1ULL << (53 - shift))) return {.percent = 0, .bytes = n << shift};
+    }
+    throw std::invalid_argument("'" + text + "' is no part of a disk: give a share (5%), a size (200GB) or off");
+}
+
+inline std::string diskShareToString(const DiskShare& s) {
+    if (s.none()) return "off";
+    if (s.percent) return std::to_string(s.percent) + "%";
+    for (const auto& [shift, unit] : {std::pair{40, "TB"}, std::pair{30, "GB"}})
+        if (s.bytes % (1ULL << shift) == 0) return std::to_string(s.bytes >> shift) + unit;
+    return std::to_string(s.bytes >> 20) + "MB";
 }
 
 inline std::string bytesToMbOrGbStr(const uintmax_t bytes) {

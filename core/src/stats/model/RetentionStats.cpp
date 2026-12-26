@@ -51,6 +51,7 @@ void to_json(nlohmann::json& j, const RetentionStats& stats) {
         {"scope", stats.scope},
         {"cleanup_status", stats.cleanupStatus},
         {"trash_retention_days", stats.trashRetentionDays},
+        {"trash_keep_seconds", stats.trashKeepSeconds},
         {"sync_event_retention_days", stats.syncEventRetentionDays},
         {"sync_event_max_entries", stats.syncEventMaxEntries},
         {"audit_log_retention_days", stats.auditLogRetentionDays},

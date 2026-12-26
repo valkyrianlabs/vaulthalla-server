@@ -37,7 +37,7 @@
 #include "fuse/WorkingCopies.hpp"
 #include "recovery/local/Versions.hpp"
 #include "trash/Hold.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "vault/Content.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "db/query/fs/AssignedUid.hpp"
@@ -874,10 +874,10 @@ void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned in
         const auto current = db::query::fs::File::getFileById(file.id);
         if (!current) return;   // deleted meanwhile
         auto kept = recovery::local::versions::retain(*engine, *current, recovery::local::Reason::Delete, {.actor = userId});
-        auto hold = vh::trash::Hold::stage(*engine, *current);
+        auto hold = vh::trash::Hold::stage(*engine, *current, {.cause = "deleted", .by_program = byProgram});
         db::Transactions::exec("Filesystem::remove", [&](pqxx::work& txn) {
             kept.attach(txn);
-            hold.trash(txn, userId, {.cause = "deleted", .by_program = byProgram});
+            hold.trash(txn, userId);
         });
         kept.committed();
         hold.committed();
@@ -1595,7 +1595,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
             keptReplaced.emplace(recovery::local::versions::retain(
                 *engine, *current, recovery::local::Reason::Overwrite,
                 {.actor = user ? std::make_optional(user->id) : std::nullopt}));
-            heldReplaced.emplace(vh::trash::Hold::stage(*engine, *current));
+            heldReplaced.emplace(vh::trash::Hold::stage(*engine, *current, {.cause = "replaced", .by_program = true}));
         }
 
         db::Transactions::exec("Filesystem::rename", [&](pqxx::work& txn) {
@@ -1615,7 +1615,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                         db::query::fs::LocalSpace::passPin(txn, replaced->id, entry->id);
                         db::query::share::Package::passEntry(txn, replaced->id, entry->id);
                     }
-                    heldReplaced->trash(txn, uid, {.cause = "replaced", .by_program = true});
+                    heldReplaced->trash(txn, uid);
                 }
             }
 

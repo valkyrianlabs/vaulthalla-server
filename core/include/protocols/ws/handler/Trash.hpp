@@ -17,6 +17,9 @@ struct Trash {
     static json empty(const json& payload, const std::shared_ptr<Session>& session);
     static json keepGet(const json& payload, const std::shared_ptr<Session>& session);
     static json keepSet(const json& payload, const std::shared_ptr<Session>& session);
+    static json check(const json& payload, const std::shared_ptr<Session>& session);
+    static json serverGet(const std::shared_ptr<Session>& session);
+    static json serverSet(const json& payload, const std::shared_ptr<Session>& session);
 };
 
 }

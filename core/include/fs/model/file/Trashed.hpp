@@ -22,6 +22,7 @@ struct Trashed {
     std::string base32_alias{};
     std::filesystem::path path{}, backing_path{};
     std::time_t trashed_at{}, trashed_by{};   // trashed_by 0: nobody of this server
+    std::optional<std::string> trashed_by_name;   // the account of another server that writes to the same bucket
     std::optional<std::time_t> deleted_at{};
     uint64_t size_bytes{};
     // files_trashed.object_uid: the file's uid, kept while it is in the trash (its o/<uid> object under opaque_v1).

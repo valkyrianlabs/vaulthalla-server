@@ -96,12 +96,13 @@ static std::shared_ptr<CommandUsage> rmCmd(const std::weak_ptr<CommandUsage>& pa
     cmd->effect = CommandEffect::Destructive;
     cmd->description = "Delete a file, link or folder in a vault, as the web console does: files go to the vault's "
                        "trash (`vh trash` brings them back), folders and links are removed. A folder that isn't empty needs "
-                       "--recursive. Put options after the positionals. Needs the Delete permission on the path. Exit "
-                       "status: 66 not found, 77 permission denied, 69 the vault is read-only here, 1 a folder that "
-                       "isn't empty.";
+                       "--recursive. In a terminal it asks first when files can't be brought back, because the vault has "
+                       "no trash or they are too large for it; a script is not asked. Put options after the positionals. "
+                       "Needs the Delete permission on the path. Exit status: 66 not found, 77 permission denied, 69 the "
+                       "vault is read-only here, 1 a folder that isn't empty, or not confirmed.";
     cmd->positionals = {vaultPos, pathPos};
     cmd->optional = {owner};
-    cmd->optional_flags = {recursiveFlag};
+    cmd->optional_flags = {recursiveFlag, Flag::WithAliases("yes", "Don't ask", {"yes"})};
     cmd->examples = {
         {"vh fs rm 42 /reports/old.pdf", "Move /reports/old.pdf in vault 42 to its trash."},
         {"vh fs rm 42 /drafts --recursive", "Remove the folder /drafts and everything in it."}

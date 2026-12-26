@@ -12,7 +12,7 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/Remote.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "vault/Content.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"

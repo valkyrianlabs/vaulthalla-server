@@ -6,8 +6,10 @@
 #include "storage/s3/Controller.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
+#include "sync/model/Event.hpp"
 #include "sync/model/ScopedOp.hpp"
 
+#include <exception>
 #include <stdexcept>
 #include <utility>
 
@@ -58,6 +60,7 @@ void Delete::operator()() {
         }, t);
     };
 
+    std::exception_ptr waits;
     try {
         if (!op)
             throw std::runtime_error("DeleteTask: null scoped operation");
@@ -123,6 +126,8 @@ void Delete::operator()() {
         op->success = true;
     } catch (const storage::s3::RequestBudgetExceeded& e) {
         log::Registry::sync()->debug("[DeleteTask] Not deleted (request budget): {} - {}", getPathString(target), e.what());
+    } catch (const model::SyncStalled&) {
+        waits = std::current_exception();   // no failure: the pass says what it waits for (Local::processFutures)
     } catch (const std::exception& e) {
         log::Registry::sync()->error(
             "[DeleteTask] Failed to delete file: {} - {}",
@@ -132,5 +137,6 @@ void Delete::operator()() {
     }
 
     if (op) op->stop();
-    promise.set_value(op && op->success);
+    if (waits) promise.set_exception(waits);
+    else promise.set_value(op && op->success);
 }

@@ -125,7 +125,9 @@ void validateEmail(const Config& cfg) {
 }
 
 // `restartGateway`: restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands).
-Config commit(const Config& next, const bool restartGateway = false) {
+// `trash`: the only one that changes trash.*; everybody else keeps what config.yaml has, also after an edit by hand.
+Config commit(Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
+    next.trash = trash ? *trash : vh::config::Registry::trash(true);
     const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
     const auto deviceServerWas = nlohmann::json(vh::config::Registry::get().device_server);
     const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);
@@ -253,7 +255,6 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     const auto before = vh::config::Registry::get().auth;
     const auto sesBefore = vh::config::Registry::get().email.ses;
     Config next(settings);
-    if (!settings.contains("trash")) next.trash = vh::config::Registry::get().trash;   // a client from before it
     // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
     if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
         auth::identity::requireVerifiedForChange(std::nullopt);
@@ -262,6 +263,13 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     sesSignInChanged(actor, sesBefore, out.email.ses);
     recordMfaPolicyChange(actor, before, out.auth);
     return out;
+}
+
+void setTrash(const Actor& actor, const vh::config::TrashConfig& trash) {
+    requireActor(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+    vh::config::validateTrash(trash);
+    (void)commit(vh::config::Registry::get(), false, &trash);
 }
 
 Config setDeviceRemote(const Actor& actor, const bool enabled) {

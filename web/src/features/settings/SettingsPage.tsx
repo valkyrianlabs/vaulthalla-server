@@ -19,6 +19,7 @@ import { SECTIONS, type FieldDef, type SectionDef } from '@/features/settings/sc
 import { SettingField, genericDef, validate } from '@/features/settings/fields'
 import { getAt, isObject, leafPaths, mergePatch, setAt, type Json, type JsonObject } from '@/features/settings/patch'
 
+const ServerTrashSettings = dynamic(() => import('@/features/trash/ServerTrashSettings'), { ssr: false })
 const PricingSourcePanel = dynamic(
   () => import('@/features/pricing/PricingSourcePanel').then(m => m.PricingSourcePanel),
   { ssr: false },
@@ -68,10 +69,10 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
         description: 'A setting this console doesn’t describe yet.',
         fields: [],
       }))
-    return [...SECTIONS.filter(s => s.key in settings), ...unknown]
+    return [...SECTIONS.filter(s => s.panel || s.key in settings), ...unknown]
   }, [settings])
 
-  const editable = sections.filter(s => !s.managedAt)
+  const editable = sections.filter(s => !s.managedAt && !s.panel)
   const patch = useMemo(() => {
     const before: JsonObject = {}
     const after: JsonObject = {}
@@ -181,6 +182,8 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
                   <ArrowUpRightFromSquareIcon aria-hidden />
                 </Link>
               </Button>
+            : section.panel ?
+              <ServerTrashSettings />
             : <div className="space-y-5">
                 {section.key === 'pricing' ?
                   <div>

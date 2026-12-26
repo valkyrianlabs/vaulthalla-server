@@ -244,10 +244,10 @@ RecoverResult Recover::apply(const RecoverInput& in) {
                     path = joinPath(parent == placed.end() ? "/" : parent->second.second, e.name);
                 }
                 txn.exec("INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, "
-                         "trashed_by, object_uid) VALUES ($1, $2, '', $3, $4, COALESCE(NULLIF($5, '')::timestamptz, "
+                         "trashed_by_name, object_uid) VALUES ($1, $2, '', $3, $4, COALESCE(NULLIF($5, '')::timestamptz, "
                          "NOW()), $6, $7)",
                          pqxx::params{vid, path, alias(path + ":" + e.uid), static_cast<int64_t>(e.size.value_or(0)),
-                                      e.trashed->at, in.created_by, uuid});
+                                      e.trashed->at, e.trashed->by, uuid});
                 pathOf[e.uid] = path;
                 ++r.trashed;
             }

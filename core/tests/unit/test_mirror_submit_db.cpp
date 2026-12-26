@@ -32,7 +32,9 @@
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "recovery/local/Versions.hpp"
 #include "sync/Local.hpp"
+#include "sync/model/Event.hpp"
 #include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -1123,7 +1125,7 @@ TEST_F(MirrorSubmitDbTest, TheTrashOfAMirrorIsItsCoresAndHoldsTheContentHereToo)
     });
     trash::expire(*engine);
     (void)trash::makeRoom(*engine, uintmax_t{1} << 60);
-    EXPECT_EQ(rows(s.mirrorId, " AND blob_id IS NOT NULL"), 2) << "neither time nor a full disk here";
+    EXPECT_EQ(rows(s.mirrorId, " AND blob_id IS NOT NULL"), 2) << "neither time, nor a need that they don't meet";
     const auto list = ops::trash::list(superUser, s.mirrorId);
     ASSERT_EQ(list.items.size(), 2u);
     EXPECT_TRUE(list.keep.managed_by);
@@ -1152,6 +1154,54 @@ TEST_F(MirrorSubmitDbTest, TheTrashOfAMirrorIsItsCoresAndHoldsTheContentHereToo)
     EXPECT_EQ(pathsOf(s.mirrorId), corePaths(s));
     EXPECT_TRUE(pathsOf(s.mirrorId).contains("/back.txt"));
     EXPECT_FALSE(pathsOf(s.mirrorId).contains("/gone.txt"));
+}
+
+// A copy here of what the core's trash holds is the first to go when this disk is low, and comes from the core again.
+TEST_F(MirrorSubmitDbTest, OnALowDiskTheCopiesOfTheCoresTrashGoFirstAndComeBackFromTheCore) {
+    db::Transactions::exec("mirror_submit::over", [](pqxx::work& txn) {   // a disk's trash is that of all vaults, earlier tests' too
+        db::query::mirror::Log::markMirrorLocal(txn);
+        txn.exec("UPDATE files_trashed SET deleted_at = CURRENT_TIMESTAMP WHERE deleted_at IS NULL");
+    });
+    auto s = begin([](const EnginePtr& e) {
+        write(e, "/back.txt", "comes back");
+        write(e, "/stays.txt", "stays");
+    });
+    Wire wire(s);
+    followAll(wire, s);
+    receiveAll(s);
+    coreChange(s, [](const EnginePtr& e) { ops::fs::remove(superUser, e->vault->id, "/back.txt"); });
+    followAll(wire, s);
+    const auto held = [&](const uint32_t vault) {
+        return one<int>("SELECT count(*) FROM files_trashed WHERE vault_id = " + std::to_string(vault) +
+                        " AND deleted_at IS NULL AND emptied_at IS NULL AND blob_id IS NOT NULL");
+    };
+    ASSERT_EQ(held(s.mirrorId), 1);
+    const auto core = one<int>("SELECT vault_id FROM files_trashed WHERE path = '/back.txt' AND vault_id <> " +
+                               std::to_string(s.mirrorId) + " ORDER BY id DESC LIMIT 1");
+    trash::setDiskForTesting([&] {
+        const uintmax_t free = (10ULL << 30) - held(s.mirrorId);   // a tenth, or a byte less
+        return std::filesystem::space_info{.capacity = 100ULL << 30, .free = free, .available = free};
+    });
+    // As its pass does: another server ends these files, this one only its copies of them.
+    const auto pass = std::make_shared<sync::Local>(runtime::Deps::get().storageManager->getEngine(s.mirrorId));
+    pass->event = std::make_shared<sync::model::Event>();
+    pass->processSharedOps();
+    trash::setDiskForTesting([] {
+        return std::filesystem::space_info{.capacity = 1ULL << 40, .free = 1ULL << 39, .available = 1ULL << 39};
+    });
+    EXPECT_EQ(held(s.mirrorId), 0);
+    EXPECT_EQ(held(static_cast<uint32_t>(core)), 1) << "the file itself waits where it did";
+    const auto list = ops::trash::list(superUser, s.mirrorId);
+    ASSERT_EQ(list.items.size(), 1u);
+    EXPECT_EQ(list.items.front().content, "managed");
+
+    coreChange(s, [](const EnginePtr& e) {
+        (void)ops::trash::restore(superUser, e->vault->id, {ops::trash::list(superUser, e->vault->id).items.at(0).id});
+    });
+    followAll(wire, s);
+    receiveAll(s);
+    expectSettled(s);
+    EXPECT_EQ(pathsOf(s.mirrorId), corePaths(s));
 }
 
 // The applier keeps the prior generation of what the core replaces, trashes or deletes, only while the mirror's setting

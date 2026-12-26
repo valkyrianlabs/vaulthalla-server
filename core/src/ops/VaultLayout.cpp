@@ -199,7 +199,7 @@ Status start(const Actor& actor, const StartRequest& request) {
         throw Conflict(fmt::format("vault '{}' can't migrate now: {}", vault->name, e.what()));
     }
     auth::stepup::require(auth::stepup::Family::Keys, "vault.layout.migrate:" + std::to_string(vault->id));
-    const auto waitDays = config::Registry::get().vaults.layout_migration.cleanup_wait_days;
+    const auto waitDays = vh::config::Registry::get().vaults.layout_migration.cleanup_wait_days;
     const auto row = d::Q::start(vault->id, actor->id, waitDays, request.accept_unpriced);
     if (!row) throw Conflict("vault '" + vault->name + "' already has a layout migration");
     vh::audit::record({.action = "vault.layout.migrate", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,

@@ -28,6 +28,10 @@ Config setDeviceRemote(const Actor& actor, bool enabled);
 // admins only. Undecided is not a choice (Invalid). Persists in config.yaml; the catalog service applies it at once.
 Config setPricingSourcePolicy(const Actor& actor, vh::config::PricingSourcePolicy policy);
 
+// trash.* (ops::trash::setServer, which says first what goes). Not part of saveSettings: a document that leaves it out, or a
+// client from before it, changes nothing there.
+void setTrash(const Actor& actor, const vh::config::TrashConfig& trash);
+
 // Refuses an invalid document (throws ops::Invalid) without touching anything. preview.derive.helper_dir is
 // read-only: a document that changes it is invalid (config.yaml only).
 void validateSettings(const nlohmann::json& settings);
