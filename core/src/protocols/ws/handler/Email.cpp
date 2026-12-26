@@ -163,12 +163,8 @@ json Email::updateConfig(const json& payload, const std::shared_ptr<Session>& se
     requireSuperAdmin(session);
     if (!payload.is_object()) throw vh::ops::Invalid("email.config.update payload must be an object");
 
-    // Only the email sections, patched onto the current settings and saved through ops::config (the same
-    // validation the CLI and settings.update get).
-    nlohmann::json settings = ::vh::config::Registry::get();
-    for (const auto* section : {"email", "operator_emails"})
-        if (payload.contains(section)) settings[section].merge_patch(payload.at(section));
-    const auto cfg = ops::config::saveSettings(session->user, settings);
+    // Only the email sections, through the same validation the CLI and settings.update get.
+    const auto cfg = ops::config::saveEmailSettings(session->user, payload);
 
     return {
         {"email", cfg.email},

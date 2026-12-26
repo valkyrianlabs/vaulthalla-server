@@ -84,6 +84,11 @@ std::vector<Capability> capabilities() {
          .since = "1.16.0",
          .description = "A paired device can read the server key's pin (SPKI SHA-256) over its own session "
                         "(device.server.identity)."},
+        {.name = "email.settings.device",
+         .since = "1.44.0",
+         .description = "A full-access paired device connected directly changes the server's email settings on its own "
+                        "session (email.config.update), with no approval; only a new email.resend.endpoint still answers "
+                        "step_up_required. Without it, a device needs an approval in the web console for all of them."},
         {.name = "errors.unknown_command_code",
          .since = "1.19.0",
          .description = "An unknown command on a web or device session answers ERROR with data.code "

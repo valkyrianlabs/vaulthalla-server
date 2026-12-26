@@ -387,6 +387,57 @@ TEST(DeviceApprovalGrants, StepUpForTheThreeOpaqueCopyActionsOnAFullAccessDirect
     }
 }
 
+// A paired Desktop changes the server's email settings on its account's rights (Cooper, 2026-12-26): a full-access,
+// directly connected device's own session confirms that one settings action and nothing else of the family, also not
+// later in the same request. The end-to-end half (through the ws handlers, with the audit record) is in
+// test_email_settings_device_db.cpp.
+TEST(DeviceApprovalGrants, OnlyAFullAccessDirectDeviceConfirmsTheEmailSettingsItself) {
+    const auth::mfa::recovery::CooldownSourceForTesting noCooldown([](uint32_t) { return std::nullopt; });
+    const auto session = [](const uint8_t fill, const std::string& scope, const bool relayed, const bool pairedViaRelay) {
+        auto peer = std::make_shared<vh::device::Peer>();
+        peer->spki.fill(fill);
+        peer->spkiHex = crypto::toHex(peer->spki);
+        peer->address = "127.0.0.1";
+        peer->deviceRowId = fill;
+        peer->scope = scope;
+        peer->relayed = relayed;
+        peer->pairedViaRelay = pairedViaRelay;
+        return protocols::ws::Session::devicePrincipal(std::move(peer), detachedAdmin(5160 + fill), [] {});
+    };
+    const auto full = session(1, "destructive", false, false);
+    {
+        const stepup::Scope scope(full);
+        ASSERT_EQ(scope.channel(), stepup::Channel::Device);
+        EXPECT_NO_THROW(stepup::requireForEmailSettings());
+        EXPECT_THROW(stepup::require(stepup::Family::Settings), ops::StepUpRequired)
+            << "the email settings opened every other setting to the request";
+        EXPECT_NO_THROW(stepup::requireForEmailSettings());
+    }
+    EXPECT_TRUE(full->stepUp().grants().empty()) << "the session itself is the confirmation";
+    full->close();
+
+    const std::vector<std::pair<std::string, std::shared_ptr<protocols::ws::Session>>> refused{
+        {"a write-scoped device", session(7, "write", false, false)},
+        {"a read-scoped device", session(8, "read", false, false)},
+        {"a device over the relay", session(9, "destructive", true, false)},
+        {"a device paired through the relay", session(10, "destructive", false, true)}};
+    for (const auto& [what, device] : refused) {
+        {
+            const stepup::Scope scope(device);
+            EXPECT_THROW(stepup::requireForEmailSettings(), ops::StepUpRequired) << what;
+        }
+        device->close();
+    }
+    {
+        const stepup::Scope agent(stepup::Channel::Agent);
+        EXPECT_THROW(stepup::requireForEmailSettings(), ops::StepUpRequired) << "an agent";
+    }
+    {
+        const stepup::Scope host(stepup::Channel::Host);
+        EXPECT_NO_THROW(stepup::requireForEmailSettings()) << "`vh` never asks";
+    }
+}
+
 // Unlike secrets, the recovery cooldown still holds a device's opaque copy offer (keys) back; data.destroy is not a
 // cooldown family, so ending with removal and removing are not.
 TEST(DeviceApprovalGrants, TheRecoveryCooldownStillHoldsBackADevicesOpaqueCopyOffer) {
@@ -402,6 +453,7 @@ TEST(DeviceApprovalGrants, TheRecoveryCooldownStillHoldsBackADevicesOpaqueCopyOf
         EXPECT_NO_THROW(stepup::require(stepup::Family::DataDestroy, std::string("mirror.opaque.end:34")));
         EXPECT_NO_THROW(stepup::require(stepup::Family::DataDestroy, std::string("mirror.opaque.remove:56")));
         EXPECT_NO_THROW(stepup::require(stepup::Family::Secrets)) << "secrets: no cooldown (2026-11-23), unchanged";
+        EXPECT_THROW(stepup::requireForEmailSettings(), ops::RecoveryCooldown) << "a settings action waits it out";
     }
     device->close();
 }

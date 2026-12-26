@@ -19,7 +19,7 @@ never counts as a person's approval. Routine traffic (sync, the file provider, t
 device's [key-backup grant](#key-backup-grants)) never asks for one.
 
 A few actions need a fresh approval by a person: the step-up families (their contract entries carry `step_up`,
-see [WebSocket Protocol](/reference/ws-protocol)). There are two exceptions on a paired device, both only for a
+see [WebSocket Protocol](/reference/ws-protocol)). There are three exceptions on a paired device, all only for a
 full-access device connected directly (not scoped, not through the relay), which is trusted for them by its device key,
 so only the account's permissions decide, with no approval:
 
@@ -27,7 +27,11 @@ so only the account's permissions decide, with no approval:
 - three [opaque copy](/mirroring/opaque-copies) actions, by name, not their families: offering a vault
   (`mirror.opaque.offer`), ending a copy with its removal (`mirror.opaque.end` with `remove_copy`) and removing a copy
   held here (`mirror.opaque.remove`). The recovery cooldown still holds the offer back. Every other `keys` and
-  `data.destroy` action (a keyed mirror, deleting a vault, key export, recovery) still needs an approval.
+  `data.destroy` action (a keyed mirror, deleting a vault, key export, recovery) still needs an approval;
+- the server's email settings (`email.config.update`), also by name, for an account that may change settings. The
+  recovery cooldown holds them back. A new `email.resend.endpoint` still needs an approval, because the stored API key is
+  sent there, and so does every other setting, including the same email settings through `settings.update`. A client finds
+  this behind the capability `email.settings.device`.
 
 Each such operation is audited as `auth.stepup.grant` with `method: device_session`. For anything else a command on a
 paired device's session answers `step_up_required` with `methods` saying how this device can get it approved:
