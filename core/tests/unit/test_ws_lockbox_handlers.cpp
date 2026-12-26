@@ -322,6 +322,17 @@ TEST_F(WsLockboxHandlers, ChangesArePushedToEverySignedInSessionOfTheOwnerDevice
     EXPECT_EQ(pushes[1].second.at("data").at("state"), "revoked");
 }
 
+// Every command of a console session caches it again: a change still reaches it once.
+TEST_F(WsLockboxHandlers, AChangeIsPushedOnceToASessionThatHasSentManyCommands) {
+    options.observer = std::make_shared<PushObserver>();
+    const auto console = consoleSession();
+    for (int i = 0; i < 20; ++i) runtime::Deps::get().sessionManager->cache(console);
+
+    (void)Lockboxes::create(consoleCreate(), console);
+    ASSERT_EQ(pushes.size(), 1u);
+    EXPECT_EQ(pushes[0].first, console);
+}
+
 TEST(WsLockboxAudit, ChainEntriesCarryTheSubmitterAddressAndNeverValues) {
     const auto [seal, sealLine] = ChainAudit::entryFor({.action = "lockbox.seal",
                                                         .lockbox_id = "00000000-0000-4000-8000-000000000001",

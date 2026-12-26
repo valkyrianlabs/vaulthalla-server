@@ -16,12 +16,14 @@
 #include <nlohmann/json.hpp>
 #include <paths.h>
 
+#include <algorithm>
 #include <chrono>
 #include <iostream>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace vh::auth::session::test_assurance {
 
@@ -310,6 +312,27 @@ TEST_F(SessionAssuranceDb, SigningOutEveryOtherSessionKeepsTheCurrentOne) {
     EXPECT_EQ(protocols::ws::handler::Auth::revokeSessions(json{{"id", id}}, here).at("revoked"), 1);
     EXPECT_FALSE(httpLaneAccepts(cookieOf(here)));
     EXPECT_TRUE(here->closing());
+}
+
+// Signed in from the cookie or the password, a socket is in its account's list once, whatever it sends, until it closes.
+TEST_F(SessionAssuranceDb, ASocketIsListedOnceForItsAccountUntilItCloses) {
+    const auto socket = connect();
+    login(alice, socket);
+    const auto rehydrated = connect(cookieOf(socket));
+    ASSERT_TRUE(rehydrated->user);
+    for (int i = 0; i < 20; ++i)
+        for (const auto& s : {socket, rehydrated})
+            ASSERT_TRUE(sessions().validate(s, s->tokens->accessToken->rawToken));
+
+    const auto listed = sessions().getSessionsByUserId(alice->id);
+    EXPECT_EQ(listed.size(), 2u);
+    EXPECT_EQ(std::ranges::count(listed, socket), 1);
+    EXPECT_EQ(std::ranges::count(listed, rehydrated), 1);
+
+    rehydrated->close();
+    EXPECT_EQ(sessions().getSessionsByUserId(alice->id), std::vector<SessionPtr>{socket});
+    socket->close();
+    EXPECT_TRUE(sessions().getSessionsByUserId(alice->id).empty());
 }
 
 // Every tab of a browser holds the same refresh cookie, so signing out in one of them ends the sign-in in all of them:

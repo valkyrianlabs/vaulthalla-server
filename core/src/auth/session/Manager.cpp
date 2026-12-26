@@ -300,8 +300,14 @@ void Manager::cache(const std::shared_ptr<Session>& session) {
     reindexHumanRefreshTokenLocked(session, std::nullopt);
     reindexShareRefreshTokenLocked(session, std::nullopt);
 
-    if (session->user)
-        sessionsByUserId_.emplace(session->user->id, session);
+    // Each session once, under its current user: this runs on every command, and pushes to an account go to every entry.
+    const auto user = session->user;
+    if (user) {
+        const auto [begin, end] = sessionsByUserId_.equal_range(user->id);
+        if (std::any_of(begin, end, [&](const auto& entry) { return entry.second == session; })) return;
+    }
+    std::erase_if(sessionsByUserId_, [&](const auto& entry) { return entry.second == session; });
+    if (user) sessionsByUserId_.emplace(user->id, session);
 }
 
 void Manager::eraseSessionIndexesLocked(

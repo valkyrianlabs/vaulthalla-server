@@ -1,9 +1,10 @@
 #pragma once
 
 // A Vaulthalla Desktop stand-in for tests: a P-256 client identity and a websocket client over TLS 1.3 speaking the ws
-// envelope to the device listener. Every operation is async with a deadline (io_context::run_for), so a test never
+// envelope to the device listener. Every operation is async with a deadline (client_deadline.hpp), so a test never
 // hangs on a listener that misbehaves.
 
+#include "client_deadline.hpp"
 #include "device/Crypto.hpp"
 #include "device/ServerIdentity.hpp"
 
@@ -148,11 +149,7 @@ public:
 private:
     using Ws = beast::websocket::stream<ssl::stream<tcp::socket>>;
 
-    bool run(const std::chrono::milliseconds timeout = std::chrono::seconds(10)) {
-        ioc_.restart();
-        ioc_.run_for(timeout);
-        return ioc_.stopped();
-    }
+    bool run() { return runToDeadline(ioc_, beast::get_lowest_layer(*ws_)); }
 
     bool send(const std::string& text) {
         bool ok = false;
@@ -231,11 +228,7 @@ public:
     }
 
 private:
-    bool run(const std::chrono::milliseconds timeout = std::chrono::seconds(20)) {
-        ioc_.restart();
-        ioc_.run_for(timeout);
-        return ioc_.stopped();
-    }
+    bool run() { return runToDeadline(ioc_, beast::get_lowest_layer(*stream_)); }
 
     uint16_t port_;
     asio::io_context ioc_;

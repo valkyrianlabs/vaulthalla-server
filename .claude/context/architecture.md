@@ -1227,6 +1227,8 @@ invalidates and closes every live socket holding them (the caller's after its re
 cookie on the next request. `auth.logout` ends the whole sign-in the same way (`Manager::signOut`: the row, then every
 other tab's socket; the asking socket stays open for its answer). `tryRehydrate` reads the row once more after caching a
 socket and refuses the handshake when the sign-in ended meanwhile: a tab that was opening is in nobody's list of sockets.
+`Manager::cache` runs on every validated command and lists a socket once, under its current user:
+`auth.approval.pending` and `lockbox.changed` are pushed to every entry of `getSessionsByUserId`.
 Console: Account › Security › Sessions (`web/src/features/account/SessionsPanel.tsx`).
 Tabs on the sign-in page each get their own cookie (the last handshake's wins), so the console's `login()` reconnects
 first (`WsClient.reconnect`): the socket that signs in is the one that set the browser's current cookie, and a
