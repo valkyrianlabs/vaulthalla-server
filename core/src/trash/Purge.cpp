@@ -1,5 +1,6 @@
 #include "trash/Purge.hpp"
 
+#include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/File.hpp"
@@ -180,7 +181,7 @@ bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote
 
 void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const std::string& path) {
     using namespace purge_detail;
-    if (engine.opaqueLayout() || !engine.vault) return;
+    if (engine.opaqueLayout() || !engine.vault || !db::Transactions::dbPool_) return;   // (no database: a unit test)
     const auto waiting = Q::waitingAt(engine.vault->id, path);
     if (waiting.empty()) return;
     std::shared_ptr<fs::model::File> indexed;
