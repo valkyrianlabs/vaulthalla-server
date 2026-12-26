@@ -37,7 +37,8 @@ std::vector<WsModel> trashModels() {
                              uinteger("low_below_bytes"), boolean("low").desc("Less is free than low_below_bytes: the oldest "
                                                                               "files leave the trash early.")})
              .nullable().desc("The disk with the vaults' files. null: it doesn't say."),
-         uinteger("files"), uinteger("bytes"), uinteger("here_bytes").desc("What the trash takes of the disk."),
+         uinteger("files"), uinteger("bytes"), uinteger("here_bytes").desc("What the trash takes of the disk, with that of "
+                                                                                    "deleted vaults that can still be restored."),
          uinteger("bucket_bytes").desc("What it takes in all buckets, which bill it."),
          objectArray("vaults", "",
                      {uinteger("vault_id"), str("name"), uinteger("files"), uinteger("bytes"), uinteger("here_bytes"),

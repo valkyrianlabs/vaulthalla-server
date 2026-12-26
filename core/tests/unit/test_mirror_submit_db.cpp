@@ -32,6 +32,7 @@
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "recovery/local/Versions.hpp"
 #include "sync/Local.hpp"
+#include "sync/model/Event.hpp"
 #include "trash/Purge.hpp"
 #include "trash/Room.hpp"
 
@@ -1157,6 +1158,10 @@ TEST_F(MirrorSubmitDbTest, TheTrashOfAMirrorIsItsCoresAndHoldsTheContentHereToo)
 
 // A copy here of what the core's trash holds is the first to go when this disk is low, and comes from the core again.
 TEST_F(MirrorSubmitDbTest, OnALowDiskTheCopiesOfTheCoresTrashGoFirstAndComeBackFromTheCore) {
+    db::Transactions::exec("mirror_submit::over", [](pqxx::work& txn) {   // a disk's trash is that of all vaults, earlier tests' too
+        db::query::mirror::Log::markMirrorLocal(txn);
+        txn.exec("UPDATE files_trashed SET deleted_at = CURRENT_TIMESTAMP WHERE deleted_at IS NULL");
+    });
     auto s = begin([](const EnginePtr& e) {
         write(e, "/back.txt", "comes back");
         write(e, "/stays.txt", "stays");
@@ -1177,7 +1182,10 @@ TEST_F(MirrorSubmitDbTest, OnALowDiskTheCopiesOfTheCoresTrashGoFirstAndComeBackF
         const uintmax_t free = (10ULL << 30) - held(s.mirrorId);   // a tenth, or a byte less
         return std::filesystem::space_info{.capacity = 100ULL << 30, .free = free, .available = free};
     });
-    trash::expire(*runtime::Deps::get().storageManager->getEngine(s.mirrorId));
+    // As its pass does: another server ends these files, this one only its copies of them.
+    const auto pass = std::make_shared<sync::Local>(runtime::Deps::get().storageManager->getEngine(s.mirrorId));
+    pass->event = std::make_shared<sync::model::Event>();
+    pass->processSharedOps();
     trash::setDiskForTesting([] {
         return std::filesystem::space_info{.capacity = 1ULL << 40, .free = 1ULL << 39, .available = 1ULL << 39};
     });

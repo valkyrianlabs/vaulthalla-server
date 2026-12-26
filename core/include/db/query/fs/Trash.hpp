@@ -75,7 +75,7 @@ public:
     struct Held {
         uint32_t id{}, vault_id{};
         int64_t blob_id{};
-        std::string storage_name;           // the content's file (recovery::store::blobPath)
+        std::string storage_name, alias;    // the content's file, and its vault's (recovery::store::blobPath)
         uint64_t bytes{};                   // of the content here, sealed
         bool shared{false};                 // a snapshot or an earlier version keeps that content too
         bool by_sync{false};                // sync took the file away or put another in its place, no person did
@@ -83,6 +83,8 @@ public:
         int64_t age_seconds{};
     };
     [[nodiscard]] static std::vector<Held> heldHere(std::optional<uint32_t> vaultId);
+    // A snapshot or an earlier version keeps this generation: the trash takes no room of its own for it.
+    [[nodiscard]] static bool keptByVersion(uint32_t vaultId, const std::string& iv, unsigned int keyVersion);
 
     struct Usage {
         uint64_t files{}, bytes{};          // what waits

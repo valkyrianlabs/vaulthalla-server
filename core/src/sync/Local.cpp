@@ -31,6 +31,7 @@
 #include "sync/rotation/Runtime.hpp"
 #include "storage/s3/Controller.hpp"
 #include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/query/sync/TrashPurge.hpp"
@@ -159,7 +160,11 @@ void Local::processSharedOps() {
     // its core's log says (design/peers/mirror.md "Background work on the mirror"): none of this pass's jobs that
     // change content run here (the at-rest repair re-seals files, the trash purge, key rotation). A file re-sealed here
     // would carry a generation the core never wrote, and the next group naming it would stop the vault as diverged.
-    if (engine && engine->vault && vh::rbac::mirrored::find(engine->vault->id)) return;
+    // What its trash holds here is only a copy, though, and gives way on this server's disk like any other.
+    if (engine && engine->vault && vh::rbac::mirrored::find(engine->vault->id)) {
+        vh::trash::keepWithinLimits(*engine);
+        return;
+    }
 
     const std::vector<NamedOp> ops = {
         {"repairAtRest", [this]{ repairAtRestOnce(); }},

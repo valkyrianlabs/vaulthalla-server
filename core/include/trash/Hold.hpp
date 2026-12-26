@@ -40,6 +40,11 @@ struct How {
     bool by_program{false};                  // the mounted drive or the S3 gateway: nobody was asked
 };
 
+// The trash takes no room of its own for the file's content: a snapshot or an earlier version keeps it, or will.
+[[nodiscard]] bool needsNoRoom(const storage::Engine& engine, const fs::model::File& file);
+// It isn't on this disk, needs no room, or a bucket provably holds it: deleting it can be undone whatever the trash may take.
+[[nodiscard]] bool isKeptElsewhere(const storage::Engine& engine, const fs::model::File& file);
+
 // Whoever takes a file away calls, under the file's content lock with the row re-read:
 //
 //     auto hold = trash::Hold::stage(engine, row, how); // the bytes, before the transaction; throws: nothing is deleted

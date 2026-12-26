@@ -83,12 +83,13 @@ disk (`5%`) or a size (`200GB`), and one vault can have a lower limit of its own
 When it is full, the oldest files go first, whatever time they have left.
 
 A file larger than the limit is not kept. The console, `vh` and Desktop say so before you delete it: this can't be undone.
-If a bucket of the vault holds the file, it waits there instead.
+If a bucket of the vault holds the file, it waits there instead. A file whose content an
+[earlier version or a snapshot](/vaults/recovery) keeps takes no room in the trash and has no limit.
 
 You see the trash as a figure of its own in Health > Storage, on each vault's page and with `vh trash server`, with a
 button to empty it. It is never counted as a part of your files. What waits in a bucket is shown too, because your provider
 bills it as before. It has no size limit there and goes when its time is over. Files in the trash of a vault with a quota
-count toward that quota.
+count toward that quota. The trash of a deleted vault that can still be restored counts toward the server's limit.
 
 ## When The Disk Is Low
 

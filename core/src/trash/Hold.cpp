@@ -10,6 +10,8 @@
 #include "log/Redact.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
+#include "recovery/local/Versions.hpp"
+#include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -29,6 +31,20 @@ namespace vh::trash {
 namespace hold_detail {
 
 using TrashQuery = db::query::fs::Trash;
+
+// A bucket provably holds the file's content.
+bool isInBucket(const storage::Engine& engine, const fs::model::File& file) {
+    const auto* cloud = dynamic_cast<const storage::CloudEngine*>(&engine);
+    if (!cloud) return false;
+    const auto as = std::make_shared<fs::model::file::Trashed>();
+    as->id = file.id;
+    as->vault_id = engine.vault->id;
+    as->path = file.path;
+    as->object_uid = file.object_uid;
+    as->encryption_iv = file.encryption_iv;
+    as->encrypted_with_key_version = file.encrypted_with_key_version;
+    return !provenInBucket(*cloud, {as}).empty();
+}
 
 }
 
@@ -52,6 +68,18 @@ Keep keepOf(const storage::Engine& engine) {
     return keepWith(engine, engine.vault ? db::query::fs::Trash::setting(engine.vault->id).keep_seconds : std::nullopt);
 }
 
+bool needsNoRoom(const storage::Engine& engine, const fs::model::File& file) {
+    if (!engine.vault || file.encryption_iv.empty()) return false;
+    if (!mirror::access::held(engine.vault->id) && recovery::local::versioningPolicy(engine.vault->id).enabled) return true;
+    return hold_detail::TrashQuery::keptByVersion(engine.vault->id, file.encryption_iv, file.encrypted_with_key_version);
+}
+
+bool isKeptElsewhere(const storage::Engine& engine, const fs::model::File& file) {
+    std::error_code ec;
+    return !std::filesystem::is_regular_file(file.backing_path, ec) || needsNoRoom(engine, file) ||
+           hold_detail::isInBucket(engine, file);
+}
+
 Hold Hold::stage(const storage::Engine& engine, const fs::model::File& file, const How& how) {
     Hold h;
     h.how_ = how;
@@ -68,7 +96,10 @@ Hold Hold::stage(const storage::Engine& engine, const fs::model::File& file, con
     const auto bytes = file.backing_path.empty() || !std::filesystem::is_regular_file(file.backing_path, ec)
                            ? 0 : std::filesystem::file_size(file.backing_path, ec);
     if (ec || bytes == 0) return h;
-    switch (makeRoomInTrash(engine, bytes, !h.copy_ && how.cause == "sync" && syncReplaces(engine))) {
+    const auto fits = needsNoRoom(engine, file) ? Fits::Yes
+        : makeRoomInTrash(engine, bytes, !h.copy_ && how.cause == "sync" && syncReplaces(engine),
+                          [&] { return h.copy_ || hold_detail::isInBucket(engine, file); });
+    switch (fits) {
     case Fits::Yes: break;
     case Fits::TooLarge:
         h.too_large_ = true;
@@ -139,10 +170,10 @@ void Hold::endIfNowhere() const noexcept {
     try {
         for (const auto& row : hold_detail::TrashQuery::waitingAt(vault_.id, file_->path.generic_string())) {
             if (row->object_uid != file_->object_uid || row->blob_id) continue;
-            if (!whereabouts(*engine_, {row}).at(row->id).any())
-                (void)hold_detail::TrashQuery::empty({row->id}, hold_detail::TrashQuery::Why::Size);
-            log::Registry::audit()->info("[trash] vault {}: {} is larger than the trash may be, and is not kept on this server",
-                                         vault_.id, log::file(row->id, file_->path));
+            if (whereabouts(*engine_, {row}).at(row->id).any()) break;
+            (void)hold_detail::TrashQuery::empty({row->id}, hold_detail::TrashQuery::Why::Size);
+            log::Registry::audit()->info("[trash] vault {}: {} is larger than the trash may be, and is not kept", vault_.id,
+                                         log::file(row->id, file_->path));
             break;
         }
     } catch (const std::exception& e) {

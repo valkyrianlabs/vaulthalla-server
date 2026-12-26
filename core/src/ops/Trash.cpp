@@ -32,6 +32,7 @@
 #include "trash/Purge.hpp"
 #include "trash/Restore.hpp"
 #include "trash/Room.hpp"
+#include "vault/Content.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
@@ -215,21 +216,6 @@ std::string overText(const uint64_t over, const std::string& whose, const uint64
                        "undone.", whose, size(limit + over), size(limit), size(over));
 }
 
-// A file that isn't on this disk, or whose content a bucket holds too: the trash needs no room for it here.
-bool keptElsewhere(const vh::storage::Engine& engine, const vh::fs::model::File& file) {
-    std::error_code ec;
-    if (!std::filesystem::is_regular_file(file.backing_path, ec)) return true;
-    const auto* cloud = dynamic_cast<const vh::storage::CloudEngine*>(&engine);
-    if (!cloud) return false;
-    const auto as = std::make_shared<vh::fs::model::file::Trashed>();
-    as->id = file.id;
-    as->path = file.path;
-    as->object_uid = file.object_uid;
-    as->encryption_iv = file.encryption_iv;
-    as->encrypted_with_key_version = file.encrypted_with_key_version;
-    return !vh::trash::provenInBucket(*cloud, {as}).empty();
-}
-
 void record(const Actor& actor, const EnginePtr& engine, const char* action, nlohmann::json details, const std::string& text) {
     vh::audit::record({.action = action, .actor_id = actor->id, .actor = actor->name(), .vault_id = engine->vault->id,
                        .entry_id = std::nullopt, .details = std::move(details)}, "[trash] " + actor->name() + " " + text);
@@ -317,7 +303,13 @@ Check check(const Actor& actor, const uint32_t vaultId, const std::vector<std::s
     }
     out.seconds = vh::trash::keepOf(*engine).time.count();
     const auto largest = out.seconds ? vh::trash::largestThatFits(*engine) : std::nullopt;
-    const auto files = d::Q::filesAt(vaultId, at, largest.value_or(std::numeric_limits<int64_t>::max()));
+    // The limit is for sealed bytes, the files' sizes are plain: near it the file on the disk says which it is.
+    const auto surely = [&]() -> uint64_t {
+        if (!largest) return std::numeric_limits<int64_t>::max();
+        const auto more = vh::vault::content::newSealedSize(*largest) - *largest;
+        return *largest - std::min<uint64_t>(*largest, more);
+    }();
+    const auto files = d::Q::filesAt(vaultId, at, surely);
     out.files = files.files;
     if (out.seconds == 0) {
         out.undo = false;
@@ -326,11 +318,16 @@ Check check(const Actor& actor, const uint32_t vaultId, const std::vector<std::s
     }
     std::string name;
     out.too_large = files.larger - files.large.size();
-    for (const auto id : files.large)
-        if (const auto file = vh::db::query::fs::File::getFileById(id); file && !d::keptElsewhere(*engine, *file)) {
-            ++out.too_large;
-            name = fmt::format("{} ({})", file->name, d::size(file->size_bytes));
-        }
+    for (const auto id : files.large) {
+        const auto file = vh::db::query::fs::File::getFileById(id);
+        if (!file || vh::trash::isKeptElsewhere(*engine, *file)) continue;
+        std::error_code ec;
+        if (const auto sealed = std::filesystem::file_size(file->backing_path, ec); !ec && sealed <= *largest) continue;
+        ++out.too_large;
+        // By its name only when the caller named it: below a folder there may be what they can't see.
+        name = std::ranges::contains(at, file->path.generic_string()) ? fmt::format("{} ({})", file->name, d::size(file->size_bytes))
+                                                                     : std::string("The file in it");
+    }
     const auto time = d::words(out.seconds);
     const auto limit = d::size(largest.value_or(0));
     const bool bucket = std::dynamic_pointer_cast<vh::storage::CloudEngine>(engine) != nullptr;
@@ -380,10 +377,10 @@ Server server(const Actor& actor) {
         for (const auto& [_, at] : vh::trash::whereabouts(*engine, d::Q::waiting(id))) v.bucket_bytes += at.bucket_bytes;
         out.files += v.files;
         out.bytes += v.bytes;
-        out.here_bytes += v.here_bytes;
         out.bucket_bytes += v.bucket_bytes;
         out.vaults.push_back(std::move(v));
     }
+    out.here_bytes = d::Q::hereBytes(std::nullopt);   // with that of deleted vaults that can be restored: the limit counts it
     std::ranges::sort(out.vaults, [](const auto& a, const auto& b) {
         return std::tie(b.here_bytes, b.bytes, a.id) < std::tie(a.here_bytes, a.bytes, b.id);
     });

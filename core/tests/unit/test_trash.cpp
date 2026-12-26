@@ -24,6 +24,7 @@
 #include "trash/Purge.hpp"
 #include "trash/Room.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/Retention.hpp"
 
 #include <paths.h>
 
@@ -853,6 +854,120 @@ TEST_F(TrashTest, OnALowDiskWhatSyncTookAwayStaysForItsHourAndSyncWaits) {
     trash::expire(*v.engine);
     EXPECT_FALSE(inTrash(v.id(), "/sync"));
     EXPECT_NO_THROW(trash::requireRoomForSync(*v.engine)) << "nothing is left that it could wait for";
+}
+
+// Some file systems show freed space only later: until then it isn't freed a second time.
+TEST_F(TrashTest, SpaceThatIsStillComingIsNotFreedAgain) {
+    server("24h", "off", "10%");
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    for (const auto* p : {"/1", "/2", "/3"}) {
+        put(engine, p, megabyte());
+        del(engine, p);
+        age(id, "1 minute");
+    }
+    disk([] { return (10ULL << 30) - kMegabyte / 2; });   // whatever goes
+    for (int i = 0; i < 3; ++i) trash::keepWithinLimits(*engine);
+    EXPECT_FALSE(inTrash(id, "/1"));
+    EXPECT_TRUE(inTrash(id, "/2"));
+    EXPECT_TRUE(inTrash(id, "/3"));
+}
+
+// What a bucket has as well makes room only from other such copies.
+TEST_F(TrashTest, ACopyOfWhatABucketHoldsPushesNoLastCopyOut) {
+    server("24h", "3MB");
+    const auto local = localVault();
+    for (const auto* p : {"/1", "/2"}) {
+        put(local, p, megabyte());
+        del(local, p);
+    }
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, true);
+    put(v.engine, "/sent", megabyte());
+    run<sync::Cloud>(v.engine);
+    db::Transactions::exec("test_trash::verified", [&](pqxx::work& txn) {
+        txn.exec("UPDATE remote_object_index SET verified = true WHERE vault_id = $1", pqxx::params{v.id()});
+    });
+    del(v.engine, "/sent");
+    EXPECT_TRUE(inTrash(local->vault->id, "/1"));
+    EXPECT_TRUE(inTrash(local->vault->id, "/2"));
+    ASSERT_TRUE(inTrash(v.id(), "/sent"));
+    EXPECT_EQ(held(v.engine), 0u) << "it waits in its bucket";
+    EXPECT_EQ(back(v.id(), "/sent").restored_to, "/sent");
+    put(v.engine, "/unsent", megabyte());
+    del(v.engine, "/unsent");
+    EXPECT_FALSE(inTrash(local->vault->id, "/1")) << "a last copy is worth as much as another";
+    EXPECT_TRUE(inTrash(v.id(), "/unsent"));
+}
+
+// The trash of a deleted vault that can be restored takes the same disk, counts, and gives way like any other.
+TEST_F(TrashTest, ADeletedVaultsTrashDoesNotBlockTheOthers) {
+    server("24h", "3MB");
+    const auto gone = localVault(), engine = localVault();
+    const auto was = gone->vault->id;
+    for (const auto* p : {"/1", "/2"}) {
+        put(gone, p, megabyte());
+        del(gone, p);
+        age(was, "1 minute");
+    }
+    (void)vault::retention::schedule(was, superUser->id, false, false);
+    EXPECT_GE(ops::trash::server(superUser).here_bytes, 2 * kMegabyte);
+    put(engine, "/mine", megabyte());
+    EXPECT_TRUE(ops::trash::check(superUser, engine->vault->id, {"/mine"}).undo);
+    del(engine, "/mine");
+    EXPECT_TRUE(inTrash(engine->vault->id, "/mine"));
+    EXPECT_FALSE(inTrash(was, "/1"));
+    EXPECT_TRUE(inTrash(was, "/2"));
+    ASSERT_TRUE(vault::retention::restore(was));
+    EXPECT_EQ(back(was, "/2").restored_to, "/2");
+}
+
+// An earlier version keeps the content already: the trash takes no room for it, and the size limit has no say.
+TEST_F(TrashTest, WhatAnEarlierVersionKeepsNeedsNoRoom) {
+    server("24h", "2MB");
+    const auto other = localVault(), engine = localVault();
+    const auto id = engine->vault->id;
+    put(other, "/last", megabyte());
+    del(other, "/last");
+    db::Transactions::exec("test_trash::versioning", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO vault_recovery_policy (vault_id, local_versioning) VALUES ($1, true) "
+                 "ON CONFLICT (vault_id) DO UPDATE SET local_versioning = true", pqxx::params{id});
+    });
+    recovery::local::invalidatePolicy(id);
+    const auto large = megabyte() + megabyte() + megabyte();
+    put(engine, "/large", large);
+    EXPECT_TRUE(ops::trash::check(superUser, id, {"/large"}).undo);
+    del(engine, "/large");
+    EXPECT_TRUE(inTrash(other->vault->id, "/last"));
+    ASSERT_TRUE(inTrash(id, "/large"));
+    EXPECT_EQ(ops::trash::list(superUser, id).here_bytes, 0u);
+    EXPECT_EQ(back(id, "/large").restored_to, "/large");
+    EXPECT_EQ(body(engine, "/large"), large);
+}
+
+// The limit is for what lies on the disk, sealed: a file just below it in plain bytes is above it.
+TEST_F(TrashTest, TheQuestionWeighsAFileAsTheTrashDoes) {
+    server("24h", "2MB");
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    put(engine, "/edge", std::string(2 * kMegabyte - 8, 'x'));
+    ASSERT_GT(sfs::file_size(db::query::fs::File::getFileByPath(id, "/edge")->backing_path), 2 * kMegabyte);
+    EXPECT_FALSE(ops::trash::check(superUser, id, {"/edge"}).undo);
+    del(engine, "/edge");
+    EXPECT_FALSE(inTrash(id, "/edge"));
+}
+
+// ---- who may know ----
+
+TEST_F(TrashTest, TheQuestionNamesNoFileTheCallerDidNotName) {
+    server("24h", "2MB");
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    engine->mkdir("/shared", superUser);
+    put(engine, "/shared/offer.pdf", megabyte() + megabyte() + megabyte());
+    const auto folder = ops::trash::check(superUser, id, {"/shared"});
+    EXPECT_FALSE(folder.undo);
+    EXPECT_EQ(folder.text.find("offer"), std::string::npos) << folder.text;
+    EXPECT_NE(ops::trash::check(superUser, id, {"/shared/offer.pdf"}).text.find("offer.pdf"), std::string::npos);
 }
 
 // ---- the server's setting ----

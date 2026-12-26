@@ -229,16 +229,25 @@ std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) 
             txn.exec(fmt::format("SELECT t.id, t.vault_id, b.id, b.storage_name, b.cipher_bytes, NOT ({}), t.cause = 'sync', "
                                  "  COALESCE((SELECT m.role FROM mirror_vault m WHERE m.vault_id = t.vault_id "
                                  "            AND m.role IN ('mirror', 'orphaned')), ''), "
-                                 "  extract(epoch FROM CURRENT_TIMESTAMP - t.held_since)::bigint "
-                                 "FROM files_trashed t JOIN recovery_blob b ON b.id = t.blob_id "
+                                 "  extract(epoch FROM CURRENT_TIMESTAMP - t.held_since)::bigint, rtrim(v.mount_point) "
+                                 "FROM files_trashed t JOIN recovery_blob b ON b.id = t.blob_id JOIN vault v ON v.id = t.vault_id "
                                  "WHERE {} AND ($1::int IS NULL OR t.vault_id = $1) ORDER BY t.held_since, t.id",
                                  trash_detail::kNothingElseKeeps, trash_detail::kWaits),
                      pqxx::params{vaultId}),
             [](const pqxx::row_ref r) {
                 return Held{.id = r[0].as<uint32_t>(), .vault_id = r[1].as<uint32_t>(), .blob_id = r[2].as<int64_t>(),
-                            .storage_name = r[3].as<std::string>(), .bytes = r[4].as<uint64_t>(), .shared = r[5].as<bool>(),
+                            .storage_name = r[3].as<std::string>(), .alias = r[9].as<std::string>(), .bytes = r[4].as<uint64_t>(), .shared = r[5].as<bool>(),
                             .by_sync = r[6].as<bool>(), .role = r[7].as<std::string>(), .age_seconds = r[8].as<int64_t>()};
             });
+    });
+}
+
+bool Trash::keptByVersion(const uint32_t vaultId, const std::string& iv, const unsigned int keyVersion) {
+    if (iv.empty()) return false;
+    return Transactions::read("Trash::keptByVersion", [&](pqxx::transaction_base& txn) {
+        return txn.exec("SELECT EXISTS (SELECT 1 FROM recovery_blob b JOIN file_versions v ON v.blob_id = b.id "
+                        "WHERE b.vault_id = $1 AND b.encryption_iv = $2 AND b.key_version = $3)",
+                        pqxx::params{vaultId, iv, keyVersion}).one_field().as<bool>();
     });
 }
 

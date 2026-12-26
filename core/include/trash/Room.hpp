@@ -33,12 +33,14 @@ struct Limits {
 
 enum class Fits {
     Yes,
-    TooLarge,    // larger than the trash may be: it can't be kept
+    TooLarge,    // larger than the trash may be, or a copy for which no other copy makes room: it isn't kept
     Later,       // sync's own, and the trash is full of what sync did within the hour
 };
 // Before a file of this many (sealed) bytes goes into the vault's trash: what has to go for it goes. One of sync's own that
-// is larger than the whole limit fits once nothing else of sync's is in the way: it is kept for its hour.
-[[nodiscard]] Fits makeRoomInTrash(const storage::Engine& engine, uintmax_t bytes, bool bySync);
+// is larger than the whole limit fits once nothing else of sync's is in the way: it is kept for its hour. `elsewhere` (asked
+// only in a full trash): the content is somewhere else too, so nothing but other such copies goes for it, or it isn't kept here.
+[[nodiscard]] Fits makeRoomInTrash(const storage::Engine& engine, uintmax_t bytes, bool bySync,
+                                   const std::function<bool()>& elsewhere = {});
 
 // The largest file that would be kept now when a person deletes it; nullopt: any.
 [[nodiscard]] std::optional<uintmax_t> largestThatFits(const storage::Engine& engine);

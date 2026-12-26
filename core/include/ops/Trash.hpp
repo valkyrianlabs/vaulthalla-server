@@ -72,7 +72,8 @@ struct Server {
     };
     std::optional<DiskSpace> disk{};                // none: it doesn't say
     uint64_t files{}, bytes{};
-    uint64_t here_bytes{};                          // of the disk: used_bytes has them in it
+    uint64_t here_bytes{};                          // of the disk (used_bytes has them in it), also of deleted vaults that can
+                                                    // be restored, which aren't in `vaults`
     uint64_t bucket_bytes{};                        // in all buckets, which bill them
     struct Vault {
         uint32_t id{};

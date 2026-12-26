@@ -86,9 +86,15 @@ Buckets have no size limit: they follow the time, and their figure is shown.
   (`Hold::stage`), `keepWithinLimits` with every pass. `TooLarge`: the content isn't kept, and the row ends at once (`size`)
   unless a bucket has it (`Hold::endIfNowhere`). `ops::trash::check` told whoever deletes it before, in the server's words.
 - **Low disk**: while less than `low_space` is free, every pass lets the oldest go, whatever their time and the trash's size,
-  until there is enough or nothing is left. `disk()` measures the real disk below `paths::getBackingPath()`, never a quota.
+  as much as is missing. One round a pass, and what it freed isn't freed again for a minute while the disk doesn't show it yet
+  (`stillComing`): some file systems give space back later, and a loop would empty everything. A linked server's vault has no
+  trash jobs of its own, so its pass calls `keepWithinLimits` alone (`Local::processSharedOps`). `disk()` measures the real disk below `paths::getBackingPath()`, never a quota.
 - **Order**: copies of content that is somewhere else too (a bucket, proven: index row verified, same generation, readable; or
   the server in charge of a mirrored vault), whose files stay restorable. Then whole entries, oldest first, of any vault.
+- **What needs no room, or no last copy's room**: content that a snapshot or version keeps isn't weighed at all
+  (`needsNoRoom`). Content that is somewhere else too makes room only from other such copies, and else isn't kept here: its row
+  waits in its bucket, or with the server in charge.
+- **Deleted vaults** that can still be restored have no engine, but their trash counts and gives way like any other.
 - **Protected**: `cause` sync, younger than an hour, in a `cache` or `sync` vault. Instead of taking it, sync waits: a delete
   throws `SyncStalled` through its task (`Local::processFutures` makes the pass STALLED, not failed), and downloads don't start
   (`requireRoomForSync`). One file of sync's larger than the whole limit is kept for its hour when nothing of sync's is in the way.
