@@ -21,6 +21,7 @@
 #include "mirror/start/Start.hpp"
 #include "ops/Error.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -286,13 +287,12 @@ Job start(const Request& request, const std::optional<uint32_t> actorId, const s
         throw ops::Conflict("a vault named '" + name + "' already exists for this owner: choose another name (--name)");
 
     // A second copy needs room for itself: the volume's free space with a margin, and the quota it takes.
-    std::error_code ec;
-    const auto space = std::filesystem::space(vh::paths::getBackingPath(), ec);
+    const auto space = storage::disk::space();
     const auto need = p.sealed_bytes + std::max<uint64_t>(kSpaceMarginFloor, p.sealed_bytes / 10);
-    if (!ec && space.available < need)
+    if (space && space->writable() < need)
         throw ops::Refused("mirror_copy_no_space",
                            fmt::format("the copy needs about {} bytes (its {} sealed bytes and a margin) and the volume "
-                                       "this server keeps vaults on has {} free", need, p.sealed_bytes, space.available));
+                                       "this server keeps vaults on has {} for it", need, p.sealed_bytes, space->writable()));
     if (p.quota > 0 && p.sealed_bytes + storage::Engine::MIN_FREE_SPACE > p.quota)
         throw ops::Refused("mirror_copy_no_space",
                            fmt::format("the copy takes the held vault's quota ({} bytes), which can't hold its {} "

@@ -217,7 +217,7 @@ WorkingCopyHooks runtimeHooks() {
                     throw std::runtime_error("its last writer may not create files there any more");
                 const auto created = fs::Filesystem::createFile({.path = last.path.parent_path() / name,
                                                                  .fuse_path = fusePath, .source = content,
-                                                                 .engine = engine, .user = user});
+                                                                 .engine = engine, .user = user, .accepted = true});
                 if (!created) throw std::runtime_error("the file could not be created");
                 log::Registry::fuse()->warn("[WorkingCopies] Inode {} was deleted while it had unsaved changes; they "
                                             "were saved as a new file in vault {}", last.inode.value_or(0),

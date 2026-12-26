@@ -69,6 +69,9 @@ struct Server {
         uint64_t size_bytes{}, used_bytes{}, free_bytes{};
         uint64_t low_below_bytes{};
         bool low{};
+        uint64_t kept_free_bytes{};                 // disk.keep_free: below it nothing new is written
+        bool full{};
+        std::string warning{};                      // what the health finding system.storage.low_disk says; empty: nothing
     };
     std::optional<DiskSpace> disk{};                // none: it doesn't say
     uint64_t files{}, bytes{};

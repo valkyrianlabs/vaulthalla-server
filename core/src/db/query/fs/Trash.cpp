@@ -237,9 +237,18 @@ std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) 
                      pqxx::params{vaultId}),
             [](const pqxx::row_ref r) {
                 return Held{.id = r[0].as<uint32_t>(), .vault_id = r[1].as<uint32_t>(), .blob_id = r[2].as<int64_t>(),
-                            .storage_name = r[3].as<std::string>(), .alias = r[9].as<std::string>(), .bytes = r[4].as<uint64_t>(), .shared = r[5].as<bool>(),
-                            .by_sync = r[6].as<bool>(), .role = r[7].as<std::string>(), .age_seconds = r[8].as<int64_t>()};
+                            .storage_name = r[3].as<std::string>(), .alias = r[9].as<std::string>(), .bytes = r[4].as<uint64_t>(),
+                            .shared = r[5].as<bool>(), .by_sync = r[6].as<bool>(), .role = r[7].as<std::string>(), .age_seconds = r[8].as<int64_t>()};
             });
+    });
+}
+
+Trash::Usage Trash::emptiedForDisk(const std::chrono::seconds within) {
+    return Transactions::read("Trash::emptiedForDisk", [&](pqxx::transaction_base& txn) {
+        const auto r = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0)::bigint FROM files_trashed "
+                                "WHERE emptied_why = 'disk' AND emptied_at > CURRENT_TIMESTAMP - make_interval(secs => $1)",
+                                pqxx::params{static_cast<double>(within.count())}).one_row();
+        return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>()};
     });
 }
 

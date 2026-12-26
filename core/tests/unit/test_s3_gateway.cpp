@@ -38,6 +38,7 @@
 #include "rbac/s3/policy/Evaluator.hpp"
 #include "rbac/role/Admin.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/DiskSpace.hpp"
 #include "UsageManager.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
@@ -2424,6 +2425,50 @@ TEST_F(S3GatewayDbTest, SignedRouteScopeDeniedReturnsS3XmlAccessDenied) {
     EXPECT_EQ(headed.result(), http::status::forbidden);
     EXPECT_TRUE(headed.body().empty());
     EXPECT_FALSE(headed["x-amz-request-id"].empty());
+}
+
+// Below what always stays free (disk.keep_free) an object is refused with a status clients don't retry, and nothing of it stays.
+TEST_F(S3GatewayDbTest, WithoutDiskSpaceAnObjectIsRefusedWithInsufficientStorage) {
+    const auto admin = vh::identities::manager().userByName("admin");
+    ASSERT_TRUE(admin);
+    const std::string bucketName = "full-disk-" + std::to_string(vaultId);
+    vh::db::query::s3::Gateway::bindBucket({.vault_id = vaultId, .bucket_name = bucketName, .api_exclusive = true,
+                                            .mode = "local", .created_by = admin->id});
+    auto secret = vh::protocols::s3::CredentialManager{}.createCredential({
+        .created_by = admin->id,
+        .principal_user_id = admin->id,
+        .name = "full-disk-" + s3gw::uniqueSuffix("credential"),
+        .scope_mode = "vault_allowlist",
+        .description = std::nullopt,
+        .expires_at = std::nullopt,
+        .vault_scopes = {{.credential_id = 0, .vault_id = vaultId, .can_list = true, .can_read = true, .can_write = true,
+                          .can_delete = true, .can_admin = false}}
+    });
+    const vh::protocols::s3::Router router;
+    const auto send = [&](const http::verb verb, const std::string& body = {}) {
+        vh::protocols::s3::Router::Request request{verb, "/" + bucketName + "/full-disk.txt", 11};
+        request.set(http::field::host, "localhost:39000");
+        request.body() = body;
+        request.prepare_payload();
+        s3gw::signRequest(request, secret.credential.access_key, secret.secret_access_key);
+        return router.route(std::move(request));
+    };
+    const auto disk = [](const uint64_t gigabytes) {
+        vh::storage::disk::setSpaceForTesting([gigabytes] {
+            return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = gigabytes << 30, .available = gigabytes << 30};
+        });
+    };
+    disk(4);
+    const auto refused = send(http::verb::put, "body");
+    EXPECT_EQ(refused.result(), http::status::insufficient_storage) << refused.body();
+    EXPECT_NE(refused.body().find("<Code>InsufficientStorage</Code>"), std::string::npos) << refused.body();
+    EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(vaultId, "full-disk.txt"));
+    disk(500);
+    EXPECT_EQ(send(http::verb::put, "body").result(), http::status::ok);
+    disk(4);
+    EXPECT_EQ(send(http::verb::get).body(), "body");
+    EXPECT_EQ(send(http::verb::delete_).result(), http::status::no_content) << "deleting goes on";
+    disk(500);
 }
 
 TEST_F(S3GatewayDbTest, MultipartUploadUsesOpaquePartDirAndCompleteKeepsRoot) {

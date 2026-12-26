@@ -10,6 +10,7 @@
 #include "protocols/s3/Listing.hpp"
 #include "protocols/s3/RequestBody.hpp"
 #include "protocols/s3/Xml.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "db/query/fs/File.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -1135,6 +1136,11 @@ Router::Answer Router::answer(Request&& request, BodyPayload payload) const {
                 http::status::service_unavailable,
                 std::string(request.target())},
             rid);
+    } catch (const storage::disk::Full& e) {
+        // Not 503: clients would send the object again and again.
+        log::Registry::runtime()->warn("[S3Gateway] Refused a write: {}", e.what());
+        return errorResponse(request, S3Error{"InsufficientStorage", "This server has no disk space for new objects",
+                                              http::status::insufficient_storage, std::string(request.target())}, rid);
     } catch (const std::exception& e) {
         log::Registry::runtime()->error("[S3Gateway] Request failed: {}", e.what());
         return errorResponse(request, S3Error{"InternalError", e.what(), http::status::internal_server_error, std::string(request.target())}, rid);

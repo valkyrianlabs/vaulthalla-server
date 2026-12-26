@@ -772,6 +772,24 @@ struct convert<SharingConfig> {
 };
 
 template<>
+struct convert<DiskConfig> {
+    static Node encode(const DiskConfig& rhs) {
+        Node node;
+        node["keep_free"] = rhs.keep_free ? diskShareToString(*rhs.keep_free) : std::string("auto");
+        return node;
+    }
+
+    static bool decode(const Node& node, DiskConfig& rhs) {
+        if (!node.IsMap()) return false;
+        if (node["keep_free"]) {
+            const auto text = node["keep_free"].as<std::string>();
+            rhs.keep_free = text == "auto" ? std::nullopt : std::make_optional(parseDiskShare(text));
+        }
+        return true;
+    }
+};
+
+template<>
 struct convert<TrashConfig> {
     static Node encode(const TrashConfig& rhs) {
         Node node;

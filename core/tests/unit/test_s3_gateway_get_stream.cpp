@@ -20,6 +20,7 @@
 #include "protocols/s3/Session.hpp"
 #include "rbac/identities/User.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 
@@ -619,6 +620,27 @@ TEST_F(S3GatewayGetDbTest, ASessionStreamsOverAKeptConnectionAndEndsAnIdleOne) {
     boost::system::error_code ec;
     EXPECT_EQ(pair.client.read_some(boost::asio::buffer(in), ec), 0u);
     EXPECT_EQ(ec, boost::asio::error::eof) << ec.message();
+}
+
+// Refused by its announced length, before a byte of it takes what stays free for the database.
+TEST_F(S3GatewayGetDbTest, ABodyTheDiskHasNoRoomForIsRefusedBeforeItIsStored) {
+    const auto before = vh::storage::disk::setSpaceForTesting([] {
+        return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = 6ULL << 30, .available = 6ULL << 30};
+    });
+    EXPECT_TRUE(vh::storage::disk::fitsStaged(1ULL << 30));
+    EXPECT_FALSE(vh::storage::disk::fitsStaged(4ULL << 30));
+    s3get::Pair pair;
+    const auto session = std::make_shared<vh::protocols::s3::Session>(std::move(pair.server), std::chrono::milliseconds(500));
+    auto ran = std::async(std::launch::async, [session] { session->run(); });
+    const std::string head = "PUT /" + bucketName + "/huge.bin HTTP/1.1\r\nHost: 127.0.0.1:39000\r\nContent-Length: 4294967296\r\n\r\n";
+    boost::asio::write(pair.client, boost::asio::buffer(head));
+    boost::beast::flat_buffer buffer;
+    s3get::bhttp::response<s3get::bhttp::string_body> answer;
+    s3get::bhttp::read(pair.client, buffer, answer);
+    EXPECT_EQ(answer.result(), s3get::bhttp::status::insufficient_storage) << answer.body();
+    EXPECT_NE(answer.body().find("InsufficientStorage"), std::string::npos) << answer.body();
+    ASSERT_EQ(ran.wait_for(std::chrono::seconds(20)), std::future_status::ready);
+    vh::storage::disk::setSpaceForTesting(before);
 }
 
 TEST_F(S3GatewayGetDbTest, AKeysLastUseIsWrittenOnceAMinuteNotOnceARequest) {

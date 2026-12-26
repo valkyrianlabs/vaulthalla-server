@@ -114,9 +114,9 @@ std::string format(const tr::Server& s) {
     std::string out;
     if (s.disk) {
         out += fmt::format("Disk:   {}, {} used, {} free\n", size(s.disk->size_bytes), size(s.disk->used_bytes), size(s.disk->free_bytes));
+        if (!s.disk->warning.empty()) out += "        " + s.disk->warning + "\n";
         if (s.disk->low)
-            out += fmt::format("        This server is low on disk space (less than {} free), so the oldest files leave the trash early.\n",
-                               size(s.disk->low_below_bytes));
+            out += fmt::format("        The oldest files leave the trash early until {} are free again.\n", size(s.disk->low_below_bytes));
     } else out += "Disk:   not known\n";
     out += fmt::format("Trash:  {} on this disk{}, {} in {}\n", size(s.here_bytes),
                        s.bucket_bytes ? ", " + size(s.bucket_bytes) + " in buckets" : "", count(static_cast<int64_t>(s.files), "file"),

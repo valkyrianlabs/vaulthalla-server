@@ -380,7 +380,7 @@ CommandResult handlePut(const CommandCall& call) {
     } catch (...) {
         return accessFailure(prefix);
     }
-    if (engine->freeSpaceFor(size) < size) return fail(1, prefix, "not enough space in the vault");
+    if (!engine->takes(size, size)) return fail(1, prefix, engine->whyNoRoom(2 * size));   // staged, then sealed beside it
 
     const Slot slot(activePuts, kMaxConcurrentPuts);
     if (!slot) return fail(tx::exitcode::kTempFail, prefix, "too many file transfers in progress; try again shortly");
@@ -445,7 +445,7 @@ CommandResult handlePut(const CommandCall& call) {
         const auto stored = fs::Filesystem::createFile({.path = vaultPath, .fuse_path = fusePath,
                                                         .source = staged.source(), .engine = engine, .user = user,
                                                         .overwrite = static_cast<bool>(existing),
-                                                        .expected_source_id = expectedSource});
+                                                        .expected_source_id = expectedSource, .accepted = true});
         if (!stored) return fail(1, prefix, "the file could not be stored");
         storedId = stored->id;
     } catch (const ::vh::ops::ReadOnly& e) {
