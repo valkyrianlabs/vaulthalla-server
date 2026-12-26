@@ -97,6 +97,9 @@ Event::Event(pqxx::row_ref row)
     , s3_estimated_upload_bytes(as_or_default<std::uint64_t>(row, "s3_estimated_upload_bytes", 0))
     , s3_remote_index_objects(as_or_default<std::uint64_t>(row, "s3_remote_index_objects", 0))
     , s3_archive_downloads_skipped(as_or_default<std::uint64_t>(row, "s3_archive_downloads_skipped", 0))
+    , bucket_put_back(as_or_default<std::uint64_t>(row, "bucket_put_back", 0))
+    , bucket_removed(as_or_default<std::uint64_t>(row, "bucket_removed", 0))
+    , bucket_held(as_or_default<std::uint64_t>(row, "bucket_held", 0))
     , s3_estimated_cost(as_optional_string(row, "s3_estimated_cost"))
     , s3_estimated_cost_currency(as_optional_string(row, "s3_estimated_cost_currency"))
     , s3_price_profile_id(as_optional_string(row, "s3_price_profile_id"))
@@ -439,7 +442,11 @@ pqxx::params Event::getParams() const noexcept {
         local_state_hash,
         remote_state_hash,
 
-        config_hash
+        config_hash,
+
+        bucket_put_back,
+        bucket_removed,
+        bucket_held
     };
 }
 
@@ -491,6 +498,9 @@ void vh::sync::model::to_json(nlohmann::json& j, const std::shared_ptr<Event>& e
         {"s3_estimated_upload_bytes", e->s3_estimated_upload_bytes},
         {"s3_remote_index_objects", e->s3_remote_index_objects},
         {"s3_archive_downloads_skipped", e->s3_archive_downloads_skipped},
+        {"bucket_put_back", e->bucket_put_back},
+        {"bucket_removed", e->bucket_removed},
+        {"bucket_held", e->bucket_held},
         {"s3_estimated_cost", e->s3_estimated_cost ? nlohmann::json(*e->s3_estimated_cost) : nlohmann::json(nullptr)},
         {"s3_estimated_cost_currency", e->s3_estimated_cost_currency ? nlohmann::json(*e->s3_estimated_cost_currency) : nlohmann::json(nullptr)},
         {"s3_price_profile_id", e->s3_price_profile_id ? nlohmann::json(*e->s3_price_profile_id) : nlohmann::json(nullptr)},

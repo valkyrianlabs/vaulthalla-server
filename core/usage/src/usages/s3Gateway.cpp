@@ -439,7 +439,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
         return std::vector<Optional>{
             Optional::ManyToOne("sync_strategy", "Sync strategy of the vaults: cache, sync or mirror",
                                 {"sync-strategy", "strategy"}, "strategy"),
-            Optional::ManyToOne("on_sync_conflict", "Conflict policy: keep_local, keep_remote, keep_newest or ask",
+            Optional::ManyToOne("on_sync_conflict", "Conflict policy: keep_local, keep_remote, keep_newest or ask. The strategy mirror has none",
                                 {"on-sync-conflict", "conflict"}, "policy"),
             Optional::ManyToOne("bucket_prefix", "Prefix of the upstream bucket's name (the upstream bucket is "
                                 "<prefix><gateway bucket>); empty for none", {"bucket-prefix"}, "prefix"),
@@ -484,7 +484,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
     create->optional_flags = encryptFlags();
     create->description = "Create an upstream profile: the API key (with provider administration) and the S3 vault settings for the buckets a CreateBucket through the gateway creates.";
     create->examples = {
-        {"vh s3-gateway upstream create vl-b2 --api-key b2-main --no-encrypt --sync-strategy mirror --on-sync-conflict keep_local",
+        {"vh s3-gateway upstream create vl-b2 --api-key b2-main --no-encrypt --sync-strategy mirror",
          "Buckets created through this profile mirror to a Backblaze B2 bucket of the same name, unencrypted."},
         {"vh s3-gateway upstream create r2-edge --api-key r2-main --bucket-prefix acme-",
          "Encrypted cache vaults over R2 buckets named acme-<bucket>."},

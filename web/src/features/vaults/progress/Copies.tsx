@@ -24,6 +24,7 @@ import {
   reasonLabel,
   reasonTone,
   showsRound,
+  undone,
   type RemoteParity,
   type RemoteProgress,
 } from '@/features/vaults/progress/model'
@@ -160,6 +161,7 @@ const Copy = ({
             {evidence(copy, now).map(line => (
               <li key={line}>{line}</li>
             ))}
+            {undone(copy) ? <li>{undone(copy)}</li> : null}
           </ul>
         </div>
         <div className="text-sm tabular md:text-right">

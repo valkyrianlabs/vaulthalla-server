@@ -361,6 +361,8 @@ export interface WebSocketCommandMap {
   'sync.progress.get': WsContract['sync.progress.get']
   'sync.progress.subscribe': WsContract['sync.progress.subscribe']
   'sync.progress.unsubscribe': WsContract['sync.progress.unsubscribe']
+  'sync.mirror.review': WsContract['sync.mirror.review']
+  'sync.mirror.confirm': WsContract['sync.mirror.confirm']
   'sync.parity.get': WsContract['sync.parity.get']
   'sync.parity.missing': WsContract['sync.parity.missing']
 

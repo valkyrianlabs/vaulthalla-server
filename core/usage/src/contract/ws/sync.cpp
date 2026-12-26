@@ -119,6 +119,31 @@ std::vector<WsCommandUsage> syncCommands() {
         .client_timeout = 60s,
     });
 
+    auto mirrorRefusals = opsRefusals();
+    mirrorRefusals.emplace_back("mirror_plan_changed");
+    std::ranges::sort(mirrorRefusals);
+    out.push_back({
+        .command = "sync.mirror.review",
+        .description = "What a mirror that waits for somebody (RemoteSyncPolicy.mirror_hold) would do to its bucket. Needs "
+                       "vault Edit and the right to change the vault's sync settings.",
+        .payload = {vaultId()},
+        .response = modelFields("SyncMirrorReview"),
+        .refusal_codes = opsRefusals(),
+        .response_model = "SyncMirrorReview",
+        .client_timeout = 60s,
+    });
+
+    out.push_back({
+        .command = "sync.mirror.confirm",
+        .description = "Let a waiting mirror go ahead: from its next round on the bucket is made to hold exactly the vault's "
+                       "files. Refused with mirror_plan_changed when the list isn't the one that was looked at.",
+        .payload = {vaultId(), str("plan").gen(gen::ref("sync.mirror", {"plan"})).desc("SyncMirrorReview.plan of the list somebody saw.")},
+        .response = modelFields("SyncMirrorReview"),
+        .refusal_codes = mirrorRefusals,
+        .response_model = "SyncMirrorReview",
+        .client_timeout = 60s,
+    });
+
     return out;
 }
 

@@ -65,6 +65,13 @@ namespace vh::sync {
             [[nodiscard]] uint64_t total() const { return waiting_for_restore + source_unavailable + missing; }
         } fillTally;
 
+        // What a one-way pass found in its bucket that somebody else did there (Planner, planOneWay).
+        struct OneWayTally {
+            uint64_t put_back{};   // files sent again over a change or a deletion
+            uint64_t removed{};    // objects to delete that no file here put there
+            uint64_t held{};       // objects left as they are until somebody confirms (RemotePolicy::MirrorHold)
+        } oneWay;
+
         struct OpaqueTally {
             uint64_t orphans{};
             uint64_t foreign_ignored{};
@@ -155,6 +162,7 @@ namespace vh::sync {
         // database could tell which content an object holds.
         void regainGenerations();
         // opaque_v1: foreign keys of a listing or an event scope, reported or imported (see `opaque`).
+        void endIdleMirrorHold();
         void handleForeignObjects(const std::vector<std::string>& keys);
 
         void clearBins();

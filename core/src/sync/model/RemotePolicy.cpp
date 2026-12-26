@@ -187,6 +187,7 @@ RemotePolicy::RemotePolicy(pqxx::row_ref row)
     s3_request_budget.max_delete_requests = optional_uint64(row, "s3_budget_delete_requests");
     s3_request_budget.max_downloaded_bytes = optional_uint64(row, "s3_budget_downloaded_bytes");
     max_remote_index_age = optional_seconds(row, "max_remote_index_age_seconds");
+    mirror_hold = mirrorHoldFromString(row.at("mirror_hold").as<std::optional<std::string>>());
     rehash_config();
 }
 
@@ -195,7 +196,8 @@ void RemotePolicy::rehash_config() {
                   ";interval=" + std::to_string(interval.count()) +
                   ";enabled=" + (enabled ? "true" : "false") +
                   ";strategy=" + to_string(strategy) +
-                  ";conflict_policy=" + to_string(conflict_policy);
+                  ";conflict_policy=" + to_string(conflict_policy) +
+                  ";mirror_hold=" + to_string(mirror_hold).value_or("none");
     add_budget_hash(config_hash, "s3_budget_list_requests", s3_request_budget.max_list_requests);
     add_budget_hash(config_hash, "s3_budget_head_requests", s3_request_budget.max_head_requests);
     add_budget_hash(config_hash, "s3_budget_get_requests", s3_request_budget.max_get_requests);
@@ -222,89 +224,15 @@ bool RemotePolicy::resolve_conflict(const std::shared_ptr<Conflict>& conflict) c
     return true;
 }
 
-bool RemotePolicy::wantsEnsureDirectories() const {
-    if (strategy == Strategy::Mirror) return false;
-    return true;
-}
+bool RemotePolicy::wantsEnsureDirectories() const { return !serverDecides(); }
 
-bool RemotePolicy::downloadRemoteOnly() const {
-    switch (strategy) {
-    case Strategy::Cache:
-        // Cache pulls remote content as-needed to satisfy cache state
-        return true;
-    case Strategy::Sync:
-        // Sync pulls remote-only files to make local complete
-        return true;
-    case Strategy::Mirror:
-        // Mirror depends on direction.
-        // KeepRemote mirror should pull remote-only.
-        // KeepLocal mirror does NOT pull remote-only in your old behavior (it deletes them remotely).
-        // KeepNewest is ambiguous; safest is "pull remote-only" = true? but that can surprise.
-        switch (conflict_policy) {
-        case ConflictPolicy::KeepRemote: return true;
-        case ConflictPolicy::KeepLocal:  return false;
-        case ConflictPolicy::KeepNewest: return true; // reasonable default: preserve data by downloading
-        case ConflictPolicy::Ask:        return true; // preserve, user can delete later
-        }
-    }
-    return false;
-}
+bool RemotePolicy::downloadRemoteOnly() const { return !serverDecides() || mirror_hold == MirrorHold::Both; }
 
-bool RemotePolicy::uploadLocalOnly() const {
-    switch (strategy) {
-    case Strategy::Cache:
-        // Cache treats local as authoritative for what's present locally
-        // (your old CacheSyncTask uploads local-only)
-        return true;
-    case Strategy::Sync:
-        // Sync uploads local-only to remote
-        return true;
-    case Strategy::Mirror:
-        // Mirror depends on direction:
-        // KeepLocal: push local-only to remote to match local image.
-        // KeepRemote: do NOT upload local-only; it'll be deleted locally.
-        // KeepNewest/Ask: safest is upload local-only? I'd say NO for KeepNewest (ambiguous),
-        // YES for Ask? I'd avoid surprises: don't upload unless explicitly KeepLocal.
-        switch (conflict_policy) {
-        case ConflictPolicy::KeepLocal:  return true;
-        case ConflictPolicy::KeepRemote: return false;
-        case ConflictPolicy::KeepNewest: return false;
-        case ConflictPolicy::Ask:        return false;
-        }
-    }
-    return false;
-}
+bool RemotePolicy::uploadLocalOnly() const { return !serverDecides() || mirror_hold != MirrorHold::Both; }
 
-bool RemotePolicy::deleteRemoteLeftovers() const {
-    if (strategy != Strategy::Mirror) return false;
+bool RemotePolicy::deleteRemoteLeftovers() const { return serverDecides() && mirror_hold == MirrorHold::None; }
 
-    // Old MirrorKeepLocal deleted remote leftovers (remote files not present locally)
-    // MirrorKeepRemote did not delete remote leftovers.
-    switch (conflict_policy) {
-    case ConflictPolicy::KeepLocal:  return true;
-    case ConflictPolicy::KeepRemote: return false;
-    case ConflictPolicy::KeepNewest: return false; // safest default
-    case ConflictPolicy::Ask:        return false;
-    }
-    return false;
-}
-
-bool RemotePolicy::propagatesRemoteRemoval() const {
-    return !(strategy == Strategy::Mirror && conflict_policy == ConflictPolicy::KeepLocal);
-}
-
-bool RemotePolicy::deleteLocalLeftovers() const {
-    if (strategy != Strategy::Mirror) return false;
-
-    // Old MirrorKeepRemote deleted local leftovers
-    switch (conflict_policy) {
-    case ConflictPolicy::KeepRemote: return true;
-    case ConflictPolicy::KeepLocal:  return false;
-    case ConflictPolicy::KeepNewest: return false; // safest default
-    case ConflictPolicy::Ask:        return false;
-    }
-    return false;
-}
+bool RemotePolicy::propagatesRemoteRemoval() const { return !serverDecides(); }
 
 // NOTE: This method should ONLY decide action type for entries where BOTH local and remote exist.
 // It should NOT do hashing or conflict construction; keep it pure.
@@ -342,21 +270,7 @@ std::optional<ActionType> RemotePolicy::decideForBoth(const std::shared_ptr<File
         return std::nullopt;
 
     case Strategy::Mirror:
-        // Mirror is explicit direction unless KeepNewest
-        switch (conflict_policy) {
-        case ConflictPolicy::KeepLocal:
-            return ActionType::Upload;
-        case ConflictPolicy::KeepRemote:
-            return ActionType::Download;
-        case ConflictPolicy::KeepNewest:
-            if (lts == std::time_t{0} || rts == std::time_t{0}) return std::nullopt;
-            if (lts > rts) return ActionType::Upload;
-            if (rts > lts) return ActionType::Download;
-            return std::nullopt;
-        case ConflictPolicy::Ask:
-            // planner should create Conflict and bail earlier; but we’ll no-op here too
-            return std::nullopt;
-        }
+        return ActionType::Upload;   // never asked: planOneWay()
     }
     return std::nullopt;
 }
@@ -408,7 +322,7 @@ void RemotePolicy::preflightSpaceForPlan(const std::weak_ptr<Cloud>& ctx, const 
     // - Cache: you probably want eviction-based behavior; until that's centralized, you can choose:
     //          (a) hard gate (deterministic) OR
     //          (b) allow and let cache layer evict during execution
-    // - Mirror: if downloads are planned (KeepRemote/KeepNewest), it should still gate.
+    // - Mirror: only one that waits for a decision (MirrorHold::Both) still downloads; it should gate too.
     const bool hardGate =
         (strategy == Strategy::Sync) ||
         (strategy == Strategy::Mirror) ||
@@ -451,7 +365,9 @@ void RemotePolicy::preflightSpaceForPlan(const std::weak_ptr<Cloud>& ctx, const 
 void vh::sync::model::to_json(nlohmann::json& j, const RemotePolicy& s) {
     to_json(j, static_cast<const Policy&>(s));
     j["strategy"] = to_string(s.strategy);
-    j["conflict_policy"] = to_string(s.conflict_policy);
+    j["conflict_policy"] = to_string(s.serverDecides() ? RemotePolicy::ConflictPolicy::KeepLocal : s.conflict_policy);
+    const auto hold = s.serverDecides() ? to_string(s.mirror_hold) : std::nullopt;
+    j["mirror_hold"] = hold ? nlohmann::json(*hold) : nlohmann::json(nullptr);
     j["s3_request_budget"] = {
         {"list_requests", json_budget_value(s.s3_request_budget.max_list_requests)},
         {"head_requests", json_budget_value(s.s3_request_budget.max_head_requests)},
@@ -504,6 +420,22 @@ std::string vh::sync::model::to_string(const RemotePolicy::ConflictPolicy& cp) {
     }
 }
 
+std::optional<std::string> vh::sync::model::to_string(const RemotePolicy::MirrorHold hold) {
+    switch (hold) {
+    case RemotePolicy::MirrorHold::None: return std::nullopt;
+    case RemotePolicy::MirrorHold::Bucket: return "bucket";
+    case RemotePolicy::MirrorHold::Both: return "both";
+    }
+    return std::nullopt;
+}
+
+RemotePolicy::MirrorHold vh::sync::model::mirrorHoldFromString(const std::optional<std::string>& str) {
+    if (!str) return RemotePolicy::MirrorHold::None;
+    if (*str == "bucket") return RemotePolicy::MirrorHold::Bucket;
+    if (*str == "both") return RemotePolicy::MirrorHold::Both;
+    throw std::invalid_argument("Unknown mirror hold: " + *str);
+}
+
 RemotePolicy::Strategy vh::sync::model::strategyFromString(const std::string& str) {
     if (str == "cache") return RemotePolicy::Strategy::Cache;
     if (str == "sync") return RemotePolicy::Strategy::Sync;
@@ -532,7 +464,12 @@ std::string vh::sync::model::to_string(const std::shared_ptr<RemotePolicy>& sync
            "  Interval: " + intervalToString(sync->interval) + "\n"
            "  Enabled: " + (sync->enabled ? "true" : "false") + "\n"
            "  Strategy: " + to_string(sync->strategy) + "\n"
-           "  Conflict Policy: " + to_string(sync->conflict_policy) + "\n"
+           + (sync->serverDecides()
+                  ? "  Direction: this server to the bucket" +
+                        std::string(sync->mirror_hold == RemotePolicy::MirrorHold::None
+                                        ? "\n" : "; waits until somebody confirms it (vh vault sync mirror " +
+                                                 std::to_string(sync->vault_id) + ")\n")
+                  : "  Conflict Policy: " + to_string(sync->conflict_policy) + "\n") +
            "  S3 Request Budget:\n"
            "    Preset: " + s3BudgetPresetName(sync->s3_request_budget) + "\n"
            + unlimitedBudgetWarning +

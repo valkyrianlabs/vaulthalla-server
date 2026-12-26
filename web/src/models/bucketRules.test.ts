@@ -118,12 +118,12 @@ test('a total is never made up', () => {
 })
 
 test('what can’t get a second bucket is known before the server is asked', () => {
-  const sync = (strategy: string, conflict_policy: string) => ({ strategy, conflict_policy })
-  assert.equal(knownAddRefusal({ storage_layout: 'opaque_v1', remotes: [{}], sync: sync('cache', 'ask') }), null)
+  const sync = (strategy: string, mirror_hold: string | null = null) => ({ strategy, mirror_hold })
+  assert.equal(knownAddRefusal({ storage_layout: 'opaque_v1', remotes: [{}], sync: sync('cache') }), null)
   assert.equal(knownAddRefusal({ storage_layout: 'path_v0' }), 'layout_not_opaque')
   assert.equal(knownAddRefusal({ storage_layout: 'opaque_v1', remotes: [{}, {}, {}, {}] }), 'too_many_remotes')
-  assert.equal(knownAddRefusal({ storage_layout: 'opaque_v1', sync: sync('mirror', 'keep_remote') }), 'mirror_not_local')
-  assert.equal(knownAddRefusal({ storage_layout: 'opaque_v1', sync: sync('mirror', 'keep_local') }), null)
+  assert.equal(knownAddRefusal({ storage_layout: 'opaque_v1', sync: sync('mirror', 'bucket') }), 'mirror_not_local')
+  assert.equal(knownAddRefusal({ storage_layout: 'opaque_v1', sync: sync('mirror') }), null)
   assert.match(bucketRefusal(knownAddRefusal({ storage_layout: 'transparent' }), 4)?.text ?? '', /encrypted vault/)
 })
 

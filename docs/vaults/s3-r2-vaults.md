@@ -396,8 +396,8 @@ with it, the export carries the old key too.
 ### What A Vault Needs, And What It Can't Do Yet
 
 The vault must be encrypted with opaque object names, and be this server's alone: no replicas, no event-driven sync, no read
-grants, no provider versioning as its recovery mode, and not in managed storage. A `mirror` vault needs the conflict
-policy `keep_local`. The new bucket must be empty and used by no other vault.
+grants, no provider versioning as its recovery mode, and not in managed storage. A `mirror` vault must not be
+[waiting for you](/vaults/sync#a-mirror-that-waits-for-you). The new bucket must be empty and used by no other vault.
 
 A vault with several buckets can't, for now:
 
@@ -527,7 +527,7 @@ every vault using it probe again.
 | --- | --- |
 | `cache` | Keep a local cache and index remote-only objects without downloading every body up front. Bodies are fetched as needed, and can be [freed again](#what-stays-on-this-servers-disk). |
 | `sync` | Two-way synchronization between local and remote state. |
-| `mirror` | Local-to-remote mirror behavior. Remote changes are not treated as authoritative local changes. |
+| `mirror` | The bucket is a copy of the vault, [one way](/vaults/sync#mirrors-go-one-way). What somebody else changes in the bucket is put back. |
 
 These are the S3/R2 sync strategies, set per vault. See [Sync](/vaults/sync#sync-strategies) before enabling one on an existing upstream bucket.
 

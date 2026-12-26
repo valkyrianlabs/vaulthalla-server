@@ -84,8 +84,9 @@ reports the conflict and changes nothing. A queue that already has a Worker cons
 - **Removals.** A removal notification is only believed once a HEAD confirms the object is gone (404): a forged or
   misordered notification, or a provider outage, never deletes anything; a failed HEAD is retried later. A confirmed
   deletion removes the vault's file only if it is unchanged since the two sides last agreed; a file changed in the
-  vault meanwhile is kept and uploaded again. Under `mirror` with `keep_local`, the vault stays authoritative and
-  deleted objects are uploaded again.
+  vault meanwhile is kept and uploaded again. A `mirror` vault [goes one way](/vaults/sync#mirrors-go-one-way):
+  whatever is overwritten or deleted in its bucket is uploaded again, and new objects are never taken over, also with
+  `--foreign-objects import`.
 - **Vaulthalla's own writes.** Notifications about objects Vaulthalla itself uploaded or deleted are recognised and
   don't cause another transfer, including the vault's own index manifest under `.vaulthalla/`.
 - **One sync per vault at a time.** Event passes and scheduled passes never overlap; events that arrive meanwhile wait,

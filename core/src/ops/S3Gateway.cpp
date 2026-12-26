@@ -462,6 +462,15 @@ std::string requireConflictPolicy(const std::string& value) {
     }
 }
 
+// A mirror goes one way and has no conflict policy (ops::vaults, settleDirection).
+void settleProfileDirection(UpstreamProfile& profile, const std::optional<std::string>& asked) {
+    if (!sync::model::RemotePolicy::serverDecides(sync::model::strategyFromString(profile.sync_strategy))) return;
+    if (asked && *asked == "keep_remote")
+        throw Invalid("a mirror has no conflict policy: it goes one way, from this server to the bucket. Use the strategy sync "
+                      "or cache to take changes from the bucket");
+    profile.conflict_policy = "keep_local";
+}
+
 UpstreamProfile requireProfile(const ProfileRef& ref) {
     std::optional<UpstreamProfile> found;
     if (const auto* id = std::get_if<uint32_t>(&ref)) {
@@ -1065,6 +1074,7 @@ UpstreamProfile createUpstreamProfile(const Actor& actor, const CreateProfile& r
     profile.encrypt_upstream = req.encrypt_upstream.value_or(true);
     profile.sync_strategy = requireStrategy(req.sync_strategy.value_or(defaults.default_remote_sync_strategy));
     profile.conflict_policy = requireConflictPolicy(req.conflict_policy.value_or(defaults.default_remote_conflict_policy));
+    settleProfileDirection(profile, req.conflict_policy);
     profile.bucket_prefix = requireBucketPrefix(req.bucket_prefix.value_or(""));
     profile.versioning = gwVersioningValue(req.versioning.value_or("off"));
     profile.description = req.description;
@@ -1091,6 +1101,7 @@ UpdatedProfile updateUpstreamProfile(const Actor& actor, const ProfileRef& ref, 
     if (req.encrypt_upstream) profile.encrypt_upstream = *req.encrypt_upstream;
     if (req.sync_strategy) profile.sync_strategy = requireStrategy(*req.sync_strategy);
     if (req.conflict_policy) profile.conflict_policy = requireConflictPolicy(*req.conflict_policy);
+    settleProfileDirection(profile, req.conflict_policy);
     if (req.bucket_prefix) profile.bucket_prefix = requireBucketPrefix(*req.bucket_prefix);
     if (req.description) profile.description = *req.description;
     if (req.versioning) profile.versioning = gwVersioningValue(*req.versioning);

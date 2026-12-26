@@ -198,6 +198,19 @@ export const evidence = (copy: RemoteParity, now = Date.now()): string[] => {
 export const lastFullSync = (copy: RemoteParity, now = Date.now()) =>
   copy.last_success_at === null ? 'No full sync yet' : `Last full sync ${formatRelative(copy.last_success_at, '', now)}`
 
+// What something else did in the bucket of a mirror, which takes nothing over from it.
+export const undone = (copy: RemoteParity): string | null => {
+  const c = copy.bucket_changes
+  if (!c) return null
+  const did = [
+    c.put_back ? `${files(c.put_back)} put back` : null,
+    c.removed ? `${plural(c.removed, 'foreign object')} deleted` : null,
+  ].filter(Boolean)
+  const past = did.length ? `Something else changed the bucket in the last ${c.days} days: ${did.join(', ')}.` : null
+  const now = c.held ? `${plural(c.held, 'object')} left as ${c.held === 1 ? 'it is' : 'they are'} until the mirror is confirmed.` : null
+  return [past, now].filter(Boolean).join(' ') || null
+}
+
 export type MissingReason = RemoteParity['missing'][number]['reason']
 
 // `needs`: somebody has to do something; the others come right by themselves.
@@ -207,7 +220,7 @@ export const REASONS: Record<MissingReason, { label: string; needs: boolean }> =
   failed: { label: 'failed, tried again next round', needs: false },
   unavailable: { label: 'only in a bucket that can’t be read now', needs: true },
   archived: { label: 'only in an archive, not restored', needs: true },
-  not_sent: { label: 'not sent by this sync policy', needs: false },
+  not_sent: { label: 'waiting until the mirror is confirmed', needs: true },
   sending: { label: 'on the way now', needs: false },
   waiting: { label: 'waiting to be sent', needs: false },
   incoming: { label: 'newer in the bucket', needs: false },

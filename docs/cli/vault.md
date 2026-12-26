@@ -782,7 +782,7 @@ downloaded from another of the vault's buckets, and what that costs.
 
 ### `vh vault remote remove`
 
-:::usage[vh vault remote remove <vault> <remote> [--confirm <name>] [--fetch-first] [--archived-ok] [--owner id|name] [--json]]
+::usage[vh vault remote remove <vault> <remote> [--confirm <name>] [--fetch-first] [--archived-ok] [--owner id|name] [--json]]
 
 Without `--confirm` nothing changes: the command shows what only this bucket holds, and what is in the way. The bucket
 itself is never changed. See [Taking A Bucket Away](/vaults/s3-r2-vaults#taking-a-bucket-away).
@@ -821,6 +821,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 | `info` | `<vault>` | `show, get` | read | Display the current synchronization settings for a specific vault, and what is recorded of its bucket (of each, with several). |
 | `dry-run` | `<vault>` | `dryrun, plan` | read | Estimate S3 request and byte pressure for the next sync plan without executing file changes using the local remote index. |
 | `reconcile` | `<vault>` |  | write | Refresh the remote S3 object index using an explicit ListObjectsV2 reconciliation pass. |
+| `mirror` | `<vault>` |  | destructive | Show what a mirror that waits for you would do to its bucket, and let it go ahead. |
 | `inventory` | `<vault>` | `import-inventory, inventory-import` | write | Import a local S3 Inventory CSV into the remote object index without downloading object bodies. |
 | `events` | `<vault>` | `ingest-events, event` | write | Feed saved S3 Event Notifications JSON (or an SQS message dump) through the event pipeline: stored in the durable inbox, applied to the remote object index, then synced by a pass scoped to the affected keys. |
 | `set` | `<vault>` | `update, modify, edit` | write | Set or update synchronization settings for a specific vault. |
@@ -857,6 +858,19 @@ vh vault sync reconcile <vault> --allow-list-scan
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--allow-list-scan` |  | `flag` |  | Allow a full S3 ListObjectsV2 scan when no LIST budget is configured. |
 | `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
+
+### `vh vault sync mirror`
+
+::usage[vh vault sync mirror <vault> [--owner id|name] [--confirm <code>] [--json]]
+
+::docs-table[vh vault sync mirror]{kind="options" from="cli:vault sync mirror" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--confirm` |  | `code` |  | Go ahead with exactly the list this code names; it is shown with the list and changes with it. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+Without `--confirm` nothing changes. See [A mirror that waits for you](/vaults/sync#a-mirror-that-waits-for-you).
 
 ### `vh vault sync inventory`
 

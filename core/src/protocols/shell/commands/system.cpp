@@ -1,5 +1,6 @@
 #include "protocols/shell/commands/all.hpp"
 #include "db/query/fs/LocalSpace.hpp"
+#include "db/query/sync/Policy.hpp"
 #include "fs/ops/file.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -45,6 +46,14 @@ std::string renderDepsCoreReady(const stats::model::HealthSummary& summary) {
 std::vector<db::query::fs::LocalSpace::Unmet> localLimitsUnmet() {
     try {
         return db::query::fs::LocalSpace::unmet();
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+std::vector<db::query::sync::Policy::Waiting> mirrorsWaiting() {
+    try {
+        return db::query::sync::Policy::mirrorsWaiting();
     } catch (const std::exception&) {
         return {};
     }
@@ -152,6 +161,14 @@ CommandResult handleStatus(const CommandCall& call) {
             out << "  - vault " << v.vault_id << ": " << ::vh::fs::ops::bytesToSize(v.bytes) << " with a limit of "
                 << ::vh::fs::ops::bytesToSize(v.limit) << "\n";
         out << "  see what stays and why: vh fs free <vault> /\n";
+    }
+    if (const auto waiting = health.database && health.database->reachable ? mirrorsWaiting()
+                                                                           : std::vector<db::query::sync::Policy::Waiting>{};
+        !waiting.empty()) {
+        out << "mirrors that wait for you (nothing somebody else put into the bucket is replaced or deleted until then):\n";
+        for (const auto& v : waiting)
+            out << "  - vault " << v.vault_id << (v.hold == "both" ? ": no file is sent either" : "") << "\n";
+        out << "  see what would happen, and confirm it: vh vault sync mirror <vault>\n";
     }
     if (health.cloudAccountKey)
         out << "account recovery key (" << health.cloudAccountKey->issue << "): " << health.cloudAccountKey->detail << "\n";

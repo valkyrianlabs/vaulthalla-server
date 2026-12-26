@@ -11,7 +11,7 @@ import { notify } from '@/components/ui/Toast'
 import { CloudIcon, PenIcon, PlusIcon, TrashIcon } from '@/components/ui/icons'
 import { DASH } from '@/lib/format'
 import { Section } from '@/features/cost/bits'
-import { CONFLICT_OPTIONS, STRATEGY_OPTIONS } from '@/features/vaults/syncPolicy'
+import { CONFLICT_OPTIONS, STRATEGY_OPTIONS, hasConflictPolicy } from '@/features/vaults/syncPolicy'
 import type { UpstreamProfile } from '@/features/gateway/model'
 import { refreshProfiles, useGatewayPerms, useUpstreamProfiles } from '@/features/gateway/queries'
 
@@ -32,9 +32,10 @@ const remove = async (p: UpstreamProfile) => {
 }
 
 export const syncSummary = (p: UpstreamProfile) =>
-  `${STRATEGY_OPTIONS.find(o => o.value === p.sync_strategy)?.label ?? p.sync_strategy ?? DASH}, ${
-    CONFLICT_OPTIONS.find(o => o.value === p.conflict_policy)?.label ?? p.conflict_policy ?? DASH
-  }`
+  [
+    STRATEGY_OPTIONS.find(o => o.value === p.sync_strategy)?.label ?? p.sync_strategy ?? DASH,
+    ...(hasConflictPolicy(p.sync_strategy ?? '') ? [CONFLICT_OPTIONS.find(o => o.value === p.conflict_policy)?.label ?? p.conflict_policy ?? DASH] : []),
+  ].join(', ')
 
 export const UpstreamProfilesTab = ({ onEdit }: { onEdit: (profile: UpstreamProfile | null) => void }) => {
   const can = useGatewayPerms()

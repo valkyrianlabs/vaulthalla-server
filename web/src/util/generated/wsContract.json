@@ -131,6 +131,11 @@
       "since": "1.43.0"
     },
     {
+      "description": "The sync strategy mirror goes one way, from the server to the bucket, and has no conflict policy: RemoteSyncPolicy.mirror_hold, sync.mirror.review, sync.mirror.confirm and SyncRemoteParity.bucket_changes (docs/vaults/s3-r2-vaults.md). Without it a mirror follows its conflict policy.",
+      "name": "sync.mirror.one_way",
+      "since": "1.44.0"
+    },
+    {
       "description": "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited sync.progress.changed event, sync.parity.get and sync.parity.missing (design/sync/progress.md). Without it, vault.remote.list has each bucket's last pass and what a filling one still lacks.",
       "name": "sync.progress",
       "since": "1.44.0"
@@ -15122,6 +15127,7 @@
           ]
         },
         {
+          "description": "Without a meaning for a mirror, which goes one way: always keep_local there.",
           "enum": [
             "keep_local",
             "keep_remote",
@@ -15132,6 +15138,19 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "A mirror that waits until somebody confirms what happens to its bucket (sync.mirror.review). Absent before 1.44.",
+          "enum": [
+            "bucket",
+            "both"
+          ],
+          "name": "mirror_hold",
+          "required": false,
+          "types": [
+            "string",
+            "null"
           ]
         },
         {
@@ -19419,6 +19438,33 @@
           ]
         },
         {
+          "description": "A mirror's files sent again over what somebody else changed or deleted in the bucket.",
+          "minimum": 0,
+          "name": "bucket_put_back",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Objects a mirror deleted that no file of the vault put there.",
+          "minimum": 0,
+          "name": "bucket_removed",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Objects a mirror left as they are, though they aren't what the vault has: it waits for somebody (RemoteSyncPolicy.mirror_hold).",
+          "minimum": 0,
+          "name": "bucket_held",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
           "name": "s3_estimated_cost",
           "required": true,
           "types": [
@@ -19774,6 +19820,203 @@
         }
       ],
       "name": "SyncFile"
+    },
+    {
+      "description": "A file or an object in a list of SyncMirrorReview.",
+      "fields": [
+        {
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "SyncMirrorItem"
+    },
+    {
+      "description": "What a mirror that waits would do to its bucket once somebody confirms it: ops::mirror_direction::toJson. From the server's records: asking makes no request to the provider.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "bucket: nothing in the bucket that this server didn't put there is replaced or deleted. both: the bucket was in charge until now, so no file is sent either. null: it waits for nothing, and the lists are empty.",
+          "enum": [
+            "bucket",
+            "both"
+          ],
+          "name": "hold",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The conflict policy it had.",
+          "name": "was",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Objects in the bucket that no file of the vault has.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "deletes",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Objects that aren't what this server put there.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "replaces",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Files the bucket lacks and that wait too.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "sends",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "The lists leave out names the caller may not see; the counts don't.",
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The last complete list from the provider.",
+          "name": "listed_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Names exactly this list, for sync.mirror.confirm.",
+          "name": "plan",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "SyncMirrorReview"
     },
     {
       "description": "The files a bucket lacks: ops::sync_status::toJson(MissingPage).",
@@ -20288,6 +20531,62 @@
           "required": true,
           "types": [
             "integer"
+          ]
+        },
+        {
+          "description": "What somebody else did in the bucket of a vault that goes one way (the sync strategy mirror), and what became of it: nothing of it is taken over. null: another strategy, or the caller sees only a part of the vault. Absent before 1.44.",
+          "fields": [
+            {
+              "description": "put_back and removed are of the last so many days.",
+              "minimum": 0,
+              "name": "days",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Files sent again over what somebody changed or deleted in the bucket.",
+              "minimum": 0,
+              "name": "put_back",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Objects deleted from the bucket that no file of the vault put there.",
+              "minimum": 0,
+              "name": "removed",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The last time either happened.",
+              "name": "last_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "Objects left as they are now, until somebody confirms the mirror (sync.mirror.review).",
+              "minimum": 0,
+              "name": "held",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "bucket_changes",
+          "required": false,
+          "types": [
+            "object",
+            "null"
           ]
         }
       ],
@@ -32075,7 +32374,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "f473a4db88e2a3c3d737ce91a48fe39718240bd01d03dfa80deb5bb3ab159491",
+  "models_hash": "b83444e965c9036a84ce8bcd36a3e645804e8a2f92fd4880299bb8923b2ad090",
   "protocol": {
     "min": 1,
     "version": 1
@@ -97148,6 +97447,460 @@
     {
       "auth": "human",
       "client_timeout_ms": 60000,
+      "command": "sync.mirror.confirm",
+      "confirmations": [],
+      "description": "Let a waiting mirror go ahead: from its next round on the bucket is made to hold exactly the vault's files. Refused with mirror_plan_changed when the list isn't the one that was looked at.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "SyncMirrorReview.plan of the list somebody saw.",
+          "generator": {
+            "attrs": [
+              "plan"
+            ],
+            "entity": "sync.mirror",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "plan",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "conflict",
+        "denied",
+        "invalid",
+        "mirror_plan_changed",
+        "not_found",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "conflict",
+        "denied",
+        "invalid",
+        "mirror_plan_changed",
+        "not_found",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "bucket: nothing in the bucket that this server didn't put there is replaced or deleted. both: the bucket was in charge until now, so no file is sent either. null: it waits for nothing, and the lists are empty.",
+          "enum": [
+            "bucket",
+            "both"
+          ],
+          "name": "hold",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The conflict policy it had.",
+          "name": "was",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Objects in the bucket that no file of the vault has.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "deletes",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Objects that aren't what this server put there.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "replaces",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Files the bucket lacks and that wait too.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "sends",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "The lists leave out names the caller may not see; the counts don't.",
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The last complete list from the provider.",
+          "name": "listed_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Names exactly this list, for sync.mirror.confirm.",
+          "name": "plan",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": "SyncMirrorReview",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "sync.mirror.review",
+      "confirmations": [],
+      "description": "What a mirror that waits for somebody (RemoteSyncPolicy.mirror_hold) would do to its bucket. Needs vault Edit and the right to change the vault's sync settings.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "bucket: nothing in the bucket that this server didn't put there is replaced or deleted. both: the bucket was in charge until now, so no file is sent either. null: it waits for nothing, and the lists are empty.",
+          "enum": [
+            "bucket",
+            "both"
+          ],
+          "name": "hold",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The conflict policy it had.",
+          "name": "was",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Objects in the bucket that no file of the vault has.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "deletes",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Objects that aren't what this server put there.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "replaces",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Files the bucket lacks and that wait too.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "files",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The first 100 that the caller may see, by path.",
+              "items": "object",
+              "model": "SyncMirrorItem",
+              "name": "first",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            }
+          ],
+          "name": "sends",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "The lists leave out names the caller may not see; the counts don't.",
+          "name": "names_hidden",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The last complete list from the provider.",
+          "name": "listed_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Names exactly this list, for sync.mirror.confirm.",
+          "name": "plan",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": "SyncMirrorReview",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
       "command": "sync.parity.get",
       "confirmations": [],
       "description": "How much of a vault each of its buckets holds in its current content, what says so for each file (the provider's list, its checksum, or only this server's records), and what is missing and why.",
@@ -104678,5 +105431,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "992a14d5cf506953f757b57942abf6e8abe9822f6bbe0b65894ff811695746fa"
+  "ws_hash": "4741c75c894b266c2552226357b8797865303e7654a6096f1afc0ad266f33725"
 }

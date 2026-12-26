@@ -32,7 +32,8 @@ static const Optional syncStrategyOpt = Optional::Multi("sync_strategy",
                                         .withLiteralValues();
 static const Optional s3ConflictOpt = Optional::Multi("s3_conflict",
                                                       "Conflict resolution strategy for S3 vaults (new vaults default "
-                                                      "to vaults.s3.default_remote_conflict_policy in config.yaml)",
+                                                      "to vaults.s3.default_remote_conflict_policy in config.yaml). The "
+                                                      "strategy mirror has none: it goes one way, to the bucket",
                                                       {"on-sync-conflict", "conflict"},
                                                       {"keep_local", "keep_remote", "keep_newest", "ask"})
                                       .withLiteralValues();
@@ -295,7 +296,7 @@ static std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& p
     cmd->examples = {
         {"vh vault update 42 --desc \"Updated Description\" --quota 20G",
          "Update the description and quota of the vault with ID 42."},
-        {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy mirror "
+        {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy sync "
          "--on-sync-conflict keep_remote",
          "Update multiple properties of the vault named 'myvault' owned by 'alice'."},
         {"vh vault update 42 --owner bob",
@@ -1490,7 +1491,7 @@ static std::shared_ptr<CommandUsage> sync_set(const std::weak_ptr<CommandUsage>&
          }}
     };
     cmd->examples = {
-        {"vh vault sync set 42 --sync-strategy mirror --on-sync-conflict keep_remote",
+        {"vh vault sync set 42 --sync-strategy sync --on-sync-conflict keep_remote",
          "Set sync configuration for the vault with ID 42."},
         {"vh vault sync set myvault --sync-strategy cache --s3-budget-get 10 --owner alice",
          "Set sync configuration and a GET request budget for the vault named 'myvault' owned by 'alice'."}
@@ -1509,6 +1510,26 @@ static std::shared_ptr<CommandUsage> sync_reconcile(const std::weak_ptr<CommandU
     cmd->examples = {
         {"vh vault sync reconcile 42",
          "Rebuild the remote object index for S3 vault 42. This can issue roughly one S3 LIST request per 1,000 objects."}
+    };
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_mirror(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"mirror"};
+    cmd->effect = CommandEffect::Destructive;
+    cmd->description = "Show what a mirror that waits for you would do to its bucket, and let it go ahead. A mirror goes one way: "
+                       "its bucket is made to hold exactly the vault's files. One from before 1.44 that wasn't keep_local, or a "
+                       "vault that became a mirror of a bucket with something else in it, first waits: nothing that this server "
+                       "didn't put into the bucket is replaced or deleted. Without --confirm nothing changes. To take changes "
+                       "from the bucket instead, choose another strategy (vh vault sync set).";
+    cmd->positionals = {vaultPos};
+    cmd->optional = {owner, Optional::Single("confirm", "Go ahead with exactly the list this code names; it is shown with the "
+                                             "list and changes with it", "confirm", "code")};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {
+        {"vh vault sync mirror 42", "List the objects that would be deleted or replaced in the bucket of vault 42."},
+        {"vh vault sync mirror 42 --confirm 3f9a02c1d4e7", "Let vault 42 mirror to its bucket, as listed."}
     };
     return cmd;
 }
@@ -1582,7 +1603,8 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         {"vh vault sync reconcile 42", "Rebuild the S3 remote object index with an explicit LIST pass."},
         {"vh vault sync inventory 42 --file inventory.csv", "Import a local S3 Inventory CSV into the remote index."},
         {"vh vault sync events 42 --file s3-events.json", "Ingest S3 event notifications into the remote index."},
-        {"vh vault sync set 42 --sync-strategy mirror --on-sync-conflict keep_remote",
+        {"vh vault sync mirror 42", "Show what a mirror that waits for you would do to its bucket."},
+        {"vh vault sync set 42 --sync-strategy sync --on-sync-conflict keep_remote",
          "Set sync configuration for the vault with ID 42."},
         {"vh vault sync update 42 --sync-strategy cache", "Update the sync strategy for the vault with ID 42."}
     };
@@ -1590,6 +1612,7 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         sync_info(cmd->weak_from_this()),
         sync_dry_run(cmd->weak_from_this()),
         sync_reconcile(cmd->weak_from_this()),
+        sync_mirror(cmd->weak_from_this()),
         sync_inventory(cmd->weak_from_this()),
         sync_events(cmd->weak_from_this()),
         sync_set(cmd->weak_from_this())

@@ -363,7 +363,7 @@ export const SECTIONS: SectionDef[] = [
           {
             key: 'default_remote_conflict_policy',
             label: 'On conflict',
-            hint: 'Default for new S3 vaults. Ask records a file changed on both sides as a sync conflict and keeps syncing everything else; that file waits for a decision on the Sync Conflicts page or with vh sync resolve.',
+            hint: 'Default for new S3 vaults, except mirrors, which go one way. Ask records a file changed on both sides as a sync conflict and keeps syncing everything else; that file waits for a decision on the Sync Conflicts page or with vh sync resolve.',
             type: {
               kind: 'enum',
               options: [

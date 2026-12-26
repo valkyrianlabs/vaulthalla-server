@@ -201,6 +201,7 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
                                          to_string(rSync->strategy)};
                 append_s3_budget(sync_params, rSync->s3_request_budget);
                 append_remote_index_age(sync_params, rSync);
+                sync_params.append(to_string(rSync->mirror_hold));
                 txn.exec(pqxx::prepped{"insert_sync_and_rsync"}, sync_params);
             }
         } else if (sync) {  // exists and sync is provided
@@ -225,6 +226,7 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
                 };
                 append_s3_budget(r, rsync->s3_request_budget);
                 append_remote_index_age(r, rsync);
+                r.append(to_string(rsync->mirror_hold));
                 txn.exec(pqxx::prepped{"update_sync_and_rsync"}, r);
             }
         }
@@ -421,6 +423,7 @@ void Vault::updateVaultSync(const PolicyPtr& sync, const vh::vault::model::Vault
                            to_string(rsync->conflict_policy)};
             append_s3_budget(p, rsync->s3_request_budget);
             append_remote_index_age(p, rsync);
+            p.append(to_string(rsync->mirror_hold));
             txn.exec(pqxx::prepped{"update_sync_and_rsync"}, p);
         } else throw std::runtime_error("Unsupported VaultType in updateVaultSync(): " + to_string(type));
     });

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '992a14d5cf506953f757b57942abf6e8abe9822f6bbe0b65894ff811695746fa'
+export const WS_CONTRACT_HASH = '4741c75c894b266c2552226357b8797865303e7654a6096f1afc0ad266f33725'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'f473a4db88e2a3c3d737ce91a48fe39718240bd01d03dfa80deb5bb3ab159491'
+export const WS_MODELS_HASH = 'b83444e965c9036a84ce8bcd36a3e645804e8a2f92fd4880299bb8923b2ad090'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -43,6 +43,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'http.upload.resumable',
   'lockbox.v1',
   'packages.v1',
+  'sync.mirror.one_way',
   'sync.progress',
   'ws.envelope.optional_payload',
 ]
@@ -2289,6 +2290,7 @@ export interface WsModels {
     updated_at: string
     strategy: 'cache' | 'sync' | 'mirror'
     conflict_policy: 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+    mirror_hold?: 'bucket' | 'both' | null
     s3_request_budget: {
       list_requests: number | null
       head_requests: number | null
@@ -2957,6 +2959,9 @@ export interface WsModels {
     s3_estimated_upload_bytes: number
     s3_remote_index_objects: number
     s3_archive_downloads_skipped: number
+    bucket_put_back?: number
+    bucket_removed?: number
+    bucket_held?: number
     s3_estimated_cost: string | null
     s3_estimated_cost_currency: string | null
     s3_price_profile_id: string | null
@@ -3003,6 +3008,26 @@ export interface WsModels {
       next_try_at: number
       cause: 'connection' | 'provider_busy'
     } | null
+  }
+  /**
+   * A file or an object in a list of SyncMirrorReview.
+   */
+  'SyncMirrorItem': { path: string; bytes: number }
+  /**
+   * What a mirror that waits would do to its bucket once somebody confirms it: ops::mirror_direction::toJson.
+   * From the server's records: asking makes no request to the provider.
+   */
+  'SyncMirrorReview': {
+    vault_id: number
+    vault_name: string
+    hold: 'bucket' | 'both' | null
+    was: string | null
+    deletes: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+    replaces: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+    sends: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+    names_hidden: boolean
+    listed_at: number | null
+    plan: string
   }
   /**
    * The files a bucket lacks: ops::sync_status::toJson(MissingPage).
@@ -3065,6 +3090,7 @@ export interface WsModels {
     listed_at: number | null
     last_success_at: number | null
     surveyed_at: number
+    bucket_changes?: { days: number; put_back: number; removed: number; last_at: number | null; held: number } | null
   }
   /**
    * What the sync of one bucket is doing: ops::sync_status::toJson.
@@ -12557,6 +12583,44 @@ export interface WsContract {
     response: { total: number; vaults: { vault_id: number; vault_name: string; count: number }[] }
   }
   /**
+   * Let a waiting mirror go ahead: from its next round on the bucket is made to hold exactly the vault's
+   * files. Refused with mirror_plan_changed when the list isn't the one that was looked at.
+   */
+  'sync.mirror.confirm': {
+    payload: { vault_id: number; plan: string }
+    response: {
+      vault_id: number
+      vault_name: string
+      hold: 'bucket' | 'both' | null
+      was: string | null
+      deletes: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+      replaces: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+      sends: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+      names_hidden: boolean
+      listed_at: number | null
+      plan: string
+    }
+  }
+  /**
+   * What a mirror that waits for somebody (RemoteSyncPolicy.mirror_hold) would do to its bucket. Needs vault
+   * Edit and the right to change the vault's sync settings.
+   */
+  'sync.mirror.review': {
+    payload: { vault_id: number }
+    response: {
+      vault_id: number
+      vault_name: string
+      hold: 'bucket' | 'both' | null
+      was: string | null
+      deletes: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+      replaces: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+      sends: { files: number; bytes: number; first: WsModels['SyncMirrorItem'][] }
+      names_hidden: boolean
+      listed_at: number | null
+      plan: string
+    }
+  }
+  /**
    * How much of a vault each of its buckets holds in its current content, what says so for each file (the
    * provider's list, its checksum, or only this server's records), and what is missing and why.
    */
@@ -13961,6 +14025,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'sync.conflicts.list',
   'sync.conflicts.resolve',
   'sync.conflicts.summary',
+  'sync.mirror.confirm',
+  'sync.mirror.review',
   'sync.parity.get',
   'sync.parity.missing',
   'sync.progress.get',
@@ -14226,6 +14292,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'storage.vault.add': 180000,
   'storage.vault.update': 60000,
   'sync.conflicts.resolve': 600000,
+  'sync.mirror.confirm': 60000,
+  'sync.mirror.review': 60000,
   'sync.parity.get': 60000,
   'sync.parity.missing': 60000,
   'upstream.admin.enable': 60000,

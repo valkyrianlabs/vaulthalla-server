@@ -30,11 +30,12 @@ vh vault sync dry-run <vault>      # plan the work first
 | --- | --- | --- |
 | Sync now | `vh vault sync <vault>` | |
 | Show policy and remote-index state | `vh vault sync info <vault>` | Source, indexed time, manifest ETag, generated time, object count, fresh or stale. |
-| Change the policy | `vh vault sync set <vault> --interval 15m` | Also `--on-sync-conflict`, `--sync-strategy` and `--max-remote-index-age` for S3/R2 vaults. |
+| Change the policy | `vh vault sync set <vault> --interval 15m` | Also `--on-sync-conflict` (not for a mirror), `--sync-strategy` and `--max-remote-index-age` for S3/R2 vaults. |
 | Plan without syncing | `vh vault sync dry-run <vault>` | [Dry-Run](#dry-run) |
 | Index a large existing bucket | `vh vault sync inventory <vault> --file inventory.csv` | [Import S3 Inventory](#import-s3-inventory) |
 | Feed saved event notifications | `vh vault sync events <vault> --file s3-events.json` | [Ingest S3 Events](#ingest-s3-events) |
 | List the bucket once | `vh vault sync reconcile <vault> --allow-list-scan` | [Reconcile](#reconcile) |
+| Confirm a mirror that waits | `vh vault sync mirror <vault>` | [Mirrors Go One Way](#mirrors-go-one-way) |
 | Resolve sync conflicts | `vh sync resolve` | [Resolving Conflicts](#resolving-conflicts) |
 
 Change common policy fields:
@@ -92,15 +93,60 @@ S3/R2 vaults have one sync strategy. These are the strategies of one vault's syn
 | --- | --- | --- |
 | `cache` | You want a local working cache over a bucket. | Remote objects can be indexed without downloading every body. Bodies are fetched when accessed or planned. |
 | `sync` | Local and remote should both accept changes. | Changes on either side can be propagated according to the conflict policy. |
-| `mirror` | The local vault should publish to the bucket. | Remote changes are not treated as local source changes. |
+| `mirror` | The bucket should be a copy of the vault. | [One way](#mirrors-go-one-way): the bucket is made to hold exactly the vault's files. |
 
 Choose the strategy before connecting Vaulthalla to a bucket with existing data. Use dry-run and request budgets to understand planned work. Local vaults have no strategy; their only sync setting is the conflict policy below.
 
 A vault created without a strategy or conflict policy gets the operator's defaults, `vaults.s3.default_remote_sync_strategy` (`cache` unless changed) and `vaults.s3.default_remote_conflict_policy` (`ask` unless changed); see [Configuration](/reference/configuration#vault-defaults).
 
+## Mirrors Go One Way
+
+A `mirror` vault keeps every file on this server, and its bucket is a copy of it. New and changed files are uploaded, and
+nothing on the server is ever downloaded, replaced or removed because of what is in the bucket. So a mirror has no conflicts
+and no conflict policy.
+
+::docs-table[What happens when something else changes the bucket]{kind="generic"}
+| In the bucket, somebody | The mirror, on its next round |
+| --- | --- |
+| overwrites one of the vault's objects | uploads the vault's file again |
+| deletes one of the vault's objects | uploads the vault's file again |
+| adds an object | deletes it when the vault keeps its files' own names in the bucket. In an encrypted vault it stays where it is, and is never taken over |
+
+It is the same with and without [event notifications](/vaults/event-sync); they only make it faster. The **Sync** page counts
+what was put back and what was deleted in the last 30 days. If the bucket keeps versions, what was overwritten or deleted is
+still among them.
+
+To take changes from the bucket, use the strategy `sync` or `cache` instead.
+
+### A Mirror That Waits For You
+
+A mirror leaves alone what this server didn't put into the bucket until you have seen what would happen to it, when
+
+- it was a mirror before version 1.44 with another conflict policy than `keep_local`, or
+- the vault became a mirror while its bucket held something else.
+
+::docs-table[What a waiting mirror does]{kind="generic"}
+| It was | Until you confirm |
+| --- | --- |
+| `ask` or `keep_newest` | New, changed and missing files are uploaded. Nothing else in the bucket is replaced or deleted. |
+| `keep_remote` | The bucket was in charge, and a mirror goes the other way. Nothing is uploaded, and nothing is replaced or deleted on either side. New objects are still downloaded. |
+
+Health, `vh status` and the vault's **Sync & cost** tab say so. List what would happen, and confirm exactly that list:
+
+```bash
+vh vault sync mirror <vault>
+vh vault sync mirror <vault> --confirm <code>
+```
+
+The list comes from what the server knows of the bucket and makes no request to the provider. If something changes before you
+confirm, the code is refused and you look again. It takes the rights to change the vault and its sync settings. An encrypted
+vault with nothing to confirm stops waiting by itself after its next round.
+
+Mirrors with `keep_local` stay as they are: they always worked this way.
+
 ## Conflict Policies
 
-Local vaults use `overwrite`, `keep_both` or `ask` ([Local Vaults](/vaults/local-vaults#sync-behavior)). S3/R2 vaults use these:
+Local vaults use `overwrite`, `keep_both` or `ask` ([Local Vaults](/vaults/local-vaults#sync-behavior)). S3/R2 vaults with the strategies `sync` and `cache` use these:
 
 ::docs-table[S3/R2 conflict policies]{kind="generic"}
 | Policy | When a file differs on both sides |

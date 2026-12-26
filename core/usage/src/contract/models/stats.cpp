@@ -88,6 +88,11 @@ std::vector<WsModel> statsVaultModels() {
                           "s3_estimated_body_download_bytes", "s3_estimated_upload_bytes", "s3_remote_index_objects",
                           "s3_archive_downloads_skipped"})
         event.push_back(statsUint(n));
+    event.push_back(statsUint("bucket_put_back").opt().desc("A mirror's files sent again over what somebody else changed or "
+                                                            "deleted in the bucket."));
+    event.push_back(statsUint("bucket_removed").opt().desc("Objects a mirror deleted that no file of the vault put there."));
+    event.push_back(statsUint("bucket_held").opt().desc("Objects a mirror left as they are, though they aren't what the vault "
+                                                        "has: it waits for somebody (RemoteSyncPolicy.mirror_hold)."));
     for (const auto* n : {"s3_estimated_cost", "s3_estimated_cost_currency", "s3_price_profile_id",
                           "s3_price_catalog_version", "s3_price_confidence_level", "s3_price_estimate_mode",
                           "s3_price_free_tier_policy", "s3_budget_estimated_cost", "s3_budget_estimated_cost_currency",

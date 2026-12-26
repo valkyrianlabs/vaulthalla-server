@@ -602,6 +602,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
     addAwsFindings(card, vh::aws::overview());
     addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
+    addMirrorUnconfirmedFinding(card, vh::db::query::sync::Policy::mirrorsWaiting());
 
     return card;
 }
@@ -1370,6 +1371,23 @@ void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::
     dashboardOverviewAddIssue(card, "system.storage.local_limit_unmet", "warning",
                               "More stays on this server's disk than its limit, as nothing else may be freed: " + list +
                                   ". vh fs free <vault> / lists what stays and why.", "vaults");
+}
+
+void addMirrorUnconfirmedFinding(DashboardCardSummary& card,
+                                 const std::vector<vh::db::query::sync::Policy::Waiting>& vaults) {
+    if (vaults.empty()) return;
+    std::string ids;
+    bool both = false;
+    for (std::size_t i = 0; i < vaults.size(); ++i) {
+        ids += (i == 0 ? "" : i + 1 == vaults.size() ? " and " : ", ") + std::to_string(vaults[i].vault_id);
+        both = both || vaults[i].hold == "both";
+    }
+    // Files that aren't sent have no copy in the bucket; otherwise nothing is at risk, it only waits.
+    dashboardOverviewAddIssue(card, "system.storage.mirror_unconfirmed", "warning",
+                              std::string(vaults.size() == 1 ? "Vault " + ids + " mirrors" : "Vaults " + ids + " mirror") +
+                                  " to the bucket, but nothing that somebody else put there is replaced or deleted until you "
+                                  "confirm it" + (both ? ", and where the bucket was in charge no file is sent either" : "") +
+                                  ". vh vault sync mirror <vault> lists what would happen.", "vaults");
 }
 
 void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {

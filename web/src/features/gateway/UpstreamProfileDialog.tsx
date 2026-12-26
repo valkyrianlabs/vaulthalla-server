@@ -9,7 +9,7 @@ import { InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { useCredentialList } from '@/features/credentials/useCredentials'
 import { supportsAdmin } from '@/models/upstream'
-import { CONFLICT_OPTIONS, STRATEGY_OPTIONS } from '@/features/vaults/syncPolicy'
+import { CONFLICT_OPTIONS, STRATEGY_OPTIONS, hasConflictPolicy } from '@/features/vaults/syncPolicy'
 import type { ConflictPolicy, SyncStrategy } from '@/features/vaults/model'
 import { UPSTREAM_ENCRYPTION_NEW } from '@/features/vaults/encryptionCopy'
 import { CheckRow } from '@/features/gateway/CheckRow'
@@ -43,7 +43,6 @@ export default function UpstreamProfileDialog({
   const nameProblem = profile ? null : profileNameProblem(name.trim())
   const prefixProblem = bucketPrefixProblem(prefix.trim())
   const known = (keys.data ?? []).some(k => String(k.api_key_id) === keyId)
-  const mirrorsOneWay = strategy === 'mirror' && conflict === 'keep_local'
 
   const submit = async () => {
     if ((!profile && (!name.trim() || nameProblem)) || !keyId || prefixProblem) return
@@ -53,7 +52,7 @@ export default function UpstreamProfileDialog({
       api_key_id: Number(keyId),
       encrypt_upstream: encrypt,
       ...(strategy ? { sync_strategy: strategy } : {}),
-      ...(conflict ? { conflict_policy: conflict } : {}),
+      ...(conflict && hasConflictPolicy(strategy) ? { conflict_policy: conflict } : {}),
       bucket_prefix: prefix.trim(),
       description: description.trim() || null,
     }
@@ -175,26 +174,28 @@ export default function UpstreamProfileDialog({
                 ))}
               </Select>
             </Field>
-            <Field
-              label="When both sides changed"
-              htmlFor="gw-profile-conflict"
-              hint={CONFLICT_OPTIONS.find(o => o.value === conflict)?.hint ?? 'The server’s default for S3 vaults.'}>
-              <Select
-                id="gw-profile-conflict"
-                value={conflict}
-                onChange={e => setConflict(e.target.value as ConflictPolicy | '')}>
-                {profile ? null : <option value="">Server default</option>}
-                {CONFLICT_OPTIONS.map(o => (
-                  <option key={o.value} value={o.value}>
-                    {o.label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            {hasConflictPolicy(strategy) ?
+              <Field
+                label="When both sides changed"
+                htmlFor="gw-profile-conflict"
+                hint={CONFLICT_OPTIONS.find(o => o.value === conflict)?.hint ?? 'The server’s default for S3 vaults.'}>
+                <Select
+                  id="gw-profile-conflict"
+                  value={conflict}
+                  onChange={e => setConflict(e.target.value as ConflictPolicy | '')}>
+                  {profile ? null : <option value="">Server default</option>}
+                  {CONFLICT_OPTIONS.map(o => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            : null}
           </div>
-          {mirrorsOneWay ?
+          {strategy === 'mirror' ?
             <p className="text-fg-subtle text-xs">
-              Mirror with Keep local removes bucket objects the vault doesn’t hold. A CreateBucket only ever uses a
+              A mirror removes bucket objects the vault doesn’t hold. A CreateBucket only ever uses a
               bucket it created, or one of yours that is empty.
             </p>
           : null}

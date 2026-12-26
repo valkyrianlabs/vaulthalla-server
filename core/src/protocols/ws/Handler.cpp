@@ -603,6 +603,8 @@ void Handler::registerSyncConflictHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("sync.progress.get", &handler::SyncProgress::get);
     r->registerPayload("sync.progress.subscribe", &handler::SyncProgress::subscribe);
     r->registerPayload("sync.progress.unsubscribe", &handler::SyncProgress::unsubscribe);
+    r->registerPayload("sync.mirror.review", &handler::SyncProgress::mirrorReview);
+    r->registerPayload("sync.mirror.confirm", &handler::SyncProgress::mirrorConfirm);
     r->registerPayload("sync.parity.get", &handler::SyncProgress::parity);
     r->registerPayload("sync.parity.missing", &handler::SyncProgress::missing);
 }

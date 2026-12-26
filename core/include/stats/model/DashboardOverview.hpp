@@ -4,6 +4,7 @@
 #include "db/query/fs/LocalSpace.hpp"
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
+#include "db/query/sync/Policy.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
 
@@ -146,6 +147,10 @@ void addPricingSourceFinding(DashboardCardSummary& card, bool decisionNeeded);
 // least one (none at zero or while unknown: a kind most servers never hold), and system.storage.no_vaults when it has
 // no vault backends and no opaque vault (a server hosting only opaque vaults has vaults, just no backends).
 void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats& stats);
+
+// system.storage.mirror_unconfirmed: mirrors that leave part of their bucket as it is until somebody confirms them
+// (ops/MirrorDirection.hpp). A warning.
+void addMirrorUnconfirmedFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Policy::Waiting>& vaults);
 
 // system.storage.local_limit_unmet: the vaults with more on this server's disk than their limit, and nothing left that may
 // be freed (vault/LocalSpace.hpp).

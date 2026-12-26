@@ -205,16 +205,18 @@ namespace vh::protocols::shell::commands::vault {
             }
             req.sync.strategy = strategyStr;
 
-            auto conflictStr = io->prompt(
-                "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault +
-                "] --help for details:", conflictDefault);
-            while (isHelp(conflictStr)) {
-                io->print(REMOTE_CONFLICT_POLICY_HELP);
-                conflictStr = io->prompt(
-                    "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault + "]:",
-                    conflictDefault);
+            if (strategyStr != "mirror") {   // it goes one way: there is nothing to decide
+                auto conflictStr = io->prompt(
+                    "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault +
+                    "] --help for details:", conflictDefault);
+                while (isHelp(conflictStr)) {
+                    io->print(REMOTE_CONFLICT_POLICY_HELP);
+                    conflictStr = io->prompt(
+                        "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault + "]:",
+                        conflictDefault);
+                }
+                req.sync.conflict_policy = conflictStr;
             }
-            req.sync.conflict_policy = conflictStr;
             s3.encrypt_upstream = io->confirm("Enable upstream encryption? (yes/no) [yes]", false);
             req.s3 = s3;
             req.pricing_source = pricingSourceAnswer(call);

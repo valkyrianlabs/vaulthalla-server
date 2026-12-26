@@ -68,8 +68,11 @@ export const BUDGET_FIELDS: { key: keyof S3RequestBudget; label: string; bytes?:
 export const STRATEGY_OPTIONS: { value: SyncStrategy; label: string; hint: string }[] = [
   { value: 'cache', label: 'Cache', hint: 'Fetch from the bucket on demand and keep a local cache.' },
   { value: 'sync', label: 'Sync', hint: 'Two-way: keep the vault and the bucket in step.' },
-  { value: 'mirror', label: 'Mirror', hint: 'One-way: make the bucket match the vault.' },
+  { value: 'mirror', label: 'Mirror', hint: 'One way: the bucket becomes a copy of the vault. What anything else changes there is put back.' },
 ]
+
+// A mirror goes one way, so there is nothing to decide and the server takes no conflict policy for it.
+export const hasConflictPolicy = (strategy: string) => strategy !== 'mirror'
 
 // When a file changed on both sides since the last sync. Under Ask the file waits for a person (Sync Conflicts page or
 // `vh sync resolve`) while everything else keeps syncing.
@@ -138,7 +141,8 @@ export const syncFormDefaults = (sync?: Partial<SyncPolicy> | null): SyncFormVal
   const budget = sync?.s3_request_budget ? normalizeBudget(sync.s3_request_budget) : BUDGET_PRESETS.balanced
   return {
     strategy: sync?.strategy ?? 'cache',
-    conflict_policy: sync?.conflict_policy ?? 'ask',
+    // What a mirror says means nothing for another strategy.
+    conflict_policy: sync?.strategy && !hasConflictPolicy(sync.strategy) ? 'ask' : (sync?.conflict_policy ?? 'ask'),
     interval_seconds: parseIntervalSeconds(sync?.interval ?? DEFAULT_INTERVAL_SECONDS),
     enabled: sync?.enabled ?? true,
     preset: presetFor(budget),
@@ -163,7 +167,7 @@ export const budgetFromForm = (values: Pick<SyncFormValues, 'preset' | 'budget'>
 // The ws `sync` object. Built field by field; never a spread of what the server sent.
 export const syncPayload = (values: SyncFormValues) => ({
   strategy: values.strategy,
-  conflict_policy: values.conflict_policy,
+  ...(hasConflictPolicy(values.strategy) ? { conflict_policy: values.conflict_policy } : {}),
   interval: Math.max(1, Math.round(values.interval_seconds || DEFAULT_INTERVAL_SECONDS)),
   enabled: values.enabled,
   s3_request_budget: budgetFromForm(values),

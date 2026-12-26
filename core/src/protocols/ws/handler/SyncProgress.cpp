@@ -1,6 +1,7 @@
 #include "protocols/ws/handler/SyncProgress.hpp"
 
 #include "ops/Error.hpp"
+#include "ops/MirrorDirection.hpp"
 #include "ops/SyncStatus.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/SyncNotifier.hpp"
@@ -51,6 +52,18 @@ json SyncProgress::subscribe(const json& payload, const std::shared_ptr<Session>
 json SyncProgress::unsubscribe(const json& payload, const std::shared_ptr<Session>& session) {
     SyncNotifier::instance()->unsubscribe(session, syncProgressId(payload, "vault_id"));
     return {{"subscribed", false}};
+}
+
+json SyncProgress::mirrorReview(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::mirror_direction::toJson(ops::mirror_direction::review(
+        syncProgressActor(session), syncProgressVault(payload), SyncNotifier::namesFor(session)));
+}
+
+json SyncProgress::mirrorConfirm(const json& payload, const std::shared_ptr<Session>& session) {
+    if (!payload.contains("plan") || !payload.at("plan").is_string()) throw ops::Invalid("plan is required");
+    return ops::mirror_direction::toJson(ops::mirror_direction::confirm(
+        syncProgressActor(session), syncProgressVault(payload), payload.at("plan").get<std::string>(),
+        SyncNotifier::namesFor(session)));
 }
 
 json SyncProgress::parity(const json& payload, const std::shared_ptr<Session>& session) {

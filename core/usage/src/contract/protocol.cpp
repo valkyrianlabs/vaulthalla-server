@@ -144,6 +144,12 @@ std::vector<Capability> capabilities() {
                         "auth.identity_check.idle_seconds. auth.identity.status, auth.identity.lock, auth.stepup.cancel, "
                         "vault.identity.status and vault.identity.set; vaults carry identity_check. Agents are refused "
                         "(identity_check_required_person)."},
+        {.name = "sync.mirror.one_way",
+         .since = "1.44.0",
+         .description = "The sync strategy mirror goes one way, from the server to the bucket, and has no conflict policy: "
+                        "RemoteSyncPolicy.mirror_hold, sync.mirror.review, sync.mirror.confirm and "
+                        "SyncRemoteParity.bucket_changes (docs/vaults/s3-r2-vaults.md). Without it a mirror follows its "
+                        "conflict policy."},
         {.name = "sync.progress",
          .since = "1.44.0",
          .description = "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited "

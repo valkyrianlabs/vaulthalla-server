@@ -457,6 +457,8 @@ std::vector<WsEffect> effectTable() {
         {"sync.conflicts.list", "read"},
         {"sync.conflicts.resolve", "write"},
         {"sync.conflicts.summary", "read"},
+        {"sync.mirror.confirm", "destructive"},
+        {"sync.mirror.review", "read"},
         {"sync.parity.get", "read"},
         {"sync.parity.missing", "read"},
         {"sync.progress.get", "read"},

@@ -36,6 +36,8 @@ Upstream control plane (S3/R2 bucket administration, protection locks, event-dri
 grants, migration 155): `.claude/context/upstream-control-plane.md`.
 File recovery (local snapshots, local versioning, AWS provider versioning, cost disclosure; migration 111):
 `.claude/context/recovery.md`.
+Sync direction (`mirror` goes one way, no conflict policy, mirrors that wait for a confirmation; migration 210):
+`.claude/context/sync-direction.md`.
 Vault key backup and restoration (key check, `vault.keys.*`, `vh vault keys status|export|import`; Desktop S2/S6):
 `.claude/context/key-backup.md`.
 Filesystem change journal (migration 115 `fs_change_log`, `fs.changes.list`, ws push; Desktop File Provider):

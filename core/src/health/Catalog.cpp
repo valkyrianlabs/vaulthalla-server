@@ -64,6 +64,9 @@ std::vector<FindingClass> build() {
         cls("system.storage.sync_failing", "system.storage", "A vault keeps failing to sync", "error", true,
             {open("Open storage", kStorage)}),
         // vault/LocalSpace.hpp: the vault keeps more on this disk than its limit, since what stays may not go.
+        // rsync.mirror_hold (migration 210).
+        cls("system.storage.mirror_unconfirmed", "system.storage", "A mirror waits for your confirmation", "warning", false,
+            {open("Open storage", kStorage)}),
         cls("system.storage.local_limit_unmet", "system.storage", "A vault's local limit can't be met", "warning", false,
             {open("Open storage", kStorage)}),
         // #554 slice E2: accepted opaque copies (this server is the key owner) not current for more than a day; a

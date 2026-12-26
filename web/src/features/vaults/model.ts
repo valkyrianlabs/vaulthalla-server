@@ -23,6 +23,8 @@ export interface SyncPolicy {
   vault_id?: number
   strategy: SyncStrategy
   conflict_policy: ConflictPolicy
+  // A mirror that waits until somebody confirms what happens to its bucket (sync/MirrorWaiting.tsx).
+  mirror_hold?: 'bucket' | 'both' | null
   // The daemon sends "10m 0s"; it accepts that form or a number of seconds.
   interval: number | string
   enabled: boolean

@@ -114,8 +114,7 @@ An upstream profile says what a `CreateBucket` creates upstream: which provider 
 vh s3-gateway upstream create vl-b2 \
   --api-key b2-main \
   --no-encrypt \
-  --sync-strategy mirror \
-  --on-sync-conflict keep_local
+  --sync-strategy mirror
 
 # Every bucket this key creates now uses the profile.
 vh s3-gateway creds scope backup set --upstream vl-b2
@@ -133,7 +132,7 @@ vh s3-gateway upstream delete vl-b2
 | `--api-key` | required | The provider credential. It must be enabled for provider administration (`vh upstream admin enable <api-key>`): AWS S3, Cloudflare R2 or Backblaze B2. |
 | `--encrypt` / `--no-encrypt` | encrypt | Whether objects are encrypted before they are uploaded. With `--no-encrypt` the upstream bucket holds the objects exactly as the client sent them, under the same keys. |
 | `--sync-strategy` | `vaults.s3.default_remote_sync_strategy` | `cache`, `sync` or `mirror`. |
-| `--on-sync-conflict` | `vaults.s3.default_remote_conflict_policy` | `keep_local`, `keep_remote`, `keep_newest` or `ask`. |
+| `--on-sync-conflict` | `vaults.s3.default_remote_conflict_policy` | `keep_local`, `keep_remote`, `keep_newest` or `ask`. Not for `mirror`, which goes one way. |
 | `--bucket-prefix` | none | The upstream bucket is named `<prefix><gateway bucket>`. |
 | `--versioning` | `off` | What every bucket created through the profile keeps on the provider: `off` (only the latest version), `<N>d` (old versions for N days, 1 to 36500) or `indefinite`. Anything but `off` is Backblaze B2 only and needs `--accept-versioning`. See below. |
 
@@ -182,8 +181,8 @@ An upstream bucket that already exists is never taken over:
 
 A refused `CreateBucket` never falls back to a local vault. To put a gateway bucket over a bucket that already holds data, do it deliberately: create a vault that adopts it (`vh vault create <name> --s3 --api-key <key> --bucket <bucket> --bucket-mode adopt`), then `vh s3-gateway bucket bind`.
 
-:::callout[Mirror with keep_local]{variant="warning"}
-A `mirror` vault with `keep_local` makes the upstream bucket match the vault: an upstream object the vault does not hold is deleted on the next sync pass. That is why a `CreateBucket` only ever uses a bucket it created or an empty one. Keep other writers out of buckets a mirror vault owns.
+:::callout[Mirrors own their bucket]{variant="warning"}
+A `mirror` vault makes the upstream bucket match the vault: an upstream object the vault does not hold is deleted on the next sync pass. That is why a `CreateBucket` only ever uses a bucket it created or an empty one. Keep other writers out of buckets a mirror vault owns.
 :::
 
 Bucket names are shared by every account of AWS S3 and of Backblaze B2, so a short name such as `backups` is usually taken. A prefix of your own (`--bucket-prefix acme-`) keeps the upstream names predictable and out of other accounts' way. The provider's own naming rules apply to the whole upstream name; Backblaze B2 needs at least 6 characters and refuses names starting with `b2-`.

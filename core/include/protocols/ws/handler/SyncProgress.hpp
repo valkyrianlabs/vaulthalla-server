@@ -15,6 +15,8 @@ struct SyncProgress {
     static json get(const json& payload, const std::shared_ptr<Session>& session);
     static json subscribe(const json& payload, const std::shared_ptr<Session>& session);
     static json unsubscribe(const json& payload, const std::shared_ptr<Session>& session);
+    static json mirrorReview(const json& payload, const std::shared_ptr<Session>& session);
+    static json mirrorConfirm(const json& payload, const std::shared_ptr<Session>& session);
     static json parity(const json& payload, const std::shared_ptr<Session>& session);
     static json missing(const json& payload, const std::shared_ptr<Session>& session);
 };

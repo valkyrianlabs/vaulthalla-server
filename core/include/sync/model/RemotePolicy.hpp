@@ -39,8 +39,16 @@ struct RemotePolicy final : public Policy {
         Ask
     };
 
+    // What a mirror waits for before its bucket is changed as a mirror's (rsync.mirror_hold): somebody has to have seen the
+    // list first (ops::vaults::mirrorReview). Of mirrors from before 1.44 that weren't keep_local, and of a vault that
+    // becomes a mirror of a bucket with something else in it.
+    //   Bucket  new and changed files are sent; nothing in the bucket that this server didn't put there is replaced or deleted
+    //   Both    the bucket was in charge (keep_remote): its new files still come, nothing else is sent, replaced or deleted
+    enum class MirrorHold { None, Bucket, Both };
+
     Strategy strategy{Strategy::Cache};
-    ConflictPolicy conflict_policy{ConflictPolicy::KeepLocal};
+    ConflictPolicy conflict_policy{ConflictPolicy::KeepLocal};   // without a meaning where serverDecides()
+    MirrorHold mirror_hold{MirrorHold::None};
     vh::storage::s3::S3RequestBudget s3_request_budget{};
     std::optional<std::chrono::seconds> max_remote_index_age{std::chrono::hours(24)};
 
@@ -51,14 +59,18 @@ struct RemotePolicy final : public Policy {
     void rehash_config() override;
     [[nodiscard]] bool resolve_conflict(const std::shared_ptr<Conflict>& conflict) const override;
 
+    // One way: this server's files are what the bucket is to hold. Nothing here is ever fetched, replaced or removed because
+    // of what is in the bucket, so there is no conflict to decide (Planner, planOneWay). mirror.
+    [[nodiscard]] static bool serverDecides(Strategy strategy) { return strategy == Strategy::Mirror; }
+    [[nodiscard]] bool serverDecides() const { return serverDecides(strategy); }
+
     [[nodiscard]] bool wantsEnsureDirectories() const;
     [[nodiscard]] bool downloadRemoteOnly() const;
     [[nodiscard]] bool uploadLocalOnly() const;
     [[nodiscard]] bool deleteRemoteLeftovers() const;
     // An upstream removal the provider notified (#96) removes a local copy unchanged since both sides last agreed,
-    // except under mirror + keep_local, where the local side is authoritative and the object is uploaded again.
+    // except where the server decides: there the object is uploaded again.
     [[nodiscard]] bool propagatesRemoteRemoval() const;
-    [[nodiscard]] bool deleteLocalLeftovers() const;
     [[nodiscard]] std::optional<ActionType> decideForBoth(const std::shared_ptr<fs::model::File>& L, const std::shared_ptr<fs::model::File>& R) const;
     void preflightSpaceForPlan(const std::weak_ptr<sync::Cloud>& ctx, const std::vector<Action>& plan) const;
 };
@@ -68,6 +80,8 @@ void from_json(const nlohmann::json& j, RemotePolicy& s);
 
 std::string to_string(const RemotePolicy::Strategy& s);
 std::string to_string(const RemotePolicy::ConflictPolicy& cp);
+std::optional<std::string> to_string(RemotePolicy::MirrorHold hold);   // nullopt for None
+RemotePolicy::MirrorHold mirrorHoldFromString(const std::optional<std::string>& str);
 
 RemotePolicy::Strategy strategyFromString(const std::string& str);
 RemotePolicy::ConflictPolicy rsConflictPolicyFromString(const std::string& str);

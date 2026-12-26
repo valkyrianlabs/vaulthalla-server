@@ -130,7 +130,38 @@ std::vector<WsModel> syncModels() {
                  .desc("What is not up to date, by reason; what needs somebody first."),
              syncTime("listed_at").nullable().desc("The last complete list from the provider that still says something."),
              syncTime("last_success_at").nullable().desc("When a round last ended without a failure."),
-             syncTime("surveyed_at").desc("When this was worked out; answers are shared for a few seconds.")})));
+             syncTime("surveyed_at").desc("When this was worked out; answers are shared for a few seconds."),
+             object("bucket_changes", "",
+                    {uinteger("days").desc("put_back and removed are of the last so many days."),
+                     uinteger("put_back").desc("Files sent again over what somebody changed or deleted in the bucket."),
+                     uinteger("removed").desc("Objects deleted from the bucket that no file of the vault put there."),
+                     syncTime("last_at").nullable().desc("The last time either happened."),
+                     uinteger("held").desc("Objects left as they are now, until somebody confirms the mirror "
+                                           "(sync.mirror.review).")})
+                 .opt().nullable()
+                 .desc("What somebody else did in the bucket of a vault that goes one way (the sync strategy mirror), and what "
+                       "became of it: nothing of it is taken over. null: another strategy, or the caller sees only a part of "
+                       "the vault. Absent before 1.44.")})));
+
+    out.push_back(model("SyncMirrorItem", "A file or an object in a list of SyncMirrorReview.", {str("path"), uinteger("bytes")}));
+    const auto mirrorGroup = [](const std::string& name) {
+        return object(name, "", {uinteger("files"), uinteger("bytes"),
+                                 objectArray("first", "SyncMirrorItem").desc("The first 100 that the caller may see, by path.")});
+    };
+    out.push_back(model("SyncMirrorReview",
+        "What a mirror that waits would do to its bucket once somebody confirms it: ops::mirror_direction::toJson. From the "
+        "server's records: asking makes no request to the provider.",
+        {uinteger("vault_id"), str("vault_name"),
+         str("hold").nullable().oneOf({"bucket", "both"})
+             .desc("bucket: nothing in the bucket that this server didn't put there is replaced or deleted. both: the bucket was "
+                   "in charge until now, so no file is sent either. null: it waits for nothing, and the lists are empty."),
+         str("was").nullable().desc("The conflict policy it had."),
+         mirrorGroup("deletes").desc("Objects in the bucket that no file of the vault has."),
+         mirrorGroup("replaces").desc("Objects that aren't what this server put there."),
+         mirrorGroup("sends").desc("Files the bucket lacks and that wait too."),
+         boolean("names_hidden").desc("The lists leave out names the caller may not see; the counts don't."),
+         syncTime("listed_at").nullable().desc("The last complete list from the provider."),
+         str("plan").desc("Names exactly this list, for sync.mirror.confirm.")}));
 
     out.push_back(model("SyncVaultParity", "What each of a vault's buckets holds: ops::sync_status::toJson.",
         syncVaultFields(objectArray("remotes", "SyncRemoteParity"))));

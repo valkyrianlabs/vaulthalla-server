@@ -450,6 +450,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         // design/storage/several-buckets.md: what is in the way of a further bucket (vault::remotes), and naming one.
         {"no_remote", {"vault.remote.add"}}, {"layout_not_opaque", {"vault.remote.add"}},
         {"too_many_remotes", {"vault.remote.add"}}, {"mirror_not_local", {"vault.remote.add"}},
+        {"mirror_plan_changed", {"sync.mirror.confirm"}},
         {"detach_running", {"vault.remote.add"}}, {"vault_replicated", {"vault.remote.add"}},
         {"provider_versioning", {"vault.remote.add"}}, {"version_backlog", {"vault.remote.add"}},
         {"managed_storage", {"vault.remote.add", "vault.remote.remove", "vault.remote.set"}}, {"read_grants", {"vault.remote.add"}},

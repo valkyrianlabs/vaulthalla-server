@@ -21,6 +21,25 @@ Policy::PolicyPtr Policy::getSync(const unsigned int vaultId) {
     });
 }
 
+bool Policy::confirmMirror(const unsigned int vaultId, const std::string& hold) {
+    return Transactions::exec("Policy::confirmMirror", [&](pqxx::work& txn) {
+        return txn.exec("UPDATE rsync r SET mirror_hold = NULL, conflict_policy = 'keep_local' FROM sync s "
+                        "WHERE s.id = r.sync_id AND s.vault_id = $1 AND r.strategy = 'mirror' AND r.mirror_hold = $2",
+                        pqxx::params{vaultId, hold}).affected_rows() > 0;
+    });
+}
+
+std::vector<Policy::Waiting> Policy::mirrorsWaiting() {
+    return Transactions::read("Policy::mirrorsWaiting", [&](pqxx::transaction_base& txn) {
+        std::vector<Waiting> out;
+        for (const auto& r : txn.exec("SELECT s.vault_id, r.mirror_hold FROM rsync r JOIN sync s ON s.id = r.sync_id "
+                                      "JOIN vault v ON v.id = s.vault_id WHERE r.strategy = 'mirror' "
+                                      "AND r.mirror_hold IS NOT NULL AND v.deleted_at IS NULL ORDER BY s.vault_id"))
+            out.push_back({.vault_id = r[0].as<unsigned int>(), .hold = r[1].as<std::string>()});
+        return out;
+    });
+}
+
 void Policy::reportSyncStarted(const unsigned int syncId) {
     Transactions::exec("Policy::reportSyncStarted", [&](pqxx::work& txn) {
         txn.exec(pqxx::prepped{"report_sync_started"}, syncId);

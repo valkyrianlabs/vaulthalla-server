@@ -3,6 +3,7 @@
 
 #include "model_suites.hpp"
 
+#include "ops/MirrorDirection.hpp"
 #include "ops/Conflicts.hpp"
 #include "ops/SyncStatus.hpp"
 #include "sync/Progress.hpp"
@@ -127,7 +128,9 @@ void checkSyncModels(Checker& c) {
     const st::RemoteParity parity{.remote = remote, .all = {.files = 9, .bytes = 90}, .held = {.files = 6, .bytes = 60},
                                   .listed = {.files = 3, .bytes = 30}, .checksum = {.files = 2, .bytes = 20},
                                   .records = {.files = 1, .bytes = 10}, .missing = {{"waiting", {.files = 3, .bytes = 30}}},
-                                  .listed_at = 1760000000, .last_success_at = 1760000100, .surveyed_at = 1760000200};
+                                  .listed_at = 1760000000, .last_success_at = 1760000100, .surveyed_at = 1760000200,
+                                  .bucket_changes = db::query::sync::Event::BucketChanges{
+                                      .days = 30, .put_back = 2, .removed = 1, .last_at = 1760000050, .held = 0}};
     c.check(st::toJson(vault, std::vector{parity}), "SyncVaultParity", "sync.parity.get");
     c.check(st::toJson(vault, std::vector{parity}).at("remotes").at(0), "SyncRemoteParity", "sync.parity.get remotes[]");
     c.check(st::toJson(vault, std::vector<st::RemoteProgress>{{.remote = remote, .running = nullptr, .last = nullptr, .next = {}}})
@@ -136,6 +139,13 @@ void checkSyncModels(Checker& c) {
                                        .files = {{.file_id = 4, .path = "/d", .bytes = 90, .bytes_done = 10,
                                                   .reason = "failed", .error = "the connection was lost"}}}),
             "SyncMissingPage", "sync.parity.missing");
+
+    namespace md = ops::mirror_direction;
+    const md::Group group{.files = 2, .bytes = 30, .first = {{.path = "/theirs.txt", .bytes = 10}}};
+    c.check(md::toJson(md::Review{.vault_id = 3, .vault_name = "films", .hold = "bucket", .was = "ask", .deletes = group,
+                                  .replaces = group, .sends = {}, .names_hidden = true, .listed_at = 1760000000, .plan = "3f9a02c1d4e7"}),
+            "SyncMirrorReview", "sync.mirror.review");
+    c.check(md::toJson(md::Review{}), "SyncMirrorReview", "sync.mirror.confirm");
 }
 
 }
