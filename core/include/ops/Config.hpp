@@ -17,6 +17,12 @@ using Config = vh::config::Config;
 // The whole settings document (config::Config's JSON form) with the caller's edits applied. Super admin only.
 Config saveSettings(const Actor& actor, const nlohmann::json& settings);
 
+// email.config.update: `patch`'s email and operator_emails sections merge-patched onto the current settings; anything
+// else in it is ignored. Super admin only. A full-access paired device connected directly confirms it with its own
+// session (auth::stepup::requireForEmailSettings), except a new email.resend.endpoint: the stored API key is sent there,
+// so whoever chooses it can read a key nobody is ever shown. That takes the settings step-up like every other setting.
+Config saveEmailSettings(const Actor& actor, const nlohmann::json& patch);
+
 // `vh s3-gateway enable|disable`: admin.s3_gateway.manage_service.
 Config setGatewayEnabled(const Actor& actor, bool enabled);
 

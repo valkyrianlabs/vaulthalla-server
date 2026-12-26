@@ -65,6 +65,22 @@ vh email history --limit 100
 
 If a step fails, see [Troubleshooting](#troubleshooting).
 
+## From a paired Mac
+
+A super admin can also change the email settings in Vaulthalla Desktop, on a Mac paired with full access and connected
+directly. The Mac's pairing and the account's rights decide; nothing has to be approved in the web console. Desktop needs a
+version with an **Email** page.
+
+- That includes who receives security notices, and whether they are sent at all. Every change to the email settings, from a
+  Mac, the web console or `vh`, is in the [audit trail](/admin/audit-trail) as `email.settings.change`: who, from which
+  device, which settings, and how many security recipients were added or removed. Addresses and keys are not in it.
+- Vaulthalla doesn't email the recipients you remove.
+- The address Resend is reached at (`email.resend.endpoint`) can't be changed from a Mac without an approval, because the
+  stored API key is sent there.
+- After a recovery-code sign-in or an MFA reset, a Mac waits for the
+  [recovery cooldown](/admin/mfa#recovery-cooldown) to end.
+- AI agents, devices with limited access and devices connected through Vaulthalla Cloud can't change them.
+
 ## Notification Types
 
 ::docs-table[Notification types]{kind="generic"}
