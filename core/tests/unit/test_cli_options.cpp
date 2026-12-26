@@ -282,6 +282,7 @@ TEST(CliOptions, EveryHandlerDispatchNameIsADefinedSubcommand) {
         {"secrets", "set"},
         {"setup", "assign-admin"},
         {"setup", "db"},
+        {"setup", "guide"},
         {"setup", "nginx"},
         {"setup", "remote-db"},
         {"snapshot", "create"},

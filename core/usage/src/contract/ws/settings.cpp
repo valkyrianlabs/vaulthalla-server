@@ -15,6 +15,67 @@ std::vector<WsField> settingsPatchSections() {
     return out;
 }
 
+WsField setupGuideOrigin() {
+    return str("origin").opt().nullable().desc("The console's own address (\"https://files.example.com\"); passkeys "
+                                               "need it. Other clients leave it out.");
+}
+
+std::vector<WsField> setupGuideState() {
+    return {str("status").oneOf(setupGuideStatuses()), str("question").nullable().desc("Where it was left.")};
+}
+
+std::vector<WsCommandUsage> setupGuideCommands() {
+    std::vector<WsCommandUsage> out;
+    out.push_back({
+        .command = "setup.guide.get",
+        .description = "The first-time setup guide: its steps, questions and choices, what is set now and what is still open. "
+                       "Super admins only.",
+        .payload = {setupGuideOrigin()},
+        .response = {object("guide", "SetupGuide")},
+        .refusal_codes = {"denied", "invalid", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "setup.guide.state",
+        .description = "Whether the setup guide should be shown, and where it was left. Super admins only.",
+        .input = "none",
+        .response = setupGuideState(),
+        .refusal_codes = {"denied", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "setup.guide.answer",
+        .description = "Save one answer of the setup guide and return the guide. Changes only the setting the question is "
+                       "about. Super admins only.",
+        .payload = {str("question").gen(gen::constant("idle")).desc("A question's id."),
+                    str("choice").gen(gen::constant("minutes_30")).desc("One of its choices' ids."),
+                    str("value").opt().nullable().desc("cost_warning: the amount a month in US dollars (\"10\")."),
+                    setupGuideOrigin()},
+        .response = {object("guide", "SetupGuide")},
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "setup.guide.recommended",
+        .description = "Give every question nobody has answered yet its recommended setting. Leaves protections that are on "
+                       "as they are and creates no vault. Super admins only.",
+        .payload = {setupGuideOrigin()},
+        .response = {object("guide", "SetupGuide")},
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "setup.guide.update",
+        .description = "Remember where the setup guide was left. A finished guide stays finished. Super admins only.",
+        .payload = {str("status").oneOf({"started", "later", "dismissed", "finished"}),
+                    str("question").opt().nullable().desc("The question to go on with.")},
+        .response = setupGuideState(),
+        .refusal_codes = {"denied", "invalid", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    return out;
+}
+
 }
 
 std::vector<WsCommandUsage> settingsCommands() {
@@ -51,6 +112,7 @@ std::vector<WsCommandUsage> settingsCommands() {
         .client_timeout = kDefaultTimeout,
     });
 
+    for (auto& c : setupGuideCommands()) out.push_back(std::move(c));
     return out;
 }
 

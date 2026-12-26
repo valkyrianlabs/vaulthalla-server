@@ -94,6 +94,19 @@ Until you do one or the other, the console shows the super admin a warning, and 
 Installs older than 1.8.0 seeded the same default password everywhere. If `admin` still uses it, the first start of 1.8.0 replaces it with a generated one, writes it to the file above, and ends the account's web sessions. Passwords you set yourself are not touched.
 :::
 
+## Setup Guide
+
+The first super admin who signs in to a new server is led through a guide: 13 questions, one at a time, about what happens to deleted vaults, who can get in, cost and disk space, the first vault, and what to do in case the server breaks. Each question says what the setting does, what is set now, what is recommended and what people often don't expect.
+
+- **Continue** saves that one answer at once. An answer changes only the setting it is about in `config.yaml`; the price warning, earlier versions of files and the vault itself are kept outside that file.
+- **Finish later** keeps your place, for every super admin of the server. A line at the top of the console leads back.
+- **Use recommended settings** fills in what nobody has answered yet. It doesn't lower a protection that is already on, doesn't create a vault, and leaves the key backup on the list.
+- The last page shows what is still open (key backup, a copy of the server elsewhere, email), what is set, and a few limits worth knowing.
+
+A server that was in use before the guide existed gets one line that offers it. Opened there, the guide starts with your own settings chosen, so going through it without changing anything leaves the server as it is. A value of your own that the guide doesn't offer, such as 6 hours, is shown and stays. Later, open it with **Open the setup guide** on the Settings page.
+
+In a terminal, [`vh setup guide`](/cli/setup#vh-setup-guide) asks the same questions. Only super admins see the guide. Settings ask for the usual [confirmation that it's you](/admin/mfa#step-up-confirmation). A server on a Mac can't write its `config.yaml`, so there the guide shows the settings but can't save them.
+
 ## Main Areas
 
 One sidebar groups the console. It only shows the areas your role can use:

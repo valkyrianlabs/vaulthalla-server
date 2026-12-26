@@ -71,6 +71,11 @@ inline constexpr std::chrono::milliseconds kDefaultTimeout{15'000};
 // The refusal kinds every ops::-backed handler can produce through handler_templates.hpp.
 inline std::vector<std::string> opsRefusals() { return {"denied", "invalid", "not_found", "conflict", "unauthorized"}; }
 
+// setup_guide.status (deploy/psql/210_setup_guide.sql).
+inline std::vector<std::string> setupGuideStatuses() {
+    return {"new", "offered", "started", "later", "dismissed", "finished"};
+}
+
 std::vector<WsCommandUsage> authCommands();
 std::vector<WsCommandUsage> fsCommands();
 std::vector<WsCommandUsage> groupCommands();

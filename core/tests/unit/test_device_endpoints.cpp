@@ -369,7 +369,7 @@ TEST_F(AdvertiseConfigTest, ParsesAndRoundTrips) {
     EXPECT_EQ(a.public_[2].host, "2001:db8::5") << "stored unbracketed";
     EXPECT_EQ(a.public_[2].port, 0) << "the listener's port";
 
-    // YAML (Config::save) and JSON (settings.get / settings.update) both round-trip it.
+    // YAML (config.yaml) and JSON (settings.get / settings.update) both round-trip it.
     config::DeviceServerConfig back;
     ASSERT_TRUE(YAML::convert<config::DeviceServerConfig>::decode(
         YAML::Load(YAML::Dump(YAML::convert<config::DeviceServerConfig>::encode(cfg.device_server))), back));

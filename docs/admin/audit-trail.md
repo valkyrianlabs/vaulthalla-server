@@ -41,7 +41,7 @@ In the web console it is **System › Audit trail**. [Review And Verify](#review
 | Files | Folder creation, deletes, renames, moves and copies from the console; downloads, previews and uploads over HTTP; `vh fs get` and `vh fs put` |
 | S3 gateway | Credential creation, revocation, scope, vault, role and override changes |
 | Keys and vaults | Key export, import and rotation, vault deletion and restore, recovery actions |
-| Settings | Changes to sharing, the S3 gateway, device connections and the email settings (`email.settings.change`, with the paired device it came from and what happened to the security recipients, never an address) |
+| Settings | Changes to sharing, the S3 gateway, device connections and the email settings (`email.settings.change`, with the paired device it came from and what happened to the security recipients, never an address), and answers saved in the setup guide (`setup.guide.change`, with the settings by name and the paired device) |
 | The trail itself | Viewing, verifying and exporting the trail, retention purges, and gaps |
 
 Files and folders are named by their entry id, never by name or path. A file name can itself be sensitive (see the `logging.file_paths` setting in [Configuration](/reference/configuration)).

@@ -232,10 +232,12 @@ encodings, delimiters, all three modes, and the bucket subresource answers, writ
 `S3GatewayDbTest.Boto3PaginatorsListABucketLargerThanOnePage` (real boto3, 2,500 keys, skips without boto3),
 `S3GatewayDbTest.Boto3HearsS3sAnswersForBucketConfiguration` (real boto3 configuration calls).
 
-> `core/include/config/Config.hpp` compiled-in defaults are **33369/33370**, but the shipped config,
-> web fallbacks, and Caddyfile all use **36969/36970**. Trust the config file, and treat that
-> header/config mismatch as a known wart. Every listener's compiled-in host is `127.0.0.1` (#324): a config without
-> a `host` key never binds all interfaces.
+> What the daemon uses for a key `config.yaml` doesn't have (the member initialisers in
+> `core/include/config/Config.hpp`, the fallbacks in `config_yaml.hpp` and `Config.cpp`'s `from_json`) is the shipped
+> `deploy/config/config.yaml`'s value, and a missing group never stops the start. `ConfigDefaults.*`
+> (`test_config_defaults.cpp`) takes every key out in turn and fails when they differ: change a default in both
+> places. Every listener's compiled-in host is `127.0.0.1` (#324): a config without a `host` key never binds all
+> interfaces.
 
 ### Shell CLI flow
 
@@ -1345,7 +1347,10 @@ offer still waits it out), audited the same way; every other keys/data.destroy t
 `stepup::requireForEmailSettings` (Cooper, 2026-12-26): the same session confirms `email.config.update`
 (`ops::config::saveEmailSettings`, which takes the two email sections only), after the cooldown gate and without marking
 `settings` satisfied; a new `email.resend.endpoint` still asks `settings`, since the stored key is sent there. Capability
-`email.settings.device`; any saved email change is audited `email.settings.change`. A device's
+`email.settings.device`; any saved email change is audited `email.settings.change`. Fourth, `stepup::requireForSetupGuide`: the setup guide's
+settings and no others (`ops::config::saveGuideSettings` refuses a change outside `setup_guide::isGuideKey`), same gate and
+audit, plus `setup.guide.change`; an answer with `mfa::policy::weakenings` or any passkey change asks `settings`, the device port `device.trust`.
+A device's
 `vault.keys.export` needs no step-up for a vault its live, unsuspended key-backup grant names (`ops::backup_grants::covering`,
 #362, below); anything else is the keys step-up. Web: a grant on
 `ws::Session::stepUp()` bound to user + refresh jti + family (+ target), `auth.mfa.step_up_ttl_seconds` (default 300,
@@ -2521,12 +2526,26 @@ rows `rbac-rules`, `identity-models` and `rbac-resolvers` left `tools/contracts/
 the old spellings: `sharing.enable_public_links` → `sharing.enable_email_validated`, and
 `s3_gateway.default_remote_{sync_strategy,conflict_policy}` → `vaults.s3.*` (new key wins; an invalid old value is
 ignored; an invalid new value refuses to start). It collects one message per old key and `main.cpp` logs them via
-`config::Registry::deprecations()` after the log registry is up (config loads before logging). `Config::save`
-writes only the new keys, so a console save migrates the file. The settings JSON accepts the old spellings when the
-new ones are absent. `ops::vaults::create` starts S3 policies from `vaults.s3.*` (CLI interactive prompts offer the
+`config::Registry::deprecations()` after the log registry is up (config loads before logging). A saved setting is
+written under its new key; an old spelling stays in the file and is ignored from then on. The settings JSON accepts the
+old spellings when the new ones are absent. `ops::vaults::create` starts S3 policies from `vaults.s3.*` (CLI interactive prompts offer the
 same defaults); gateway remote-cache buckets stay explicit `cache` + `keep_local`. Since #187 the remote default is
 `ask` (conflicts are resolvable; see "Sync conflicts" below); existing vaults keep their stored policy.
 `settings.policy.get` (any signed-in user) returns `{policy: {sharing, vaults}}`; `settings.get` stays super admin only.
+
+**Saving settings (`config::Registry::save`, `config/File.hpp`).** The one way the daemon changes `config.yaml`:
+- It compares the current configuration with the next one (`writableSections`, both as the YAML encoders spell them) and
+  edits only those values in the text of the file **as it is on disk now**. Comments, order, unknown keys and
+  commented-out examples stay byte for byte; a missing key joins its section, a missing section goes to the end.
+  `file::apply` parses its own result and refuses (`SaveError`) unless exactly the wanted values changed.
+- A hand edit since the daemon read the file is kept. Only a change to that same setting is refused.
+- `/etc/vaulthalla` is root's and the daemon owns only the file, so it can't write a temporary file beside it and
+  rename. `file::replace` puts the old and the new text into `<state>/.config-save` first and then writes in place;
+  `Registry::init` calls `file::recover`, which puts the old text back after a crash in between.
+- On macOS `config.yaml` is `root:_vaulthalla 0640`: the daemon can't write it, and saving a setting is refused.
+- `mount`, `secrets` and `cloud` are never written. The settings JSON lacks them, `lockbox` and several `vaults.*`
+  groups, so `ops::config` applies it **onto** the current configuration (never `Config(json)`, which resets them).
+- yaml-cpp: `a = b` on two `YAML::Node`s rewrites the node all copies of `a` share. Use `reset`.
 
 ### Converter helpers (`core/tools`, `preview::derive`)
 

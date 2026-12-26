@@ -43,7 +43,9 @@ The keys are the same on both platforms. Installs write the file only when it is
 
 Most operators should use CLI setup commands for lifecycle changes and edit `config.yaml` only for settings that are intentionally file-based.
 
-The **Default** column of each table is the built-in default: what the daemon uses when the key is missing. The shipped `config.yaml` sets most keys explicitly, sometimes to another value; where that matters the row says so.
+Settings changed in the web console or with `vh` are saved to the same file. Only the values you change are written: your comments, the order of the keys and everything else stay as they are. If you edited the file and haven't restarted yet, your edits stay too. Only a change to a setting you also edited by hand is refused, with a message that names it: restart the server first, then change it again.
+
+The **Default** column of each table is what the daemon uses when the key is missing. The shipped `config.yaml` spells out most keys, with the same values.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
@@ -55,13 +57,13 @@ The **Default** column of each table is the built-in default: what the daemon us
 | --- | --- | --- | --- |
 | `websocket_server.enabled` | `true` | Serve the WebSocket API. | |
 | `websocket_server.host` | `127.0.0.1` | Listen address. Loopback: browsers reach `/ws` through the proxy, which terminates TLS. | |
-| `websocket_server.port` | | Listen port. The shipped file sets `36969`; keep the key set, since without it the daemon falls back to a built-in port of its own. | `-` |
+| `websocket_server.port` | `36969` | Listen port. | |
 | `websocket_server.max_connections` | `1024` | Open WebSocket connections across all users and share recipients. | |
 | `http_preview_server.enabled` | `true` | Serve previews, downloads, media playback and text saves. | |
 | `http_preview_server.host` | `127.0.0.1` | Listen address, behind the proxy's `/preview`, `/download` and `/upload` routes. | |
-| `http_preview_server.port` | | Listen port. The shipped file sets `36970`; keep the key set, as for `websocket_server.port`. | `-` |
+| `http_preview_server.port` | `36970` | Listen port. | |
 | `http_preview_server.max_connections` | `512` | Concurrent connections; each runs on its own thread, so a long video stream never blocks other requests. | |
-| `http_preview_server.max_preview_size_mb` | `100` | Largest source file rendered into an image or PDF preview, in MiB. The shipped file sets `512`. See [Rich Previews](#rich-previews). | |
+| `http_preview_server.max_preview_size_mb` | `512` | Largest source file rendered into an image or PDF preview, in MiB. See [Rich Previews](#rich-previews). | |
 
 `websocket_server` is the API the web console (and public share pages) talk to through Nginx's `/ws` route. Past `max_connections`, new connections get `503` with `Retry-After` until one closes, and the daemon logs a warning at most once a minute. Each open console tab holds one connection. Over the `http_preview_server` cap, new connections get `503` with `Retry-After` too. Both `max_connections` caps are read for every new connection, so a change made in the web console applies at once; the minimum is 1.
 
@@ -294,7 +296,7 @@ Web-console users are signed out after a period without using the console:
 
 Only real input counts: keyboard, pointer and scrolling in an open console tab. Background activity (pages refreshing their data, reconnects, token renewal) never keeps a session alive, and the server keeps the time itself. Once a session has been idle for longer than the timeout, its sign-in is revoked: the page shows the sign-in screen, and reloading or reopening the console doesn't sign in again until the password is entered. Several tabs of one sign-in count as one, so working in any of them keeps all of them signed in.
 
-Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings › Services › Connections** in the web console.
+Vaulthalla Desktop (paired devices) and share links aren't affected. Change the value in `config.yaml` or under **Settings › Background services › Connections** in the web console. A change made in the console applies right away, also to people who are already signed in.
 
 ## Sharing
 
@@ -468,7 +470,7 @@ Sync event audit settings control how long sync event details are retained:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `sync.event_audit_retention_days` | `30` | Days sync events and conflicts are kept, at least 7. |
-| `sync.event_audit_max_entries` | `10000` | Sync events and conflicts kept at most, at least 1000. The shipped file sets `5000`. |
+| `sync.event_audit_max_entries` | `5000` | Sync events and conflicts kept at most, at least 1000. |
 
 Short retention reduces database growth but can remove useful sync troubleshooting context.
 
@@ -490,7 +492,7 @@ startup. More workers need more database connections: see `database.pool_size`.
 ::docs-table[Vault deletion]{#vault-deletion-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `vaults.retention_window` | `5m` | A deleted vault is restorable this long; then its data is purged. |
+| `vaults.retention_window` | `1d` | A deleted vault is restorable this long; then its data is purged. |
 | `vaults.tpm_retention_window` | `90d` | How long a deleted vault's sealed key is kept. |
 | `vaults.s3.tpm_retention_window` | `180d` | Key retention for S3 vaults, whose data may stay in the bucket. |
 

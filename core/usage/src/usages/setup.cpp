@@ -157,6 +157,19 @@ static std::shared_ptr<CommandUsage> set_super_admin_password(const std::weak_pt
     return cmd;
 }
 
+static std::shared_ptr<CommandUsage> guide(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"guide"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Go through the settings a new server's owner should decide, one question at a time: what each does, what is "
+                       "set, what is recommended. The same guide as in the web console, with the same answers. Each answer is saved "
+                       "at once. Super admins only; do not use sudo. Without a terminal it only prints what is set and what is still open.";
+    cmd->examples = {
+        {"vh setup guide", "Start, or go on where somebody stopped."}
+    };
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"setup"};
@@ -164,6 +177,7 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
     cmd->examples = {
         {"vh setup assign-admin", "Run explicit admin-claim onboarding for the current operator."},
         {"vh setup set-super-admin-password", "Change the web console password of the built-in 'admin' account."},
+        {"vh setup guide", "Go through the settings a new server's owner should decide."},
         {"sudo vh setup db", "Bootstrap local PostgreSQL integration."},
         {"sudo vh setup remote-db --host db.example.net --user vaulthalla --database vaulthalla --password-file /path/to/password-file", "Configure remote PostgreSQL integration."},
         {"sudo vh setup nginx", "Configure Vaulthalla nginx integration."},
@@ -178,7 +192,8 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
         nginx(cmd->weak_from_this()),
         local_tls(cmd->weak_from_this()),
         caddy(cmd->weak_from_this()),
-        set_super_admin_password(cmd->weak_from_this())
+        set_super_admin_password(cmd->weak_from_this()),
+        guide(cmd->weak_from_this())
     };
     return cmd;
 }

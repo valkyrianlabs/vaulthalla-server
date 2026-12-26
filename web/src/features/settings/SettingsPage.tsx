@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { api } from '@/lib/session'
 import type { Payload } from '@/lib/ws/client'
 import { useWs, invalidate } from '@/lib/query'
+import { useHelloCapability } from '@/lib/hello'
 import { cn } from '@/util/cn'
 import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
@@ -15,7 +16,7 @@ import { notify } from '@/components/ui/Toast'
 import { ArrowUpRightFromSquareIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { titleCase } from '@/lib/format'
 import { useIsSuperAdmin } from '@/features/cost/queries'
-import { SECTIONS, type FieldDef, type SectionDef } from '@/features/settings/schema'
+import { needsRestart, SECTIONS, type FieldDef, type SectionDef } from '@/features/settings/schema'
 import { SettingField, genericDef, validate } from '@/features/settings/fields'
 import { getAt, isObject, leafPaths, mergePatch, setAt, type Json, type JsonObject } from '@/features/settings/patch'
 
@@ -93,17 +94,7 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
     return list
   }, [draft, settings, editable, changed])
 
-  const restartChanges = [...changed].filter(p => {
-    const [sectionKey] = p.split('.')
-    const section = SECTIONS.find(s => s.key === sectionKey)
-    if (section?.restart) return true
-    return Boolean(
-      section
-      && [...section.fields, ...(section.groups ?? []).flatMap(g => g.fields)].find(
-        f => f.restart && p === `${sectionKey}.${f.key}`,
-      ),
-    )
-  })
+  const restartChanges = [...changed].filter(needsRestart)
 
   const dirty = changed.size > 0
   useEffect(() => {
@@ -258,6 +249,7 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
 
 export const SettingsPage = () => {
   const allowed = useIsSuperAdmin()
+  const guide = useHelloCapability('setup.guide', allowed)
   const query = useWs('settings.get', null, {
     enabled: allowed,
     staleTime: Infinity,
@@ -273,6 +265,13 @@ export const SettingsPage = () => {
             <code className="text-fg-muted font-mono text-xs">/etc/vaulthalla/config.yaml</code>. Only the values you
             change are written.
           </>
+        }
+        actions={
+          allowed && guide ?
+            <Button asChild>
+              <Link href="/setup">Open the setup guide</Link>
+            </Button>
+          : null
         }
       />
       {!allowed ?

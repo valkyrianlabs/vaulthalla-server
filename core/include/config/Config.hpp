@@ -17,13 +17,15 @@
 
 namespace vh::config {
 
-constexpr static uintmax_t MAX_PREVIEW_SIZE_BYTES = 100 * 1024 * 1024;        // 100MB
+// The values here are what the daemon uses for a key config.yaml doesn't have. They are the shipped file's
+// (deploy/config/config.yaml): test_config_defaults.cpp fails when the two differ.
+constexpr static uintmax_t MAX_PREVIEW_SIZE_BYTES = 512 * 1024 * 1024;
 
 struct WebsocketConfig {
     bool enabled = true;  // @fact config:websocket_server.enabled
     // loopback unless configured (#324): the proxy terminates TLS
     std::string host = "127.0.0.1";  // @fact config:websocket_server.host
-    uint16_t port = 33369;
+    uint16_t port = 36969;  // @fact config:websocket_server.port
     unsigned int max_connections = 1024;  // @fact config:websocket_server.max_connections
     // Browser origins (scheme://host[:port]) allowed to open the websocket besides the one the request is addressed
     // to (#324): for a console served from another host. Same-origin and non-browser clients (no Origin) need nothing.
@@ -34,9 +36,9 @@ struct HttpPreviewConfig {
     bool enabled = true;  // @fact config:http_preview_server.enabled
     // loopback unless configured (#324): the proxy terminates TLS
     std::string host = "127.0.0.1";  // @fact config:http_preview_server.host
-    uint16_t port = 33370;
+    uint16_t port = 36970;  // @fact config:http_preview_server.port
     unsigned int max_connections = 512;  // @fact config:http_preview_server.max_connections
-    uintmax_t max_preview_size_bytes = MAX_PREVIEW_SIZE_BYTES;  // @fact config:http_preview_server.max_preview_size_mb default=100
+    uintmax_t max_preview_size_bytes = MAX_PREVIEW_SIZE_BYTES;  // @fact config:http_preview_server.max_preview_size_mb default=512
 };
 
 // The device listener (Vaulthalla Desktop's mutual-TLS endpoint, docs/pairing.md). There is no host: it listens on
@@ -247,7 +249,7 @@ struct ReplicasConfig {
 // (concurrency::ThreadPoolManager::syncWorkersFor / syncPassesFor): 0 workers means one per CPU core.
 struct SyncConfig {
     uint32_t event_audit_retention_days = 30;  // @fact config:sync.event_audit_retention_days
-    uint32_t event_audit_max_entries = 10000;  // @fact config:sync.event_audit_max_entries
+    uint32_t event_audit_max_entries = 5000;  // @fact config:sync.event_audit_max_entries
     uint32_t worker_threads = 0;  // @fact config:sync.worker_threads
     uint32_t max_concurrent_passes = 4;  // @fact config:sync.max_concurrent_passes
     ReplicasConfig replicas{};
@@ -419,7 +421,7 @@ struct VaultsOpaqueConfig {
 // window applies to vaults deleted after it changes: each deletion records its own purge and key-retention deadlines.
 struct VaultsConfig {
     // A deleted vault can be restored for this long; then its local data (and upstream data, when chosen) is purged.
-    std::chrono::seconds retention_window = std::chrono::minutes(5);  // @fact config:vaults.retention_window default=5m
+    std::chrono::seconds retention_window = std::chrono::days(1);  // @fact config:vaults.retention_window default=1d
     // How long a deleted vault's sealed key is kept (always the full period, even for "delete now").
     std::chrono::seconds tpm_retention_window = std::chrono::days(90);  // @fact config:vaults.tpm_retention_window default=90d
     VaultsS3Config s3;
@@ -666,7 +668,6 @@ struct Config {
     Config& operator=(const Config&);
     Config& operator=(Config&&) noexcept;
 
-    void save() const;
     SecretsConfig secrets;
 };
 
