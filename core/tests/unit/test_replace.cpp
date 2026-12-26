@@ -277,19 +277,20 @@ TEST_F(ReplaceTest, WhatAFileHeldFollowsTheTrashsSizeToo) {
     const auto engine = localVault();
     const auto id = engine->vault->id;
     const auto replacedBy = [&](const char c) { replaceAsked(engine, "/a.txt", std::string(kMegabyte, c)); };
-    server("24h", "2500KB");
+    server("24h", "3MB");
     put(engine, "/a.txt", megabyte());
     EXPECT_FALSE(ask(id, "a.txt", "new").too_large);
     for (const char c : {'1', '2', '3'}) replacedBy(c);
     EXPECT_EQ(contents(id).size(), 2u) << "the oldest went";
     EXPECT_EQ(body(engine, "/a.txt"), std::string(kMegabyte, '3'));
 
-    server("24h", "500KB");
-    EXPECT_TRUE(ask(id, "a.txt", "new").too_large);
+    put(engine, "/b.txt", std::string(2 * kMegabyte, 'b'));
+    server("24h", "1MB");
+    EXPECT_TRUE(ask(id, "b.txt", "new").too_large);
     const auto before = contents(id).size();
-    replaceAsked(engine, "/a.txt", "new");
+    replaceAsked(engine, "/b.txt", "new");
     EXPECT_EQ(contents(id).size(), before) << "larger than the trash may be";
-    EXPECT_EQ(body(engine, "/a.txt"), "new");
+    EXPECT_EQ(body(engine, "/b.txt"), "new");
 
     server("24h");
     disk([] { return 6ULL << 30; });
@@ -300,7 +301,7 @@ TEST_F(ReplaceTest, WhatAFileHeldFollowsTheTrashsSizeToo) {
 TEST_F(ReplaceTest, SyncWaitsForRoomForWhatItWouldReplace) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
     v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
-    server("24h", "1500KB");
+    server("24h", "2MB");
     put(v.engine, "/a.txt", megabyte());
     const auto file = [&] { return *db::query::fs::File::getFileByPath(v.id(), "/a.txt"); };
     {

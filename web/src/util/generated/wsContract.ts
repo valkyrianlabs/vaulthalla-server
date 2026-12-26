@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '250edfb95b384a14566ed7c38ede962dea9fbc52bd55d34254c647535e63071a'
+export const WS_CONTRACT_HASH = '6e9636f58bfb83f9bccc25b759a8aed1ef738c8469409caed4d82d4343a8be69'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '5e74cc9b7d57fdb5b0b177a97e1d58010e2b9b8d054c79989c2fbd0abaac6f28'
+export const WS_MODELS_HASH = 'd7b02216d5baa78609e9abb615adced40ac461fc9d7c090f77c04ed0ae7dd369'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2316,6 +2316,7 @@ export interface WsModels {
     comparable: boolean
     same: 'now' | 'earlier' | null
     same_since: number | null
+    too_large: boolean
     older: boolean
     free_name: string | null
   }
@@ -3369,6 +3370,8 @@ export interface WsModels {
     cause: 'deleted' | 'replaced' | 'sync'
     seconds_left: number | null
     name_in_use: boolean
+    earlier_content: boolean
+    file: string | null
     content: 'here' | 'bucket' | 'archived' | 'managed'
     bucket: string | null
     cost: string | null
@@ -6889,7 +6892,12 @@ export interface WsContract {
       path: string
       files: { name: string; size_bytes: number; modified_at?: number | null; digest?: string | null }[]
     }
-    response: { files: WsModels['ReplaceCheck'][]; kept: 'version' | 'trash' | 'nothing'; kept_seconds: number }
+    response: {
+      files: WsModels['ReplaceCheck'][]
+      kept: 'version' | 'trash' | 'nothing'
+      kept_seconds: number
+      low_space: boolean
+    }
   }
   /**
    * Find a vault's files and folders by name: every word of the query must be in the name, whatever the case.

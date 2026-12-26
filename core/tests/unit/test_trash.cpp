@@ -1172,7 +1172,7 @@ TEST_F(TrashTest, UpgradedFrom1430WithTwoHoursEveryVaultFollows) {
         config::Registry::set(config);
     }
     db::Transactions::exec("test_trash::upgrade", [&](pqxx::work& txn) {
-        EXPECT_EQ(db::seed::SqlDeployer::applyDir(txn, VH_PSQL_TEST_SCHEMAS_PATH).applied, std::vector<std::string>{"209_trash_keeps.sql"});
+        EXPECT_EQ(db::seed::SqlDeployer::applyDir(txn, VH_PSQL_TEST_SCHEMAS_PATH).applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql"}));
     });
 
     EXPECT_EQ(waiting(local->vault->id), 0u);

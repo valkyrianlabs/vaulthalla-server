@@ -5,6 +5,7 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/File.hpp"
+#include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
@@ -218,9 +219,11 @@ void letGoOfLost(const storage::Engine& engine) {
 
 // Every bucket of the vault says that it hasn't got the file's object. False too when one can't be asked.
 bool isInNoBucket(const storage::CloudEngine& engine, const fs::model::file::Trashed& file) {
-    if (engine.opaqueLayout() && !file.object_uid) return true;
+    if (engine.opaqueLayout() && !file.storedUid()) return true;
     const auto key = engine.objectKeyOf(file);
     return std::ranges::none_of(engine.remotes(), [&](const auto& remote) {
+        if (file.content_of)   // the file's next content took its place there
+            if (const auto now = Index::getFile(remote->ref(), key); now && !isObjectOf(engine, file, *now)) return false;
         return !remote->allowsReads() || isObjectInBucket(engine, *remote, file, key);
     });
 }
@@ -266,6 +269,7 @@ void expire(const storage::Engine& engine) {
     if (!held.empty()) freeContent(recovery::store::vaultRef(*engine.vault), held);
 
     keepWithinLimits(engine);
+    Q::finishContent(id);   // after the freeing: no bucket has anything to delete for these
 }
 
 }

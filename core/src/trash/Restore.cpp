@@ -138,7 +138,7 @@ std::unordered_map<uint32_t, Whereabouts> whereabouts(const storage::Engine& eng
     std::unordered_map<uint32_t, std::string> keys;
     std::vector<std::string> all;
     for (const auto& f : files)
-        if (!cloud->opaqueLayout() || f->object_uid) all.push_back(keys[f->id] = cloud->objectKeyOf(*f));
+        if (!cloud->opaqueLayout() || f->storedUid()) all.push_back(keys[f->id] = cloud->objectKeyOf(*f));
     for (const auto& remote : cloud->remotes()) {
         const auto indexed = db::query::sync::RemoteObjectIndex::getFiles(remote->ref(), all);
         for (const auto& f : files) {
