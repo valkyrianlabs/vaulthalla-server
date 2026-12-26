@@ -537,6 +537,10 @@ In a vault with the sync strategy `cache`, a file that was written or opened her
 removes it by itself. When the vault grows larger than the disk, you can free files that are safely in its buckets, by hand
 or with a limit, and choose what always stays. All of this is off until you use it.
 
+With the strategies `mirror` and `sync` every file stays here. You can make an exception for a file or folder: set it to
+[Only in the bucket](#only-in-the-bucket), and its files leave this disk once the bucket has them. The rest of the vault
+stays as it is, and so does its sync strategy.
+
 A freed file is still in the vault. It is listed with its name and size, and can be renamed, moved, shared and deleted as
 before. Only its content is no longer on this disk, and opening it downloads it again from a bucket.
 
@@ -544,19 +548,24 @@ before. Only its content is no longer on this disk, and opening it downloads it 
 vh fs free finance /tapes               # what would go, what stays and why
 vh fs free finance /tapes --yes         # free it
 vh fs keep set finance /tapes/family    # this folder always stays
-vh fs keep show finance /               # what is kept, and how much is on the disk
-vh fs ls finance /tapes                 # the ON DISK column: yes, kept or no
+vh fs bucket-only finance /archive --yes   # this folder is only in the bucket
+vh fs keep show finance /               # what is set, and how much is on the disk
+vh fs ls finance /tapes                 # the ON DISK column: yes, kept, leaving or no
 ```
 
-In the web console, open the item's menu in the file browser, or select several items and choose **On server**:
+In the web console and in Vaulthalla Desktop, open the item's menu in the file browser. In the console you can also select
+several items and choose **On server**. The menu has three settings, of which one holds, and one action:
 
-- **Free server space** shows what can go, what stays and why, and frees it when you confirm.
+- **The vault's setting** is no exception: the files are treated like the rest of the vault.
 - **Keep on server** shows what has to be downloaded for it, from which bucket and at what price, and whether it fits. It
-  sets nothing until you confirm. **Stop keeping on server** takes that back and deletes nothing.
+  sets nothing until you confirm.
+- **Only in the bucket** shows what may go and what stays for now, and takes the files away by itself from then on.
+- **Free server space** is done once. It shows what can go, what stays and why, and frees it when you confirm.
 
-A cloud beside a name means that the file is in the buckets only, a disk that it is kept on this server. The details of a
-file show what each bucket has of it. These actions need the permission to change the vault, and downloading also needs the
-one to start a sync.
+A cloud beside a name means that the file is in the buckets only, or that the folder is set to that. A cloud with an arrow
+means that it is set to go and still here, wholly or in part. A disk means that it is kept on this server. The details of a
+file show what each bucket has of it, and why a file that is to go is still here. These actions need the permission to change
+the vault, and downloading also needs the one to start a sync.
 
 Freeing and downloading go on in the background, so you can close the window. A vault does one such thing at a time,
 whether it was started in the console or with `vh`. The vault's **Settings**, under **Space on this server**, show how far
@@ -574,7 +583,8 @@ is unknown, out of reach or under way, the file stays. In particular these stay:
   removed, and while the vault's key is being rotated;
 - files whose copies in the buckets are all in an archive tier. Opening one would need a restore that takes hours and is
   billed. `vh fs free <vault> <path> --archived-ok --yes --confirm <vault>` frees them for the path you name, after showing
-  the wait and the cost. Nothing automatic ever does;
+  the wait and the cost. By itself the server frees them only under **Only in the bucket**, when somebody agreed to it for
+  that folder;
 - files a snapshot on this server shares: deleting them would free nothing;
 - files whose object in the bucket is gone or was replaced by another program, and files whose copy here is damaged. The
   server's log names them.
@@ -585,7 +595,7 @@ anything.
 
 Vaults with [local versioning](/vaults/recovery) keep everything here, since an earlier version is taken from this disk when
 a file is overwritten. So do vaults that another server mirrors or holds as an opaque copy, and vaults whose bucket has the
-files under their own names. With the strategies `sync` and `mirror` all files are on the disk anyway.
+files under their own names. With the strategies `sync` and `mirror` only what is set to **Only in the bucket** can go.
 
 ### Files That Always Stay
 
@@ -596,6 +606,45 @@ it with `--yes`. Archived files are listed and never restored for you.
 
 A file that is kept but was freed earlier, for example moved into a kept folder, isn't downloaded in the background.
 `vh fs keep show` shows that not everything is here, and `vh fs keep set … --yes` again downloads it.
+
+### Only In The Bucket
+
+Set a file or folder to this when the bucket is where its files belong, for example an archive that only passes through this
+server. It works with every sync strategy, so one vault can keep two folders here and have two more only in the bucket. With
+`mirror`, the vault's conflict policy has to be `keep_local`.
+
+```bash
+vh fs bucket-only finance /archive          # what it is about: how much may go, what stays and why
+vh fs bucket-only finance /archive --yes    # set it
+vh fs keep show finance /archive            # how far it is
+```
+
+- **Files go by themselves.** What you put in the folder is uploaded like everything else in the vault. When every bucket is
+  proven to have a file, by the same checks as above, its copy leaves this disk in the background, while later files are still
+  being uploaded. It covers what is added later, stays with the folder when that is renamed or moved, and the nearest setting
+  counts: a folder inside it can be kept.
+- **Archived copies need your agreement, once.** If the files are, or will be, in an archive tier, the setting asks for it:
+  add `--archived-ok --confirm <vault>`, or type the vault's name in the console or Desktop. The wait and the cost of a restore
+  are shown first, and who agreed and when is kept with the setting. If the folder gets an archive tier later and nobody
+  agreed, its files stay, `vh fs keep show` and [health](/admin/health) say so, and setting it again asks.
+- **What you open stays a while.** An opened file is downloaded whole and stays for a day after its last use. A file that had
+  to be restored from an archive stays for a week, so the restore isn't wasted. **Free server space** doesn't wait for that.
+- **Previews are made first.** Posters, photo details and thumbnails are made before a file goes, as they are never made from
+  a file that is only in the bucket. They are kept in the preview cache, which has a size of its own: a preview that was
+  dropped there is missing until the file is opened again.
+- **Going back.** With **The vault's setting** (`vh fs keep clear`) no more files leave. The ones that are only in the bucket by
+  then stay there, also in a `mirror` vault, whose sync doesn't download them again. **Keep on server** brings them back.
+
+A sync never takes a missing copy for a deleted file, and never sends, deletes or downloads one because of it. If the object
+of such a file is gone from the bucket, or was replaced by another program, the file can't be read any more. Health then
+reports an error, and `vh fs keep show <vault> /` and the vault's settings name the files. The server notices that in the
+first sync after the bucket was listed (`vh vault sync reconcile`), when the bucket's [events](/vaults/sync) say so, or when
+somebody opens the file.
+
+It is refused, with the reason, for a vault without a bucket, with local versioning, that a linked server mirrors or holds as
+an opaque copy, and whose bucket has the files under their own names. If one of these starts later, nothing more leaves this
+disk. Removing the vault's last bucket brings every file back first and ends the setting. A snapshot of a folder leaves out
+the files that are only in the bucket and names them; a snapshot of the file itself downloads it.
 
 ### A Limit For This Server's Disk
 

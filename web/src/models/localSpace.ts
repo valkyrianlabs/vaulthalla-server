@@ -1,5 +1,6 @@
 // What of an S3 vault stays on this server's disk (daemon: ops/FsLocal.hpp, design/storage/several-buckets.md section 5):
-// "Keep on server", "Free server space", their job, and the vault's limit. The wording is about the server's disk.
+// "Keep on server", "Only in the bucket", "Free server space", its jobs, and the vault's limit. The wording is about the
+// server's disk.
 // Finder's "Keep Downloaded" is about a Mac.
 
 import type { WsModels } from '../util/generated/wsContract.ts'
@@ -8,6 +9,8 @@ export type LocalJob = WsModels['FsLocalJob']
 export type LocalStatus = WsModels['FsLocalStatus']
 export type KeepReport = WsModels['FsKeepSet']
 export type FreeReport = WsModels['FsFree']
+export type BucketOnlyReport = WsModels['FsBucketOnlySet']
+export type KeepView = WsModels['FsKeepView']
 export type RemoteCopy = WsModels['FsRemoteCopy']
 export interface Count {
   files: number
@@ -29,7 +32,7 @@ export const files = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'f
 
 // Each reads after "stays:" and alone. `b` names the bucket.
 const REASONS: Readonly<Record<string, (b: string) => string>> = {
-  not_cache: () => 'This vault always keeps all of its files on this server',
+  not_cache: () => 'This vault keeps its files on this server',
   readable_names: () => 'The bucket holds the files under their own names, where other programs can change them',
   mirrored: () => 'This vault is mirrored with another server, which needs the files on this one',
   local_versioning: () => 'Earlier versions of files are kept on this server',
@@ -46,12 +49,15 @@ const REASONS: Readonly<Record<string, (b: string) => string>> = {
   bucket_restricted: b => `Access to ${b} is restricted`,
   not_published: b => `${b}’s own list of the vault’s files isn’t up to date yet`,
   archived: () => 'Every copy in the buckets is archived, so opening one would take hours',
+  archived_not_agreed: () => 'Every copy in the buckets is archived, and nobody agreed to that yet. Choose “Only in the bucket” again to do so',
   changed_in_bucket: b => `The copy in ${b} is gone, or isn’t what was stored`,
   unproven: b => `The copy in ${b} couldn’t be checked`,
   unreachable: b => `${b} can’t be reached now`,
   budget: () => 'The vault’s cost limit leaves no room to check the buckets',
   snapshot: () => 'A snapshot or an earlier version uses the same data, so freeing it gains nothing',
   damaged: () => 'The copy on this server is damaged',
+  opened_lately: () => 'Opened or downloaded lately, so it stays a while',
+  previews: () => 'Its preview is still being made',
   changed: () => 'Changed while it was being checked',
   busy: () => 'The vault is busy with something else',
 }
@@ -68,13 +74,19 @@ const LASTING = new Set(['not_cache', 'readable_names', 'mirrored', 'local_versi
 export const neverFrees = (status: LocalStatus) => Boolean(status.cannot && LASTING.has(status.cannot.reason))
 
 export const cannotText = (reason: string) =>
-  reason === 'not_cache' ? 'This vault always keeps all of its files on this server. Only a vault with the sync strategy “Cache” can leave some in its buckets.'
+  reason === 'not_cache' ? 'This vault always keeps all of its files on this server.'
   : reason === 'readable_names' ? 'Files can’t leave this server: the bucket holds them under their own names, where other programs can change or delete them.'
   : reason === 'mirrored' ? 'Files can’t leave this server: the vault is mirrored with another server, which needs them here.'
   : reason === 'local_versioning' ? 'Files can’t leave this server while it keeps earlier versions of them (File recovery).'
   : `Nothing can be freed now: ${lower(reasonText({ reason }))}.`
 
 const lower = (text: string) => text[0].toLowerCase() + text.slice(1)
+
+// ---------- the setting ----------
+
+// Set already, with everything the setting needs: asking again changes nothing.
+export const isSet = (r: BucketOnlyReport) =>
+  r.view.setting === 'bucket' && r.view.own === true && (!r.archived || Boolean(r.view.archived_ok))
 
 // ---------- several items as one report ----------
 

@@ -4,17 +4,47 @@
 import React, { useEffect, useRef } from 'react'
 import * as DM from '@radix-ui/react-dropdown-menu'
 import { cn } from '@/util/cn'
-import type { MenuEntry } from '@/components/ui/Menu'
+import { CheckIcon } from '@/components/ui/icons'
+import type { MenuAction, MenuEntry } from '@/components/ui/Menu'
 
 const itemClass =
   'flex cursor-default select-none items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-fg-muted outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-surface-3 data-[highlighted]:text-fg [&_svg]:size-4 [&_svg]:text-fg-subtle data-[highlighted]:[&_svg]:text-accent-text'
 export const contentClass = 'glass-strong z-[65] min-w-48 animate-pop-in rounded-card p-1.5'
 
+// Choices that stand next to each other are one radio group.
+const grouped = (entries: MenuEntry[]) => {
+  const out: (MenuEntry | MenuAction[])[] = []
+  for (const entry of entries) {
+    const last = out.at(-1)
+    if (entry === 'separator' || entry.checked === undefined) out.push(entry)
+    else if (Array.isArray(last)) last.push(entry)
+    else out.push([entry])
+  }
+  return out
+}
+
 const Entries = ({ entries }: { entries: MenuEntry[] }) => (
   <>
-    {entries.map((entry, index) =>
+    {grouped(entries).map((entry, index) =>
       entry === 'separator' ? (
         <DM.Separator key={`sep-${index}`} className="my-1 h-px bg-line" />
+      ) : Array.isArray(entry) ? (
+        <DM.RadioGroup key={entry[0].key} value={entry.find(e => e.checked)?.key ?? ''}>
+          {entry.map(choice => (
+            <DM.RadioItem
+              key={choice.key}
+              value={choice.key}
+              disabled={choice.disabled}
+              onSelect={choice.onSelect}
+              className={cn(itemClass, choice.checked && 'text-fg')}>
+              {choice.icon ? <choice.icon aria-hidden /> : null}
+              <span className="flex-1">{choice.label}</span>
+              <DM.ItemIndicator>
+                <CheckIcon aria-hidden />
+              </DM.ItemIndicator>
+            </DM.RadioItem>
+          ))}
+        </DM.RadioGroup>
       ) : (
         <DM.Item
           key={entry.key}

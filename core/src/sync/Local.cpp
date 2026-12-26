@@ -347,6 +347,7 @@ void Local::processFutures() {
             ++failed;
             failures.emplace_back();
         }
+        betweenOperations();
     }
     futures.clear();
     if (failed == 0) return;

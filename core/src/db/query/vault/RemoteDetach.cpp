@@ -1,4 +1,5 @@
 #include "db/query/vault/RemoteDetach.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "db/query/vault/Remote.hpp"
 
 #include "db/Transactions.hpp"
@@ -403,6 +404,7 @@ RemoteDetach::CutoverOutcome RemoteDetach::cutover(const uint32_t vaultId) {
         // position, access and directory tiers of the bucket.
         txn.exec("UPDATE vault SET type = 'local', updated_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{vaultId});
         txn.exec("DELETE FROM s3 WHERE vault_id = $1", pqxx::params{vaultId});
+        fs::LocalSpace::dropBucketOnly(txn, vaultId);
         for (const auto& remote : Remote::list(txn, vaultId)) Remote::remove(txn, remote);
 
         // rsync -> fsync, keeping the vault's interval and enabled flag (they live on the sync row).

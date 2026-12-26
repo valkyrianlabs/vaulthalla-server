@@ -66,6 +66,12 @@ std::vector<FindingClass> build() {
         // vault/LocalSpace.hpp: the vault keeps more on this disk than its limit, since what stays may not go.
         cls("system.storage.local_limit_unmet", "system.storage", "A vault's local limit can't be met", "warning", false,
             {open("Open storage", kStorage)}),
+        // file_lost (migration 210): a sync pass found files whose content is on no disk and in no bucket.
+        cls("system.storage.files_lost", "system.storage", "Files are missing from their bucket", "error", true,
+            {open("Open storage", kStorage)}),
+        // vault/LocalSpaceMover.hpp: files set to "Only in the bucket" that can't go until somebody does something.
+        cls("system.storage.bucket_only_stays", "system.storage", "Files can't leave this server's disk", "warning", false,
+            {open("Open storage", kStorage)}),
         // #554 slice E2: accepted opaque copies (this server is the key owner) not current for more than a day; a
         // warning while publishing is retried, an error once one waits on a person.
         cls("system.storage.opaque_copy_behind", "system.storage", "An opaque copy has fallen behind", "error", true,

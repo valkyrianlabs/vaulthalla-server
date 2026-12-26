@@ -28,6 +28,7 @@ vh fs tier clear|show <vault> <path> [--owner <user>]
 vh fs tier apply <vault> <path> [--yes] [--owner <user>]
 vh fs keep set <vault> <path> [--off] [--yes] [--owner <user>]
 vh fs keep clear|show <vault> <path> [--owner <user>]
+vh fs bucket-only <vault> <path> [--archived-ok --confirm <vault>] [--yes] [--owner <user>]
 vh fs free <vault> <path> [--archived-ok --confirm <vault>] [--yes] [--owner <user>]
 ```
 
@@ -69,6 +70,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | `restore` | `<vault> <path>` |  | write | Make archived files readable again: report what is archived at the path, and request its restore with `--yes`. |
 | `tier` |  |  |  | Storage tiers by directory: keep part of an S3 vault in another storage class than the rest. |
 | `keep` |  |  |  | Choose what of an S3 vault always stays on this server's disk. |
+| `bucket-only` | `<vault> <path>` |  | destructive | Have a file, or everything in a folder, only in the bucket: once every bucket is proven to have a file, its copy leaves this server's disk by itself, now and for what is added later, whatever the vault's sync strategy (with mirror, its conflict policy must be keep_local). |
 | `free` | `<vault> <path>` |  | destructive | Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that the vault's buckets can give them back. |
 
 ## `vh fs ls`
@@ -255,10 +257,11 @@ files ([restore](#vh-fs-restore) them first) and files over 5 GiB, which the pro
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
 | `set` | `<vault> <path>` |  | write | Keep a file, or everything in a folder, on this server's disk, whatever the vault's local limit says. |
-| `clear` | `<vault> <path>` |  | write | Remove a file's or folder's own setting: the next one above it holds again, and without one its files may be freed. |
-| `show` | `<vault> <path>` |  | read | Show whether a path is kept on this server's disk, by which setting, and how much of it is there now. |
+| `clear` | `<vault> <path>` |  | write | Remove a file's or folder's own setting: the next one above it holds again, and without one the vault's own behaviour. |
+| `show` | `<vault> <path>` |  | read | Show whether a path is kept on this server's disk or only in the bucket, by which setting, how much of it is there now, and why files that are to go are still there. |
 
-These choose what of an S3 vault always stays on **this server's** disk. What Vaulthalla Desktop keeps downloaded on a Mac
+These choose what of an S3 vault always stays on **this server's** disk; `clear` and `show` are also for what
+[`vh fs bucket-only`](#vh-fs-bucket-only) sets. What Vaulthalla Desktop keeps downloaded on a Mac
 is set in Finder and has nothing to do with it. How keeping, freeing and the limit work together is in
 [What stays on this server's disk](/vaults/s3-r2-vaults#what-stays-on-this-servers-disk).
 
@@ -278,7 +281,7 @@ Needs the permission to edit the vault, and the vault's sync trigger permission 
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--yes` |  | `flag` |  | Set it and download what isn't on this server's disk yet; without it a command that would have to download only reports. |
-| `--off` |  | `flag` |  | Don't keep it: its files may be freed though a folder above it is kept. |
+| `--off` |  | `flag` |  | Leave it to the vault's own behaviour, though a folder above it is kept or only in the bucket. |
 
 ### `vh fs keep clear`
 
@@ -300,6 +303,26 @@ this server's records and sends no request.
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+## `vh fs bucket-only`
+
+::usage[vh fs bucket-only <vault> <path> [--owner id|name] [--confirm vault] [--yes] [--archived-ok]]
+
+Has a file, or everything in a folder, only in the bucket, whatever the vault's sync strategy: once every bucket is proven to
+have a file, its copy leaves this server's disk by itself, now and for what is added later. The command deletes nothing itself.
+Without `--yes` it shows how much may go, and what stays and why. Where the files are, or will be, only in archived copies, it
+asks for `--archived-ok --confirm <vault>` after showing the wait and the cost of a restore. `vh fs keep clear` takes the setting
+back, and `vh fs keep show` says how far it is. See [Only in the bucket](/vaults/s3-r2-vaults#only-in-the-bucket).
+
+Needs the permission to edit the vault. For [agents](/cli/agents) it counts as destructive, like `vh fs free`.
+
+::docs-table[vh fs bucket-only]{kind="options" from="cli:fs bucket-only" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--confirm` |  | `vault` |  | The vault's name, to confirm `--archived-ok`. |
+| `--yes` |  | `flag` |  | Set it; without it the command only reports. |
+| `--archived-ok` |  | `flag` |  | Files may go though their only other copies are archived, so opening one needs a paid restore that takes hours. With `--yes` it also needs `--confirm`. |
 
 ## `vh fs free`
 

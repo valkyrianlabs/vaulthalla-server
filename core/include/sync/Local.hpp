@@ -86,6 +86,8 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     // Called every kWaitBeat while processFutures() waits for one operation.
     static constexpr std::chrono::seconds kWaitBeat{10};
     virtual void whileWaiting() {}
+    // Called after each operation it waited for: many quick ones never make it wait a whole beat. Must not throw.
+    virtual void betweenOperations() {}
 
     void push(const std::shared_ptr<Task>& task);
     void handleInterrupt() const;

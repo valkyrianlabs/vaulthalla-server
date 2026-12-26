@@ -135,7 +135,8 @@ namespace vh::storage {
             throw ContentUnavailable(e.what());
         }
 
-        ::vh::vault::local_space::noteUse(*this, *f);
+        // What may not even download it is this server's own look at the file, a preview say: nobody opened it.
+        if (options.remote != RemoteFetchPolicy::Off) ::vh::vault::local_space::noteUse(*this, *f);
         std::error_code ec;
         if (!fs::exists(f->backing_path, ec)) return openMissingReader(f, options);
         try {

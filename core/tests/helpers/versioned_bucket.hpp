@@ -83,6 +83,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -218,6 +219,7 @@ public:
     mutable std::atomic<bool> headEntered{false};
     std::atomic<bool> blockBodies{false};  // a GET stops after its first 16 KiB until released or cancelled the same way
     std::atomic<bool> failPuts{false};     // uploads throw before metering
+    std::function<void(const std::string& key)> beforePut{};   // on the uploading thread, before a file is stored; set it first
     std::atomic<bool> md5Etags{false};     // S3 MD5 ETags (see the header comment)
     mutable std::atomic<bool> corruptNextPut{false};  // the next buffer or file PUT stores (and answers for) other bytes
     std::atomic<bool> refuseDeletes{false};  // every DELETE answers 403 AccessDenied
@@ -490,6 +492,7 @@ public:
         std::ifstream in(file, std::ios::binary);
         if (!in) throw std::runtime_error("Failed to open file for upload: " + file.string());
         std::vector<uint8_t> body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (beforePut) beforePut(key.string());
         recordRequest(RequestKind::Put);
         recordUploadBytes(body.size());
         putVersion(key.string(), std::move(body), options, std::nullopt, std::nullopt);

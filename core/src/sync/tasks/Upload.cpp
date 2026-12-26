@@ -32,9 +32,10 @@ void takeCurrentContent(const CloudEngine& engine, File& file) {
 
 Upload::Upload(std::shared_ptr<CloudEngine> eng, const Remote& to, std::shared_ptr<File> f,
                std::shared_ptr<model::ScopedOp> op,
-               std::optional<std::string> previousETag, progress::Pass::Transfer shown)
+               std::optional<std::string> previousETag, progress::Pass::Transfer shown,
+               std::function<void(const std::shared_ptr<File>&)> sent)
     : engine(std::move(eng)), remote(to), file(std::move(f)), op(std::move(op)),
-        previousETag(std::move(previousETag)), shown(std::move(shown)) {}
+        previousETag(std::move(previousETag)), shown(std::move(shown)), sent(std::move(sent)) {}
 
 void Upload::operator()() {
     shown.start();
@@ -55,6 +56,7 @@ void Upload::operator()() {
         op->success = true;
         recordBaseline(remote.ref(), vh::sync::model::Baseline::afterUpload(*file));
         shown.done(!there);
+        if (sent) sent(file);
     } catch (const storage::s3::RequestBudgetExceeded& e) {
         // Not done, not an error of its own: the pass stops as STALLED with the budget's reason (Local::processFutures).
         log::Registry::sync()->debug("[UploadTask] Not uploaded (request budget): {} - {}", log::file(file->id, file->path),

@@ -1,14 +1,17 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { canFree, commonSetting, placeOf } from './localSetting.ts'
 import {
   cannotText,
   copyState,
+  isSet,
   limitState,
   mergeSources,
   mergeStays,
   neverFrees,
   reasonText,
   totalCost,
+  type BucketOnlyReport,
   type LocalStatus,
   type RemoteCopy,
 } from './localSpace.ts'
@@ -17,6 +20,7 @@ const REASONS = [
   'not_cache', 'readable_names', 'mirrored', 'local_versioning', 'buckets_changing', 'key_rotation', 'kept', 'unfinished_upload',
   'open', 'conflict', 'version_backlog', 'not_uploaded', 'bucket_filling', 'bucket_paused', 'bucket_restricted', 'not_published',
   'archived', 'changed_in_bucket', 'unproven', 'unreachable', 'budget', 'snapshot', 'damaged', 'changed', 'busy',
+  'archived_not_agreed', 'opened_lately', 'previews',
 ]
 
 const status = (over: Partial<LocalStatus> = {}): LocalStatus => ({
@@ -80,4 +84,44 @@ test('an archived copy is up to date and says so', () => {
   assert.equal(copyState(copy({ archive: 'archived' })).text, 'Up to date, archived')
   assert.equal(copyState(copy({ state: 'behind' })).tone, 'warn')
   assert.equal(copyState(copy({ state: 'missing', archive: null })).tone, 'danger')
+})
+
+test('the mark: gone, set to go and still here, kept, and nothing for the rest', () => {
+  const file = { kind: 'file', onServer: true } as const
+  assert.equal(placeOf(file), null)
+  assert.equal(placeOf({ ...file, localSetting: 'vault' }), null)
+  assert.equal(placeOf({ ...file, localSetting: 'keep' })?.mark, 'kept')
+  assert.equal(placeOf({ ...file, onServer: false, localSetting: 'vault' })?.mark, 'cloud')
+  assert.equal(placeOf({ ...file, localSetting: 'bucket', leaving: true })?.mark, 'going')
+  assert.equal(placeOf({ ...file, onServer: false, localSetting: 'bucket', leaving: false })?.mark, 'cloud')
+  const folder = { kind: 'dir', localSetting: 'bucket' } as const
+  assert.equal(placeOf({ ...folder, leaving: true })?.mark, 'going')
+  assert.equal(placeOf({ ...folder, leaving: false })?.mark, 'cloud')
+  assert.notEqual(placeOf({ ...folder, leaving: true })?.text, placeOf({ ...folder, leaving: false })?.text)
+})
+
+test('freeing is offered where something can go', () => {
+  // A vault that keeps its files says nothing of `kept`: only what is set to go can be freed.
+  assert.equal(canFree({ kind: 'file', onServer: true, localSetting: 'vault' }), false)
+  assert.equal(canFree({ kind: 'file', onServer: true, localSetting: 'bucket', leaving: true }), true)
+  assert.equal(canFree({ kind: 'dir', localSetting: 'bucket', leaving: false }), false)
+  assert.equal(canFree({ kind: 'file', onServer: true, kept: false, localSetting: 'vault' }), true)
+  assert.equal(canFree({ kind: 'file', onServer: false, kept: false, localSetting: 'vault' }), false)
+  assert.equal(canFree({ kind: 'dir', kept: true, localSetting: 'keep' }), false)
+})
+
+test('one choice is checked only when all items have it', () => {
+  assert.equal(commonSetting([{ kind: 'dir', localSetting: 'bucket' }, { kind: 'file', localSetting: 'bucket' }]), 'bucket')
+  assert.equal(commonSetting([{ kind: 'dir', localSetting: 'bucket' }, { kind: 'file', localSetting: 'keep' }]), null)
+  assert.equal(commonSetting([]), null)
+})
+
+test('it is set only with a setting of its own and, where archived copies are all there is, the agreement', () => {
+  const report = (view: object, archived: boolean) => ({ view, archived }) as BucketOnlyReport
+  const agreed = { at: '2026-12-23T00:00:00Z', by: 'ann' }
+  assert.equal(isSet(report({ setting: 'bucket', own: true, archived_ok: null }, false)), true)
+  assert.equal(isSet(report({ setting: 'bucket', own: true, archived_ok: null }, true)), false)
+  assert.equal(isSet(report({ setting: 'bucket', own: true, archived_ok: agreed }, true)), true)
+  assert.equal(isSet(report({ setting: 'bucket', own: false, archived_ok: agreed }, true)), false)
+  assert.equal(isSet(report({ setting: 'vault', own: false }, false)), false)
 })

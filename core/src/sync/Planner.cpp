@@ -4,12 +4,15 @@
 #include "sync/model/helpers.hpp"
 #include "sync/model/Conflict.hpp"
 #include "sync/model/Baseline.hpp"
+#include "db/query/fs/File.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "fs/model/File.hpp"
 #include "fs/Filesystem.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "recovery/local/Backlog.hpp"
 #include "storage/CloudEngine.hpp"
+#include "vault/Content.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "storage/s3/Archive.hpp"
@@ -55,6 +58,48 @@ bool skippedAsArchived(const std::shared_ptr<Cloud>& ctx, const std::shared_ptr<
     return true;
 }
 
+// opaque_v1: a file with content that isn't on this server's disk, by its setting, or because a bucket is all it ever was in.
+// There is nothing here to send, and nothing to fetch either: whoever opens it does that. So under no strategy or conflict
+// policy is anything planned for it, whatever became of its object. If the object is gone, or another one is in its place, the
+// file is lost, which a pass says instead of acting on: an upload without bytes, taking the bucket's word for a deletion,
+// or a download over the file's record would each hide it.
+bool isOnlyInTheBucket(const std::shared_ptr<Cloud>& ctx, const EntryKey& key, const std::shared_ptr<File>& local,
+                       const std::shared_ptr<File>& remote) {
+    using Lost = vh::db::query::fs::LocalSpace::Lost;
+    if (!ctx->opaque || local->size_bytes == 0) return false;
+    const bool overwritten = remote && ctx->scope && ctx->scope->changed.contains(key.rel);
+    if (remote && !overwritten && sameOpaqueGeneration(*local, *remote)) return false;   // in sync, wherever it is
+    const auto engine = ctx->cloudEngine();
+    if (engine->onDisk(local)) return false;
+    const auto* base = ctx->baselineFor(local->id);
+    if (remote) {
+        // Whatever the row says of the generation, an event is about the object: only its ETag tells whether that is still it.
+        auto object = *remote;
+        if (overwritten) object.encryption_iv.clear();
+        if (holdsGeneration(*local, object, base)) {
+            if (!overwritten) ctx->noteInSync(*local, *remote);
+            return true;
+        }
+    }
+    // Written, renamed, moved or deleted since the pass read the catalogue: the next one looks at it.
+    const auto now = vh::db::query::fs::File::getFileById(local->id);
+    if (!now || now->encryption_iv != local->encryption_iv || now->backing_path != local->backing_path || engine->onDisk(now))
+        return true;
+    // A listing's row says no generation, and nothing was ever recorded to compare it with: the size is all there is.
+    if (remote && !overwritten && remote->encryption_iv.empty() && !(base && base->remote_etag) &&
+        (remote->size_bytes == local->size_bytes ||
+         remote->size_bytes == vh::vault::content::sealedSizeOf(local->size_bytes, local->encryption_iv)))
+        return true;
+    // Another server that writes to the bucket may have replaced or deleted it. Its manifest says so, not an event.
+    if (ctx->scope && ctx->remote().manifestNamesOtherWriters()) return true;
+    ++ctx->fillTally.missing;
+    ctx->lostFiles.emplace(local->id, remote ? Lost::Changed : Lost::Missing);
+    vh::log::Registry::sync()->error("[SyncPlanner] Vault {}: {} is not on this server's disk, and {}", ctx->vaultId(),
+                                     vh::log::file(local->id, local->path),
+                                     remote ? "the bucket has another object in its place" : "its object is not in the bucket");
+    return true;
+}
+
 // The pass of one of several buckets (design/storage/several-buckets.md §3): the catalogue here is the truth, and what the
 // bucket lacks, or holds in another generation, is sent: from disk, else from another bucket. Nothing is ever downloaded
 // into the vault or deleted here because of what one bucket holds, and there are no conflicts to decide.
@@ -62,6 +107,7 @@ std::vector<Action> planForOneOfSeveral(const std::shared_ptr<Cloud>& ctx, S3Cos
     using Elsewhere = vh::storage::CloudEngine::Elsewhere;
     const auto& remote = ctx->remote();
     ctx->fillTally = {};
+    ctx->lostFiles.clear();
 
     vh::vault::remotes::LackingQuery query;
     for (const auto& k : ctx->allKeysSorted())   // a row without a file: a trashed file's object, or an orphan
@@ -89,7 +135,10 @@ std::vector<Action> planForOneOfSeveral(const std::shared_ptr<Cloud>& ctx, S3Cos
         case Elsewhere::Readable: relays.push_back({ActionType::Upload, k, L, R, false, true}); break;
         case Elsewhere::HeldBack: ++ctx->fillTally.source_unavailable; break;
         case Elsewhere::Archived: ++ctx->fillTally.waiting_for_restore; break;
-        case Elsewhere::Nowhere: ++ctx->fillTally.missing; break;
+        case Elsewhere::Nowhere:
+            ++ctx->fillTally.missing;
+            ctx->lostFiles.emplace(L->id, vh::db::query::fs::LocalSpace::Lost::Missing);
+            break;
         }
     }
     // The small ones first, so a file larger than what a pass may download holds up nothing but itself.
@@ -122,6 +171,8 @@ std::vector<Action> Planner::build(
         return planForOneOfSeveral(ctx, planningNotes);
 
     std::vector<Action> plan;
+    ctx->fillTally = {};
+    ctx->lostFiles.clear();
 
     // opaque_v1: the tree is the database's (and the manifest's); object keys name no folders.
     if (policy->wantsEnsureDirectories() && !ctx->opaque) {
@@ -141,6 +192,7 @@ std::vector<Action> Planner::build(
         // Legacy HTTP lanes have a catalogued working file until the final rename. It is never a sync action.
         if ((L && vh::fs::isUploadStagingName(L->name)) || (R && vh::fs::isUploadStagingName(R->name))) continue;
         if (L && vh::vault::remotes::neverSealedYet(*L)) continue;
+        if (L && isOnlyInTheBucket(ctx, k, L, R)) continue;
 
         if (L && !R) {
             // The remote side of an open conflict went away: there is nothing left to decide between.
@@ -299,9 +351,13 @@ std::vector<Action> Planner::build(
 
     if (policy->deleteLocalLeftovers())
         for (auto& [rel, l] : ctx->localMap)
-            if (!ctx->s3Map.contains(rel))
+            if (!ctx->s3Map.contains(rel) && !ctx->lostFiles.contains(l->id))
                 plan.push_back({ ActionType::DeleteLocal, {rel}, l, nullptr });
 
+    if (ctx->fillTally.missing)
+        log::Registry::sync()->error("[SyncPlanner] Vault {}: {} file(s) are neither on this server's disk nor in the bucket "
+                                     "any more; nothing is sent, fetched or deleted for them (vh fs keep show <vault> / lists them)",
+                                     ctx->vaultId(), ctx->fillTally.missing);
     policy->preflightSpaceForPlan(ctx, plan);
     return plan;
 }

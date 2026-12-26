@@ -32,6 +32,7 @@
 #include "sync/Controller.hpp"
 #include "vault/FormatConversionService.hpp"
 #include "vault/LayoutMigrationService.hpp"
+#include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteAttachService.hpp"
 #include "vault/RetentionService.hpp"
 #include "cloud/RelayService.hpp"
@@ -66,6 +67,7 @@ constexpr std::array kBaseStartOrder{
     "LayoutMigrationService",
     "RemoteAttachService",
     "LocalSpaceJobs",
+    "LocalSpaceMover",
     "CloudStorageService",
     "PriceCatalogService",
     "PriceBotSupervisor",
@@ -109,6 +111,7 @@ constexpr std::array kBaseStopOrder{
     "PriceBotSupervisor",
     "PriceCatalogService",
     "CloudStorageService",
+    "LocalSpaceMover",
     "LocalSpaceJobs",
     "RemoteAttachService",
     "LayoutMigrationService",
@@ -170,6 +173,7 @@ Manager::Manager()
     services_["LayoutMigrationService"] = layoutMigrationService;
     services_["RemoteAttachService"] = remoteAttachService;
     services_["LocalSpaceJobs"] = vh::ops::fs::local::Jobs::instance();
+    services_["LocalSpaceMover"] = vh::vault::local_space::Mover::instance();
     services_["CloudStorageService"] = cloudStorageService;
     services_["CloudRelayService"] = cloudRelayService;
     services_["PeerLinks"] = peerLinkService;

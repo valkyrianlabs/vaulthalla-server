@@ -6,6 +6,7 @@
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
+#include "vault/Fwd.hpp"
 
 #include <chrono>
 #include <cstddef>
@@ -150,6 +151,10 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
 // system.storage.local_limit_unmet: the vaults with more on this server's disk than their limit, and nothing left that may
 // be freed (vault/LocalSpace.hpp).
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::Unmet>& vaults);
+// Files that are neither on this server's disk nor in a bucket, as the last sync passes found.
+void addFilesLostFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::LostFile>& files);
+// Files set to "Only in the bucket" that stay on the disk for a reason somebody has to see to.
+void addBucketOnlyStaysFinding(DashboardCardSummary& card, const std::vector<vault::local_space::Stuck>& vaults);
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds);
 

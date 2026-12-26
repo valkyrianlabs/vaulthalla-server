@@ -622,7 +622,7 @@ Node.key_status_any = _key_status_any
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="vhh drill", description=__doc__.split("\n\n")[0])
-    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages"))
+    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "bucket-only"))
     ap.add_argument("--build", required=True)
     ap.add_argument("--files", type=int, default=2000)
     ap.add_argument("--s3", choices=("fake", "r2"), default="fake")
@@ -659,6 +659,12 @@ def main(argv: list[str] | None = None) -> int:
         ok, summary = drill_sync.run(Path(a.build).resolve(), mb=a.mb, s3=a.s3, keep=a.keep, out=Path(a.out) if a.out else None)
         print(f"vhh drill sync: {'PASS' if ok else 'FAIL'}: {sum(c['ok'] for c in summary.get('checks', []))}/"
               f"{len(summary.get('checks', []))} checks; report {a.out or '/tmp/vhh_sync_' + summary['run_id'] + '/report.json'}")
+        return 0 if ok else 1
+    if a.kind == "bucket-only":
+        from vhh import drill_bucket_only
+        ok, summary = drill_bucket_only.run(Path(a.build).resolve(), out=Path(a.out) if a.out else None)
+        print(f"vhh drill bucket-only: {'PASS' if ok else 'FAIL'}: {sum(c['ok'] for c in summary.get('checks', []))}/"
+              f"{len(summary.get('checks', []))} checks; report {a.out or summary.get('report')}")
         return 0 if ok else 1
     if a.kind == "mirror":
         from vhh import drill_mirror

@@ -5,21 +5,21 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/session'
 import { invalidate, queryClient } from '@/lib/query'
 import { formatBytes, formatMoney } from '@/lib/format'
-import { errorMessage, isWsError } from '@/lib/ws/errors'
 import { Button } from '@/components/ui/Button'
 import { SwitchRow } from '@/components/ui/Choice'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Field, Input } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
-import { Spinner } from '@/components/ui/Spinner'
 import type { Entry } from '@/features/files/entries'
 import { JobProgress, Stays, useLocalJob } from '@/features/files/server/JobProgress'
+import { BucketOnly, VaultSetting } from '@/features/files/server/Setting'
+import { Line, refusal, stayRows, Waiting, type BodyProps } from '@/features/files/server/parts'
 import { runItems, type Outcome } from '@/features/files/server/run'
+import type { LocalSetting } from '@/models/localSetting'
 import {
   files,
   mergeSources,
   mergeStays,
-  reasonText,
   running,
   sum,
   totalCost,
@@ -28,15 +28,11 @@ import {
   type LocalJob,
 } from '@/models/localSpace'
 
-export type ServerAction = 'keep' | 'unkeep' | 'free'
+export type ServerAction = LocalSetting | 'free'
 
 const MOST = 100
 
 const named = (entries: Entry[]) => (entries.length === 1 ? `“${entries[0].name}”` : `${entries.length} items`)
-
-// Refusals a person reads; the daemon's own text otherwise.
-const refusal = (error: unknown) =>
-  isWsError(error, 'denied') ? 'Your role can’t change what stays on this server in this vault.' : errorMessage(error)
 
 interface Props {
   action: ServerAction
@@ -45,13 +41,17 @@ interface Props {
   onClose: () => void
 }
 
+const BODIES: Record<ServerAction, { title: (names: string) => string; Body: React.ComponentType<BodyProps> }> = {
+  keep: { title: names => `Keep ${names} on this server`, Body: props => <Keep {...props} /> },
+  bucket: { title: names => `Keep ${names} only in the bucket`, Body: BucketOnly },
+  vault: { title: names => `Use the vault’s setting for ${names}`, Body: VaultSetting },
+  free: { title: names => `Free this server’s disk of ${names}`, Body: props => <Free {...props} /> },
+}
+
 // What it will do first, then the job, then what came of it.
 export const ServerSpaceDialog = (props: Props) => {
-  const title =
-    props.action === 'keep' ? `Keep ${named(props.entries)} on this server`
-    : props.action === 'unkeep' ? `Stop keeping ${named(props.entries)} on this server`
-    : `Free this server’s disk of ${named(props.entries)}`
-  const Body = props.action === 'keep' ? Keep : props.action === 'unkeep' ? Unkeep : Free
+  const { title: titleOf, Body } = BODIES[props.action]
+  const title = titleOf(named(props.entries))
   return (
     <Dialog open onOpenChange={open => !open && props.onClose()}>
       {props.entries.length > MOST ?
@@ -62,8 +62,6 @@ export const ServerSpaceDialog = (props: Props) => {
     </Dialog>
   )
 }
-
-type BodyProps = Props & { title: string }
 
 // Runs the items and holds the state both dialogs show.
 const useRun = <R extends { stopped: string | null },>(vaultId: number, paths: string[], start: (path: string) => Promise<{ report: R; job: LocalJob | null }>, reportOf: (job: LocalJob) => R | null) => {
@@ -112,12 +110,6 @@ const Running = ({ vaultId, state, total, onStop }: { vaultId: number; state: { 
     />
   : <Waiting text="Starting…" />
 
-const Waiting = ({ text }: { text: string }) => (
-  <p className="text-fg-subtle flex items-center gap-2.5 py-4 text-sm" role="status">
-    <Spinner className="size-4" /> {text}
-  </p>
-)
-
 // Somebody's job is running: nothing else can start in this vault.
 const useBusy = (vaultId: number, watch: boolean) => {
   const job = useLocalJob(vaultId, watch).data
@@ -144,11 +136,6 @@ const Failures = ({ outcomes, of }: { outcomes: Outcome<unknown>[]; of: number }
     </div>
   )
 }
-
-const Line = ({ children }: { children: React.ReactNode }) => <p className="text-fg-muted text-sm">{children}</p>
-
-const stayRows = (groups: ReturnType<typeof mergeStays>) =>
-  groups.map(g => ({ key: `${g.reason}|${g.remote ?? ''}`, text: reasonText(g), files: g.files, bytes: g.bytes, paths: g.paths }))
 
 // ---------- keep ----------
 
@@ -245,65 +232,6 @@ const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
           : null}
           {unavailable.files ? <Line>{files(unavailable.files)} can’t be read from any bucket now.</Line> : null}
         </div>}
-    </DialogContent>
-  )
-}
-
-// ---------- stop keeping ----------
-
-const Unkeep = ({ vault, entries, onClose, title }: BodyProps) => {
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>(null)
-  const paths = entries.map(e => e.path)
-  const views = useQuery({
-    queryKey: ['server-space', 'show', vault.id, paths],
-    queryFn: () => Promise.all(paths.map(async path => (await api.send('fs.keep.show', { vault_id: vault.id, path })).view)),
-    staleTime: 0,
-    gcTime: 0,
-  })
-  const above = [...new Set((views.data ?? []).flatMap(v => (v.kept && v.from !== null && v.from !== v.path ? [v.from] : [])))]
-  const below = (views.data ?? []).some(v => v.below.some(b => b.keep))
-
-  const apply = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      for (const view of views.data ?? []) {
-        const at = { vault_id: vault.id, path: view.path }
-        let kept = view.kept
-        if (view.from === view.path) kept = (await api.send('fs.keep.clear', at)).view.kept
-        // A folder above is kept: only a setting of its own lets this one go.
-        if (kept) await api.send('fs.keep.set', { ...at, keep: false, apply: true })
-      }
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ['fs', `vault:${vault.id}`] }),
-        invalidate('fs.metadata', 'fs.local.status'),
-      ])
-      onClose()
-    } catch (e) {
-      setError(new Error(refusal(e)))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <DialogContent
-      title={title}
-      footer={
-        <>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="primary" loading={busy} disabled={!views.data} onClick={() => void apply()}>Stop keeping</Button>
-        </>
-      }>
-      {views.error ? <InlineError error={new Error(refusal(views.error))} />
-      : !views.data ? <Waiting text="Looking at the setting…" />
-      : <div className="space-y-3">
-          <Line>Nothing is deleted now. The files may leave this server’s disk when you free space, or when the vault’s limit needs it. They stay in the vault’s buckets.</Line>
-          {above.map(from => <Line key={from}>{from === '/' ? 'The rest of the vault' : `The rest of “${from}”`} is still kept.</Line>)}
-          {below ? <Line>Items inside with a setting of their own are still kept.</Line> : null}
-        </div>}
-      <InlineError error={error} className="mt-3" />
     </DialogContent>
   )
 }

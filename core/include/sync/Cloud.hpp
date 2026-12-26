@@ -9,12 +9,14 @@
 #include "sync/Progress.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "sync/model/Scope.hpp"
 
 #include <chrono>
 #include <ctime>
 #include <functional>
+#include <mutex>
 #include <unordered_set>
 
 #include <memory>
@@ -64,6 +66,8 @@ namespace vh::sync {
             uint64_t missing{};               // not on disk and in no bucket: damage nothing here can repair
             [[nodiscard]] uint64_t total() const { return waiting_for_restore + source_unavailable + missing; }
         } fillTally;
+        // Those missing ones, by file id: recorded by planPass() (table file_lost), for whoever has to be told.
+        std::unordered_map<uint32_t, db::query::fs::LocalSpace::Lost> lostFiles;
 
         struct OpaqueTally {
             uint64_t orphans{};
@@ -108,8 +112,13 @@ namespace vh::sync {
         // What this pass shows of itself (sync/Progress.hpp).
         progress::Pass live;
 
-        // A long upload keeps the event's heartbeat going for as long as bytes move; without one the pass looks stuck.
+        // A long upload keeps the event's heartbeat going for as long as bytes move; without one the pass looks stuck. And
+        // what is finished by then is recorded, when files wait for that to leave this server's disk.
         void whileWaiting() override;
+        void betweenOperations() override { recordFinished(); }
+        // How long into the uploads that first happens, and then each time twice as long after the last, up to an hour.
+        static constexpr std::chrono::minutes kFirstRecording{5};
+        static void setFirstRecordingForTesting(std::optional<std::chrono::milliseconds> after);
 
     private:
         bool passLeaseAdopted_ = false;
@@ -120,6 +129,22 @@ namespace vh::sync {
         bool stopped_ = false;   // the remote was paused or taken away while the pass ran
         uint64_t relayedBytes_{};   // fetched from other buckets by this pass
         std::optional<std::chrono::steady_clock::time_point> lastBeat_{};   // tried by whileWaiting()
+
+        // The uploads of this pass that are through, told by their tasks, and those of them whose index rows are written and
+        // published before the pass ends (recordFinished()): it may go on for hours, and until then no file it sent may be
+        // taken for one the bucket has (vault/LocalSpace.hpp).
+        struct Sent {
+            std::mutex mutex;
+            std::vector<std::shared_ptr<fs::model::File>> files;
+        };
+        std::shared_ptr<Sent> sent_;
+        std::unordered_set<const fs::model::File *> recorded_;
+        std::chrono::milliseconds recordEvery_{};
+        std::chrono::steady_clock::time_point nextRecording_{};
+        uint64_t plannedPuts_{}, plannedHeads_{};   // of the pass's budget: a multipart upload has its own
+        void beginRecording(const std::vector<model::Action> &plan, const model::S3CostEstimate &planned);
+        void recordFinished();
+        [[nodiscard]] std::vector<model::Action> unrecorded(const std::vector<model::Action> &actions) const;
         uint64_t relayed_{};
         std::size_t lastPlanned_{};  // actions of the last plan
         bool ran_ = false;

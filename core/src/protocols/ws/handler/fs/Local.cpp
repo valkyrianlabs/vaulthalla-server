@@ -29,6 +29,11 @@ bool flag(const json& payload, const char* name, const bool fallback) {
     return payload.contains(name) && !payload.at(name).is_null() ? payload.at(name).get<bool>() : fallback;
 }
 
+std::optional<std::string> textOf(const json& payload, const char* name) {
+    return payload.contains(name) && !payload.at(name).is_null() ? std::make_optional(payload.at(name).get<std::string>())
+                                                                 : std::nullopt;
+}
+
 json orNull(const std::optional<local::Job>& job) { return job ? local::toJson(*job) : json(nullptr); }
 
 template <class Report>
@@ -41,6 +46,17 @@ json Local::keepSet(const json& payload, const std::shared_ptr<Session>& session
     const auto [vault, path] = d::at(payload);
     return d::begun(d::local::beginSet(session->user, vault, path, d::flag(payload, "keep", true),
                                        d::flag(payload, "apply", false)));
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Local::bucketOnlySet(const json& payload, const std::shared_ptr<Session>& session) try {
+    namespace d = fs_local_payload;
+    const auto [vault, path] = d::at(payload);
+    return {{"report", d::local::toJson(d::local::bucketOnly(session->user, vault, path,
+                                                             {.send = d::flag(payload, "apply", false),
+                                                              .archived_ok = d::flag(payload, "archived_ok", false),
+                                                              .confirm = d::textOf(payload, "confirm")}))}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -64,10 +80,10 @@ json Local::keepShow(const json& payload, const std::shared_ptr<Session>& sessio
 json Local::free(const json& payload, const std::shared_ptr<Session>& session) try {
     namespace d = fs_local_payload;
     const auto [vault, path] = d::at(payload);
-    d::local::FreeAsk ask{.send = d::flag(payload, "apply", false), .archived_ok = d::flag(payload, "archived_ok", false),
-                          .confirm = std::nullopt};
-    if (payload.contains("confirm") && !payload.at("confirm").is_null()) ask.confirm = payload.at("confirm").get<std::string>();
-    return d::begun(d::local::beginFree(session->user, vault, path, ask));
+    return d::begun(d::local::beginFree(session->user, vault, path,
+                                        {.send = d::flag(payload, "apply", false),
+                                         .archived_ok = d::flag(payload, "archived_ok", false),
+                                         .confirm = d::textOf(payload, "confirm")}));
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
