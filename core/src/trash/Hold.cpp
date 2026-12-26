@@ -88,6 +88,7 @@ std::optional<Staged> stageBytes(const storage::Engine& engine, const recovery::
                           vault, file.backing_path, {.encryption_iv = file.encryption_iv, .key_version = file.encrypted_with_key_version,
                                                      .plaintext_bytes = file.size_bytes, .content_hash = file.content_hash}),
                       .resealed = std::nullopt};
+    if (!engine.encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
     const auto sealed = file.backing_path.parent_path() /
                         (file.backing_path.filename().string() + ".vh-seal-" + fs::ops::generate_random_suffix(8));
     try {
