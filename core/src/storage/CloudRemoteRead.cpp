@@ -30,6 +30,7 @@
 #include "storage/RemoteRangedReader.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
@@ -627,16 +628,70 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     return outcome.get();
 }
 
+std::shared_ptr<vh::fs::model::File> CloudEngine::withGeneration(const Remote& remote,
+                                                                 const std::shared_ptr<vh::fs::model::File>& live) const {
+    namespace detail = cloud_remote_read_detail;
+    using Index = db::query::sync::RemoteObjectIndex;
+    auto f = std::make_shared<detail::FileModel>(*live);
+    if (!opaqueLayout() || !f->object_uid || f->size_bytes == 0 || !f->encryption_iv.empty() || !remote.controller()) return f;
+
+    auto reservation = reserveRemoteFetch({
+        .remote = remote.ref(), .path = f->path, .operation = detail::kRangedOperation,
+        .head_requests = 0, .get_requests = 1, .download_bytes = vl::vaultfmt::vhf1::kHeaderSize});
+    s3::S3RequestBudget cap;
+    cap.max_head_requests = 0;
+    cap.max_get_requests = 1;
+    std::optional<ScopedS3RequestUsageCapture> capture(std::in_place, *this, cap);
+    const auto settle = [&] {
+        auto used = capture->usage();
+        used.source = detail::kRangedOperation;
+        capture.reset();
+        if (reservation) reservation->commit(used);
+    };
+    const auto before = std::make_pair(f->encryption_iv, f->encrypted_with_key_version);
+    std::optional<std::string> etag;
+    try {
+        std::tie(f->encryption_iv, f->encrypted_with_key_version) = opaqueObjectGeneration(remote, *f->object_uid, &etag);
+        settle();
+    } catch (const s3::RequestBudgetExceeded& e) {
+        settle();
+        throw ContentUnavailable(fmt::format("S3 request budget refused opening {}: {}", f->path.string(), e.what()));
+    } catch (const s3::ObjectNotFound&) {
+        settle();
+        throw ContentUnavailable("Remote object not found: " + f->path.string());
+    } catch (...) {
+        settle();
+        throw;
+    }
+
+    const auto& commit = catalogCommit_ ? catalogCommit_ : HydrateCatalogCommit(detail::commitHydratedEncryption);
+    if (!commit(*f, before.first, before.second)) {
+        // Another reader that opened it at the same moment has recorded the same: that is no change.
+        const auto now = db::query::fs::File::getFileById(f->id);
+        if (!now || now->encryption_iv != f->encryption_iv || now->encrypted_with_key_version != f->encrypted_with_key_version)
+            throw ContentUnavailable("File changed while it was being opened; retry: " + f->path.string());
+    }
+    try {
+        const auto key = objectKeyOf(*f);
+        if (const auto row = Index::getFile(remote.ref(), key); row && etag && row->remote_etag &&
+                                                                s3::etag::unquoted(*row->remote_etag) == s3::etag::unquoted(*etag))
+            (void)Index::completeGenerations(remote.ref(), {{key, row->remote_etag, f}});
+    } catch (const std::exception& e) {
+        log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the index of remote {} still doesn't name the content of "
+                                     "an object: {}", vault ? vault->id : 0, remote.ref().id, e.what());
+    }
+    return f;
+}
+
 std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remote,
                                                              const std::shared_ptr<vh::fs::model::File>& live) const {
     namespace detail = cloud_remote_read_detail;
     using FileModel = detail::FileModel;
+    std::error_code ec;
+    if (std::filesystem::exists(live->backing_path, ec)) return detail::currentRowOf(live);  // stored meanwhile
     // One immutable snapshot of the row: every decision below (expected size, IV, the final compare-and-set) is
     // made against the same values, even if rotation or a writer updates the shared cached row meanwhile.
-    const auto f = std::make_shared<FileModel>(*live);
-
-    std::error_code ec;
-    if (std::filesystem::exists(f->backing_path, ec)) return detail::currentRowOf(f);  // stored meanwhile
+    const auto f = withGeneration(remote, live);
 
     std::optional<detail::StagedFile> staged;   // an unnamed file next to the backing path, visible once published
     const auto [ivB64, keyVersion] = fetchSealedCopy(remote, *f, f->backing_path, [&] {
@@ -919,10 +974,11 @@ std::vector<uint8_t> CloudEngine::fetchSealedObject(const Remote& remote, const 
 }
 
 std::unique_ptr<PlaintextReader> CloudEngine::openRangedReader(const Remote& remote,
-                                                               const std::shared_ptr<vh::fs::model::File>& f) const {
+                                                               const std::shared_ptr<vh::fs::model::File>& live) const {
     namespace detail = cloud_remote_read_detail;
 
     if (!remote.controller()) throw std::runtime_error("Cloud engine has no S3 controller");
+    const auto f = withGeneration(remote, live);
 
     const auto self = std::static_pointer_cast<const CloudEngine>(shared_from_this());
     const auto maxGets = RemoteRangedReader::defaultMaxGetRequests(f->size_bytes, rangedLimits_);
