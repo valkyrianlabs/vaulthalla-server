@@ -13,12 +13,14 @@
 #include "config/Registry.hpp"
 
 #include <paths.h>
+#include <algorithm>
 #include <unordered_set>
 #include <mutex>
 #include <limits>
 #include <chrono>
 #include <sstream>
 #include <optional>
+#include <vector>
 
 using namespace vh::fs::model;
 using namespace vh::stats::model;
@@ -65,7 +67,7 @@ Registry::Registry() {
 
     // Seed hard root mapping for FUSE
     inodeToPath_[vh::fs::kRootInode] = "/";
-    pathToInode_["/"] = vh::fs::kRootInode;
+    setPathInode("/", vh::fs::kRootInode);
 
     nextInode_ = db::query::fs::Entry::getNextInode();
 
@@ -121,7 +123,7 @@ std::shared_ptr<Entry> Registry::getEntry(const std::filesystem::path& absPath) 
         std::shared_lock lock(mutex_);
         if (const auto it = pathToEntry_.find(path); it != pathToEntry_.end()) {
             stats_->record_hit();
-            return it->second;
+            return it->second.entry;
         }
     }
 
@@ -141,7 +143,10 @@ std::shared_ptr<Entry> Registry::loadEntry(const std::filesystem::path& path) {
     {
         std::shared_lock lock(mutex_);
         std::shared_ptr<Entry> bestVaultRoot;
-        for (const auto& [_, candidate] : idToEntry_) {
+        for (const auto id : vaultRoots_) {
+            const auto it = idToEntry_.find(id);
+            if (it == idToEntry_.end()) continue;
+            const auto& candidate = it->second;
             if (!candidate || !candidate->vault_id || candidate->path != "/") continue;
             if (candidate->fuse_path.empty() || !pathContains(candidate->fuse_path, path)) continue;
             if (!bestVaultRoot || candidate->fuse_path.string().size() > bestVaultRoot->fuse_path.string().size())
@@ -174,8 +179,8 @@ std::shared_ptr<Entry> Registry::loadEntry(const std::filesystem::path& path) {
     {
         // Cached meanwhile by another lookup or a write: that instance is the current one (writers compare instances).
         std::shared_lock lock(mutex_);
-        if (const auto it = pathToEntry_.find(path); it != pathToEntry_.end() && it->second && it->second->id == entry->id)
-            return it->second;
+        if (const auto it = pathToEntry_.find(path); it != pathToEntry_.end() && it->second.entry->id == entry->id)
+            return it->second.entry;
     }
 
     if (!entry->inode) {
@@ -251,7 +256,7 @@ vh::fs::Inode Registry::assignInode(const std::filesystem::path& path) {
 
     const Inode ino = nextInode_++;
     inodeToPath_[ino] = path;
-    pathToInode_[path] = ino;
+    setPathInode(path, ino);
     return ino;
 }
 
@@ -262,7 +267,7 @@ vh::fs::Inode Registry::getOrAssignInode(const std::filesystem::path& path) {
     if (const auto it = pathToInode_.find(path); it != pathToInode_.end()) return it->second;
 
     const Inode ino = nextInode_++;
-    pathToInode_[path] = ino;
+    setPathInode(path, ino);
     inodeToPath_[ino] = path;
     return ino;
 }
@@ -279,7 +284,7 @@ void Registry::linkPath(const std::filesystem::path& absPath, const Inode ino) {
         log::Registry::storage()->debug("[FSCache] Path {} already linked to inode {}", log::path(absPath), ino);
         return;
     }
-    pathToInode_[absPath] = ino;
+    setPathInode(absPath, ino);
     inodeToPath_[ino] = absPath;
 }
 
@@ -349,9 +354,9 @@ void Registry::cacheEntry(const std::shared_ptr<Entry>& entry, const bool isFirs
     if (const auto it = inodeToEntry_.find(ino); it != inodeToEntry_.end() && it->second) {
         existedAlready = true;
         oldSize = safeSizeBytes(it->second);
-    } else if (const auto pit = pathToEntry_.find(entry->fuse_path); pit != pathToEntry_.end() && pit->second) {
+    } else if (const auto pit = pathToEntry_.find(entry->fuse_path); pit != pathToEntry_.end()) {
         existedAlready = true;
-        oldSize = safeSizeBytes(pit->second);
+        oldSize = safeSizeBytes(pit->second.entry);
     } else if (const auto iit = idToEntry_.find(entry->id); iit != idToEntry_.end() && iit->second) {
         existedAlready = true;
         oldSize = safeSizeBytes(iit->second);
@@ -359,47 +364,31 @@ void Registry::cacheEntry(const std::shared_ptr<Entry>& entry, const bool isFirs
 
     const uint64_t newSize = safeSizeBytes(entry);
 
-    auto eraseInode = [&](const Inode staleIno) {
-        for (auto it = pathToInode_.begin(); it != pathToInode_.end();) {
-            if (it->second == staleIno) {
-                pathToEntry_.erase(it->first);
-                it = pathToInode_.erase(it);
-            } else ++it;
+    if (const auto it = idToEntry_.find(entry->id); it != idToEntry_.end() && it->second) {
+        const auto old = it->second;
+        if (old->fuse_path != entry->fuse_path) {
+            dropPathInode(old->fuse_path);
+            dropPathEntry(old->fuse_path);
+        }
+        if (old->inode && *old->inode != ino) dropInode(*old->inode);
+    }
+
+    // Other paths this inode or this entry is filed under (a rename, a path linked before the entry was known).
+    if (const auto it = inodePaths_.find(ino); it != inodePaths_.end())
+        for (const auto* path : std::vector(it->second)) {
+            if (*path == entry->fuse_path) continue;
+            dropPathEntry(*path);
+            dropPathInode(*path);
+        }
+    if (const auto it = entryPaths_.find(entry->id); it != entryPaths_.end())
+        for (const auto* path : std::vector(it->second)) {
+            if (*path == entry->fuse_path) continue;
+            dropPathInode(*path);
+            dropPathEntry(*path);
         }
 
-        inodeToPath_.erase(staleIno);
-        inodeToEntry_.erase(staleIno);
-        inodeToId_.erase(staleIno);
-    };
-
-    auto erasePath = [&](const std::filesystem::path& stalePath) {
-        pathToInode_.erase(stalePath);
-        pathToEntry_.erase(stalePath);
-    };
-
-    if (const auto it = idToEntry_.find(entry->id); it != idToEntry_.end() && it->second) {
-        const auto& old = it->second;
-        if (old->fuse_path != entry->fuse_path) erasePath(old->fuse_path);
-        if (old->inode && *old->inode != ino) eraseInode(*old->inode);
-    }
-
-    for (auto it = pathToInode_.begin(); it != pathToInode_.end();) {
-        if (it->second == ino && it->first != entry->fuse_path) {
-            pathToEntry_.erase(it->first);
-            it = pathToInode_.erase(it);
-        } else ++it;
-    }
-
-    for (auto it = pathToEntry_.begin(); it != pathToEntry_.end();) {
-        const auto& cached = it->second;
-        if (cached && cached->id == entry->id && it->first != entry->fuse_path) {
-            pathToInode_.erase(it->first);
-            it = pathToEntry_.erase(it);
-        } else ++it;
-    }
-
     if (const auto it = pathToInode_.find(entry->fuse_path); it != pathToInode_.end() && it->second != ino)
-        eraseInode(it->second);
+        dropInode(it->second);
 
     auto insert = [&](const std::shared_ptr<Entry>& e) {
         if (!e) {
@@ -414,10 +403,11 @@ void Registry::cacheEntry(const std::shared_ptr<Entry>& entry, const bool isFirs
 
         inodeToPath_[*e->inode] = e->fuse_path;
         inodeToEntry_[*e->inode] = e;
-        pathToInode_[e->fuse_path] = *e->inode;
-        pathToEntry_[e->fuse_path] = e;
-        inodeToId_[*e->inode] = e->id;
+        setPathInode(e->fuse_path, *e->inode);
+        setPathEntry(e->fuse_path, e);
+        setInodeId(*e->inode, e->id);
         idToEntry_[e->id] = e;
+        if (e->vault_id && e->path == "/") vaultRoots_.insert(e->id);
         linkChild(e->id, e->parent_id);
     };
 
@@ -480,25 +470,18 @@ void Registry::evictIno(Inode ino) {
     uint64_t removedSize = 0;
     if (const auto it = inodeToEntry_.find(ino); it != inodeToEntry_.end()) removedSize = safeSizeBytes(it->second);
     else if (const auto pathIt = inodeToPath_.find(ino); pathIt != inodeToPath_.end()) {
-        if (const auto it2 = pathToEntry_.find(pathIt->second); it2 != pathToEntry_.end()) removedSize = safeSizeBytes(it2->second);
+        if (const auto it2 = pathToEntry_.find(pathIt->second); it2 != pathToEntry_.end()) removedSize = safeSizeBytes(it2->second.entry);
     } else if (const auto idIt = inodeToId_.find(ino); idIt != inodeToId_.end()) {
         if (const auto it3 = idToEntry_.find(idIt->second); it3 != idToEntry_.end()) removedSize = safeSizeBytes(it3->second);
     }
 
-    for (auto it = pathToInode_.begin(); it != pathToInode_.end();) {
-        if (it->second == ino) {
-            pathToEntry_.erase(it->first);
-            it = pathToInode_.erase(it);
-        } else ++it;
-    }
-
-    inodeToPath_.erase(ino);
-    inodeToEntry_.erase(ino);
-    if (const auto idIt = inodeToId_.find(ino); idIt != inodeToId_.end()) {
-        const auto id = idIt->second;
-        inodeToId_.erase(idIt);
-        idToEntry_.erase(id);
-        unlinkChild(id);
+    std::optional<unsigned int> id;
+    if (const auto idIt = inodeToId_.find(ino); idIt != inodeToId_.end()) id = idIt->second;
+    dropInode(ino);
+    if (id) {
+        idToEntry_.erase(*id);
+        vaultRoots_.erase(*id);
+        unlinkChild(*id);
     }
 
     // Update used bytes (bounded)
@@ -518,14 +501,8 @@ void Registry::evictId(const unsigned int id) {
     if (entry && entry->inode)
         ino = *entry->inode;
 
-    if (!ino) {
-        for (const auto& [candidateIno, candidateId] : inodeToId_) {
-            if (candidateId == id) {
-                ino = candidateIno;
-                break;
-            }
-        }
-    }
+    if (!ino)
+        if (const auto it = entryInodes_.find(id); it != entryInodes_.end() && !it->second.empty()) ino = it->second.front();
 
     if (!entry && !ino) {
         log::Registry::fs()->debug("[FSCache] Attempted to evict non-existent entry ID: {}", id);
@@ -538,40 +515,27 @@ void Registry::evictId(const unsigned int id) {
             removedSize = safeSizeBytes(inodeEntry->second);
     }
 
-    if (ino) {
-        for (auto it = pathToInode_.begin(); it != pathToInode_.end();) {
-            if (it->second == *ino) {
-                pathToEntry_.erase(it->first);
-                it = pathToInode_.erase(it);
-            } else ++it;
-        }
-
-        inodeToPath_.erase(*ino);
-        inodeToEntry_.erase(*ino);
-        inodeToId_.erase(*ino);
-    }
+    if (ino) dropInode(*ino);
 
     if (entry) {
-        pathToInode_.erase(entry->fuse_path);
-        pathToEntry_.erase(entry->fuse_path);
+        dropPathInode(entry->fuse_path);
+        dropPathEntry(entry->fuse_path);
     }
 
-    for (auto it = pathToEntry_.begin(); it != pathToEntry_.end();) {
-        const auto& cached = it->second;
-        if (cached && cached->id == id) {
-            pathToInode_.erase(it->first);
-            it = pathToEntry_.erase(it);
-        } else ++it;
-    }
+    if (const auto it = entryPaths_.find(id); it != entryPaths_.end())
+        for (const auto* path : std::vector(it->second)) {
+            dropPathInode(*path);
+            dropPathEntry(*path);
+        }
 
-    for (auto it = inodeToId_.begin(); it != inodeToId_.end();) {
-        if (it->second == id) {
-            inodeToPath_.erase(it->first);
-            inodeToEntry_.erase(it->first);
-            it = inodeToId_.erase(it);
-        } else ++it;
-    }
+    if (const auto it = entryInodes_.find(id); it != entryInodes_.end())
+        for (const auto other : std::vector(it->second)) {
+            inodeToPath_.erase(other);
+            inodeToEntry_.erase(other);
+            dropInodeId(other);
+        }
 
+    vaultRoots_.erase(id);
     idToEntry_.erase(id);
     unlinkChild(id);
 
@@ -629,14 +593,26 @@ void Registry::evictVault(const unsigned int vaultId, const std::filesystem::pat
 
     if (ids.empty() && inodes.empty()) return;
 
-    std::erase_if(pathToInode_, [&](const auto& kv) { return inodes.contains(kv.second) || underRoot(kv.first); });
-    std::erase_if(pathToEntry_, [&](const auto& kv) {
-        return underRoot(kv.first) || inVault(kv.second) || (kv.second && ids.contains(kv.second->id));
-    });
-    std::erase_if(inodeToPath_, [&](const auto& kv) { return inodes.contains(kv.first); });
-    std::erase_if(inodeToEntry_, [&](const auto& kv) { return inodes.contains(kv.first); });
-    std::erase_if(inodeToId_, [&](const auto& kv) { return inodes.contains(kv.first) || ids.contains(kv.second); });
-    std::erase_if(idToEntry_, [&](const auto& kv) { return ids.contains(kv.first); });
+    // A walk of the whole cache is fine here: vaults are removed, renamed and created rarely.
+    std::vector<std::filesystem::path> gonePaths, goneEntries;
+    std::vector<Inode> goneIds;
+    for (const auto& [path, ino] : pathToInode_)
+        if (inodes.contains(ino) || underRoot(path)) gonePaths.push_back(path);
+    for (const auto& [path, filed] : pathToEntry_)
+        if (underRoot(path) || inVault(filed.entry) || ids.contains(filed.id)) goneEntries.push_back(path);
+    for (const auto& [ino, id] : inodeToId_)
+        if (inodes.contains(ino) || ids.contains(id)) goneIds.push_back(ino);
+    for (const auto& path : gonePaths) dropPathInode(path);
+    for (const auto& path : goneEntries) dropPathEntry(path);
+    for (const auto ino : goneIds) dropInodeId(ino);
+    for (const auto ino : inodes) {
+        inodeToPath_.erase(ino);
+        inodeToEntry_.erase(ino);
+    }
+    for (const auto id : ids) {
+        idToEntry_.erase(id);
+        vaultRoots_.erase(id);
+    }
     for (const auto id : ids) unlinkChild(id);
 
     stats_->set_used(subClamp(stats_->snapshot().used_bytes, removedSize));
@@ -644,6 +620,83 @@ void Registry::evictVault(const unsigned int vaultId, const std::filesystem::pat
 
     log::Registry::fs()->debug("[FSCache] Evicted {} entries and {} inodes of vault {} ({})",
                                ids.size(), inodes.size(), vaultId, fuseRoot.string());
+}
+
+namespace registry_index_detail {
+
+template <class Map, class Key, class Value>
+void file(Map& map, const Key& key, const Value& value) {
+    auto& values = map[key];
+    if (std::ranges::find(values, value) == values.end()) values.push_back(value);
+}
+
+template <class Map, class Key, class Value>
+void unfile(Map& map, const Key& key, const Value& value) {
+    const auto it = map.find(key);
+    if (it == map.end()) return;
+    std::erase(it->second, value);
+    if (it->second.empty()) map.erase(it);
+}
+
+}
+
+void Registry::setPathInode(const std::filesystem::path& path, const Inode ino) {
+    const auto [it, inserted] = pathToInode_.try_emplace(path, ino);
+    if (!inserted && it->second != ino) {
+        registry_index_detail::unfile(inodePaths_, it->second, &it->first);
+        it->second = ino;
+    }
+    registry_index_detail::file(inodePaths_, ino, &it->first);
+}
+
+void Registry::dropPathInode(const std::filesystem::path& path) {
+    const auto it = pathToInode_.find(path);
+    if (it == pathToInode_.end()) return;
+    registry_index_detail::unfile(inodePaths_, it->second, &it->first);
+    pathToInode_.erase(it);
+}
+
+void Registry::setPathEntry(const std::filesystem::path& path, const std::shared_ptr<Entry>& entry) {
+    const auto [it, inserted] = pathToEntry_.try_emplace(path, Filed{entry, entry->id});
+    if (!inserted) {
+        if (it->second.id != entry->id) registry_index_detail::unfile(entryPaths_, it->second.id, &it->first);
+        it->second = {entry, entry->id};
+    }
+    registry_index_detail::file(entryPaths_, entry->id, &it->first);
+}
+
+void Registry::dropPathEntry(const std::filesystem::path& path) {
+    const auto it = pathToEntry_.find(path);
+    if (it == pathToEntry_.end()) return;
+    registry_index_detail::unfile(entryPaths_, it->second.id, &it->first);
+    pathToEntry_.erase(it);
+}
+
+void Registry::setInodeId(const Inode ino, const unsigned int id) {
+    const auto [it, inserted] = inodeToId_.try_emplace(ino, id);
+    if (!inserted && it->second != id) {
+        registry_index_detail::unfile(entryInodes_, it->second, ino);
+        it->second = id;
+    }
+    registry_index_detail::file(entryInodes_, id, ino);
+}
+
+void Registry::dropInodeId(const Inode ino) {
+    const auto it = inodeToId_.find(ino);
+    if (it == inodeToId_.end()) return;
+    registry_index_detail::unfile(entryInodes_, it->second, ino);
+    inodeToId_.erase(it);
+}
+
+void Registry::dropInode(const Inode ino) {
+    if (const auto it = inodePaths_.find(ino); it != inodePaths_.end())
+        for (const auto* path : std::vector(it->second)) {
+            dropPathEntry(*path);
+            dropPathInode(*path);   // last: the key `path` points at goes with it
+        }
+    inodeToPath_.erase(ino);
+    inodeToEntry_.erase(ino);
+    dropInodeId(ino);
 }
 
 void Registry::linkChild(const unsigned int id, const std::optional<unsigned int>& parentId) {
@@ -753,6 +806,29 @@ std::vector<std::shared_ptr<Entry>> Registry::listDir(const unsigned int parentI
 std::shared_ptr<CacheStatsSnapshot> Registry::stats() const {
     // Snapshot should be atomics-only; safe without locking FSCache maps.
     return std::make_shared<CacheStatsSnapshot>(stats_->snapshot());
+}
+
+bool Registry::consistent() const {
+    std::shared_lock lock(mutex_);
+    const auto filed = [](const auto& map, const auto& key, const auto& value) {
+        const auto it = map.find(key);
+        return it != map.end() && std::ranges::count(it->second, value) == 1;
+    };
+    const auto total = [](const auto& map) {
+        std::size_t n = 0;
+        for (const auto& [_, values] : map) n += values.empty() ? 1'000'000 : values.size();   // an empty one is a leftover
+        return n;
+    };
+    return total(inodePaths_) == pathToInode_.size() && total(entryPaths_) == pathToEntry_.size() &&
+           total(entryInodes_) == inodeToId_.size() &&
+           std::ranges::all_of(pathToInode_, [&](const auto& kv) { return filed(inodePaths_, kv.second, &kv.first); }) &&
+           std::ranges::all_of(pathToEntry_, [&](const auto& kv) {
+               return kv.second.entry && filed(entryPaths_, kv.second.id, &kv.first);
+           }) &&
+           std::ranges::all_of(inodeToId_, [&](const auto& kv) { return filed(entryInodes_, kv.second, kv.first); }) &&
+           std::ranges::all_of(idToEntry_, [&](const auto& kv) {
+               return !kv.second || !kv.second->vault_id || kv.second->path != "/" || vaultRoots_.contains(kv.first);
+           });
 }
 
 std::string Registry::dump() const {

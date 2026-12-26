@@ -55,6 +55,9 @@ public:
 
     std::string dump() const;
 
+    // Whether the maps agree with each other (a walk of all of them; for tests).
+    [[nodiscard]] bool consistent() const;
+
 private:
     mutable std::shared_mutex mutex_;
     std::shared_ptr<stats::model::CacheStats> stats_;
@@ -62,11 +65,35 @@ private:
     std::unordered_map<Inode, std::filesystem::path> inodeToPath_;
     std::unordered_map<std::filesystem::path, Inode> pathToInode_;
     std::unordered_map<Inode, std::shared_ptr<fs::model::Entry>> inodeToEntry_;
-    std::pmr::unordered_map<std::filesystem::path, std::shared_ptr<fs::model::Entry>> pathToEntry_;
+    struct Filed {
+        std::shared_ptr<fs::model::Entry> entry;
+        unsigned int id;   // when it was filed: entryPaths_ has the path under this one
+    };
+    std::unordered_map<std::filesystem::path, Filed> pathToEntry_;
     std::unordered_map<Inode, unsigned int> inodeToId_;
     std::unordered_map<unsigned int, std::shared_ptr<fs::model::Entry>> idToEntry_;
     std::unordered_map<unsigned int, unsigned int> childToParent_;
     std::unordered_map<unsigned int, std::unordered_set<unsigned int>> parentToChildren_;  // inverse of childToParent_
+
+    // The inverses of pathToInode_, pathToEntry_ and inodeToId_, and the vaults' root entries, so that caching, evicting or
+    // looking up one entry never walks the whole cache. Callers change cached entries in place (fuse_path in a rename), so
+    // what an entry is filed under is only known here, never from the entry. The maps change through the helpers below alone.
+    // The paths are the keys of pathToInode_ and of pathToEntry_ (they stay where they are until erased), not copies: a path
+    // costs several hundred bytes, and a server may hold millions.
+    std::unordered_map<Inode, std::vector<const std::filesystem::path*>> inodePaths_;
+    std::unordered_map<unsigned int, std::vector<const std::filesystem::path*>> entryPaths_;
+    std::unordered_map<unsigned int, std::vector<Inode>> entryInodes_;
+    std::unordered_set<unsigned int> vaultRoots_;
+
+    // All of them: callers hold mutex_ exclusively.
+    void setPathInode(const std::filesystem::path& path, Inode ino);
+    void dropPathInode(const std::filesystem::path& path);
+    void setPathEntry(const std::filesystem::path& path, const std::shared_ptr<fs::model::Entry>& entry);
+    void dropPathEntry(const std::filesystem::path& path);
+    void setInodeId(Inode ino, unsigned int id);
+    void dropInodeId(Inode ino);
+    // Everything filed under an inode, with the entries at its paths.
+    void dropInode(Inode ino);
 
     // Keep childToParent_ and parentToChildren_ in step (callers hold mutex_ exclusively).
     void linkChild(unsigned int id, const std::optional<unsigned int>& parentId);
