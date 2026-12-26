@@ -36,8 +36,8 @@ export const leftText = (seconds: number | null | undefined) => {
   return `${count(Math.floor(seconds / DAY), 'day')} left`
 }
 
-export const causeText = (item: Pick<TrashItem, 'cause' | 'trashed_by'>) =>
-  item.cause === 'sync' ? 'Removed by sync'
+export const causeText = (item: Pick<TrashItem, 'cause' | 'trashed_by'> & { earlier_content?: boolean }) =>
+  item.cause === 'sync' ? `${item.earlier_content ? 'Replaced' : 'Removed'} by sync`
   : `${item.cause === 'replaced' ? 'Replaced' : 'Deleted'}${item.trashed_by ? ` by ${item.trashed_by}` : ''}`
 
 // What a restore takes, when the content isn't simply here. `cost` is a list price the daemon worked out.
@@ -55,6 +55,12 @@ export const contentText = (item: Pick<TrashItem, 'content' | 'bucket' | 'cost'>
   }
 }
 
+// What a file held until it was replaced can go back into it, or come back beside it.
+export const contentNote = (item: Pick<TrashItem, 'earlier_content' | 'file' | 'path'>) =>
+  !item.earlier_content ? null
+  : !item.file ? 'What this file held before it was replaced. The file itself is gone, so it comes back as a file of its own.'
+  : `What this file held before it was replaced.${item.file === item.path ? '' : ` The file is now ${item.file}.`}`
+
 export const KEEP_CHOICES: readonly { seconds: number; label: string }[] = [
   { seconds: 0, label: 'No trash' },
   { seconds: HOUR, label: '1 hour' },
@@ -70,7 +76,7 @@ export const KEEP_CHOICES: readonly { seconds: number; label: string }[] = [
 
 // The choices this vault may have, with the one it has now (set with vh to something else) among them.
 export const keepChoices = (keep: TrashKeep) => {
-  const offered = KEEP_CHOICES.filter(c => c.seconds >= keep.least_seconds)
+  const offered = [...KEEP_CHOICES]
   const own = keep.setting_seconds
   if (own !== null && own !== undefined && !offered.some(c => c.seconds === own))
     offered.push({ seconds: own, label: keepText(own) })

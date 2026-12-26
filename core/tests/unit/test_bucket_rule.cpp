@@ -106,8 +106,10 @@ protected:
                 return txn.exec(text, pqxx::params{id()}).one_field_ref().as<uint64_t>();
             });
         }
+        // What the bucket took away or replaced here, and can be had back.
         [[nodiscard]] uint64_t trashed() const {
-            return count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL");
+            return count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL AND cause = 'sync' "
+                         "AND blob_id IS NOT NULL");
         }
         [[nodiscard]] std::map<std::string, std::string> notTaken() const {
             std::map<std::string, std::string> out;
@@ -161,7 +163,7 @@ TEST_F(BucketRuleTest, WhatChangesInTheBucketTheVaultFollows) {
                 EXPECT_EQ(v.here("/deleted.txt"), "-");
                 EXPECT_EQ(v.here("/same.txt"), "same");
                 EXPECT_EQ(v.there("/deleted.txt"), "-");
-                EXPECT_EQ(v.trashed(), 1u) << "what the bucket took away can be had back";
+                EXPECT_EQ(v.trashed(), 2u) << "what was replaced and what was removed";
                 EXPECT_EQ(v.last->bucket_followed, 3u);
                 EXPECT_EQ(v.last->bucket_put_back, 0u);
                 const auto before = v.transfers();

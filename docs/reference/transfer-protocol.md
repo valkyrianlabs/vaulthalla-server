@@ -185,8 +185,8 @@ overwrite rules are those of `/upload/session` and `PUT /upload/content` today. 
   "vault_id": 7,
   "files": [
     {"file_id": "f0", "path": "/photos/a.mov", "size": 12884901888, "mime_type": "video/quicktime",
-     "duplicate_policy": "reject"},
-    {"file_id": "f1", "path": "/docs/b.txt", "size": 1200, "if_match": "<content_version>"},
+     "duplicate_policy": "reject", "modified_at": 1764950400},
+    {"file_id": "f1", "path": "/docs/b.txt", "size": 1200, "if_match": "<content_version>", "confirmed": true},
     {"file_id": "f2", "path": "/docs/c.txt", "size": 0, "if_none_match": "*"}
   ]
 }
@@ -198,6 +198,12 @@ overwrite rules are those of `/upload/session` and `PUT /upload/content` today. 
 - Per file at most one of: `duplicate_policy: "reject"` (default; the `/upload/session` rule: the target must not
   exist), `if_none_match: "*"` (create only: the `/upload/content` rule), `if_match: "<content_version>"`
   (replace: `Need::Overwrite`, compare-and-swap at commit). Two of them, or another value, is 400.
+- `modified_at` (optional): the file's own modification date where it comes from, in seconds since 1970. Leave it out when
+  it isn't known; the time of the upload is not it. It is kept beside the content, and `fs.replace.check` compares it.
+- `confirmed` (optional, with `if_match` only): a person was asked before this file replaces the one that is there. What it
+  replaces waits in the trash in any case; without `confirmed` the replacement counts as a program's, and of what programs
+  replace at one path one an hour and the newest stay ([The Trash](/vaults/trash)). To ask, call `fs.replace.check`: it says
+  per name whether a file is there, its `content_version` for `if_match`, and what is known of both contents.
 - Checked at create, each refusal naming the `file_id` in the body: Write on the path (`if_match`: Overwrite on the
   file, and its current version must equal `if_match`, else 412 `precondition_failed` + `ETag`; a file open through
   the mount is 412 too); something at the path: `reject` → 409 `already_exists`, `if_none_match` → 412

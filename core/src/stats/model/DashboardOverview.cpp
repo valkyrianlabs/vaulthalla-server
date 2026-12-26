@@ -608,6 +608,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
     using BucketRule = vh::db::query::sync::BucketRule;
     addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent());
+    addLowDiskFinding(card, vh::trash::diskState());
 
     return card;
 }
@@ -1362,6 +1363,14 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigne
                                   " failed every recent sync. Changes may not be reaching the upstream storage.",
                               "vaults");
     card.severity = "error";
+}
+
+void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash::DiskState>& state) {
+    if (!state || !state->warns()) return;
+    dashboardOverviewAddIssue(card, "system.storage.low_disk", state->disk.full() ? "error" : "warning", vh::trash::describe(*state),
+                              "disk");
+    if (state->disk.full()) card.severity = "error";
+    else if (state->disk.low() && card.severity == "healthy") card.severity = "warning";
 }
 
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::Unmet>& vaults) {

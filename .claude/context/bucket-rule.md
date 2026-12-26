@@ -1,0 +1,61 @@
+# Bucket vaults: one rule
+
+Decided by Cooper 2026-12-26; replaces what each strategy did on its own. Operator docs: `docs/vaults/sync.md` "When The Bucket
+Changes". Schema: migration 211.
+
+**One side changed since the last sync: the other follows. No baseline: only here is uploaded, only there is taken in, an unknown
+object is never deleted. Both changed: the conflict setting.** Which kind of bucket it is decides how that applies:
+
+| Layout | Who decides |
+|---|---|
+| readable names (`transparent`; `path_v0` for old vaults with encrypted content) | the rule: `ReadablePlan` in `core/src/sync/Planner.cpp` |
+| `opaque_v1` (every hybrid) | this server: a missing or unreadable object is damage and put back; without a copy here it is recorded in `file_lost`; foreign objects follow `foreign_objects` |
+| several buckets, or another server that writes to it | `planForOneOfSeveral`; the manifest applier (`design/sync/manifest-applier.md`) |
+
+`mirror` and `sync` do the same now. `soleWriter()` only says which strategies refuse a second server.
+
+## Where things are
+
+- **What the bucket caused goes through one place**: `sync::bucket_change::follow(engine, Change)` (`sync/BucketChange.*`), called
+  by `sync::tasks::Follow`. It has the previous file, the object and the pass (`run_uuid`). It asks the bucket first (HEAD; a removal
+  needs a 404), puts the previous content into the trash (`trash::Hold` / `trash::Replaced`, cause `sync`) or a version, and answers
+  Followed, PutBack or Later. Anything that has to act on such a change belongs there.
+- **What the rule remembers**: `db::query::sync::BucketRule`: `sync_sent` (written before each upload, so that one that was cut off
+  and arrives later is known as ours; `vh-published`/`vh-removed` for a restored server), `sync_left` (the object at a file's former
+  name), `sync_not_taken` (and why), `vault_remote.listed_at/stopped_at/unsent_*`. `sync_file_baseline.object_key` says where the
+  object was that both sides agreed on.
+- **Noticing**: `Cloud::listingDue`: hourly up to `kListedHourlyUpTo` objects, daily above, `rsync.list_every_seconds` overrides, not while
+  event-driven sync is in order. Costs come out of the pass's request budget.
+- **Uploads never go over something unseen**: `storage::Over{etag}` (`storage/Over.hpp`): If-Match, or a HEAD first where the provider
+  has no conditional writes. A lost race is `Later`, not a failure.
+- **Another bucket**: `Cloud::requireSameBucket(plan)`: known objects are gone and the vault's own index
+  (`remote_manifest::INDEX_V1_KEY`) too. Stops (`stopped_at`), throws `SyncStalled`, removes nothing. No path may write the index into
+  such a bucket (`Remote::publishRemoteIndexManifest*` HEAD first): it would make it look like the vault's. `ops::bucket_rule::resend`
+  forgets baselines and index and starts anew.
+- **Fits**: `ReadablePlan::fit`: smallest first, within `trash::roomFor` and what is left of the budget. The rest is `sync_not_taken`.
+  Keys no file can have never enter the index: `filesFromS3XML(xml, odd*)` separates them (`isPlainKey`).
+- **A pass never reports success while files stay unsent because of the rule**: it is STALLED with the reason
+  (`tally.held`), health `system.storage.files_unsent`.
+- **Never sent**: `rsync.tell_unsent`, set by the migration for mirrors that weren't `keep_local`; the first pass counts, says so
+  (`unsent_*`, health `system.storage.never_sent` for a week), then uploads.
+- **A server restored from a backup**: `Remote::notePublishedSince` reads the bucket's index, which is newer than the database. Our own
+  later uploads are taken in, and our own later deletions go to the trash, also under `keep_local`.
+- **Interfaces**: `ops::bucket_rule`, ws `sync.bucket.get/resend`, `vh vault sync bucket`, console `features/vaults/sync/BucketStatus`,
+  capability `sync.bucket_rule`.
+
+## The 24-hour window
+
+`trash::kSyncWindow`: what cause `sync` put into the trash stays max(trash time, 24 h), also in a vault without a trash. No limit on
+the trash's size counts it for that day (`Trash::countedBytes`), and it makes no room for anything (`Reserve::bySync`). Only a full
+disk ends it (`Disk::full()`, below `disk.keep_free`), after everything else, and `system.storage.low_disk` tells. While the disk is
+low and only such content is left, sync brings in nothing more (`whyNoRoomForSync`).
+
+## Known limits
+
+- Deleted here and changed there since: comes back as a new file, under every setting.
+- Changed here and deleted there under `ask`: uploaded without asking.
+- `auto` compares the provider's `Last-Modified`, corrected by its `Date` header, with the file's time here. A tie goes to this server.
+- A local winner overwrites the bucket's version without fetching it first (smart versioning will, `.claude/context/trash.md`).
+- `opaque_v1` with an emptied bucket uploads everything again and doesn't stop.
+
+Tests: `core/tests/unit/test_bucket_rule.cpp` (whole passes against `VersionedBucket`), `test_sync_conflicts.cpp` (`ask`).

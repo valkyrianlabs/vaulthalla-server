@@ -6,6 +6,7 @@
 #include "fs/model/File.hpp"
 #include "log/Redact.hpp"
 #include "log/Registry.hpp"
+#include "recovery/local/Versions.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Archive.hpp"
@@ -101,7 +102,8 @@ Result replace(storage::CloudEngine& engine, const Change& c) {
             return putBack(engine, c, head->etag, "can't be opened with this vault's keys");
         }
         try {
-            now = engine.replaceLocalContent(c.previous->path, plaintext, storage::generationOf(*c.previous).sourceId());
+            now = engine.replaceLocalContent(c.previous->path, plaintext, storage::generationOf(*c.previous).sourceId(),
+                                             recovery::local::Reason::Download);
         } catch (const fs::ContentConflict&) {
             return later(c, "it changed here meanwhile");
         }

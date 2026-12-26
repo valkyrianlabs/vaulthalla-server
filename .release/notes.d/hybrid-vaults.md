@@ -5,7 +5,7 @@
 A new kind of S3 or R2 vault. For each file and folder at the top of the vault you choose **Store on disk** or **Store in
 cloud**, and everything inside is stored the same way:
 
-- **On disk**: on this server and in the bucket, as in a mirror. Everything starts like this.
+- **On disk**: on this server and in the bucket, like every file before. Everything starts like this.
 - **In the cloud**: in the bucket only. A file leaves this server's disk by itself, once every bucket of the vault is proven to
   have it. Opening it downloads it again, and it then stays for a day.
 
@@ -13,7 +13,7 @@ The menu of a file or folder in the web console and in Vaulthalla Desktop has th
 there. Before anything leaves, you see what it costs to download it again. If the bucket archives the files, you also see how long
 a restore takes. On the command line it is `vh fs store <vault> <path> disk|cloud`.
 
-A hybrid vault goes one way, from the server to the bucket, so it has no sync conflicts and no conflict policy. If the only copy
+A hybrid vault is always encrypted, so nobody changes its bucket by hand, and there are no sync conflicts and no conflict policy. If the only copy
 of a file is gone from the bucket, the file stays listed, and health and the vault's settings name it.
 
 ### New vaults are hybrid

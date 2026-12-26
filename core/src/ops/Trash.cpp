@@ -97,7 +97,7 @@ std::string warningFor(const vh::trash::Keep& k) {
 Keep viewOf(const vh::storage::Engine& engine, const vh::trash::Keep& k) {
     const auto limits = vh::trash::limitsOf(engine);
     Keep out{.seconds = k.time.count(), .setting = k.setting, .server_seconds = k.server.count(),
-             .least_seconds = k.floor ? vh::trash::kFloor.count() : 0, .max_bytes = limits.vault, .limit_bytes = limits.least(),
+             .bucket_seconds = engine.type() == vh::storage::StorageType::Cloud ? k.bySync().count() : 0, .max_bytes = limits.vault, .limit_bytes = limits.least(),
              .warning = {}, .managed_by = std::nullopt};
     if (vh::mirror::access::held(engine.vault->id))
         out.managed_by = "This vault is a copy of another server's. That server decides how long a file stays in the trash, and "
@@ -185,7 +185,7 @@ std::string earlyDeletion(const vh::storage::Engine& engine, const std::vector<Q
     if (!cloud) return {};
     std::map<std::string, std::pair<unsigned int, uint64_t>> classes;   // days, files
     for (const auto& row : rows) {
-        if (cloud->opaqueLayout() && !row->object_uid) continue;
+        if (row->content_of || (cloud->opaqueLayout() && !row->object_uid)) continue;
         const auto key = cloud->objectKeyOf(*row);
         for (const auto& remote : cloud->remotes()) {
             const auto indexed = vh::db::query::sync::RemoteObjectIndex::getFile(remote->ref(), key);
@@ -241,9 +241,6 @@ Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int
     const auto before = vh::trash::keepOf(*engine);
     if (seconds && (*seconds < 0 || *seconds > vh::trash::kLongest.count()))
         throw Invalid(fmt::format("a file can stay in the trash for up to {}", d::words(vh::trash::kLongest.count())));
-    if (seconds && before.floor && *seconds < vh::trash::kFloor.count())
-        throw Invalid("In this vault, changes in a bucket can replace or remove files by themselves. Its trash keeps them for at "
-                      "least an hour");
     const auto after = vh::trash::keepWith(*engine, seconds);
     if (after.time < before.time) {
         if (!confirm) {
@@ -359,7 +356,9 @@ Server server(const Actor& actor) {
                .low_space = vh::config::diskShareToString(settings.low_space), .keep_seconds = settings.keep.count()};
     if (const auto disk = vh::trash::disk()) {
         out.disk = {.size_bytes = disk->capacity, .used_bytes = disk->capacity - std::min(disk->capacity, disk->free),
-                    .free_bytes = disk->free, .low_below_bytes = disk->low_below, .low = disk->low()};
+                    .free_bytes = disk->free, .low_below_bytes = disk->low_below, .low = disk->low(),
+                    .kept_free_bytes = disk->kept_free, .full = disk->full()};
+        if (const auto state = vh::trash::diskState()) out.disk->warning = vh::trash::describe(*state);
         if (settings.max_size.percent) out.limit_bytes = settings.max_size.of(disk->capacity);
     }
     if (settings.max_size.bytes) out.limit_bytes = settings.max_size.bytes;
@@ -410,8 +409,7 @@ Server setServer(const Actor& actor, const ServerChange& change) {
         for (const auto& engine : manager ? manager->getEngines() : std::vector<std::shared_ptr<vh::storage::Engine>>{}) {
             if (!engine || !engine->vault || vh::mirror::access::held(engine->vault->id)) continue;
             if (d::Q::setting(engine->vault->id).keep_seconds) continue;   // a time of its own
-            const auto time = vh::trash::syncReplaces(*engine) ? std::max(next.keep, vh::trash::kFloor) : next.keep;
-            const auto part = d::Q::olderThan(engine->vault->id, time.count());
+            const auto part = d::Q::olderThan(engine->vault->id, next.keep.count());
             due.files += part.files;
             due.bytes += part.bytes;
         }
@@ -452,6 +450,7 @@ Listing list(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
     if (!gate.allows(under.value_or("/"), d::Action::Lookup, true)) throw Denied("Permission denied: " + under.value_or("/"));
 
     Listing out{.keep = d::keepOf(*engine)};
+    const auto bySync = vh::trash::keepOf(*engine).bySync().count();
     out.here_bytes = d::Q::usage(vaultId).here_bytes;
     const auto now = std::time(nullptr);
     const auto limit = std::clamp<std::size_t>(ask.limit, 1, kPage);
@@ -473,19 +472,22 @@ Listing list(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
     for (const auto& row : page) {
         Item item{.id = row->id, .path = row->path.generic_string(), .name = row->path.filename().string(),
                   .size_bytes = row->size_bytes, .trashed_at = row->trashed_at, .trashed_by = std::nullopt, .cause = row->cause,
-                  .seconds_left = std::nullopt, .name_in_use = gate.exists(row->path.generic_string()), .content = {},
-                  .bucket = {}, .cost = {}, .conditions = {}};
+                  .seconds_left = std::nullopt, .name_in_use = gate.exists(row->path.generic_string()), .earlier_content = row->content_of.has_value(),
+                  .file = {}, .content = {}, .bucket = {}, .cost = {}, .conditions = {}};
         if (const auto it = names.find(static_cast<uint32_t>(row->trashed_by)); it != names.end() && row->cause != "sync") item.trashed_by = it->second;
         else if (row->cause != "sync") item.trashed_by = row->trashed_by_name;
         if (!out.keep.managed_by)
-            item.seconds_left = std::max<int64_t>(0, out.keep.seconds - std::max<int64_t>(0, now - row->held_since));
+            item.seconds_left = std::max<int64_t>(0, (row->cause == "sync" ? bySync : out.keep.seconds) - std::max<int64_t>(0, now - row->held_since));
+        if (const auto file = vh::trash::fileOf(*row); file && gate.allows(file->path.generic_string(), d::Action::Lookup))
+            item.file = file->path.generic_string();
         d::describeSource(item, *engine, *row, out);
         out.items.push_back(std::move(item));
     }
     return out;
 }
 
-RestoreReport restore(const Actor& actor, const uint32_t vaultId, const std::vector<uint32_t>& ids) {
+RestoreReport restore(const Actor& actor, const uint32_t vaultId, const std::vector<uint32_t>& ids,
+                      const bool inPlace) {
     namespace d = trash_detail;
     const auto engine = d::engineFor(actor, vaultId);
     d::Gate gate(actor, engine);
@@ -499,19 +501,25 @@ RestoreReport restore(const Actor& actor, const uint32_t vaultId, const std::vec
             out.left.push_back(row->id);
             continue;
         }
-        RestoreReport::One one{.id = row->id, .path = row->path.generic_string(), .restored_to = {}, .archived = {}, .error = {}};
+        RestoreReport::One one{.id = row->id, .path = row->path.generic_string(), .restored_to = {}, .in_place = false, .archived = {}, .error = {}};
         try {
-            if (!gate.allows(one.path, d::Action::Write)) throw Denied("you may not create " + one.path);
-            for (auto folder = row->path.parent_path(); folder != "/" && !folder.empty() && !gate.exists(folder.generic_string());
+            const auto into = inPlace ? vh::trash::fileOf(*row) : nullptr;
+            if (into) {
+                const auto at = into->path.generic_string();
+                if (!gate.allows(at, d::Action::Lookup) || !gate.allows(at, d::Action::Overwrite))
+                    throw Denied("you may not replace what " + one.path + " holds now");
+            } else if (!gate.allows(one.path, d::Action::Write)) throw Denied("you may not create " + one.path);
+            for (auto folder = row->path.parent_path(); !into && folder != "/" && !folder.empty() && !gate.exists(folder.generic_string());
                  folder = folder.parent_path())
                 if (!gate.allows(folder.generic_string(), d::Action::Touch, true))
                     throw Denied("you may not create the folder " + folder.generic_string());
-            const auto back = vh::trash::restore(engine, *row, actor);
+            const auto back = into ? vh::trash::putBack(engine, *row, *into, actor) : vh::trash::restore(engine, *row, actor);
             one.restored_to = back.path.generic_string();
+            one.in_place = back.in_place;
             if (!back.archived.empty()) one.archived = back.archived;
             ++out.restored;
             vh::audit::record({.action = "trash.restore", .actor_id = actor->id, .actor = actor->name(), .vault_id = vaultId,
-                               .entry_id = back.id, .details = {{"trash_id", row->id}, {"renamed", back.renamed}}},
+                               .entry_id = back.id, .details = {{"trash_id", row->id}, {"renamed", back.renamed}, {"in_place", back.in_place}}},
                               fmt::format("[trash] {} restored trash entry {} of vault {} as entry {}", actor->name(), row->id,
                                           vaultId, back.id));
         } catch (const std::exception& e) {
@@ -575,7 +583,7 @@ EmptyReport empty(const Actor& actor, const uint32_t vaultId, const EmptyAsk& as
 nlohmann::json toJson(const Keep& k) {
     namespace d = trash_detail;
     return {{"seconds", k.seconds}, {"setting_seconds", d::orNull(k.setting)}, {"server_seconds", k.server_seconds},
-            {"least_seconds", k.least_seconds}, {"max_bytes", d::orNull(k.max_bytes)}, {"limit_bytes", d::orNull(k.limit_bytes)},
+            {"bucket_seconds", k.bucket_seconds}, {"max_bytes", d::orNull(k.max_bytes)}, {"limit_bytes", d::orNull(k.limit_bytes)},
             {"warning", k.warning.empty() ? nlohmann::json(nullptr) : nlohmann::json(k.warning)},
             {"managed_by", d::orNull(k.managed_by)}};
 }
@@ -596,6 +604,8 @@ nlohmann::json toJson(const Server& s) {
             {"limit_bytes", d::orNull(s.limit_bytes)},
             {"disk", s.disk ? nlohmann::json{{"size_bytes", s.disk->size_bytes}, {"used_bytes", s.disk->used_bytes},
                                              {"free_bytes", s.disk->free_bytes}, {"low_below_bytes", s.disk->low_below_bytes},
+                                             {"kept_free_bytes", s.disk->kept_free_bytes}, {"full", s.disk->full},
+                                             {"warning", s.disk->warning},
                                              {"low", s.disk->low}}
                             : nlohmann::json(nullptr)},
             {"files", s.files}, {"bytes", s.bytes}, {"here_bytes", s.here_bytes}, {"bucket_bytes", s.bucket_bytes},
@@ -609,7 +619,7 @@ nlohmann::json toJson(const Listing& l) {
         items.push_back({{"id", i.id}, {"path", i.path}, {"name", i.name}, {"size_bytes", i.size_bytes},
                          {"trashed_at", vh::db::encoding::timestampToString(i.trashed_at)}, {"trashed_by", d::orNull(i.trashed_by)},
                          {"cause", i.cause}, {"seconds_left", d::orNull(i.seconds_left)}, {"name_in_use", i.name_in_use},
-                         {"content", i.content}, {"bucket", d::orNull(i.bucket)}, {"cost", d::orNull(i.cost)},
+                         {"earlier_content", i.earlier_content}, {"file", d::orNull(i.file)}, {"content", i.content}, {"bucket", d::orNull(i.bucket)}, {"cost", d::orNull(i.cost)},
                          {"conditions", i.conditions}});
     return {{"keep", toJson(l.keep)}, {"files", l.files}, {"bytes", l.bytes}, {"here_bytes", l.here_bytes},
             {"bucket_bytes", l.bucket_bytes},
@@ -622,7 +632,7 @@ nlohmann::json toJson(const RestoreReport& r) {
     namespace d = trash_detail;
     auto files = nlohmann::json::array();
     for (const auto& f : r.files)
-        files.push_back({{"id", f.id}, {"path", f.path}, {"restored_to", d::orNull(f.restored_to)},
+        files.push_back({{"id", f.id}, {"path", f.path}, {"restored_to", d::orNull(f.restored_to)}, {"in_place", f.in_place},
                          {"archived", d::orNull(f.archived)}, {"error", d::orNull(f.error)}});
     return {{"files", std::move(files)}, {"restored", r.restored}, {"failed", r.failed}, {"left", r.left}};
 }

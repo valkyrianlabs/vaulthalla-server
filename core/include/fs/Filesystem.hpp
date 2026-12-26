@@ -20,6 +20,7 @@
 #include "rbac/identities/Fwd.hpp"
 #include "recovery/Fwd.hpp"
 #include "storage/Fwd.hpp"
+#include "vault/Fwd.hpp"
 
 namespace vh::fs {
 
@@ -63,6 +64,8 @@ struct SealedContent {
     // BLAKE2b of the sealed bytes as files.content_hash holds it, when the writer already computed it while sealing
     // (resumable uploads): createFile then skips reading the whole file back. nullopt: createFile hashes dst.
     std::optional<std::string> content_hash{};
+    // What is known of the content, when it was sealed for this (else by its generation, if that was known before).
+    std::shared_ptr<const vault::facts::Facts> facts{};
 };
 
 // Creates `dst` (the content sidecar on an overwrite, the new backing path otherwise) holding the sealed bytes
@@ -87,6 +90,11 @@ struct NewFileContext {
     // Why an overwrite replaces the content, as local versioning records the replaced generation (default overwrite):
     // a sync download, a restore, a conflict resolution.
     std::optional<recovery::local::Reason> version_reason{};
+    // A person was asked before this replaces what is there: what it replaces stays in the trash whatever comes after it,
+    // while of what nobody was asked about, one an hour and the newest stay (trash::Replaced).
+    bool asked = false;
+    // The content's own modification date, as the client that sends it says (not the time of the upload).
+    std::optional<std::time_t> source_modified_at{};
     // The modification time an overwritten row keeps (a sync download of content the row already dates: opaque_v1's
     // manifest mtime); nullopt: now.
     std::optional<std::time_t> mtime{};

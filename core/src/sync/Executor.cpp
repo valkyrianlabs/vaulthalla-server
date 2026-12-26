@@ -1,4 +1,5 @@
 #include "sync/Executor.hpp"
+#include "fs/model/File.hpp"
 #include "sync/Cloud.hpp"
 #include "sync/model/Action.hpp"
 #include "storage/CloudEngine.hpp"

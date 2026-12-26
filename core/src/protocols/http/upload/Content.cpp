@@ -195,7 +195,7 @@ Begun begin(const request& req, const std::optional<uint64_t> contentLength) {
 
         // Space as for an upload: the whole body must fit (a replacement's old bytes may be kept as a version).
         if (impl->engine->freeSpaceFor(impl->expected) < impl->expected) {
-            out.refusal = jsonError(req, status::payload_too_large, "limit_exceeded", "Not enough space in the vault");
+            out.refusal = jsonError(req, status::payload_too_large, "limit_exceeded", impl->engine->whyNoRoom(impl->expected));
             return out;
         }
 

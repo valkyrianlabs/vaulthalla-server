@@ -54,7 +54,7 @@ const store = createResumeStore(
 export interface ResumableRequest {
   source: FsSource
   // Full target paths.
-  items: { file: File; path: string }[]
+  items: { file: File; path: string; ifMatch?: string }[]
   signal: AbortSignal
   onBytes: (delta: number) => void
   onFileDone: () => void
@@ -73,11 +73,13 @@ export const uploadResumable = async (request: ResumableRequest): Promise<Resuma
 
   let resumedFiles = 0
   let resumedBytes = 0
-  const items: UploadItem[] = request.items.map(({ file, path }) => ({
+  const items: UploadItem[] = request.items.map(({ file, path, ifMatch }) => ({
     file,
     path,
     name: file.name,
     mime: file.type || null,
+    ifMatch,
+    modifiedAt: file.lastModified > 0 ? Math.floor(file.lastModified / 1000) : null,
     resumeKey: resumeKey(source.key, path, file.size, file.lastModified),
   }))
   const outcome = await uploadBatch(items, {

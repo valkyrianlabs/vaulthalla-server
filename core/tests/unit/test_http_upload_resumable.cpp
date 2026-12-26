@@ -602,7 +602,7 @@ TEST_F(ResumableUploadDbTest, QuotaAndSizeLimitsAreCheckedAtCreate) {
     EXPECT_EQ(statusOf(send(verb::delete_, "/upload/sessions/" + id)), status::no_content);
 
     // Over the vault's space: 507, and promised bytes of open sessions count.
-    const auto used = (1ull << 40) - engine->freeSpace();  // what the vault holds plus the reserve
+    const auto used = (1ull << 40) - engine->quotaLeft();  // what the vault holds plus the reserve
     engine->vault->quota = used + (8ull << 20);
     auto over = createSession(json::array({{{"file_id", "q"}, {"path", "/q.bin"}, {"size", 64ull << 20}}}));
     EXPECT_EQ(statusOf(over), status::insufficient_storage);
@@ -724,6 +724,49 @@ TEST_F(ResumableUploadDbTest, PreconditionsRejectCreateOnlyAndIfMatch) {
     // Nothing of theirs was overwritten.
     auto reader = engine->openPlaintextReader(file("/pre/later-a.txt"));
     EXPECT_EQ(reader->size(), std::string("someone else\n").size());
+}
+
+// A person's answer to "replace?" and the file's own date come with the file; what was replaced waits in the trash.
+TEST_F(ResumableUploadDbTest, AConfirmedReplacementKeepsTheOldContentAndTheFilesOwnDate) {
+    write("/plan.txt", "old\n");
+    const auto trashed = [&] {
+        return db::Transactions::exec("replaced rows", [&](pqxx::work& txn) {
+            const auto r = txn.exec("SELECT count(*), COALESCE(bool_or(by_program), false) FROM files_trashed WHERE vault_id = $1 "
+                                    "AND path = '/plan.txt' AND content_of IS NOT NULL AND deleted_at IS NULL",
+                                    pqxx::params{engine->vault->id}).one_row();
+            return std::pair{r[0].as<int>(), r[1].as<bool>()};
+        });
+    };
+    const auto modified = [&] {
+        return db::Transactions::exec("own date", [&](pqxx::work& txn) {
+            const auto r = txn.exec("SELECT extract(epoch FROM modified_at)::bigint FROM content_facts WHERE vault_id = $1 AND generation = $2",
+                                    pqxx::params{engine->vault->id, file("/plan.txt")->encryption_iv});
+            return r.empty() || r[0][0].is_null() ? int64_t{0} : r[0][0].as<int64_t>();
+        });
+    };
+    const auto put = [&](json f, const std::string& body) {
+        f["file_id"] = "r";
+        f["path"] = "/plan.txt";
+        f["size"] = body.size();
+        f["if_match"] = etagOf("/plan.txt");
+        const auto id = createOk(json::array({f}));
+        EXPECT_EQ(statusOf(part(id, "r", 0, body)), status::ok);
+        EXPECT_EQ(fileStatus(jsonOf(finishDone(id)), "r").at("state"), "committed");
+    };
+    put({{"confirmed", true}, {"modified_at", 1700000000}}, "new\n");
+    EXPECT_EQ(trashed(), (std::pair{1, false}));
+    EXPECT_EQ(modified(), 1700000000);
+    put({}, "newer\n");   // a client that knows neither field
+    EXPECT_EQ(trashed().first, 2);
+    EXPECT_EQ(modified(), 0) << "nobody said: not the upload's time";
+
+    const auto refused = [&](const json& extra) {
+        json f{{"path", "/other.txt"}, {"size", 1}};
+        f.update(extra);
+        return statusOf(createSession(json::array({f})));
+    };
+    EXPECT_EQ(refused({{"modified_at", "yesterday"}}), status::bad_request);
+    EXPECT_EQ(refused({{"confirmed", "yes"}}), status::bad_request);
 }
 
 TEST_F(ResumableUploadDbTest, AccessIsCheckedAgainAtCommit) {

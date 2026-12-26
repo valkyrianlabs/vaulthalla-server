@@ -56,7 +56,7 @@ downloaded". The planner (`Planner.cpp`) then decides per file: local only → u
 (`:51-71`); remote only → never reached for opaque vaults (orphans are dropped before); both → in sync when the
 generation matches (`sameOpaqueGeneration`, `:118`), else classified against the per-file `Baseline` (`:138-143`).
 Under `ask` a one-sided change syncs in its direction and a two-sided one becomes an open `sync_conflict` row
-(`:147-172`); `keep_local`, `keep_remote` and `keep_newest` decide it (`RemotePolicy::resolve_conflict`,
+(`:147-172`); `keep_local`, `keep_remote` and `auto` decide it (`RemotePolicy::resolve_conflict`,
 `RemotePolicy.cpp:209-223`). An open conflict is decided with `ConflictResolver::resolve` (keep_local uploads,
 keep_remote downloads; stale decisions refused; ws `sync.conflicts.*`, `vh sync resolve`). There is no conflict
 model for names, folders or attributes: only content.

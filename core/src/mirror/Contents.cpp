@@ -13,6 +13,7 @@
 #include "platform/Durable.hpp"
 #include "platform/StagedFile.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/Content.hpp"
@@ -551,6 +552,7 @@ std::size_t fetchOutstanding(const uint32_t vaultId, const std::size_t max) {
     if (!links) return 0;
     std::size_t received = 0;
     for (const auto& e : PendingContents::outstanding(vaultId, max)) {
+        if (!vh::storage::disk::fits(vh::vault::content::newSealedSize(e.size_bytes))) break;   // waits; the health finding says why
         auto slot = links->transfers().acquire(mirror->peer_id, peer::TransferPriority::Background, Clock::now());
         if (!slot) break;
         const auto source = sourceFor(*mirror, e);

@@ -37,14 +37,14 @@ struct Keep {
     int64_t seconds{};                      // how long a file stays; 0: the vault has no trash
     std::optional<int64_t> setting{};       // the vault's own; none: it follows config.yaml's trash.keep, as it changes
     int64_t server_seconds{};
-    int64_t least_seconds{};                // less can't be set here (cache and sync: an hour)
+    int64_t bucket_seconds{};               // what somebody changed in the bucket itself: a day at least; 0: no bucket
     std::optional<uint64_t> max_bytes{};    // what the vault's trash may take of the disk, of its own setting
     std::optional<uint64_t> limit_bytes{};  // the lower of that and the server's limit for all vaults together; none: no limit
     std::string warning{};                  // what this time means for the vault's files, when it is less than a day
     std::optional<std::string> managed_by{};// another server is in charge of the vault, and of its trash
 };
 [[nodiscard]] Keep keep(const Actor& actor, uint32_t vaultId);
-// nullopt: as the server's setting. Invalid outside [least_seconds, 8760 hours].
+// nullopt: as the server's setting. Invalid outside [0, 8760 hours].
 Keep setKeep(const Actor& actor, uint32_t vaultId, std::optional<int64_t> seconds, bool confirm = false);
 // nullopt: only the server's limit.
 Keep setMaxBytes(const Actor& actor, uint32_t vaultId, std::optional<uint64_t> bytes, bool confirm = false);
@@ -69,6 +69,9 @@ struct Server {
         uint64_t size_bytes{}, used_bytes{}, free_bytes{};
         uint64_t low_below_bytes{};
         bool low{};
+        uint64_t kept_free_bytes{};                 // disk.keep_free: below it nothing new is written
+        bool full{};
+        std::string warning{};                      // what the health finding system.storage.low_disk says; empty: nothing
     };
     std::optional<DiskSpace> disk{};                // none: it doesn't say
     uint64_t files{}, bytes{};
@@ -102,6 +105,9 @@ struct Item {
     std::string cause{};                            // deleted | replaced | sync
     std::optional<int64_t> seconds_left{};          // none: this server doesn't end it (another one's vault)
     bool name_in_use{false};                        // it comes back beside the file that has its name now
+    // Not a file, but what a file held until it was replaced: where that file is now, which can have it back.
+    bool earlier_content{false};
+    std::optional<std::string> file{};
     // Where its content is: here (free) | bucket | archived | managed (the server in charge of the vault has it).
     std::string content{};
     std::optional<std::string> bucket{};
@@ -131,6 +137,7 @@ struct RestoreReport {
         uint32_t id{};
         std::string path{};                         // where it was
         std::optional<std::string> restored_to{};
+        bool in_place{false};
         std::optional<std::string> archived{};      // its content is back only after a restore in the bucket: the class
         std::optional<std::string> error{};
     };
@@ -140,7 +147,10 @@ struct RestoreReport {
 };
 // Throws NotFound when an id isn't in the trash or the caller may not see it. Whatever goes wrong with one file is in its
 // line, and the others go on.
-RestoreReport restore(const Actor& actor, uint32_t vaultId, const std::vector<uint32_t>& ids);
+//
+// `inPlace`: replaced content goes back into its file (Overwrite there), and what the file holds now goes to the trash. Else,
+// and when that file is gone, it comes back as a file beside it.
+RestoreReport restore(const Actor& actor, uint32_t vaultId, const std::vector<uint32_t>& ids, bool inPlace = false);
 
 struct EmptyAsk {
     std::vector<uint32_t> ids{};                    // empty with `all`: everything the caller may delete

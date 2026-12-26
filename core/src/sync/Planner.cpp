@@ -431,7 +431,7 @@ private:
         auto requests = std::min(rest(budget.max_get_requests, used.get_requests),
                                  rest(budget.max_head_requests, used.head_requests) / 2);
         auto bytes = rest(budget.max_downloaded_bytes, used.downloaded_bytes);
-        uint64_t room = vh::trash::roomFor(*engine_, total);
+        uint64_t room = vh::trash::whyNoRoomForSync(*engine_).empty() ? vh::trash::roomFor(*engine_, total) : 0;
         std::unordered_set<std::size_t> left;
         for (const auto i : downloads) {
             const auto size = plan_[i].remote->size_bytes;

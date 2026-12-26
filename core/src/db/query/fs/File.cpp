@@ -1,5 +1,6 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/AssignedUid.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include "db/query/fs/Directory.hpp"
 #include "db/Rows.hpp"
 #include "db/Transactions.hpp"
@@ -81,6 +82,7 @@ unsigned int File::upsertFile(const FilePtr& file) {
         const auto stored = rows.one_row();
         const auto fileId = stored["fs_entry_id"].as<unsigned int>();
         file->object_uid = vh::crypto::id::fromUuid(stored["object_uid"].as<std::string>());
+        ContentFacts::put(txn, *file);
         txn.exec(
             pqxx::prepped{"insert_file_activity"},
             pqxx::params{
@@ -124,6 +126,7 @@ void File::updateFile(pqxx::work& txn, const FilePtr& file, const std::optional<
     file->updated_at = mtime.value_or(std::time(nullptr));
     if (mtime) txn.exec("SELECT set_config('vh.keep_mtime', 'on', true)");   // migration 149: kept as given
     txn.exec(pqxx::prepped{"update_file_only"}, p);
+    ContentFacts::put(txn, *file);
     txn.exec(
         pqxx::prepped{"insert_file_activity"},
         pqxx::params{file->id, file->last_modified_by, "modified"}
@@ -358,6 +361,7 @@ bool File::compareAndSetEncryptionIVAndVersion(const F& f, const std::string& ex
         const bool moved =
             txn.exec(pqxx::prepped{"compare_and_set_file_encryption_iv_version_and_hash"}, p).affected_rows() == 1;
         txn.exec("SELECT set_config('vh.key_rotation', 'off', true)");
+        if (moved) ContentFacts::put(txn, f);
         if (!moved || before.empty() || before[0][1].is_null()) return moved;
         const auto fileId = before[0][0].as<uint32_t>();
         const auto oldHash = before[0][1].as<std::string>();

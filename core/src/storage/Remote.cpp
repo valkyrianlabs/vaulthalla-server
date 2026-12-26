@@ -1,11 +1,13 @@
 #include "storage/Remote.hpp"
 
 #include "crypto/SecretKey.hpp"
+#include "crypto/id/ObjectUid.hpp"
 #include "db/Transactions.hpp"
 #include "db/encoding/u8.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "db/query/recovery/Policy.hpp"
 #include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Conflict.hpp"
@@ -501,6 +503,8 @@ void Remote::recordOwnUpload(const std::shared_ptr<vh::fs::model::File>& f) cons
     }
     indexed->remote_storage_class = writeStorageClass(f->path);
     db::query::sync::RemoteObjectIndex::upsertFile(ref(), indexed);
+    if (!engine_.opaqueLayout() && f->object_uid)
+        db::query::fs::Trash::noteObject(vaultId(), vh::crypto::id::toUuid(*f->object_uid), f->path.generic_string());
 }
 
 void Remote::applyRemoteIndexMutation(const std::vector<sync::model::Action>& plan) const {

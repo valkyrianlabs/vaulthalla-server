@@ -35,6 +35,9 @@ more than a set part of the disk, and gives way when the disk is low.
 - Files you delete in the console, with `vh`, in Vaulthalla Desktop, in Finder or through the mounted drive, and files
   deleted through the S3 gateway.
 - Files that another file replaces when it is renamed over them, as most editors do when they save.
+- What a file held before something replaced its content: an upload over it, a save through the mounted drive, a write
+  through the S3 gateway, `vh fs put --overwrite`, or sync bringing a newer one from a bucket. In a vault with
+  [local versioning](/vaults/recovery) the old content becomes an earlier version instead.
 - Files that sync takes away here because they are gone from the bucket.
 
 Folders and links are not kept: restoring a file makes its folders again.
@@ -60,6 +63,30 @@ When the content is no longer on this server, the listing says what a restore ta
 - **Archived** (Glacier Flexible Retrieval, Deep Archive): the file is back at once, but its content has to be
   restored in the bucket before it opens. That takes hours and is billed. See
   [Storage tiers](/vaults/s3-r2-vaults#storage-tiers).
+
+### Earlier Content Of A File
+
+When the content of a file was replaced, the trash shows the old one as "old content" with the same time left. You can:
+
+- **Put it back** into the file (`vh trash restore <vault> <id> --in-place`). What the file holds now goes into the trash in
+  turn. This needs the permission to overwrite the file.
+- **Restore it beside** the file, as `name (restored).ext`.
+
+## Uploading Over A File
+
+When you upload a file to the web console and its name is taken, you are asked once for all files:
+
+- **Replace** puts the new content into the file that is here. The old content goes into the trash. When it is too large for the trash, or the
+  server is low on disk space, the window says so first.
+- **Keep both** uploads the new one as `name (2).ext`.
+- **Cancel** uploads nothing.
+
+The question says what is known: that a file has the same content as the one here, so there is nothing to upload; that it is
+the content of an earlier version or of something in the trash, and from when; or that your file was changed before the one
+that is here. That last one is only a warning, and it needs the modification date of both files. Files uploaded by older
+versions, by the mounted drive or through the S3 gateway have none.
+
+Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
 
 ## How Long Files Stay
 
@@ -101,6 +128,15 @@ their time and the trash within its size:
 2. Then the oldest files, until enough is free again or the trash is empty.
 
 The question before a delete says when that is so, because the file may not stay in the trash for its whole time.
+
+You are warned, for example: "This server is low on disk space: 38 GB free. 12 GB of trash was emptied early." The warning is
+the [health finding](/admin/health) `system.storage.low_disk`. It shows up in the console, in Vaulthalla Desktop's notifications,
+in `vh status` and `vh trash server`, also when nothing is left in the trash. It goes by itself once enough is free, at the
+latest a day after the last file went early.
+
+When even less is free, 5 GB on most servers (`disk.keep_free`), the server takes no new files: uploads are refused with the
+reason, and downloads from buckets and copies of linked servers' vaults wait. Reading and deleting go on, and deleting for
+good or emptying the trash makes room at once.
 
 ## What Sync Takes Away
 

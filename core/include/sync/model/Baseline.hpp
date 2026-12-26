@@ -27,7 +27,7 @@ struct Baseline {
     std::optional<std::string> remote_etag;
     std::optional<uint64_t> remote_size_bytes;
     // Where the object is, as the vault names it ("/folder/file"), under names that can be read; unset otherwise, and for a
-    // baseline older than migration 210 whose object nobody has seen since.
+    // baseline older than migration 211 whose object nobody has seen since.
     std::optional<std::string> object_key{};
 
     // Both sides as they are now (they agree).

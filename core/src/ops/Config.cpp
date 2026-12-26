@@ -128,6 +128,7 @@ void validateEmail(const Config& cfg) {
 // `trash`: the only one that changes trash.*; everybody else keeps what config.yaml has, also after an edit by hand.
 Config commit(Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
     next.trash = trash ? *trash : vh::config::Registry::trash(true);
+    next.disk = vh::config::Registry::get().disk;   // config.yaml only: it is in no settings document
     const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
     const auto deviceServerWas = nlohmann::json(vh::config::Registry::get().device_server);
     const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);

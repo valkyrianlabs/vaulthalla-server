@@ -26,6 +26,7 @@
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 #include "ops/FsLocal.hpp"
+#include "ops/Replace.hpp"
 #include "db/query/fs/Entry.hpp"
 #include "rbac/resolver/vault/all.hpp"
 
@@ -346,6 +347,21 @@ json Storage::checkDuplicate(const json& payload, const std::shared_ptr<Session>
     const auto to = std::filesystem::path(payload.at("to").get<std::string>());
     vh::ops::fs::checkDuplicate(session ? session->user : nullptr, vaultId, from, to);
     return {{"from", from.string()}, {"to", to.string()}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Storage::checkReplace(const json& payload, const std::shared_ptr<Session>& session) try {
+    std::vector<vh::ops::replace::Asked> files;
+    for (const auto& f : payload.at("files")) {
+        vh::ops::replace::Asked asked{.name = f.at("name").get<std::string>(), .size_bytes = f.at("size_bytes").get<uint64_t>()};
+        if (f.contains("modified_at") && !f.at("modified_at").is_null())
+            asked.modified_at = static_cast<std::time_t>(f.at("modified_at").get<int64_t>());
+        if (f.contains("digest") && !f.at("digest").is_null()) asked.digest = f.at("digest").get<std::string>();
+        files.push_back(std::move(asked));
+    }
+    return vh::ops::replace::toJson(vh::ops::replace::check(session ? session->user : nullptr, payload.at("vault_id").get<uint32_t>(),
+                                                            payload.value("path", "/"), files));
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

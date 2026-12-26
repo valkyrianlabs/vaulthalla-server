@@ -15,7 +15,7 @@ namespace vh::db::query::sync {
 
 using RemoteRef = ::vh::vault::model::RemoteRef;
 
-// What the rule for bucket vaults remembers of one bucket (migration 210; .claude/context/bucket-rule.md).
+// What the rule for bucket vaults remembers of one bucket (migration 211; .claude/context/bucket-rule.md).
 class BucketRule {
 public:
     // ---- this server's own uploads (sync_sent), by object key as the vault names it ("/folder/file") ----

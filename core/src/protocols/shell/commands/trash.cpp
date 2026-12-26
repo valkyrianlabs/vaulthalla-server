@@ -73,7 +73,8 @@ std::string format(const tr::Keep& k) {
     if (k.limit_bytes)
         out += "It takes up to " + vh::fs::ops::bytesToSize(*k.limit_bytes) + " of this server's disk" +
                (k.max_bytes == k.limit_bytes ? "" : ", all vaults together") + ". A larger file isn't kept.\n";
-    if (k.least_seconds) out += "At least " + timeText(k.least_seconds) + " in this vault, as sync itself can replace a file.\n";
+    if (k.bucket_seconds > k.seconds)
+        out += "What somebody replaces or deletes in the bucket itself is kept here for " + timeText(k.bucket_seconds) + ".\n";
     return out;
 }
 
@@ -88,12 +89,13 @@ std::string contentText(const tr::Item& i, const std::string& currency) {
 std::string format(const tr::Listing& l) {
     if (l.items.empty()) return "The trash is empty.\n" + format(l.keep);
     Table table({{"ID", Align::Right}, {"SIZE", Align::Right}, {"DELETED", Align::Left}, {"TIME LEFT", Align::Left},
-                 {"BY", Align::Left}, {"CONTENT", Align::Left}, {"PATH", Align::Left}}, term_width());
+                 {"BY", Align::Left}, {"CONTENT", Align::Left}, {"WHAT", Align::Left}, {"PATH", Align::Left}}, term_width());
     std::vector<std::string> notes;
     for (const auto& i : l.items) {
         table.add_row({std::to_string(i.id), vh::fs::ops::bytesToSize(i.size_bytes), vh::db::encoding::timestampToString(i.trashed_at),
                        i.seconds_left ? timeText(*i.seconds_left) : "-",
-                       i.trashed_by.value_or(i.cause == "sync" ? "sync" : "-"), contentText(i, l.currency), i.path});
+                       i.trashed_by.value_or(i.cause == "sync" ? "sync" : "-"), contentText(i, l.currency),
+                       i.earlier_content ? "old content" : "file", i.path});
         for (const auto& c : i.conditions)
             if (std::ranges::find(notes, c) == notes.end()) notes.push_back(c);
     }
@@ -114,9 +116,9 @@ std::string format(const tr::Server& s) {
     std::string out;
     if (s.disk) {
         out += fmt::format("Disk:   {}, {} used, {} free\n", size(s.disk->size_bytes), size(s.disk->used_bytes), size(s.disk->free_bytes));
+        if (!s.disk->warning.empty()) out += "        " + s.disk->warning + "\n";
         if (s.disk->low)
-            out += fmt::format("        This server is low on disk space (less than {} free), so the oldest files leave the trash early.\n",
-                               size(s.disk->low_below_bytes));
+            out += fmt::format("        The oldest files leave the trash early until {} are free again.\n", size(s.disk->low_below_bytes));
     } else out += "Disk:   not known\n";
     out += fmt::format("Trash:  {} on this disk{}, {} in {}\n", size(s.here_bytes),
                        s.bucket_bytes ? ", " + size(s.bucket_bytes) + " in buckets" : "", count(static_cast<int64_t>(s.files), "file"),
@@ -138,6 +140,7 @@ std::string format(const tr::RestoreReport& r) {
     std::string out;
     for (const auto& f : r.files) {
         if (f.error) out += "Not restored: " + f.path + ": " + *f.error + "\n";
+        else if (f.in_place) out += *f.restored_to + " has its earlier content again. What it held until now is in the trash.\n";
         else if (*f.restored_to != f.path) out += "Restored " + f.path + " as " + *f.restored_to + ", as another file has its name.\n";
         else out += "Restored " + f.path + "\n";
         if (f.archived)
@@ -179,13 +182,13 @@ CommandResult list(const CommandCall& call) {
 CommandResult restore(const CommandCall& call) {
     const auto usage = resolveUsage({"trash", "restore"});
     if (call.positionals.size() < 2) return invalid("trash restore: expected <vault> <id>…");
-    const bool json = hasFlag(call, "json");
+    const bool json = hasFlag(call, "json"), inPlace = hasFlag(call, "in-place");
     try {
         const auto vaultId = recovery_cli::vaultIdFrom(call, usage, "trash restore");
         auto left = idsFrom(call, 1);
         tr::RestoreReport all;
         while (!left.empty()) {
-            auto part = tr::restore(call.user, vaultId, left);
+            auto part = tr::restore(call.user, vaultId, left, inPlace);
             left = std::move(part.left);
             all.restored += part.restored;
             all.failed += part.failed;

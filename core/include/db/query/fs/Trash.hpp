@@ -2,6 +2,7 @@
 
 #include "crypto/id/ObjectUid.hpp"
 #include "fs/Fwd.hpp"
+#include "vault/Fwd.hpp"
 
 #include <pqxx/transaction>
 
@@ -11,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vh::db::query::fs {
@@ -24,7 +26,7 @@ public:
 
     [[nodiscard]] static std::vector<Row> waiting(uint32_t vaultId);            // the newest first
     [[nodiscard]] static std::vector<Row> waitingAt(uint32_t vaultId, const std::string& path);   // the newest first
-    [[nodiscard]] static std::vector<Row> unfinishedAt(uint32_t vaultId, const std::string& path);   // waiting or emptied
+    [[nodiscard]] static std::vector<Row> unfinishedAt(uint32_t vaultId, const std::string& path);   // files, waiting or emptied
     [[nodiscard]] static std::vector<Row> emptied(uint32_t vaultId);            // and not gone yet
     [[nodiscard]] static Row get(uint32_t id);                                  // as it is, gone rows too
 
@@ -44,6 +46,22 @@ public:
     // Ends the wait of these; the ones that still waited.
     static std::vector<uint32_t> empty(const std::vector<uint32_t>& ids, Why why);
     static std::vector<uint32_t> empty(pqxx::work& txn, const std::vector<uint32_t>& ids, Why why);
+
+    // What the file `fileId` holds now, as a row of its own (content_of), before its rows say what it holds next. `sealed`:
+    // how the held content is sealed, when that isn't what the file's row says.
+    struct Content {
+        uint32_t file_id{};
+        std::optional<uint32_t> user{};
+        std::optional<int64_t> blob_id{};       // nullopt: only the bucket has it
+        std::string_view cause{"replaced"};     // replaced | sync
+        bool by_program{};
+        std::optional<std::pair<std::string, unsigned int>> sealed{};
+    };
+    static void addContent(pqxx::work& txn, const Content& content);
+    // What the object of this file in a bucket is the only copy of, as nothing has fetched it yet.
+    [[nodiscard]] static std::vector<Row> contentInBucketOnly(uint32_t vaultId, const vh::crypto::id::ObjectUid& fileUid);
+    // Replaced content whose time is over and that is off this disk is gone: no bucket has anything to delete for it.
+    static void finishContent(uint32_t vaultId);
 
     // The content this server holds of rows: taken off them, and returned for recovery::store::removeBlobs.
     static std::vector<int64_t> releaseBlobs(const std::vector<uint32_t>& ids);
@@ -67,9 +85,12 @@ public:
         unsigned int key_version{};
         std::optional<std::string> content_hash;
         unsigned int user_id{};             // who restores it
+        std::shared_ptr<const vh::vault::facts::Facts> facts{};   // when it is sealed again
     };
     [[nodiscard]] static std::optional<unsigned int> bringBack(pqxx::work& txn, const vh::fs::model::file::Trashed& row,
                                                                const Place& place);
+    // Replaced content that is the file's again: its row ends. False: it had ended already.
+    static bool finishRestored(uint32_t id);
 
     // What waits with content here, of one vault or of all, the longest waiting first.
     struct Held {
@@ -78,9 +99,8 @@ public:
         std::string storage_name, alias;    // the content's file, and its vault's (recovery::store::blobPath)
         uint64_t bytes{};                   // of the content here, sealed
         bool shared{false};                 // a snapshot or an earlier version keeps that content too
-        bool by_sync{false};                // sync took the file away or put another in its place, no person did
+        bool in_sync_window{false};         // sync took the file away or put another in its place within trash::kSyncWindow
         std::string role;                   // of a linked server's vault held here: mirror | orphaned. Else ""
-        int64_t age_seconds{};
     };
     [[nodiscard]] static std::vector<Held> heldHere(std::optional<uint32_t> vaultId);
     // A snapshot or an earlier version keeps this generation: the trash takes no room of its own for it.
@@ -91,8 +111,12 @@ public:
         uint64_t here_bytes{};              // of its content on this disk that nothing else keeps, sealed
     };
     [[nodiscard]] static Usage usage(uint32_t vaultId);
+    // What left the trash early for the disk (Why::Disk) since then, in all vaults.
+    [[nodiscard]] static Usage emptiedForDisk(std::chrono::seconds within);
     // here_bytes alone, of one vault or of all.
     [[nodiscard]] static uint64_t hereBytes(std::optional<uint32_t> vaultId);
+    // The same without what no limit counts: what sync took away within trash::kSyncWindow.
+    [[nodiscard]] static uint64_t countedBytes(std::optional<uint32_t> vaultId);
 
     // What a time of `keepSeconds` would end now, in one vault.
     [[nodiscard]] static Usage olderThan(uint32_t vaultId, int64_t keepSeconds);
@@ -103,6 +127,10 @@ public:
         uint64_t larger{};                  // how many there are
     };
     [[nodiscard]] static Files filesAt(uint32_t vaultId, const std::vector<std::string>& paths, uint64_t above);
+
+    // Where objects lie under their files' names: a file that was deleted before its upload was in the index (a pass records
+    // what it sent when it ends) has the object the index names now. Without it the object would be somebody else's.
+    static void noteObject(uint32_t vaultId, const std::string& objectUid, const std::string& path);
 
     // The names of accounts that trashed files; accounts that are gone aren't in it.
     [[nodiscard]] static std::map<uint32_t, std::string> accountNames(const std::vector<uint32_t>& ids);

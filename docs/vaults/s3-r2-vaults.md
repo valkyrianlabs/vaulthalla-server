@@ -133,7 +133,7 @@ for example `--sync-strategy cache --on-sync-conflict keep_local`.
 | `--bucket` | `name` | | Upstream S3/R2 bucket name. |
 | `--storage-tier`, `--storage-class` | `class` | | The storage class new files are uploaded with, such as `standard`, `glacier_ir`, `deep_archive` or `infrequent_access`. See [Storage tiers](#storage-tiers). |
 | `--sync-strategy` | `hybrid\|cache\|sync\|mirror` | `vaults.s3.default_remote_sync_strategy` (`hybrid`; without upstream encryption `cache`) | How the vault and the bucket stay aligned. See [Sync strategies](#sync-strategies). |
-| `--on-sync-conflict` | `keep_local\|keep_remote\|keep_newest\|ask` | `vaults.s3.default_remote_conflict_policy` (`ask`) | Not for `hybrid` and `mirror`, which go one way. Under `ask`, a file changed on both sides waits for `vh sync resolve` or the console; see [Sync](/vaults/sync#resolving-conflicts). |
+| `--on-sync-conflict` | `auto\|keep_local\|keep_remote\|ask` | `vaults.s3.default_remote_conflict_policy` (`auto`) | For a file that changed here and in the bucket, in a vault with `--no-encrypt`. See [Conflict setting](/vaults/sync#conflict-setting). |
 | `--encrypt` | `flag` | | Encrypt upstream object bodies before upload. |
 | `--no-encrypt` | `flag` | | Store upstream object bodies without Vaulthalla encryption. |
 | `--interval` | `duration` | | Sync interval. |
@@ -527,10 +527,9 @@ every vault using it probe again.
 ::docs-table[Sync strategies at a glance]{kind="terms"}
 | Strategy | Meaning |
 | --- | --- |
-| `hybrid` | Each file and folder at the top of the vault is stored on this server's disk and in the bucket, or in the cloud only, [as you choose](#hybrid-vaults). [One way](/vaults/sync#vaults-that-go-one-way). The default for new vaults. |
+| `hybrid` | Each file and folder at the top of the vault is stored on this server's disk and in the bucket, or in the cloud only, [as you choose](#hybrid-vaults). The default for new vaults. |
 | `cache` | The bucket has every file, and this server's disk what was used here. Bodies are fetched as needed, and can be [freed again](#what-stays-on-this-servers-disk). |
-| `sync` | Two-way synchronization between local and remote state. |
-| `mirror` | Every file is on this server, and the bucket is a copy of it, [one way](/vaults/sync#vaults-that-go-one-way). What somebody else changes in the bucket is put back. |
+| `sync`, `mirror` | Every file is on this server and in the bucket. Both do the same. |
 
 These are the S3/R2 sync strategies, set per vault. See [Sync](/vaults/sync#sync-strategies) before enabling one on an existing upstream bucket.
 
@@ -569,7 +568,7 @@ means that it is stored in the cloud.
   a file that isn't here. They are kept in the preview cache: one that was dropped there is missing until the file is opened.
 
 This server alone decides what is in the bucket of a hybrid vault, so there are no sync conflicts. See
-[Vaults That Go One Way](/vaults/sync#vaults-that-go-one-way). If the only copy of a file is gone from the bucket or was
+[Encrypted Buckets](/vaults/sync#encrypted-buckets). If the only copy of a file is gone from the bucket or was
 replaced by another program, the file can't be read any more. Vaulthalla removes nothing then: the file stays listed, health
 reports an error, and `vh fs store <vault> /` names it. The server notices in the first sync after the bucket was listed
 (`vh vault sync reconcile`), when the bucket's [events](/vaults/event-sync) say so, or when somebody opens the file.

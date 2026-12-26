@@ -128,7 +128,7 @@ While this server has no [pricing source](/reference/configuration#pricing-sourc
 | `--generate-bucket` |  | `flag` |  | no | S3 Bucket Provisioning (administrative keys) | With --bucket-mode create: pick an available bucket name. |  |
 | `--events` |  | `flag` |  | no | S3 Bucket Provisioning (administrative keys) | With --bucket-mode create\|adopt: turn on event-driven sync for the bucket. |  |
 | `--yes` |  | `flag` |  | no | S3 Bucket Provisioning (administrative keys) | With --bucket-mode adopt: accept the admission report without being asked. |  |
-| `--on-sync-conflict` (S3 vaults) | `--conflict` | `keep_local\|keep_remote\|keep_newest\|ask` |  | no | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml). | `--on-sync-conflict (S3 Vault Options)` |
+| `--on-sync-conflict` (S3 vaults) | `--conflict` | `auto\|keep_local\|keep_remote\|ask` |  | no | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml): what happens to a file that changed here and in the bucket. auto: the newer one wins, formerly keep_newest. It applies to buckets whose files have readable names; in an encrypted one nobody changes a file by hand, and hybrid has no such setting. | `--on-sync-conflict (S3 Vault Options)` |
 | `--api-key` |  | `name\|id` |  | no | S3 Vault Options | Name or ID of the API key to access the S3 bucket. |  |
 | `--bucket` |  | `name` |  | no | S3 Vault Options | Name of the S3 bucket. |  |
 | `--storage-tier` | `--storage-class` | `tier` |  | no | S3 Vault Options | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |  |
@@ -321,7 +321,7 @@ Lists pending, purging and purged vaults whose key is still kept.
 | `--owner` | `-o` | `id\|name` |  |  | User ID or username of the vault owner (required if using name). |  |
 | `--interactive` | `-i` | `flag` |  |  | Run in interactive mode, prompting for missing information. |  |
 | `--on-sync-conflict` (Local vaults) | `--conflict` | `overwrite\|keep_both\|ask` |  | Local Vault Options | Conflict resolution strategy for local vaults. | `--on-sync-conflict (Local Vault Options)` |
-| `--on-sync-conflict` (S3 vaults) | `--conflict` | `keep_local\|keep_remote\|keep_newest\|ask` |  | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml). | `--on-sync-conflict (S3 Vault Options)` |
+| `--on-sync-conflict` (S3 vaults) | `--conflict` | `auto\|keep_local\|keep_remote\|ask` |  | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml): what happens to a file that changed here and in the bucket. auto: the newer one wins, formerly keep_newest. It applies to buckets whose files have readable names; in an encrypted one nobody changes a file by hand, and hybrid has no such setting. | `--on-sync-conflict (S3 Vault Options)` |
 | `--api-key` |  | `name\|id` |  | S3 Vault Options | Name or ID of the API key to access the S3 bucket. |  |
 | `--bucket` |  | `name` |  | S3 Vault Options | Name of the S3 bucket. |  |
 | `--storage-tier` | `--storage-class` | `tier` |  | S3 Vault Options | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |  |
@@ -824,7 +824,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 | `dry-run` | `<vault>` | `dryrun, plan` | read | Estimate S3 request and byte pressure for the next sync plan without executing file changes using the local remote index. |
 | `reconcile` | `<vault>` |  | write | Refresh the remote S3 object index using an explicit ListObjectsV2 reconciliation pass. |
 | `hybrid` | `<vault>` |  | destructive | Make an S3 vault hybrid: each file and folder at its top is then stored on disk or in the cloud as a whole (vh fs store). |
-| `mirror` | `<vault>` |  | destructive | Show what a mirror that waits for you would do to its bucket, and let it go ahead. |
+| `bucket` | `<vault>` |  | write | Show how a vault and its bucket get on: when the bucket was last listed, what was changed there by hand and taken over or put back, which files wait, and which objects are not taken over and why. When a bucket turns out not to be the one the vault knew, syncing stops and nothing is removed here: --upload-again takes the bucket for a new one and sends every file. |
 | `inventory` | `<vault>` | `import-inventory, inventory-import` | write | Import a local S3 Inventory CSV into the remote object index without downloading object bodies. |
 | `events` | `<vault>` | `ingest-events, event` | write | Feed saved S3 Event Notifications JSON (or an SQS message dump) through the event pipeline: stored in the durable inbox, applied to the remote object index, then synced by a pass scoped to the affected keys. |
 | `set` | `<vault>` | `update, modify, edit` | write | Set or update synchronization settings for a specific vault. |
@@ -878,18 +878,19 @@ Without `--yes` nothing changes. The change itself moves no file. To store somet
 afterwards with [`vh fs store`](/cli/fs#vh-fs-store), or convert the vault in the web console, where you choose for each entry.
 See [Making An Existing Vault Hybrid](/vaults/s3-r2-vaults#making-an-existing-vault-hybrid).
 
-### `vh vault sync mirror`
+### `vh vault sync bucket`
 
-::usage[vh vault sync mirror <vault> [--owner id|name] [--confirm <code>] [--json]]
+::usage[vh vault sync bucket <vault> [--owner id|name] [--upload-again] [--json]]
 
-::docs-table[vh vault sync mirror]{kind="options" from="cli:vault sync mirror" complete}
+::docs-table[vh vault sync bucket]{kind="options" from="cli:vault sync bucket" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
-| `--confirm` |  | `code` |  | Go ahead with exactly the list this code names; it is shown with the list and changes with it. |
+| `--upload-again` |  | `flag` |  | Upload every file to the bucket again, once syncing with it stopped. |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 
-Without `--confirm` nothing changes. See [A mirror that waits for you](/vaults/sync#a-mirror-that-waits-for-you).
+It answers from the server's records and makes no request to the provider. See
+[When The Bucket Changes](/vaults/sync#when-the-bucket-changes).
 
 ### `vh vault sync inventory`
 
@@ -924,7 +925,7 @@ Without `--confirm` nothing changes. See [A mirror that waits for you](/vaults/s
 | `--owner` | `-o` | `id\|name` |  |  | User ID or username of the vault owner (required if using name). |  |
 | `--interval` | `--sync-interval` | `interval` |  |  | Sync interval in seconds (default 5m). |  |
 | `--on-sync-conflict` (Local vaults) | `--conflict` | `overwrite\|keep_both\|ask` |  | Local Vault Options | Conflict resolution strategy for local vaults. | `--on-sync-conflict (Local Vault Options)` |
-| `--on-sync-conflict` (S3 vaults) | `--conflict` | `keep_local\|keep_remote\|keep_newest\|ask` |  | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml). | `--on-sync-conflict (S3 Vault Options)` |
+| `--on-sync-conflict` (S3 vaults) | `--conflict` | `auto\|keep_local\|keep_remote\|ask` |  | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml): what happens to a file that changed here and in the bucket. auto: the newer one wins, formerly keep_newest. It applies to buckets whose files have readable names; in an encrypted one nobody changes a file by hand, and hybrid has no such setting. | `--on-sync-conflict (S3 Vault Options)` |
 | `--sync-strategy` | `--strategy` | `hybrid\|cache\|sync\|mirror` |  | S3 Vault Options | Sync strategy for S3 vaults. hybrid: each file and folder at the top is stored on disk or in the cloud (vh fs store); new vaults are hybrid unless config.yaml says otherwise (vaults.s3.default_remote_sync_strategy), and cache without upstream encryption. |  |
 | `--s3-budget-preset` | `--budget-preset` | `conservative\|balanced\|bulk\|unlimited` |  | S3 Vault Options | Apply an S3 budget preset. Individual budget flags override preset fields. |  |
 | `--max-remote-index-age` | `--remote-index-age` | `duration` |  | S3 Vault Options | Maximum age for trusting the local S3 remote index when manifest refresh fails; use 'unlimited' to clear. |  |

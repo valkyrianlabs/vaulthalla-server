@@ -23,6 +23,11 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
   (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
+- **`system.storage.low_disk`** (card `system.storage`, warning, an error once new files are refused, notifies, remedy
+  Health › Storage › Disk and trash): one per node, from `trash::diskState()` (`addLowDiskFinding`): less free than
+  `trash.low_space`, or rows that ended with `emptied_why` disk within `trash::kTellFor` (24 h), because emptying the trash
+  often ends the low disk at once and nobody would hear of it. `trash::describe` words it for `vh status`,
+  `vh trash server` and `trash.server.get` too. Tests: `TrashTest.*Disk*`.
 - **`system.storage.local_limit_unmet`** (card `system.storage`, warning, doesn't notify, leaves the card's severity alone,
   remedy Health › Storage): one per node listing the vaults with more on this disk than their limit and nothing left that may
   be freed (`db::query::fs::LocalSpace::unmet`, `addLocalLimitFinding`); what is only waiting, as an upload does
@@ -31,11 +36,15 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   Test: `LocalSpaceTest.OverTheLimitTheLeastRecentlyUsedGoFirst`.
 - **`system.storage.files_lost`** (card `system.storage`, error, notifies, remedy Health › Storage): files that are neither on
   this disk nor in a bucket: a sync found the object of a file without local bytes gone or replaced (`file_lost`,
-  `db::query::fs::LocalSpace::recordLost`). It has counts and vault ids; `vh fs keep show` names the files. A row goes when the object is back, the file is here again or
-  is deleted. Test: `BucketOnlyTest.ALostFileIsAHealthFindingWithoutItsName`.
-- **`system.storage.bucket_only_stays`** (card `system.storage`, warning, doesn't notify): vaults with files set to "Only in the
-  bucket" that can't go for a reason that doesn't pass by itself, such as an archive tier nobody agreed to
-  (`vault::local_space::Mover::stuck`, `addBucketOnlyStaysFinding`).
+  `db::query::fs::LocalSpace::recordLost`). It has counts and vault ids; `vh fs store <vault> /` names the files. A row goes when the object is back, the file is here again or
+  is deleted. Test: `HybridVaultTest.ALostFileIsAHealthFindingWithoutItsName`.
+- **`system.storage.bucket_stopped`**, **`.files_unsent`**, **`.never_sent`** (card `system.storage`; error, warning, warning; the first
+  notifies): the rule for bucket vaults (`bucket-rule.md`, `addBucketFindings`): a bucket that isn't the one its vault knew, files
+  that wait because of the rule, and files an upgraded mirror sends for the first time (told for a week). Test:
+  `test_bucket_rule.cpp`.
+- **`system.storage.cloud_stays`** (card `system.storage`, warning, doesn't notify): hybrid vaults with files stored in the cloud
+  that can't leave this disk for a reason that doesn't pass by itself, such as an archive tier nobody agreed to
+  (`vault::local_space::Mover::stuck`, `addCloudStaysFinding`).
 - **`system.storage.opaque_copy_behind`** (#554 slice E2, card `system.storage`, max severity error, notifies, remedy
   `/linked-servers/mirrors#opaque-copies`): one per node listing every accepted opaque copy on this server's core side
   (vault id, link id, and the reason of a failed one) that needs attention (`db::query::mirror::OpaqueLinkPublish::

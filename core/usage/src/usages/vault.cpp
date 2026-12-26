@@ -1640,7 +1640,7 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         {"vh vault sync inventory 42 --file inventory.csv", "Import a local S3 Inventory CSV into the remote index."},
         {"vh vault sync events 42 --file s3-events.json", "Ingest S3 event notifications into the remote index."},
         {"vh vault sync hybrid 42", "Show what would change if vault 42 became hybrid."},
-        {"vh vault sync mirror 42", "Show what a mirror that waits for you would do to its bucket."},
+        {"vh vault sync bucket 42", "Show what isn't the same in the bucket, and why."},
         {"vh vault sync set 42 --sync-strategy sync --on-sync-conflict keep_remote",
          "Set sync configuration for the vault with ID 42."},
         {"vh vault sync update 42 --sync-strategy cache", "Update the sync strategy for the vault with ID 42."}

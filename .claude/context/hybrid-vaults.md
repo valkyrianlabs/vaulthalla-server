@@ -1,6 +1,6 @@
 # Hybrid vaults: on disk, or in the cloud only
 
-Sync strategy `hybrid` (migration 211, decided by Cooper 2026-12-26). One way like a mirror (`sync-direction.md`), and each
+Sync strategy `hybrid` (migration 211, decided by Cooper 2026-12-26). Always encrypted, so this server decides (`bucket-rule.md`), and each
 **top-level** entry is stored on this server's disk and in the bucket, or in the cloud only. Everything below is stored as its
 top-level entry is: no nesting, no exceptions inside a mirror. Operator docs: `docs/vaults/s3-r2-vaults.md` "Hybrid Vaults".
 

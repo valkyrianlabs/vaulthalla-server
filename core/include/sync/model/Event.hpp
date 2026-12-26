@@ -95,7 +95,7 @@ struct Event : public std::enable_shared_from_this<Event> {
     std::uint64_t s3_estimated_upload_bytes{0};
     std::uint64_t s3_remote_index_objects{0};
     std::uint64_t s3_archive_downloads_skipped{0};
-    // A one-way vault and its bucket (RemotePolicy::serverDecides): what somebody else did there.
+    // What somebody else did in the bucket, and what became of it (.claude/context/bucket-rule.md).
     std::uint64_t bucket_put_back{0};   // files sent again over a change or deletion
     std::uint64_t bucket_followed{0};    // objects deleted that no file here put there
     std::uint64_t bucket_held{0};       // objects left as they are, though they aren't what is here

@@ -6,6 +6,8 @@
 #include "recovery/Model.hpp"
 #include "recovery/Store.hpp"
 #include "storage/Fwd.hpp"
+#include "trash/Hold.hpp"
+#include "vault/Fwd.hpp"
 
 #include <pqxx/transaction>
 
@@ -13,6 +15,7 @@
 #include <cstdint>
 #include <ctime>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -35,6 +38,10 @@
 // from an in-memory policy cache: no query per write), when the prior generation is empty or legacy plaintext (counted
 // as skipped: blobs are never plaintext), or when it has no local bytes (an index-only cloud file: the provider holds
 // it). A failure to stage the blob is logged and counted and never fails the write.
+//
+// Where versioning is off, or has nothing to link (or fails to), a replaced content goes to the trash instead
+// (trash::Replaced), so a replacement can be undone in every vault that has a trash. There a failure does fail the write:
+// nothing here gives up a content that nobody else holds. A Delete is the trash's own matter (trash::Hold).
 //
 // Never on: rename/move (no content change), copy (a new file), key rotation (same plaintext), hydrate, repairAtRest.
 namespace vh::recovery::local {
@@ -73,12 +80,20 @@ struct RetainOptions {
     // A vault held here as another server's copy keeps no versions of its own, except the ones its mirror setting asks
     // for (mirror::versions, wave 5): this policy, in place of the vault's own, past the held-copy skip.
     std::optional<LocalVersioningPolicy> held_copy_policy{};
+    // For the trash: a person was asked before this replacement (a restore counts as that), and what is known of the
+    // new content.
+    bool asked{false};
+    std::shared_ptr<const vault::facts::Facts> next{};
 };
 
 // `prior` is the files row as it is before the change (IV, key version, sizes, hash, path, id); its sealed bytes are
 // at prior.backing_path, which the caller replaces by rename or unlinks only after committed().
 [[nodiscard]] Pending retain(const storage::Engine& engine, const fs::model::File& prior, Reason reason,
                              const RetainOptions& options = {});
+
+// retain() without the trash: only what local versioning keeps.
+[[nodiscard]] Pending asVersion(const storage::Engine& engine, const fs::model::File& prior, Reason reason,
+                                const RetainOptions& options);
 
 class Pending {
 public:
@@ -89,11 +104,12 @@ public:
     Pending& operator=(const Pending&) = delete;
     ~Pending() = default;                  // an unfinished capture aborts (its staged blob is removed)
 
-    [[nodiscard]] bool active() const { return capture_.has_value(); }
+    [[nodiscard]] bool active() const { return capture_.has_value(); }      // as a version
+    [[nodiscard]] bool toTrash() const { return trash_ && trash_->active(); }
 
     // In the caller's transaction, before the files row changes: the blob row and the file_versions row (origin
     // 'version'); a per-file keep_last overflow is pruned in the same transaction (bounded). No-op when inactive.
-    // Never fails the caller's write: the rows go in under a savepoint, and a failure (the reused blob was removed
+    // A version never fails the caller's write: the rows go in under a savepoint, and a failure (the reused blob was removed
     // since retain(), a constraint) rolls back only them, is logged and counted, and leaves this Pending inactive.
     // Throws only when the caller's transaction itself is broken.
     void attach(pqxx::work& txn);
@@ -108,11 +124,14 @@ public:
 private:
     friend Pending retain(const storage::Engine& engine, const fs::model::File& prior, Reason reason,
                           const RetainOptions& options);
+    friend Pending asVersion(const storage::Engine& engine, const fs::model::File& prior, Reason reason,
+                             const RetainOptions& options);
 
     void attachRows(pqxx::work& txn);
 
     store::VaultRef vault_{};
     std::optional<store::Capture> capture_;
+    std::optional<trash::Replaced> trash_;   // instead of a version
     db::query::recovery::NewGeneration generation_{};
     std::optional<unsigned int> keepLast_;
     std::optional<db::query::recovery::InsertedGeneration> inserted_;

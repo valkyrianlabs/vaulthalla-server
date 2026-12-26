@@ -6,6 +6,7 @@ import { onSessionReset } from '@/lib/session'
 import { randomId } from '@/lib/randomId'
 import { normalizePath, parentOf } from '@/features/files/paths'
 import type { FsSource } from '@/features/files/source'
+import type { PlannedFile, ReplaceQuestion } from '@/features/files/upload/replace'
 import { RESUME_STORAGE_KEY } from '@/features/files/upload/resumeStore'
 import { ensureVaultIdentity } from '@/features/vaults/identity/ensure'
 
@@ -33,6 +34,8 @@ export interface TransferTask {
   sourceKey: string
   // Shown under an active upload (e.g. resuming an earlier session).
   note?: string | null
+  // Everything was there already, with the same content: nothing was sent.
+  unchanged?: boolean
   // Per-file errors of a batch that partly failed ("path: reason").
   failures?: string[]
 }
@@ -40,6 +43,8 @@ export interface TransferTask {
 interface TransferState {
   tasks: TransferTask[]
   open: boolean
+  // Uploads that wait for an answer about names that are taken; the first one is on the screen.
+  questions: { task: string; question: ReplaceQuestion }[]
   setOpen: (open: boolean) => void
   clearFinished: () => void
 }
@@ -47,6 +52,7 @@ interface TransferState {
 export const useTransfers = create<TransferState>(set => ({
   tasks: [],
   open: false,
+  questions: [],
   setOpen: open => set({ open }),
   clearFinished: () => set(state => ({ tasks: state.tasks.filter(isActive) })),
 }))
@@ -67,7 +73,7 @@ export const cancelTask = (id: string) => controllers.get(id)?.abort()
 
 onSessionReset(() => {
   for (const controller of controllers.values()) controller.abort()
-  useTransfers.setState({ tasks: [], open: false })
+  useTransfers.setState({ tasks: [], open: false, questions: [] })
   try {
     sessionStorage.removeItem(RESUME_STORAGE_KEY)
   } catch {}
@@ -208,7 +214,8 @@ const refreshListing = (source: FsSource, dirs: Set<string>) => {
 // Uploads into `targetDir`. Large drops are split into several server sessions so no session holds thousands of
 // files or runs for hours; each file retries transient failures; cancelling aborts in-flight PUTs and discards
 // the staged session on the server.
-export const startUpload = (source: FsSource, targetDir: string, files: PickedFile[]) => {
+export const startUpload = (source: FsSource, targetDir: string, picked: PickedFile[]) => {
+  let files: PlannedFile[] = picked
   if (!files.length) return
   const target = normalizePath(targetDir)
   const nested = files.some(f => f.relativePath.includes('/'))
@@ -242,6 +249,22 @@ export const startUpload = (source: FsSource, targetDir: string, files: PickedFi
   const fullPath = (item: PickedFile) => normalizePath(`${target}/${item.relativePath || item.file.name}`)
   for (const item of files) touchedDirs.add(parentOf(fullPath(item)))
 
+  // Names that are taken: one question for all of them (upload/replace.ts). A share link has none; there, and with an older
+  // server, a taken name is refused.
+  const askFirst = async (vaultId: number) => {
+    const { planUpload } = await import('@/features/files/upload/replace')
+    const plan = await planUpload(vaultId, target, files, controller.signal, question =>
+      useTransfers.setState(state => {
+        if (!question) return { questions: state.questions.filter(q => q.task !== id) }
+        const asked = state.questions.some(q => q.task === id)
+        return { questions: asked ? state.questions.map(q => (q.task === id ? { task: id, question } : q)) : [...state.questions, { task: id, question }] }
+      }),
+    )
+    files = plan.files
+    for (const item of plan.unchanged) onBytes(item.file.size)
+    if (plan.unchanged.length) patch(id, task => ({ filesDone: task.filesDone + plan.unchanged.length }))
+  }
+
   // Servers with `http.upload.resumable` take parts through /upload/sessions (upload/resumable.ts, loaded on demand);
   // false means "use the whole-file flow below".
   const uploadResumably = async () => {
@@ -253,7 +276,7 @@ export const startUpload = (source: FsSource, targetDir: string, files: PickedFi
     }
     const outcome = await resumable.uploadResumable({
       source,
-      items: files.map(item => ({ file: item.file, path: fullPath(item) })),
+      items: files.map(item => ({ file: item.file, path: fullPath(item), ifMatch: item.ifMatch })),
       signal: controller.signal,
       onBytes,
       onFileDone: () => patch(id, task => ({ filesDone: task.filesDone + 1 })),
@@ -270,10 +293,12 @@ export const startUpload = (source: FsSource, targetDir: string, files: PickedFi
   }
 
   const run = async () => {
-    patch(id, { status: 'running' })
     // A protected vault's HTTP lanes need this sign-in identity verified (design/core/identity-gates.md): ask first.
     if (source.mode === 'auth' && source.vaultId && !(await ensureVaultIdentity(source.vaultId, 'upload')))
       throw new DOMException('Cancelled', 'AbortError')
+    if (source.mode === 'auth' && source.vaultId) await askFirst(source.vaultId)
+    if (!files.length) return patch(id, { unchanged: true })
+    patch(id, { status: 'running', startedAt: Date.now() })
     if (await uploadResumably()) return
     for (const chunk of chunkFiles(files)) {
       const prepared = chunk.map((item, index) => {

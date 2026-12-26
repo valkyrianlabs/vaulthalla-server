@@ -132,7 +132,7 @@ vh s3-gateway upstream delete vl-b2
 | `--api-key` | required | The provider credential. It must be enabled for provider administration (`vh upstream admin enable <api-key>`): AWS S3, Cloudflare R2 or Backblaze B2. |
 | `--encrypt` / `--no-encrypt` | encrypt | Whether objects are encrypted before they are uploaded. With `--no-encrypt` the upstream bucket holds the objects exactly as the client sent them, under the same keys. |
 | `--sync-strategy` | `vaults.s3.default_remote_sync_strategy` | `hybrid` (with encryption), `cache`, `sync` or `mirror`. |
-| `--on-sync-conflict` | `vaults.s3.default_remote_conflict_policy` | `keep_local`, `keep_remote`, `keep_newest` or `ask`. Not for `mirror`, which goes one way. |
+| `--on-sync-conflict` | `vaults.s3.default_remote_conflict_policy` | `auto`, `keep_local`, `keep_remote` or `ask`, for a file that changed here and upstream. Only with `--no-encrypt`. |
 | `--bucket-prefix` | none | The upstream bucket is named `<prefix><gateway bucket>`. |
 | `--versioning` | `off` | What every bucket created through the profile keeps on the provider: `off` (only the latest version), `<N>d` (old versions for N days, 1 to 36500) or `indefinite`. Anything but `off` is Backblaze B2 only and needs `--accept-versioning`. See below. |
 

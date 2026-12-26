@@ -110,7 +110,7 @@ void attachReasons(pqxx::work& txn, std::vector<ConflictRecord>& records) {
 }
 
 void upsertBaselineTxn(pqxx::work& txn, const RemoteRef remote, const Baseline& b) {
-    // The object at the file's former name goes in a later step, or a later pass (sync_left, migration 210).
+    // The object at the file's former name goes in a later step, or a later pass (sync_left, migration 211).
     if (b.object_key) {
         txn.exec("INSERT INTO sync_left (remote_id, object_key, etag) SELECT remote_id, object_key, remote_etag "
                  "FROM sync_file_baseline WHERE file_id = $1 AND remote_id = $2 AND object_key <> $3 "

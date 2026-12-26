@@ -941,7 +941,7 @@ static CommandResult handle_vault_sync_bucket(const CommandCall& call) {
                            size(u->bytes), db::encoding::timestampToString(u->at));
     out += fmt::format("In the last {} days: {} change(s) made in the bucket were taken over, and {} file(s) were put back there\n",
                        s.changes.days, s.changes.followed, s.changes.put_back);
-    if (s.conflicts) out += fmt::format("{} file(s) changed on both sides and wait for you: vh vault sync conflicts {}\n", s.conflicts, id);
+    if (s.conflicts) out += fmt::format("{} file(s) changed on both sides and wait for you: vh sync resolve --list --vault {}\n", s.conflicts, id);
     if (!s.not_taken.total) return ok(out);
     out += fmt::format("\n{} object(s), {}, are not taken over. They stay in the bucket as they are:\n", s.not_taken.total,
                        size(s.not_taken.bytes));

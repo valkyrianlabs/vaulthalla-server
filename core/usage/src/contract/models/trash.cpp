@@ -12,7 +12,8 @@ std::vector<WsModel> trashModels() {
         {uinteger("seconds").desc("0: the vault has no trash."),
          uinteger("setting_seconds").nullable().desc("The vault's own; null: it follows the server's."),
          uinteger("server_seconds"),
-         uinteger("least_seconds").desc("Less can't be set in this vault."),
+         uinteger("bucket_seconds").desc("How long this server keeps what somebody replaced or deleted in the bucket itself: seconds, "
+                                         "but a day at least. No limit on the trash's size counts it for that day. 0: no bucket."),
          uinteger("max_bytes").nullable().desc("What the vault's trash may take of this server's disk, of its own setting."),
          uinteger("limit_bytes").nullable().desc("What applies: the lower of max_bytes and the server's limit for all vaults "
                                                  "together. null: no limit. A larger file isn't kept."),
@@ -34,7 +35,10 @@ std::vector<WsModel> trashModels() {
          str("max_size").desc("trash.max_size: 5%, 200GB or off."), str("low_space").desc("trash.low_space: 10% or 50GB."),
          uinteger("limit_bytes").nullable().desc("max_size of this disk. null: no limit."),
          object("disk", "", {uinteger("size_bytes"), uinteger("used_bytes").desc("With the trash in it."), uinteger("free_bytes"),
-                             uinteger("low_below_bytes"), boolean("low").desc("Less is free than low_below_bytes: the oldest "
+                             uinteger("low_below_bytes"),
+                             uinteger("kept_free_bytes").desc("disk.keep_free: with no more than this free, nothing new is written."),
+                             boolean("full").desc("That is so now."),
+                             str("warning").desc("What the health finding system.storage.low_disk says, or empty."), boolean("low").desc("Less is free than low_below_bytes: the oldest "
                                                                               "files leave the trash early.")})
              .nullable().desc("The disk with the vaults' files. null: it doesn't say."),
          uinteger("files"), uinteger("bytes"), uinteger("here_bytes").desc("What the trash takes of the disk, with that of "
@@ -53,6 +57,8 @@ std::vector<WsModel> trashModels() {
          str("cause").oneOf({"deleted", "replaced", "sync"}),
          uinteger("seconds_left").nullable().desc("null: another server ends its time."),
          boolean("name_in_use").desc("Another file has its name now: it comes back beside it."),
+         boolean("earlier_content").desc("Not a file, but what a file held until it was replaced."),
+         str("file").nullable().desc("earlier_content: where that file is now, which can have it back (in_place)."),
          str("content").oneOf({"here", "bucket", "archived", "managed"})
              .desc("Where its content is: on this server's disk, in a bucket, archived in one, or with the server in charge."),
          str("bucket").nullable().desc("The remote's name."),
@@ -67,10 +73,25 @@ std::vector<WsModel> trashModels() {
          objectArray("items", "TrashItem"), uinteger("next").nullable().desc("More: list again with this as before."),
          str("currency").nullable(), str("unpriced").nullable().desc("Why a cost isn't known.")}));
 
+    out.push_back(model("ReplaceCheck",
+        "What is known before a file is uploaded over a name (ops::replace::toJson).",
+        {str("name"), str("there").oneOf({"nothing", "file", "folder", "other"}),
+         str("content_version").nullable().desc("What a replacement has to name (if_match)."),
+         uinteger("size_bytes").nullable(), uinteger("stored_at").nullable().desc("When what is there was stored or changed here."),
+         uinteger("modified_at").nullable().desc("Its own modification date; null: the client that sent it didn't say."),
+         boolean("may_replace"), str("refusal").nullable().desc("Why it may not be replaced."),
+         boolean("comparable").desc("A digest of the new content can tell more."),
+         str("same").nullable().oneOf({"now", "earlier"}).desc("The new content is what is there, or was there earlier. null: not known to be."),
+         uinteger("same_since").nullable().desc("earlier: when that content was stored."),
+         boolean("too_large").desc("It is larger than the trash may be: once replaced it can't be brought back."),
+         boolean("older").desc("The new file's own date is before the own date of what is there."),
+         str("free_name").nullable().desc("To keep both: a name that isn't taken, nor given to another file of this call.")}));
+
     out.push_back(model("TrashRestoreResult",
         "What trash.restore did (ops::trash::toJson(RestoreReport)).",
         {objectArray("files", "",
                      {uinteger("id"), str("path").desc("Where it was."), str("restored_to").nullable(),
+                      boolean("in_place").desc("The file it was the content of has it again."),
                       str("archived").nullable().desc("It is back, but its content is archived in the bucket, in this storage "
                                                       "class, and needs a restore there before it can be read."),
                       str("error").nullable()}),

@@ -1,5 +1,6 @@
 // The bucket layout migration path_v0 -> opaque_v1 (#373): see vault/LayoutMigration.hpp for the protocol.
 
+#include "trash/Restore.hpp"
 #include "vault/LayoutMigration.hpp"
 #include "vault/BucketProof.hpp"
 
@@ -593,10 +594,27 @@ void giveToTrashed(const std::vector<db::query::fs::Trash::Row>& waiting, std::v
     }
 }
 
+// What files held until they were replaced: their objects move on with the files, so what only the bucket has of it comes
+// to this server first.
+void fetchReplaced(const Ctx& ctx) {
+    const auto& remote = ctx.engine->onlyRemote();
+    for (const auto& t : db::query::fs::Trash::waiting(ctx.vaultId)) {
+        if (!t->content_of || t->blob_id || t->size_bytes == 0) continue;
+        const auto source = trash::sourceOf(*ctx.engine, *t);
+        if (!source.bucket) continue;   // nobody has it any more
+        if (!source.archived.empty())
+            throw RunFailed(fmt::format("the only copy of an earlier content of {} that is in the trash is archived in the bucket; "
+                                        "restore the file's object there, or delete that content for good (vh trash empty {} {}), "
+                                        "then start again", t->path.string(), ctx.vaultId, t->id));
+        ctx.engine->fetchTrashed(remote, *t);
+    }
+}
+
 // Assigns every live file its current content: a current item (uploaded from its local copy), or the legacy version
 // it is indexed from. Marks the latest legacy version a local copy supersedes, and refuses a bucket that changed
 // since the last sync.
 void planFiles(Ctx& ctx) {
+    fetchReplaced(ctx);
     auto items = Q::items(ctx.vaultId);
     const auto waiting = waitingInBucketOnly(ctx.vaultId);
     giveToTrashed(waiting, items);

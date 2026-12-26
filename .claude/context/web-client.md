@@ -409,7 +409,7 @@ page, accounts with a vault remove permission) lists `storage.vault.deleted.list
   `PreviewSheet`. Inside them, CodeMirror (`TextEditor.tsx`, per-extension language chunks), react-markdown
   (`MarkdownView.tsx`) and the 3D engine (`ModelViewer.tsx`, the only module allowed to import `@babylonjs/*`)
   are lazy again. Nothing under `preview/` may be imported statically from `FileBrowser`, `entries.ts`, `FileIcon`
-  or the share page (first-load headroom is 0.1 KB on `/files`, 234.9 of 235, and 0.9 KB on `/share`, since "Only in the bucket").
+  or the share page (first-load headroom is 0.1 KB on `/files`, 234.9 of 235, and 0.9 KB on `/share`, since hybrid vaults).
   `transfers.ts` is in every page: what only a download needs is in `features/files/download.ts`, loaded on the first one.
 - **Files that are in the buckets only** (`Entry.onServer === false`, S3 vaults): a renderer that needs the original bytes is
   preceded by `features/files/server/GetFirst.tsx`, which asks for one byte (that makes the daemon download the whole file)

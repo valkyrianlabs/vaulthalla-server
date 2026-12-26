@@ -267,7 +267,7 @@ void CloudEngine::uploadTo(const Remote& remote, const std::shared_ptr<File>& f,
     const auto backingPath = resolvedBackingPath(*this, f);
     if (!fs::exists(backingPath) || !fs::is_regular_file(backingPath))
         throw std::runtime_error("[CloudStorageEngine] Invalid file: " + f->path.string());
-    vh::trash::keepBeforeOverwrite(*this, remote, makeAbsolute(f->path).generic_string());
+    vh::trash::keepBeforeOverwrite(*this, remote, *f);
 
     const fs::path s3Key = objectKeyOf(*f);
     const auto backingSize = fs::file_size(backingPath);
@@ -311,7 +311,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, c
     remote.requireWrite("upload");
     if (buffer.empty()) throw std::invalid_argument("[CloudStorageEngine] Buffer for upload cannot be empty");
     if (!f) throw std::invalid_argument("[CloudStorageEngine] Invalid file or buffer for upload");
-    vh::trash::keepBeforeOverwrite(*this, remote, makeAbsolute(f->path).generic_string());
+    vh::trash::keepBeforeOverwrite(*this, remote, *f);
 
     if (!s3Vault()->encrypt_upstream) {
         const auto key = objectKeyOf(*f);
@@ -590,6 +590,7 @@ std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
             .engine = shared_from_this(),
             .user = owner,
             .overwrite = true,
+            .version_reason = recovery::local::Reason::Download,
             .mtime = mtime
         });
 
@@ -964,7 +965,8 @@ std::vector<uint8_t> CloudEngine::fetchRemotePlaintext(const Remote& remote, con
 }
 
 std::shared_ptr<File> CloudEngine::replaceLocalContent(const fs::path& rel_path, const std::vector<uint8_t>& plaintext,
-                                                       const std::string& expectedSourceId) {
+                                                       const std::string& expectedSourceId,
+                                                       const recovery::local::Reason reason) {
     const auto owner = vh::identities::manager().user(vault->owner_id);
     if (!owner) throw std::runtime_error("[CloudStorageEngine] Vault owner not found for file replacement");
     const auto path = makeAbsolute(rel_path);
@@ -975,7 +977,8 @@ std::shared_ptr<File> CloudEngine::replaceLocalContent(const fs::path& rel_path,
         .engine = shared_from_this(),
         .user = owner,
         .overwrite = true,
-        .expected_source_id = expectedSourceId
+        .expected_source_id = expectedSourceId,
+        .version_reason = reason
     });
     preview::render::enqueueThumbnails(shared_from_this(), f, plaintext);
     return f;

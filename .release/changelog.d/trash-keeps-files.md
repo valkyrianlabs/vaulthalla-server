@@ -2,7 +2,7 @@
   before they are purged; before, every sync pass purged all of them. Migration 209 gives files of S3 vaults that are waiting
   already the full time from the upgrade.
 - The trash takes at most 5 % of the disk (`trash.max_size`), and is emptied early while less than 10 % of it is free
-  (`trash.low_space`), oldest first. What sync replaced or removed within the hour stays, and sync waits instead.
+  (`trash.low_space`), oldest first. What sync replaced or removed stays for a day outside that limit.
 - `vh trash list|restore|empty|keep|server`, ws `trash.*`, and in the web console a Trash window, settings, and the trash's size
   in Health > Storage.
 - `trash.*` in `config.yaml` counts without a restart.

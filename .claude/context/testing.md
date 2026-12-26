@@ -619,7 +619,7 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
   the commands down to ordinary passes, removal, and recovery from each bucket alone: `VaultBuckets*`
   (`test_vault_buckets.cpp`); their key rotation: `VaultRotationTest.*` (`test_vault_rotation.cpp`); what may leave the
   server's disk, one test per rule, what every job does with a freed file, and the background jobs that keep and free: `LocalSpaceTest.*`
-  (`test_local_space.cpp`), and with "Only in the bucket" `BucketOnlyTest.*` (`test_bucket_only.cpp`: no strategy or policy
+  (`test_local_space.cpp`), and for hybrid vaults `HybridVaultTest.*` (`test_hybrid_vaults.cpp`: no pass
   sends, deletes or fetches a freed file, a vanished object, a crash at each step and a restart); both on the fixture
   `tests/helpers/local_space.hpp` (`VersionedBucket::blockHeads` and `blockBodies` hold a request until it is released or
   cancelled). All use
