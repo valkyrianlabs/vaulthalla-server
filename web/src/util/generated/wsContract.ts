@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '2232f5e6ad323d35d42130377111cd4b0b5db56f8893e260f623369e954d3c7a'
+export const WS_CONTRACT_HASH = '55eee8f0326734176b6521fa5568cc2484f85039e1b5125b5a91f91fc15a43f3'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '74b3b549b9bde4e7b0a2091b4f8e2d334ce9f12946a0e50cd15d25830c6b2cf8'
@@ -7009,6 +7009,22 @@ export interface WsContract {
     response: { vault: string; path: string; entry: WsModels['FsEntryBase'] } | { path: string; entry: WsModels['ShareEntry'] }
   }
   /**
+   * Whether the caller is asked before an upload of theirs replaces a file (fs.replace.check `ask`).
+   */
+  'fs.replace.ask.get': {
+    payload: Record<string, never>
+    response: { ask: boolean }
+  }
+  /**
+   * The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and
+   * vault. Without the question the replaced content still goes to the trash; where it can't (the vault has
+   * none, or the file is too large for it), fs.replace.check still says to ask.
+   */
+  'fs.replace.ask.set': {
+    payload: { ask: boolean }
+    response: { ask: boolean }
+  }
+  /**
    * Before files are uploaded into a folder: which names are taken, whether the caller may replace what is
    * there, and what is known of both contents, so that a person can be asked once whether to replace it, keep
    * both or leave it. Nothing changes. Where `comparable` is true, ask again with the file's digest: `same`
@@ -7027,6 +7043,9 @@ export interface WsContract {
       kept: 'version' | 'trash' | 'nothing'
       kept_seconds: number
       low_space: boolean
+      ask: boolean
+      asks: boolean
+      may_keep_versions: boolean
     }
   }
   /**
@@ -14148,6 +14167,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'fs.local.job.stop',
   'fs.local.status',
   'fs.metadata',
+  'fs.replace.ask.get',
+  'fs.replace.ask.set',
   'fs.replace.check',
   'fs.search',
   'fs.store.set',

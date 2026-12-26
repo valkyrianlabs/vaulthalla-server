@@ -197,7 +197,34 @@ TEST_F(ReplaceTest, WithLocalVersioningTheVersionKeepsItInstead) {
     EXPECT_EQ(count("SELECT count(*) FROM file_versions WHERE vault_id = $1", pqxx::params{id}), 1u);
     const auto a = ask(id, "a.txt", "one", true);
     EXPECT_EQ(a.same, "earlier");
-    EXPECT_EQ(ops::replace::check(superUser, id, "/", {{.name = "a.txt", .size_bytes = 1}}).kept, "version");
+    const auto report = ops::replace::check(superUser, id, "/", {{.name = "a.txt", .size_bytes = 1}});
+    EXPECT_EQ(report.kept, "version");
+    EXPECT_FALSE(report.ask) << "nothing can be lost";
+    EXPECT_FALSE(report.may_keep_versions) << "they are kept already";
+}
+
+TEST_F(ReplaceTest, WhoAskedNotToBeAskedIsOnlyAskedWhenTheTrashCantGiveItBack) {
+    server("24h", "2MB");
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    put(engine, "/small", "small");
+    put(engine, "/large", megabyte() + megabyte() + megabyte());
+    const auto asked = [&](const std::string& name, const test_buckets::UserPtr& user = superUser) {
+        return ops::replace::check(user, id, "/", {{.name = name, .size_bytes = 1}});
+    };
+    EXPECT_TRUE(ops::replace::asks(superUser));
+    EXPECT_TRUE(asked("small").ask);
+    EXPECT_TRUE(asked("small").may_keep_versions);
+    ops::replace::setAsks(superUser, false);
+    EXPECT_FALSE(ops::replace::asks(superUser));
+    EXPECT_TRUE(ops::replace::asks(stranger())) << "one person's choice";
+    EXPECT_FALSE(asked("small").ask);
+    EXPECT_FALSE(asked("small").asks);
+    EXPECT_TRUE(asked("large").ask);
+    (void)ops::trash::setKeep(superUser, id, 0, true);
+    EXPECT_TRUE(asked("small").ask);
+    ops::replace::setAsks(superUser, true);
+    EXPECT_TRUE(asked("small").asks);
 }
 
 TEST_F(ReplaceTest, OfAProgramsSavesOneAnHourStaysAndOfAPersonsAll) {

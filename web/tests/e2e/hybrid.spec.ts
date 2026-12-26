@@ -419,6 +419,8 @@ test('a new bucket vault starts hybrid, and as a cache without encryption', asyn
   await open(page, server(), '/vaults/new?type=s3', ['admin.vaults.self.create'])
   await expect(page.getByLabel('Strategy')).toHaveValue('hybrid')
   await expect(page.getByLabel('On conflict')).toHaveCount(0)
+  await page.getByLabel('Strategy').scrollIntoViewIfNeeded()
+  await shot(page, '44-new-vault')
   await page.getByRole('switch', { name: /Encrypt/i }).click()
   await expect(page.getByLabel('Strategy')).toHaveValue('cache')
   await expect(page.getByLabel('Strategy').getByRole('option', { name: 'Hybrid' })).toHaveCount(0)

@@ -176,9 +176,34 @@ std::vector<WsCommandUsage> fsCommands() {
                      str("kept").oneOf({"version", "trash", "nothing"})
                          .desc("What becomes of content that is replaced: kept as a version, in the trash, or gone."),
                      uinteger("kept_seconds").desc("trash: for how long."),
-                     boolean("low_space").desc("This server is low on disk space, so it may leave the trash early.")},
+                     boolean("low_space").desc("This server is low on disk space, so it may leave the trash early."),
+                     boolean("ask").desc("Ask before replacing. False: replace at once, because versions keep what is replaced, "
+                                         "or because the caller asked not to be asked and the trash can give it back."),
+                     boolean("asks").desc("The caller's own choice (fs.replace.ask.set)."),
+                     boolean("may_keep_versions").desc("Local versioning is off, and the caller may switch it on "
+                                                       "(vault.recovery.update).")},
         .refusal_codes = {"unauthorized", "denied", "not_found", "invalid"},
         .client_timeout = 60s,
+    });
+
+    out.push_back({
+        .command = "fs.replace.ask.get",
+        .description = "Whether the caller is asked before an upload of theirs replaces a file (fs.replace.check `ask`).",
+        .payload = {},
+        .response = {boolean("ask")},
+        .refusal_codes = {"unauthorized", "denied"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "fs.replace.ask.set",
+        .description = "The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and "
+                       "vault. Without the question the replaced content still goes to the trash; where it can't (the vault has "
+                       "none, or the file is too large for it), fs.replace.check still says to ask.",
+        .payload = {boolean("ask").gen(gen::constant("true"))},
+        .response = {boolean("ask")},
+        .refusal_codes = {"unauthorized", "denied", "invalid"},
+        .client_timeout = kDefaultTimeout,
     });
 
     const auto localRefusals = [](std::vector<std::string> more) {

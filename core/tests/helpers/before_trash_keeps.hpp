@@ -10,6 +10,7 @@ namespace vh::test {
 // runs them.
 inline void undoTrashKeeps(pqxx::work& txn) {
     txn.exec("DROP TABLE content_facts");
+    txn.exec("ALTER TABLE users DROP COLUMN ask_before_replace");
     txn.exec("ALTER TABLE upload_session_file DROP COLUMN source_modified_at, DROP COLUMN confirmed");
     txn.exec("ALTER TABLE files_trashed DROP COLUMN content_of CASCADE");
     txn.exec("DELETE FROM schema_migrations WHERE filename = '210_replaced_files.sql'");

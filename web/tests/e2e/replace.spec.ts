@@ -37,7 +37,9 @@ interface Stored {
 type Asked = { name: string; size_bytes: number; modified_at?: number | null; digest?: string }
 
 // The daemon's side of fs.replace.check, as far as the window needs it.
-const server = (files: Record<string, Stored>, kept: Record<string, unknown> = { kept: 'trash', kept_seconds: DAY, low_space: false }) => {
+const TRASH = { kept: 'trash', kept_seconds: DAY, low_space: false, ask: true, asks: true, may_keep_versions: true }
+const server = (files: Record<string, Stored>, kept: Record<string, unknown> = TRASH) => {
+  let ask = Boolean(kept.asks)
   const check = (asked: Asked) => {
     const there = files[asked.name]
     const base = {
@@ -74,6 +76,15 @@ const server = (files: Record<string, Stored>, kept: Record<string, unknown> = {
         }
       case 'fs.replace.check':
         return { data: { files: (frame.payload?.files as Asked[]).map(check), ...kept } }
+      case 'fs.replace.ask.get':
+        return { data: { ask } }
+      case 'fs.replace.ask.set':
+        ask = Boolean(frame.payload?.ask)
+        return { data: { ask } }
+      case 'vault.recovery.update':
+        return { data: { status: { vault_id: 5 } } }
+      case 'auth.user.get':
+        return { data: { user: { id: 7, name: 'e2e-user', email: 'e2e@example.test', is_active: true, is_protected: false, created_at: iso(90 * DAY), updated_at: iso(DAY), last_login: iso(3600), groups: [], vault_roles: [], global_vault_policies: null, admin_role: { id: 1, name: 'super_admin', description: 'Everything' } } } }
     }
     return undefined
   }
@@ -155,7 +166,7 @@ test('one taken name: what is there, what comes, and Replace names the content i
   await expect(dialog(page)).not.toContainText('Older')
   await shot(page, '10-replace-one')
   expect(sessions).toHaveLength(0)
-  await dialog(page).getByRole('button', { name: 'Replace' }).click()
+  await dialog(page).getByRole('button', { name: 'Replace', exact: true }).click()
   await uploaded(page)
   expect(sessions).toHaveLength(1)
   expect(sessions[0].files).toEqual([
@@ -212,7 +223,7 @@ test('one answer for many files, and what can’t be replaced is kept beside it'
   await expect(dialog(page)).toContainText('1 file is older than what is here.') // not notes.txt: its date isn't known
   await expect(dialog(page)).toContainText('1 other file is new here.')
   await shot(page, '14-replace-many')
-  await dialog(page).getByRole('button', { name: 'Replace' }).click()
+  await dialog(page).getByRole('button', { name: 'Replace', exact: true }).click()
   await uploaded(page)
   expect(sessions[0].files.map(f => [f.path, f.if_match ?? null])).toEqual([
     ['/budget.txt', '"g-budget.txt"'],
@@ -226,17 +237,52 @@ test('who may not replace is offered to keep both; without a trash it says so', 
   await start(page, { 'plan.txt': { ...old, refusal: 'you may not replace this file' } })
   await choose(page, [{ name: 'plan.txt', body: 'mine', modified: NOW }])
   await expect(dialog(page)).toContainText('Can’t be replaced: you may not replace this file')
-  await expect(dialog(page).getByRole('button', { name: 'Replace' })).toHaveCount(0)
+  await expect(dialog(page).getByRole('button', { name: 'Replace', exact: true })).toHaveCount(0)
   await shot(page, '15-replace-refused')
   await page.keyboard.press('Escape')
   await cancelled(page)
 })
 
 test('a vault without a trash warns that the file is gone for good', async ({ page }) => {
-  await start(page, { 'plan.txt': old }, { kept: 'nothing', kept_seconds: 0, low_space: false })
+  await start(page, { 'plan.txt': old }, { ...TRASH, kept: 'nothing', kept_seconds: 0, asks: false, may_keep_versions: false })
   await choose(page, [{ name: 'plan.txt', body: 'mine', modified: NOW }])
   await expect(dialog(page)).toContainText('This vault has no trash: the file here is gone for good once replaced.')
+  await expect(dialog(page)).not.toContainText('ask me again') // they said so already; this is the exception
   await shot(page, '16-replace-no-trash')
+})
+
+test('Replace and don’t ask me again replaces, and is remembered; the account can switch it back on', async ({ page }) => {
+  const { sent, sessions } = await start(page, { 'plan.txt': old })
+  await choose(page, [{ name: 'plan.txt', body: 'mine', modified: NOW }])
+  await dialog(page).getByRole('button', { name: 'Replace and don’t ask me again' }).click()
+  await uploaded(page)
+  expect(sessions[0].files[0]).toMatchObject({ path: '/plan.txt', if_match: '"g-plan.txt"' })
+  expect(sent.filter(f => f.command === 'fs.replace.ask.set').map(f => f.payload)).toEqual([{ ask: false }])
+  await page.goto('/account')
+  const choice = page.getByRole('switch', { name: 'Ask before an upload replaces a file' })
+  await expect(choice).not.toBeChecked()
+  await choice.click()
+  await expect(choice).toBeChecked()
+  await choice.scrollIntoViewIfNeeded()
+  await shot(page, '18-account-uploads')
+})
+
+test('earlier versions can be switched on from the window', async ({ page }) => {
+  const { sent } = await start(page, { 'plan.txt': old })
+  await choose(page, [{ name: 'plan.txt', body: 'mine', modified: NOW }])
+  await dialog(page).getByRole('button', { name: 'Keep earlier versions in this vault' }).click()
+  await expect(dialog(page)).toContainText('The file here stays as an earlier version.')
+  expect(sent.find(f => f.command === 'vault.recovery.update')?.payload).toEqual({ vault_id: 5, local_versioning: { enabled: true } })
+})
+
+test('a vault that keeps versions replaces without a question, and says what it did', async ({ page }) => {
+  const { sessions } = await start(page, { 'plan.txt': old }, { ...TRASH, kept: 'version', kept_seconds: 0, ask: false, may_keep_versions: false })
+  await choose(page, [{ name: 'plan.txt', body: 'the plan as it was in April, before', modified: NOW - 70 * DAY }])
+  await uploaded(page)
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(page.getByText('Replaced 1 file, and kept what was here as earlier versions. 1 file was older than what was here.')).toBeVisible()
+  await shot(page, '17-replace-versions')
+  expect(sessions[0].files[0]).toMatchObject({ path: '/plan.txt', if_match: '"g-plan.txt"' })
 })
 
 test('free names ask nothing', async ({ page }) => {

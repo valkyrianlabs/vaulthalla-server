@@ -26,6 +26,10 @@ public:
     [[nodiscard]] static bool authenticateUser(const std::string& name, const std::string& password);
     [[nodiscard]] static bool userExists(const std::string& name);
     [[nodiscard]] static bool adminUserExists();
+
+    // A choice of the person's own, no part of the identity: whether an upload that replaces a file asks first.
+    [[nodiscard]] static bool asksBeforeReplace(unsigned int userId);
+    static void setAsksBeforeReplace(unsigned int userId, bool ask);
 };
 
 }

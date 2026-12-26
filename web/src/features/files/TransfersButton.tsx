@@ -51,6 +51,7 @@ const TaskRow = ({ task }: { task: TransferTask }) => {
                     : task.detail}
           </div>
           {active && task.note ? <div className="truncate text-xs text-fg-subtle">{task.note}</div> : null}
+          {task.status === 'done' && task.replaced ? <div className="text-xs text-fg-subtle">{task.replaced}</div> : null}
           {task.status === 'failed' && task.failures?.length ? (
             <ul className="mt-1 space-y-0.5 text-xs text-fg-subtle">
               {task.failures.slice(0, 3).map(line => (

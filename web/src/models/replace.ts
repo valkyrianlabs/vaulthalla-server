@@ -6,8 +6,9 @@ import type { WsModels, WsContract } from '../util/generated/wsContract.ts'
 import { keepText } from './trash.ts'
 
 export type ReplaceCheck = WsModels['ReplaceCheck']
-export type Kept = Pick<WsContract['fs.replace.check']['response'], 'kept' | 'kept_seconds' | 'low_space'>
+export type Kept = Pick<WsContract['fs.replace.check']['response'], 'kept' | 'kept_seconds' | 'low_space' | 'ask' | 'asks' | 'may_keep_versions'>
 export type Choice = 'replace' | 'both'
+export type Where = Pick<Kept, 'kept' | 'kept_seconds' | 'low_space'>
 
 export interface Incoming {
   size: number
@@ -45,7 +46,7 @@ export const noteOf = ({ check }: Taken): Note | null =>
   : null
 
 // What becomes of the content that is there. `large` of the files are larger than the trash may be.
-export const keptNote = ({ kept, kept_seconds, low_space }: Kept, files: number, large = 0): Note => {
+export const keptNote = ({ kept, kept_seconds, low_space }: Where, files: number, large = 0): Note => {
   const what = files === 1 ? 'The file here' : 'The files here'
   const [stay, go, be, they] = files === 1 ? ['stays', 'goes', 'is', 'it'] : ['stay', 'go', 'are', 'they']
   if (kept === 'version') return { tone: 'info', text: `${what} ${stay} as an earlier version.` }
@@ -90,6 +91,18 @@ export const summaryText = (s: Summary): Note[] => [
   ...(s.older ? [{ tone: 'warn' as const, text: `${count(s.older, 'file is', 'files are')} older than what is here.` }] : []),
   ...(s.fixed ? [{ tone: 'warn' as const, text: `${count(s.fixed, 'file')} can’t replace what is here, and will be kept beside it.` }] : []),
 ]
+
+// Without a question: what the upload did about names that were taken, for its line in the list of transfers. Null: nothing.
+export const doneText = (taken: readonly Taken[], kept: Where['kept']): string | null => {
+  const { replaceable, older, fixed } = summaryOf(taken)
+  const where = kept === 'version' ? ', and kept what was here as earlier versions' : ', and put what was here into the trash'
+  const parts = [
+    ...(replaceable ? [`Replaced ${count(replaceable, 'file')}${kept === 'nothing' ? '' : where}.`] : []),
+    ...(older ? [`${count(older, 'file was', 'files were')} older than what was here.`] : []),
+    ...(fixed ? [`${count(fixed, 'file')} couldn’t replace what is here, and ${fixed === 1 ? 'is' : 'are'} beside it.`] : []),
+  ]
+  return parts.length ? parts.join(' ') : null
+}
 
 export type Fate = { do: 'send' } | { do: 'nothing' } | { do: 'replace'; version: string } | { do: 'rename'; name: string }
 

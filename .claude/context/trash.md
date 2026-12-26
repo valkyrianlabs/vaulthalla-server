@@ -102,6 +102,10 @@ a day per path. What a person does (console, `vh`, Desktop, uploads) is never th
   compares the two files' own dates and is false when either isn't known. It never uses the time of an upload.
 - The console asks once per upload (`web/src/features/files/upload/replace.ts`), sends `if_match` + `confirmed`, and falls back
   to refusing taken names when the check can't be had. Share links are not asked: shares never replace.
+- Nobody is asked where versions keep the content, nor who said "don't ask me again" (`users.ask_before_replace`,
+  `fs.replace.ask.*`; Cooper: no prompts that destroy the experience). That choice leans on the trash, so `Report::ask` is true
+  again where the trash can't keep something (off, or too large). Without a question the client acts as for "Replace" and
+  writes what it did into the transfer's line (`doneText`).
 
 ## Size and low disk (`trash/Room.*`)
 
