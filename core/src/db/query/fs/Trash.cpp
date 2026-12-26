@@ -237,8 +237,8 @@ std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) 
                      pqxx::params{vaultId}),
             [](const pqxx::row_ref r) {
                 return Held{.id = r[0].as<uint32_t>(), .vault_id = r[1].as<uint32_t>(), .blob_id = r[2].as<int64_t>(),
-                            .storage_name = r[3].as<std::string>(), .alias = r[9].as<std::string>(), .bytes = r[4].as<uint64_t>(), .shared = r[5].as<bool>(),
-                            .by_sync = r[6].as<bool>(), .role = r[7].as<std::string>(), .age_seconds = r[8].as<int64_t>()};
+                            .storage_name = r[3].as<std::string>(), .alias = r[9].as<std::string>(), .bytes = r[4].as<uint64_t>(),
+                            .shared = r[5].as<bool>(), .by_sync = r[6].as<bool>(), .role = r[7].as<std::string>(), .age_seconds = r[8].as<int64_t>()};
             });
     });
 }
@@ -249,6 +249,16 @@ Trash::Usage Trash::emptiedForDisk(const std::chrono::seconds within) {
                                 "WHERE emptied_why = 'disk' AND emptied_at > CURRENT_TIMESTAMP - make_interval(secs => $1)",
                                 pqxx::params{static_cast<double>(within.count())}).one_row();
         return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>()};
+    });
+}
+
+void Trash::noteObject(const uint32_t vaultId, const std::string& objectUid, const std::string& path) {
+    Transactions::exec("Trash::noteObject", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed t SET remote_etag = "
+                 "  COALESCE(i.etag, 'iv:' || NULLIF(i.encryption_iv, ''), 'hash:' || i.content_hash, '') "
+                 "FROM remote_object_index i WHERE t.vault_id = $1 AND t.path = $3 AND t.deleted_at IS NULL "
+                 "  AND t.object_uid = $2::uuid AND i.vault_id = t.vault_id AND i.object_key = ltrim(t.path, '/')",
+                 pqxx::params{vaultId, objectUid, path});
     });
 }
 

@@ -22,6 +22,7 @@
 #include "peer/OpaqueClient.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/device/PeerOpaque.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/opaque/Store.hpp"
