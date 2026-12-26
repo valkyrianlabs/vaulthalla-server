@@ -1996,8 +1996,10 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   has none; hydrate is one GET; `Engine::openLocalReader` binds it too). Sync (`sync::Cloud::keyByObjectUid`): maps
   keyed `/o/<uid>`, remote rows bound to the file with that uid (path, id), `sameOpaqueGeneration` in the planner,
   orphans and trashed files' objects excluded, no `EnsureDirectories`; a full listing is `listOpaqueBucket` (no
-  prefix; foreign keys to `handleForeignObjects`). Scoped passes resolve `/o/<uid>` through `ObjectIdentity`; the
-  applier never HEADs or indexes a foreign key and skips `o/` objects no file has. Backlog keys, `file_versions
+  prefix; foreign keys to `handleForeignObjects`). A listing or an inventory names no generation: `RemoteObjectIndex::replace`
+  keeps the known one while the ETag is the same, `Cloud::regainGenerations` completes an index that lost it (baseline ETag +
+  the sealed bytes' hash), and `vault::recover` / `CloudEngine::withGeneration` read the header where a manifest names
+  none. Scoped passes resolve `/o/<uid>` through `ObjectIdentity`; the applier never HEADs or indexes a foreign key and skips `o/` objects no file has. Backlog keys, `file_versions
   .upstream_key` and provider-version keys are `o/<uid>`; `recovery::provider::versions::{objectKeyOf,
   liveObjectKeyOf, directoryPrefixOf, vaultPathOf, keyUnder}(engine, …)` map them to paths (directories: `o/`
   filtered by the paths the DB gives uids; a uid no row has → `/Recovered/<uid>`), and an opaque transfer restore

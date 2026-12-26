@@ -400,8 +400,14 @@ namespace vh::storage {
                                                             const std::shared_ptr<vh::fs::model::File> &f) const;
         // opaque_v1: the generation and key version an o/<uid> object's header names (one ranged GET of the 120-byte
         // header, authenticated against this vault and the uid). Throws IntegrityError when it doesn't authenticate.
+        // `etag`: set to the object's.
         [[nodiscard]] std::pair<std::string, unsigned int> opaqueObjectGeneration(
-            const Remote &remote, const crypto::id::ObjectUid &uid) const;
+            const Remote &remote, const crypto::id::ObjectUid &uid, std::optional<std::string> *etag = nullptr) const;
+        // A copy of the row as it is now, to open its content from the bucket. opaque_v1: a row that doesn't say which
+        // generation the object holds (a vault recovered from a manifest that didn't, whose object was archived then)
+        // learns it from the object's header, and keeps it, as the bucket's index does.
+        [[nodiscard]] std::shared_ptr<vh::fs::model::File> withGeneration(
+            const Remote &remote, const std::shared_ptr<vh::fs::model::File> &live) const;
         // The same from the header's bytes.
         [[nodiscard]] std::pair<std::string, unsigned int> opaqueHeaderGeneration(
             std::span<const uint8_t> header, const crypto::id::ObjectUid &uid) const;

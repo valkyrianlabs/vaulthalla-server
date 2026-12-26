@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
@@ -271,9 +272,10 @@ public:
     [[nodiscard]] vl::vaultfmt::manifest::WriteCapability mode() const override { return inner_->mode(); }
 
 private:
-    void count(const std::string& key, uint64_t bytes, bool ranged);
+    void count(const std::string& key, uint64_t bytes, bool ranged);   // from several threads: object headers are read so
 
     std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> inner_;
+    std::mutex mutex_;
     Downloads downloads_;
 };
 

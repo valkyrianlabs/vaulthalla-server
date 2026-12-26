@@ -224,7 +224,7 @@ vh vault sync events <vault> --file s3-events.json
 vh vault sync reconcile <vault> --allow-list-scan
 ```
 
-For large buckets, prefer inventory plus event ingestion over repeated full scans.
+For large buckets, prefer inventory plus event ingestion over repeated full scans. For an encrypted vault, update versions up to 1.43.0 before you use `inventory` or `reconcile` ([why](/vaults/sync#reconcile)).
 
 ## Cost Control Blocks Work
 
