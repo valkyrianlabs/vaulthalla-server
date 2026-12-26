@@ -257,7 +257,9 @@ const Summary = ({ guide, onGo, onLeave }: { guide: Guide; onGo: (to: string) =>
     <ul className="mt-3 grid gap-x-10 gap-y-4 lg:grid-cols-2">
       {guide.facts.map(fact => (
         <li key={fact.text} className="text-sm text-fg-muted">
-          {fact.text}
+          {fact.url ? (
+            <a href={fact.url} target="_blank" rel="noreferrer" className="font-medium text-accent-text hover:underline">{fact.text}</a>
+          ) : fact.text}
           {fact.keys.map(key => <code key={key} className="mt-0.5 block font-mono text-xs break-all text-fg-subtle">{key}</code>)}
         </li>
       ))}

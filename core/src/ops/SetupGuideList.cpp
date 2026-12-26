@@ -289,6 +289,8 @@ const std::vector<Question>& questions() {
 
 const std::vector<Fact>& facts() {
     static const std::vector<Fact> all{
+        {"How to use Vaulthalla well: the few habits that spare you surprises, on one page.", {},
+         "https://vaulthalla.io/docs/server/getting-started/use-vaulthalla-well"},
         {"Lockboxes let people here ask somebody for a password through a one-time link. An answer nobody has opened is lost "
          "when the server restarts.", {"lockbox.enabled"}},
         {"Other programs can use your vaults like an S3 bucket. That is off.", {"s3_gateway.enabled"}},

@@ -552,7 +552,8 @@ std::vector<WsModel> adminPricingSourceModels() {
 std::vector<WsModel> adminSetupGuideModels() {
     std::vector<WsModel> out;
     out.push_back(model("SetupGuideFact", "Something worth knowing that the setup guide doesn't ask about.",
-                        {str("text"), strArray("keys").desc("Its names in config.yaml.")}));
+                        {str("text"), strArray("keys").desc("Its names in config.yaml."),
+                         str("url").opt().desc("A page of the documentation about it.")}));
     out.push_back(model("SetupGuideChoice", "One choice of a question.",
                         {str("id"), str("title"), str("text"),
                          str("unavailable").desc("Why it can't be chosen here; empty when it can.")}));

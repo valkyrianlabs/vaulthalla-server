@@ -32,6 +32,7 @@ struct Choice {
 struct Fact {
     std::string text;
     std::vector<std::string> keys;   // config.yaml, may be empty
+    std::string url{};               // where to read more, may be empty
 };
 
 struct Step {
