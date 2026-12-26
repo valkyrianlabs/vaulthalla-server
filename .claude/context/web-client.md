@@ -99,7 +99,7 @@
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).
 - **Setup guide** (`/setup`, own route group `(setup)`: session gate and Step-up dialog, no sidebar; `features/setup`):
   everything shown comes from `setup.guide.get`, one list on the server (`core/src/ops/SetupGuideList.cpp`; the pure view in
-  `SetupGuideView.cpp`; state in table `setup_guide`, migration 210). A new `config.yaml` key fails
+  `SetupGuideView.cpp`; state in table `setup_guide`, migration 210; `vh setup guide` shows the same list, `shell/util/setupGuide.cpp`). A new `config.yaml` key fails
   `SetupGuide.EveryKeyOfTheConfigIsSortedOnce` until it is a question, a fact or listed as documentation only.
   `components/shell/SetupGuideNotice.tsx` redirects `/files` there once on a new server (status `new`) and shows one line for
   `offered | started | later`. `preselected` is what is set, or the recommendation on a fresh install, so Continue alone

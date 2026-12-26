@@ -26,6 +26,7 @@ sudo vh setup nginx --domain vaulthalla.dev --s3-domain s3.vaulthalla.dev --cert
 sudo vh setup caddy --domain <name> --email <address>
 vh setup assign-admin
 vh setup set-super-admin-password
+vh setup guide
 ```
 
 :::toc[On this page]{depth="2" theme="compact"}
@@ -43,6 +44,7 @@ vh setup set-super-admin-password
 | `local-tls` |  | `tls` | write | Create or renew the local HTTPS certificate (/etc/vaulthalla/tls/local.crt) that nginx serves when no public certificate is configured: self-signed, ECDSA P-256, valid 825 days, covering this host's names and addresses. |
 | `caddy` |  | `https` | write | macOS: serve Vaulthalla over HTTPS through Caddy (the console, WebSockets, uploads and downloads, and optionally the S3 gateway), with certificates handled automatically: Vaulthalla's own CA for internal names, Let's Encrypt for public ones, Cloudflare DNS when the host isn't reachable from the internet, or your own files. |
 | `set-super-admin-password` |  | `super-admin-password` | write | Change the web console password of the built-in super-admin account ('admin'). |
+| `guide` |  |  | write | Go through the settings a new server's owner should decide, one question at a time: what each does, what is set, what is recommended. |
 
 ### `vh setup assign-admin`
 
@@ -137,6 +139,19 @@ sudo vh setup caddy [--listen <address>] [--trust] [--hosts-entry] [--dry-run] [
 
 Changes the web console password of the built-in `admin` account. Only the local user bound as the super admin may run
 it, without `sudo`; it ends the account's web sessions and removes the generated initial password file.
+
+### `vh setup guide`
+
+::usage[vh setup guide]
+
+The [setup guide](/getting-started/web-console#setup-guide) in a terminal: the same questions, the same answers and the
+same place to go on from as in the web console. Type a number and Enter; Enter alone takes the number in brackets, `b` goes
+back, `r` uses the recommended settings for the rest, `q` stops and keeps your place. Once every question is
+answered, it shows what is set and asks whether you want to go through them again. Super admins only, without `sudo`.
+
+Two answers need something the terminal can't give: passkeys belong to the web console's address, and vaults and buckets are
+added with their own commands, which the guide names. Without a terminal (in a script or a pipe) it asks nothing and prints
+what is set and what is still open.
 
 ## Teardown
 
