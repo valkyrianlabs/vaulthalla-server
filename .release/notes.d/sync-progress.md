@@ -2,7 +2,8 @@
 
 ### Watch a sync while it runs
 
-A vault's **Sync & cost** tab shows the running sync live, and Vaulthalla Desktop gets a Sync page for each server:
+A new **Sync** page in the web console shows the running syncs of all your vaults live, and each vault's **Sync & cost**
+tab shows its own. Vaulthalla Desktop gets the same page for each server:
 
 - **How far it is**: files and bytes done of the total, the current speed, and every file on its way with its own
   progress. A 40 GB file no longer counts as nothing until its last byte is up.
@@ -10,6 +11,8 @@ A vault's **Sync & cost** tab shows the running sync live, and Vaulthalla Deskto
   again says why and when. The next round's time is there too.
 - **An honest time left**: a range, made from how fast files go at each number of files at once. The last large file of a
   sync goes alone and is slower, so the estimate counts that in and says so.
+- **A sign while files are on their way**: a dot with the percentage on the sidebar's Sync entry, or an exclamation mark
+  when a file failed or nothing has arrived for half a minute.
 
 ### How complete each copy is
 
