@@ -222,6 +222,10 @@ Reconcile performs an explicit ListObjectsV2 pass:
 vh vault sync reconcile <vault> --allow-list-scan
 ```
 
+:::callout[Up to 1.43.0: not for encrypted vaults]{variant="warning"}
+In versions up to 1.43.0, a full listing leaves out of the bucket's manifest which content each object of an encrypted vault holds. This server isn't affected, but those versions can't open the files of a vault recovered from that bucket. Update first, then reconcile. If you have reconciled such a vault before, let it sync once after the update: that completes the manifest.
+:::
+
 Without `--allow-list-scan`, reconcile requires a configured LIST request budget on the sync policy. This prevents accidental unbounded scans on large buckets.
 
 When a prior index exists, reconcile prints a rough estimate of one LIST request per 1,000 indexed objects. Use that estimate to set an appropriate `--s3-budget-list` value.

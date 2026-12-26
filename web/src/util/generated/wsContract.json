@@ -102747,6 +102747,7 @@
         "export_vault_mismatch",
         "recovery_material_mismatch",
         "no_key_material",
+        "archived_objects",
         "vault_unknown",
         "vault_uid_exists",
         "opaque_not_linked",
@@ -102795,6 +102796,7 @@
         "export_vault_mismatch",
         "recovery_material_mismatch",
         "no_key_material",
+        "archived_objects",
         "vault_unknown",
         "vault_uid_exists",
         "opaque_not_linked",
@@ -106830,5 +106832,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "4af6f44f46e032cc2441d24ea3b63f3cd68a3d07cbadfa227bb8a4b1a8cba7c5"
+  "ws_hash": "2cf74fee4332f66b4e8d5bf7f85d20fda83d87b6f65f2e9c9ad161712c0bcc1e"
 }

@@ -156,6 +156,8 @@ ObjectCreated events upsert index rows. ObjectRemoved events delete index rows. 
 
 When a prior index exists, the command prints a rough pre-run estimate of one LIST request per 1,000 indexed objects. Use this estimate to choose a LIST budget before running reconcile on a large bucket.
 
+For an encrypted vault, update versions up to 1.43.0 first ([why](/vaults/sync#reconcile)).
+
 ## Dry Run
 
 Use dry-run before changing a budget or launching a large sync:
