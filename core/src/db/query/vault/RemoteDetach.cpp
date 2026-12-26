@@ -289,7 +289,7 @@ std::vector<std::string> RemoteDetach::trashedBackingPaths(const uint32_t vaultI
     return Transactions::read("RemoteDetach::trashedBackingPaths", [&](pqxx::transaction_base& txn) {
         std::vector<std::string> out;
         for (const auto r : txn.exec("SELECT backing_path FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL "
-                                     "ORDER BY id",
+                                     "AND emptied_at IS NULL AND blob_id IS NULL AND size_bytes > 0 ORDER BY id",
                                      pqxx::params{vaultId}))
             out.push_back(r[0].as<std::string>());
         return out;

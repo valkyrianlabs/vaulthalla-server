@@ -521,6 +521,19 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    key: 'trash',
+    label: 'Trash',
+    description: 'How long deleted and replaced files can be brought back.',
+    fields: [
+      {
+        key: 'keep_hours',
+        label: 'Keep files for',
+        type: int('hours', 1),
+        hint: 'In every vault without a time of its own, on this server and in its buckets. On a nearly full disk the oldest files go sooner, though none within its first hour.',
+      },
+    ],
+  },
+  {
     key: 'auditing',
     label: 'Audit & retention',
     description: 'Audit log rotation and how long records are kept.',
@@ -563,8 +576,15 @@ export const SECTIONS: SectionDef[] = [
       },
       {
         key: 'files_trashed',
-        label: 'Trash',
-        fields: [{ key: 'retention_days', label: 'Keep trashed files for', type: int('days', 1) }],
+        label: 'Records of deleted files',
+        fields: [
+          {
+            key: 'retention_days',
+            label: 'Keep for',
+            type: int('days', 1),
+            hint: 'Of files that have left the trash. How long a file stays in the trash is set under Trash.',
+          },
+        ],
       },
     ],
   },

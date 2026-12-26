@@ -48,7 +48,7 @@ public:
         auto engine = runtime::Deps::get().storageManager->getEngine(parent.vault_id);
         if (!engine) throw std::runtime_error("Share upload storage engine is unavailable");
         if (!engine->paths) throw std::runtime_error("Share upload storage paths are unavailable");
-        if (bytes.size() > engine->freeSpace())
+        if (bytes.size() > engine->freeSpaceFor(bytes.size()))
             throw vh::ops::Conflict("Share upload exceeds available vault storage");
 
         const auto vaultPath = std::filesystem::path(finalVaultPath);

@@ -16,6 +16,7 @@
 #include "fs/ops/file.hpp"
 #include "db/query/fs/ChangeLog.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "fs/Filesystem.hpp"
 #include "runtime/Deps.hpp"
@@ -28,8 +29,8 @@
 #include "sync/tasks/RotateKey.hpp"
 #include "sync/rotation/Rotation.hpp"
 #include "sync/rotation/Runtime.hpp"
-#include "sync/tasks/Delete.hpp"
 #include "storage/s3/Controller.hpp"
+#include "trash/Purge.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/query/sync/TrashPurge.hpp"
@@ -604,6 +605,14 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
             if (!file) throw std::runtime_error("null trashed file");
             if (scoped) scoped->start(file->size_bytes);
             const auto key = cloud->objectKeyOf(*file);   // o/<uid> under opaque_v1, else the path
+            if (!vh::trash::hasObjectToDelete(*cloud, remote, *file, key)) {
+                // Sync took the file away because the bucket had lost it, or the name is another file's by now.
+                cloud->removeLocally(file);
+                Purge::noteDeleted(remote.ref(), file->id);
+                if (scoped) purged.push_back(scoped);
+                unpublished = true;
+                continue;
+            }
             if (shared) {
                 cloud->removeLocally(file);
                 db::query::sync::ManifestApply::notePurgedLocally(file->vault_id, key);   // collected later
@@ -662,7 +671,9 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
 }
 
 void Local::removeTrashedFiles() {
-    const auto files = db::query::fs::File::listTrashedFiles(engine->vault->id);
+    // A file waits in the trash for the vault's time, here and in every bucket: only what has ended goes.
+    vh::trash::expire(*engine);
+    const auto files = db::query::fs::Trash::emptied(engine->vault->id);
     if (files.empty()) return;
 
     if (engine->type() == StorageType::Cloud) {
@@ -678,9 +689,13 @@ void Local::removeTrashedFiles() {
         return;
     }
 
-    futures.reserve(files.size());
-    for (const auto& file : files)
-        push(std::make_shared<tasks::Delete>(engine, file, op(Throughput::Metric::DELETE), tasks::Delete::Type::LOCAL));
-
-    processFutures();
+    // No bucket: with its content gone from this disk (expire) the file is.
+    for (const auto& file : files) {
+        const auto scoped = op(Throughput::Metric::DELETE);
+        scoped->start(file->size_bytes);
+        engine->removeLocally(file);
+        db::query::fs::File::markTrashedFileDeleted(file->id);
+        scoped->success = true;
+        scoped->stop();
+    }
 }

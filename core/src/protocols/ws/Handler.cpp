@@ -38,6 +38,7 @@
 #include "protocols/ws/handler/OpaqueMirrors.hpp"
 #include "protocols/ws/handler/Upstream.hpp"
 #include "protocols/ws/handler/Recovery.hpp"
+#include "protocols/ws/handler/Trash.hpp"
 #include "protocols/ws/handler/share/Download.hpp"
 #include "protocols/ws/handler/share/Filesystem.hpp"
 #include "protocols/ws/handler/share/Links.hpp"
@@ -500,6 +501,11 @@ void Handler::registerPermissionsHandlers(const std::shared_ptr<Router>& r) {
 }
 
 void Handler::registerSettingsHandlers(const std::shared_ptr<Router>& r) {
+    r->registerPayload("trash.list", &handler::Trash::list);
+    r->registerPayload("trash.restore", &handler::Trash::restore);
+    r->registerPayload("trash.empty", &handler::Trash::empty);
+    r->registerPayload("trash.keep.get", &handler::Trash::keepGet);
+    r->registerPayload("trash.keep.set", &handler::Trash::keepSet);
     r->registerPayload("health.findings.list", &handler::Health::findingsList);
     r->registerPayload("health.finding.acknowledge", &handler::Health::findingAcknowledge);
     r->registerPayload("health.finding.silence", &handler::Health::findingSilence);

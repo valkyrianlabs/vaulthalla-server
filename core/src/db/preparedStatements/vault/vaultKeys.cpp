@@ -90,6 +90,9 @@ void vh::db::Connection::initPreparedVaultKeys() const {
     conn_->prepare("list_recovery_referenced_key_versions",
                    "SELECT key_version FROM recovery_blob WHERE vault_id = $1 AND key_version > 0 "
                    "UNION "
+                   "SELECT encrypted_with_key_version FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL "
+                   "AND encrypted_with_key_version > 0 "
+                   "UNION "
                    "SELECT key_version FROM upstream_object_version "
                    "WHERE vault_id = $1 AND gone_at IS NULL AND key_version IS NOT NULL AND key_version > 0 "
                    "ORDER BY 1");

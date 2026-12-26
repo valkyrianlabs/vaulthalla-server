@@ -420,6 +420,10 @@ page, accounts with a vault remove permission) lists `storage.vault.deleted.list
   (`run.ts`), since the daemon has one job per vault. `JobProgress` shows the job there and in the vault settings
   (`ServerSpacePanel`). Say "on this server", never "offline" or "downloaded": Finder's "Keep Downloaded" is about a Mac.
   Spec: `tests/e2e/server-space.spec.ts` (offline, scripted).
+- **The trash** (`features/trash/**`, lazy; words and pure rules in `models/trash.ts`; `trash.md`): `TrashSheet` from the
+  Files toolbar (`FsSource` only), `TrashPanel` in the vault settings. `trash.empty` and a shorter `trash.keep.set` are sent
+  without `confirm` first: the daemon's own question (`trash_empty`, `trash_keep_less`) is what the dialog shows
+  (`confirmed.ts`). The delete question says how long the file waits (`source.trashText`). Spec: `tests/e2e/trash.spec.ts`.
 - **HTTP per renderer** (all same-origin with the cookie; `FsSource` builds the URLs, `share=1&path=` on links):
   image `GET /preview?size=1024`; PDF `GET /preview?page=N&size=1536|2048` → blob URL, page count from
   `X-Vaulthalla-Page-Count`; SVG/WebP/video/audio `src=/download/content?disposition=inline` (Range is the

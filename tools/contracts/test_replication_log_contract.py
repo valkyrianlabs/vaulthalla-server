@@ -52,9 +52,13 @@ BYPASS_RE = re.compile(r"session_replication_role|DISABLE\s+TRIGGER|TRUNCATE\s+(
 
 # Every SQL writer of files_trashed in core/src, per file, and what it logs on a core vault.
 TRASH_WRITERS: dict[str, dict[str, int]] = {
-    # mark_file_trashed(_by_id): the trash statement (with the entry's delete, folded into one `trash` row);
-    # mark_trashed_file_deleted_by_*: `purge`.
-    "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 2, "UPDATE": 2},
+    # mark_file_trashed: the trash statement (with the entry's delete, folded into one `trash` row);
+    # mark_trashed_file_deleted_by_*: `purge`; thin_trashed_saves: this server's bookkeeping, nothing.
+    "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 1, "UPDATE": 3},
+    # The trash's own clock and content (held_since, emptied_*, blob_id, cause): nothing, no other server's state depends
+    # on them; the content's new seal when a vault held here got it from its core: under markMirrorLocal. bringBack ends
+    # the row after the live file is back under its uid: `restore`.
+    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 9},
     # finish (every bucket of the vault has deleted the object): `purge`.
     "core/src/db/query/sync/TrashPurge.cpp": {"UPDATE": 1},
     # markRemoteFileAsTrashed (the S3 gateway's delete of an object it never held as a file): `trash`.
@@ -86,6 +90,8 @@ ENTRY_WRITERS_LOG: dict[str, str] = {
                                           "whose role here is mirror is never logged",
     "core/src/db/query/vault/Deletion.cpp": "nothing: the vault root, inodes, a soft-deleted vault",
     "core/src/db/query/mirror/Start.cpp": "nothing: the mirror's new vault and its root; never a core vault",
+    "core/src/db/query/fs/Trash.cpp": "upsert (a file out of the trash, folded with the trash row's end into `restore`)",
+    "core/src/trash/Hold.cpp": "upsert (a new seal, right before the file's trash)",
     "core/src/db/query/fs/Entry.cpp": "upsert (a setattr: mode, owner, group, modification time; ops::fs::setAttributes, "
                                       "with vh.actor)",
     "core/src/db/query/mirror/Copy.cpp": "upsert (detach a copy: the new local vault's entries take their source's mode "

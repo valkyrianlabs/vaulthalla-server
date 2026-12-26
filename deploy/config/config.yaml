@@ -250,6 +250,14 @@ lockbox:
   max_active_per_user: 100     # Open and sealed lockboxes one user may have at once
 
 
+# === 🗑️ TRASH ===
+# A deleted or replaced file stays in its vault's trash for this long, on this server and in every bucket, and can be
+# restored (vh trash). Then it is gone. One vault can have a time of its own: vh trash keep <vault> 7d. When the disk runs
+# low the oldest files go sooner, though none within its first hour.
+trash:
+  keep_hours: 24               # 1 to 8760 (a year)
+
+
 # === 🗃️ VAULTS: DEFAULTS, DELETION & RETENTION ===
 # Defaults for new vaults: a vault created without an explicit setting gets these; existing vaults keep theirs.
 # Older configs keep the two default_remote_* keys under s3_gateway; that location is still read.
@@ -381,8 +389,8 @@ auditing:
   encryption_waivers:
     retention_days: 180          # Permanently delete encryption waivers after this many days, minimum 30 days
 
-  files_trashed:                 # Trashed files are files that users have deleted, and may or may not be recoverable.
-    retention_days: 60           # Permanently delete trashed file metadata after this many days, minimum 7 days
+  files_trashed:                 # Records of files that have left the trash. How long a file stays in it: trash.keep_hours.
+    retention_days: 60           # Permanently delete these records after this many days, minimum 7 days
 
 
 # === 🛠️ DEVELOPMENT SETTINGS ===

@@ -12,15 +12,19 @@
 
 #include "crypto/util/Gcm.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
+#include "fs/model/file/Trashed.hpp"
 #include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
+#include "recovery/Store.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/GcmFileReader.hpp"
 #include "storage/RemoteRangedReader.hpp"
@@ -29,8 +33,10 @@
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
+#include "trash/Purge.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/Content.hpp"
+#include "vault/RemoteFill.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -452,6 +458,40 @@ void CloudEngine::readBack(const Remote& from, const vh::fs::model::File& f, con
     });
 }
 
+void CloudEngine::fetchTrashed(const Remote& remote, const vh::fs::model::file::Trashed& t) const {
+    namespace store = vh::recovery::store;
+    const auto f = t.asFile();
+    // A row from before migration 208, or one another server wrote, or the layout was migrated since.
+    if (f->encryption_iv.empty() || (opaqueLayout() && !vh::vault::content::isVhf1(f->encryption_iv)))
+        if (const auto row = db::query::sync::RemoteObjectIndex::getFile(remote.ref(), objectKeyOf(t))) {
+            f->encryption_iv = row->encryption_iv;
+            f->encrypted_with_key_version = row->encrypted_with_key_version;
+        }
+    const auto dir = vh::vault::remotes::stagingDir(remote.ref()).parent_path() / fmt::format("trash-{}", vault->id);
+    std::filesystem::create_directories(dir);
+    const auto target = dir / std::to_string(t.id);
+    std::error_code ec;
+    std::filesystem::remove(target, ec);   // of an interrupted one
+    (void)vh::trash::makeRoom(*this, vh::vault::content::newSealedSize(f->size_bytes));
+    cloud_remote_read_detail::requireSpace(dir, *f, 1);
+    std::optional<cloud_remote_read_detail::StagedFile> staged;
+    const auto [iv, keyVersion] = fetchSealedCopy(remote, *f, target, [&] {
+        staged.emplace(target);
+        return staged->fd();
+    });
+    if (!staged->publish()) throw std::runtime_error("the staged content of a trashed file is in use");
+    const auto ref = store::vaultRef(*vault);
+    auto capture = store::captureMove(ref, target, {.encryption_iv = iv, .key_version = keyVersion,
+                                                    .plaintext_bytes = f->size_bytes, .content_hash = std::nullopt});
+    int64_t blob{};
+    const bool waits = db::Transactions::exec("CloudEngine::fetchTrashed", [&](pqxx::work& txn) {
+        blob = capture.attach(txn);
+        return db::query::fs::Trash::setContent(txn, t.id, blob, iv, keyVersion);
+    });
+    capture.committed();
+    if (!waits) (void)store::removeBlob(ref, blob);   // restored or emptied meanwhile
+}
+
 void CloudEngine::noteCopyLost(const Remote& remote, const vh::fs::model::File& f, const char* why) const {
     using Index = db::query::sync::RemoteObjectIndex;
     using Conflict = db::query::sync::Conflict;
@@ -566,6 +606,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrate(const std::shared_ptr<
     try {
         if (std::error_code ec; !std::filesystem::exists(f->backing_path, ec)) {
             std::filesystem::create_directories(f->backing_path.parent_path());
+            vh::trash::makeRoomOnDisk(*this, vh::vault::content::newSealedSize(f->size_bytes));
             cloud_remote_read_detail::requireSpace(f->backing_path.parent_path(), *f, 1);
         }
         promise.set_value(readFrom(std::move(sources), [&](const Remote& remote) {

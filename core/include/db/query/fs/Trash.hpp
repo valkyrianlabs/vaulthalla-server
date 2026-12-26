@@ -1,0 +1,95 @@
+#pragma once
+
+#include "crypto/id/ObjectUid.hpp"
+#include "fs/Fwd.hpp"
+
+#include <pqxx/transaction>
+
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace vh::db::query::fs {
+
+// The files in the trash (files_trashed, migration 208; design: .claude/context/trash.md). A row waits, then it is
+// emptied (nobody can restore it any more), then it is gone (deleted_at: every bucket has deleted its object). Trusted
+// primitives: ops::trash checks and audits.
+class Trash {
+public:
+    using Row = std::shared_ptr<vh::fs::model::file::Trashed>;
+
+    [[nodiscard]] static std::vector<Row> waiting(uint32_t vaultId);            // the newest first
+    [[nodiscard]] static std::vector<Row> waitingAt(uint32_t vaultId, const std::string& path);   // the newest first
+    [[nodiscard]] static std::vector<Row> unfinishedAt(uint32_t vaultId, const std::string& path);   // waiting or emptied
+    [[nodiscard]] static std::vector<Row> emptied(uint32_t vaultId);            // and not gone yet
+    [[nodiscard]] static Row get(uint32_t id);                                  // as it is, gone rows too
+
+    enum class Why { Time, Person, Room, Superseded };
+    [[nodiscard]] static std::string_view code(Why why);
+    // Ends the wait of what has waited `keepSeconds`. How many.
+    static uint64_t endDue(uint32_t vaultId, int64_t keepSeconds);
+    // Ends the wait of what nobody holds: a file with content, not a byte of it here, in a vault without a bucket.
+    static void endWithoutContent(uint32_t vaultId);
+    // Of many saves of one file in an hour, only the first and the last stay (thin_trashed_saves): the ones that go now.
+    [[nodiscard]] static std::vector<uint32_t> thin(pqxx::work& txn, uint32_t vaultId, const std::string& path);
+    // Every file that waits gets its full time again (a deleted vault that is restored).
+    static void restartWait(uint32_t vaultId);
+    // Ends the wait of these; the ones that still waited.
+    static std::vector<uint32_t> empty(const std::vector<uint32_t>& ids, Why why);
+    static std::vector<uint32_t> empty(pqxx::work& txn, const std::vector<uint32_t>& ids, Why why);
+
+    // The content this server holds of rows: taken off them, and returned for recovery::store::removeBlobs.
+    static std::vector<int64_t> releaseBlobs(const std::vector<uint32_t>& ids);
+    // The content of the file `f`, on the newest trash row of its uid, or on this row.
+    static void noteContent(pqxx::work& txn, uint32_t vaultId, const vh::fs::model::File& f, int64_t blobId);
+    static bool setContent(pqxx::work& txn, uint32_t id, int64_t blobId, const std::string& iv, unsigned int keyVersion);
+
+    // Its bucket let it go by somebody else's hand: from now on it waits on this server only, as what sync took away. False
+    // when this server holds nothing of it, or it doesn't wait.
+    static bool keepHere(uint32_t id);
+    // Whether a live file of the vault has this uid (another writer, or a restore, brought it back).
+    [[nodiscard]] static bool isLive(uint32_t vaultId, const vh::crypto::id::ObjectUid& uid);
+
+    // A file back in its folder: its entry under its old uid, and its row ends, in the caller's transaction (which makes
+    // it a restore in the replication log). nullopt: it doesn't wait any more, or the name is taken.
+    struct Place {
+        unsigned int parent_id{};
+        std::string name, path, base32_alias;
+        uint64_t inode{};
+        std::string encryption_iv;          // of the content that is there now, which may be sealed again
+        unsigned int key_version{};
+        std::optional<std::string> content_hash;
+        unsigned int user_id{};             // who restores it
+    };
+    [[nodiscard]] static std::optional<unsigned int> bringBack(pqxx::work& txn, const vh::fs::model::file::Trashed& row,
+                                                               const Place& place);
+
+    // What waits with content here, of one vault or of all that are this server's own, the longest waiting first.
+    struct Held {
+        uint32_t id{}, vault_id{};
+        int64_t blob_id{};
+        uint64_t bytes{};                   // of the content here, sealed
+        bool shared{false};                 // a snapshot or an earlier version keeps that content too
+        int64_t age_seconds{};
+    };
+    [[nodiscard]] static std::vector<Held> heldHere(std::optional<uint32_t> vaultId);
+
+    struct Usage {
+        uint64_t files{}, bytes{};          // what waits
+        uint64_t here_bytes{};              // of its content on this disk that nothing else keeps, sealed
+    };
+    [[nodiscard]] static Usage usage(uint32_t vaultId);
+
+    // The names of accounts that trashed files; accounts that are gone aren't in it.
+    [[nodiscard]] static std::map<uint32_t, std::string> accountNames(const std::vector<uint32_t>& ids);
+
+    // vault_recovery_policy.trash_keep_seconds.
+    [[nodiscard]] static std::optional<int64_t> keepSetting(uint32_t vaultId);
+    static void setKeep(uint32_t vaultId, std::optional<int64_t> seconds, std::optional<uint32_t> by);
+};
+
+}

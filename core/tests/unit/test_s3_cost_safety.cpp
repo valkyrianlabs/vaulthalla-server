@@ -1,3 +1,5 @@
+#include "../helpers/versioned_bucket.hpp"
+
 #include "../helpers/db_suite.hpp"
 #include "../helpers/price_signing.hpp"
 #include "../helpers/s3_gateway.hpp"
@@ -2404,6 +2406,7 @@ TEST(S3CostSafetyTest, CloudTrashPurgeDeletesRemoteIndexWithoutRemoteOnlyDownloa
     ASSERT_NO_THROW(engine->remove(path, owner->id));
     EXPECT_FALSE(vh::db::query::fs::File::getFileByPath(vaultId, path));
     ASSERT_EQ(1u, vh::db::query::fs::File::listTrashedFiles(vaultId).size());
+    vh::test_support::versioned::trashTimeIsOver(vaultId);
 
     auto task = std::make_shared<vh::sync::Cloud>(engine);
     task->startTask();

@@ -65,7 +65,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | `put` | `<vault> <local> <path>` | `upload` | write | Upload a local file into a vault, encrypted like a web upload. |
 | `mkdir` | `<vault> <path>` |  | write | Create a folder in a vault. |
 | `mv` | `<vault> <from> <to>` | `move, rename` | write | Move or rename a file, link or folder in a vault. |
-| `rm` | `<vault> <path>` | `remove, delete` | destructive | Delete a file, link or folder in a vault, as the web console does: files go to the vault's trash (restorable from there), folders and links are removed. |
+| `rm` | `<vault> <path>` | `remove, delete` | destructive | Delete a file, link or folder in a vault, as the web console does: files go to the vault's trash (`vh trash` brings them back), folders and links are removed. |
 | `restore` | `<vault> <path>` |  | write | Make archived files readable again: report what is archived at the path, and request its restore with `--yes`. |
 | `tier` |  |  |  | Storage tiers by directory: keep part of an S3 vault in another storage class than the rest. |
 | `keep` |  |  |  | Choose what of an S3 vault always stays on this server's disk. |
@@ -140,8 +140,9 @@ and a rename within a folder needs Rename at the new name of everything it holds
 
 ::usage[vh fs rm <vault> <path> [--owner id|name] [--recursive]]
 
-`rm` moves a file to the vault's trash, from where it can be restored; a folder is removed with its files going to the
-trash, and one that isn't empty needs `--recursive`.
+`rm` moves a file to the vault's trash, from where [`vh trash restore`](/cli/trash) brings it back until its time is
+over (24 hours unless changed). A folder is removed with its files going to the trash, and one that isn't empty needs
+`--recursive`.
 
 ::docs-table[vh fs rm]{kind="options" from="cli:fs rm" complete}
 | Option | Aliases | Type | Default | Summary |

@@ -1409,6 +1409,7 @@ TEST_F(ManifestApplyDb, SharedTrashObjectsAreCollectedOnlyAfterTheGraceAndWhenNo
         at(theirs, name).trashed = mf::Trashed{"2026-11-15T00:00:00Z", "admin", std::nullopt};
         (void)publishAs(theirs, "another-node", true);
         ASSERT_TRUE(service->applyRemote());
+        test_support::versioned::trashTimeIsOver(id());
         (void)test_support::versioned::runSyncPass(v.engine, {.purgeTrash = true, .downloads = false, .expectOk = false});
     };
     const auto aUid = byName(head().content, "a.jpg")->uid, bUid = byName(head().content, "b.jpg")->uid;

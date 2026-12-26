@@ -372,6 +372,7 @@ TEST_F(VaultBucketsTest, APausedBucketGetsNoRequestAndCatchesUpWhenItIsResumed) 
 
     write(f, "/new.txt", "while paused");
     ASSERT_EQ(cli("fs rm " + f.id() + " /gone.txt").first, 0);
+    test_support::versioned::trashTimeIsOver(f.vault);
     const auto passes = [&] {
         return count("SELECT count(*) FROM sync_event WHERE remote_id = $1", pqxx::params{f.remote("b2").id});
     };
@@ -513,6 +514,7 @@ TEST_F(VaultBucketsTest, RemovingTheFirstBucketPutsTheOtherInItsPlace) {
     evict(f, "/a.txt");
     ASSERT_EQ(cli("vault remote set " + f.id() + " aws --pause").first, 0);
     ASSERT_EQ(cli("fs rm " + f.id() + " /gone.txt").first, 0);
+    test_support::versioned::trashTimeIsOver(f.vault);
     for (int i = 0; i < 2; ++i) (void)pass(f, "b2");
     const auto trashed = [&] {
         return count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL", pqxx::params{f.vault});
@@ -575,6 +577,7 @@ TEST_F(VaultBucketsTest, TheOnlyCopyOfATrashedFileOrAnEarlierVersionKeepsItsBuck
     EXPECT_EQ(cliJson("vault remote remove " + f.id() + " b2").at("blockers").size(), 0u) << "the other bucket has it too";
     db::query::sync::RemoteObjectIndex::deleteKey({.vault_id = f.vault, .id = b2}, key);
     EXPECT_NE(refusal(f, "aws").find("in the trash"), std::string::npos);
+    test_support::versioned::trashTimeIsOver(f.vault);
     for (const auto* remote : {"aws", "b2"}) (void)pass(f, remote);   // the trash is emptied
     EXPECT_EQ(cliJson("vault remote remove " + f.id() + " aws").at("blockers").size(), 0u);
 

@@ -1,0 +1,221 @@
+import { expect, test, type Page } from '@playwright/test'
+import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
+
+// The vault's trash in Files and its setting (.claude/context/trash.md) with the console socket scripted and no daemon.
+// Offline only: VAULTHALLA_E2E_OFFLINE=1 pnpm exec playwright test tests/e2e/trash.spec.ts
+// VAULTHALLA_E2E_SHOTS=<directory> saves each screen there at desktop and phone width.
+
+test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1')
+
+const HOUR = 3600
+const DAY = 24 * HOUR
+const EDITOR = ['admin.vaults.self.edit', 'admin.vaults.self.view']
+const iso = (secondsAgo: number) => new Date((NOW - secondsAgo) * 1000).toISOString()
+
+const shot = async (page: Page, name: string) => {
+  const dir = process.env.VAULTHALLA_E2E_SHOTS
+  if (!dir) return
+  for (const [size, width, height] of [['desktop', 1280, 860], ['phone', 390, 844]] as const) {
+    await page.setViewportSize({ width, height })
+    await page.waitForTimeout(400) // the entry animation
+    await page.screenshot({ path: `${dir}/${name}-${size}.png` })
+  }
+  await page.setViewportSize({ width: 1280, height: 860 })
+}
+
+const item = (id: number, path: string, over: Record<string, unknown> = {}) => ({
+  id, path, name: path.split('/').at(-1), size_bytes: 2_400_000, trashed_at: iso(2 * HOUR), trashed_by: 'ann', cause: 'deleted',
+  seconds_left: 22 * HOUR, name_in_use: false, content: 'here', bucket: null, cost: null, conditions: [], ...over,
+})
+type Item = ReturnType<typeof item>
+
+const vault = {
+  id: 5, name: 'Family', slug: 'family', fuse_name: null, effective_fuse_name: 'family', description: 'Films and photos',
+  type: 's3', owner_id: 7, owner: 'e2e-user', quota: 0, is_active: true, created_at: iso(90 * DAY), api_key_id: 1, bucket: 'family-aws',
+  encrypt_upstream: true, storage_tier_id: null, local_limit_bytes: null,
+  sync: { strategy: 'cache', conflict_policy: 'ask', interval: '10m', enabled: true, s3_request_budget: {}, max_remote_index_age_seconds: null },
+}
+
+// What the daemon does, as far as the console sees it.
+const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
+  const state = {
+    items,
+    keep: { seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, warning: null, managed_by: null, ...keepOver } as Record<string, unknown>,
+    files: ['notes.txt'],
+  }
+  const answer = (frame: Frame): Answer | undefined => {
+    const p = frame.payload ?? {}
+    switch (frame.command) {
+      case 'storage.vault.list':
+        return { data: { vaults: [vault] } }
+      case 'storage.vault.get':
+        return { data: { vault } }
+      case 'fs.dir.list':
+        return {
+          data: {
+            vault: 'Family', path: '/',
+            files: state.files.map((name, i) => ({ id: i + 1, name, path: `/${name}`, type: 'file', size_bytes: 1200, updated_at: iso(DAY), mime_type: 'text/plain' })),
+          },
+        }
+      case 'fs.entry.delete':
+        state.items = [item(900, String(p.path)), ...state.items]
+        state.files = state.files.filter(f => `/${f}` !== p.path)
+        return { data: { path: p.path } }
+      case 'trash.list':
+        return {
+          data: {
+            trash: {
+              keep: state.keep, files: state.items.length, bytes: state.items.reduce((n, i) => n + i.size_bytes, 0), here_bytes: 0,
+              items: state.items, next: null, currency: 'USD', unpriced: null,
+            },
+          },
+        }
+      case 'trash.restore': {
+        const ids = p.ids as number[]
+        const back = state.items.filter(i => ids.includes(i.id))
+        state.items = state.items.filter(i => !ids.includes(i.id))
+        return {
+          data: {
+            result: {
+              files: back.map(i => ({
+                id: i.id, path: i.path, restored_to: i.name_in_use ? i.path.replace(/(\.\w+)$/, ' (restored)$1') : i.path,
+                archived: i.content === 'archived' ? 'DEEP_ARCHIVE' : null, error: null,
+              })),
+              restored: back.length, failed: 0, left: [],
+            },
+          },
+        }
+      }
+      case 'trash.empty': {
+        const ids = p.all ? state.items.map(i => i.id) : (p.ids as number[])
+        if (!p.confirm)
+          return { error: `${ids.length} files are deleted for good, on this server and in every bucket. This can't be undone.`, code: 'trash_empty' }
+        const gone = state.items.filter(i => ids.includes(i.id))
+        state.items = state.items.filter(i => !ids.includes(i.id))
+        return { data: { result: { files: gone.length, bytes: 0, kept: 0 } } }
+      }
+      case 'trash.keep.get':
+        return { data: { keep: state.keep } }
+      case 'trash.keep.set':
+        if (p.seconds !== null && Number(p.seconds) < Number(state.keep.seconds) && !p.confirm)
+          return { error: 'Files that have waited longer than 1 hour go with the next sync.', code: 'trash_keep_less' }
+        state.keep = { ...state.keep, setting_seconds: p.seconds, seconds: p.seconds ?? DAY, warning: p.seconds === HOUR ? 'A deleted file can be restored for 1 hour only.' : null }
+        return { data: { keep: state.keep } }
+    }
+    return undefined
+  }
+  return { answer, state }
+}
+
+const full = () => [
+  item(31, '/Photos/2026/lake.jpg'),
+  item(30, '/Taxes/2025.xlsx', { cause: 'replaced', trashed_by: 'ben', name_in_use: true, seconds_left: 40 * 60 }),
+  item(29, '/Films/wedding.mp4', { size_bytes: 12 * 1024 ** 3, content: 'bucket', bucket: 'family-aws', cost: '$1.08' }),
+  item(28, '/Films/tape-01.mkv', {
+    size_bytes: 20 * 1024 ** 3, content: 'archived', bucket: 'family-aws', cause: 'sync', trashed_by: null,
+    conditions: ['A restore from Deep Archive takes up to 48 hours and costs about $0.02 per GB.'],
+  }),
+]
+
+const open = async (page: Page, s: ReturnType<typeof server>, path = '/files/5') => {
+  const sent = await scriptWs(page, command => command !== 'auth.refresh', s.answer, { superAdmin: EDITOR })
+  await page.goto(path)
+  return sent
+}
+const openTrash = async (page: Page, s: ReturnType<typeof server>) => {
+  const sent = await open(page, s)
+  await page.getByRole('button', { name: 'Trash' }).click()
+  return { sent, sheet: page.getByTestId('trash') }
+}
+const row = (page: Page, name: string) => page.getByTestId('trash-item').filter({ hasText: name })
+
+test('each file says who, how long it has left and what bringing it back takes', async ({ page }) => {
+  const { sheet } = await openTrash(page, server(full()))
+  await expect(sheet).toContainText('stays here for 24 hours')
+  await expect(row(page, 'lake.jpg')).toContainText('22 hours left')
+  await expect(row(page, 'lake.jpg')).toContainText('Deleted by ann')
+  await expect(row(page, 'lake.jpg')).toContainText('In /Photos/2026')
+  await expect(row(page, '2025.xlsx')).toContainText('40 minutes left')
+  await expect(row(page, '2025.xlsx')).toContainText('it comes back beside it')
+  await expect(row(page, 'wedding.mp4')).toContainText('restoring downloads it, about $1.08')
+  await expect(row(page, 'tape-01.mkv')).toContainText('takes up to 48 hours')
+  await expect(row(page, 'tape-01.mkv')).toContainText('Removed by sync')
+  await shot(page, '01-trash')
+})
+
+test('one file is restored, and says so when it came back under another name', async ({ page }) => {
+  const s = server(full())
+  const { sent } = await openTrash(page, s)
+  await row(page, '2025.xlsx').getByRole('button', { name: 'Restore' }).click()
+  await expect(page.getByText('/Taxes/2025.xlsx came back as /Taxes/2025 (restored).xlsx')).toBeVisible()
+  await expect(row(page, '2025.xlsx')).toHaveCount(0)
+  expect(sent.find(f => f.command === 'trash.restore')?.payload).toEqual({ vault_id: 5, ids: [30] })
+})
+
+test('several are deleted for good only after the daemon’s own question', async ({ page }) => {
+  const s = server(full())
+  const { sent, sheet } = await openTrash(page, s)
+  await sheet.getByLabel('Select lake.jpg').check()
+  await sheet.getByLabel('Select wedding.mp4').check()
+  await expect(sheet).toContainText('2 selected')
+  await shot(page, '02-selected')
+  await sheet.getByRole('button', { name: 'Delete for good…' }).click()
+  const question = page.getByRole('dialog', { name: 'Delete 2 files for good?' })
+  await expect(question).toContainText('on this server and in every bucket')
+  await shot(page, '03-question')
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  expect(s.state.items.length).toBe(4)
+  await sheet.getByRole('button', { name: 'Delete for good…' }).click()
+  await question.getByRole('button', { name: 'Delete for good' }).click()
+  await expect(page.getByText('Deleted 2 files for good')).toBeVisible()
+  await expect(page.getByTestId('trash-item')).toHaveCount(2)
+  expect(sent.filter(f => f.command === 'trash.empty' && f.payload?.confirm).length).toBe(1)
+})
+
+test('deleting in Files says how long it can be undone, and with no trash that it can’t', async ({ page }) => {
+  const s = server([])
+  await open(page, s)
+  const file = page.getByRole('option').filter({ hasText: 'notes.txt' })
+  await file.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: /^Delete/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('can be restored from the trash for 24 hours')
+  await shot(page, '04-delete')
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
+  s.state.keep = { ...s.state.keep, seconds: 0 }
+  await file.click({ button: 'right' })
+  await page.getByRole('menuitem', { name: /^Delete/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('can’t be undone')
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
+  await page.getByRole('button', { name: 'Trash' }).click()
+  await expect(row(page, 'notes.txt')).toBeVisible()
+})
+
+test('a copy of another server’s vault only shows its trash', async ({ page }) => {
+  const { sheet } = await openTrash(page, server(full(), { managed_by: 'north' }))
+  await expect(sheet).toContainText('“north” is in charge')
+  await expect(sheet.getByRole('button', { name: 'Restore' })).toHaveCount(0)
+  await expect(sheet.getByRole('checkbox')).toHaveCount(0)
+  await expect(sheet.getByRole('button', { name: /Empty/ })).toHaveCount(0)
+})
+
+test('the vault’s time: longer at once, shorter after a question, never under its least', async ({ page }) => {
+  const s = server([])
+  const sent = await open(page, s, '/vaults/5/settings')
+  const select = page.getByLabel('Keep files for')
+  await expect(select).toBeVisible()
+  await expect(select.getByRole('option', { name: 'No trash' })).toHaveCount(0)
+  await expect(page.locator('#trash')).toContainText('At least 1 hour in this vault')
+  await select.selectOption({ label: '7 days' })
+  await expect(page.getByText('Trash setting saved')).toBeVisible()
+  expect(s.state.keep.setting_seconds).toBe(7 * DAY)
+  await select.selectOption({ label: '1 hour' })
+  const question = page.getByRole('dialog', { name: 'Keep files in the trash for less time?' })
+  await question.getByRole('button', { name: 'Cancel' }).click()
+  await expect(select).toHaveValue(String(7 * DAY))
+  await select.selectOption({ label: '1 hour' })
+  await question.getByRole('button', { name: 'Change' }).click()
+  await expect(page.locator('#trash')).toContainText('for 1 hour only')
+  await page.locator('#trash').scrollIntoViewIfNeeded()
+  await shot(page, '05-setting')
+  expect(count(sent, 'trash.keep.set')).toBe(4)
+})

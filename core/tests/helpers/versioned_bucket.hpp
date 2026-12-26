@@ -1383,6 +1383,14 @@ inline CloudVault makeCloudVault(const std::shared_ptr<rbac::identities::User>& 
     return v;
 }
 
+// Every file in the vault's trash has waited its time: the next pass deletes it.
+inline void trashTimeIsOver(const uint32_t vaultId) {
+    db::Transactions::exec("trashTimeIsOver", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed SET held_since = held_since - INTERVAL '2 years' WHERE vault_id = $1 AND deleted_at IS NULL",
+                 pqxx::params{vaultId});
+    });
+}
+
 struct SyncPassOptions {
     bool purgeTrash = false;         // removeTrashedFiles and processFutures first, as sync::Cloud's regular pass does
     bool remoteOnlyActions = false;  // EnsureDirectories and IndexRemoteOnly run too

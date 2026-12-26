@@ -50,87 +50,44 @@ void vh::db::Connection::initPreparedFiles() const {
                    "JOIN fs_entry fs ON f.fs_entry_id = fs.id "
                    "WHERE fs.vault_id = $1 AND fs.path = $2");
 
-    conn_->prepare(
-        "mark_file_trashed",
-        "WITH target AS ("
-        "  SELECT fs.id AS fs_entry_id, "
-        "         fs.base32_alias, "
-        "         fs.vault_id, "
-        "         fs.path, "
-        "         f.size_bytes, "
-        "         f.object_uid "
-        "  FROM fs_entry fs "
-        "  JOIN files f ON f.fs_entry_id = fs.id "
-        "  WHERE fs.vault_id = $1 AND fs.path = $2"
-        "), moved AS ("
-        "  INSERT INTO files_trashed ("
-        "      vault_id, "
-        "      path, "
-        "      backing_path, "
-        "      base32_alias, "
-        "      size_bytes, "
-        "      trashed_at, "
-        "      trashed_by, "
-        "      object_uid"
-        "  ) "
-        "  SELECT "
-        "      vault_id, "
-        "      path, "
-        "      $4, "
-        "      base32_alias, "
-        "      size_bytes, "
-        "      NOW(), "
-        "      $3, "
-        "      object_uid "
-        "  FROM target"
-        "), removed AS ("
-        "  DELETE FROM files "
-        "  WHERE fs_entry_id IN (SELECT fs_entry_id FROM target)"
-        ") "
-        "DELETE FROM fs_entry "
-        "WHERE id IN (SELECT fs_entry_id FROM target);"
-    );
+    // A file goes to the trash: its row there says all its rows said (migration 208), so a restore brings all of it back.
+    // Each: $1 user, $2 backing path, $3 the content this server holds (recovery_blob), $4 cause, $5 a program's work.
+    const auto trashed = [](const std::string& which) {
+        return "WITH target AS ("
+               "  SELECT fs.*, f.size_bytes AS bytes, f.object_uid, f.mime_type, f.content_hash, f.encryption_iv, "
+               "         f.encrypted_with_key_version, "
+               // Where objects lie under their files' names: the one that is there now. The name can be used again.
+               "         (SELECT i.etag FROM remote_object_index i JOIN s3 ON s3.vault_id = i.vault_id "
+               "          WHERE i.vault_id = fs.vault_id AND s3.storage_layout <> 'opaque_v1' "
+               "            AND i.object_key = ltrim(fs.path, '/') ORDER BY i.id LIMIT 1) AS remote_etag "
+               "  FROM fs_entry fs JOIN files f ON f.fs_entry_id = fs.id "
+               "  WHERE " + which +
+               "), moved AS ("
+               "  INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, trashed_by, "
+               "      object_uid, blob_id, cause, by_program, remote_etag, encryption_iv, encrypted_with_key_version, "
+               "      content_hash, mime_type, mode, owner_uid, group_gid, created_at, modified_at, created_by, "
+               "      last_modified_by) "
+               "  SELECT vault_id, path, $2, base32_alias, bytes, NOW(), $1, object_uid, $3, $4, $5, remote_etag, "
+               "      encryption_iv, encrypted_with_key_version, content_hash, mime_type, mode, owner_uid, group_gid, "
+               "      created_at, updated_at, created_by, last_modified_by "
+               "  FROM target"
+               "), removed AS ("
+               "  DELETE FROM files WHERE fs_entry_id IN (SELECT id FROM target)"
+               ") "
+               "DELETE FROM fs_entry WHERE id IN (SELECT id FROM target)";
+    };
+    conn_->prepare("mark_file_trashed", trashed("fs.vault_id = $6 AND fs.path = $7"));
+    conn_->prepare("mark_file_trashed_by_id", trashed("fs.id = $6"));
 
-    conn_->prepare(
-        "mark_file_trashed_by_id",
-        "WITH target AS ("
-        "  SELECT fs.id AS fs_entry_id, "
-        "         fs.base32_alias, "
-        "         fs.vault_id, "
-        "         fs.path, "
-        "         f.size_bytes, "
-        "         f.object_uid "
-        "  FROM fs_entry fs "
-        "  JOIN files f ON f.fs_entry_id = fs.id "
-        "  WHERE fs.id = $1"
-        "), moved AS ("
-        "  INSERT INTO files_trashed ("
-        "      vault_id, "
-        "      path, "
-        "      backing_path, "
-        "      base32_alias, "
-        "      size_bytes, "
-        "      trashed_at, "
-        "      trashed_by, "
-        "      object_uid"
-        "  ) "
-        "  SELECT "
-        "      vault_id, "
-        "      path, "
-        "      $3, "
-        "      base32_alias, "
-        "      size_bytes, "
-        "      NOW(), "
-        "      $2, "
-        "      object_uid "
-        "  FROM target"
-        "), removed AS ("
-        "  DELETE FROM files "
-        "  WHERE fs_entry_id IN (SELECT fs_entry_id FROM target)"
-        ") "
-        "DELETE FROM fs_entry "
-        "WHERE id IN (SELECT fs_entry_id FROM target);"
-    );
+    // A program saves one file again and again: of the ones it put in the trash under one name, those that waited less than
+    // an hour after the one before them go when the next one comes. The first and the last of an hour stay.
+    conn_->prepare("thin_trashed_saves",
+                   "WITH w AS (SELECT id, held_since, by_program, row_number() OVER (ORDER BY id DESC) AS n "
+                   "  FROM files_trashed WHERE vault_id = $1 AND path = $2 AND deleted_at IS NULL AND emptied_at IS NULL "
+                   "  ORDER BY id DESC LIMIT 3) "
+                   "UPDATE files_trashed t SET emptied_at = CURRENT_TIMESTAMP, emptied_why = 'superseded' FROM w, w before, w now "
+                   "WHERE t.id = w.id AND w.n = 2 AND before.n = 3 AND now.n = 1 AND w.by_program AND now.by_program "
+                   "  AND w.held_since < before.held_since + INTERVAL '1 hour' RETURNING t.id");
 
     conn_->prepare("list_trashed_files",
                    "SELECT * FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL");

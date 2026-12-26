@@ -149,6 +149,8 @@ std::vector<WsStepUp> stepUpTable() {
         {"mirror.takeover", "data.destroy", kTarget,
          "bound to the vault: the old core's changes this server never received are left to the merge when it returns"},
         {"recovery.point.delete", "data.destroy", kTarget, ""},
+        {"trash.empty", "data.destroy", kTarget, "with confirm (bound to the vault)"},
+        {"trash.keep.set", "data.destroy", kTarget, "when files stay for less time than now (bound to the vault)"},
         {"vault.recovery.suspend", "data.destroy", kTarget, ""},
         {"vault.recovery.update", "data.destroy", kTarget,
          "when the provider would delete history sooner (the accepted recovery_retention_shorten of a provider retention, "

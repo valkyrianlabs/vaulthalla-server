@@ -269,7 +269,7 @@ PutStart beginPut(const http::request& req, const vh::peer::Principal& caller, c
         out.refusal = notFound(req);
         return out;
     }
-    if (sealed > engine->freeSpace()) {
+    if (sealed > engine->freeSpaceFor(sealed)) {
         const bool quota = engine->vault->quota > 0;
         out.refusal = jsonError(req, status::payload_too_large, quota ? "over_quota" : "no_space",
                                 quota ? "The vault's quota has no room for these bytes"

@@ -1069,7 +1069,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
             } catch (...) {
                 if (creating) {
                     try {
-                        engine->removeLocally(destPath);
+                        engine->discardLocally(destPath);
                     } catch (const std::exception& e) {
                         log::Registry::cloud()->warn("[Recovery] Could not remove the empty restore target {}: {}",
                                                      destPath.string(), e.what());
@@ -1202,7 +1202,7 @@ RestoreOutcome restore(const std::shared_ptr<storage::CloudEngine>& engine, cons
         } catch (...) {
             if (creating) {
                 try {
-                    engine->removeLocally(destPath);
+                    engine->discardLocally(destPath);
                 } catch (const std::exception& e) {
                     log::Registry::cloud()->warn("[Recovery] Could not remove the empty restore target {}: {}",
                                                  destPath.string(), e.what());

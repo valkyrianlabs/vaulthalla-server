@@ -255,6 +255,7 @@ TEST_F(LayoutMigrationTest, LayoutMigrationVersionedBucketCarriesEveryVersionAnd
     makeLegacy(v, "/docs/a.txt");
     (void)pass(v);
     remove(v, "/gone.txt");
+    test_support::versioned::trashTimeIsOver(v.id());
     (void)pass(v);   // trash purge: a delete marker on gone.txt
     evict(v, "/b.txt");
     write(v, "/new.txt", "never uploaded");   // the vault's sync waits during the migration anyway

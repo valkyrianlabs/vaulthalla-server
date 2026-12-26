@@ -5223,7 +5223,7 @@
       "name": "EncryptionWaiverConfig"
     },
     {
-      "description": "auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)).",
+      "description": "auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long the record of a file is kept that has left the trash. How long it stays in the trash is trash.keep_hours.",
       "fields": [
         {
           "minimum": 0,
@@ -17401,6 +17401,14 @@
           ]
         },
         {
+          "model": "TrashConfig",
+          "name": "trash",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
           "model": "VaultsConfig",
           "name": "vaults",
           "required": true,
@@ -22141,6 +22149,395 @@
         }
       ],
       "name": "TransferHttpConfig"
+    },
+    {
+      "description": "trash.* (Config.cpp to_json(TrashConfig)).",
+      "fields": [
+        {
+          "description": "How long a deleted or replaced file stays in the trash, in a vault without a time of its own (trash.keep.set).",
+          "maximum": 8760,
+          "minimum": 1,
+          "name": "keep_hours",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "TrashConfig"
+    },
+    {
+      "description": "What trash.empty did (ops::trash::toJson(EmptyReport)).",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "files",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "With all: files the caller sees but may not delete.",
+          "minimum": 0,
+          "name": "kept",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "name": "TrashEmptyResult"
+    },
+    {
+      "description": "A file in the trash (ops::trash::toJson(Listing)).",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Where it was.",
+          "name": "path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "size_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "trashed_at",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The account's name. null: sync did it, or the account is gone.",
+          "name": "trashed_by",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "deleted",
+            "replaced",
+            "sync"
+          ],
+          "name": "cause",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "null: another server ends its time.",
+          "minimum": 0,
+          "name": "seconds_left",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Another file has its name now: it comes back beside it.",
+          "name": "name_in_use",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Where its content is: on this server's disk, in a bucket, archived in one, or nowhere.",
+          "enum": [
+            "here",
+            "bucket",
+            "archived",
+            "gone"
+          ],
+          "name": "content",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The remote's name.",
+          "name": "bucket",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "List price of the download a restore needs; null: none is needed, or it isn't known.",
+          "name": "cost",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "archived: the wait and the cost of reading it again.",
+          "items": "string",
+          "name": "conditions",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "TrashItem"
+    },
+    {
+      "description": "How long a deleted or replaced file stays in a vault's trash (ops::trash::toJson(Keep)).",
+      "fields": [
+        {
+          "description": "0: the vault has no trash.",
+          "minimum": 0,
+          "name": "seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "The vault's own; null: it follows the server's.",
+          "minimum": 0,
+          "name": "setting_seconds",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "server_seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Less can't be set in this vault.",
+          "minimum": 0,
+          "name": "least_seconds",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "What the time means for the vault's files, when it is less than a day.",
+          "name": "warning",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Another server is in charge of the vault and of its trash: nothing can be restored, emptied or set here.",
+          "name": "managed_by",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "TrashKeep"
+    },
+    {
+      "description": "A vault's trash (ops::trash::toJson(Listing)).",
+      "fields": [
+        {
+          "model": "TrashKeep",
+          "name": "keep",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "All that the caller may see and that match.",
+          "minimum": 0,
+          "name": "files",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "What the vault's trash takes of this server's disk.",
+          "minimum": 0,
+          "name": "here_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "TrashItem",
+          "name": "items",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "More: list again with this as before.",
+          "minimum": 0,
+          "name": "next",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "currency",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Why a cost isn't known.",
+          "name": "unpriced",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "TrashListing"
+    },
+    {
+      "description": "What trash.restore did (ops::trash::toJson(RestoreReport)).",
+      "fields": [
+        {
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Where it was.",
+              "name": "path",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "restored_to",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "It is back, but its content is archived in the bucket, in this storage class, and needs a restore there before it can be read.",
+              "name": "archived",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "name": "error",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "files",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "restored",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "failed",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Not begun, for lack of time: ask again with these.",
+          "items": "integer",
+          "name": "left",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "TrashRestoreResult"
     },
     {
       "description": "The provider account behind an API key (storage::s3::provider::admin::to_json(AccountIdentity)).",
@@ -32033,7 +32430,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "e8b3d9395a97f21543d2f173417c882f8ca66c52eaba672f4bc06e1cfac70a09",
+  "models_hash": "2830772dd15bf450447e9cc97bb067f2cb9152b824a9ca425185dc74265d8da0",
   "protocol": {
     "min": 1,
     "version": 1
@@ -89942,6 +90339,16 @@
         },
         {
           "description": "Partial section: only the members to change.",
+          "model": "TrashConfig",
+          "name": "trash",
+          "partial": true,
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Partial section: only the members to change.",
           "model": "VaultsConfig",
           "name": "vaults",
           "partial": true,
@@ -96438,6 +96845,397 @@
           "required": true,
           "types": [
             "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "trash.empty",
+      "confirmations": [
+        {
+          "accept_field": "confirm",
+          "code": "trash_empty",
+          "description": "Says how many files go for good, and what a bucket still bills for them."
+        }
+      ],
+      "description": "Deletes files in the trash for good, here and in every bucket of the vault: these ids, or everything the caller may delete (all). Needs Delete at each old path, a confirmation (trash_empty) and a data.destroy step-up. Refused (read_only) on a vault held here as another server's copy.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Ids of files in the vault's trash (trash.list), at most 1000.",
+          "items": "integer",
+          "name": "ids",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "name": "all",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The person confirmed.",
+          "name": "confirm",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "read_only",
+        "step_up_required",
+        "trash_empty"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "read_only",
+        "step_up_required"
+      ],
+      "response": [
+        {
+          "model": "TrashEmptyResult",
+          "name": "result",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "step_up": "data.destroy",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "trash.keep.get",
+      "confirmations": [],
+      "description": "How long a file stays in the vault's trash. Needs the permission to view the vault's sync settings.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "model": "TrashKeep",
+          "name": "keep",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "trash.keep.set",
+      "confirmations": [
+        {
+          "accept_field": "confirm",
+          "code": "trash_keep_less",
+          "description": "Says what the shorter time means for the vault's files."
+        }
+      ],
+      "description": "Sets how long a file stays in the vault's trash; seconds null follows the server's setting (trash.keep_hours). A vault whose sync can replace files (cache, sync) keeps them for at least an hour. Less time than now needs a confirmation (trash_keep_less) and a data.destroy step-up. Needs the permission to edit the vault's sync settings.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "0: no trash.",
+          "maximum": 31536000,
+          "minimum": 0,
+          "name": "seconds",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The person confirmed.",
+          "name": "confirm",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "read_only",
+        "step_up_required",
+        "trash_keep_less"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "read_only",
+        "step_up_required"
+      ],
+      "response": [
+        {
+          "model": "TrashKeep",
+          "name": "keep",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "step_up": "data.destroy",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
+      "command": "trash.list",
+      "confirmations": [],
+      "description": "The deleted and replaced files that wait in a vault's trash, the newest first: who took them away, how much time each has left, where its content is and what bringing it back costs. Files the caller may not look up are left out without a word. 200 at a time: go on with before set to `next`.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Only what was at or below this path.",
+          "generator": {
+            "kind": "path",
+            "pattern": "/{a}{a}{a}{9}"
+          },
+          "name": "path",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Only files with a smaller id.",
+          "minimum": 0,
+          "name": "before",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "maximum": 200,
+          "minimum": 1,
+          "name": "limit",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "model": "TrashListing",
+          "name": "trash",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 1800000,
+      "command": "trash.restore",
+      "confirmations": [],
+      "description": "Puts files back where they were; folders that are gone are made again, and nothing is ever replaced: a file whose name is in use comes back beside it. Needs Write at each old path (Touch for the folders). Content that only a bucket has is downloaded first, except where files may stay in the bucket. What goes wrong with one file is in its line. After 20 seconds no further file is begun: ask again with the ids in `left`. Refused (read_only) on a vault held here as another server's copy.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Ids of files in the vault's trash (trash.list), at most 1000.",
+          "items": "integer",
+          "name": "ids",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "read_only"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "read_only"
+      ],
+      "response": [
+        {
+          "model": "TrashRestoreResult",
+          "name": "result",
+          "required": true,
+          "types": [
+            "object"
           ]
         }
       ],
@@ -103542,5 +104340,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "50e3b62dd98ffca8a8b81e65ded233cf9e200be717e94bb9268d984cd23dbf92"
+  "ws_hash": "9f520015f3e78ebbbc7a784c7435252a24042bb74d1087fc5e68cad9fcf46f63"
 }

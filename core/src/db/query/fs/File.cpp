@@ -145,7 +145,7 @@ void File::deleteFile(const unsigned int userId, const FilePtr& file) {
     Transactions::exec("File::deleteFileByPath", [&](pqxx::work& txn) { deleteFile(txn, userId, file); });
 }
 
-void File::deleteFile(pqxx::work& txn, const unsigned int userId, const FilePtr& file) {
+void File::deleteFile(pqxx::work& txn, const std::optional<unsigned int> userId, const FilePtr& file) {
     if (!file) throw std::invalid_argument("File cannot be null");
     const auto path = to_utf8_string(file->path.u8string());
 
@@ -154,10 +154,9 @@ void File::deleteFile(pqxx::work& txn, const unsigned int userId, const FilePtr&
     const auto parentId = row["parent_id"].as<std::optional<unsigned int> >();
     const auto sizeBytes = row["size_bytes"].as<std::uint64_t>();
 
-    txn.exec(
-        pqxx::prepped{"mark_file_trashed"},
-        pqxx::params{file->vault_id, path, userId, to_utf8_string(file->backing_path.u8string())}
-    );
+    txn.exec(pqxx::prepped{"mark_file_trashed"},
+             pqxx::params{userId, to_utf8_string(file->backing_path.u8string()), nullptr, "deleted", false, file->vault_id,
+                          path});
 
     updateParentStats(txn, parentId, sizeBytes);
 
@@ -263,49 +262,15 @@ std::vector<File::TrashedFilePtr> File::listTrashedFiles(unsigned int vaultId) {
     });
 }
 
-void File::markFileAsTrashed(const unsigned int userId, const unsigned int vaultId,
-                                    const std::filesystem::path& relPath) {
-    const auto file = getFileByPath(vaultId, relPath);
-    if (!file) throw std::runtime_error("[markFileAsTrashed] File not found: " + to_utf8_string(relPath.u8string()));
-
-    Transactions::exec("File::markFileAsTrashed", [&](pqxx::work& txn) {
-        markFileAsTrashed(txn, userId, vaultId, relPath, file->backing_path);
-    });
-}
-
-void File::markFileAsTrashed(pqxx::work& txn, const unsigned int userId, const unsigned int vaultId,
-                             const std::filesystem::path& relPath, const std::filesystem::path& backingPath) {
-    const auto res = txn.exec(pqxx::prepped{"get_file_parent_id_and_size_by_path"},
-                              pqxx::params{vaultId, to_utf8_string(relPath.u8string())});
-    if (res.empty()) throw std::runtime_error("[markFileAsTrashed] File not found: " + to_utf8_string(relPath.u8string()));
-
-    const auto row = res[0];
-    const auto parentId = row["parent_id"].as<std::optional<unsigned int> >();
-    const auto sizeBytes = row["size_bytes"].as<std::uint64_t>();
-
-    txn.exec(pqxx::prepped{"mark_file_trashed"}, pqxx::params{vaultId, to_utf8_string(relPath.u8string()), userId,
-                                                              to_utf8_string(backingPath.u8string())});
-
-    updateParentStats(txn, parentId, sizeBytes);
-}
-
-void File::markFileAsTrashed(const unsigned int userId, const unsigned int fsId) {
-    const auto file = getFileById(fsId);
-    if (!file) throw std::runtime_error("[markFileAsTrashed] File not found with ID: " + std::to_string(fsId));
-
-    Transactions::exec("File::markFileAsTrashed", [&](pqxx::work& txn) {
-        markFileAsTrashed(txn, userId, fsId, file->backing_path);
-    });
-}
-
 void File::markFileAsTrashed(pqxx::work& txn, const std::optional<unsigned int> userId, const unsigned int fsId,
-                             const std::filesystem::path& backingPath) {
+                             const std::filesystem::path& backingPath, const Trashing& how) {
     const auto row = txn.exec(pqxx::prepped{"get_file_parent_id_and_size"}, fsId).one_row();
     const auto parentId = row["parent_id"].as<std::optional<unsigned int>>();
     const auto sizeBytes = row["size_bytes"].as<std::uint64_t>();
 
-    pqxx::params p{fsId, userId, to_utf8_string(backingPath.u8string())};
-    txn.exec(pqxx::prepped{"mark_file_trashed_by_id"}, p);
+    txn.exec(pqxx::prepped{"mark_file_trashed_by_id"},
+             pqxx::params{userId, to_utf8_string(backingPath.u8string()), how.blob_id, std::string(how.cause),
+                          how.by_program, fsId});
 
     updateParentStats(txn, parentId, sizeBytes);
 }
@@ -325,10 +290,16 @@ void File::markRemoteFileAsTrashed(
         txn.exec(
             R"SQL(
                 INSERT INTO files_trashed
-                    (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, trashed_by, object_uid)
+                    (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, trashed_by, object_uid, by_program,
+                     remote_etag, encryption_iv, encrypted_with_key_version, content_hash)
                 SELECT $1, $2, '', $3, $4, NOW(), $5,
                        CASE WHEN EXISTS (SELECT 1 FROM s3 WHERE s3.vault_id = $1 AND s3.storage_layout = 'opaque_v1')
-                            THEN NULL ELSE $6::uuid END
+                            THEN NULL ELSE $6::uuid END,
+                       true, i.etag, i.encryption_iv, i.encrypted_with_key_version, i.content_hash
+                FROM (SELECT 1) one
+                LEFT JOIN LATERAL (SELECT x.etag, x.encryption_iv, x.encrypted_with_key_version, x.content_hash
+                                   FROM remote_object_index x WHERE x.vault_id = $1 AND x.object_key = ltrim($2, '/')
+                                   ORDER BY x.id LIMIT 1) i ON true
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM files_trashed

@@ -1,0 +1,76 @@
+#pragma once
+
+#include "fs/Fwd.hpp"
+#include "recovery/Store.hpp"
+#include "storage/Fwd.hpp"
+
+#include <pqxx/transaction>
+
+#include <chrono>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// The trash (design: .claude/context/trash.md): what a delete or a replacement takes away stays for a set time, with its
+// content, on this server and in every bucket. A bucket's object simply isn't deleted before that time is over; on this
+// disk the sealed bytes move to the recovery store (recovery/Store.hpp), so nothing at the file's old place is in the way.
+namespace vh::trash {
+
+// Where sync itself can replace a file, its trash can't be switched off or set below this. Nothing empties a trash
+// earlier than this on its own either, wherever it is.
+inline constexpr std::chrono::seconds kFloor = std::chrono::hours(1);
+inline constexpr std::chrono::seconds kLongest = std::chrono::hours(8760);
+
+struct Keep {
+    std::chrono::seconds time{};             // how long a file waits; 0: the vault has no trash
+    std::optional<int64_t> setting{};        // the vault's own, seconds; without one it follows the server
+    std::chrono::seconds server{};           // config.yaml trash.keep_hours
+    bool floor{false};                       // both sides are in charge here (cache, sync): kFloor at least
+};
+[[nodiscard]] Keep keepOf(const storage::Engine& engine);
+// The same for a setting that isn't stored yet.
+[[nodiscard]] Keep keepWith(const storage::Engine& engine, std::optional<int64_t> setting);
+
+struct How {
+    std::string_view cause{"deleted"};       // deleted | replaced | sync
+    bool by_program{false};                  // the mounted drive or the S3 gateway: nobody was asked
+};
+
+// Whoever takes a file away calls, under the file's content lock with the row re-read:
+//
+//     auto hold = trash::Hold::stage(engine, row);      // the bytes, before the transaction; throws: nothing is deleted
+//     Transactions::exec(…, [&](pqxx::work& txn) { hold.trash(txn, user, how); });
+//     hold.committed();
+//     …unlink the backing file…
+//
+// A file without bytes on this disk is held by its buckets alone. An upload's staging file never waits.
+class Hold {
+public:
+    [[nodiscard]] static Hold stage(const storage::Engine& engine, const fs::model::File& file);
+    Hold(Hold&&) noexcept = default;
+    Hold& operator=(Hold&&) = delete;
+    Hold(const Hold&) = delete;
+    Hold& operator=(const Hold&) = delete;
+    ~Hold() = default;                       // unfinished: the staged bytes go, the file stays as it is
+
+    // The file's rows go and its trash row comes, with all they said.
+    void trash(pqxx::work& txn, std::optional<uint32_t> user, const How& how);
+    // Only the content, for a row somebody else writes (a linked server's copy): its blob and what it is sealed with, on
+    // the newest trash row of the file's uid.
+    void note(pqxx::work& txn);
+    void committed() noexcept;
+
+private:
+    Hold() = default;
+    std::shared_ptr<fs::model::File> file_;
+    recovery::store::VaultRef vault_{};
+    std::optional<recovery::store::Capture> capture_;
+    bool resealed_{false};                   // it lay on this disk unsealed (older builds): sealed for the store
+    bool ends_{false};                       // a staging file
+    bool copy_{false};                       // of another server's vault: that one's log says what ends
+    std::vector<uint32_t> superseded_;
+};
+
+}

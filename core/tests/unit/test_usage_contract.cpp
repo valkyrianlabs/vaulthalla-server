@@ -503,6 +503,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         if (code == "peer_forbidden")
             return command.starts_with("peer.") || command.starts_with("mirror.") || command == "role.vault.assign" ||
                    command == "role.vault.unassign" || command == "storage.vault.remove";
+        // A vault held here as another server's copy (mirror::access::refuseIfHeld): its trash is that server's.
+        if (code == "read_only") return command == "trash.restore" || command == "trash.empty" || command == "trash.keep.set";
         // Starting a mirror (ops::mirrors, mirror::start): each refusal on the commands that send it.
         static const std::map<std::string, std::set<std::string>> kMirrorCodes{
             {"peer_revoked", {"peer.mirror.offer", "peer.mirror.answer", "peer.mirror.keys", "peer.mirror.begin",

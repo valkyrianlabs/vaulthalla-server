@@ -778,7 +778,7 @@ void ObjectStore::deleteObject(const ResolvedBucket& bucket, const std::string& 
     if (file) {
         oldInode = file->inode;
         oldId = file->id;
-        bucket.engine->remove(vaultPath, bucket.actor->id);
+        bucket.engine->remove(vaultPath, bucket.actor->id, {}, true);
     } else if (isRemoteBacked(bucket) && knownState) {
         db::query::fs::File::markRemoteFileAsTrashed(
             bucket.actor->id,

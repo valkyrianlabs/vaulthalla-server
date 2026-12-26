@@ -36,6 +36,8 @@
 #include "identities/Manager.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "recovery/local/Versions.hpp"
+#include "trash/Hold.hpp"
+#include "trash/Purge.hpp"
 #include "vault/Content.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "db/query/fs/AssignedUid.hpp"
@@ -666,7 +668,7 @@ int Filesystem::copyImpl(const CopyContext& ctx, const bool checkOnly) {
         }
 
         // 4. Quota: everything the copy adds on disk, before any of it is written.
-        if (required > 0 && required > engine->freeSpace()) {
+        if (required > 0 && required > engine->freeSpaceFor(required)) {
             log::Registry::fs()->warn("[Filesystem::copy] {} -> {} needs {} bytes, more than the vault has left",
                                       from.string(), to.string(), required);
             return -ENOSPC;
@@ -840,7 +842,7 @@ int Filesystem::copyImpl(const CopyContext& ctx, const bool checkOnly) {
 }
 
 void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned int userId,
-                            const ChangeAuthorizer& authorize) {
+                            const ChangeAuthorizer& authorize, const bool byProgram) {
     // A user's delete: its check and the removal under one hold of mutex_ (ChangeAuthorizer). Nothing below takes it.
     std::unique_lock structure(mutex_, std::defer_lock);
     if (authorize) {
@@ -854,39 +856,37 @@ void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned in
     const auto ancestors = db::query::fs::Directory::ancestorsOf(entry->id);
 
     // !!! DO NOT CALL THIS FUNCTION DIRECTLY FROM FUSE CALLBACKS - WEBSOCKET OR INTERNAL ONLY !!!
-    // This function recursively marks files as trashed in the database and deletes their backing paths
+    // This function recursively moves files to the trash (their content too) and deletes their backing paths
     // which is incompatible with how FUSE expects unlink/rmdir to behave.
 
     // Trashing ends a file id (its cache_index rows cascade): its sealed derived artifacts go with it.
     const auto engine = storageManager_ ? storageManager_->getEngine(*entry->vault_id) : nullptr;
+    if (!engine) throw std::runtime_error("[Filesystem] No storage engine for the vault of " + path.string());
     vh::mirror::access::requireWritable(static_cast<uint32_t>(*entry->vault_id), "delete");
-    const auto purgeDerived = [&engine](const unsigned int fileId) {
-        if (engine) engine->purgeDerivedArtifacts(fileId);
-    };
+    const auto purgeDerived = [&engine](const unsigned int fileId) { engine->purgeDerivedArtifacts(fileId); };
 
-    // Local versioning keeps each removed file's last generation (linked before its row goes; the backing file is
-    // removed below, after the trash committed). Under the file's content lock with the row re-read: a seal, overwrite
+    // The trash keeps each removed file's content, and local versioning its last generation (linked before its row goes;
+    // the backing file is removed below, after the trash committed). Under the file's content lock with the row re-read: a seal, overwrite
     // or rotation that renamed new bytes over the backing file since `file` was read would otherwise be linked under
     // the old IV. The cache entry goes under the lock too, so a seal that waited for it finds nothing to write back.
-    const auto trash = [&](const File& file, const std::function<void(pqxx::work&)>& markTrashed) {
+    const auto trash = [&](const File& file) {
         std::scoped_lock contentLock(contentWriteMutex(file.id));
-        const auto current = engine ? db::query::fs::File::getFileById(file.id) : nullptr;
-        auto kept = current ? recovery::local::versions::retain(*engine, *current, recovery::local::Reason::Delete,
-                                                                {.actor = userId})
-                            : recovery::local::versions::Pending{};
+        const auto current = db::query::fs::File::getFileById(file.id);
+        if (!current) return;   // deleted meanwhile
+        auto kept = recovery::local::versions::retain(*engine, *current, recovery::local::Reason::Delete, {.actor = userId});
+        auto hold = vh::trash::Hold::stage(*engine, *current);
         db::Transactions::exec("Filesystem::remove", [&](pqxx::work& txn) {
             kept.attach(txn);
-            markTrashed(txn);
+            hold.trash(txn, userId, {.cause = "deleted", .by_program = byProgram});
         });
         kept.committed();
+        hold.committed();
         if (!file.fuse_path.empty()) cache->evictPath(file.fuse_path);
     };
 
     if (entry->isDirectory()) {
         for (const auto& file : db::query::fs::File::listFilesInDir(*entry->vault_id, entry->path, true)) {
-            trash(*file, [&](pqxx::work& txn) {
-                db::query::fs::File::markFileAsTrashed(txn, userId, file->id, file->backing_path);
-            });
+            trash(*file);
             cache->evictPath(file->fuse_path);
             purgeDerived(file->id);
         }
@@ -894,8 +894,7 @@ void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned in
         // there. Delete what is left, off its ancestors' totals. Its subfolders and symlinks leave the cache too: a
         // stale cached subfolder answered lookups after the delete and became the (deleted) parent of anything
         // created again at its path.
-        const auto remaining = engine ? db::query::fs::Entry::listSubtree(entry->id)
-                                      : std::vector<std::shared_ptr<Entry>>{};
+        const auto remaining = db::query::fs::Entry::listSubtree(entry->id);
         db::query::fs::Directory::deleteDirectoryTree(entry->id);
         for (const auto& e : remaining)
             if (e) cache->evictPath(engine->vaultPathToFusePath(e->path));
@@ -906,10 +905,7 @@ void Filesystem::removeImpl(const std::filesystem::path& path, const unsigned in
         cache->evictPath(path);
     }
     else {
-        trash(static_cast<const File&>(*entry), [&](pqxx::work& txn) {
-            db::query::fs::File::markFileAsTrashed(txn, userId, static_cast<unsigned int>(*entry->vault_id), entry->path,
-                                                   entry->backing_path);
-        });
+        trash(static_cast<const File&>(*entry));
         cache->evictPath(path);
         purgeDerived(entry->id);
     }
@@ -941,6 +937,8 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
     const auto& cache = runtime::Deps::get().fsCache;
 
     if (ctx.path.empty()) throw std::runtime_error("Cannot create file at empty path");
+    // Whoever writes asked for the vault's quota already, or has none to ask for (the S3 gateway): this is the disk's.
+    vh::trash::makeRoomOnDisk(*engine, vh::vault::content::newSealedSize(ctx.source ? ctx.source->size : ctx.buffer.size()));
     if (cache->entryExists(ctx.fuse_path)) {
         // A create (overwrite false) never returns what is already there: a caller that lost a create race must not
         // report its bytes as stored (`vh fs put`, share uploads, restores of a new file). EEXIST either way.
@@ -1356,18 +1354,18 @@ int Filesystem::rename(const std::filesystem::path& oldPath, const std::filesyst
 }
 
 void Filesystem::remove(const std::filesystem::path& path, const unsigned int userId,
-                        const ChangeAuthorizer& authorize) {
+                        const ChangeAuthorizer& authorize, const bool byProgram) {
     const auto engine = filesystemEngineOf(storageManager_, path);
     if (engine && engine->vault && isUploadStagingName(path.filename().string())) {
         const vh::mirror::submit::Scratch scratch(engine->vault->id);
-        return removeImpl(path, userId, authorize);
+        return removeImpl(path, userId, authorize, byProgram);
     }
     const auto person = engine && engine->vault ? filesystemPersonOf(userId) : nullptr;
-    if (!person) return removeImpl(path, userId, authorize);
+    if (!person) return removeImpl(path, userId, authorize, byProgram);
     vh::mirror::submit::Local pending(person, engine->vault->id, "remove");
-    if (!pending.active()) return removeImpl(path, userId, authorize);
+    if (!pending.active()) return removeImpl(path, userId, authorize, byProgram);
     pending.on(engine->fusePathToVaultPath(path), true);
-    pending.run([&] { removeImpl(path, userId, authorize); });
+    pending.run([&] { removeImpl(path, userId, authorize, byProgram); });
 }
 
 int Filesystem::copy(const CopyContext& ctx, const bool checkOnly) {
@@ -1584,17 +1582,20 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
         std::vector<std::pair<std::filesystem::path, std::shared_ptr<Entry>>> renamed;  // old FUSE path -> new entry
         std::optional<unsigned int> previousParentId;
 
-        // A replaced file's content is a generation local versioning keeps (an editor's save is an overwrite): staged
-        // under its content lock, from its row as it is now, like every other capture, and recorded in the rename's
-        // transaction.
+        // A replaced file goes to the trash with its content, which is a generation local versioning keeps too (an
+        // editor's save is an overwrite): staged under its content lock, from its row as it is now, like every other
+        // capture, and recorded in the rename's transaction.
         std::unique_lock<std::mutex> replacedLock;
         std::optional<recovery::local::versions::Pending> keptReplaced;
+        std::optional<vh::trash::Hold> heldReplaced;
         if (replaced && !replaced->isDirectory() && !replaced->isSymlink() && engine) {
             replacedLock = std::unique_lock(contentWriteMutex(replaced->id));
-            if (const auto current = db::query::fs::File::getFileById(replaced->id))
-                keptReplaced.emplace(recovery::local::versions::retain(
-                    *engine, *current, recovery::local::Reason::Overwrite,
-                    {.actor = user ? std::make_optional(user->id) : std::nullopt}));
+            const auto current = db::query::fs::File::getFileById(replaced->id);
+            if (!current) throw RenameAborted(-ENOENT, "the destination is gone: " + newPath.string());
+            keptReplaced.emplace(recovery::local::versions::retain(
+                *engine, *current, recovery::local::Reason::Overwrite,
+                {.actor = user ? std::make_optional(user->id) : std::nullopt}));
+            heldReplaced.emplace(vh::trash::Hold::stage(*engine, *current));
         }
 
         db::Transactions::exec("Filesystem::rename", [&](pqxx::work& txn) {
@@ -1614,7 +1615,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                         db::query::fs::LocalSpace::passPin(txn, replaced->id, entry->id);
                         db::query::share::Package::passEntry(txn, replaced->id, entry->id);
                     }
-                    db::query::fs::File::markFileAsTrashed(txn, uid, replaced->id, replaced->backing_path);
+                    heldReplaced->trash(txn, uid, {.cause = "replaced", .by_program = true});
                 }
             }
 
@@ -1672,6 +1673,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
         journal.moved.clear();
         journal.created.clear();
         if (keptReplaced) keptReplaced->committed();
+        if (heldReplaced) heldReplaced->committed();
 
         const auto removeBacking = [](const std::filesystem::path& p, const bool recursive) {
             std::error_code ec;

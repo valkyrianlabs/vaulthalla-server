@@ -28,6 +28,7 @@
 #include "vault/model/Vault.hpp"
 #include "db/Transactions.hpp"
 #include "recovery/local/Versions.hpp"
+#include "trash/Purge.hpp"
 
 #include <paths.h>
 
@@ -161,7 +162,9 @@ WorkingCopyHooks runtimeHooks() {
         },
         .seal = [](const fs::PlaintextSource& from, const std::filesystem::path& to,
                    const std::shared_ptr<fs::model::File>& staged) {
-            engineFor(*staged)->encryptionManager->encryptToFile(from, to, staged);
+            const auto engine = engineFor(*staged);
+            vh::trash::makeRoomOnDisk(*engine, vault::content::newSealedSize(from.size));
+            engine->encryptionManager->encryptToFile(from, to, staged);
         },
         .current = [](const uint64_t ino) -> std::shared_ptr<fs::model::File> {
             const auto entry = runtime::Deps::get().fsCache->getEntry(static_cast<vh::fs::Inode>(ino));

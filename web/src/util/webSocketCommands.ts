@@ -932,6 +932,13 @@ export interface WebSocketCommandMap {
 
   'fs.entry.rename': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
 
+  // A vault's trash: ops::trash (models/trash.ts). The codes trash_empty and trash_keep_less ask for `confirm`.
+  'trash.list': WsContract['trash.list']
+  'trash.restore': WsContract['trash.restore']
+  'trash.empty': WsContract['trash.empty']
+  'trash.keep.get': WsContract['trash.keep.get']
+  'trash.keep.set': WsContract['trash.keep.set']
+
   // What stays on the server's disk (S3 vaults).
   'fs.keep.set': WsContract['fs.keep.set']
   'fs.keep.clear': WsContract['fs.keep.clear']
