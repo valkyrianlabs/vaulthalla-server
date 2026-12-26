@@ -59,6 +59,14 @@ public:
     static void replace(RemoteRef remote, const std::vector<FilePtr>& files, const std::string& source);
     static void upsert(pqxx::work& txn, RemoteRef remote, const vh::sync::model::RemoteObject& object);
     static void upsertFile(RemoteRef remote, const FilePtr& file, const std::string& source = "manifest");
+    // opaque_v1 rows that say no generation (a listing's) and were proven to be the given files' objects. Rows whose object
+    // changed meanwhile stay as they are. Returns how many were completed.
+    struct Known {
+        std::string object_key;
+        std::optional<std::string> etag;   // as the row has it
+        FilePtr file;                      // whose content it is
+    };
+    static uint64_t completeGenerations(RemoteRef remote, const std::vector<Known>& known);
     static void upsertEventFile(RemoteRef remote, const FilePtr& file);
     static void deleteKey(RemoteRef remote, const std::filesystem::path& key);
     static void deleteEventKey(RemoteRef remote, const std::filesystem::path& key, const std::optional<std::string>& sequencer);

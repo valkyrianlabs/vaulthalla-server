@@ -560,7 +560,40 @@ void Cloud::initBins() {
     }
     s3Files = uMap2Vector(s3Map);
     loadLocalBins();
+    regainGenerations();
     event->heartbeat();
+}
+
+void Cloud::regainGenerations() {
+    if (!opaque) return;
+    using Index = db::query::sync::RemoteObjectIndex;
+    std::vector<Index::Known> known;
+    for (const auto& [key, R] : s3Map) {
+        if (!R || !R->encryption_iv.empty() || !R->remote_etag) continue;
+        const auto it = localMap.find(key);
+        if (it == localMap.end()) continue;
+        const auto& L = it->second;
+        // The object both sides last agreed on (its ETag), as large as this content is sealed.
+        const auto* base = baselineFor(L->id);
+        if (!base || !base->content_hash || !L->content_hash || !vault::content::isVhf1(L->encryption_iv) ||
+            !model::holdsGeneration(*L, *R, base) ||
+            R->size_bytes != vault::content::sealedSizeOf(L->size_bytes, L->encryption_iv))
+            continue;
+        known.push_back({cloudEngine()->objectKeyOf(*L), R->remote_etag, L});
+    }
+    if (known.empty()) return;
+    const auto completed = Index::completeGenerations(remote().ref(), known);
+    if (!completed) return;
+    for (const auto& k : known) {
+        auto& R = *s3Map.at(vh::fs::model::makeAbsolute(k.object_key).u8string());
+        R.size_bytes = k.file->size_bytes;
+        R.content_hash = k.file->content_hash;
+        R.encryption_iv = k.file->encryption_iv;
+        R.encrypted_with_key_version = k.file->encrypted_with_key_version;
+    }
+    remote().markRemoteIndexRebuilt();
+    log::Registry::sync()->info("[CloudSync] Vault {}: the index says again which content {} object(s) of remote {} hold; "
+                                "an earlier listing had left that out", vaultId(), completed, remote().row().name);
 }
 
 void Cloud::initPreviewBins() {

@@ -150,6 +150,10 @@ namespace vh::sync {
         void loadRemovedKeys();
         // opaque_v1: re-keys localMap and s3Map by object key and binds remote rows to their files (see `opaque`).
         void keyByObjectUid();
+        // opaque_v1 rows a full listing left without a generation, for objects proven to be a file's current content: the
+        // index says so again, and the manifest published next names them. Without that nothing but this server's own
+        // database could tell which content an object holds.
+        void regainGenerations();
         // opaque_v1: foreign keys of a listing or an event scope, reported or imported (see `opaque`).
         void handleForeignObjects(const std::vector<std::string>& keys);
 
