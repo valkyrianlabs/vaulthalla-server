@@ -53,12 +53,36 @@ least `trash::kFloor` (1 h) whatever the setting says, since sync itself replace
   read stops the migration before the cutover.
 - What sync takes away (`cause` sync) sends no DELETE when the index has no object, and stays out of the manifest: another
   writer's root had it gone already. A Purge by another writer turns our row into such a one (`Trash::keepHere`).
+- Two writers of one bucket describe a trashed file in the same words, the head's: when, by whom, from where
+  (`ManifestApply::adoptTrashRecord`; `trashed_by_name` holds the other server's account). Otherwise each would publish its own
+  words over the other's in turn while the file waits. The wait itself (`held_since`) stays each server's own.
 
 ## Repeated saves
 
 `thin_trashed_saves`, run in the transaction of each trash row a program made: when the row before it was a program's too and
 came less than an hour after the one before that, it goes (`superseded`). So one an hour and the newest stay, at most about 26
 a day per path. What a person does (console, `vh`, Desktop, uploads) is never thinned.
+
+## Replaced content (migration 210)
+
+- When a content takes another's place, `recovery::local::versions::retain` keeps the old one: as a version where local
+  versioning is on, else as a trash row (`trash::Replaced`). Every writer goes through it. The row has `content_of` (the file's
+  uid) and no `object_uid`: no object is its own, manifests and linked servers don't see it, and passes delete nothing for it
+  in a bucket (`Trash::finishContent` ends it).
+- When only the bucket had the old content, the row has no blob until the file's next upload would take the object's place;
+  `keepBeforeOverwrite` fetches it first, and so does the layout migration (`fetchReplaced`). In a bucket that keeps object
+  versions there is no row then: the bucket holds it.
+- Restored, it becomes a file of its own beside the one that goes on (new uid, sealed anew), or with `in_place` goes back
+  into it through `Filesystem::createFile`, whose own old content is kept in turn. `in_place` needs Overwrite.
+- What a person confirmed (`asked`: console, Desktop, a restore) is never thinned; the rest follows "Repeated saves".
+- `content_facts` (`vault::facts`): per sealed generation a fingerprint of the plain content and the file's own modification
+  date. The fingerprint is keyed BLAKE2b under a key from the vault key, over the generation and the content's BLAKE2b-256, so
+  the database doesn't even show which files are equal. Rows without one (older contents) are "not known", never "different".
+- `fs.replace.check` (`ops::replace`) answers what the window says. A client sends the digest of its file only where
+  `comparable` says a content of that size is known; whether it is the same is told only to who may read the file. `older`
+  compares the two files' own dates and is false when either isn't known. It never uses the time of an upload.
+- The console asks once per upload (`web/src/features/files/upload/replace.ts`), sends `if_match` + `confirmed`, and falls back
+  to refusing taken names when the check can't be had. Share links are not asked: shares never replace.
 
 ## Low disk
 
@@ -78,5 +102,5 @@ had (from the mirrored vault document) and gives what waits all of it again.
 
 ## Tests
 
-`TrashTest` (`test_trash.cpp`), the trash cases in `VaultBucketsTest`, `ManifestApplyDb`, `Mirror*DbTest`,
+`TrashTest` (`test_trash.cpp`), `ReplaceTest` (`test_replace.cpp`), `web/tests/e2e/{trash,replace}.spec.ts`, the trash cases in `VaultBucketsTest`, `ManifestApplyDb`, `Mirror*DbTest`,
 `models_trash.cpp`, `web/src/models/trash.test.ts`. In a test, `versioned::trashTimeIsOver(vault)` ends every wait.

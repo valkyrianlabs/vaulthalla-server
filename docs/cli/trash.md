@@ -29,7 +29,7 @@ What goes into the trash, what a full disk changes, and what buckets charge: [Th
 
 ## Commands
 
-::docs-table[vh trash]{#vh-trash-commands kind="commands" from="cli:trash" complete}
+::docs-table[vh trash]{#vh-trash-commands kind="commands" from="cli:trash" keep="list:args,empty:args,keep:args" complete}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
 | `list` | `<vault> [path]` | `ls` | read | What is in a vault's trash, the newest first: who deleted it, how much time it has left, and where its content is. |
@@ -54,15 +54,19 @@ this server: in a bucket (with the price of downloading it, when prices are know
 
 ## `vh trash restore`
 
-::usage[vh trash restore <vault> <id>... [--owner id|name] [--json]]
+::usage[vh trash restore <vault> <id>... [--owner id|name] [--in-place] [--json]]
 
 Folders that are gone are made again. If another file has the name by now, the restored one comes back beside it, as
 `name (restored).ext`. Nothing is replaced. Exit status `1` when a file could not be restored.
+
+What a file held before it was replaced ("old content" in the listing) comes back beside the file too. With `--in-place` it
+goes back into the file, and what that holds now goes into the trash.
 
 ::docs-table[vh trash restore]{kind="options" from="cli:trash restore" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | The vault owner; needed when a vault name isn't unique. |
+| `--in-place` |  | `flag` |  | Put replaced content back into its file. |
 | `--json` |  | `flag` |  | Print the result as JSON (the ws shapes). |
 
 ## `vh trash empty`

@@ -53,21 +53,23 @@ BYPASS_RE = re.compile(r"session_replication_role|DISABLE\s+TRIGGER|TRUNCATE\s+(
 # Every SQL writer of files_trashed in core/src, per file, and what it logs on a core vault.
 TRASH_WRITERS: dict[str, dict[str, int]] = {
     # mark_file_trashed: the trash statement (with the entry's delete, folded into one `trash` row);
-    # mark_trashed_file_deleted_by_*: `purge`; thin_trashed_saves: this server's bookkeeping, nothing.
-    "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 1, "UPDATE": 3},
+    # mark_trashed_file_deleted_by_*: `purge`; thin_trashed_saves: this server's bookkeeping, nothing;
+    # trash_replaced_content (what a file held before, no object_uid): this server's own, nothing.
+    "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 2, "UPDATE": 3},
     # The trash's own clock and content (held_since, emptied_*, blob_id, cause): nothing, no other server's state depends
     # on them; the content's new seal when a vault held here got it from its core, and the wait that starts again when this
     # server takes the vault over (takeCharge): under markMirrorLocal. bringBack ends
     # the row after the live file is back under its uid: `restore`.
-    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 10},
+    # finishRestored ends replaced content (no object_uid): nothing.
+    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 12},
     # cutover (a waiting file's object was re-sealed for the new layout): its generation, nothing logged.
     "core/src/db/query/vault/LayoutMigration.cpp": {"UPDATE": 1},
     # finish (every bucket of the vault has deleted the object): `purge`.
     "core/src/db/query/sync/TrashPurge.cpp": {"UPDATE": 1},
     # markRemoteFileAsTrashed (the S3 gateway's delete of an object it never held as a file): `trash`.
     "core/src/db/query/fs/File.cpp": {"INSERT INTO": 1},
-    # createTrashed (another writer's trashed file): `trash`.
-    "core/src/db/query/sync/ManifestApply.cpp": {"INSERT INTO": 1},
+    # createTrashed (another writer's trashed file), adoptTrashRecord (when and by whom, in that writer's words): `trash`.
+    "core/src/db/query/sync/ManifestApply.cpp": {"INSERT INTO": 1, "UPDATE": 1},
     # The applier's restore (the trash row ends with the live file back under its uid): `restore`.
     "core/src/sync/vault_manifest/Applier.cpp": {"UPDATE": 1},
     # The mirror's log applier (db::query::mirror::ApplyRows): the core's trash rows (insert), their changes (update)

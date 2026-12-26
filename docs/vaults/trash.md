@@ -33,6 +33,9 @@ kept on this server and in every bucket of the vault, encrypted as before, and y
 - Files you delete in the console, with `vh`, in Vaulthalla Desktop, in Finder or through the mounted drive, and files
   deleted through the S3 gateway.
 - Files that another file replaces when it is renamed over them, as most editors do when they save.
+- What a file held before something replaced its content: an upload over it, a save through the mounted drive, a write
+  through the S3 gateway, `vh fs put --overwrite`, or sync bringing a newer one from a bucket. In a vault with
+  [local versioning](/vaults/recovery) the old content becomes an earlier version instead.
 - Files that sync takes away here because they are gone from the bucket.
 
 Folders and links are not kept: restoring a file makes its folders again.
@@ -58,6 +61,29 @@ When the content is no longer on this server, the listing says what a restore ta
 - **Archived** (Glacier Flexible Retrieval, Deep Archive): the file is back at once, but its content has to be
   restored in the bucket before it opens. That takes hours and is billed. See
   [Storage tiers](/vaults/s3-r2-vaults#storage-tiers).
+
+### Earlier Content Of A File
+
+When the content of a file was replaced, the trash shows the old one as "old content" with the same time left. You can:
+
+- **Put it back** into the file (`vh trash restore <vault> <id> --in-place`). What the file holds now goes into the trash in
+  turn. This needs the permission to overwrite the file.
+- **Restore it beside** the file, as `name (restored).ext`.
+
+## Uploading Over A File
+
+When you upload a file to the web console and its name is taken, you are asked once for all files:
+
+- **Replace** puts the new content into the file that is here. The old content goes into the trash.
+- **Keep both** uploads the new one as `name (2).ext`.
+- **Cancel** uploads nothing.
+
+The question says what is known: that a file has the same content as the one here, so there is nothing to upload; that it is
+the content of an earlier version or of something in the trash, and from when; or that your file was changed before the one
+that is here. That last one is only a warning, and it needs the modification date of both files. Files uploaded by older
+versions, by the mounted drive or through the S3 gateway have none.
+
+Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
 
 ## How Long Files Stay
 

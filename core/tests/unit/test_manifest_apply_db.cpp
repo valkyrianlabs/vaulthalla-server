@@ -1131,6 +1131,51 @@ TEST_F(ManifestApplyDb, WithAnotherWriterATrashIsPurgedWithoutARemoteDelete) {
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")) << "restored here too";
 }
 
+// Found by the drill once files stayed in the trash: each writer had its own time and account for the same delete, so
+// each pass of either published its own words over the other's. Both keep the head's.
+TEST_F(ManifestApplyDb, AFileInBothWritersTrashIsDescribedAsTheHeadSays) {
+    seed();
+    share();
+    const mf::Trashed said{"2026-11-15T00:00:00Z", "somebody there", std::nullopt};
+    const auto trashThere = [&](mf::Content& c, const std::string& name) {   // as the other writer's collector says it
+        auto& e = at(c, name);
+        mf::Entry t;
+        t.uid = e.uid;
+        t.kind = e.kind;
+        t.parent = e.parent;
+        t.name = e.name;
+        t.size = e.size;
+        t.object = e.object;
+        t.versions = e.versions;
+        t.trashed = mf::Trashed{said.at, said.by, "/Docs/" + name};
+        e = t;
+    };
+    const auto expectSettled = [&](const std::string& name) {
+        const auto epoch = head().acceptance.epoch;
+        const auto here = db::query::sync::Manifest::collect(remoteOf(id()));
+        const auto* e = byName(here, name);
+        ASSERT_TRUE(e && e->trashed);
+        EXPECT_EQ(*e->trashed, (mf::Trashed{said.at, said.by, "/Docs/" + name}));
+        EXPECT_FALSE(service->publishIfChanged()) << "nothing to say about " << name;
+        EXPECT_EQ(head().acceptance.epoch, epoch);
+    };
+
+    auto theirs = head().content;   // deleted there, applied here
+    trashThere(theirs, "report.pdf");
+    (void)publishAs(theirs, "another-node", true);
+    ASSERT_TRUE(service->applyRemote());
+    expectSettled("report.pdf");
+
+    theirs = head().content;   // deleted there and here, before either heard of the other's
+    trashThere(theirs, "notes.txt");
+    fs::Filesystem::remove(v.engine->vaultPathToFusePath("/Docs/notes.txt"), superUser->id);
+    (void)publishAs(theirs, "another-node", true);
+    ASSERT_TRUE(service->applyRemote());
+    expectSettled("notes.txt");
+    EXPECT_EQ(count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND held_since > NOW() - INTERVAL '1 hour'", id()), 2)
+        << "the time here runs from when it came into this trash, not from the other writer's date";
+}
+
 // Remote-only files (no local bytes, as under cache) after an applied move and an applied content replacement: the
 // next read hydrates the right object at the right place.
 // Found by the drill: a file whose group is unset (NULL) collects as owner {uid, 0}, and the attribute write's

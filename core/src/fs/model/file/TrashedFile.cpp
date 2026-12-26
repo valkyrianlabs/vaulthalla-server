@@ -27,6 +27,7 @@ Trashed::Trashed(pqxx::row_ref row)
       backing_path(row["backing_path"].as<std::string>()),
       trashed_at(timeOf(row, "trashed_at").value_or(0)),
       trashed_by(row["trashed_by"].as<std::optional<unsigned int>>().value_or(0)),
+      trashed_by_name(try_get<std::string>(row, "trashed_by_name")),
       deleted_at(timeOf(row, "deleted_at")),
       size_bytes(row["size_bytes"].as<uint64_t>()),
       held_since(timeOf(row, "held_since").value_or(0)),
