@@ -11,13 +11,13 @@ import { ChevronDownIcon, CloudIcon, HardDriveIcon, VaultIcon, CheckIcon } from 
 import { FileBrowser } from '@/features/files/FileBrowser'
 import { authSource } from '@/features/files/source'
 import { normalizePath, type Entry } from '@/features/files/entries'
-import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 import type { VaultIdentityCheck } from '@/features/vaults/model'
 import { CloudFolder, ServerMark } from '@/features/files/server/ServerMark'
 import type { ServerAction } from '@/features/files/server/ServerSpaceDialog'
 import { canStore, commonStore, STORE_NAME } from '@/models/storedWhere'
 import dynamic from 'next/dynamic'
 
+const IdentityLockState = dynamic(() => import('@/features/vaults/identity/IdentityLock').then(m => m.IdentityLockState), { ssr: false })
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
 const DownloadLinkDialog = dynamic(() => import('@/features/shares/DownloadLinkDialog').then(m => m.DownloadLinkDialog), { ssr: false })
 const RecoveryHistorySheet = dynamic(() => import('@/features/recovery/RecoveryHistorySheet'), { ssr: false })

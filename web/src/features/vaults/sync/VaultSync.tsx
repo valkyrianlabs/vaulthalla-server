@@ -16,11 +16,13 @@ import { isWsError } from '@/lib/ws/errors'
 import { STATS_POLL_MS, useCurrentVault } from '@/features/vaults/VaultShell'
 import { realTimestamp } from '@/features/vaults/model'
 import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/vaults/syncPolicy'
-import { RequestGuardrailFields, SyncPolicyFields } from '@/features/vaults/sync/SyncPolicyFields'
 import { Metric, MetricGrid, StatusBadge } from '@/features/vaults/overview/blocks'
 import type { PricingStats, SyncHealthStats } from '@/features/vaults/overview/types'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 
+// The form's values are syncFormDefaults, so submitting before these load is safe.
+const SyncPolicyFields = dynamic(() => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.SyncPolicyFields), { ssr: false })
+const RequestGuardrailFields = dynamic(() => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.RequestGuardrailFields), { ssr: false })
 const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
 const SyncProgress = dynamic(() => import('@/features/vaults/progress/SyncProgress'), { ssr: false })
 const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false })

@@ -5,19 +5,8 @@ import { useFormContext, useWatch } from 'react-hook-form'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { SwitchRow } from '@/components/ui/Choice'
 import { formatBytes, formatInt } from '@/lib/format'
-import {
-  BUDGET_FIELDS,
-  BUDGET_PRESETS,
-  CONFLICT_OPTIONS,
-  INTERVAL_CHOICES,
-  LIST_CHOICES,
-  PRESET_OPTIONS,
-  STRATEGY_OPTIONS,
-  hasConflictPolicy,
-  strategiesFor,
-  type BudgetPreset,
-  type SyncFormValues,
-} from '@/features/vaults/syncPolicy'
+import { CONFLICT_OPTIONS, INTERVAL_CHOICES, LIST_CHOICES, PRESET_OPTIONS, STRATEGY_OPTIONS, strategiesFor } from '@/features/vaults/syncChoices'
+import { BUDGET_FIELDS, BUDGET_PRESETS, hasConflictPolicy, type BudgetPreset, type SyncFormValues } from '@/features/vaults/syncPolicy'
 import { cn } from '@/util/cn'
 
 // The sync policy and S3 request guardrails, shared by "New vault" and the Sync & cost tab. Lives inside a

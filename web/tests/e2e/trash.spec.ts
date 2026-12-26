@@ -42,7 +42,7 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
   const state = {
     items,
     keep: {
-      seconds: DAY, setting_seconds: null, server_seconds: DAY, bucket_seconds: DAY, max_bytes: null, limit_bytes: 200 * GIB, warning: null,
+      seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, bucket_seconds: DAY, max_bytes: null, limit_bytes: 200 * GIB, warning: null,
       managed_by: null, ...keepOver,
     } as Record<string, unknown>,
     check: 'Deleted files can be restored from the trash for 24 hours.',
@@ -256,7 +256,7 @@ test('the vault’s time: longer at once, shorter after a question; what the buc
   const sent = await open(page, s, '/vaults/5/settings')
   const select = page.getByLabel('Keep files for')
   await expect(select).toBeVisible()
-  await expect(select.getByRole('option', { name: 'No trash' })).toHaveCount(1)
+  await expect(select.getByRole('option', { name: 'No trash' })).toHaveCount(0)   // the vault has a bucket
   await select.selectOption({ label: '7 days' })
   await expect(page.getByText('Trash setting saved')).toBeVisible()
   expect(s.state.keep.setting_seconds).toBe(7 * DAY)
