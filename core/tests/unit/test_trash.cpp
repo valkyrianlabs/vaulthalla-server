@@ -6,6 +6,7 @@
 #include "../helpers/vault_buckets.hpp"
 
 #include "db/query/fs/Trash.hpp"
+#include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
 #include "ops/Recovery.hpp"
@@ -66,6 +67,14 @@ protected:
             txn.exec("UPDATE files_trashed SET held_since = held_since - $2::interval WHERE vault_id = $1 AND deleted_at IS NULL",
                      pqxx::params{vaultId, interval});
         });
+    }
+    // What a listing (or the bucket's event) notes of an object: its ETag and date, nothing of what is in it.
+    static void listed(const test_support::versioned::CloudVault& v, const std::string& key) {
+        const auto object = v.bucket->current(key);
+        ASSERT_TRUE(object) << key;
+        const auto row = std::make_shared<fs::model::File>(key, object->body.size(), object->last_modified);
+        row->remote_etag = object->etag;
+        db::query::sync::RemoteObjectIndex::upsertFile(v.engine->onlyRemote().ref(), row, "list_objects_v2");
     }
     static uint32_t idOf(const uint32_t vaultId, const std::string& path) {
         const auto rows = db::query::fs::Trash::waitingAt(vaultId, path);
@@ -425,6 +434,87 @@ TEST_F(TrashTest, TheEndOfAFileLeavesAnotherFilesObjectAlone) {
     EXPECT_EQ(body(v.engine, "/a.txt"), "three");
     run<sync::Cloud>(v.engine);
     EXPECT_TRUE(v.bucket->current("a.txt"));
+}
+
+// Deleted before it was ever sent: what comes to the bucket under its name later is somebody else's.
+TEST_F(TrashTest, AnObjectThatCameAfterTheDeleteIsNotTheTrashedFiles) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    put(v.engine, "/a.txt", "mine");
+    del(v.engine, "/a.txt");
+    (void)v.bucket->seed("a.txt", std::string("theirs"));
+    run<sync::Cloud>(v.engine);
+    EXPECT_TRUE(db::query::fs::File::getFileByPath(v.id(), "/a.txt")) << "it is hidden";
+    age(v.id(), "2 days");
+    run<sync::Cloud>(v.engine);
+    EXPECT_EQ(waiting(v.id()), 0u);
+    EXPECT_TRUE(v.bucket->current("a.txt"));
+}
+
+// Sent and deleted before the bucket was ever listed again: the object is still the file's own, and the file stays deleted.
+// One that came under the name afterwards is not.
+TEST_F(TrashTest, AnObjectSentJustBeforeTheDeleteIsTheFilesOwn) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    for (const auto* p : {"/a.txt", "/b.txt"}) put(v.engine, p, "mine");
+    run<sync::Cloud>(v.engine);
+    for (const auto* p : {"/a.txt", "/b.txt"}) del(v.engine, p);
+    v.bucket->setNow(std::time(nullptr) + 60);
+    (void)v.bucket->seed("b.txt", std::string("theirs"));
+    run<sync::Cloud>(v.engine);   // from the index, which doesn't know of it yet
+    EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), "/a.txt")) << "a deleted file came back";
+    age(v.id(), "2 days");
+    run<sync::Cloud>(v.engine);
+    EXPECT_EQ(waiting(v.id()), 0u);
+    EXPECT_FALSE(v.bucket->current("a.txt"));
+    EXPECT_TRUE(v.bucket->current("b.txt")) << "somebody else's object";
+    EXPECT_TRUE(db::query::fs::File::getFileByPath(v.id(), "/b.txt"));
+    EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), "/a.txt"));
+}
+
+// Edited after it was sent, then deleted: the bucket's older content is its own too, and doesn't come back as a file.
+TEST_F(TrashTest, AnOlderContentInTheBucketIsTheFilesOwn) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    put(v.engine, "/a.txt", "one");
+    run<sync::Cloud>(v.engine);
+    put(v.engine, "/a.txt", "two");
+    del(v.engine, "/a.txt");
+    run<sync::Cloud>(v.engine);
+    EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), "/a.txt"));
+    age(v.id(), "2 days");
+    run<sync::Cloud>(v.engine);
+    EXPECT_EQ(waiting(v.id()), 0u);
+    EXPECT_FALSE(v.bucket->current("a.txt"));
+}
+
+// The same, seen by a listing while both wait.
+TEST_F(TrashTest, AListingTellsWhoseTheObjectIsWhileTheFileWaits) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    for (const auto* p : {"/a.txt", "/b.txt"}) put(v.engine, p, "mine");
+    run<sync::Cloud>(v.engine);
+    for (const auto* p : {"/a.txt", "/b.txt"}) del(v.engine, p);
+    v.bucket->setNow(std::time(nullptr) + 60);
+    (void)v.bucket->seed("b.txt", std::string("theirs"));
+    for (const auto* key : {"a.txt", "b.txt"}) listed(v, key);
+    run<sync::Cloud>(v.engine);
+    EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), "/a.txt")) << "a deleted file came back";
+    EXPECT_TRUE(db::query::fs::File::getFileByPath(v.id(), "/b.txt")) << "somebody else's file is hidden";
+}
+
+TEST_F(TrashTest, AnArchivedOnlyCopyHoldsUpAFileOfItsNameAndSaysWhy) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    put(v.engine, "/a.txt", "one");
+    run<sync::Cloud>(v.engine);
+    ASSERT_TRUE(sfs::remove(db::query::fs::File::getFileByPath(v.id(), "/a.txt")->backing_path));
+    del(v.engine, "/a.txt");
+    db::Transactions::exec("test_trash::archived", [&](pqxx::work& txn) {
+        txn.exec("UPDATE remote_object_index SET storage_class = 'DEEP_ARCHIVE' WHERE vault_id = $1", pqxx::params{v.id()});
+    });
+    put(v.engine, "/a.txt", "two");
+    try {
+        trash::keepBeforeOverwrite(*v.engine, v.engine->onlyRemote(), "/a.txt");
+        FAIL() << "the only copy would be written over";
+    } catch (const std::exception& e) {
+        EXPECT_NE(std::string(e.what()).find("vh trash empty"), std::string::npos) << e.what();
+    }
 }
 
 // ---- sync, programs, room ----

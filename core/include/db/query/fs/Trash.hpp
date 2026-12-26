@@ -38,6 +38,9 @@ public:
     [[nodiscard]] static std::vector<uint32_t> thin(pqxx::work& txn, uint32_t vaultId, const std::string& path);
     // Every file that waits gets its full time again (a deleted vault that is restored).
     static void restartWait(uint32_t vaultId);
+    // Before this server's copy of another server's vault becomes its own (a switch, a take over, a detach): the time that
+    // server had set is the vault's from now on, and every file that waits gets it in full.
+    static void takeCharge(pqxx::work& txn, uint32_t vaultId);
     // Ends the wait of these; the ones that still waited.
     static std::vector<uint32_t> empty(const std::vector<uint32_t>& ids, Why why);
     static std::vector<uint32_t> empty(pqxx::work& txn, const std::vector<uint32_t>& ids, Why why);

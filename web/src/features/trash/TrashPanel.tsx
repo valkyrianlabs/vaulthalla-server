@@ -70,11 +70,7 @@ const Body = ({ vaultId, keep }: { vaultId: number; keep: TrashKeep }) => {
   }
 
   if (keep.managed_by)
-    return (
-      <p className="text-fg-muted text-sm">
-        The server “{keep.managed_by}” is in charge of this vault, and decides how long its trash keeps files.
-      </p>
-    )
+    return <p className="text-fg-muted text-sm">{keep.managed_by}.</p>
   return (
     <div className="space-y-3">
       <Field

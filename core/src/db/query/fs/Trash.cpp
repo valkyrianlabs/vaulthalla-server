@@ -108,6 +108,23 @@ void Trash::restartWait(const uint32_t vaultId) {
     });
 }
 
+void Trash::takeCharge(pqxx::work& txn, const uint32_t vaultId) {
+    const auto held = txn.exec("SELECT (vault_state #>> '{recovery,trash_keep_seconds}')::bigint FROM mirror_vault "
+                               "WHERE vault_id = $1 AND role IN ('mirror', 'orphaned')", pqxx::params{vaultId});
+    if (held.empty()) return;
+    const auto seconds = held[0][0].as<std::optional<int64_t>>();
+    if (seconds)
+        txn.exec("INSERT INTO vault_recovery_policy (vault_id, trash_keep_seconds) VALUES ($1, $2) "
+                 "ON CONFLICT (vault_id) DO UPDATE SET trash_keep_seconds = EXCLUDED.trash_keep_seconds, "
+                 "  updated_at = CURRENT_TIMESTAMP", pqxx::params{vaultId, *seconds});
+    else
+        txn.exec("UPDATE vault_recovery_policy SET trash_keep_seconds = NULL WHERE vault_id = $1", pqxx::params{vaultId});
+    mirror::Log::markMirrorLocal(txn);
+    txn.exec(fmt::format("UPDATE files_trashed t SET held_since = CURRENT_TIMESTAMP WHERE t.vault_id = $1 AND {}", trash_detail::kWaits),
+             pqxx::params{vaultId});
+    txn.exec("SELECT set_config('vh.mirror_local', '', true)");   // the rest of the transaction is the caller's
+}
+
 std::vector<uint32_t> Trash::empty(const std::vector<uint32_t>& ids, const Why why) {
     return Transactions::exec("Trash::empty", [&](pqxx::work& txn) { return empty(txn, ids, why); });
 }

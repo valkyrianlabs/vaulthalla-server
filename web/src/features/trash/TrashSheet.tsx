@@ -126,7 +126,7 @@ export default function TrashSheet({ vault, onClose }: { vault: { id: number; na
         title={`Trash of ${vault.name}`}
         description={
           !keep ? 'Deleted and replaced files, until their time is over.'
-          : managed ? `The server “${managed}” is in charge of this vault, and of its trash.`
+          : managed ? `${managed}.`
           : keep.seconds === 0 ? 'This vault has no trash: a deleted file is gone with the next sync.'
           : `A deleted or replaced file stays here for ${keepText(keep.seconds)}, then it is gone for good.`
         }

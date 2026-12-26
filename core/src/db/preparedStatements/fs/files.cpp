@@ -57,7 +57,8 @@ void vh::db::Connection::initPreparedFiles() const {
                "  SELECT fs.*, f.size_bytes AS bytes, f.object_uid, f.mime_type, f.content_hash, f.encryption_iv, "
                "         f.encrypted_with_key_version, "
                // Where objects lie under their files' names: the one that is there now. The name can be used again.
-               "         (SELECT i.etag FROM remote_object_index i JOIN s3 ON s3.vault_id = i.vault_id "
+               "         (SELECT COALESCE(i.etag, 'iv:' || NULLIF(i.encryption_iv, ''), 'hash:' || i.content_hash, '') "
+               "          FROM remote_object_index i JOIN s3 ON s3.vault_id = i.vault_id "
                "          WHERE i.vault_id = fs.vault_id AND s3.storage_layout <> 'opaque_v1' "
                "            AND i.object_key = ltrim(fs.path, '/') ORDER BY i.id LIMIT 1) AS remote_etag "
                "  FROM fs_entry fs JOIN files f ON f.fs_entry_id = fs.id "

@@ -34,7 +34,9 @@ void freeContent(const recovery::store::VaultRef& vault, const std::vector<uint3
                               const fs::model::File& indexed);
 
 // Whether a pass has to delete the file's object in this bucket. No, when it isn't there any more, or when what is there
-// is another file's: one live at that name, or one trashed after it (whose own end deletes it).
+// is another file's: one live at that name, one trashed after it (whose own end deletes it), or one that somebody else put
+// there. Where objects lie under their files' names the bucket is asked (one HEAD): the index can be older than that.
+// Throws when the bucket doesn't say.
 [[nodiscard]] bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote& remote,
                                      const fs::model::file::Trashed& file, const std::string& key);
 

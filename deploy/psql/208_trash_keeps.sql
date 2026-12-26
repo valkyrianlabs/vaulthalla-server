@@ -10,8 +10,9 @@
 --   emptied_at/why  the end of its wait: from then on it can't be restored, and passes delete it from the vault's
 --                   buckets. time | person | room (space ran out) | superseded (a later save of the same file waits).
 --                   deleted_at is set when that is done everywhere.
---   remote_etag     path-named buckets: the object the bucket had under the file's name when it was deleted. The name can
---                   be in use again, and then the object may be another file's.
+--   remote_etag     path-named buckets: the object the bucket had under the file's name when it was deleted; null: none. Its
+--                   ETag, or before a listing gave one: iv:<its generation>, hash:<its content hash> or nothing known ('').
+--                   The name can be in use again, and then the object may be another file's.
 --   the rest        what the file's rows said of it, so that a restore brings all of it back. Null on older rows, except
 --                   what the bucket index knows.
 --
@@ -63,7 +64,7 @@ BEGIN
     SET encryption_iv              = i.encryption_iv,
         encrypted_with_key_version = i.encrypted_with_key_version,
         content_hash               = i.content_hash,
-        remote_etag                = CASE WHEN o.opaque THEN NULL ELSE i.etag END
+        remote_etag                = CASE WHEN o.opaque THEN NULL ELSE COALESCE(i.etag, 'iv:' || NULLIF(i.encryption_iv, ''), 'hash:' || i.content_hash, '') END
     FROM (SELECT s.vault_id, s.storage_layout = 'opaque_v1' AS opaque FROM s3 s) o, remote_object_index i
     WHERE t.vault_id = o.vault_id AND t.deleted_at IS NULL AND i.vault_id = o.vault_id
       AND i.object_key = CASE WHEN o.opaque THEN 'o/' || pg_temp.vh_uid_base32(t.object_uid) ELSE ltrim(t.path, '/') END;

@@ -2410,7 +2410,9 @@ TEST(S3CostSafetyTest, CloudTrashPurgeDeletesRemoteIndexWithoutRemoteOnlyDownloa
 
     auto task = std::make_shared<vh::sync::Cloud>(engine);
     task->startTask();
+    fake->head_response.emplace().emplace("ETag", "\"remote-before-delete\"");   // the bucket says it is still this object
     task->removeTrashedFiles();
+    fake->head_response.reset();
     ASSERT_NE(vh::sync::model::Event::Status::ERROR, task->event->status);
     task->initBins();
     task->sync();

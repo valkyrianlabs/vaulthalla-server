@@ -31,6 +31,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "fs/ops/file.hpp"
 #include "fs/model/File.hpp"
+#include "ops/Trash.hpp"
 #include "ops/VaultLayout.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/vault.hpp"
@@ -318,6 +319,34 @@ TEST_F(LayoutMigrationTest, LayoutMigrationVersionedBucketCarriesEveryVersionAnd
 
 // LayoutMigrationCost: with MD5 ETags (no read-back beyond the sample), the requests and bytes the run sent are the
 // estimate's, exactly.
+// Files in the trash whose content only the bucket has: restorable after the cutover as before it, also when another file
+// has the name by now. One nobody can read stops the migration.
+TEST_F(LayoutMigrationTest, LayoutMigrationKeepsWhatWaitsInTheTrash) {
+    const auto v = legacyVault();
+    for (const auto* p : {"/a.txt", "/b.txt"}) write(v, p, std::string("first ") + p);
+    (void)pass(v);
+    for (const auto* p : {"/a.txt", "/b.txt"}) {
+        evict(v, p);
+        remove(v, p);
+    }
+    write(v, "/b.txt", "second");
+    const auto done = migrate(v);
+    ASSERT_EQ(done.state, lm::State::CutOver) << done.error.value_or("");
+    const auto engine = runtime::Deps::get().storageManager->getEngine(v.id());
+    const auto items = ops::trash::list(superUser, v.id()).items;
+    ASSERT_EQ(items.size(), 2u);
+    for (const auto& item : items) {
+        EXPECT_EQ(item.content, "bucket") << item.path;
+        const auto back = ops::trash::restore(superUser, v.id(), {item.id}).files.at(0);
+        ASSERT_FALSE(back.error) << *back.error;
+        const auto file = db::query::fs::File::getFileByPath(v.id(), *back.restored_to);
+        ASSERT_TRUE(file);
+        const auto reader = engine->openPlaintextReader(file, {.remote = storage::RemoteFetchPolicy::Hydrate});
+        EXPECT_EQ(str(storage::readAll(*reader, 1 << 20)), "first " + item.path);
+    }
+    EXPECT_EQ(readLocal(v, "/b.txt"), "second");
+}
+
 TEST_F(LayoutMigrationTest, LayoutMigrationCostMatchesThePreflight) {
     auto v = legacyVault();
     write(v, "/x.bin", std::string(200'000, 'x'));

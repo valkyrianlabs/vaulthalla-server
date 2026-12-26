@@ -33,7 +33,7 @@ struct Trashed {
     bool by_program{};
     std::optional<int64_t> blob_id{};          // its content on this server (recovery_blob)
     std::optional<std::time_t> emptied_at{};   // it can't be restored any more; its buckets are being cleaned
-    std::optional<std::string> remote_etag{};  // the object a path-named bucket had under its name
+    std::optional<std::string> remote_etag{};  // the object a path-named bucket had under its name (208_trash_keeps.sql)
 
     // What its rows said. `encryption_iv` without a value: not known.
     std::optional<std::string> encryption_iv{}, content_hash{}, mime_type{};

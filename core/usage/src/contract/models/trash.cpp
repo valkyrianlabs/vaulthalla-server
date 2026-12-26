@@ -14,8 +14,8 @@ std::vector<WsModel> trashModels() {
          uinteger("server_seconds"),
          uinteger("least_seconds").desc("Less can't be set in this vault."),
          str("warning").nullable().desc("What the time means for the vault's files, when it is less than a day."),
-         str("managed_by").nullable().desc("Another server is in charge of the vault and of its trash: nothing can be restored, "
-                                           "emptied or set here.")}));
+         str("managed_by").nullable().desc("A sentence without its full stop, when another server is in charge of the vault and of its "
+                                           "trash: nothing can be restored, emptied or set here.")}));
 
     out.push_back(model("TrashItem",
         "A file in the trash (ops::trash::toJson(Listing)).",

@@ -41,7 +41,16 @@ least `trash::kFloor` (1 h) whatever the setting says, since sync itself replace
 - An object isn't touched while its file waits. Opaque: `o/<uid>` stays. Path-named: an index row of a waiting file is
   hidden from the planner (`Cloud::hideTrashed`), so it is neither downloaded nor treated as new; before another file is
   uploaded under the name, content only the bucket has is fetched (`keepBeforeOverwrite`; if that fails the upload waits).
-  At the end `hasObjectToDelete` asks whether the object there is still this file's.
+  At the end `hasObjectToDelete` asks the bucket (one HEAD per path-named delete) whether the object there is still this
+  file's, because the index can be older than what another client put there; if it isn't, it stays and the index is corrected.
+- Whose object it is, path-named (`isObjectOf`): `files_trashed.remote_etag` notes the object at the delete: its ETag; before a
+  listing gave one (every own upload) `iv:<generation>` or `hash:<content hash>` of what was sent; null when nothing was there.
+  It is the object's own identity, not the file's: a file edited after its upload has a newer generation than its object.
+  An object that doesn't match is somebody else's; one that can't be compared is, when it is from after the delete.
+- An upload whose name still has archived content only the bucket has waits, and its error says how to go on.
+- The layout migration (`migrate-layout`) re-seals what waits in the bucket only like a live file's object, under the trashed
+  file's uid also when the name is in use (`giveToTrashed`), indexes it and moves the row to the new generation. One it can't
+  read stops the migration before the cutover.
 - What sync takes away (`cause` sync) sends no DELETE when the index has no object, and stays out of the manifest: another
   writer's root had it gone already. A Purge by another writer turns our row into such a one (`Trash::keepHere`).
 
@@ -64,6 +73,8 @@ frees only from its own vault, a full disk from every vault on it.
 The server in charge decides. Its `purge` and `restore` arrive by the log; a held copy always holds content, never expires,
 never makes room, and `ops::trash` refuses to change it (`read_only`, `managed_by`). The housekeeping columns are this
 server's own: they write no log row, and pass the held-vault backstop under `Log::markMirrorLocal`.
+When the copy becomes this server's own vault (take over, switch, detach), `Trash::takeCharge` sets the time the other server
+had (from the mirrored vault document) and gives what waits all of it again.
 
 ## Tests
 

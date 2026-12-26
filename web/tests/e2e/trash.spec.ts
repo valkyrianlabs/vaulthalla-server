@@ -191,8 +191,8 @@ test('deleting in Files says how long it can be undone, and with no trash that i
 })
 
 test('a copy of another server’s vault only shows its trash', async ({ page }) => {
-  const { sheet } = await openTrash(page, server(full(), { managed_by: 'north' }))
-  await expect(sheet).toContainText('“north” is in charge')
+  const { sheet } = await openTrash(page, server(full(), { managed_by: 'This vault is a copy of another server’s. That server decides' }))
+  await expect(sheet).toContainText('This vault is a copy of another server’s. That server decides.')
   await expect(sheet.getByRole('button', { name: 'Restore' })).toHaveCount(0)
   await expect(sheet.getByRole('checkbox')).toHaveCount(0)
   await expect(sheet.getByRole('button', { name: /Empty/ })).toHaveCount(0)

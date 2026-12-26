@@ -17,6 +17,8 @@
 #include "trash/Hold.hpp"
 #include "vault/model/Vault.hpp"
 
+#include <fmt/format.h>
+
 #include <algorithm>
 #include <filesystem>
 #include <functional>
@@ -24,6 +26,7 @@
 #include <mutex>
 #include <optional>
 #include <ranges>
+#include <stdexcept>
 
 namespace vh::trash {
 
@@ -90,14 +93,72 @@ void expire(const storage::Engine& engine) {
         makeRoomOnDisk(engine, std::min<uintmax_t>(disk.capacity / 20, kLowDisk));
 }
 
+namespace purge_detail {
+
+// What a trash row says of the object that was under the file's name (files_trashed.remote_etag).
+struct NotedObject {
+    std::string etag, iv, hash;   // at most one of them
+};
+
+NotedObject notedObject(const std::string& text) {
+    if (text.starts_with("iv:")) return {.etag = {}, .iv = text.substr(3), .hash = {}};
+    if (text.starts_with("hash:")) return {.etag = {}, .iv = {}, .hash = text.substr(5)};
+    return {.etag = storage::s3::etag::unquoted(text), .iv = {}, .hash = {}};
+}
+
+// Whether an object that shows these is the noted one; nothing when they don't say.
+std::optional<bool> isNoted(const NotedObject& noted, const std::string& etag, const std::string& iv,
+                            const std::optional<std::string>& hash) {
+    if (!noted.etag.empty() && !etag.empty()) return noted.etag == storage::s3::etag::unquoted(etag);
+    if (!noted.iv.empty() && !iv.empty()) return noted.iv == iv;
+    if (!noted.hash.empty() && hash && !hash->empty()) return noted.hash == *hash;
+    return std::nullopt;
+}
+
+}
+
 bool isObjectOf(const storage::CloudEngine& engine, const fs::model::file::Trashed& file, const fs::model::File& indexed) {
-    using storage::s3::etag::unquoted;
+    using namespace purge_detail;
     if (engine.opaqueLayout()) return true;
-    if (file.remote_etag && !file.remote_etag->empty() && indexed.remote_etag)
-        return unquoted(*file.remote_etag) == unquoted(*indexed.remote_etag);
-    // Without either proof (a file from before baselines, an index read from a listing) the name decides, as it always did.
-    if (!file.encryption_iv || file.encryption_iv->empty() || indexed.encryption_iv.empty()) return true;
-    return indexed.encryption_iv == *file.encryption_iv;
+    // Its content is sealed under a generation of its own: the same one is the same object, whatever its ETag.
+    if (file.encryption_iv && !file.encryption_iv->empty() && indexed.encryption_iv == *file.encryption_iv) return true;
+    if (!file.remote_etag) return false;   // nothing was there when it was deleted: somebody else put it there since
+    const auto noted = notedObject(*file.remote_etag);
+    const auto etag = indexed.remote_etag.value_or("");
+    if (const auto same = isNoted(noted, etag, indexed.encryption_iv, indexed.content_hash)) return *same;
+    if (!noted.etag.empty() && file.encryption_iv && !file.encryption_iv->empty() && !indexed.encryption_iv.empty())
+        return false;   // another generation sent from here since
+    // A listing gives an ETag and a date: an object from after the delete took its place.
+    return !noted.etag.empty() || etag.empty() || indexed.updated_at <= file.trashed_at;
+}
+
+namespace purge_detail {
+
+// The index can be older than what another client put under the name since: the object itself says whose it is.
+bool isObjectInBucket(const storage::CloudEngine& engine, const storage::Remote& remote, const fs::model::file::Trashed& file,
+                      const std::string& key) {
+    const auto head = remote.headObjectKeyStrict(key);
+    if (!head) {
+        Index::deleteKey(remote.ref(), key);
+        return false;
+    }
+    if (!head->iv_b64.empty() && file.encryption_iv == head->iv_b64) return true;
+    if (file.remote_etag) {
+        const auto noted = notedObject(*file.remote_etag);
+        // What was sent sealed says its generation, and what was sent with a hash says that: an object without isn't it.
+        if (isNoted(noted, head->etag, head->iv_b64, head->content_hash).value_or(noted.iv.empty() && noted.hash.empty()))
+            return true;
+    }
+    log::Registry::sync()->info("[Trash] Vault {}: trash entry {} is over, and the object under its name in remote {} is not "
+                                "its own any more: it stays", engine.vault->id, file.id, remote.row().name);
+    // The index said it was: it says what a listing would now, and the pass takes that for the new file it is.
+    const auto now = std::make_shared<fs::model::File>(key, head->content_length.value_or(0), std::time(nullptr));
+    now->remote_etag = head->etag;
+    if (!head->archive.storage_class.empty()) now->remote_storage_class = head->archive.storage_class;
+    Index::upsertFile(remote.ref(), now, "event");
+    return false;
+}
+
 }
 
 bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote& remote,
@@ -110,9 +171,11 @@ bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote
     }
     if (!indexed || !isObjectOf(engine, file, *indexed)) return false;
     if (db::query::fs::File::getFileByPath(file.vault_id, file.path)) return false;
-    return std::ranges::none_of(Q::unfinishedAt(file.vault_id, file.path.generic_string()), [&](const auto& other) {
-        return other->id > file.id && isObjectOf(engine, *other, *indexed);
-    });
+    if (std::ranges::any_of(Q::unfinishedAt(file.vault_id, file.path.generic_string()), [&](const auto& other) {
+            return other->id > file.id && isObjectOf(engine, *other, *indexed);
+        }))
+        return false;
+    return isObjectInBucket(engine, remote, file, key);
 }
 
 void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const std::string& path) {
@@ -126,6 +189,11 @@ void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remo
         if (!indexed) indexed = Index::getFile(remote.ref(), path);
         if (!indexed) return;
         if (!isObjectOf(engine, *file, *indexed)) continue;
+        if (storage::s3::archive::fromIndex(indexed->remote_storage_class, indexed->remote_restore_status).blocksRead())
+            throw std::runtime_error(fmt::format(
+                "{} is not uploaded yet: in remote {} it would take the place of a file in the trash whose only copy is archived "
+                "there. It is uploaded once that file has left the trash. To go on now, delete that one for good (vh trash empty "
+                "{} {}), or rename this one", path, remote.row().name, engine.vault->id, file->id));
         engine.fetchTrashed(remote, *file);
         log::Registry::storage()->info("[Trash] Vault {}: the content of trash entry {} came to this server: another file takes "
                                        "its name in the bucket", engine.vault->id, file->id);

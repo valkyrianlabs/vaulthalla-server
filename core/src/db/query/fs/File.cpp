@@ -297,7 +297,8 @@ void File::markRemoteFileAsTrashed(
                             THEN NULL ELSE $6::uuid END,
                        true, i.etag, i.encryption_iv, i.encrypted_with_key_version, i.content_hash
                 FROM (SELECT 1) one
-                LEFT JOIN LATERAL (SELECT x.etag, x.encryption_iv, x.encrypted_with_key_version, x.content_hash
+                LEFT JOIN LATERAL (SELECT COALESCE(x.etag, 'iv:' || NULLIF(x.encryption_iv, ''), 'hash:' || x.content_hash, '') AS etag,
+                                          x.encryption_iv, x.encrypted_with_key_version, x.content_hash
                                    FROM remote_object_index x WHERE x.vault_id = $1 AND x.object_key = ltrim($2, '/')
                                    ORDER BY x.id LIMIT 1) i ON true
                 WHERE NOT EXISTS (
