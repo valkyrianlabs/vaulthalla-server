@@ -83,8 +83,8 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
     try:
         name = f"vh-test-drill-{secrets.token_hex(4)}"
         s3.create_bucket(name, None)
-        bucket = Bucket(name, s3, s3.endpoint, "AKIAVHHDRILL", secrets.token_hex(16), "aws-s3", "us-east-1")
-        inst = Instance(build, run_id=f"bucketonly_{run_id}", own_tpm=True)
+        bucket = Bucket(name, s3, s3.endpoint, "AKIAVHHDRILL", secrets.token_hex(16), "aws", "us-east-1")
+        inst = Instance(build, run_id=f"bucketonlydrill_{run_id}", own_tpm=True)
         inst.start()
         node = Node(inst, admin, private)
         code, said = node.frame(["api-key", "create", "drill", "--access", bucket.access, "--secret", bucket.secret,
@@ -198,7 +198,7 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
         for key in sent:
             if s3.current(bucket.name, key) and len(s3.current(bucket.name, key).body) > 39 * MB:
                 bucket.admin("purge", b"x", key=key)
-        node.vh("vault", "sync", "reconcile", str(vid))
+        node.vh("vault", "sync", "reconcile", str(vid), "--allow-list-scan")
         end = time.monotonic() + 60
         text = ""
         while time.monotonic() < end and "first 00.bin" not in text:

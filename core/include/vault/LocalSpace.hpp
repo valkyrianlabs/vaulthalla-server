@@ -222,11 +222,11 @@ struct FreeRun {
 // isn't tried again for a day unless its content changed. nullopt: no file of the vault has the setting.
 struct MoveOut {
     std::time_t at{};
-    Count here;              // on this disk when it began, though set to go
-    Count freed;
-    Stays stays;             // of those left: why
-    Count left;              // it didn't get to them, though they may go
-    std::optional<std::string> stopped;
+    Count here{};            // on this disk when it began, though set to go
+    Count freed{};
+    Stays stays{};           // of those left: why
+    Count left{};            // it didn't get to them, though they may go
+    std::optional<std::string> stopped{};
     bool time_was_up{false};
 };
 std::optional<MoveOut> moveOut(const std::shared_ptr<storage::CloudEngine>& engine, unsigned int seconds,
