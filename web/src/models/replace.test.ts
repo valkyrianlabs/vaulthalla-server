@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fateOf, incomingText, keptNote, noteOf, summaryOf, summaryText, thereText, titleOf, type ReplaceCheck, type Taken } from './replace.ts'
+import { doneText, fateOf, incomingText, keptNote, noteOf, summaryOf, summaryText, thereText, titleOf, type ReplaceCheck, type Taken } from './replace.ts'
 
 const check = (over: Partial<ReplaceCheck> = {}): ReplaceCheck => ({
   name: 'report.pdf', there: 'file', content_version: '"g1-aa"', size_bytes: 2048, stored_at: 1_795_700_000, modified_at: 1_795_600_000,
@@ -40,6 +40,14 @@ test('many files in a few sentences', () => {
   assert.equal(summaryText(summaryOf(all)).length, 4)
   assert.equal(titleOf(all), '5 files are already here')
   assert.equal(titleOf([taken({ name: 'photos/a.jpg' })]), '“a.jpg” is already here')
+})
+
+test('what is said afterwards when nobody was asked', () => {
+  assert.equal(doneText([taken()], 'trash'), 'Replaced 1 file, and put what was here into the trash.')
+  assert.equal(
+    doneText([taken({ older: true }), taken(), taken({ may_replace: false, there: 'folder' })], 'version'),
+    'Replaced 2 files, and kept what was here as earlier versions. 1 file was older than what was here. 1 file couldn’t replace what is here, and is beside it.',
+  )
 })
 
 test('what each answer does', () => {

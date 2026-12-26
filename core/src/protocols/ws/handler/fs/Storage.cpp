@@ -366,6 +366,18 @@ json Storage::checkReplace(const json& payload, const std::shared_ptr<Session>& 
     rethrowRequestErrorsAsInvalid();
 }
 
+json Storage::replaceAsk(const json&, const std::shared_ptr<Session>& session) {
+    return {{"ask", vh::ops::replace::asks(session ? session->user : nullptr)}};
+}
+
+json Storage::setReplaceAsk(const json& payload, const std::shared_ptr<Session>& session) try {
+    const auto ask = payload.at("ask").get<bool>();
+    vh::ops::replace::setAsks(session ? session->user : nullptr, ask);
+    return {{"ask", ask}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
 json Storage::metadata(const json& payload, const std::shared_ptr<Session>& session) try {
     if (session && session->isShareMode())
         return shareMetadataResponse(payload, session, ShareReadPathStyle::Native);

@@ -74,7 +74,7 @@ When the content of a file was replaced, the trash shows the old one as "old con
 
 ## Uploading Over A File
 
-When you upload a file to the web console and its name is taken, you are asked once for all files:
+When you upload a file to the web console or Vaulthalla Desktop and its name is taken, you are asked once for all files:
 
 - **Replace** puts the new content into the file that is here. The old content goes into the trash. When it is too large for the trash, or the
   server is low on disk space, the window says so first.
@@ -85,6 +85,15 @@ The question says what is known: that a file has the same content as the one her
 the content of an earlier version or of something in the trash, and from when; or that your file was changed before the one
 that is here. That last one is only a warning, and it needs the modification date of both files. Files uploaded by older
 versions, by the mounted drive or through the S3 gateway have none.
+
+Two smaller choices are in the same window:
+
+- **Replace and don't ask me again** is remembered for your account, in every browser and in Desktop. From then on the upload
+  replaces at once, and its line in the list of transfers says what it replaced. You are still asked when the trash can't keep the
+  old content. To be asked again, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
+- **Keep earlier versions in this vault** switches [local versioning](/vaults/recovery) on, if you may change the vault.
+
+A vault with local versioning never asks: the old content stays as an earlier version.
 
 Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
 

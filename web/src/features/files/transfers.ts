@@ -36,6 +36,8 @@ export interface TransferTask {
   note?: string | null
   // Everything was there already, with the same content: nothing was sent.
   unchanged?: boolean
+  // What it did about names that were taken, when nobody was asked. Stays once it is done.
+  replaced?: string | null
   // Per-file errors of a batch that partly failed ("path: reason").
   failures?: string[]
 }
@@ -261,6 +263,7 @@ export const startUpload = (source: FsSource, targetDir: string, picked: PickedF
       }),
     )
     files = plan.files
+    if (plan.note) patch(id, { replaced: plan.note })
     for (const item of plan.unchanged) onBytes(item.file.size)
     if (plan.unchanged.length) patch(id, task => ({ filesDone: task.filesDone + plan.unchanged.length }))
   }

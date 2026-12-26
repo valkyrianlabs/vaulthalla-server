@@ -200,10 +200,11 @@ overwrite rules are those of `/upload/session` and `PUT /upload/content` today. 
   (replace: `Need::Overwrite`, compare-and-swap at commit). Two of them, or another value, is 400.
 - `modified_at` (optional): the file's own modification date where it comes from, in seconds since 1970. Leave it out when
   it isn't known; the time of the upload is not it. It is kept beside the content, and `fs.replace.check` compares it.
-- `confirmed` (optional, with `if_match` only): a person was asked before this file replaces the one that is there. What it
+- `confirmed` (optional, with `if_match` only): a person decided that this file replaces the one that is there. What it
   replaces waits in the trash in any case; without `confirmed` the replacement counts as a program's, and of what programs
   replace at one path one an hour and the newest stay ([The Trash](/vaults/trash)). To ask, call `fs.replace.check`: it says
-  per name whether a file is there, its `content_version` for `if_match`, and what is known of both contents.
+  per name whether a file is there, its `content_version` for `if_match`, and what is known of both contents; `ask: false`
+  means that nobody needs to be asked (versions keep it, or the account chose so with `fs.replace.ask.set`).
 - Checked at create, each refusal naming the `file_id` in the body: Write on the path (`if_match`: Overwrite on the
   file, and its current version must equal `if_match`, else 412 `precondition_failed` + `ETag`; a file open through
   the mount is 412 too); something at the path: `reject` → 409 `already_exists`, `if_none_match` → 412

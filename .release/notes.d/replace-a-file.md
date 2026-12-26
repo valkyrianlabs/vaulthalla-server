@@ -6,6 +6,8 @@ Uploading a file whose name is taken in the web console now asks once, for all f
 it was refused. The question also says when your file has the same content as the one here, when it is an earlier version, and
 when it is older than what it would replace.
 
+- **You aren't asked** in vaults that keep versions, nor after "Replace and don't ask me again", which you can undo in your
+  account's settings. The window can also switch versions on for the vault.
 - **The replaced content goes into the trash** for the vault's time, whoever replaced it: an upload, the mounted drive, the S3
   gateway, `vh fs put --overwrite`, or sync. In vaults with local versioning it becomes an earlier version, as before.
 - **Put it back** in Files > Trash, or with `vh trash restore <vault> <id> --in-place`; or restore it beside the file.

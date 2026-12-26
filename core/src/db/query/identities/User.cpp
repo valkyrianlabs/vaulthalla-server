@@ -235,4 +235,17 @@ namespace vh::db::query::identities {
             ).one_field_ref().as<bool>();
         });
     }
+
+    bool User::asksBeforeReplace(const unsigned int userId) {
+        return Transactions::exec("User::asksBeforeReplace", [&](pqxx::work& txn) {
+            const auto rows = txn.exec("SELECT ask_before_replace FROM users WHERE id = $1", pqxx::params{userId});
+            return rows.empty() || rows.front()[0].as<bool>();
+        });
+    }
+
+    void User::setAsksBeforeReplace(const unsigned int userId, const bool ask) {
+        Transactions::exec("User::setAsksBeforeReplace", [&](pqxx::work& txn) {
+            txn.exec("UPDATE users SET ask_before_replace = $2 WHERE id = $1", pqxx::params{userId, ask});
+        });
+    }
 }

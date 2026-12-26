@@ -3,7 +3,7 @@
 import { api } from '@/lib/session'
 import { isWsError } from '@/lib/ws/errors'
 import type { PickedFile } from '@/features/files/transfers'
-import { fateOf, type Choice, type Kept, type ReplaceCheck, type Taken } from '@/models/replace'
+import { doneText, fateOf, type Choice, type Kept, type ReplaceCheck, type Taken } from '@/models/replace'
 import { fileDigest } from './blake2b.ts'
 
 export interface PlannedFile extends PickedFile {
@@ -18,6 +18,7 @@ export interface ReplaceQuestion {
   kept: Kept
   // Contents are still being compared: `taken` may say more in a moment.
   comparing: boolean
+  vaultId: number
   answer: (choice: Choice | null) => void
 }
 
@@ -25,6 +26,8 @@ export interface Plan {
   files: PlannedFile[]
   // Already there with the same content: nothing to send.
   unchanged: PickedFile[]
+  // Nobody was asked: what the upload does about the names that were taken.
+  note?: string | null
 }
 
 const MOST = 1000
@@ -48,12 +51,12 @@ export const planUpload = async (
 ): Promise<Plan> => {
   const check = (asked: ReturnType<typeof askedOf>[]) => api.send('fs.replace.check', { vault_id: vaultId, path: folder, files: asked }, { signal })
   const checks: ReplaceCheck[] = []
-  let kept: Kept = { kept: 'nothing', kept_seconds: 0, low_space: false }
+  let kept: Kept = { kept: 'nothing', kept_seconds: 0, low_space: false, ask: false, asks: true, may_keep_versions: false }
   try {
     for (let at = 0; at < files.length; at += MOST) {
       const answer = await check(files.slice(at, at + MOST).map(item => askedOf(item)))
       checks.push(...answer.files)
-      kept = answer
+      kept = { ...answer, ask: kept.ask || answer.ask }
     }
   } catch (error) {
     if (signal.aborted || isWsError(error, 'aborted')) throw new DOMException('Cancelled', 'AbortError')
@@ -63,7 +66,9 @@ export const planUpload = async (
   const taken = files.map((_, i) => i).filter(i => checks[i].there !== 'nothing')
   if (!taken.length) return { files, unchanged: [] }
 
-  const choice = await new Promise<Choice>((resolve, reject) => {
+  const about = () => taken.map(i => ({ check: checks[i], size: files[i].file.size, modified: files[i].file.lastModified }))
+  const note = kept.ask ? null : doneText(about(), kept.kept)
+  const choice = !kept.ask ? 'replace' : await new Promise<Choice>((resolve, reject) => {
     const compared = new AbortController()
     const cancelled = () => done(null)
     const done = (answer: Choice | null) => {
@@ -76,10 +81,11 @@ export const planUpload = async (
     signal.addEventListener('abort', cancelled)
     const tell = (comparing: boolean) =>
       show({
-        taken: taken.map(i => ({ check: checks[i], size: files[i].file.size, modified: files[i].file.lastModified })),
+        taken: about(),
         others: files.length - taken.length,
         kept,
         comparing,
+        vaultId,
         answer: done,
       })
     const compare = async () => {
@@ -99,7 +105,7 @@ export const planUpload = async (
     if (some) void compare().catch(() => compared.signal.aborted || tell(false))
   })
 
-  const plan: Plan = { files: [], unchanged: [] }
+  const plan: Plan = { files: [], unchanged: [], note }
   files.forEach((item, i) => {
     const fate = fateOf(checks[i], choice)
     if (fate.do === 'nothing') plan.unchanged.push(item)

@@ -1,12 +1,14 @@
 #include "ops/Replace.hpp"
 
 #include "db/query/fs/ContentFacts.hpp"
+#include "db/query/identities/User.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/RecoveryAccess.hpp"
 #include "rbac/identities/User.hpp"
+#include "rbac/resolver/vault/all.hpp"
 #include "recovery/local/Versions.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
@@ -174,7 +176,26 @@ Report check(const Actor& actor, const uint32_t vaultId, const std::string& fold
         if (gate.allows(path, d::Action::Read)) d::compare(a, *engine, *file, path, asked, digest);
         out.push_back(std::move(a));
     }
+    report.asks = asks(actor);
+    const bool versions = report.kept == "version";
+    const bool forGood = std::ranges::any_of(out, [&](const Answer& a) {
+        return a.may_replace && a.same != "now" && a.size_bytes > 0 && (report.kept == "nothing" || a.too_large);
+    });
+    report.ask = !versions && (report.asks || forGood);
+    using Sync = vh::rbac::permission::vault::sync::SyncConfigPermissions;
+    report.may_keep_versions = !versions && !readOnly &&
+        vh::rbac::resolver::Vault::has<Sync>({.user = actor, .permission = Sync::Edit, .vault_id = vaultId});
     return report;
+}
+
+bool asks(const Actor& actor) {
+    requireActor(actor);
+    return vh::db::query::identities::User::asksBeforeReplace(actor->id);
+}
+
+void setAsks(const Actor& actor, const bool ask) {
+    requireActor(actor);
+    vh::db::query::identities::User::setAsksBeforeReplace(actor->id, ask);
 }
 
 nlohmann::json toJson(const Report& report) {
@@ -192,7 +213,8 @@ nlohmann::json toJson(const Report& report) {
                          {"too_large", a.too_large}, {"older", a.older}, {"free_name", text(a.free_name)}});
     }
     return {{"files", std::move(files)}, {"kept", report.kept}, {"kept_seconds", report.kept_seconds},
-            {"low_space", report.low_space}};
+            {"low_space", report.low_space}, {"ask", report.ask}, {"asks", report.asks},
+            {"may_keep_versions", report.may_keep_versions}};
 }
 
 }

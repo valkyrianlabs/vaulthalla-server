@@ -16,6 +16,9 @@
 --
 -- upload_session_file        source_modified_at: the client's date of the file. confirmed: a person was asked before it
 --                            replaces what is there.
+--
+-- users.ask_before_replace   whether this person is asked before an upload of theirs replaces a file (ops::replace). Without
+--                            the question the content still goes into the trash.
 
 ALTER TABLE files_trashed ADD COLUMN content_of UUID;
 ALTER TABLE files_trashed
@@ -35,3 +38,5 @@ CREATE TABLE content_facts
 ALTER TABLE upload_session_file
     ADD COLUMN source_modified_at TIMESTAMPTZ,
     ADD COLUMN confirmed          BOOLEAN NOT NULL DEFAULT false;
+
+ALTER TABLE users ADD COLUMN ask_before_replace BOOLEAN NOT NULL DEFAULT true;
