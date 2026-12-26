@@ -122,7 +122,7 @@ void Trash::takeCharge(pqxx::work& txn, const uint32_t vaultId) {
     mirror::Log::markMirrorLocal(txn);
     txn.exec(fmt::format("UPDATE files_trashed t SET held_since = CURRENT_TIMESTAMP WHERE t.vault_id = $1 AND {}", trash_detail::kWaits),
              pqxx::params{vaultId});
-    txn.exec("SELECT set_config('vh.mirror_local', '', true)");   // the rest of the transaction is the caller's
+    mirror::Log::endMirrorLocal(txn);   // the rest of the transaction is the caller's
 }
 
 std::vector<uint32_t> Trash::empty(const std::vector<uint32_t>& ids, const Why why) {

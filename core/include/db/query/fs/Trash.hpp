@@ -15,7 +15,7 @@
 
 namespace vh::db::query::fs {
 
-// The files in the trash (files_trashed, migration 208; design: .claude/context/trash.md). A row waits, then it is
+// The files in the trash (files_trashed, migration 209; design: .claude/context/trash.md). A row waits, then it is
 // emptied (nobody can restore it any more), then it is gone (deleted_at: every bucket has deleted its object). Trusted
 // primitives: ops::trash checks and audits.
 class Trash {

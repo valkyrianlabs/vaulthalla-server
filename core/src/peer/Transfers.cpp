@@ -100,12 +100,13 @@ bool Transfers::spawn(std::function<void()> job) {
     return true;
 }
 
-void Transfers::shutdown() {
+void Transfers::shutdown(const std::function<void()>& alsoStop) {
     {
         std::scoped_lock lock(mutex_);
         stopping_.store(true, std::memory_order_release);
     }
     cv_.notify_all();
+    if (alsoStop) alsoStop();
     std::vector<Worker> workers;
     {
         std::scoped_lock lock(workersMutex_);

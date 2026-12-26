@@ -27,13 +27,13 @@ struct Trashed {
     // files_trashed.object_uid: the file's uid, kept while it is in the trash (its o/<uid> object under opaque_v1).
     std::optional<crypto::id::ObjectUid> object_uid{};
 
-    // Its wait (migration 208).
+    // Its wait (migration 209).
     std::time_t held_since{};                  // its time runs from here
     std::string cause{"deleted"};              // deleted | replaced | sync
     bool by_program{};
     std::optional<int64_t> blob_id{};          // its content on this server (recovery_blob)
     std::optional<std::time_t> emptied_at{};   // it can't be restored any more; its buckets are being cleaned
-    std::optional<std::string> remote_etag{};  // the object a path-named bucket had under its name (208_trash_keeps.sql)
+    std::optional<std::string> remote_etag{};  // the object a path-named bucket had under its name (209_trash_keeps.sql)
 
     // What its rows said. `encryption_iv` without a value: not known.
     std::optional<std::string> encryption_iv{}, content_hash{}, mime_type{};

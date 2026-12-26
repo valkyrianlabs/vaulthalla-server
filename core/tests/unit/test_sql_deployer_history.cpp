@@ -4061,9 +4061,58 @@ TEST_F(SqlDeployerHistoryDb, VaultRemotes203StopsWhenARowWouldBeLost) {
     });
 }
 
-// 208 (the trash keeps files): what waits already gets its whole time from the upgrade on, and what the bucket index knows
+// The right to send through a linked server passes files over another machine: an upgrade lists it and gives it to nobody.
+TEST_F(SqlDeployerHistoryDb, PackageDelivery208GrantsNobodyTheRightToSendThroughAServer) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "208_package_delivery.sql";
+        txn.exec("ALTER TABLE peer DROP COLUMN packages_serve_url, DROP COLUMN packages_send, DROP COLUMN packages_offer_url");
+        txn.exec("ALTER TABLE share_package DROP COLUMN front_node_id");
+        txn.exec("DELETE FROM permission WHERE name LIKE '%.share.through_server'");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        const auto userId = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_208_user', 'x') "
+                                     "RETURNING id").one_field_ref().as<int>();
+        // Every right there was before: bits 0 to 18 of both masks.
+        const std::string all(19, '1');
+        const auto mask = std::string(32 - all.size(), '0') + all;
+        for (const std::string scope : {"self", "admin", "user"})
+            txn.exec("INSERT INTO user_global_vault_policy (user_id, scope, files_permissions, directories_permissions, "
+                     "sync_permissions, roles_permissions) VALUES ($1, $2, $3::text::bit(32), $3::text::bit(32), 0::bit(32), 0::bit(16)) "
+                     "ON CONFLICT (user_id, scope) DO UPDATE SET files_permissions = EXCLUDED.files_permissions, "
+                     "directories_permissions = EXCLUDED.directories_permissions", pqxx::params{userId, scope, mask});
+        const auto rights = [&] {
+            std::vector<std::string> out;
+            for (const std::string table : {"vault_role", "user_global_vault_policy"})
+                for (const auto& row : txn.exec("SELECT t::text FROM " + table + " t ORDER BY 1")) out.push_back(row[0].as<std::string>());
+            return out;
+        };
+        const auto before = rights();
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_EQ(report.applied, std::vector<std::string>{file});
+        EXPECT_EQ(rights(), before);
+
+        // Listed as a fresh install lists it.
+        const auto exported = vh::rbac::role::Vault().toPermissions();
+        for (const std::string name : {"vault.fs.files.share.through_server", "vault.fs.directories.share.through_server"}) {
+            const auto rows = txn.exec("SELECT bit_position, description FROM permission WHERE name = $1 AND category = 'vault'",
+                                       pqxx::params{name});
+            ASSERT_EQ(rows.size(), 1u) << name;
+            const auto known = std::ranges::find_if(exported, [&](const auto& p) { return p.qualified_name == name; });
+            ASSERT_NE(known, exported.end()) << name;
+            EXPECT_EQ(rows[0][0].as<int>(), static_cast<int>(known->bit_position)) << name;
+            EXPECT_EQ(rows[0][1].as<std::string>(), known->description) << name;
+        }
+
+        migseed::SqlDeployReport again;
+        ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_TRUE(again.applied.empty());
+    });
+}
+
+// 209 (the trash keeps files): what waits already gets its whole time from the upgrade on, and what the bucket index knows
 // of it, under either way of naming objects. A row that is gone stays as it is.
-TEST_F(SqlDeployerHistoryDb, TrashKeeps208GivesWaitingFilesTheFullTimeAndTheirObject) {
+TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirObject) {
     inRolledBackTxn([](pqxx::work& txn) {
         txn.exec("DROP TRIGGER vh_trash_ended ON files_trashed");
         txn.exec("DROP FUNCTION vh_trash_ended()");
@@ -4073,7 +4122,7 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps208GivesWaitingFilesTheFullTimeAndTheirOb
                               "group_gid", "created_at", "modified_at", "created_by", "last_modified_by"})
             txn.exec(std::string("ALTER TABLE files_trashed DROP COLUMN ") + c + " CASCADE");
         txn.exec("DROP INDEX idx_files_trashed_vault_path");
-        txn.exec("DELETE FROM schema_migrations WHERE filename = '208_trash_keeps.sql'");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = '209_trash_keeps.sql'");
 
         const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_208', 'x') RETURNING id")
                                .one_field_ref().as<int>();
@@ -4099,11 +4148,11 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps208GivesWaitingFilesTheFullTimeAndTheirOb
                      "'iv-1', 3, 'hash-1' FROM vault_remote WHERE vault_id = $1", pqxx::params{id, object});
             return id;
         };
-        const auto opaque = vault("claude_test_208_opaque", "opaque_v1"), named = vault("claude_test_208_named", "path_v0");
+        const auto opaque = vault("claude_test_209_opaque", "opaque_v1"), named = vault("claude_test_209_named", "path_v0");
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
-        EXPECT_EQ(report.applied, std::vector<std::string>{"208_trash_keeps.sql"});
+        EXPECT_EQ(report.applied, std::vector<std::string>{"209_trash_keeps.sql"});
         const auto waits = [&](const int id) {
             return txn.exec("SELECT concat_ws('|', held_since = now(), trashed_at < now() - interval '8 days', cause, by_program, "
                             "COALESCE(remote_etag, '-'), encryption_iv, encrypted_with_key_version, content_hash, "

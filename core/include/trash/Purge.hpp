@@ -15,7 +15,7 @@ namespace vh::trash {
 // A disk with less than this free, or less than a twentieth of it, is low: the trash makes room before anybody has to ask.
 inline constexpr uintmax_t kLowDisk = 10ULL << 30;
 
-// Ends what has waited the vault's time, and what neither this server nor a bucket holds (rows from before migration 208).
+// Ends what has waited the vault's time, and what neither this server nor a bucket holds (rows from before migration 209).
 // The content this server holds of everything that has ended goes; the buckets' part is the sync passes'. On a low disk
 // more goes (makeRoomOnDisk).
 void expire(const storage::Engine& engine);

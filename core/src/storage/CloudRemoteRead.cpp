@@ -461,7 +461,7 @@ void CloudEngine::readBack(const Remote& from, const vh::fs::model::File& f, con
 void CloudEngine::fetchTrashed(const Remote& remote, const vh::fs::model::file::Trashed& t) const {
     namespace store = vh::recovery::store;
     const auto f = t.asFile();
-    // A row from before migration 208, or one another server wrote, or the layout was migrated since.
+    // A row from before migration 209, or one another server wrote, or the layout was migrated since.
     if (f->encryption_iv.empty() || (opaqueLayout() && !vh::vault::content::isVhf1(f->encryption_iv)))
         if (const auto row = db::query::sync::RemoteObjectIndex::getFile(remote.ref(), objectKeyOf(t))) {
             f->encryption_iv = row->encryption_iv;

@@ -253,6 +253,7 @@ const std::map<std::string, std::string>& opaqueObjects() {
     static const std::map<std::string, std::string> kOpaque{
         {"HealthRemedy.payload", "the payload of the existing ws command a remedy names, passed through for the client to send as it is; its shape is that command's own"},
         {"PriceBudgetNotification.metadata", "operator notification details stored as JSONB; each producer (budget preflight, gateway budgets, recovery cost alerts) records its own keys"},
+        {"peer.package.visit response.package", "PackageForRecipient without its download_path, which the server asking makes from download_token; each member is checked by that server before a visitor gets it (protocols/packages/Front.cpp)"},
         {"peer.mirror.log response.groups[].rows[].state", "a replication log row's state document (design/peers/mirror.md \"State documents\"), carried verbatim and hashed by its canonical encoding (mirror/Hash.hpp), never read by the contract"},
         {"peer.mirror.log response.part.rows[].state", "a replication log row's state document, as in groups[].rows[].state"},
         {"peer.mirror.tree response.items[].state", "a baseline entry's state document, the same documents the replication log carries"},
@@ -413,9 +414,13 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"identity_check_required_person", {"vault.identity.set"}},
         {"identity_check_shares_not_allowed", {"share.link.create", "package.create", "package.update", "package.resume"}},
         // design/sharing/packages.md: share::packages and the recipient's page.
-        {"share_email_unavailable", {"package.create", "package.update", "package.resume", "package.public.code"}},
-        {"package_unavailable", {"package.public.open", "package.public.code", "package.public.confirm"}},
-        {"package_code_refused", {"package.public.confirm"}},
+        {"share_email_unavailable", {"package.create", "package.update", "package.resume", "package.public.code", "peer.package.visit"}},
+        {"package_unavailable", {"package.public.open", "package.public.code", "package.public.confirm", "peer.package.visit", "peer.package.fetch"}},
+        {"package_server_away", {"package.public.open", "package.public.code", "package.public.confirm"}},
+        {"package_server_unavailable", {"package.create", "package.update", "package.link", "package.link.replace"}},
+        {"package_server_denied", {"package.create", "package.update", "package.resume", "package.link", "package.link.replace"}},
+        {"package_busy", {"peer.package.visit", "peer.package.fetch"}},
+        {"package_code_refused", {"package.public.confirm", "peer.package.visit"}},
         // design/core/lockbox.md: lockbox::Manager's own refusals (ops Refused).
         {"lockbox_disabled", {"lockbox.create", "lockbox.public.open", "lockbox.public.submit"}},
         {"lockbox_template_invalid", {"lockbox.create"}}, {"lockbox_opener_invalid", {"lockbox.create"}},

@@ -342,6 +342,14 @@ CommandResult handleList(const CommandCall& call) {
     });
 }
 
+std::string packagesText(const Record& r) {
+    const auto theirs = r.packages.serve_url ? "handed out at " + *r.packages.serve_url : std::string("not handed out");
+    const auto ours = !r.packages.send ? std::string("stay out of its reach")
+                      : r.packages.offer_url ? "may be handed out there, at " + *r.packages.offer_url
+                                             : std::string("may be handed out there, once it is switched on there too");
+    return fmt::format("  packages    its own are {} here; this server's {}\n", theirs, ours);
+}
+
 CommandResult handleInfo(const CommandCall& call) {
     validatePositionals(call, resolveUsage({"peer", "info"}));
     const bool json = hasFlag(call, "json");
@@ -363,9 +371,25 @@ CommandResult handleInfo(const CommandCall& call) {
             out += fmt::format("  prices      {} ({} hops, {})\n", offer.at("publisher_id").get<std::string>(),
                                offer.at("hops").get<uint32_t>(), offer.at("paired").get<bool>() ? "paired" : "discovered");
         if (r.introduction_address) out += "  introduces  " + *r.introduction_address + "\n";
+        if (r.packages.serve_url || r.packages.send) out += packagesText(r);
         for (const auto& e : r.endpoints) out += fmt::format("  endpoint    {} ({})\n", vh::peer::toString(e), e.kind);
         return out;
     });
+}
+
+CommandResult handlePackages(const CommandCall& call) {
+    validatePositionals(call, resolveUsage({"peer", "packages"}));
+    peers::PackageChanges changes;
+    if (const auto serve = optVal(call, "serve"))
+        changes.serve_url = *serve == "off" ? std::optional<std::string>{} : std::make_optional(*serve);
+    if (const auto send = optVal(call, "send")) {
+        if (*send != "on" && *send != "off") return invalid("peer packages: --send is on or off");
+        changes.send = *send == "on";
+    }
+    return runOp("peer packages", [&] {
+        const auto& ref = call.positionals.at(0);
+        return changes.serve_url || changes.send ? peers::setPackages(call.user, ref, changes) : peers::get(call.user, ref).record;
+    }, [](const Record& r) { return fmt::format("Linked server {}: \"{}\"\n{}", r.id, r.name, packagesText(r)); });
 }
 
 CommandResult handleIntroduce(const CommandCall& call) {
@@ -483,6 +507,7 @@ CommandResult handlePeer(const CommandCall& call) {
                      [](const std::string& pem) { return pem; });
     }
     if (is("introduce")) return handleIntroduce(subcall);
+    if (is("packages")) return handlePackages(subcall);
     if (is("rename")) return handleRename(subcall);
     if (is("unlink")) return handleUnlink(subcall);
     if (is("policy")) return handlePolicy(subcall);

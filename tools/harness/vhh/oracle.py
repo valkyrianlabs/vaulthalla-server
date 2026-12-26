@@ -27,9 +27,10 @@ from vhh import glob, roles
 from vhh.world import World
 
 ACTIONS = ("preview", "list", "write", "read", "touch", "overwrite", "rename", "delete", "move", "copy",
-           "share_internal", "share_public", "share_public_validated", "lookup")
+           "share_internal", "share_public", "share_public_validated", "lookup", "share_through_server")
 
-_SHARE_SUFFIX = {"share_internal": "internal", "share_public": "public", "share_public_validated": "public_with_val"}
+_SHARE_SUFFIX = {"share_internal": "internal", "share_public": "public", "share_public_validated": "public_with_val",
+                 "share_through_server": "through_server"}
 FILE_PERM = {"preview": "preview", "write": "upload", "read": "download", "overwrite": "overwrite", "rename": "rename",
              "delete": "delete", "move": "move", "copy": "copy", "lookup": "preview"}
 DIR_PERM = {"list": "list", "write": "upload", "read": "download", "touch": "touch", "rename": "rename",

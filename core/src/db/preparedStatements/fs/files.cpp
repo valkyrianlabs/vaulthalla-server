@@ -50,7 +50,7 @@ void vh::db::Connection::initPreparedFiles() const {
                    "JOIN fs_entry fs ON f.fs_entry_id = fs.id "
                    "WHERE fs.vault_id = $1 AND fs.path = $2");
 
-    // A file goes to the trash: its row there says all its rows said (migration 208), so a restore brings all of it back.
+    // A file goes to the trash: its row there says all its rows said (migration 209), so a restore brings all of it back.
     // Each: $1 user, $2 backing path, $3 the content this server holds (recovery_blob), $4 cause, $5 a program's work.
     const auto trashed = [](const std::string& which) {
         return "WITH target AS ("

@@ -56,9 +56,12 @@ TRASH_WRITERS: dict[str, dict[str, int]] = {
     # mark_trashed_file_deleted_by_*: `purge`; thin_trashed_saves: this server's bookkeeping, nothing.
     "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 1, "UPDATE": 3},
     # The trash's own clock and content (held_since, emptied_*, blob_id, cause): nothing, no other server's state depends
-    # on them; the content's new seal when a vault held here got it from its core: under markMirrorLocal. bringBack ends
+    # on them; the content's new seal when a vault held here got it from its core, and the wait that starts again when this
+    # server takes the vault over (takeCharge): under markMirrorLocal. bringBack ends
     # the row after the live file is back under its uid: `restore`.
-    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 9},
+    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 10},
+    # cutover (a waiting file's object was re-sealed for the new layout): its generation, nothing logged.
+    "core/src/db/query/vault/LayoutMigration.cpp": {"UPDATE": 1},
     # finish (every bucket of the vault has deleted the object): `purge`.
     "core/src/db/query/sync/TrashPurge.cpp": {"UPDATE": 1},
     # markRemoteFileAsTrashed (the S3 gateway's delete of an object it never held as a file): `trash`.

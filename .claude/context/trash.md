@@ -1,6 +1,6 @@
 # The trash
 
-Migration 208. A deleted or replaced file waits in its vault's trash for a time, on this server and in every bucket, and
+Migration 209. A deleted or replaced file waits in its vault's trash for a time, on this server and in every bucket, and
 can be restored until then. Before it, `Local::removeTrashedFiles` purged every row in the next pass, whatever its age.
 
 Principle for open questions: **Vaulthalla never destroys the last copy it holds on its own. People can.**

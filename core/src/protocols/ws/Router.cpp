@@ -294,6 +294,10 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         std::string_view{"peer.endpoints"},
         std::string_view{"peer.identity.rotate"},
         std::string_view{"peer.unlinked"},
+        // Packages one server hands out for the other (handler/PeerPackages.hpp).
+        std::string_view{"peer.package.offer"},
+        std::string_view{"peer.package.visit"},
+        std::string_view{"peer.package.fetch"},
         // Mirror phase 2 wave 3, piece A: starting a mirror (handler/Mirrors.hpp).
         std::string_view{"peer.mirror.offer"},
         std::string_view{"peer.mirror.answer"},
