@@ -261,6 +261,7 @@ Listing list(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
                   .seconds_left = std::nullopt, .name_in_use = gate.exists(row->path.generic_string()), .content = {},
                   .bucket = {}, .cost = {}, .conditions = {}};
         if (const auto it = names.find(static_cast<uint32_t>(row->trashed_by)); it != names.end() && row->cause != "sync") item.trashed_by = it->second;
+        else if (row->cause != "sync") item.trashed_by = row->trashed_by_name;
         if (!out.keep.managed_by)
             item.seconds_left = std::max<int64_t>(0, out.keep.seconds - std::max<int64_t>(0, now - row->held_since));
         d::describeSource(item, *engine, *row, out);

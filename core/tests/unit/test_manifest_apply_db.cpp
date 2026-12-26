@@ -1131,6 +1131,38 @@ TEST_F(ManifestApplyDb, WithAnotherWriterATrashIsPurgedWithoutARemoteDelete) {
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")) << "restored here too";
 }
 
+// Found by the drill once files stayed in the trash: each writer had its own time and account for the same delete, so
+// each pass of either published its own words over the other's. Both keep the head's.
+TEST_F(ManifestApplyDb, AFileInBothWritersTrashIsDescribedAsTheHeadSays) {
+    seed();
+    share();
+    const mf::Trashed said{"2026-11-15T00:00:00Z", "somebody there", "/Docs/report.pdf"};
+    const auto expectSettled = [&](const std::string& name) {
+        const auto epoch = head().acceptance.epoch;
+        const auto here = db::query::sync::Manifest::collect(remoteOf(id()));
+        const auto* e = byName(here, name);
+        ASSERT_TRUE(e && e->trashed);
+        EXPECT_EQ(*e->trashed, (mf::Trashed{said.at, said.by, *e->trashed->path}));
+        EXPECT_FALSE(service->publishIfChanged()) << "nothing to say about " << name;
+        EXPECT_EQ(head().acceptance.epoch, epoch);
+    };
+
+    auto theirs = head().content;   // deleted there, applied here
+    at(theirs, "report.pdf").trashed = said;
+    (void)publishAs(theirs, "another-node", true);
+    ASSERT_TRUE(service->applyRemote());
+    expectSettled("report.pdf");
+
+    theirs = head().content;   // deleted there and here, before either heard of the other's
+    at(theirs, "notes.txt").trashed = mf::Trashed{said.at, said.by, "/Docs/notes.txt"};
+    fs::Filesystem::remove(v.engine->vaultPathToFusePath("/Docs/notes.txt"), superUser->id);
+    (void)publishAs(theirs, "another-node", true);
+    ASSERT_TRUE(service->applyRemote());
+    expectSettled("notes.txt");
+    EXPECT_EQ(count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND held_since > NOW() - INTERVAL '1 hour'", id()), 2)
+        << "the time here runs from when it came into this trash, not from the other writer's date";
+}
+
 // Remote-only files (no local bytes, as under cache) after an applied move and an applied content replacement: the
 // next read hydrates the right object at the right place.
 // Found by the drill: a file whose group is unset (NULL) collects as owner {uid, 0}, and the attribute write's
