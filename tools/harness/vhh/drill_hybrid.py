@@ -223,9 +223,15 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
             text = node.vh("fs", "keep", "show", str(vid), "/").stdout
         summary["lost"] = text
         report.check("objects that are gone are reported by the files' names", "first 00.bin" in text, text[-600:])
-        node.sync(vid)
-        report.check("what is on disk is sent again over what was changed or deleted",
-                     all((v := s3.current(bucket.name, k)) and len(v.body) > 2 * MB for k in on_disk), f"{len(on_disk)} objects")
+        # The pass that reported them may have sent these already: another one then has nothing to publish.
+        def whole() -> int:
+            return sum(1 for k in on_disk if (v := s3.current(bucket.name, k)) and len(v.body) > 2 * MB)
+        while time.monotonic() < end + 60 and whole() < len(on_disk):
+            time.sleep(2)
+        node.vh("vault", "sync", str(vid))
+        time.sleep(8)
+        report.check("what is on disk is sent again over what was changed or deleted", on_disk and whole() == len(on_disk),
+                     f"{whole()} of {len(on_disk)} objects")
         report.check("and its files are as they were", all(
             node.sh(f"sha256sum 'MNT/{VAULT.lower()}/{f}'").stdout.split()[0] == sums[f] for f in sums if f.startswith(HERE)))
         report.check("no conflict comes of it", "no open" in (said := node.vh("sync", "resolve", "--list").stdout.lower())
