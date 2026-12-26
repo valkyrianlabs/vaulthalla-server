@@ -128,7 +128,9 @@ std::vector<WsStepUp> stepUpTable() {
         {"upstream.admin.enable", "secrets", false, ""},
         // settings: family-wide, any section (auth.webauthn and auth.mfa, sharing, websocket_server, ...)
         {"settings.update", "settings", false, ""},
-        {"email.config.update", "settings", false, "the email sections of settings.update"},
+        {"email.config.update", "settings", false,
+         "the email sections of settings.update; on a full-access paired device connected directly only for a new "
+         "email.resend.endpoint (its own session confirms the rest)"},
         // data.destroy: target-bound, single use
         {"storage.vault.remove", "data.destroy", kTarget, ""},
         {"mirror.cancel", "data.destroy", kTarget, "with remove_copy on a mirror that has begun, or removing an orphaned copy"},

@@ -4,6 +4,7 @@
 #include "auth/session/Assurance.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "auth/identity/Gate.hpp"
+#include "device/Peer.hpp"
 #include "aws/Sessions.hpp"
 #include "crypto/secrets/Manager.hpp"
 #include "email/providers/SesProvider.hpp"
@@ -18,6 +19,7 @@
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "protocols/device/Service.hpp"
+#include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
@@ -30,6 +32,8 @@
 #include <initializer_list>
 #include <cctype>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace vh::ops::config {
 
@@ -245,6 +249,64 @@ void recordMfaPolicyChange(const Actor& actor, const vh::config::AuthConfig& fro
     });
 }
 
+// The settings that differ, as dotted names; a list counts as one setting.
+void changedSettings(const nlohmann::json& from, const nlohmann::json& to, const std::string& name,
+                     std::vector<std::string>& out) {
+    if (!from.is_object() || !to.is_object()) {
+        if (from != to) out.push_back(name);
+        return;
+    }
+    for (const auto& [key, value] : to.items())
+        changedSettings(from.contains(key) ? from.at(key) : nlohmann::json(), value, name + "." + key, out);
+    for (const auto& [key, value] : from.items())
+        if (!to.contains(key)) changedSettings(value, nlohmann::json(), name + "." + key, out);
+}
+
+// Whether a security notice reaches the security recipients (notifications/AccountSecurity.hpp, OperatorEmailService).
+bool securityNoticesOn(const vh::config::EmailConfig& email, const vh::config::OperatorEmailsConfig& operators) {
+    return email.enabled && email.provider != vh::config::EmailProviderKind::None && operators.enabled &&
+           operators.security_alerts.enabled && !operators.recipients.security.empty();
+}
+
+int64_t missingFrom(const std::vector<std::string>& some, const std::vector<std::string>& all) {
+    return std::ranges::count_if(some, [&](const std::string& s) { return std::ranges::find(all, s) == all.end(); });
+}
+
+// The email settings changed, on whichever surface: who, over which channel and from which paired device, which
+// settings by name, and what became of the security notices. Never an address or a key.
+void recordEmailChange(const Actor& actor, const vh::config::EmailConfig& emailWas,
+                       const vh::config::OperatorEmailsConfig& operatorsWere, const Config& now) {
+    std::vector<std::string> changed;
+    changedSettings(emailWas, now.email, "email", changed);
+    changedSettings(operatorsWere, now.operator_emails, "operator_emails", changed);
+    if (changed.empty()) return;
+
+    std::string names;
+    for (const auto& name : changed) names += (names.empty() ? "" : ",") + name;
+    const auto& security = now.operator_emails.recipients.security;
+    const auto& securityWas = operatorsWere.recipients.security;
+    const auto removed = missingFrom(securityWas, security);
+    const bool on = securityNoticesOn(now.email, now.operator_emails);
+    const bool quieter = removed > 0 || (!on && securityNoticesOn(emailWas, operatorsWere));
+
+    nlohmann::json details{{"changed", names}, {"security_notices", on},
+                           {"security_recipients_added", missingFrom(security, securityWas)},
+                           {"security_recipients_removed", removed}};
+    std::string from;
+    if (const auto* scope = auth::stepup::Scope::current()) {
+        details["channel"] = std::string(auth::stepup::to_string(scope->channel()));
+        if (const auto& peer = scope->session() ? scope->session()->devicePeer() : nullptr; peer && peer->deviceRowId) {
+            details["device"] = *peer->deviceRowId;
+            from = " from the paired device " + peer->shortId();
+        }
+    }
+    vh::audit::record({.action = "email.settings.change", .actor_id = actor->id, .actor = actor->name(),
+                       .details = std::move(details)},
+                      "[ops::config] " + actor->name() + " changed the email settings" + from + ": " + names +
+                          (on ? "" : " (no security recipient is notified now)"),
+                      quieter ? spdlog::level::warn : spdlog::level::info);
+}
+
 }
 
 Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
@@ -253,15 +315,42 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     validateSettings(settings);
     auth::stepup::require(auth::stepup::Family::Settings);
     const auto before = vh::config::Registry::get().auth;
-    const auto sesBefore = vh::config::Registry::get().email.ses;
+    const auto emailBefore = vh::config::Registry::get().email;
+    const auto operatorsBefore = vh::config::Registry::get().operator_emails;
     Config next(settings);
     // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
     if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
         auth::identity::requireVerifiedForChange(std::nullopt);
-    requireSesSession(sesBefore, next.email.ses);
+    requireSesSession(emailBefore.ses, next.email.ses);
     auto out = commit(std::move(next));
-    sesSignInChanged(actor, sesBefore, out.email.ses);
+    sesSignInChanged(actor, emailBefore.ses, out.email.ses);
     recordMfaPolicyChange(actor, before, out.auth);
+    recordEmailChange(actor, emailBefore, operatorsBefore, out);
+    return out;
+}
+
+Config saveEmailSettings(const Actor& actor, const nlohmann::json& patch) {
+    requireActor(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+    if (!patch.is_object()) throw Invalid("email settings must be an object of sections");
+    nlohmann::json settings = vh::config::Registry::get();
+    for (const auto* section : {"email", "operator_emails"})
+        if (patch.contains(section)) settings[section].merge_patch(patch.at(section));
+    validateSettings(settings);
+    const Config asked(settings);
+    if (asked.email.resend.endpoint != vh::config::Registry::get().email.resend.endpoint)
+        auth::stepup::require(auth::stepup::Family::Settings);
+    else
+        auth::stepup::requireForEmailSettings();
+    requireSesSession(vh::config::Registry::get().email.ses, asked.email.ses);
+    // Only the two sections, on the settings as they are now: asking AWS takes seconds, and what someone else changed
+    // meanwhile stays.
+    auto next = vh::config::Registry::get();
+    const auto emailBefore = std::exchange(next.email, asked.email);
+    const auto operatorsBefore = std::exchange(next.operator_emails, asked.operator_emails);
+    auto out = commit(next);
+    sesSignInChanged(actor, emailBefore.ses, out.email.ses);
+    recordEmailChange(actor, emailBefore, operatorsBefore, out);
     return out;
 }
 

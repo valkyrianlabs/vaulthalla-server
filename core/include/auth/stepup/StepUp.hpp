@@ -37,9 +37,9 @@
 // auth/approval/Approvals.hpp). A key export inside the device's key-backup grant (#362, ops/BackupGrants.hpp) never
 // asks at all, and neither does a secrets operation (S3 gateway keys, provider credentials): a full-access paired
 // device is trusted for those by its mTLS identity (deviceSessionSatisfies), and for offering, ending with removal and
-// removing an opaque copy (deviceSessionSatisfiesAction: three named actions, not their families). No Scope at all
-// means no request: the daemon's own callers and tests, which call ops:: directly and are trusted like the host
-// (ops/Actor.hpp).
+// removing an opaque copy (deviceSessionSatisfiesAction: three named actions, not their families), and for the email
+// settings alone (requireForEmailSettings). No Scope at all means no request: the daemon's own callers and tests, which
+// call ops:: directly and are trusted like the host (ops/Actor.hpp).
 //
 // How it is satisfied (web sessions only): a grant, made by auth.stepup.finish after
 //   - a WebAuthn assertion with UV over a step-up challenge bound to this session, the family and the target; or
@@ -47,8 +47,8 @@
 //   - D3: the password alone, only for an account that need not have MFA and has no usable factor, and never for
 //     keys, device.trust or data.destroy;
 // or, for the family-wide families only, a sign-in at aal 2 within the step-up window (not a recovery-code one).
-// Recovery codes, a refresh token and an open session never satisfy it; Desktop mTLS only for secrets and the three
-// opaque copy actions (above).
+// Recovery codes, a refresh token and an open session never satisfy it; Desktop mTLS only for secrets and the actions
+// named above.
 //
 // Grants live in memory on the ws session they were made on (never visible to another), bound to its user and refresh
 // token jti, for auth.mfa.step_up_ttl_seconds (default 300, 60..900). Target-bound families' grants are single use.
@@ -213,6 +213,13 @@ void requireForServerLink(const std::string& target);
 // device_session; returns true. Any other caller gets require(device.trust, target) and false when it passes (a scoped
 // device or one reached through the relay never gets here through the router, which refuses them the command).
 [[nodiscard]] bool requireForFirstApprovalKey(const std::string& target);
+
+// email.config.update (Cooper, 2026-12-26: a paired Mac changes a server's email settings on its account's rights). A
+// full-access, directly connected device's own session confirms this one action of the settings family; the recovery
+// cooldown still holds it back, and it is audited auth.stepup.grant, method device_session, target email.config.update.
+// It says nothing about the family: require(Settings) in the same request still asks. Any other caller gets
+// require(Settings) (a web session steps up; a scoped device, one reached through the relay and an agent are refused).
+void requireForEmailSettings();
 
 // What `user` can answer a step-up of `family` with on a web session: "webauthn" (a usable passkey and passkeys
 // configured), "password_totp" (a confirmed authenticator app), "password" (D3). Empty when nothing can (an account

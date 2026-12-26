@@ -207,7 +207,7 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
         {"settings.update", "writes the daemon's config file: refusal in AStolenBrowserSessionCantApprove..."},
         {"peer.pairing.approve", "needs a link request over the listener: PeerLinkDbTest.MakingALinkStepsUpInTheConsole..."},
         {"peer.link.start", "dials another server: PeerLinkDbTest.MakingALinkStepsUpInTheConsole..."},
-        {"email.config.update", "settings.update's email sections (ops::config::saveSettings): writes the config file"},
+        {"email.config.update", "writes the daemon's config file: EmailSettingsDeviceDb"},
         {"auth.mfa.factor.remove", "covered by APasskeyStepUpIsBoundToItsSessionFamilyAndTarget"},
         {"auth.mfa.webauthn.register.options", "covered by APasskeyStepUpIsBoundToItsSessionFamilyAndTarget"},
         {"auth.mfa.webauthn.register.finish", "same handler gate as .options"},
