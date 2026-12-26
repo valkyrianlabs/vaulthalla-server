@@ -405,6 +405,9 @@ TEST_F(DeviceApprovalsDb, AConsoleApprovalTakesAPasskeyAndLandsOnTheAskingSessio
     const auto paired = pairedDevice(owner);
     const auto& d = paired.session;
 
+    // The console has been in use for a while: its many commands must not multiply the push.
+    for (int i = 0; i < 20; ++i) ASSERT_TRUE(sessions().validate(web, web->tokens->accessToken->rawToken));
+
     std::vector<std::pair<SessionPtr, json>> pushed;
     setPushForTesting([&](const SessionPtr& to, const json& event) { pushed.emplace_back(to, event); });
 
@@ -416,7 +419,7 @@ TEST_F(DeviceApprovalsDb, AConsoleApprovalTakesAPasskeyAndLandsOnTheAskingSessio
     EXPECT_EQ(asked.data.at("state"), "pending");
     EXPECT_TRUE(asked.data.at("target").is_null()) << "settings is family-wide";
 
-    // The push went to the owner's console session only (not the device, not another account).
+    // The push went once, to the owner's console session only (not the device, not another account).
     ASSERT_EQ(pushed.size(), 1u);
     EXPECT_EQ(pushed[0].first, web);
     EXPECT_EQ(pushed[0].second.at("command"), "auth.approval.pending");

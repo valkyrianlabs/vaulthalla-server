@@ -124,6 +124,10 @@ in the product's order: close the listener and its sessions, wait for its HTTP c
 `Deps::releaseSessions()`, then destroy the io_context. Exit-time crashes after "PASSED" (SIGSEGV in a websocket
 stream destructor, macOS "mutex lock failed", "terminate called without an active exception") are this class.
 
+The listener clients (`tests/helpers/device_client.hpp`, `relay_browser.hpp`) wait up to 60 s per step
+(`client_deadline.hpp`): the first `meta.hello` or `meta.contract.get` of a process builds the whole command contract,
+about 9 s with sanitizers on a busy dev host. Don't write a test that waits for a step to time out.
+
 **Never print or commit secret values.** DB auth problems mean the harness role's settings and the role disagree:
 re-run `sudo tools/harness/bootstrap.sh` (it never rotates an existing role's password; remove the settings file first
 to re-key).
