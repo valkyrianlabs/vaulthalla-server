@@ -215,6 +215,17 @@ step-up through the shell's dialog) or `.disable`, whose answer replaces the cac
 pages' words in `labels.ts` (small, in `/devices`' first load). Until the service opens nothing names it (claims lint,
 as `managedStorage/copy.ts`): "the relay your account provides", "Web browser (relay)"; `copy.test.ts` checks it.
 
+## Live sync (`sync.progress`)
+
+`features/vaults/progress/*`, route `/sync` (every vault with a bucket the account may follow) and the same panels on a
+vault's Sync & cost tab. Rules and wording: `design/sync/progress.md`; everything pure is in `model.ts` (`model.test.ts`).
+- **One subscription** over all vaults (`push.ts`), held by `NavSync` for as long as the shell is mounted; events go into
+  the cached `sync.progress.get` answer. That command is only sent when the server refuses the subscription (pages every
+  5 s, the sign alone every 60 s). `useVaultProgress(id)` picks one vault out of it.
+- **The nav entry:** `NavSync` loads after the page (only with the capability) and writes `components/shell/syncSignal.ts`;
+  `useVisibleNav` shows Sync while there is a vault to see and passes on its `sign`. `SyncIcon` draws the dot (moving) or
+  the exclamation mark (failed or stuck). Keep all of it out of the first load: `/files` has no room.
+
 ## Sync conflicts (#187)
 
 `features/syncConflicts/*`, route `/sync-conflicts`. Open conflicts recorded under the remote `ask` policy, only in
@@ -456,7 +467,7 @@ Typed ws `recovery.*` / `vault.recovery.*` (`models/recovery.ts`, `RECOVERY_CODE
 `/login`, `/files/[vaultId]/[...path]`, `/shares`, `/vaults` (+ `/new`, `/[id]` tabs: overview, access, shares,
 sync, gateway, settings), `/users` (+ `/new`, `/[name]`), `/groups`, `/roles` (+ `/new?type=`, `/[type]/[id]`),
 `/credentials` (+ `/new`, `/[id]`), `/cost`, `/s3-gateway`, `/health` (+ runtime, filesystem, storage, activity),
-`/notifications`, `/settings`, `/sync-conflicts`, `/account`, `/devices` (+ `/all`), `/linked-servers` (+ `/mirrors`,
+`/notifications`, `/settings`, `/sync`, `/sync-conflicts`, `/account`, `/devices` (+ `/all`), `/linked-servers` (+ `/mirrors`,
 `/mirrors/[vaultId]`; super admins), `/share/[token]/[...path]` (public, no shell). Old URLs (`/fs`,
 `/dashboard/*`, `/api-keys/*`, `/pricing-budget`, `/operator-email`, `/users/add`, `/vaults/:id/edit|assign`,
 `/roles/admin|vault/*`) redirect (`next.config.ts`).
@@ -567,6 +578,10 @@ relay switch through a scripted step-up, every relay state's words, viewer and n
 capability; each layout is screenshotted at 1280 and 390 px into `test-results/` and fails on sideways scrolling or a
 control past its panel's edge. No harness daemon can be linked to a fake cloud yet, so these never ran against a real
 linked server.
+`sync.spec.ts` scripts `meta.hello`, `sync.*` and the vaults for the Sync page, the sidebar's sign and the Sync & cost
+tab's live panels (round by push and by polling, a dropped part, a failure during and after a round, copies with what
+vouches for them, the missing list, nothing on an older server); `scriptWs`'s `onSocket` hands a spec the way to push an
+event.
 
 ## Packaging
 

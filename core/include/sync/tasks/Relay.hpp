@@ -4,6 +4,7 @@
 #include "fs/Fwd.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Fwd.hpp"
+#include "sync/Progress.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -18,9 +19,10 @@ struct Relay final : concurrency::PromisedTask {
     std::shared_ptr<fs::model::File> file;
     std::filesystem::path dir;
     std::shared_ptr<model::ScopedOp> op;
+    progress::Pass::Transfer shown;
 
     Relay(std::shared_ptr<storage::CloudEngine> eng, const storage::Remote& to, std::shared_ptr<fs::model::File> f,
-          std::filesystem::path dir, std::shared_ptr<model::ScopedOp> op);
+          std::filesystem::path dir, std::shared_ptr<model::ScopedOp> op, progress::Pass::Transfer shown = {});
 
     void operator()() override;
 };

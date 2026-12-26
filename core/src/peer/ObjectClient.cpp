@@ -2,6 +2,7 @@
 
 #include "db/query/peer/Peer.hpp"
 #include "device/Crypto.hpp"
+#include "json/Bounded.hpp"
 #include "peer/Peer.hpp"
 
 #include <boost/asio/connect.hpp>
@@ -384,7 +385,7 @@ FetchResult fetch(const Record& peer, const Address& what, const FetchOptions& o
             }
             out.status = FetchStatus::Refused;
             try {
-                const auto j = nlohmann::json::parse(body);
+                const auto j = vh::bounded_json::parse(body);
                 out.code = j.value("code", std::string());
                 out.error = j.value("error", std::string());
             } catch (const std::exception&) {
@@ -540,7 +541,7 @@ FetchResult put(const Record& peer, const Address& what, const PutFacts& facts, 
         }
         out.status = FetchStatus::Refused;
         try {
-            const auto j = nlohmann::json::parse(res.body());
+            const auto j = vh::bounded_json::parse(res.body());
             out.code = j.value("code", std::string());
             out.error = j.value("error", std::string());
         } catch (const std::exception&) {

@@ -110,6 +110,31 @@ namespace vh::storage::s3::curl {
         return !etagOut.empty();
     }
 
+    bool retryableUploadFailure(const CURLcode status, const long http, const std::string_view body) {
+        switch (status) {
+        case CURLE_OK:
+            return http == 408 || http == 429 || http == 500 || http == 502 || http == 503 || http == 504 ||
+                   (http == 400 && body.find("<Code>RequestTimeout</Code>") != std::string_view::npos);
+        // No connection: name lookup, TCP, or the TLS handshake cut short. An untrusted certificate is not among them:
+        // libcurl reports it as CURLE_PEER_FAILED_VERIFICATION.
+        case CURLE_COULDNT_RESOLVE_PROXY:
+        case CURLE_COULDNT_RESOLVE_HOST:
+        case CURLE_COULDNT_CONNECT:
+        case CURLE_SSL_CONNECT_ERROR:
+        // The connection was lost or stalled during the request, or (HTTP/2) the provider ended it.
+        case CURLE_SEND_ERROR:
+        case CURLE_RECV_ERROR:
+        case CURLE_GOT_NOTHING:
+        case CURLE_PARTIAL_FILE:
+        case CURLE_OPERATION_TIMEDOUT:
+        case CURLE_HTTP2:
+        case CURLE_HTTP2_STREAM:
+            return true;
+        default:
+            return false;
+        }
+    }
+
     std::string canonicalQueryString(const std::string &query) {
         if (query.empty()) return {};
         std::vector<std::pair<std::string, std::string>> params;

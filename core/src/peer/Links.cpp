@@ -8,6 +8,7 @@
 #include "device/Crypto.hpp"
 #include "device/ServerIdentity.hpp"
 #include "fs/ops/file.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
@@ -483,7 +484,7 @@ void LinkService::pollTestFetch() {
     if (ec) return;
     json ask;
     try {
-        ask = json::parse(vh::fs::ops::readFileToString(taken));
+        ask = vh::bounded_json::parse(vh::fs::ops::readFileToString(taken));
     } catch (const std::exception& e) {
         log::Registry::runtime()->warn("[PeerLinks] Ignored a malformed test fetch request: {}", e.what());
         return;

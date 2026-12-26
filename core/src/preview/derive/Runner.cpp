@@ -1,6 +1,7 @@
 #include "preview/derive/Runner.hpp"
 
 #include "config/Registry.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "platform/ChildProcess.hpp"
 #include "platform/Fd.hpp"
@@ -582,7 +583,7 @@ void Session::finish() {
     const auto newline = result_line_.find('\n');
     const std::string line = result_line_.substr(0, newline);
     if (!line.empty()) {
-        auto parsed = nlohmann::json::parse(line, nullptr, false);
+        auto parsed = vh::bounded_json::tryParse(line);
         if (!parsed.is_discarded() && parsed.is_object()) result_.result = std::move(parsed);
     }
 

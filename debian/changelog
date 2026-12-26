@@ -1,3 +1,65 @@
+vaulthalla (1.43.0-1) unstable; urgency=high
+
+  * `vh vault keys inspect` prints the recorded export (`exported_version`,
+    `exported_at`) instead of the current time and the caller; `exported_by` is
+    removed from its output.
+  * Log rotation compresses with gzip where zstd isn't installed (macOS) and
+    names the file it really wrote.
+  * The device peer connection list outlives static destruction: no failed
+    mutex lock when a macOS server exits.
+  * Limit how deeply JSON may be nested (64 levels) wherever the daemon and
+    `vh` read it from outside: websocket and CLI frames, HTTP and MCP bodies,
+    linked servers, provider answers. Deeper text is refused as malformed.
+  * Build the redacted copy of a websocket message only when the debug line it
+    is for is written.
+  * Packages ("gifts" in the console): files and folders of one vault as one
+    download for one person. ws commands package.* and package.public.*, GET
+    /download/package, the /gift page, and migration 207 (share_package,
+    share_package_pick, share_package_member; share_link gains target type
+    package).
+  * New ws command fs.search.
+  * Serve folder ZIPs with byte ranges and a strong ETag, so that interrupted
+    downloads continue; honour `If-Match` on all file downloads.
+  * End running share downloads when their link is revoked, disabled or
+    rotated, or sharing is switched off.
+  * S3 gateway: a bucket's objects are read from the vault at request time
+    (files, directory markers and, where upstream keys are paths, provider-only
+    objects) instead of from rows that each listing filled in and never
+    corrected. Files changed on other surfaces list with their current size,
+    name and a new ETag; LIST, HEAD and GET agree.
+  * S3 gateway: a bucket on a vault with opaque upstream object names lists the
+    vault's files by path, uploaded or not, and never an object name (`o/...`),
+    which is not a key any more.
+  * S3 gateway: a PUT's ETag, content type, storage class and user metadata are
+    bound to the file generation the PUT wrote (migration 206,
+    `s3_gateway_object.file_generation`) and are dropped when the file is
+    replaced elsewhere; key rotation and format conversion carry them along.
+    The migration deletes the rows that listings derived.
+  * S3 gateway: an HTTP upload's staging file is not listed;
+    `vh s3-gateway bucket backfill` without `--calculate-etags` changes
+    nothing.
+  * S3 gateway: a LIST page reads its own rows from the path index and stops
+    (the prefix is tested with `starts_with`), instead of filling in and then
+    scanning every row of the vault.
+  * S3 gateway: GetObject, whole or ranged, sends the object as it reads the
+    encrypted file, 256 KiB at a time, and stops reading when the client
+    leaves; memory per request no longer depends on the object or range. Damage
+    found mid-answer ends the connection short of Content-Length instead of
+    answering with a body that looks complete.
+  * S3 gateway: at least 16 workers (two on hosts of up to five cores before,
+    which four viewers behind one rclone mount could deadlock), and a
+    connection that is idle or stalled for 60 seconds is closed: the socket
+    timeouts that were meant to do this never fired.
+  * S3 gateway: a ranged GET makes 11 database transactions instead of 21, and
+    a key's last use is written once a minute instead of on every request.
+  * Docs: a media server on another machine reads a vault through a read-only
+    rclone mount over the S3 gateway.
+  * Sync passes skip files created through the mount that were never sealed,
+    and uploads read the file's current row, so a long pass no longer fails on
+    a file replaced after it was planned.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Thu, 24 Dec 2026 22:49:44 +0000
+
 vaulthalla (1.42.0-1) unstable; urgency=high
 
   * FUSE: a read-only open of a file in the current storage format is served as

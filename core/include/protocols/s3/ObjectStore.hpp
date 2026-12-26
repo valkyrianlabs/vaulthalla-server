@@ -2,6 +2,7 @@
 
 #include "protocols/http/Range.hpp"
 #include "protocols/s3/Auth.hpp"
+#include "protocols/s3/KeyView.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/s3/policy/Request.hpp"
@@ -140,8 +141,13 @@ public:
     void deleteBucket(const std::string& bucket, const AuthContext& auth) const;
     void deleteBucket(const std::string& bucket, const std::shared_ptr<rbac::identities::User>& actor) const;
 
+    // A page of the keys the request sees (KeyView): hidden ones are not there. AccessDenied when it may not list the
+    // vault's root.
     db::query::s3::ObjectListResult listObjects(const ResolvedBucket& bucket,
                                                 const db::query::s3::ObjectListParams& params) const;
+    // Which keys the request sees: by its principal's rules in the vault and, where the gateway key has a role of its
+    // own, by that role's. AccessDenied when it may not list the vault's root.
+    static KeyView viewOf(const ResolvedBucket& bucket);
     db::query::s3::ObjectListResult listObjectsFromVaulthallaMetadata(
         const ResolvedBucket& bucket,
         const db::query::s3::ObjectListParams& params) const;
@@ -151,6 +157,9 @@ public:
     // What a GET decides on before it reads: headObject and the GetObject check, plus the file's row, with one read
     // of each from the database. A media player sends a ranged GET every few megabytes.
     ObjectLookup lookupObject(const ResolvedBucket& bucket, const std::string& key) const;
+    // What the bucket holds besides the vault's files and the gateway's directory markers (db::query::s3::ObjectState):
+    // the objects only its provider has, where the provider's keys are paths; nothing more for an opaque_v1 vault.
+    static db::query::s3::Gateway::Upstream upstreamOf(const ResolvedBucket& bucket);
     // The object opened for reading (see ObjectContent). The three-argument form looks it up first.
     ObjectBody getObject(const ResolvedBucket& bucket, const std::string& key, ObjectLookup lookup,
                          std::optional<ByteRange> range = std::nullopt) const;
@@ -226,12 +235,11 @@ private:
                                  rbac::permission::vault::FilesystemAction action);
     static std::map<std::string, std::string> lowerMetadata(const std::map<std::string, std::string>& metadata);
     void ensureParentDirectories(const ResolvedBucket& bucket, const std::filesystem::path& vaultPath) const;
-    void backfillLocalObjectState(const ResolvedBucket& bucket) const;
-    void backfillRemoteObjectState(const ResolvedBucket& bucket) const;
-    std::optional<db::query::s3::ObjectState> stateFromLocalFile(const ResolvedBucket& bucket,
-                                                                 const std::filesystem::path& vaultPath) const;
-    static db::query::s3::ObjectState stateOfFile(const ResolvedBucket& bucket, const std::filesystem::path& vaultPath,
-                                                  const std::shared_ptr<fs::model::File>& file);
+    // Records what a PUT stated about the object it wrote, bound to the file it wrote (nullptr: a directory marker),
+    // and answers the object as the bucket now holds it.
+    static db::query::s3::ObjectState recordPut(const ResolvedBucket& bucket, const std::string& objectKey,
+                                                const std::string& etag, uint64_t size, const PutObjectOptions& options,
+                                                const std::shared_ptr<fs::model::File>& file);
 };
 
 }

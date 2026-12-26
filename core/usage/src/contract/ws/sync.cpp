@@ -1,6 +1,8 @@
 // ws book: sync.conflicts.* (core/src/protocols/ws/handler/SyncConflicts.cpp → ops::conflicts). Shapes:
 // ops::conflicts::to_json (core/src/ops/Conflicts.cpp). Who: vault.sync.action.resolve_conflicts; resolving a file
 // also needs filesystem Overwrite on it (reported per row as can_overwrite).
+// sync.progress.* and sync.parity.* (core/src/protocols/ws/handler/SyncProgress.cpp → ops::sync_status;
+// design/sync/progress.md). Who: whoever may view the vault (totals over all of it) or browse it (over what they see).
 
 #include "fields.hpp"
 
@@ -44,6 +46,77 @@ std::vector<WsCommandUsage> syncCommands() {
         .refusal_codes = opsRefusals(),
         .response_model = "SyncConflictResolveResult",
         .client_timeout = 600s,
+    });
+
+    const auto oneVault = [] {
+        return uinteger("vault_id").opt().nullable().gen(gen::ref("vault", {"id"})).desc(
+            "One vault; without it every cloud vault the caller may follow.");
+    };
+    const auto progressFields = [] {
+        return std::vector<WsField>{integer("now").desc("The server's clock, epoch seconds: what the times in the answer are "
+                                                        "compared with."),
+                                    objectArray("vaults", "SyncVaultProgress")};
+    };
+    const std::vector<std::string> progressRefusals{"denied", "invalid", "unauthorized"};
+
+    out.push_back({
+        .command = "sync.progress.get",
+        .description = "What the sync of each bucket is doing now: the running round file by file, what failed or is "
+                       "retried, the time left, and when the next round is due. Files the caller can't see are never "
+                       "named. Reading it asks neither the provider nor the database.",
+        .payload = {oneVault()},
+        .response = progressFields(),
+        .refusal_codes = progressRefusals,
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "sync.progress.subscribe",
+        .description = "Follow the sync by push (design/sync/progress.md): answers as sync.progress.get, then sends "
+                       "unsolicited frames {\"command\": \"sync.progress.changed\", \"data\": {\"now\", \"vault\": "
+                       "SyncVaultProgress}} (no requestId) for each followed vault when something moved, at most once a "
+                       "second, and every 5 seconds while a round runs without news. Each frame is complete, so a missed one "
+                       "costs nothing. Without vault_id every cloud vault the caller may follow, later ones included. What "
+                       "the caller may see is checked again every 30 seconds; a vault they lost ends with {\"vault_id\", "
+                       "\"subscribed\": false}. The subscription ends with the session.",
+        .payload = {oneVault()},
+        .response = progressFields(),
+        .refusal_codes = progressRefusals,
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "sync.progress.unsubscribe",
+        .description = "Stop following the sync of one vault, or without vault_id of all of them. Harmless when not "
+                       "subscribed.",
+        .payload = {oneVault()},
+        .response = {boolean("subscribed").desc("Always false.")},
+        .refusal_codes = {"invalid", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "sync.parity.get",
+        .description = "How much of a vault each of its buckets holds in its current content, what says so for each file (the "
+                       "provider's list, its checksum, or only this server's records), and what is missing and why.",
+        .payload = {vaultId()},
+        .response = modelFields("SyncVaultParity"),
+        .refusal_codes = progressRefusals,
+        .response_model = "SyncVaultParity",
+        .client_timeout = 60s,
+    });
+
+    out.push_back({
+        .command = "sync.parity.missing",
+        .description = "The files one bucket lacks, page by page: what needs somebody first, then what is on its way.",
+        .payload = {vaultId(),
+                    remoteId().desc("Which bucket (vault.remote.list); needed with several."),
+                    uinteger("offset").opt().nullable(),
+                    uinteger("limit").opt().nullable().min(1).max(500).desc("Default 100.")},
+        .response = modelFields("SyncMissingPage"),
+        .refusal_codes = opsRefusals(),
+        .response_model = "SyncMissingPage",
+        .client_timeout = 60s,
     });
 
     return out;

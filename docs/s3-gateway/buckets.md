@@ -247,16 +247,17 @@ API-exclusive buckets are intended for vaults created and owned primarily throug
 
 Use API-exclusive local buckets for MinIO-like local object storage. Use API-exclusive remote-cache buckets when Vaulthalla should expose an S3-compatible proxy/cache edge while relying on the remote object index, manifest sync, and configured upstream provider bucket.
 
-## Backfill
+## Existing Files
 
-Backfill imports existing Vaulthalla metadata into gateway object state:
+A bucket bound to a vault that already holds files lists them at once, under their paths, and keeps following the vault: see [What A Bucket Holds](/s3-gateway/semantics#what-a-bucket-holds). There is nothing to import.
+
+Files that were not written through the gateway have ETags that are not checksums. To give them plaintext MD5 ETags:
 
 ```bash
-vh s3-gateway bucket backfill archive
 vh s3-gateway bucket backfill archive --calculate-etags
 ```
 
-The default backfill is metadata-only. `--calculate-etags` intentionally reads and decrypts local object bodies to calculate plaintext MD5 ETags and is only supported for local Vaulthalla files.
+`--calculate-etags` intentionally reads and decrypts local object bodies to calculate plaintext MD5 ETags and is only supported for local Vaulthalla files. Without the flag the command changes nothing.
 
 :::related
 - [Credentials And Scopes](/s3-gateway/credentials-and-scopes) Give a key access to the bucket's vault.

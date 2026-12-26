@@ -1,5 +1,6 @@
 #include "peer/OpaqueClient.hpp"
 
+#include "json/Bounded.hpp"
 #include "vault/opaque/Store.hpp"
 
 #include <fmt/format.h>
@@ -100,7 +101,7 @@ Result refusalFrom(const Header& header, const std::string& body, Result r = {})
     r.http_status = header.status;
     nlohmann::json j;
     try {
-        j = nlohmann::json::parse(body);
+        j = vh::bounded_json::parse(body);
     } catch (const std::exception&) {
         j = nlohmann::json::object();
     }
@@ -298,7 +299,7 @@ Result putGeneration(Transport& transport, const ObjectId& vault, const Generati
     if (a.header.status != 201) return ocd::refusalFrom(a.header, a.body, std::move(r));
     r.outcome = Outcome::Committed;
     try {
-        const auto j = nlohmann::json::parse(a.body);
+        const auto j = vh::bounded_json::parse(a.body);
         r.generation = j.at("generation").get<uint64_t>();
         r.hash = j.value("hash", std::string());
         r.total = j.value("size", uint64_t{0});

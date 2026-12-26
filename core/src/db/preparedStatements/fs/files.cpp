@@ -258,8 +258,18 @@ void vh::db::Connection::initPreparedFiles() const {
                               FOR NO KEY UPDATE))");
 
     // Key rotation commits a file's new IV only if the row still describes the ciphertext that was re-encrypted.
+    //
+    // These two re-seal the same plaintext (a key rotation, a format or layout conversion, a re-sealed download), so
+    // what an S3 gateway PUT recorded about the file still holds: its record follows the file to the new IV
+    // (s3_gateway_object.file_generation, db::query::s3::ObjectState). The record moves only from the IV being
+    // replaced, so where the file's row turns out not to be that generation any more (the update below then changes
+    // nothing), the record names an IV the file does not have, before as after, and counts for nothing.
     conn_->prepare("compare_and_set_file_encryption_iv_and_version",
-                   R"(UPDATE files f
+                   R"(WITH gateway_record AS (
+           UPDATE s3_gateway_object o SET file_generation = $3
+           WHERE o.vault_id = $1 AND o.object_key = SUBSTRING($2::text FROM 2) AND o.file_generation = $5
+       )
+       UPDATE files f
        SET encryption_iv = $3, encrypted_with_key_version = $4
        WHERE f.fs_entry_id = (SELECT fs.id FROM fs_entry fs WHERE fs.vault_id = $1 AND fs.path = $2
                               FOR NO KEY UPDATE)
@@ -267,7 +277,11 @@ void vh::db::Connection::initPreparedFiles() const {
          AND f.encrypted_with_key_version IS NOT DISTINCT FROM $6)");
     // The same, with the new generation's sealed-bytes hash (a key rotation: a mirror checks fetched bytes against it).
     conn_->prepare("compare_and_set_file_encryption_iv_version_and_hash",
-                   R"(UPDATE files f
+                   R"(WITH gateway_record AS (
+           UPDATE s3_gateway_object o SET file_generation = $3
+           WHERE o.vault_id = $1 AND o.object_key = SUBSTRING($2::text FROM 2) AND o.file_generation = $5
+       )
+       UPDATE files f
        SET encryption_iv = $3, encrypted_with_key_version = $4, content_hash = $7
        WHERE f.fs_entry_id = (SELECT fs.id FROM fs_entry fs WHERE fs.vault_id = $1 AND fs.path = $2
                               FOR NO KEY UPDATE)

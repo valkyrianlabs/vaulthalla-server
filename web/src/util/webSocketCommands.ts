@@ -356,6 +356,13 @@ export interface WebSocketCommandMap {
     payload: { resolution: SyncConflictResolution; conflict_ids: number[] }
     response: SyncConflictResolveResponse
   }
+  // Live progress of a vault's sync rounds and how complete each bucket's copy is (design/sync/progress.md); the
+  // unsolicited sync.progress.changed is handled in features/vaults/progress/push.ts.
+  'sync.progress.get': WsContract['sync.progress.get']
+  'sync.progress.subscribe': WsContract['sync.progress.subscribe']
+  'sync.progress.unsubscribe': WsContract['sync.progress.unsubscribe']
+  'sync.parity.get': WsContract['sync.parity.get']
+  'sync.parity.missing': WsContract['sync.parity.missing']
 
   // API Key commands
 

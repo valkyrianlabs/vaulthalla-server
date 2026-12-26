@@ -30,6 +30,8 @@ public:
         std::optional<std::string> error;        // or why it stalled
     };
     [[nodiscard]] static std::optional<LastPass> lastPass(::vh::vault::model::RemoteRef remote);
+    // When a remote's last successful pass ended.
+    [[nodiscard]] static std::optional<std::time_t> lastSuccess(::vh::vault::model::RemoteRef remote);
     static std::vector<EventPtr> getEvents(unsigned int vaultId, unsigned int limit, unsigned int offset);
     static std::vector<EventPtr> getEvents(unsigned int vaultId);
     static void heartbeat(const EventPtr& event);

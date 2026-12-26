@@ -326,6 +326,8 @@ sudo tools/harness/vhh.sh drill mirror --build build                 # two write
 sudo tools/harness/vhh.sh drill peers --build build                  # two linked servers (design/peers/link.md)
 sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque copies between two linked daemons (#554)
 sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
+sudo tools/harness/vhh.sh drill sync --build build [--mb 500]        # live sync progress over a slow line that fails once
+sudo tools/harness/drill_recover_r2.sh --drill sync --build build   # the same on live R2 (vh-test-sync-drill)
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations
 bash tools/dev/verify.sh harness                                   # unit + self tests (CI tooling job)
 ```
@@ -388,6 +390,13 @@ bash tools/dev/verify.sh harness                                   # unit + self
   reading it, the first tick); who may and the step-up; CLI and ws with the contract's models. Two daemons: `vhh drill
   peers` step 8b (A's ask told with the offer and a change, B's report on A, B's own keep-removed/0 days/discard keeping
   A's `--remove-copy`, the date on A, B's sweeper removing the copy within a minute, one `mirror.copy.discard` audit).
+- Sync progress (`design/sync/progress.md`): `test_sync_progress.cpp` (the registry, the time left; no database),
+  `test_sync_status.cpp` (what each account is told, copies, push), `S3MultipartConnections.*Observer*` (progress inside a
+  multipart upload). `vhh/drill_sync.py` (`vhh drill sync`, ~1 min) follows a whole round over a WebSocket: a fake bucket
+  that is slow for one connection and faster for several, cuts part 5 of the largest file once and refuses one small file
+  until told otherwise; the time left is held against what really was left, and the bucket's log must show that watching
+  asked it nothing. `drill_recover_r2.sh --drill sync` does the same against live R2 without the faults.
+  `python3 -m vhh.drill_sync serve` is the slow bucket alone, for Desktop's `LiveSyncProgressTests`.
 - Opaque copy drill (#554, `opaque-mirror.md`): `vhh/drill_opaque.py` (`vhh drill opaque`, ~2 min, 300 files; `--files`
   only lowers it). Three private instances with their own database and swtpm, A and B on device listeners, linked by
   the real pairing (helpers imported from `drill_peers.py`), C never linked; their debug sync log goes to the console

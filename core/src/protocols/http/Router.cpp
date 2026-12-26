@@ -2,6 +2,7 @@
 
 #include "auth/session/Manager.hpp"
 #include "config/Registry.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "protocols/cookie.hpp"
 #include "protocols/http/Access.hpp"
@@ -106,7 +107,7 @@ namespace {
 
 [[nodiscard]] nlohmann::json parseJsonBody(const vh::protocols::http::request& req) {
     if (req.body().empty()) return nlohmann::json::object();
-    return nlohmann::json::parse(req.body());
+    return vh::bounded_json::parse(req.body());
 }
 
 [[nodiscard]] std::vector<std::string> splitRoutePath(std::string target) {

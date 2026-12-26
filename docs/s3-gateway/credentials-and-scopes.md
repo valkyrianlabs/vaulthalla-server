@@ -73,12 +73,26 @@ Per-vault role assignments are optional exceptions. If a selected or globally bo
 ::docs-table[S3 actions and the permission they need]{kind="generic"}
 | S3 action | RBAC-style permission gate |
 | --- | --- |
-| List buckets, head bucket, list objects | Vault list permission on the bucket root or requested prefix. |
+| List buckets, head bucket | Vault list permission on the vault's root. |
+| List objects, list multipart uploads | Vault list permission on the vault's root; the answer holds only [what the key can list](#what-a-key-can-list). |
 | HEAD/GET object and copy source | Vault read permission on the object path. |
 | PUT, copy destination, multipart write/complete | Vault write or overwrite permission on the object path. |
 | Delete object and multi-delete | Vault delete permission on each object path. |
 
 Deny overrides win according to the filesystem policy evaluator. The principal user's normal RBAC is always evaluated separately, so a gateway key role cannot widen the user's own Vaulthalla authority.
+
+### What A Key Can List
+
+Path overrides decide what a listing shows, not only what can be read. A key lists an object when it may list every folder above it and may preview or download the object, both by its principal's roles and overrides and, for `vault_allowlist` and `global` keys, by the key's own. That is what the principal sees in the mounted vault. A hidden file or folder is left out of ListObjects (both versions), of the common prefixes and of ListMultipartUploads, and nothing in the answer tells that something was left out.
+
+An allow override that includes listing a folder opens the way to it: the principal may list the folders above it, up to the vault's root, and sees nothing else in them. So an account whose vault role is `implicit_deny` can use a bucket on that vault through one override, and its keys list and read that folder alone:
+
+```bash
+vh vault role assign archive <role-id> --user player --owner <owner>
+vh vault role override add archive <role-id> --user player --owner <owner> --pattern "/films/**" \
+  --allow-files-preview --allow-files-download --allow-dirs-list
+vh s3-gateway creds create player --user player --scope user-access --json
+```
 
 ## Principal Assignment
 

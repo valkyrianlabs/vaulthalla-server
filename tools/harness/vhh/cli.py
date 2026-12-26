@@ -221,6 +221,7 @@ def cmd_scenario(a) -> int:
 def cmd_drill(a) -> int:
     from vhh import drill
     argv = [a.kind, "--build", a.build, "--files", str(a.files), "--s3", a.s3]
+    argv += ["--mb", str(a.mb)] if a.kind == "sync" else []
     argv += ["--no-negative"] if a.no_negative else []
     argv += ["--keep"] if a.keep else []
     argv += ["--size-mib", str(a.size_mib)]
@@ -585,13 +586,16 @@ def parser() -> argparse.ArgumentParser:
                                      "two writers on one bucket (design/sync/manifest-applier.md); peers = two "
                                      "servers pair, reconnect, rotate and unlink (design/peers/link.md); opaque = a vault "
                                      "published as an opaque copy between two linked daemons, replay, recovery, "
-                                     "teardown (#554); packages = a server without a public address sends a package "
-                                     "through a linked one (design/sharing/linked-delivery.md)")
-    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "packages"))
+                                     "teardown (#554); sync = live sync progress and copies "
+                                     "watched during an upload over a slow line that fails once (design/sync/progress.md); "
+                                     "packages = a server without a public address sends a package through a linked one "
+                                     "(design/sharing/linked-delivery.md)")
+    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages"))
     p.add_argument("--build", required=True)
     p.add_argument("--files", type=int, default=2000)
     p.add_argument("--s3", choices=("fake", "r2"), default="fake")
     p.add_argument("--no-negative", action="store_true")
+    p.add_argument("--mb", type=int, default=500, help="drill sync: how much it uploads")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")
     p.add_argument("--out")

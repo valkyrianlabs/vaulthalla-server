@@ -6,6 +6,7 @@
 #include <pqxx/result>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -47,6 +48,10 @@ std::shared_ptr<const ChangeLog::Observer>& current() {
     static std::shared_ptr<const ChangeLog::Observer> o;
     return o;
 }
+std::atomic<uint64_t>& accessEpoch() {
+    static std::atomic<uint64_t> epoch{0};
+    return epoch;
+}
 
 }
 
@@ -73,9 +78,12 @@ void ChangeLog::notifyResealed(const uint32_t vaultId) {
     (*observer)(s);
 }
 
+uint64_t ChangeLog::accessEpoch() noexcept { return change_log_observer::accessEpoch().load(std::memory_order_acquire); }
+
 Sequenced ChangeLog::sequence() {
     Sequenced out;
     std::map<uint32_t, uint64_t> vaults;
+    std::size_t resetsSeen = 0;
     for (;;) {
         // The revision row's lock serializes sequencers; READ COMMITTED gives each statement a snapshot taken after it.
         const auto batch = Transactions::exec("fs::ChangeLog::sequence", [&](pqxx::work& txn) -> uint64_t {
@@ -115,6 +123,10 @@ Sequenced ChangeLog::sequence() {
             return static_cast<uint64_t>(res.size());
         });
         out.numbered += batch;
+        if (out.resets.size() > resetsSeen) {
+            resetsSeen = out.resets.size();
+            change_log_observer::accessEpoch().fetch_add(1, std::memory_order_acq_rel);
+        }
         if (batch < kSequenceBatch) break;
     }
     out.vaults.reserve(vaults.size());

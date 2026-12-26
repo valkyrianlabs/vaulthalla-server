@@ -27,6 +27,7 @@
 #include "rbac/role/Vault.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
+#include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/upstream/Names.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -37,6 +38,7 @@
 #include <cctype>
 #include <charconv>
 #include <chrono>
+#include <filesystem>
 #include <set>
 
 namespace vh::ops::s3_gateway {
@@ -137,13 +139,21 @@ void requireVaultRoleOver(const Actor& actor, const Credential& credential, cons
 
 bool principalCan(const UserPtr& principal, const uint32_t vaultId, const FsAction action) {
     if (!principal) return false;
-    // A super admin is answered at once, except on a vault held here as another server's copy (rbac/Mirrored.hpp).
-    return rbac::resolver::Vault::has<FsAction>({.user = principal, .permission = action, .vault_id = vaultId, .path = "/"});
+    // Asked at the vault's root, as the mount sees it: "/" is the root of all vaults, where a path rule of this one
+    // (an allow override for a folder in it) says nothing. A super admin is answered at once, except on a vault held
+    // here as another server's copy (rbac/Mirrored.hpp).
+    const auto& storage = runtime::Deps::get().storageManager;
+    const auto engine = storage ? storage->getEngine(vaultId) : nullptr;
+    return rbac::resolver::Vault::has<FsAction>({
+        .user = principal, .permission = action, .vault_id = vaultId,
+        .path = engine ? engine->vaultPathToFusePath("/") : std::filesystem::path{"/"}});
 }
 
+// Lookup of the root is open to whoever an allow override lets at anything below it.
 bool principalReaches(const UserPtr& principal, const uint32_t vaultId) {
-    return principalCan(principal, vaultId, FsAction::List) || principalCan(principal, vaultId, FsAction::Read) ||
-           principalCan(principal, vaultId, FsAction::Write) || principalCan(principal, vaultId, FsAction::Delete);
+    return principalCan(principal, vaultId, FsAction::Lookup) || principalCan(principal, vaultId, FsAction::List) ||
+           principalCan(principal, vaultId, FsAction::Read) || principalCan(principal, vaultId, FsAction::Write) ||
+           principalCan(principal, vaultId, FsAction::Delete);
 }
 
 // Granting S3 gateway access to a vault: vault-role Assign over the principal there, and the principal must

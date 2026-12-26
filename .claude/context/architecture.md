@@ -81,6 +81,11 @@ and an open resumable upload uses the cap as a checkpoint until the session fini
 collect in one pending window and respect failure backoff. Explicit sync requests make the slot immediately due or
 schedule one immediate follow-up. A pass publishes its event after PostgreSQL creates its UUID and retries a
 failed final event save once at the start of a later pass of the same remote.
+A pass of a cloud vault reports what it does to `sync::progress::Registry` (memory only: plan, files with their own
+progress through `storage::s3::TransferObserver`, retries, failures, speeds by streams at once); `sync::parity::survey`
+answers how complete each bucket is by the planner's own test. `ops::sync_status` turns both into what a person may see,
+`protocols::ws::SyncNotifier` pushes it (`sync.progress.changed`, capability `sync.progress`). Rules:
+`design/sync/progress.md`. Neither asks a provider, and a moving file writes nothing to the database.
 
 `core/src/runtime/Manager.cpp` owns the service lifecycle. It runs a watchdog every 2s and restarts
 a service after 500ms. Start order:
@@ -168,17 +173,46 @@ stalled connection held its worker until the client went away. Sessions set `TCP
 `S3GatewayGetStream.AClientThatStopsReadingLosesItsConnection`,
 `S3GatewayGetDbTest.ASessionStreamsOverAKeptConnectionAndEndsAnIdleOne`, `S3GatewayWorkers.*`.
 
+**S3 gateway namespace** (what a bucket holds; `db::query::s3::Gateway::objectsSql`, read by `getObjectState` for
+HEAD/GET/DELETE and `listObjectStates` for LIST, so the three agree): the vault's tree at request time, never a copy
+of it. Three sources in one relation: the vault's files (`fs_entry` + `files`, key = path without the leading slash,
+whether the bytes are local, upstream only or not uploaded yet), the gateway's directory markers (rows of
+`s3_gateway_object` whose key ends in `/`), and, for `Gateway::Upstream::ByPath` only, objects that only the provider
+has (`remote_object_index` rows with no live file and no active tombstone). `ObjectStore::upstreamOf(bucket)` asks for
+`ByPath` on a remote-backed bucket whose vault is not `opaque_v1`; an opaque vault's index keys are object names
+(`o/<uid>`, `.vaulthalla/…`), which are never keys of the bucket (the query also checks `s3.storage_layout` itself, so
+no caller can list them). There is no backfill: the listing used to be read from `s3_gateway_object`, filled before
+each LIST with the rows it lacked and never corrected (stale sizes for files replaced elsewhere, renamed files listed
+twice, `o/<uid>` keys for opaque vaults; fixed 2026-12-24, migration 206). `s3_gateway_object` now holds only what a
+PUT stated (MD5 ETag, content type, storage class, part count; user metadata beside it), bound to the file's content
+generation: `file_generation` = the file's `encryption_iv` when the PUT wrote it, valid while it equals the file's IV
+and size (`recordDescribesFileSql`). Every content write reseals under a fresh IV, so no write path has to tell the
+gateway anything; the re-seals of the same plaintext (`compare_and_set_file_encryption_iv_*`: key rotation, format
+conversion, layout migration, hydration) move the record along in the same statement. A file with no valid record
+answers with `"vh-meta-" + md5(vault, entry id, IV, size)` (a generation name, never mistaken for an MD5), the detected
+MIME type and no user metadata; its size and LastModified are always the file's own. `ObjectStore::lookupObject` reads
+state and file until they are of one generation. Tests: `S3GatewayNamespaceDbTest.*`
+(`test_s3_gateway_namespace.cpp`: changes on other surfaces, an opaque S3 vault over real sync passes, the upgrade).
+
+**S3 gateway listings show what the request sees** (`protocols/s3/KeyView.{hpp,cpp}`; `ObjectStore::viewOf` builds one a
+request). The rule is the mount's walk: List and Lookup on every folder above the key, Lookup on the file (a marker
+`a/b/` is the folder `/a/b`), for each party whose rules bound the request: the principal (`cache_tree::forAccount`, the
+resolver; the vault's owner is shown every child, as `visibility::seesWholeSubtree` does) and, for `vault_allowlist` and
+`global`, the key's own role (`Evaluator::keyRules`, read once a request; `tree::judgeFor`). Checking List at `/` alone
+listed everything to an account with an allow override on one folder, because that override opens List on the folders
+above it (fixed 2026-12-25). `KeyView::under(prefix)` picks the path: `Everything` (no override reaches the prefix's
+folder and one probe a kind passes) is `listObjectStates` as below, `Nothing` answers an empty page without a query,
+`Some` goes through `pageOf`, which reads keys in order without a delimiter, rolls them up itself and steps over a hidden
+folder or a finished common prefix with one read (`ObjectListParams::from`, `pastEverythingUnder`). `IsTruncated` and
+`next_after` come from visible keys only, so no position names a hidden one. Decisions are in memory; no query per
+object. ListMultipartUploads filters by the same view. Tests: `S3KeyViewTest.*` (DB-free), `S3GatewayVisibilityDbTest.*`
+(router, both calls, against readdir's rule).
+
 **S3 gateway object listing** (`Router` bucket GET → `ObjectStore::listObjects` → `db::query::s3::Gateway::
-listObjectStates`): one query for local, `remote_cache` and `remote_proxy` buckets (each LIST first backfills
-`s3_gateway_object` from fs entries or `remote_object_index`). **Open gap (reproduced 2026-12-24, older than the
-streaming change):** the fs backfill (`backfillObjectStateFromFs`) only inserts rows that are missing, for the whole
-vault on any LIST, and nothing refreshes a row when its file changes outside the gateway (mount, web, CLI). A file
-listed while it is still being copied keeps that size in LIST for good (rclone then reads it short), a rewrite keeps
-the old size, and a rename leaves the old key listed (GET of it answers 403). GET and HEAD of the live key take size
-from the file and are right. `media-library.md` carries the operator warning until this is fixed. Order is S3's, ascending UTF-8 bytes, never the database
+listObjectStates`): one query for local, `remote_cache` and `remote_proxy` buckets, over the namespace above. Order is S3's, ascending UTF-8 bytes, never the database
 collation (en_US on stock Linux clusters, C on macOS): the sort and the page start use PostgreSQL's byte-wise operators
-(`ORDER BY … USING ~<~`, `~>~`, `~>=~`), which `idx_s3_gateway_object_vault_key` (`text_pattern_ops`) serves as an ordered
-index scan; `COLLATE "C"` would sort the vault's keys on every page. A page starts strictly after
+(`ORDER BY … USING ~<~`, `~>~`, `~>=~`), which the `text_pattern_ops` index of each source serves as an ordered
+index scan (`idx_fs_entry_vault_path`, `idx_s3_gateway_object_markers`, `idx_remote_object_index_vault_key_bytes`); `COLLATE "C"` would sort the vault's keys on every page. The prefix is tested with `starts_with`: its row estimate lets the planner take that scan and stop at the page's end, where `LEFT(…) = prefix` made it read and sort every file of the vault for each page (112 ms against 4 ms a page on 200,000 files). A page starts strictly after
 `ObjectListParams::after`: a key (StartAfter, v1 Marker) or the last item of the page before (`next_after`); with a
 delimiter, a position that is a common prefix of the listing skips everything under it, any other position is a key
 and keys after it still roll up into its prefix. `list-type=2` is ListObjectsV2, anything else ListObjects v1
@@ -374,7 +408,8 @@ lingering in the session manager until the lifecycle sweep.
 
 **Envelope.** `ws::Session` checks each text frame before routing (`protocols/ws/Envelope.hpp`): unparsable text or
 a frame without a non-empty string `command` (or with a non-string `token`) is answered `parse_error` with `error`,
-`message` and the frame's requestId when it has one. Answers (`model::Response::frame()`) echo a string or integer
+`message` and the frame's requestId when it has one. Text nested past `bounded_json::kMaxDepth` is unparsable text (see
+"JSON text" under the invariants). Answers (`model::Response::frame()`) echo a string or integer
 requestId and omit empty `data`; a fault escaping the router answers `<command>.response` with status ERROR and no
 code. Payload handlers read a missing `payload` as `{}`. The contract publishes these rules as `envelope`.
 
@@ -408,7 +443,8 @@ authenticated. The super admin's initial-credential posture is advisory only: `a
 read once per page load) returns the initial password file path for `admin` while the generated password is in use
 and the file exists; the web shows `InitialPasswordWarning`. Credential lifecycle: `core/auth/Bootstrap.hpp`
 (see "Super-admin initial credential" below). `auth.login` is rate-limited per IP + account
-(`ShareRateLimit.cpp`). The Router's debug log redacts credentials (`LogRedaction.cpp`); never log a raw ws message.
+(`ShareRateLimit.cpp`). The Router's debug log redacts credentials (`LogRedaction.cpp`), and builds the redacted
+copy only when the `ws` logger writes debug lines; never log a raw ws message.
 Refused requests (unauthorized, rate limited) warn once per client + command per 60s and count the rest
 (`RefusalLogThrottle`, bounded map + overflow bucket, summary "suppressed N more in Ns"); per-request detail is
 debug only, and client-invented command names share one label so they can't mint a warning each (#135).
@@ -2408,7 +2444,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 
 ## Subsystem directory map (`core/src`, mirrored in `core/include`)
 
-`auth` sessions/tokens · `aws` IAM Roles Anywhere sessions and the node's AWS authority (`aws-roles-anywhere.md`) · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
+`json` the JSON parser with its nesting limit (header only) · `auth` sessions/tokens · `aws` IAM Roles Anywhere sessions and the node's AWS authority (`aws-roles-anywhere.md`) · `concurrency` thread pools · `config` YAML registry · `crypto` AES-GCM, TPM2/swtpm
 key provider, secrets · `db` · `email` providers (Resend, SES v2 signed with `vl::sigv4::sign`; `SesSigning.hpp`'s `detail::signAwsV4` is only the goldens' reference) · `fs` · `fuse` · `identities` the identity cache and loader (`Manager`; the user/group models are `rbac/identities/`) ·
 `log` spdlog registries + rotation · `notifications` operator emails · `preview` the preview contract (`contract/`,
 below), in-memory renders (`render/`: pdfium, turbojpeg, stb), the encrypted derived cache (`cache/Store.cpp`) and the
@@ -2687,6 +2723,12 @@ subject's assignment; both `vh vault role override ...` and ws `role.vault.overr
 
 ## Subsystem invariants (enforced in code, keep them)
 
+- **JSON text** becomes a document only through `vh::bounded_json::parse` / `tryParse` (`core/include/json/Bounded.hpp`),
+  which refuse more than 64 levels of nesting (`TooDeep`, a `json::exception`, so callers treat it as malformed text).
+  The limit is a scan of the text and not nlohmann's parser callback: in 3.12 the callback parser walks the whole parent
+  container at the end of every object in it (80,000 empty objects in one array: 11 s instead of 6 ms). `core/src/db`
+  reads its own columns with plain `json::parse`; the exceptions elsewhere are listed with their reasons in
+  `tools/contracts/test_bounded_json_contract.py`.
 - **Audit trail (#323, migration 117).** Everything written to `log::Registry::audit()` also enters the hash-chained
   `audit_event` table through `audit::makeChainSink()` → `audit::Trail` (an `AsyncService`, first to start and last to
   stop). Writers never touch the DB: the sink only queues (bounded; overflow becomes one `audit.gap` event). Use

@@ -8,6 +8,7 @@
 
 #include "db/query/vault/Deletion.hpp"
 #include "db/query/vault/Key.hpp"
+#include "json/Bounded.hpp"
 #include "ops/Vaults.hpp"
 #include "ops/RecoveryRecipients.hpp"
 #include "ops/VaultKeys.hpp"
@@ -212,7 +213,7 @@ static CommandResult handle_vault_keys_import(const CommandCall& call) {
         return invalid(std::string(ERR) + ": --file and --recovery-kit can't be combined");
     nlohmann::json doc;
     try {
-        doc = nlohmann::json::parse(*call.input);
+        doc = vh::bounded_json::parse(*call.input);
     } catch (const std::exception&) {
         if (fromKit) return invalid(std::string(ERR) + ": the file is not a JSON recovery kit");
         return invalid(std::string(ERR) + ": the file is not a JSON key export. Decrypt a GPG export first: gpg "

@@ -320,9 +320,10 @@ std::shared_ptr<CommandUsage> bucket(const std::weak_ptr<CommandUsage>& parent) 
     backfill->optional_flags = {
         Flag::WithAliases("calculate_etags", "Read local object bodies to calculate plaintext MD5 ETags", {"calculate-etags"})
     };
-    backfill->description = "Fill in the gateway's object metadata for a bucket's existing files, from local files or the remote index (--calculate-etags reads the bodies for MD5 ETags).";
+    backfill->description = "Give a bucket's existing files plaintext MD5 ETags with --calculate-etags, which reads their bodies. Without it there is nothing to fill in: a bucket lists its vault's files as they are.";
     backfill->examples = {
-        {"vh s3-gateway bucket backfill photos", "Backfill gateway object metadata from local files or the remote index."}
+        {"vh s3-gateway bucket backfill photos --calculate-etags",
+         "Read every local file of the bucket once and record its plaintext MD5 as its ETag."}
     };
 
     cmd->subcommands = {list, bind, unbind, createLocal, createRemoteCache, backfill};

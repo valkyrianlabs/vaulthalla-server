@@ -1,5 +1,7 @@
 #include "cloud/RelayProtocol.hpp"
 
+#include "json/Bounded.hpp"
+
 #include <nlohmann/json.hpp>
 #include <openssl/bn.h>
 #include <openssl/ecdsa.h>
@@ -242,7 +244,7 @@ BrowserTicketCheck verifyBrowserTicket(const std::string_view text_, const std::
         });
         if (!signedByKnownKey) return refuse(TicketRefusal::BadSignature);
 
-        const auto j = json::parse(claims->begin(), claims->end(), nullptr, false);
+        const auto j = bounded_json::tryParse(bounded_json::asText(*claims));
         if (j.is_discarded() || !j.is_object()) return refuse(TicketRefusal::Malformed);
         BrowserTicket t;
         std::string typ;
@@ -282,7 +284,7 @@ std::optional<std::string> unverifiedJti(const std::string_view ticket) {
     const auto rest = ticket.substr(kTicketPrefix.size());
     const auto claims = vl::keykit::base64UrlDecode(rest.substr(0, rest.find('.')));
     if (!claims) return std::nullopt;
-    const auto j = json::parse(claims->begin(), claims->end(), nullptr, false);
+    const auto j = bounded_json::tryParse(bounded_json::asText(*claims));
     std::string jti;
     if (j.is_discarded() || !j.is_object() || !text(j, "jti", jti)) return std::nullopt;
     return jti;

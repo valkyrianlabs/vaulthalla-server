@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '7ed72458f94b1eb0fa1c8462c108748924b94604c1d405af84c3849be21f27d1'
+export const WS_CONTRACT_HASH = '31b8a3866f04298fd74ac2fab539a2ebd614be73e06db67ec102015cf0424a47'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '4a0292ddfef2f55b586ec59b61b9df5760357f6505e817a4ff2186d13569ddad'
+export const WS_MODELS_HASH = '67a8e245dda0cbd93b5c6b45ddd76fd0a2b258f10b3e9d954b83096a328ec8a8'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -43,6 +43,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'http.upload.resumable',
   'lockbox.v1',
   'packages.v1',
+  'sync.progress',
   'ws.envelope.optional_payload',
 ]
 
@@ -2978,6 +2979,112 @@ export interface WsModels {
     config_hash: string
   }
   /**
+   * A file a sync pass moves.
+   */
+  'SyncFile': {
+    file_id: number | null
+    path: string
+    bytes: number
+    direction: 'up' | 'down'
+    state: 'waiting' | 'active' | 'retrying' | 'failed'
+    bytes_done: number
+    bytes_fetched: number | null
+    bytes_per_second: number | null
+    started_at: number | null
+    ended_at: number | null
+    parts_retried: number
+    error: string | null
+    retry: {
+      part: number
+      parts: number
+      attempt: number
+      attempts: number
+      next_try_at: number
+      cause: 'connection' | 'provider_busy'
+    } | null
+  }
+  /**
+   * The files a bucket lacks: ops::sync_status::toJson(MissingPage).
+   */
+  'SyncMissingPage': {
+    vault_id: number
+    remote_id: number
+    names_hidden: boolean
+    offset: number
+    total: number
+    files: { file_id: number; path: string; bytes: number; bytes_done: number; reason: string; error: string | null }[]
+  }
+  /**
+   * One round of a bucket's sync: ops::sync_status::passJson. Of a pass that ended only the failed files are
+   * listed.
+   */
+  'SyncPass': {
+    run: string
+    trigger: 'schedule' | 'manual' | 'startup' | 'webhook' | 'retry'
+    scoped: boolean
+    phase: 'preparing' | 'comparing' | 'transferring' | 'finishing' | null
+    status: 'running' | 'success' | 'stalled' | 'error' | 'cancelled' | 'pending'
+    reason: string | null
+    started_at: number
+    ended_at: number | null
+    total: WsModels['SyncTally']
+    done: WsModels['SyncTally']
+    failed: WsModels['SyncTally']
+    waiting: WsModels['SyncTally']
+    bytes_moved: number
+    removals: number
+    removals_done: number
+    bytes_per_second: number | null
+    time_left: WsModels['SyncTimeLeft'] | null
+    active: WsModels['SyncFile'][]
+    active_hidden: number
+    failures: WsModels['SyncFile'][]
+    next: WsModels['SyncFile'][]
+  }
+  /**
+   * How much of the vault one bucket holds in its current content, and how the server knows. From its own
+   * records and disk: asking makes no request to the provider.
+   */
+  'SyncRemoteParity': {
+    remote_id: number
+    name: string
+    provider: string | null
+    storage_tier: string | null
+    bucket: string | null
+    state: 'filling' | 'active' | 'paused' | 'removing'
+    access: 'full' | 'read_only' | 'none'
+    all: WsModels['SyncTally']
+    held: WsModels['SyncTally']
+    proof: { listed: WsModels['SyncTally']; checksum: WsModels['SyncTally']; records: WsModels['SyncTally'] }
+    missing: {
+      reason: 'lost' | 'conflict' | 'failed' | 'unavailable' | 'archived' | 'not_sent' | 'sending' | 'waiting' | 'incoming' | 'in_use'
+      files: number
+      bytes: number
+    }[]
+    listed_at: number | null
+    last_success_at: number | null
+    surveyed_at: number
+  }
+  /**
+   * What the sync of one bucket is doing: ops::sync_status::toJson.
+   */
+  'SyncRemoteProgress': {
+    remote_id: number
+    name: string
+    provider: string | null
+    storage_tier: string | null
+    bucket: string | null
+    state: 'filling' | 'active' | 'paused' | 'removing'
+    access: 'full' | 'read_only' | 'none'
+    running: WsModels['SyncPass'] | null
+    last: WsModels['SyncPass'] | null
+    next: {
+      state: 'none' | 'scheduled' | 'after_running' | 'starting'
+      due_at: number | null
+      after_seconds: number | null
+    }
+  }
+  /**
    * A conflict recorded by a sync run (core/src/sync/model/Conflict.cpp to_json).
    */
   'SyncRunConflict': {
@@ -2996,6 +3103,10 @@ export interface WsModels {
    */
   'SyncRunConflictArtifact': { id: number; conflict_id: number; side: 'local' | 'upstream' | 'unknown'; file: WsModels['FsEntry'] }
   /**
+   * A number of files and their size.
+   */
+  'SyncTally': { files: number; bytes: number }
+  /**
    * One metric bucket of a sync run (core/src/sync/model/Throughput.cpp to_json).
    */
   'SyncThroughput': {
@@ -3006,6 +3117,35 @@ export interface WsModels {
     size_bytes: number
     duration_ms: number
     metric_type: 'upload' | 'download' | 'index' | 'rename' | 'copy' | 'delete' | 'unknown'
+  }
+  /**
+   * How long the running pass still takes, as a range. Made from the speeds measured for as many files at
+   * once as will be moving, so the last large file counts at the speed of one.
+   */
+  'SyncTimeLeft': {
+    low_seconds: number
+    high_seconds: number
+    alone: { files: number; bytes: number; seconds: number; bytes_per_second: number } | null
+  }
+  /**
+   * What each of a vault's buckets holds: ops::sync_status::toJson.
+   */
+  'SyncVaultParity': {
+    vault_id: number
+    vault_name: string
+    whole_vault: boolean
+    names_hidden: boolean
+    remotes: WsModels['SyncRemoteParity'][]
+  }
+  /**
+   * Live sync progress of one vault, bucket by bucket: ops::sync_status::toJson.
+   */
+  'SyncVaultProgress': {
+    vault_id: number
+    vault_name: string
+    whole_vault: boolean
+    names_hidden: boolean
+    remotes: WsModels['SyncRemoteProgress'][]
   }
   /**
    * Runtime services, protocols, dependencies and the database pool (core/src/stats/model/SystemHealth.cpp
@@ -12415,6 +12555,70 @@ export interface WsContract {
     response: { total: number; vaults: { vault_id: number; vault_name: string; count: number }[] }
   }
   /**
+   * How much of a vault each of its buckets holds in its current content, what says so for each file (the
+   * provider's list, its checksum, or only this server's records), and what is missing and why.
+   */
+  'sync.parity.get': {
+    payload: { vault_id: number }
+    response: {
+      vault_id: number
+      vault_name: string
+      whole_vault: boolean
+      names_hidden: boolean
+      remotes: WsModels['SyncRemoteParity'][]
+    }
+  }
+  /**
+   * The files one bucket lacks, page by page: what needs somebody first, then what is on its way.
+   */
+  'sync.parity.missing': {
+    payload: { vault_id: number; remote_id?: number | null; offset?: number | null; limit?: number | null }
+    response: {
+      vault_id: number
+      remote_id: number
+      names_hidden: boolean
+      offset: number
+      total: number
+      files: {
+        file_id: number
+        path: string
+        bytes: number
+        bytes_done: number
+        reason: string
+        error: string | null
+      }[]
+    }
+  }
+  /**
+   * What the sync of each bucket is doing now: the running round file by file, what failed or is retried, the
+   * time left, and when the next round is due. Files the caller can't see are never named. Reading it asks
+   * neither the provider nor the database.
+   */
+  'sync.progress.get': {
+    payload: { vault_id?: number | null }
+    response: { now: number; vaults: WsModels['SyncVaultProgress'][] }
+  }
+  /**
+   * Follow the sync by push (design/sync/progress.md): answers as sync.progress.get, then sends unsolicited
+   * frames {"command": "sync.progress.changed", "data": {"now", "vault": SyncVaultProgress}} (no requestId)
+   * for each followed vault when something moved, at most once a second, and every 5 seconds while a round
+   * runs without news. Each frame is complete, so a missed one costs nothing. Without vault_id every cloud
+   * vault the caller may follow, later ones included. What the caller may see is checked again every 30
+   * seconds; a vault they lost ends with {"vault_id", "subscribed": false}. The subscription ends with the
+   * session.
+   */
+  'sync.progress.subscribe': {
+    payload: { vault_id?: number | null }
+    response: { now: number; vaults: WsModels['SyncVaultProgress'][] }
+  }
+  /**
+   * Stop following the sync of one vault, or without vault_id of all of them. Harmless when not subscribed.
+   */
+  'sync.progress.unsubscribe': {
+    payload: { vault_id?: number | null }
+    response: { subscribed: boolean }
+  }
+  /**
    * Turn provider administration off. Refused while an event subscription runs through the key.
    */
   'upstream.admin.disable': {
@@ -13755,6 +13959,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'sync.conflicts.list',
   'sync.conflicts.resolve',
   'sync.conflicts.summary',
+  'sync.parity.get',
+  'sync.parity.missing',
+  'sync.progress.get',
+  'sync.progress.subscribe',
+  'sync.progress.unsubscribe',
   'upstream.admin.disable',
   'upstream.admin.enable',
   'upstream.admin.status',
@@ -14015,6 +14224,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'storage.vault.add': 180000,
   'storage.vault.update': 60000,
   'sync.conflicts.resolve': 600000,
+  'sync.parity.get': 60000,
+  'sync.parity.missing': 60000,
   'upstream.admin.enable': 60000,
   'upstream.admin.status': 60000,
   'upstream.bucket.adopt.preflight': 180000,

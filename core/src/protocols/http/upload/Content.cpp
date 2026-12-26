@@ -6,6 +6,7 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
 #include "fuse/WorkingCopies.hpp"
+#include "json/Bounded.hpp"
 #include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
@@ -67,7 +68,7 @@ constexpr uint64_t kMaxContentBytes = 8ull * 1024ull * 1024ull * 1024ull;
     auto res = jsonError(req, code, errorCode, message);
     if (currentVersion) {
         auto& r = std::get<string_response>(res);
-        auto body = nlohmann::json::parse(r.body());
+        auto body = vh::bounded_json::parse(r.body());
         body["content_version"] = *currentVersion;
         r.body() = body.dump();
         r.set(field::etag, *currentVersion);

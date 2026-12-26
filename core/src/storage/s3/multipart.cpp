@@ -1,22 +1,35 @@
 #include "storage/s3/Controller.hpp"
 #include "aws/RolesAnywhere.hpp"
+#include "concurrency/Backoff.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/TransferObserver.hpp"
 
 #include <pugixml.hpp>
 #include <algorithm>
 #include <regex>
+#include <thread>
 
 using namespace vh::storage::s3;
 using namespace vh::storage::s3::curl;
 
 namespace {
-bool retryablePartFailure(const CURLcode status, const long http) {
-    if (status == CURLE_OK)
-        return http == 408 || http == 429 || http == 500 || http == 502 || http == 503 || http == 504;
-    return status == CURLE_COULDNT_CONNECT || status == CURLE_SEND_ERROR || status == CURLE_RECV_ERROR ||
-           status == CURLE_OPERATION_TIMEDOUT || status == CURLE_PARTIAL_FILE || status == CURLE_GOT_NOTHING;
+// 1-2 s before the first retry of a part, then twice as long each time, up to 15-30 s. Jittered, so parallel uploads
+// that lost their connections together don't come back together.
+std::chrono::milliseconds partRetryPause(const unsigned retry) {
+    const auto floor = std::min(std::chrono::seconds(1U << std::min(retry, 4U)), std::chrono::seconds(15));
+    return vh::concurrency::jitteredBackoff(1, floor, 2 * floor);
 }
+}
+
+void Controller::pauseBeforePartRetry(const std::chrono::milliseconds pause) const {
+    const auto until = std::chrono::steady_clock::now() + pause;
+    for (;;) {
+        curl::http::throwIfCancelled();
+        const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - std::chrono::steady_clock::now());
+        if (left <= std::chrono::milliseconds::zero()) return;
+        std::this_thread::sleep_for(std::min(left, std::chrono::milliseconds(100)));
+    }
 }
 
 void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_t size,
@@ -30,13 +43,13 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
         throw std::invalid_argument("Invalid multipart source size or part size");
 
     const auto parts = (size - 1) / partSize + 1;
-    MultipartPutBudget budget(*this, parts + 2); // initiate + parts + complete
+    const MultipartScope scope(*this, parts);
     std::vector<std::string> etags;
     etags.reserve(parts);
     const auto uploadId = initiateMultipartUpload(key, options);
     if (uploadId.empty()) throw std::runtime_error("Failed to initiate multipart upload for: " + key.string());
 
-    auto retries = MULTIPART_PART_RETRIES;
+    auto retriesLeft = multipartRetryAllowance(parts);
     try {
         for (uint64_t offset = 0; offset < size;) {
             const auto number = static_cast<int>(etags.size() + 1);
@@ -48,14 +61,23 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
                 std::string etag;
                 // Reuse the upload ID, number, and verified bytes. A provider that stored the first attempt
                 // replaces that part on retry. Initiate and complete have different ambiguity and aren't retried.
-                for (;;) {
+                for (unsigned retry = 0;; ++retry) {
                     try {
                         uploadPart(key, uploadId, number, part, etag);
                         break;
-                    } catch (const RetryableUploadPartError&) {
-                        if (retries == 0) throw;
-                        --retries;
+                    } catch (const RetryableUploadPartError& e) {
+                        if (retry == MULTIPART_PART_RETRIES || retriesLeft == 0) throw;
+                        --retriesLeft;
                         etag.clear();
+                        const auto pause = partRetryPause(retry);
+                        log::Registry::cloud()->warn("[S3Provider] {} ({} parts): {}; retry {} of {} in {} ms",
+                                                     key.string(), parts, e.what(), retry + 1,
+                                                     MULTIPART_PART_RETRIES, pause.count());
+                        if (auto* watching = ScopedTransferObserver::current())
+                            watching->retrying({.part = etags.size() + 1, .parts = parts, .attempt = retry + 1,
+                                                .attempts = MULTIPART_PART_RETRIES, .pause = pause,
+                                                .connection = e.connection()});
+                        pauseBeforePartRetry(pause);
                     }
                 }
                 if (etag.empty()) throw std::runtime_error("The provider returned no ETag");
@@ -67,6 +89,7 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
                                                      key.string(), number, e.what()));
             }
             offset += length;
+            if (auto* watching = ScopedTransferObserver::current()) watching->confirmed(offset);
         }
         completeMultipartUpload(key, uploadId, etags);
     } catch (...) {
@@ -155,7 +178,12 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     }
     recordUploadBytes(partData.size());
 
-    CURL* curl = curl_easy_init();
+    // Within an upload the parts share one connection, so only the first pays for the TCP and TLS handshakes and for
+    // finding the link's speed. A handle that fails or throws below is closed, not put back.
+    auto* scope = MultipartScope::of(*this);
+    CurlHandle handle = scope ? std::move(scope->connection_) : nullptr;
+    if (!handle) handle.reset(curl_easy_init());
+    CURL* curl = handle.get();
     if (!curl) throw std::runtime_error("Failed to init curl for S3 multipart upload");
 
     const auto keyStr = key.u8string();
@@ -172,27 +200,40 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     for (const auto& [k, v] : hdrMap) headers.add(k + ": " + v);
 
     std::string respHdr;
+    std::string respBody;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    // As for a buffer upload: a connection that stalls or dies without a word fails the part instead of holding it.
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "PUT");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
     curl_easy_setopt(curl, CURLOPT_POSTFIELDS, partData.data());
     curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(partData.size()));
     curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, writeToString);
     curl_easy_setopt(curl, CURLOPT_HEADERDATA, &respHdr);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToString);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &respBody);
+    observeTransfer(curl);
 
     const CURLcode res = curl_easy_perform(curl);
     long httpCode = 0;
     curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
-    curl_easy_cleanup(curl);
 
+    if (res == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (res != CURLE_OK || httpCode != 200) {
-        const auto error = fmt::format("Failed to upload part {}: CURL={} HTTP={}", partNumber, res, httpCode);
-        if (retryablePartFailure(res, httpCode)) throw RetryableUploadPartError(error);
+        const auto error = fmt::format("Failed to upload part {}: CURL={} HTTP={}{}", partNumber, res, httpCode,
+                                       res == CURLE_OK ? "" : fmt::format(" ({})", curl_easy_strerror(res)));
+        if (retryableUploadFailure(res, httpCode, respBody)) throw RetryableUploadPartError(error, res != CURLE_OK);
         throw std::runtime_error(error);
     }
 
     if (!extractETag(respHdr, etagOut))
         throw std::runtime_error(fmt::format("Failed to extract ETag for uploaded part {}", partNumber));
+    if (scope) {
+        curl_easy_reset(handle.get());   // drops the pointers into this call, keeps the open connection
+        scope->connection_ = std::move(handle);
+    }
 }
 
 void Controller::completeMultipartUpload(const std::filesystem::path& key, const std::string& uploadId,

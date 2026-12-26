@@ -220,6 +220,19 @@ Controller::ScopedResult Controller::runScoped(const unsigned int vaultId, std::
     return ScopedResult::Started;
 }
 
+Controller::NextPass Controller::nextPass(const vault::model::RemoteRef remote) const {
+    std::scoped_lock lock(scheduleMutex_);
+    const auto it = tasks_.find(remote);
+    if (it == tasks_.end() || it->second.task->isInterrupted()) return {};
+    if (!it->second.periodic) return {.state = NextPass::State::Started};
+    const auto now = now_();
+    const auto due = *it->second.due(now);
+    const auto wait = std::max(due - now, Clock::duration::zero());
+    return {.state = NextPass::State::Scheduled,
+            .at = std::chrono::system_clock::now() + std::chrono::duration_cast<std::chrono::system_clock::duration>(wait),
+            .due = it->second.immediate ? Clock::time_point{} : due};
+}
+
 std::vector<std::shared_ptr<Local>> Controller::queuedTasks() const {
     std::scoped_lock lock(scheduleMutex_);
     const auto now = now_();

@@ -10,6 +10,7 @@
 #include "crypto/SecretBytes.hpp"
 #include "crypto/util/encrypt.hpp"
 #include "fs/ops/file.hpp"
+#include "json/Bounded.hpp"
 #include <nlohmann/json.hpp>
 #include <span>
 #include "crypto/encryptors/GPG.hpp"
@@ -291,7 +292,7 @@ static CommandResult handle_mfa_key_import(const CommandCall& call, const std::s
 
     std::vector<uint8_t> key;
     try {
-        const auto doc = nlohmann::json::parse(fileBytes.begin(), fileBytes.end());
+        const auto doc = vh::bounded_json::parse(vh::bounded_json::asText(fileBytes));
         const nlohmann::json* entry = nullptr;
         if (doc.is_object() && doc.value("name", "") == secretArg) entry = &doc;
         else if (doc.is_array())

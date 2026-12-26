@@ -27,6 +27,7 @@
 #include "protocols/ws/handler/Meta.hpp"
 #include "protocols/ws/handler/Stats.hpp"
 #include "protocols/ws/handler/SyncConflicts.hpp"
+#include "protocols/ws/handler/SyncProgress.hpp"
 #include "protocols/ws/handler/dashboard/Preferences.hpp"
 #include "protocols/ws/handler/rbac/roles/Admin.hpp"
 #include "protocols/ws/handler/rbac/roles/Vault.hpp"
@@ -599,6 +600,11 @@ void Handler::registerSyncConflictHandlers(const std::shared_ptr<Router>& r) {
     r->registerSessionOnlyHandler("sync.conflicts.summary", &handler::SyncConflicts::summary);
     r->registerPayload("sync.conflicts.list", &handler::SyncConflicts::list);
     r->registerPayload("sync.conflicts.resolve", &handler::SyncConflicts::resolve);
+    r->registerPayload("sync.progress.get", &handler::SyncProgress::get);
+    r->registerPayload("sync.progress.subscribe", &handler::SyncProgress::subscribe);
+    r->registerPayload("sync.progress.unsubscribe", &handler::SyncProgress::unsubscribe);
+    r->registerPayload("sync.parity.get", &handler::SyncProgress::parity);
+    r->registerPayload("sync.parity.missing", &handler::SyncProgress::missing);
 }
 
 void Handler::registerStatHandlers(const std::shared_ptr<Router>& r) {

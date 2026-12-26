@@ -1,0 +1,233 @@
+'use client'
+
+import React from 'react'
+import { Badge } from '@/components/ui/Badge'
+import { Panel } from '@/components/ui/Panel'
+import { formatBytes, formatInt, formatTime } from '@/lib/format'
+import { useVaultProgress } from '@/features/vaults/progress/push'
+import { Bar, copyTitle, useNow, VaultLink } from '@/features/vaults/progress/parts'
+import {
+  aloneText,
+  fileName,
+  filePercent,
+  files,
+  nextText,
+  retryText,
+  roundBar,
+  roundPercent,
+  roundState,
+  timeLeft,
+  vaultRounds,
+  wholePercent,
+  type RemoteProgress,
+  type SyncFile,
+  type SyncPass,
+  type VaultRound,
+} from '@/features/vaults/progress/model'
+
+// The rounds that run now, one card for each bucket, and the last round's failures until a later one settles them.
+const SyncProgress = ({ vaultId }: { vaultId: number }) => {
+  const { query } = useVaultProgress(vaultId)
+  const data = query.data
+  return data?.vault ? <Rounds rounds={vaultRounds([data.vault])} serverNow={data.now} at={query.dataUpdatedAt} /> : null
+}
+
+// `named`: rounds of several vaults, so each says whose it is. `serverNow`: the server's clock when the answer came, `at`.
+export const Rounds = ({ rounds, serverNow, at, named = false }: { rounds: VaultRound[]; serverNow: number; at: number; named?: boolean }) => {
+  const now = useNow(rounds.length > 0)
+  if (!rounds.length) return null
+  // The server's clock against this one: every time in the answer is the server's.
+  const skew = serverNow - at / 1000
+  return (
+    <div className="space-y-4" data-testid="sync-progress">
+      {rounds.map(({ vault, remote, pass }) => {
+        const props = { remote, pass, skew, now, whose: named ? <VaultLink id={vault.vault_id} name={vault.vault_name} /> : undefined }
+        const key = `${vault.vault_id}-${remote.remote_id}`
+        return pass === remote.running ? <RunningRound key={key} {...props} /> : <EndedRound key={key} {...props} />
+      })}
+    </div>
+  )
+}
+
+interface RoundProps {
+  remote: RemoteProgress
+  pass: SyncPass
+  skew: number
+  now: number
+  whose?: React.ReactNode
+}
+
+const RunningRound = ({ remote, pass, skew, now, whose }: RoundProps) => {
+  const state = roundState(pass, now / 1000 + skew)
+  const percent = roundPercent(pass)
+  const bar = roundBar(pass)
+  const left = timeLeft(pass.time_left)
+  const why = aloneText(pass)
+  const failures = pass.failed.files ? pass.failures : (remote.last?.failures ?? [])
+  return (
+    <Panel
+      title={
+        <>
+          {whose ?? 'Syncing'} <span className="font-normal text-fg-subtle">{whose ? 'to' : 'with'} {copyTitle(remote)}</span>
+        </>
+      }
+      actions={
+        <Badge tone={state.tone} dot pulse={state.pulse}>
+          {state.label}
+        </Badge>
+      }>
+      <div className="flex flex-wrap items-end justify-between gap-x-7 gap-y-3 tabular">
+        <div className="flex items-end gap-5">
+          <p className="text-5xl leading-none font-semibold tracking-tight text-fg">
+            {Math.floor(percent)}
+            <span className="ml-0.5 text-2xl text-fg-subtle">%</span>
+          </p>
+          <div className="text-sm">
+            {pass.total.bytes ?
+              <p className="text-fg">
+                {formatBytes(pass.bytes_moved)} of {formatBytes(pass.total.bytes)}
+              </p>
+            : null}
+            <p className="text-fg-subtle">
+              {pass.total.files ? `${formatInt(pass.done.files)} of ${files(pass.total.files)}` : `${formatInt(pass.removals_done)} of ${formatInt(pass.removals)} deleted`}
+            </p>
+          </div>
+        </div>
+        <div className="text-sm sm:text-right">
+          <p className="text-base font-semibold text-fg">{left ?? (pass.active.length || pass.active_hidden ? 'Measuring the speed' : 'Nothing is moving')}</p>
+          <p className="text-fg-subtle">{pass.bytes_per_second === null ? 'No data in the last half minute' : `${formatBytes(pass.bytes_per_second)}/s now`}</p>
+        </div>
+      </div>
+      <Bar
+        className="mt-3.5 h-2.5"
+        label={`Sync with ${copyTitle(remote)}`}
+        text={`${wholePercent(percent)}${left ? `, ${left}` : ''}`}
+        parts={[
+          { percent: bar.done, fill: 'accent' },
+          { percent: bar.moving, fill: 'moving' },
+        ]}
+      />
+      {why ? <p className="mt-2.5 text-sm text-fg-subtle">{why}</p> : null}
+
+      {pass.active.length || pass.active_hidden || failures.length ?
+        <ul className="mt-4 divide-y divide-line/60 border-t border-line/60">
+          {pass.active.map((file, i) => (
+            <MovingFile key={`${file.file_id ?? file.path}-${i}`} file={file} skew={skew} now={now} />
+          ))}
+          {pass.active_hidden ?
+            <li className="py-2.5 text-sm text-fg-subtle">
+              {files(pass.active_hidden)} {pass.active_hidden === 1 ? 'is' : 'are'} moving that you can’t see
+            </li>
+          : null}
+          {failures.map((file, i) => (
+            <FailedFile key={`${file.file_id ?? file.path}-${i}`} file={file} earlier={!pass.failed.files} />
+          ))}
+        </ul>
+      : null}
+
+      <Footer>
+        {pass.waiting.files ?
+          <span>
+            <b className="font-semibold text-fg">{files(pass.waiting.files)}</b> waiting, {formatBytes(pass.waiting.bytes)}
+          </span>
+        : null}
+        {pass.failed.files ?
+          <span>
+            <b className="font-semibold text-danger">{formatInt(pass.failed.files)} failed</b> so far
+          </span>
+        : null}
+        {pass.removals && pass.total.files ?
+          <span>
+            {formatInt(pass.removals_done)} of {formatInt(pass.removals)} deletions
+          </span>
+        : null}
+        <span>Started {formatTime(pass.started_at)}</span>
+        <span>{nextText(remote.next, remote.state, skew, now)}</span>
+      </Footer>
+    </Panel>
+  )
+}
+
+const EndedRound = ({ remote, pass, skew, now, whose }: RoundProps) => (
+  <Panel
+    title={
+      <>
+        {whose ?? 'Last round'} <span className="font-normal text-fg-subtle">{whose ? 'to' : 'with'} {copyTitle(remote)}</span>
+      </>
+    }
+    description={whose ? 'Not everything went in the last round.' : undefined}
+    actions={
+      <Badge tone="danger" dot>
+        {formatInt(pass.failed.files)} failed
+      </Badge>
+    }>
+    {pass.failures.length ?
+      <ul className="divide-y divide-line/60">
+        {pass.failures.map((file, i) => (
+          <FailedFile key={`${file.file_id ?? file.path}-${i}`} file={file} earlier={false} />
+        ))}
+      </ul>
+    : <p className="text-sm text-fg-subtle">{files(pass.failed.files)} could not be synced.</p>}
+    {pass.failures.length && pass.failures.length < pass.failed.files ?
+      <p className="mt-2 text-sm text-fg-subtle">and {formatInt(pass.failed.files - pass.failures.length)} more</p>
+    : null}
+    <Footer>
+      {pass.ended_at ? <span>Ended {formatTime(pass.ended_at)}</span> : null}
+      <span>{nextText(remote.next, remote.state, skew, now)}</span>
+    </Footer>
+  </Panel>
+)
+
+const Footer = ({ children }: { children: React.ReactNode }) => (
+  <p className="mt-3.5 flex flex-wrap gap-x-5 gap-y-1 border-t border-line/60 pt-3.5 text-sm text-fg-muted tabular">{children}</p>
+)
+
+const MovingFile = ({ file, skew, now }: { file: SyncFile; skew: number; now: number }) => {
+  const retry = retryText(file, skew, now)
+  const percent = filePercent(file)
+  const fetching = file.bytes_fetched !== null && file.bytes_done === 0
+  const amount = fetching ? (file.bytes_fetched ?? 0) : file.bytes_done
+  return (
+    <li className="py-2.5">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[minmax(0,1.5fr)_minmax(5rem,1fr)_9.5rem_5.5rem]">
+        <span className="truncate text-fg" title={file.path}>
+          {fileName(file.path)}
+        </span>
+        <Bar
+          className="order-last col-span-2 h-1 sm:order-none sm:col-span-1"
+          label={fileName(file.path)}
+          text={wholePercent(percent)}
+          parts={[{ percent, fill: 'accent' }]}
+        />
+        <span className="text-right text-xs text-fg-subtle tabular">
+          {formatBytes(amount)} of {formatBytes(file.bytes)}
+        </span>
+        <span className="hidden text-right text-xs text-fg-subtle tabular sm:block">
+          {file.bytes_per_second === null ? '' : `${formatBytes(file.bytes_per_second)}/s`}
+        </span>
+      </div>
+      {fetching ? <p className="mt-1 text-xs text-fg-subtle">Fetched from another copy first: it is not on this server.</p> : null}
+      {retry ? <p className="mt-1 text-xs text-warn">{retry}</p> : null}
+    </li>
+  )
+}
+
+const FailedFile = ({ file, earlier }: { file: SyncFile; earlier: boolean }) => (
+  <li className="py-2.5 text-sm">
+    <div className="flex items-center justify-between gap-4">
+      <span className="min-w-0 truncate text-fg" title={file.path}>
+        {fileName(file.path)}
+      </span>
+      <span className="shrink-0 text-xs text-danger">
+        {earlier ? 'Failed last round' : 'Failed'}
+        {file.ended_at ? `, ${formatTime(file.ended_at)}` : ''}
+      </span>
+    </div>
+    <p className="mt-0.5 text-xs break-words text-fg-subtle">
+      {file.error ? `${file.error.replace(/\.$/, '')}. ` : ''}
+      {earlier ? 'Tried again in this round.' : 'Tried again in the next round.'}
+    </p>
+  </li>
+)
+
+export default SyncProgress

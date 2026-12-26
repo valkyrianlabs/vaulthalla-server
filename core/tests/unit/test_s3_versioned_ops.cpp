@@ -17,9 +17,13 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -808,7 +812,10 @@ TEST(S3VersionedFake, MultipartRetryReplacesThePartAfterALostResponse) {
             }
         }
 
+        void pauseBeforePartRetry(const std::chrono::milliseconds pause) const override { pauses.push_back(pause); }
+
         mutable int failures = 3;
+        mutable std::vector<std::chrono::milliseconds> pauses;
     };
 
     LostPartResponseBucket bucket;
@@ -825,12 +832,80 @@ TEST(S3VersionedFake, MultipartRetryReplacesThePartAfterALostResponse) {
     EXPECT_EQ(0u, bucket.openUploads());
 
     LostPartResponseBucket exhausted;
-    exhausted.failures = 4;
+    exhausted.failures = 7;
     exhausted.setRequestBudget(budget);
     EXPECT_THROW(exhausted.uploadLargeObject("big.bin", body, 4, s3::RequestOptions{}), std::runtime_error);
     EXPECT_FALSE(exhausted.current("big.bin"));
     EXPECT_EQ(0u, exhausted.openUploads());
-    EXPECT_EQ(6u, exhausted.requestMetrics().put_requests);
+    EXPECT_EQ(9u, exhausted.requestMetrics().put_requests) << "initiate, part 1, part 2 seven times";
+    EXPECT_FALSE(exhausted.requestMetrics().budget_exceeded) << "the retries fit the upload's own allowance";
+
+    // Every pause is longer than the one before until they reach 15-30 s, and all of them outlast a short outage.
+    using std::chrono::seconds;
+    ASSERT_EQ(6u, exhausted.pauses.size());
+    const std::array shortest{seconds(1), seconds(2), seconds(4), seconds(8), seconds(15), seconds(15)};
+    for (std::size_t i = 0; i < shortest.size(); ++i) {
+        EXPECT_GE(exhausted.pauses[i], shortest[i]) << i;
+        EXPECT_LE(exhausted.pauses[i], 2 * shortest[i]) << i;
+    }
+}
+
+// A long upload meets more than one bad moment: each part has its own retries, and only the sum is bounded.
+TEST(S3VersionedFake, MultipartRetriesArePerPartWithinAnAllowanceForTheWholeUpload) {
+    class FlakyBucket : public VersionedBucket {
+    public:
+        explicit FlakyBucket(std::map<int, int> failures)
+            : VersionedBucket(Versioning::Enabled), failures_(std::move(failures)) {}
+
+        void uploadPart(const std::filesystem::path& key, const std::string& uploadId, const int partNumber,
+                        const std::string& bytes, std::string& etag) const override {
+            if (const auto it = failures_.find(partNumber); it != failures_.end() && it->second > 0) {
+                --it->second;
+                recordRequest(RequestKind::MultipartPut);
+                throw RetryableUploadPartError("connection lost");
+            }
+            VersionedBucket::uploadPart(key, uploadId, partNumber, bytes, etag);
+        }
+
+        void pauseBeforePartRetry(std::chrono::milliseconds) const override {}
+
+    private:
+        mutable std::map<int, int> failures_;
+    };
+
+    s3::S3RequestBudget budget;
+    budget.max_put_requests = 0;
+    ASSERT_EQ(12u, s3::Controller::multipartRetryAllowance(600));
+
+    const std::vector<uint8_t> body(600, 7);
+    FlakyBucket twoOutages({{10, 6}, {500, 6}});
+    twoOutages.setRequestBudget(budget);
+    twoOutages.uploadLargeObject("big.bin", body, 1, s3::RequestOptions{});
+    ASSERT_TRUE(twoOutages.current("big.bin"));
+    EXPECT_EQ(body, twoOutages.current("big.bin")->body);
+    EXPECT_EQ(602u + 12u, twoOutages.requestMetrics().put_requests);
+
+    std::map<int, int> everyPartOnce;
+    for (int part = 1; part <= 600; ++part) everyPartOnce[part] = 1;
+    FlakyBucket hopeless(std::move(everyPartOnce));
+    hopeless.setRequestBudget(budget);
+    EXPECT_THROW(hopeless.uploadLargeObject("big.bin", body, 1, s3::RequestOptions{}), std::runtime_error);
+    EXPECT_FALSE(hopeless.current("big.bin"));
+    EXPECT_EQ(0u, hopeless.openUploads()) << "aborted";
+    EXPECT_EQ(1u + 12u * 2u + 1u, hopeless.requestMetrics().put_requests) << "initiate, 12 parts sent twice, the 13th once";
+    EXPECT_FALSE(hopeless.requestMetrics().budget_exceeded);
+}
+
+TEST(S3VersionedFake, APauseBeforeAPartRetryEndsWhenTheWorkIsCancelled) {
+    class Pausing : public VersionedBucket {
+    public:
+        Pausing() : VersionedBucket(Versioning::Enabled) {}
+        using VersionedBucket::pauseBeforePartRetry;
+    };
+    const Pausing bucket;
+    std::atomic<bool> cancelled{true};
+    const s3::curl::http::ScopedCancellation cancellation(&cancelled);
+    EXPECT_THROW(bucket.pauseBeforePartRetry(std::chrono::hours(1)), s3::curl::http::Cancelled);
 }
 
 // A failed part aborts the upload and must throw: before the fix the driver returned normally after the abort, so

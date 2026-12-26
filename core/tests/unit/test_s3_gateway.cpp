@@ -745,17 +745,18 @@ protected:
         vh::runtime::Deps::get().storageManager->initStorageEngines();
     }
 
-    static void putObject(const std::string& key) {
-        vh::db::query::s3::Gateway::upsertObject({
-            .vault_id = vaultId,
-            .object_key = key,
-            .etag = "\"etag-" + key + "\"",
-            .size_bytes = 1,
-            .content_type = "text/plain",
-            .storage_class = std::nullopt,
-            .last_modified = std::time(nullptr),
-            .multipart = false,
-            .part_count = std::nullopt
+    // A vault of its own for a test of the object query, which lists a vault's files whoever wrote them: the suite's
+    // shared vault holds what the other tests stored.
+    static uint32_t emptyVault(const std::string& label) { return createLocalVault(s3gw::uniqueSuffix(label), userId); }
+
+    // An object as the query sees one: a file's rows (nothing reads its bytes here).
+    static void putObject(const uint32_t vault, const std::string& key) {
+        vh::db::Transactions::exec("S3GatewayDbTest::putObject", [&](pqxx::work& txn) {
+            txn.exec("WITH entry AS (INSERT INTO fs_entry (vault_id, name, path) VALUES ($1, 'object', '/' || $2) "
+                     "               RETURNING id) "
+                     "INSERT INTO files (fs_entry_id, size_bytes, mime_type, object_uid) "
+                     "SELECT id, 1, 'text/plain', gen_random_uuid() FROM entry",
+                     pqxx::params{vault, key});
         });
     }
 
@@ -931,13 +932,14 @@ protected:
 };
 
 TEST_F(S3GatewayDbTest, ListObjectsContinuationTokenDoesNotSkipFirstObjectOnNextPage) {
-    putObject("a.txt");
-    putObject("b.txt");
-    putObject("c.txt");
+    const auto listVault = emptyVault("list");
+    putObject(listVault, "a.txt");
+    putObject(listVault, "b.txt");
+    putObject(listVault, "c.txt");
 
     vh::db::query::s3::ObjectListParams firstParams;
     firstParams.max_keys = 2;
-    const auto first = vh::db::query::s3::Gateway::listObjectStates(vaultId, firstParams);
+    const auto first = vh::db::query::s3::Gateway::listObjectStates(listVault, firstParams);
 
     ASSERT_TRUE(first.is_truncated);
     ASSERT_EQ(first.objects.size(), 2u);
@@ -947,7 +949,7 @@ TEST_F(S3GatewayDbTest, ListObjectsContinuationTokenDoesNotSkipFirstObjectOnNext
     vh::db::query::s3::ObjectListParams secondParams;
     secondParams.max_keys = 2;
     secondParams.after = first.next_after;
-    const auto second = vh::db::query::s3::Gateway::listObjectStates(vaultId, secondParams);
+    const auto second = vh::db::query::s3::Gateway::listObjectStates(listVault, secondParams);
 
     ASSERT_FALSE(second.is_truncated);
     ASSERT_EQ(second.objects.size(), 1u);
@@ -955,11 +957,12 @@ TEST_F(S3GatewayDbTest, ListObjectsContinuationTokenDoesNotSkipFirstObjectOnNext
 }
 
 TEST_F(S3GatewayDbTest, ListObjectsMaxKeysZeroReturnsNoObjects) {
-    putObject("a.txt");
+    const auto listVault = emptyVault("list");
+    putObject(listVault, "a.txt");
 
     vh::db::query::s3::ObjectListParams params;
     params.max_keys = 0;
-    const auto result = vh::db::query::s3::Gateway::listObjectStates(vaultId, params);
+    const auto result = vh::db::query::s3::Gateway::listObjectStates(listVault, params);
 
     EXPECT_FALSE(result.is_truncated);
     EXPECT_FALSE(result.next_after);
@@ -968,20 +971,21 @@ TEST_F(S3GatewayDbTest, ListObjectsMaxKeysZeroReturnsNoObjects) {
 }
 
 TEST_F(S3GatewayDbTest, ListObjectsTreatsPrefixWildcardCharactersLiterally) {
-    putObject("a%literal.txt");
-    putObject("a_literal.txt");
-    putObject("ab.txt");
+    const auto listVault = emptyVault("list");
+    putObject(listVault, "a%literal.txt");
+    putObject(listVault, "a_literal.txt");
+    putObject(listVault, "ab.txt");
 
     vh::db::query::s3::ObjectListParams percentParams;
     percentParams.prefix = "a%";
-    const auto percent = vh::db::query::s3::Gateway::listObjectStates(vaultId, percentParams);
+    const auto percent = vh::db::query::s3::Gateway::listObjectStates(listVault, percentParams);
 
     ASSERT_EQ(percent.objects.size(), 1u);
     EXPECT_EQ(percent.objects[0].object_key, "a%literal.txt");
 
     vh::db::query::s3::ObjectListParams underscoreParams;
     underscoreParams.prefix = "a_";
-    const auto underscore = vh::db::query::s3::Gateway::listObjectStates(vaultId, underscoreParams);
+    const auto underscore = vh::db::query::s3::Gateway::listObjectStates(listVault, underscoreParams);
 
     ASSERT_EQ(underscore.objects.size(), 1u);
     EXPECT_EQ(underscore.objects[0].object_key, "a_literal.txt");
@@ -2959,11 +2963,20 @@ TEST_F(S3GatewayDbTest, StagedRequestBodiesAreCiphertextAndSweptAtStartup) {
 }
 
 TEST_F(S3GatewayDbTest, DeleteObjectStateAndRemoteIndexRemovesGatewayAndRemoteRows) {
-    putObject("delete-me.txt");
-    vh::db::query::s3::Gateway::upsertObjectMetadata(
-        vaultId,
-        "delete-me.txt",
-        {{"color", "blue"}});
+    using vh::db::query::s3::Gateway;
+    // What a PUT recorded for an object the provider has (no file here), and the provider's row.
+    Gateway::upsertObject({.vault_id = vaultId, .object_key = "delete-me.txt", .etag = "\"etag\"", .size_bytes = 1,
+                           .content_type = "text/plain", .storage_class = std::nullopt,
+                           .last_modified = std::time(nullptr), .multipart = false, .part_count = std::nullopt});
+    Gateway::upsertObjectMetadata(vaultId, "delete-me.txt", {{"color", "blue"}});
+    const auto gatewayRows = [] {
+        return vh::db::Transactions::exec("S3GatewayDbTest::countGatewayRows", [](pqxx::work& txn) {
+            return txn.exec("SELECT (SELECT COUNT(*) FROM s3_gateway_object WHERE vault_id = $1 AND object_key = $2) + "
+                            "       (SELECT COUNT(*) FROM s3_gateway_object_metadata WHERE vault_id = $1 AND object_key = $2)",
+                            pqxx::params{S3GatewayDbTest::vaultId, "delete-me.txt"}).one_field_ref().as<int>();
+        });
+    };
+    ASSERT_EQ(gatewayRows(), 2);
 
     vh::db::Transactions::exec("S3GatewayDbTest::insertRemoteObjectIndex", [](pqxx::work& txn) {
         txn.exec(
@@ -2975,10 +2988,13 @@ TEST_F(S3GatewayDbTest, DeleteObjectStateAndRemoteIndexRemovesGatewayAndRemoteRo
                          S3GatewayDbTest::remoteId});
     });
 
-    vh::db::query::s3::Gateway::deleteObjectStateAndRemoteIndex(vh::remoteOf(vaultId), "/delete-me.txt");
+    ASSERT_TRUE(Gateway::getObjectState(vaultId, "delete-me.txt", Gateway::Upstream::ByPath))
+        << "an object the provider has, by its path";
 
-    EXPECT_FALSE(vh::db::query::s3::Gateway::getObjectState(vaultId, "delete-me.txt"));
-    EXPECT_TRUE(vh::db::query::s3::Gateway::listObjectMetadata(vaultId, "delete-me.txt").empty());
+    Gateway::deleteObjectStateAndRemoteIndex(vh::remoteOf(vaultId), "/delete-me.txt");
+
+    EXPECT_FALSE(Gateway::getObjectState(vaultId, "delete-me.txt", Gateway::Upstream::ByPath));
+    EXPECT_EQ(gatewayRows(), 0);
 
     const auto remoteRows = vh::db::Transactions::exec(
         "S3GatewayDbTest::countRemoteObjectIndex",
@@ -3076,14 +3092,15 @@ TEST_F(S3GatewayDbTest, GatewayServiceBindsAndServesS3XmlWhenEnabled) {
 }
 
 TEST_F(S3GatewayDbTest, ListObjectsDelimiterPaginatesCommonPrefixesOnce) {
-    putObject("a/1.txt");
-    putObject("a/2.txt");
-    putObject("b/1.txt");
+    const auto listVault = emptyVault("list");
+    putObject(listVault, "a/1.txt");
+    putObject(listVault, "a/2.txt");
+    putObject(listVault, "b/1.txt");
 
     vh::db::query::s3::ObjectListParams firstParams;
     firstParams.max_keys = 1;
     firstParams.delimiter = "/";
-    const auto first = vh::db::query::s3::Gateway::listObjectStates(vaultId, firstParams);
+    const auto first = vh::db::query::s3::Gateway::listObjectStates(listVault, firstParams);
 
     ASSERT_TRUE(first.is_truncated);
     ASSERT_TRUE(first.objects.empty());
@@ -3096,7 +3113,7 @@ TEST_F(S3GatewayDbTest, ListObjectsDelimiterPaginatesCommonPrefixesOnce) {
     secondParams.max_keys = 1;
     secondParams.delimiter = "/";
     secondParams.after = first.next_after;
-    const auto second = vh::db::query::s3::Gateway::listObjectStates(vaultId, secondParams);
+    const auto second = vh::db::query::s3::Gateway::listObjectStates(listVault, secondParams);
 
     ASSERT_FALSE(second.is_truncated);
     ASSERT_TRUE(second.objects.empty());
@@ -3547,13 +3564,16 @@ TEST_F(S3GatewayDbTest, Boto3PaginatorsListABucketLargerThanOnePage) {
     vh::db::Transactions::exec("S3GatewayDbTest::boto3Keys", [&](pqxx::work& txn) {
         txn.exec(
             R"SQL(
-                INSERT INTO s3_gateway_object (vault_id, object_key, etag, size_bytes)
-                SELECT $1,
-                       'paging/' || (i % 9)::text
-                           || (ARRAY['-', '.', '/', ' ', '%', '+', '_', 'A', 'a', 'é'])[1 + i % 10]
-                           || lpad(i::text, 5, '0'),
-                       '"etag"', 1
-                FROM generate_series(1, 2500) AS i
+                WITH entry AS (
+                    INSERT INTO fs_entry (vault_id, name, path)
+                    SELECT $1, 'object',
+                           '/paging/' || (i % 9)::text
+                               || (ARRAY['-', '.', '/', ' ', '%', '+', '_', 'A', 'a', 'é'])[1 + i % 10]
+                               || lpad(i::text, 5, '0')
+                    FROM generate_series(1, 2500) AS i
+                    RETURNING id
+                )
+                INSERT INTO files (fs_entry_id, size_bytes, object_uid) SELECT id, 1, gen_random_uuid() FROM entry
             )SQL",
             pqxx::params{vaultId});
     });
@@ -3634,18 +3654,7 @@ TEST_F(S3GatewayDbTest, Boto3HearsS3sAnswersForBucketConfiguration) {
             .can_admin = false
         }}
     });
-    for (const std::string key : {"config/a.txt", "config/b.txt", "top.txt"})
-        vh::db::query::s3::Gateway::upsertObject({
-            .vault_id = configVaultId,
-            .object_key = key,
-            .etag = "\"etag\"",
-            .size_bytes = 1,
-            .content_type = "text/plain",
-            .storage_class = std::nullopt,
-            .last_modified = std::time(nullptr),
-            .multipart = false,
-            .part_count = std::nullopt
-        });
+    for (const std::string key : {"config/a.txt", "config/b.txt", "top.txt"}) putObject(configVaultId, key);
 
     vh::concurrency::ThreadPoolManager::instance().init();
     ThreadPoolShutdown shutdownPools{true};

@@ -3,6 +3,7 @@
 #include "db/encoding/timestamp.hpp"
 #include "db/encoding/u8.hpp"
 #include "fs/model/File.hpp"
+#include "json/Bounded.hpp"
 #include "storage/s3/curl/helpers.hpp"
 
 #include <nlohmann/json.hpp>
@@ -80,7 +81,7 @@ std::string buildIndexV1(const uint32_t vaultId, const std::vector<std::shared_p
 IndexV1Metadata inspectIndexV1Metadata(
     const std::string& manifest,
     const std::optional<uint32_t> expectedVaultId) {
-    const auto parsed = nlohmann::json::parse(manifest);
+    const auto parsed = vh::bounded_json::parse(manifest);
     if (!parsed.is_object()) throw std::runtime_error("remote manifest must be a JSON object");
     if (parsed.value("version", 0u) != INDEX_V1_VERSION)
         throw std::runtime_error("unsupported remote manifest version");
@@ -116,7 +117,7 @@ std::vector<std::shared_ptr<fs::model::File>> parseIndexV1(
     const std::optional<uint32_t> expectedVaultId) {
     (void)inspectIndexV1Metadata(manifest, expectedVaultId);
 
-    const auto parsed = nlohmann::json::parse(manifest);
+    const auto parsed = vh::bounded_json::parse(manifest);
     const auto& objects = parsed.at("objects");
 
     std::vector<std::shared_ptr<fs::model::File>> files;

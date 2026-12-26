@@ -9,6 +9,7 @@
 // --from-orphan <server>:<copy> an orphaned copy a linked server holds is claimed over the link (#554,
 // Request::Opaque::orphan: claim tokens from the export, mirror/opaque/Orphans.hpp).
 
+#include "json/Bounded.hpp"
 #include "protocols/shell/commands/vault.hpp"
 #include "protocols/shell/ClientInput.hpp"
 #include "protocols/shell/SocketIO.hpp"
@@ -278,7 +279,7 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
                        "your side and sends their contents; the daemon never opens them (is vh older than the daemon?)");
     nlohmann::json bundle, kit, exported;
     try {
-        if (!fromCloud) bundle = nlohmann::json::parse(*call.input);
+        if (!fromCloud) bundle = vh::bounded_json::parse(*call.input);
     } catch (const std::exception&) {
         return invalid(std::string(ERR) + ": the attached material is not what vh sends (is vh older than the daemon?)");
     }
@@ -300,12 +301,12 @@ static CommandResult recoverOrJoin(const CommandCall& call, const bool join) {
         (!bundle.is_object() || bundle.value("type", "") != vh::protocols::shell::client_input::kBundleType))
         return invalid(std::string(ERR) + ": the attached material is not what vh sends (is vh older than the daemon?)");
     try {
-        if (bundle.contains("kit")) kit = nlohmann::json::parse(bundle["kit"].get<std::string>());
+        if (bundle.contains("kit")) kit = vh::bounded_json::parse(bundle["kit"].get<std::string>());
     } catch (const std::exception&) {
         return invalid(std::string(ERR) + ": the --kit file is not a JSON recovery kit");
     }
     try {
-        if (bundle.contains("export")) exported = nlohmann::json::parse(bundle["export"].get<std::string>());
+        if (bundle.contains("export")) exported = vh::bounded_json::parse(bundle["export"].get<std::string>());
     } catch (const std::exception&) {
         return invalid(std::string(ERR) + ": the --export file is not a JSON key export. Decrypt a GPG export first");
     }

@@ -330,7 +330,11 @@ std::vector<db::query::s3::MultipartUpload> MultipartStore::listUploads(
     const ResolvedBucket& bucket,
     const std::string& prefix) const {
     (void)abortExpiredUploads();
-    return db::query::s3::Gateway::listMultipartUploads(bucket.vault_id, prefix);
+    // An upload in progress names its key: it is listed to those who would see the object there.
+    auto view = ObjectStore::viewOf(bucket);
+    auto uploads = db::query::s3::Gateway::listMultipartUploads(bucket.vault_id, prefix);
+    std::erase_if(uploads, [&](const auto& upload) { return view.hiddenBy(upload.object_key).has_value(); });
+    return uploads;
 }
 
 std::vector<db::query::s3::MultipartPart> MultipartStore::listParts(

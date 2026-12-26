@@ -3,6 +3,7 @@
 
 #include "aws/Sessions.hpp"
 #include "crypto/secrets/Manager.hpp"
+#include "json/Bounded.hpp"
 
 #include <nlohmann/json.hpp>
 #include <openssl/hmac.h>
@@ -40,7 +41,7 @@ std::string sesSafeSummary(const std::string& value) {
 std::string sesResponseErrorSummary(const HttpResponse& response) {
     // A signature error echoes the canonical request, session token included.
     const auto body = aws::redactSignedEcho(response.body);
-    const auto parsed = nlohmann::json::parse(body, nullptr, false);
+    const auto parsed = vh::bounded_json::tryParse(body);
     if (!parsed.is_discarded()) {
         if (parsed.contains("message") && parsed["message"].is_string())
             return sesSafeSummary(parsed["message"].get<std::string>());
@@ -317,7 +318,7 @@ SendResult SesProvider::send(const Message& message) {
     SendResult result;
     result.ok = true;
     result.httpStatus = response.status;
-    const auto parsed = nlohmann::json::parse(response.body, nullptr, false);
+    const auto parsed = vh::bounded_json::tryParse(response.body);
     if (!parsed.is_discarded() && parsed.contains("MessageId") && parsed["MessageId"].is_string())
         result.providerMessageId = parsed["MessageId"].get<std::string>();
     return result;

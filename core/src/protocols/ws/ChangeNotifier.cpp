@@ -5,6 +5,7 @@
 #include "log/Registry.hpp"
 #include "ops/FsChanges.hpp"
 #include "protocols/ws/Session.hpp"
+#include "protocols/ws/SyncNotifier.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
@@ -130,7 +131,8 @@ void ChangeNotifier::tick() {
     }
     // The journal's in-process observer (the opaque copies' publisher) wakes on what a pass numbers, so the journal
     // is sequenced while one is set even with nobody subscribed.
-    if (!subscribed && !db::query::fs::ChangeLog::hasObserver()) return;
+    // Whoever follows a sync hears of a change of access by it too (ChangeLog::accessEpoch).
+    if (!subscribed && !SyncNotifier::instance()->followed() && !db::query::fs::ChangeLog::hasObserver()) return;
     apply(db::query::fs::ChangeLog::sequence());
     if (!subscribed) return;
     const auto now = std::chrono::steady_clock::now();

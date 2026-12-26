@@ -51,6 +51,38 @@ vh vault sync set archive --sync-strategy cache --on-sync-conflict keep_local
 vh vault sync set archive --max-remote-index-age 24h
 ```
 
+## Watch A Sync
+
+The **Sync** page shows every vault with a bucket that you may see, live: in the sidebar of the web console, and under the server in Vaulthalla Desktop. A vault's own **Sync & cost** tab in the web console shows the same for that vault:
+
+- how much is done, in files and bytes, and the current speed
+- each file on its way with its own progress, also inside one large upload
+- files that failed, as soon as they fail, and uploads that are repeating a part after a dropped connection
+- when the next round is due
+
+The time left is a range. Several files at once are often much faster together than the last large file alone, so the estimate follows what is still in the queue and says when the end will be slower.
+
+While files are on their way, **Sync** in the sidebar carries a dot and says how far along it is. An exclamation mark means that a file could not be sent, or that nothing has arrived for half a minute. The short check every few minutes that finds nothing to send shows neither.
+
+Progress is kept in memory: after a restart it is empty until the next round starts.
+
+### How Complete A Copy Is
+
+Below the running sync, each bucket shows how many of the vault's files it holds in their current version, and what says so:
+
+::docs-table[What says that a copy is there]{kind="terms"}
+| Label | Meaning |
+| --- | --- |
+| In the provider's own list | The provider's own list named the object, at the time shown, and nothing was sent since. |
+| Confirmed by the provider's checksum | The provider answered the upload with a checksum, and it matched what was sent. |
+| Known only from the server's records | The server recorded a finished upload. The provider hasn't confirmed it separately. |
+
+**Show which** lists the files a bucket lacks, with the reason for each: waiting for the next round, being sent, failed, a conflict to decide, or a copy that exists only in archive storage.
+
+Opening this view sends no request to the provider. To have the provider's own list checked, run a [reconcile](#reconcile).
+
+You see file names only where your vault role lets you look. Without permission to see the vault's statistics, the totals cover only the files you can see.
+
 ## Sync Strategies
 
 S3/R2 vaults have one sync strategy. These are the strategies of one vault's sync against its bucket:

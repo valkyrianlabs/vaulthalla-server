@@ -13,6 +13,7 @@
 #include "fs/model/File.hpp"
 #include "fuse/WorkingCopies.hpp"
 #include "identities/Manager.hpp"
+#include "json/Bounded.hpp"
 #include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
@@ -1568,7 +1569,7 @@ struct NewFile {
     const auto caller = access::authenticate(req, params);
     json body;
     try {
-        body = req.body().empty() ? json::object() : json::parse(req.body());
+        body = req.body().empty() ? json::object() : vh::bounded_json::parse(req.body());
     } catch (const json::exception&) {
         throw HttpError(status::bad_request, "bad_request", "The body must be JSON");
     }

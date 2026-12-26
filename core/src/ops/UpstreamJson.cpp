@@ -1,4 +1,5 @@
 #include "ops/UpstreamJson.hpp"
+#include "json/Bounded.hpp"
 #include "storage/upstream/Names.hpp"
 
 #include "db/encoding/timestamp.hpp"
@@ -224,7 +225,7 @@ void to_json(nlohmann::json& j, const CleanupResult& v) {
 void to_json(nlohmann::json& j, const AuditEntry& v) {
     nlohmann::json detail = nlohmann::json::object();
     try {
-        detail = nlohmann::json::parse(v.detail_json);
+        detail = vh::bounded_json::parse(v.detail_json);
     } catch (const nlohmann::json::exception&) {
         detail = {{"raw", v.detail_json}};
     }

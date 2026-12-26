@@ -11,6 +11,7 @@
 #include "CommandUsage.hpp"
 #include "Mcp.hpp"
 #include "UsageManager.hpp"
+#include "json/Bounded.hpp"
 #include "protocols/mcp/LocalFiles.hpp"
 #include "version.h"
 
@@ -162,7 +163,7 @@ int runMcp(const std::vector<std::string>& argv) {
     while (ok && std::getline(std::cin, line)) {
         reap();
         if (blank(line)) continue;
-        const auto message = nlohmann::json::parse(line, nullptr, /*allow_exceptions=*/false);
+        const auto message = vh::bounded_json::tryParse(line);
         if (message.is_discarded()) {
             ok = io.write(mcp::Server::parseError());
             continue;

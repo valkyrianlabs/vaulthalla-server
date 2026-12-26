@@ -4,7 +4,7 @@
   "routes": {
     "/": 150,
     "/login": 170,
-    "/files/[[...slug]]": 234,
+    "/files/[[...slug]]": 235,
     "/share": 220,
     "/lockbox": 180,
     "/lockboxes": 230,

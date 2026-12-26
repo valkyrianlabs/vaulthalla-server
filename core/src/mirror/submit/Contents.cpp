@@ -5,6 +5,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/mirror/MirrorVault.hpp"
 #include "db/query/mirror/Pending.hpp"
+#include "json/Bounded.hpp"
 #include "mirror/submit/Local.hpp"
 #include "mirror/submit/Submit.hpp"
 #include "fs/ops/file.hpp"
@@ -123,7 +124,7 @@ std::optional<StagedBytes> staged(const uint32_t vaultId, const std::string& obj
     try {
         std::ifstream in(submitContentsFactsPath(p));
         if (!in) return std::nullopt;
-        const auto j = nlohmann::json::parse(in);
+        const auto j = vh::bounded_json::parse(in);
         StagedBytes out{.path = p,
                         .facts = {.generation = j.at("generation").get<std::string>(),
                                   .key_version = j.at("key_version").get<uint32_t>(),

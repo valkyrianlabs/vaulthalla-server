@@ -137,6 +137,8 @@ A typed refusal is an `ERROR` answer whose `data.code` a client can act on witho
 | `device_unknown` | The device listener: this key is not a paired device. It may only pair and say hello. |
 | `denied`, `not_found`, `invalid`, `conflict` | The generic refusals. |
 
+A message the server can't read as a request, because it isn't a JSON object or has no `command`, is answered with `command` `error` and `status` `parse_error`, and the connection stays open. The same goes for a message whose objects and arrays nest more than 64 levels deep, counting the message itself. No command needs anywhere near that many.
+
 ## Following Changes
 
 A sync client follows a vault with `fs.changes.list` instead of listing its folders again. The server records every change to the vault's entries, whichever way it was made, and numbers the changes in commit order.
@@ -168,6 +170,21 @@ A cursor expires when:
 - it is older than the journal's retention;
 - it doesn't come from this server;
 - an authorization change may have changed what the caller sees in the vault.
+
+## Following A Sync
+
+With the capability `sync.progress`, a client can show the sync of vaults with a bucket while it runs. `sync.progress.get` answers the state now. `sync.progress.subscribe` answers the same and then sends an unsolicited frame whenever something moved, for one vault (`vault_id`) or, without it, for every vault the account may follow:
+
+```json
+{"command": "sync.progress.changed", "data": {"now": 1798200000, "vault": {"vault_id": 3, "remotes": []}}}
+```
+
+- Every frame is complete, so a missed one costs nothing. There is at most one a second for each vault.
+- `now` is the server's clock. Count down to `due_at` and `next_try_at` from it, not from the client's clock.
+- `names_hidden` says that file names are withheld until the session passes the vault's identity check.
+- A vault the caller may no longer follow ends with `{"vault_id": 3, "subscribed": false}`.
+
+`sync.parity.get` answers how complete each bucket's copy is, and `sync.parity.missing` lists what it lacks.
 
 ## Breaking And Additive Changes
 
