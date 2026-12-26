@@ -2,6 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "db/encoding/timestamp.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/LocalSpace.hpp"
 #include "db/query/sync/Conflict.hpp"
@@ -35,6 +36,7 @@
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
+#include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -68,6 +70,7 @@ struct Target {
     std::shared_ptr<vh::storage::CloudEngine> engine;   // null: the vault has no bucket
     std::shared_ptr<vh::fs::model::Entry> entry;
     std::optional<std::string> everything_stays;        // why nothing can be freed or kept
+    space::Keeps vault_keeps{space::Keeps::Everything};
 };
 
 Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
@@ -86,13 +89,9 @@ Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem:
     if (t.entry->isSymlink()) throw Invalid("a link takes no room on this server's disk: " + path.string());
     t.engine = std::dynamic_pointer_cast<vh::storage::CloudEngine>(t.any);
     if (t.engine && t.engine->remotes().empty()) t.engine = nullptr;
-    using vh::sync::model::RemotePolicy;
-    const auto policy = std::dynamic_pointer_cast<RemotePolicy>(vh::db::query::sync::Policy::getSync(vaultId));
-    if (!t.engine) t.everything_stays = "This vault has no bucket: all of its files are on this server's disk";
-    else if (!policy || policy->strategy != RemotePolicy::Strategy::Cache)
-        t.everything_stays = "This vault's sync strategy is " +
-                             (policy ? vh::sync::model::to_string(policy->strategy) : std::string("not known")) +
-                             ": its files stay on this server's disk anyway. Keeping and freeing are for the strategy cache";
+    auto behaviour = space::behaviourOf(vaultId, t.engine.get());
+    t.vault_keeps = behaviour.keeps;
+    if (behaviour.keeps == space::Keeps::Everything) t.everything_stays = std::move(behaviour.why);
     return t;
 }
 
@@ -134,7 +133,14 @@ struct Names {
     }
     [[nodiscard]] KeepView in(KeepView view) const {
         std::erase_if(view.below, [&](const KeepView::Below& b) { return !sees(b.path, true); });
+        for (auto& group : view.stays) hide(group.files);
+        hide(view.lost_files);
         return view;
+    }
+    [[nodiscard]] BucketOnlyReport in(BucketOnlyReport report) const {
+        report.view = in(std::move(report.view));
+        for (auto& group : report.stays) hide(group.files);
+        return report;
     }
     [[nodiscard]] KeepReport in(KeepReport report) const {
         report.view = in(std::move(report.view));
@@ -167,41 +173,93 @@ void name(std::vector<std::string>& to, const std::filesystem::path& file) {
     if (to.size() < kFilesNamed) to.push_back(vh::rbac::fs::cache_tree::pathOf(file));
 }
 
+void addStay(std::vector<StayGroup>& to, const File& f, const space::Stay& stay) {
+    auto it = std::ranges::find(to, stay, &StayGroup::stay);
+    if (it == to.end()) it = to.insert(to.end(), {.stay = stay});
+    it->count.add(space::sealedSize(f));
+    name(it->files, f.path);
+}
+
+// `path` lies under `top`, and isn't it.
+bool isBelow(const std::filesystem::path& path, const std::filesystem::path& top) {
+    namespace rules = vh::rbac::fs::cache_tree;
+    const auto at = rules::pathOf(path), above = rules::pathOf(top);
+    return at != above && at.starts_with(above == "/" ? above : above + "/");
+}
+
 KeepView viewOf(const Target& t, const std::filesystem::path& path) {
     namespace rules = vh::rbac::fs::cache_tree;
-    KeepView view{.path = path, .folder = t.entry->isDirectory(), .everything_stays = t.everything_stays};
+    KeepView view{.path = path, .folder = t.entry->isDirectory(), .everything_stays = t.everything_stays,
+                  .vault_keeps = t.vault_keeps};
     const space::Pins pins(t.any->vault->id);
-    if (const auto setting = pins.at(path)) {
-        view.kept = setting->keep;
-        view.from = setting->from;
+    if (const auto found = pins.at(path)) {
+        view.setting = found->setting;
+        view.from = found->from;
+        view.archived_ok = found->archived_ok;
     }
-    if (view.folder) {
-        const auto top = rules::pathOf(path);
+    if (rules::pathOf(path) != "/")
+        if (const auto found = pins.at(path.parent_path())) {
+            view.above = found->setting;
+            view.above_from = found->from;
+        }
+    if (view.folder)
         for (const auto& pin : pins.all())
-            if (const auto at = rules::pathOf(pin.path); at != top && at.starts_with(top == "/" ? top : top + "/"))
-                view.below.push_back({.path = at, .keep = pin.keep});
+            if (isBelow(pin.path, path)) view.below.push_back({.path = rules::pathOf(pin.path), .setting = pin.setting});
+
+    std::optional<space::Decider> decider;
+    std::optional<space::Stay> whole;
+    if (t.engine && !t.everything_stays && pins.anyBucketOnly()) {
+        decider.emplace(t.engine, space::Choices{.automatic = true});
+        whole = decider->vault();
     }
     for (const auto& f : filesAt(t, path)) {
-        view.files.add(space::sealedSize(*f));
-        if (isHere(*t.any, f)) view.on_disk.add(space::sealedSize(*f));
+        const auto size = space::sealedSize(*f);
+        view.files.add(size);
+        if (isHere(*t.any, f)) {
+            view.on_disk.add(size);
+            if (decider && pins.bucketOnly(f->path)) {
+                view.leaving.add(size);
+                if (const auto stay = whole ? whole : decider->file(*f)) addStay(view.stays, *f, *stay);
+            }
+        }
         if (!view.folder && t.engine) view.copies = copiesOf(*t.engine, *f);
     }
+    if (t.engine)
+        for (const auto& lost : Settings::lost(t.any->vault->id)) {
+            if (rules::pathOf(lost.path) != rules::pathOf(path) && !isBelow(lost.path, path)) continue;
+            view.lost.add(lost.size_bytes);
+            name(view.lost_files, lost.path);
+        }
     return view;
 }
 
-void auditSetting(const Actor& actor, const Target& t, const char* action, const std::optional<bool> before,
-                  const std::optional<bool> after) {
-    const auto text = [](const std::optional<bool> v) { return std::string(!v ? "none" : *v ? "keep" : "let go"); };
-    vh::audit::record({.action = action, .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
-                       .actor = actor->name(), .vault_id = t.any->vault->id, .entry_id = t.entry->id,
-                       .details = {{"setting", text(after)}, {"previous", text(before)}}},
-                      fmt::format("[fs] {} changed what stays on disk of entry {} in vault {}: {} -> {}", actor->name(),
-                                  t.entry->id, t.any->vault->id, text(before), text(after)));
+const char* wordFor(const Setting setting) {
+    switch (setting) {
+    case Setting::Vault: return "vault";
+    case Setting::Keep: return "keep";
+    case Setting::BucketOnly: return "bucket";
+    }
+    return "vault";
 }
 
-std::optional<bool> settingOf(const Target& t) {
+void auditSetting(const Actor& actor, const Target& t, const char* action, const std::optional<Setting> before,
+                  const std::optional<Setting> after, const bool archivedOk = false) {
+    const auto text = [](const std::optional<Setting> v) {
+        return std::string(!v ? "none" : *v == Setting::Keep ? "keep" : *v == Setting::BucketOnly ? "only in the bucket" : "let go");
+    };
+    nlohmann::json details{{"setting", text(after)}, {"previous", text(before)}};
+    if (after == Setting::BucketOnly) details["archived_ok"] = archivedOk;
+    vh::audit::record({.action = action, .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                       .actor = actor->name(), .vault_id = t.any->vault->id, .entry_id = t.entry->id,
+                       .details = std::move(details)},
+                      fmt::format("[fs] {} changed what stays on disk of entry {} in vault {}: {} -> {}{}", actor->name(),
+                                  t.entry->id, t.any->vault->id, text(before), text(after),
+                                  archivedOk ? ", archived copies accepted" : ""));
+}
+
+std::optional<Setting> settingOf(const Target& t) {
     for (const auto& pin : Settings::pins(t.any->vault->id))
-        if (pin.entry_id == t.entry->id) return pin.keep;
+        if (pin.entry_id == t.entry->id) return pin.setting;
     return std::nullopt;
 }
 
@@ -328,12 +386,9 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
     if (keep) {
         // What a folder below lets go stays let go.
         const space::Pins pins(vaultId);
-        const auto top = vh::rbac::fs::cache_tree::pathOf(path);
         const auto letGo = [&](const File& f) {
-            const auto setting = pins.at(f.path);
-            if (!setting || setting->keep) return false;
-            const auto from = setting->from.string();
-            return from != top && from.starts_with(top == "/" ? top : top + "/");
+            const auto found = pins.at(f.path);
+            return found && found->setting != Setting::Keep && isBelow(found->from, path);
         };
         const auto indexed = vault::remotes::indexReadOnce();
         std::map<const vh::storage::Remote*, Count> from;
@@ -368,8 +423,9 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
         if (!plan.missing.empty()) plan.run = claim(actor, vaultId, t, path, Job::Kind::Keep, report.wanted);
         try {
             const auto before = settingOf(t);
-            if (!Settings::setPin(vaultId, t.entry->id, keep)) throw NotFound("no such entry: " + path.string());
-            auditSetting(actor, t, "fs.keep.set", before, keep);
+            const auto setting = keep ? Setting::Keep : Setting::Vault;
+            if (!Settings::setPin(vaultId, t.entry->id, setting)) throw NotFound("no such entry: " + path.string());
+            auditSetting(actor, t, "fs.keep.set", before, setting);
         } catch (...) {
             if (plan.run) Jobs::instance()->release(plan.run);
             throw;
@@ -383,6 +439,7 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
 // The run of a KeepPlan. No permission is asked here, and nothing depends on the request that started it.
 void fetch(const KeepPlan& plan, Jobs::Run& run, const std::optional<unsigned int> seconds) {
     const auto vaultId = plan.at.any->vault->id;
+    const space::Mover::ByHand byHand(vaultId);
     auto report = plan.report;
     const auto begun = std::chrono::steady_clock::now();
     std::size_t next = 0;
@@ -400,7 +457,7 @@ void fetch(const KeepPlan& plan, Jobs::Run& run, const std::optional<unsigned in
             report.stopped = kVaultChanged;
             break;
         }
-        if (settingOf(plan.at) != true) {
+        if (settingOf(plan.at) != Setting::Keep) {
             report.stopped = "the setting that asked for it was changed";
             break;
         }
@@ -439,20 +496,37 @@ struct FreePlan {
     Jobs::RunPtr run{};    // something may go, and is to
 };
 
-void addStay(FreeReport& report, const File& f, const space::Stay& stay) {
-    auto it = std::ranges::find(report.stays, stay, &FreeReport::Group::stay);
-    if (it == report.stays.end()) it = report.stays.insert(report.stays.end(), {.stay = stay});
-    it->count.add(space::sealedSize(f));
-    name(it->files, f.path);
-}
+// What reading a file again takes and costs whose copies are all archived, by their storage classes.
+class ArchivedConditions {
+public:
+    void of(const vh::storage::CloudEngine::Copy& copy) {
+        const auto profile = copy.remote->providerProfile();
+        for (const auto& tier : profile ? profile->storageTiers() : std::vector<vh::storage::s3::provider::StorageTier>{})
+            if (tier.wire_class == copy.archive.storage_class) of(tier);
+    }
+    void of(const vh::storage::s3::provider::StorageTier& tier) {
+        if (!seen_.insert(tier.id).second) return;
+        for (const auto& line : vh::storage::s3::provider::tierConditions(tier)) lines.push_back(line);
+    }
+    std::vector<std::string> lines;
+
+private:
+    std::set<std::string> seen_;
+};
 
 FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
-    using vh::storage::s3::provider::tierConditions;
     FreePlan plan{.at = target(actor, vaultId, path), .path = path, .choices = {}, .report = {}, .candidates = {}, .actor = actor};
     const auto& t = plan.at;
     auto& report = plan.report;
     requireEdit(actor, vaultId, "fs.free");
     if (t.everything_stays) throw Invalid(*t.everything_stays);
+    const auto files = filesAt(t, path);
+    if (t.vault_keeps == space::Keeps::UnlessSet) {
+        const space::Pins pins(vaultId);
+        if (std::ranges::none_of(files, [&](const FilePtr& f) { return pins.bucketOnly(f->path); }))
+            throw Invalid("This vault keeps its files on this server's disk (its sync strategy isn't cache), and nothing at " +
+                          path.string() + " is set to \"Only in the bucket\" (vh fs bucket-only)");
+    }
     if (ask.send && ask.archived_ok && ask.confirm != t.any->vault->name)
         throw NeedsConfirmation("archived_only", "Files whose only other copies are archived can't be opened until a restore "
                                                  "has finished, which takes hours and is billed. Confirm it with the vault's "
@@ -463,14 +537,14 @@ FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesys
     const space::Decider strict(t.engine);
     const auto whole = decider.vault();
     std::map<const vh::storage::Remote*, Count> readBack;
-    std::set<std::string> classes;
-    for (const auto& f : filesAt(t, path)) {
+    ArchivedConditions conditions;
+    for (const auto& f : files) {
         const auto size = space::sealedSize(*f);
         report.files.add(size);
         if (!t.engine->onDisk(f)) continue;
         report.here.add(size);
         if (const auto stay = whole ? whole : decider.file(*f)) {
-            addStay(report, *f, *stay);
+            addStay(report.stays, *f, *stay);
             continue;
         }
         plan.candidates.push_back(f);
@@ -480,13 +554,10 @@ FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesys
         for (const auto* remote : unproven) readBack[remote].add(size);
         if (ask.archived_ok && strict.file(*f) == space::Stay{space::Why::Archived}) {
             report.archived_only.add(size);
-            for (const auto& copy : t.engine->currentCopies(*f))
-                for (const auto& tier : copy.remote->providerProfile() ? copy.remote->providerProfile()->storageTiers()
-                                                                       : std::vector<vh::storage::s3::provider::StorageTier>{})
-                    if (tier.wire_class == copy.archive.storage_class && classes.insert(copy.archive.storage_class).second)
-                        for (const auto& line : tierConditions(tier)) report.archived_conditions.push_back(line);
+            for (const auto& copy : t.engine->currentCopies(*f)) conditions.of(copy);
         }
     }
+    report.archived_conditions = std::move(conditions.lines);
     std::optional<std::string> unpriced;
     double cost = 0;
     for (const auto& [remote, part] : readBack)
@@ -504,6 +575,7 @@ FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesys
 // Decider knows only its own: the rest of the files goes on with a new one.
 void freeThem(const FreePlan& plan, Jobs::Run& run, const std::optional<unsigned int> seconds) {
     const auto vaultId = plan.at.any->vault->id;
+    const space::Mover::ByHand byHand(vaultId);
     auto report = plan.report;
     const auto begun = std::chrono::steady_clock::now();
     std::size_t next = 0, stayed = 0;
@@ -542,7 +614,7 @@ void freeThem(const FreePlan& plan, Jobs::Run& run, const std::optional<unsigned
                 --got;   // it was looked at just when the engine went: the new one decides
                 continue;
             }
-            addStay(report, *f, stay);
+            addStay(report.stays, *f, stay);
             ++stayed;
         }
         for (std::size_t i = 0; i < got; ++i) before.add(space::sealedSize(*rest[i]));
@@ -594,6 +666,80 @@ KeepView clear(const Actor& actor, const uint32_t vaultId, const std::filesystem
         d::auditSetting(actor, t, "fs.keep.clear", before, std::nullopt);
     }
     return d::Names(actor, vaultId).in(d::viewOf(t, path));
+}
+
+BucketOnlyReport bucketOnly(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path,
+                            const BucketOnlyAsk& ask) {
+    namespace d = fs_local_detail;
+    namespace space = d::space;
+    const auto t = d::target(actor, vaultId, path);
+    d::requireEdit(actor, vaultId, "fs.keep");
+    if (const auto why = space::bucketOnlyRefusal(vaultId, t.engine.get())) throw Refused("bucket_only_unavailable", *why);
+    const auto& engine = *t.engine;
+
+    BucketOnlyReport report;
+    const space::Pins pins(vaultId);
+    const auto elseSet = [&](const std::filesystem::path& at) {   // a setting below the path decides there
+        const auto found = pins.at(at);
+        return found && d::isBelow(found->from, path);
+    };
+
+    // What new files are written with: at the path, and in each folder below it that has a tier of its own.
+    d::ArchivedConditions conditions;
+    std::set<std::filesystem::path> places{path};
+    for (const auto& remote : engine.remotes())
+        for (const auto& tier : vh::db::query::fs::DirectoryTier::list(remote->ref()))
+            if (d::isBelow(tier.path, path) && !elseSet(tier.path)) places.insert(tier.path);
+    for (const auto& place : places) {
+        std::vector<vh::storage::s3::provider::StorageTier> tiers;
+        for (const auto& remote : engine.remotes())
+            if (const auto tier = remote->contentTierFor(place); tier && !tier->immediate_read) tiers.push_back(*tier);
+        if (tiers.size() < engine.remotes().size()) continue;
+        report.archived = true;
+        for (const auto& tier : tiers) conditions.of(tier);
+    }
+
+    const space::Decider decider(t.engine, {.automatic = true}, pins.with(path, Setting::BucketOnly, true));
+    const auto whole = decider.vault();
+    const auto indexed = vault::remotes::indexReadOnce();
+    for (const auto& f : d::filesAt(t, path)) {
+        if (elseSet(f->path)) continue;
+        const auto size = space::sealedSize(*f);
+        report.files.add(size);
+        const auto copies = engine.currentCopies(*f, indexed);
+        if (!copies.empty() && std::ranges::none_of(copies, [](const auto& c) {
+                return c.archive.state == vh::storage::s3::archive::State::Readable;
+            })) {
+            report.archived = true;
+            report.archived_files.add(size);
+            for (const auto& copy : copies) conditions.of(copy);
+        }
+        if (!engine.onDisk(f)) continue;
+        report.here.add(size);
+        if (const auto stay = whole ? whole : decider.file(*f)) d::addStay(report.stays, *f, *stay);
+        else report.goes.add(size);
+    }
+    report.archived_conditions = std::move(conditions.lines);
+
+    if (ask.send) {
+        const auto confirmWith = "Confirm it with the vault's name (--archived-ok --confirm " + engine.vault->name + ")";
+        if (report.archived && !ask.archived_ok)
+            throw NeedsConfirmation("archived_only", "Files here are, or will be, only in archived copies once they leave this "
+                                                     "server: opening one then takes a restore first, which takes hours and is "
+                                                     "billed. " + confirmWith);
+        if (ask.archived_ok && ask.confirm != engine.vault->name)
+            throw NeedsConfirmation("archived_only", "Files whose only other copies are archived can't be opened until a restore "
+                                                     "has finished, which takes hours and is billed. " + confirmWith);
+        const auto before = d::settingOf(t);
+        if (!d::Settings::setPin(vaultId, t.entry->id, Setting::BucketOnly,
+                                 ask.archived_ok ? std::make_optional(actor->id) : std::nullopt))
+            throw NotFound("no such entry: " + path.string());
+        d::auditSetting(actor, t, "fs.keep.set", before, Setting::BucketOnly, ask.archived_ok);
+        report.set = true;
+        space::Mover::instance()->wake(vaultId);
+    }
+    report.view = d::viewOf(t, path);
+    return d::Names(actor, vaultId).in(std::move(report));
 }
 
 FreeReport free(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
@@ -650,8 +796,13 @@ Status status(const Actor& actor, const uint32_t vaultId) {
     namespace d = fs_local_detail;
     const auto t = d::target(actor, vaultId, "/");
     Status out;
+    out.vault_keeps = t.vault_keeps;
+    out.bucket_only_refused = d::space::bucketOnlyRefusal(vaultId, t.engine.get());
     if (t.engine) {
-        out.cannot = d::space::Decider(t.engine).vault();
+        out.cannot = t.vault_keeps == Keeps::WhatItNeeds ? d::space::Decider(t.engine).vault()
+                                                         : std::make_optional(d::space::Stay{d::space::Why::NotCache});
+        out.last_run = d::space::Mover::instance()->last(vaultId);
+        for (const auto& lost : d::Settings::lost(vaultId)) out.lost.add(lost.size_bytes);
         out.limit = d::Settings::limit(vaultId);
         if (out.limit) out.checked = d::Settings::measured(vaultId);
     } else {
@@ -660,24 +811,72 @@ Status status(const Actor& actor, const uint32_t vaultId) {
     const d::space::Pins pins(vaultId);
     for (const auto& f : d::filesAt(t, "/")) {
         const auto size = d::space::sealedSize(*f);
+        const auto found = pins.at(f->path);
+        const bool bucketOnly = found && found->setting == Setting::BucketOnly;
         out.files.add(size);
+        if (bucketOnly) out.bucket_only.add(size);
         if (!d::isHere(*t.any, f)) continue;
         out.on_disk.add(size);
-        if (pins.keeps(f->path)) out.kept.add(size);
+        if (bucketOnly) out.leaving.add(size);
+        else if (found && found->setting == Setting::Keep) out.kept.add(size);
     }
     return out;
 }
 
 // ---- wire ------------------------------------------------------------------------------------------------------------------
 
+namespace fs_local_detail {
+
+nlohmann::json staysJson(const std::vector<StayGroup>& stays) {
+    auto out = nlohmann::json::array();
+    for (const auto& g : stays)
+        out.push_back({{"reason", std::string(space::code(g.stay.why))},
+                       {"text", space::text(g.stay)},
+                       {"remote", g.stay.bucket.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.stay.bucket)},
+                       {"files", g.count.files},
+                       {"bytes", g.count.bytes},
+                       {"paths", g.files},
+                       {"waits", space::temporary(g.stay.why)}});
+    return out;
+}
+
+const char* wordFor(const Keeps keeps) {
+    switch (keeps) {
+    case Keeps::WhatItNeeds: return "what_it_needs";
+    case Keeps::UnlessSet: return "unless_set";
+    case Keeps::Everything: return "everything";
+    }
+    return "everything";
+}
+
+nlohmann::json pathOrNull(const std::optional<std::filesystem::path>& path) {
+    return path ? nlohmann::json(path->string()) : nlohmann::json(nullptr);
+}
+
+}
+
 nlohmann::json toJson(const KeepView& v) {
     namespace d = fs_local_detail;
     auto below = nlohmann::json::array();
-    for (const auto& b : v.below) below.push_back({{"path", b.path.string()}, {"keep", b.keep}});
+    for (const auto& b : v.below)
+        below.push_back({{"path", b.path.string()}, {"keep", b.setting == Setting::Keep}, {"setting", d::wordFor(b.setting)}});
     return {{"path", v.path.string()},
             {"folder", v.folder},
-            {"kept", v.kept},
-            {"from", v.from ? nlohmann::json(v.from->string()) : nlohmann::json(nullptr)},
+            {"kept", v.kept()},
+            {"setting", d::wordFor(v.setting)},
+            {"own", v.own()},
+            {"above", d::wordFor(v.above)},
+            {"above_from", d::pathOrNull(v.above_from)},
+            {"vault_keeps", d::wordFor(v.vault_keeps)},
+            {"leaving", d::countJson(v.leaving)},
+            {"stays", d::staysJson(v.stays)},
+            {"lost", d::countJson(v.lost)},
+            {"lost_files", v.lost_files},
+            {"archived_ok", v.archived_ok ? nlohmann::json{{"at", vh::db::encoding::timestampToString(v.archived_ok->at)},
+                                                           {"by", v.archived_ok->by.empty() ? nlohmann::json(nullptr)
+                                                                                            : nlohmann::json(v.archived_ok->by)}}
+                                          : nlohmann::json(nullptr)},
+            {"from", d::pathOrNull(v.from)},
             {"below", std::move(below)},
             {"files", d::countJson(v.files)},
             {"on_disk", d::countJson(v.on_disk)},
@@ -709,20 +908,25 @@ nlohmann::json toJson(const KeepReport& r) {
             {"left", d::countJson(r.left)}};
 }
 
+nlohmann::json toJson(const BucketOnlyReport& r) {
+    namespace d = fs_local_detail;
+    return {{"view", toJson(r.view)},
+            {"set", r.set},
+            {"files", d::countJson(r.files)},
+            {"on_disk", d::countJson(r.here)},
+            {"goes", d::countJson(r.goes)},
+            {"stays", d::staysJson(r.stays)},
+            {"archived", r.archived},
+            {"archived_files", d::countJson(r.archived_files)},
+            {"archived_conditions", r.archived_conditions}};
+}
+
 nlohmann::json toJson(const FreeReport& r) {
     namespace d = fs_local_detail;
-    auto stays = nlohmann::json::array();
-    for (const auto& g : r.stays)
-        stays.push_back({{"reason", std::string(d::space::code(g.stay.why))},
-                         {"text", d::space::text(g.stay)},
-                         {"remote", g.stay.bucket.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.stay.bucket)},
-                         {"files", g.count.files},
-                         {"bytes", g.count.bytes},
-                         {"paths", g.files}});
     return {{"files", d::countJson(r.files)},
             {"on_disk", d::countJson(r.here)},
             {"goes", d::countJson(r.goes)},
-            {"stays", std::move(stays)},
+            {"stays", d::staysJson(r.stays)},
             {"read_back", d::countJson(r.read_back)},
             {"read_back_cost", d::orNull(r.read_back_cost)},
             {"currency", r.currency.empty() ? nlohmann::json(nullptr) : nlohmann::json(r.currency)},
@@ -757,7 +961,22 @@ nlohmann::json toJson(const Status& s) {
     if (s.checked && s.checked->stays.is_object())
         for (const auto& [reason, count] : s.checked->stays.items())
             stays.push_back({{"reason", reason}, {"files", count.at("files")}, {"bytes", count.at("bytes")}});
-    return {{"cannot", s.cannot ? nlohmann::json{{"reason", std::string(d::space::code(s.cannot->why))},
+    auto run = nlohmann::json(nullptr);
+    if (const auto& last = s.last_run) {
+        auto why = nlohmann::json::array();
+        for (const auto& [reason, count] : last->stays)
+            why.push_back({{"reason", std::string(d::space::code(reason))}, {"text", d::space::text({.why = reason})},
+                           {"files", count.files}, {"bytes", count.bytes}, {"waits", d::space::temporary(reason)}});
+        run = {{"at", vh::db::encoding::timestampToString(last->at)}, {"freed", d::countJson(last->freed)},
+               {"left", d::countJson(last->left)}, {"stays", std::move(why)}, {"stopped", d::orNull(last->stopped)}};
+    }
+    return {{"bucket_only", {{"unavailable", d::orNull(s.bucket_only_refused)},
+                             {"files", d::countJson(s.bucket_only)},
+                             {"leaving", d::countJson(s.leaving)},
+                             {"last_run", std::move(run)}}},
+            {"vault_keeps", d::wordFor(s.vault_keeps)},
+            {"lost", d::countJson(s.lost)},
+            {"cannot", s.cannot ? nlohmann::json{{"reason", std::string(d::space::code(s.cannot->why))},
                                                  {"text", d::space::text(*s.cannot)}}
                                 : nlohmann::json(nullptr)},
             {"files", d::countJson(s.files)},
@@ -776,21 +995,52 @@ Listing::Listing(const uint32_t vaultId) {
     const auto& manager = vh::runtime::Deps::get().storageManager;
     engine_ = std::dynamic_pointer_cast<vh::storage::CloudEngine>(manager ? manager->getEngine(vaultId) : nullptr);
     if (engine_ && engine_->remotes().empty()) engine_ = nullptr;
-    using vh::sync::model::RemotePolicy;
-    const auto policy = engine_ ? std::dynamic_pointer_cast<RemotePolicy>(vh::db::query::sync::Policy::getSync(vaultId)) : nullptr;
-    if (policy && policy->strategy == RemotePolicy::Strategy::Cache) pins_.emplace(vaultId);
+    if (!engine_) return;
+    const auto keeps = vh::vault::local_space::behaviourOf(vaultId, engine_.get()).keeps;
+    cache_ = keeps == Keeps::WhatItNeeds;
+    if (keeps != Keeps::Everything) pins_.emplace(vaultId);
 }
 
 std::string Listing::word(const vh::fs::model::Entry& of) const {
     if (!engine_ || of.isDirectory() || of.isSymlink() || of.size_bytes == 0) return {};
     if (!engine_->onDisk(std::make_shared<vh::fs::model::File>(static_cast<const vh::fs::model::File&>(of)))) return "no";
-    return pins_ && pins_->keeps(of.path) ? "kept" : "yes";
+    const auto found = pins_ ? pins_->at(of.path) : std::nullopt;
+    if (!found || found->setting == Setting::Vault) return "yes";
+    return found->setting == Setting::Keep ? "kept" : "leaving";
+}
+
+// Whether a file in it that is to leave this disk hasn't yet.
+bool Listing::holdsLeaving(const vh::fs::model::Entry& folder) const {
+    namespace d = fs_local_detail;
+    if (std::ranges::none_of(pins_->all(), [&](const auto& pin) { return d::isBelow(pin.path, folder.path); })) {
+        // All of it goes: any bytes below its directory are some that haven't.
+        std::error_code ec;
+        const auto root = folder.backing_path.is_absolute()
+                              ? folder.backing_path : engine_->paths->absPath(folder.backing_path, vh::fs::model::PathType::BACKING_ROOT);
+        for (std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec),
+             end; !ec && it != end; it.increment(ec)) {
+            std::error_code one;
+            if (it->is_regular_file(one) && it->file_size(one) > 0) return true;
+        }
+        return false;
+    }
+    return std::ranges::any_of(vh::db::query::fs::File::listFilesInDir(engine_->vault->id, folder.path, true), [&](const auto& f) {
+        return f && f->size_bytes > 0 && pins_->bucketOnly(f->path) && engine_->onDisk(f);
+    });
 }
 
 void Listing::annotate(nlohmann::json& entry, const vh::fs::model::Entry& of) const {
     if (!engine_ || of.isSymlink()) return;
-    if (pins_) entry["kept"] = pins_->keeps(of.path);
-    if (!of.isDirectory()) entry["on_disk"] = of.size_bytes == 0 || word(of) != "no";
+    if (cache_) entry["kept"] = pins_->keeps(of.path);
+    const bool here = !of.isDirectory() && (of.size_bytes == 0 || word(of) != "no");
+    if (!of.isDirectory()) entry["on_disk"] = here;
+    if (!pins_) return;
+    const auto found = pins_->at(of.path);
+    const auto setting = found ? found->setting : Setting::Vault;
+    entry["local_setting"] = fs_local_detail::wordFor(setting);
+    entry["local_setting_own"] = found && vh::rbac::fs::cache_tree::pathOf(of.path) == found->from.string();
+    if (setting == Setting::BucketOnly)
+        entry["leaving"] = of.isDirectory() ? holdsLeaving(of) : here && of.size_bytes > 0;
 }
 
 void Listing::describe(nlohmann::json& entry, const vh::fs::model::Entry& of) const {

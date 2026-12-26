@@ -1,5 +1,6 @@
 import { parseDate } from '@/lib/format'
 import type { PreviewCapability, PreviewKind } from '@/models/file'
+import type { LocalSetting } from '@/models/localSetting'
 import { baseName, joinPath, normalizePath } from '@/features/files/paths'
 
 // Path helpers live in paths.ts so the console shell (transfers) doesn't pull this module into every route.
@@ -21,10 +22,14 @@ export interface Entry {
   plan?: PreviewPlan
   // A detached mirror's file whose contents never arrived: listed with its size, but it can't be opened.
   missing?: boolean
-  // S3 vaults: whether a file's bytes are on this server's disk (false: in the buckets only), and, where files may leave
-  // it at all, whether a setting keeps the entry there.
+  // S3 vaults: whether a file's bytes are on this server's disk (false: in the buckets only), and, in a vault whose files
+  // leave it by themselves, whether a setting keeps the entry there.
   onServer?: boolean
   kept?: boolean
+  // Where settings count: the one that holds for the entry, and, of one set to "Only in the bucket", whether it (or a file in
+  // it) is still on this server's disk.
+  localSetting?: LocalSetting
+  leaving?: boolean
 }
 
 // Normalized server preview plan. `derived` is always a list here.
@@ -77,6 +82,8 @@ export const toEntry = (raw: unknown, parentPath: string): Entry => {
     missing: !isDir && wire.contents_missing === true ? true : undefined,
     onServer: wire.on_disk as boolean | undefined,
     kept: wire.kept as boolean | undefined,
+    localSetting: wire.local_setting as LocalSetting | undefined,
+    leaving: wire.leaving as boolean | undefined,
   }
 }
 

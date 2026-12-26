@@ -488,10 +488,37 @@ must say "Keep on server".
   nearest setting wins, so one folder inside a kept folder can be let go. It follows renames, like tiers.
 - Setting a pin fetches what is missing, after an estimate and a disk-space check. If it does not fit, it is refused
   with the numbers. Archived-only files are listed, never restored automatically.
-- Pins apply only to `cache`. Under `sync` everything is on disk; the command says so.
+- "Keep" matters in `cache`, and below a folder that is only in the bucket. Elsewhere everything is on disk; the command says so.
 - A file that is kept but not on disk (moved into a kept folder after it was freed) is not fetched in the background; `show`
   says so and `set --yes` fetches it. A file that replaces a kept one by a rename, as editors save, takes over its pin.
 - Pins beat the size limit. If they exceed it, the limit is reported as not met and nothing pinned is freed.
+
+### Only in the bucket
+
+The third setting (migration 209), beside "keep" and the vault's own behaviour. `local_pin` has it as `bucket_only`; the
+nearest setting at or above a file holds, as before. It overrides the vault's strategy for what stays on this disk and for
+nothing else: direction, deletion and conflicts stay the vault's. A sync policy per folder was the alternative and was
+dropped, since the need is only about room on the server's disk.
+
+- **Which vaults.** `cache` and `sync` as they are, `mirror` with `keep_local`. `mirror` with `keep_remote` makes this disk equal
+  to the bucket, so a freed file would be a download in every pass; it is refused with that reason. So are the lasting reasons
+  of rule 1 below (no bucket, readable names, a linked server, local versioning). `local_space::behaviourOf` and
+  `bucketOnlyRefusal` decide.
+- **The agreement to archived copies** is given with the setting, once, and recorded with it (`archived_ok_at`,
+  `archived_ok_by`). It lifts rule 3 below for that setting and nothing else. Without it (the tier became an archive later)
+  files stay, with the reason `archived_not_agreed`.
+- **Who frees.** `vault::local_space::Mover`, one thread for the server, after each pass, whenever a running pass has recorded
+  finished uploads, and every 15 minutes. One vault at a time in turns of at most ten minutes, and it reads at 64 MiB/s at most,
+  as hashing hundreds of gigabytes would otherwise starve a disk that others share. All rules below hold, each file is
+  checked again right before its unlink, and what can't go is asked again later. Its requests are counted apart from the pass.
+- **Grace.** An opened file stays for 24 hours after its last use (`file_local_use`), one that was fetched while only archived
+  copies are left for 7 days, which is what `vh fs restore` asks a provider for by default. A person's `vh fs free` doesn't wait.
+- **Previews first.** Posters, probes and photo details are made before the unlink (reason `previews` while they are; not waited
+  for longer than five minutes per file, and not at all where the helper isn't installed).
+- **The planner** (`sync/Planner.cpp`, `isOnlyInTheBucket`) plans nothing for a file without local bytes whose object the index
+  still names: no upload, no download, no delete of the object, in every strategy and policy. An object that is gone or was
+  replaced is recorded in `file_lost` and reported by health (`system.storage.files_lost`, an error).
+- **Clearing it** downloads nothing. "Keep on server" does.
 
 ### Freeing space
 
@@ -511,13 +538,14 @@ must say "Keep on server".
 All must hold, checked again under `Filesystem::contentWriteMutex` (`core/include/fs/Filesystem.hpp:186`) just before
 the unlink:
 
-1. Strategy `cache`; not a linked server's copy, and not copied to one from this disk (mirror or opaque copy: the peer is
+1. Strategy `cache`, or the file is set to "Only in the bucket"; not a linked server's copy, and not copied to one from this disk (mirror or opaque copy: the peer is
    served from the local bytes); layout `opaque_v1` (under path-named layouts other programs change the objects, and a
    rename needs the bytes); local versioning off (it takes the earlier version from this disk on an overwrite); the file
    is not pinned.
 2. **Every** remote holds the current generation and has published a manifest naming it. A remote still `filling` or
    `paused`, or whose access is anything but full, counts as not holding it.
-3. **At least one of them is readable now**, not archived and not temporarily restored.
+3. **At least one of them is readable now**, not archived and not temporarily restored; or somebody agreed to archived copies
+   for this path or with its setting.
 4. A fresh HEAD on every remote (*changed:* by key also on B2, as that is what a read asks for), before and after the bytes on
    disk were hashed, gives the size and ETag computed from the bytes on disk. This
    also proves files uploaded before this feature. Where an ETag is not an MD5, that copy must have been read back and
@@ -531,7 +559,7 @@ the file, freeing it gains no space; the report says so and the file is skipped.
 
 **Archive-only copies.** With AWS alone in Deep Archive, rule 3 fails and the file stays on disk, however full it is.
 `vh fs free --archived-ok --confirm <vault>` overrides rule 3 for one path. It names the restore wait and cost first.
-No automatic process ever uses it.
+No automatic process ever uses it; the setting "Only in the bucket" has an agreement of its own.
 
 ### Limits to state openly
 
@@ -544,10 +572,10 @@ No automatic process ever uses it.
 
 ### Surfaces
 
-- CLI: `vh fs keep set|clear|show <vault> <path>`, `vh fs free <vault> <path> [--yes]` (a dry run without `--yes`),
+- CLI: `vh fs keep set|clear|show <vault> <path>`, `vh fs bucket-only <vault> <path> [--archived-ok --confirm <vault>]`, `vh fs free <vault> <path> [--yes]` (a dry run without `--yes`),
   `vh vault update <vault> --local-limit 700G|off`.
-- Console (6a) and Desktop: per item, a mark for "In the buckets only" and "Kept on this server", a state per bucket, and "Keep on server" and "Free
-  server space". Per vault: a disk-use bar with kept, freeable and not freeable (with the reason).
+- Console (6a) and Desktop: per item, a mark for "In the buckets only", "set to go, still here" and "Kept on this server", a
+  state per bucket, one choice of "The vault's setting", "Keep on server" and "Only in the bucket", and "Free server space". Per vault: a disk-use bar with kept, freeable and not freeable (with the reason).
 - Permission: pins, freeing and limits need what changing a tier needs (vault Edit). A fetch also needs sync Trigger.
   All audited.
 

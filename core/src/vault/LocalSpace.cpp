@@ -21,6 +21,9 @@
 #include "log/Redact.hpp"
 #include "log/Registry.hpp"
 #include "platform/FileTime.hpp"
+#include "preview/FilePlan.hpp"
+#include "preview/derive/Queue.hpp"
+#include "preview/render/Service.hpp"
 #include "recovery/local/Versions.hpp"
 #include "recovery/provider/Versions.hpp"
 #include "runtime/Deps.hpp"
@@ -60,6 +63,7 @@
 #include <chrono>
 #include <mutex>
 #include <system_error>
+#include <thread>
 #include <unordered_map>
 #include <utility>
 
@@ -91,20 +95,41 @@ bool sameInode(const struct stat& a, const struct stat& b) {
            ma.tv_nsec == mb.tv_nsec;
 }
 
-std::string etagOf(const int fd, const uint64_t size, const uint64_t partSize) {
-    storage::s3::etag::Digest digest(partSize);
-    std::vector<uint8_t> buffer(1 << 20);
-    uint64_t at = 0;
-    while (at < size) {
-        storage::s3::curl::http::throwIfCancelled();
-        const auto got = ::pread(fd, buffer.data(), std::min<uint64_t>(buffer.size(), size - at), static_cast<off_t>(at));
-        if (got < 0 && errno == EINTR) continue;
-        if (got <= 0) throw std::system_error(got < 0 ? errno : EIO, std::generic_category(), "read the local copy");
-        digest.update({buffer.data(), static_cast<std::size_t>(got)});
-        at += static_cast<uint64_t>(got);
+// Holds a reader to so many bytes a second, and what it read isn't kept in memory instead of what others need. A sleep ends
+// with the thread's cancellation.
+class Pace {
+public:
+    Pace([[maybe_unused]] const int fd, const uint64_t bytesPerSecond) : rate_(bytesPerSecond) {
+#ifdef POSIX_FADV_DONTNEED
+        fd_ = fd;
+#endif
     }
-    return digest.finish();
-}
+    void read(const std::size_t bytes) {
+        done_ += bytes;
+        if (!rate_) return;
+        using namespace std::chrono;
+        const auto due = begun_ + microseconds(done_ * 1'000'000 / rate_);
+        for (auto now = steady_clock::now(); now < due; now = steady_clock::now()) {
+            storage::s3::curl::http::throwIfCancelled();
+            std::this_thread::sleep_for(std::min<steady_clock::duration>(due - now, milliseconds(100)));
+        }
+#ifdef POSIX_FADV_DONTNEED
+        if (done_ - dropped_ >= kDropped) {
+            (void)::posix_fadvise(fd_, static_cast<off_t>(dropped_), static_cast<off_t>(done_ - dropped_), POSIX_FADV_DONTNEED);
+            dropped_ = done_;
+        }
+#endif
+    }
+
+private:
+#ifdef POSIX_FADV_DONTNEED
+    static constexpr uint64_t kDropped = 8ull << 20;
+    int fd_{-1};
+    uint64_t dropped_{};
+#endif
+    uint64_t rate_, done_{};
+    std::chrono::steady_clock::time_point begun_{std::chrono::steady_clock::now()};
+};
 
 std::filesystem::path backingOf(const storage::CloudEngine& engine, const File& f) {
     if (f.backing_path.is_absolute() || !engine.paths) return f.backing_path;
@@ -139,6 +164,17 @@ struct Lease {
     Lease(const Lease&) = delete;
     Lease& operator=(const Lease&) = delete;
 };
+
+// The last steps of one free at a time in a vault: two at once, a person's and the server's own, would each find the vault
+// busy with the other. Nothing slow happens under it.
+std::shared_ptr<std::mutex> lastStepsOf(const uint32_t vaultId) {
+    static std::mutex mutex;
+    static std::map<uint32_t, std::shared_ptr<std::mutex>> all;
+    std::scoped_lock lock(mutex);
+    auto& one = all[vaultId];
+    if (!one) one = std::make_shared<std::mutex>();
+    return one;
+}
 
 std::function<void(std::string_view)>& step() {
     static std::function<void(std::string_view)> hook;
@@ -181,12 +217,15 @@ std::string_view code(const Why why) {
     case Restricted: return "bucket_restricted";
     case NotPublished: return "not_published";
     case Archived: return "archived";
+    case NotAgreed: return "archived_not_agreed";
     case ChangedInBucket: return "changed_in_bucket";
     case Unproven: return "unproven";
     case Unreachable: return "unreachable";
     case Budget: return "budget";
     case Snapshot: return "snapshot";
     case Damaged: return "damaged";
+    case OpenedLately: return "opened_lately";
+    case Previews: return "previews";
     case Changed: return "changed";
     case Busy: return "busy";
     }
@@ -197,7 +236,8 @@ std::string text(const Stay& stay) {
     using enum Why;
     const auto bucket = stay.bucket.empty() ? std::string("a bucket") : "bucket " + stay.bucket;
     switch (stay.why) {
-    case NotCache: return "the vault keeps every file on this server's disk (its sync strategy isn't cache)";
+    case NotCache: return "the vault keeps its files on this server's disk (its sync strategy isn't cache), but for those set to "
+                          "\"Only in the bucket\"";
     case ReadableNames: return "the bucket holds its files under their own names, where other programs can change or delete them";
     case Mirrored: return "the vault is mirrored with another server, which needs the files on this disk";
     case Versioned: return "local versioning is on: it keeps what an overwrite replaces, and takes it from this disk";
@@ -214,12 +254,17 @@ std::string text(const Stay& stay) {
     case Restricted: return "access to " + bucket + " is restricted";
     case NotPublished: return bucket + "'s own list of the vault's files doesn't name its current content yet";
     case Archived: return "no bucket can give it back at once: its copies there are archived";
+    case NotAgreed: return "its copies in the bucket are archived, so opening it would take a restore first, and nobody agreed to "
+                           "that when \"Only in the bucket\" was set";
     case ChangedInBucket: return "its object in " + bucket + " is gone or isn't what was stored";
     case Unproven: return bucket + " gives no checksum of it, and its copy there hasn't been read back";
     case Unreachable: return bucket + " can't be asked now";
     case Budget: return "the vault's S3 budget has no room for asking its buckets";
     case Snapshot: return "a snapshot or an earlier version shares its bytes, so freeing it would gain nothing";
     case Damaged: return "the copy on this disk is damaged: it isn't what its record says";
+    case OpenedLately: return "it was opened or fetched lately: it stays for a day after it was opened, and for a week after it "
+                              "was fetched when only archived copies would be left";
+    case Previews: return "its previews are still being made";
     case Changed: return "it changed while it was being checked";
     case Busy: return "the vault is busy";
     }
@@ -230,45 +275,92 @@ bool temporary(const Why why) {
     using enum Why;
     switch (why) {
     case BucketsChanging: case Rotating: case Unfinished: case Open: case Backlog: case NotUploaded: case Filling:
-    case NotPublished: case Unreachable: case Changed: case Busy: return true;
+    case NotPublished: case Unreachable: case OpenedLately: case Previews: case Changed: case Busy: return true;
     case NotCache: case ReadableNames: case Mirrored: case Versioned: case Kept: case Conflict: case Paused: case Restricted:
-    case Archived: case ChangedInBucket: case Unproven: case Budget: case Snapshot: case Damaged: return false;
+    case Archived: case NotAgreed: case ChangedInBucket: case Unproven: case Budget: case Snapshot: case Damaged: return false;
     }
     return false;
 }
 
-// ---- pins ---------------------------------------------------------------------------------------------------------------
+// ---- the settings ---------------------------------------------------------------------------------------------------------
 
-Pins::Pins(const uint32_t vaultId) : pins_(db::query::fs::LocalSpace::pins(vaultId)) {
-    for (const auto& pin : pins_) byPath_[d::pathOf(pin.path)] = pin.keep;
+Behaviour behaviourOf(const uint32_t vaultId, const storage::CloudEngine* engine) {
+    using Strategy = d::RemotePolicy::Strategy;
+    using Conflicts = d::RemotePolicy::ConflictPolicy;
+    if (!engine || engine->remotes().empty())
+        return {.why = "This vault has no bucket: all of its files are on this server's disk"};
+    const auto policy = std::dynamic_pointer_cast<d::RemotePolicy>(db::query::sync::Policy::getSync(vaultId));
+    if (!policy) return {.why = "This vault's sync strategy is not known: its files stay on this server's disk"};
+    if (policy->strategy == Strategy::Cache) return {.keeps = Keeps::WhatItNeeds};
+    const auto strategy = "This vault's sync strategy is " + sync::model::to_string(policy->strategy);
+    if (!engine->opaqueLayout())
+        return {.why = strategy + ", and its bucket holds the files under their own names, where other programs can change or "
+                                  "delete them: all of them stay on this server's disk"};
+    // Its passes never send a new file to the bucket, so there would be nothing it could be in instead.
+    if (policy->strategy == Strategy::Mirror && policy->conflict_policy != Conflicts::KeepLocal)
+        return {.why = strategy + " with the conflict policy " + sync::model::to_string(policy->conflict_policy) +
+                       ", under which files of this server are not sent to the bucket: all of them stay on this server's disk. "
+                       "\"Only in the bucket\" needs the policy keep_local, or the strategy sync or cache"};
+    return {.keeps = Keeps::UnlessSet};
 }
 
-std::optional<Pins::Setting> Pins::at(const std::filesystem::path& vaultPath) const {
+Pins::Pins(const uint32_t vaultId) : pins_(db::query::fs::LocalSpace::pins(vaultId)) { index(); }
+
+void Pins::index() {
+    byPath_.clear();
+    for (std::size_t i = 0; i < pins_.size(); ++i) byPath_[d::pathOf(pins_[i].path)] = i;
+}
+
+Pins Pins::with(const std::filesystem::path& vaultPath, const Setting setting, const bool archivedOk) const {
+    auto out = *this;
+    std::erase_if(out.pins_, [&](const Pin& p) { return d::pathOf(p.path) == d::pathOf(vaultPath); });
+    auto& pin = out.pins_.emplace_back(Pin{.path = vaultPath, .setting = setting});
+    if (archivedOk) pin.archived_ok = {.at = std::time(nullptr)};
+    out.index();
+    return out;
+}
+
+std::optional<Pins::Found> Pins::at(const std::filesystem::path& vaultPath) const {
     if (byPath_.empty()) return std::nullopt;
     for (std::filesystem::path path = d::pathOf(vaultPath);; path = path.parent_path()) {
-        if (const auto it = byPath_.find(path.string()); it != byPath_.end()) return Setting{.keep = it->second, .from = path};
+        if (const auto it = byPath_.find(path.string()); it != byPath_.end()) {
+            const auto& pin = pins_[it->second];
+            return Found{.setting = pin.setting, .from = path, .archived_ok = pin.archived_ok};
+        }
         if (path == path.parent_path()) return std::nullopt;
     }
 }
 
 bool Pins::keeps(const std::filesystem::path& vaultPath) const {
-    const auto setting = at(vaultPath);
-    return setting && setting->keep;
+    const auto found = at(vaultPath);
+    return found && found->setting == Setting::Keep;
+}
+
+bool Pins::bucketOnly(const std::filesystem::path& vaultPath) const {
+    const auto found = at(vaultPath);
+    return found && found->setting == Setting::BucketOnly;
+}
+
+bool Pins::anyBucketOnly() const {
+    return std::ranges::any_of(pins_, [](const Pin& p) { return p.setting == Setting::BucketOnly; });
 }
 
 // ---- the decision ------------------------------------------------------------------------------------------------------------
 
 struct Decider::Facts {
     Pins pins;
+    bool supposed{false};   // they aren't the vault's
+    Keeps keeps;
     std::unordered_map<uint32_t, db::query::sync::ConflictRecord> conflicts;
     storage::CloudEngine::IndexLookup rows;
     std::function<std::optional<sync::model::Baseline>(const storage::Remote&, uint32_t file)> baseline;
     bool backlog;   // some file has one
     mutable std::map<uint32_t, std::shared_ptr<const bucket_proof::ManifestNames>> named;   // by remote
 
-    explicit Facts(const uint32_t vaultId)
-        : pins(vaultId), conflicts(db::query::sync::Conflict::openForVault(vaultId)),
-          backlog(db::query::recovery::Generation::backlog(vaultId).pending > 0) {}
+    explicit Facts(const storage::CloudEngine& engine)
+        : pins(engine.vault->id), keeps(behaviourOf(engine.vault->id, &engine).keeps),
+          conflicts(db::query::sync::Conflict::openForVault(engine.vault->id)),
+          backlog(db::query::recovery::Generation::backlog(engine.vault->id).pending > 0) {}
 };
 
 // What each bucket's recorded manifest names, opened once per root.
@@ -300,7 +392,7 @@ struct Decider::Published {
 
 Decider::Decider(std::shared_ptr<storage::CloudEngine> engine, const Choices choices)
     : engine_(std::move(engine)), choices_(choices), published_(std::make_unique<Published>()),
-      facts_(std::make_unique<Facts>(engine_->vault->id)) {
+      facts_(std::make_unique<Facts>(*engine_)) {
     facts_->rows = remotes::indexReadOnce();
     facts_->baseline = [read = std::make_shared<std::map<uint32_t, std::unordered_map<uint32_t, sync::model::Baseline>>>()](
                            const storage::Remote& remote, const uint32_t file) -> std::optional<sync::model::Baseline> {
@@ -311,18 +403,25 @@ Decider::Decider(std::shared_ptr<storage::CloudEngine> engine, const Choices cho
     };
 }
 
+Decider::Decider(std::shared_ptr<storage::CloudEngine> engine, const Choices choices, Pins supposed)
+    : Decider(std::move(engine), choices) {
+    facts_->pins = std::move(supposed);
+    facts_->supposed = true;
+}
+
 Decider::~Decider() = default;
 
 const Pins& Decider::pins() const { return facts_->pins; }
 
 void Decider::setStepForTesting(std::function<void(std::string_view)> hook) { d::step() = std::move(hook); }
 
-std::optional<Stay> Decider::vault() const {
+namespace local_space_detail {
+
+// What holds for every file of the vault whatever its settings, but for what the vault does by its strategy.
+std::optional<Stay> wholeVault(const storage::CloudEngine& engine) {
     using enum Why;
-    const auto id = engine_->vault->id;
-    const auto policy = std::dynamic_pointer_cast<d::RemotePolicy>(db::query::sync::Policy::getSync(id));
-    if (!policy || policy->strategy != d::RemotePolicy::Strategy::Cache || engine_->remotes().empty()) return Stay{NotCache};
-    if (!engine_->opaqueLayout()) return Stay{ReadableNames};
+    const auto id = engine.vault->id;
+    if (!engine.opaqueLayout()) return Stay{ReadableNames};
     if (db::query::mirror::MirrorVaults::get(id) || db::query::mirror::OpaqueLinks::anyOpenAsCore(id)) return Stay{Mirrored};
     if (recovery::local::versioningPolicy(id).enabled) return Stay{Versioned};
     const auto attach = db::query::vault::RemoteAttach::get(id);
@@ -330,20 +429,50 @@ std::optional<Stay> Decider::vault() const {
         db::query::vault::RemoteDetach::layoutMigrationRunning(id))
         return Stay{BucketsChanging};
     // An engine that was replaced doesn't know the vault's buckets any more.
-    if (runtime::Deps::get().storageManager->getEngine(id) != engine_) return Stay{BucketsChanging};
-    if (!engine_->encryptionManager || engine_->encryptionManager->rotation_in_progress() ||
+    if (runtime::Deps::get().storageManager->getEngine(id).get() != &engine) return Stay{BucketsChanging};
+    if (!engine.encryptionManager || engine.encryptionManager->rotation_in_progress() ||
         db::query::vault::Key::keyRotationInProgress(id) || db::query::vault::Key::runningSalvage(id))
         return Stay{Rotating};
     return std::nullopt;
 }
 
+}
+
+std::optional<std::string> bucketOnlyRefusal(const uint32_t vaultId, const storage::CloudEngine* engine) {
+    if (const auto behaviour = behaviourOf(vaultId, engine); behaviour.keeps == Keeps::Everything) return behaviour.why;
+    const auto stay = d::wholeVault(*engine);
+    return stay && !temporary(stay->why) ? std::make_optional("Files of this vault can't be only in the bucket: " + text(*stay))
+                                         : std::nullopt;
+}
+
+std::optional<Stay> Decider::vault() const {
+    const auto keeps = behaviourOf(engine_->vault->id, engine_.get()).keeps;
+    if (keeps == Keeps::Everything || (keeps == Keeps::UnlessSet && !facts_->supposed && !Pins(engine_->vault->id).anyBucketOnly()))
+        return Stay{Why::NotCache};
+    return d::wholeVault(*engine_);
+}
+
 std::optional<Stay> Decider::file(const fs::model::File& f) const { return decide(f, *facts_); }
+
+std::optional<Stay> Decider::bySetting(const fs::model::File& f, const Pins& pins, const Keeps keeps) const {
+    const auto found = pins.at(f.path);
+    if (found && found->setting == Setting::Keep) return Stay{Why::Kept};
+    if (found && found->setting == Setting::BucketOnly) return std::nullopt;
+    // Nothing that nobody asked for touches a file whose setting is another one by now.
+    return keeps != Keeps::WhatItNeeds || choices_.automatic ? std::make_optional(Stay{Why::NotCache}) : std::nullopt;
+}
+
+bool Decider::archivedOk(const fs::model::File& f, const Pins& pins) const {
+    if (choices_.archived_ok) return true;
+    const auto found = pins.at(f.path);
+    return found && found->setting == Setting::BucketOnly && found->archived_ok;
+}
 
 std::optional<Stay> Decider::decide(const fs::model::File& f, const Facts& facts) const {
     using enum Why;
     using vault::model::RemoteState;
     namespace access = storage::remote_access;
-    if (facts.pins.keeps(f.path)) return Stay{Kept};
+    if (const auto stay = bySetting(f, facts.pins, facts.keeps)) return stay;
     if (vh::fs::isUploadStagingName(f.name) || !f.object_uid || !content::isVhf1(f.encryption_iv)) return Stay{Unfinished};
     if (d::isOpen(*engine_, f)) return Stay{Open};
     if (facts.conflicts.contains(f.id)) return Stay{Conflict};
@@ -374,12 +503,20 @@ std::optional<Stay> Decider::decide(const fs::model::File& f, const Facts& facts
         readable |= storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status).state ==
                     d::State::Readable;
     }
-    if (!readable && !choices_.archived_ok) return Stay{Archived};
+    if (!readable && !archivedOk(f, facts.pins)) return Stay{facts.pins.bucketOnly(f.path) ? NotAgreed : Archived};
 
     struct stat st{};
     if (::lstat(d::backingOf(*engine_, f).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return Stay{Changed};
     if (st.st_nlink > 1) return Stay{Snapshot};
     if (static_cast<uint64_t>(st.st_size) != sealedSize(f)) return Stay{Damaged};
+
+    // Last, so that it is only said of a file that would go.
+    if (choices_.automatic || (choices_.by_limit && facts.pins.bucketOnly(f.path)))
+        if (const auto use = d::Space::useOf(f.id)) {
+            const auto now = choices_.now.value_or(std::time(nullptr));
+            if (now - use->last < kOpenedStays) return Stay{OpenedLately};
+            if (!readable && use->fetched && now - *use->fetched < kFetchedFromArchiveStays) return Stay{OpenedLately};
+        }
     return std::nullopt;
 }
 
@@ -437,37 +574,44 @@ std::optional<Stay> Decider::free(const fs::model::File& f) {
             });
             if (stay) return stay;
         }
-        if (!choices_.archived_ok && std::ranges::none_of(readableNow, [](const auto& r) { return r.second; }))
-            return Stay{Archived};
+        if (std::ranges::none_of(readableNow, [](const auto& r) { return r.second; }) && !archivedOk(f, facts_->pins))
+            return Stay{facts_->pins.bucketOnly(f.path) ? NotAgreed : Archived};
         return std::nullopt;
     };
     if (const auto stay = askAll()) return stay;
 
-    // The copy on this disk is the file's current generation, whole and authentic.
+    // The copy on this disk is the file's current generation, whole and authentic. It is read once: each bucket's ETag is
+    // computed from the same bytes.
     const auto path = d::backingOf(*engine_, f);
     const d::Fd copy(path);
     struct stat checked{};
     if (copy.fd < 0 || ::fstat(copy.fd, &checked) != 0) return Stay{Changed};
+    const auto partSizeIn = [&](const storage::Remote& remote) {   // 0: sent in one request
+        return etagIn(remote).contains('-') ? vl::vaultfmt::keys::partSizeFor(size) : 0;
+    };
+    std::map<uint64_t, storage::s3::etag::Digest> digests;   // by part size
+    for (const auto& remote : engine_->remotes()) digests.try_emplace(partSizeIn(*remote), partSizeIn(*remote));
+    d::Pace pace(copy.fd, choices_.automatic ? kAutomaticBytesPerSecond : 0);
     const auto vaultKey = engine_->encryptionManager->keySnapshot(f.encrypted_with_key_version);
     if (!vaultKey || !content::verifyFd(copy.fd, f.size_bytes,
                                         {.vaultUid = engine_->encryptionManager->vaultUid(), .generation = f.encryption_iv,
                                          .keyVersion = f.encrypted_with_key_version, .objectUid = f.object_uid}, *vaultKey,
-                                        storage::s3::curl::http::throwIfCancelled)) {
+                                        storage::s3::curl::http::throwIfCancelled, [&](const std::span<const uint8_t> sealed) {
+                                            for (auto& [_, digest] : digests) digest.update(sealed);
+                                            pace.read(sealed.size());
+                                        })) {
         log::Registry::storage()->error("[LocalSpace] Vault {}: the copy of {} on this disk isn't what its record says; it "
                                         "stays, and so do the buckets' copies", vaultId, log::file(f.id, f.path));
         return Stay{Damaged};
     }
 
     // Each bucket's object is these very bytes: it has their ETag, or it was read back once and is the same object since.
-    std::map<uint64_t, std::string> computed;   // by part size; 0: sent in one request
+    std::map<uint64_t, std::string> computed;
+    for (auto& [partSize, digest] : digests) computed[partSize] = digest.finish();
     bool readBack = false;
     for (const auto& remote : engine_->remotes()) {
-        const auto expected = etagIn(*remote);
-        const auto partSize = expected.contains('-') ? vl::vaultfmt::keys::partSizeFor(size) : 0;
-        auto& local = computed[partSize];
-        if (local.empty()) local = d::etagOf(copy.fd, size, partSize);
         const auto& row = rows[remote->ref().id];
-        if (local == expected || row->remote_verified) continue;
+        if (computed[partSizeIn(*remote)] == etagIn(*remote) || row->remote_verified) continue;
         if (!choices_.read_back || !readableNow[remote->ref().id]) return Stay{Unproven, remote->row().name};
         const auto stay = guarded(*remote, [&]() -> std::optional<Stay> {
             engine_->readBack(*remote, f, remotes::stagingDir(remote->ref()));
@@ -487,6 +631,8 @@ std::optional<Stay> Decider::free(const fs::model::File& f) {
     d::reached("proven");
 
     // Everything again, with nobody able to change the file's content, then the unlink.
+    const auto lastSteps = d::lastStepsOf(vaultId);
+    std::scoped_lock alone(*lastSteps);
     const d::Lease lease(vaultId);
     if (!lease.held) return Stay{Busy};
     std::scoped_lock lock(vh::fs::Filesystem::contentWriteMutex(f.id));
@@ -495,7 +641,7 @@ std::optional<Stay> Decider::free(const fs::model::File& f) {
     if (!now || now->encryption_iv != f.encryption_iv || now->encrypted_with_key_version != f.encrypted_with_key_version ||
         now->size_bytes != f.size_bytes || now->object_uid != f.object_uid || d::backingOf(*engine_, *now) != path)
         return Stay{Changed};
-    Facts fresh(vaultId);
+    Facts fresh(*engine_);
     fresh.rows = [](const storage::Remote& remote, const std::string& objectKey) {
         return d::Index::getFile(remote.ref(), objectKey);
     };
@@ -512,7 +658,11 @@ std::optional<Stay> Decider::free(const fs::model::File& f) {
     struct stat st{};
     if (::lstat(path.c_str(), &st) != 0 || !d::sameInode(st, checked)) return Stay{Changed};
     if (d::isOpen(*engine_, *now)) return Stay{Open};
-    if (Pins(vaultId).keeps(now->path)) return Stay{Kept};
+    if (const Pins last(vaultId); true) {
+        if (const auto stay = bySetting(*now, last, fresh.keeps)) return stay;
+        if (std::ranges::none_of(readableNow, [](const auto& r) { return r.second; }) && !archivedOk(*now, last))
+            return Stay{last.bucketOnly(now->path) ? NotAgreed : Archived};
+    }
     if (::unlink(path.c_str()) != 0) throw std::system_error(errno, std::generic_category(), "free the local copy");
     d::reached("unlinked");
     try {
@@ -531,9 +681,11 @@ uint64_t sealedSize(const fs::model::File& f) {
     return f.encryption_iv.empty() ? content::newSealedSize(f.size_bytes) : content::sealedSizeOf(f.size_bytes, f.encryption_iv);
 }
 
-Held onDisk(const storage::CloudEngine& engine, const std::filesystem::path& below) {
+Held onDisk(const storage::CloudEngine& engine, const std::filesystem::path& at) {
     Held out;
-    for (auto& f : db::query::fs::File::listFilesInDir(engine.vault->id, below, true)) {
+    auto files = db::query::fs::File::listFilesInDir(engine.vault->id, at, true);
+    if (files.empty()) files.push_back(db::query::fs::File::getFileByPath(engine.vault->id, at));   // it is a file itself
+    for (auto& f : files) {
         if (!f || f->size_bytes == 0 || !engine.onDisk(f)) continue;
         out.bytes += sealedSize(*f);
         out.files.push_back(std::move(f));
@@ -600,6 +752,31 @@ Uses& uses() {
     return u;
 }
 
+// Makes what a file is shown by while its content is still here: thumbnails, a poster, a probe, a photo's details. True when
+// nothing more can be made, which includes that a helper isn't installed or can't read the file.
+bool previewsMade(const std::shared_ptr<storage::CloudEngine>& engine, const FilePtr& f, const std::chrono::seconds wait) {
+    using preview::derive::DeriveStatus;
+    try {
+        preview::render::generateThumbnails(engine, f);
+    } catch (const std::exception& e) {
+        log::Registry::thumb()->debug("[LocalSpace] No thumbnails of file {}: {}", f->id, e.what());
+    }
+    const auto until = std::chrono::steady_clock::now() + wait;
+    for (const auto& kind : preview::planFor(*f).derived) {
+        if (kind != "poster-jpg" && kind != "probe-json" && kind != "image-meta-json") continue;   // the others on demand only
+        for (;;) {
+            const auto status = preview::derive::Queue::instance().request(engine, f, kind).status;
+            if (status != DeriveStatus::Queued && status != DeriveStatus::Busy) break;
+            if (std::chrono::steady_clock::now() >= until) return false;
+            for (int i = 0; i < 5; ++i) {
+                storage::s3::curl::http::throwIfCancelled();
+                std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            }
+        }
+    }
+    return true;
+}
+
 }
 
 FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std::vector<d::FilePtr>& files,
@@ -634,8 +811,10 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
     };
 
     const auto policy = engine.remote_policy();
-    const storage::ScopedS3RequestUsageCapture budget(engine,
-                                                      policy ? std::make_optional(policy->s3_request_budget) : std::nullopt);
+    // Its own budget: beside a pass its requests would use up the pass's, which would then stop before its uploads are done.
+    const storage::ScopedS3RequestUsageCapture budget(
+        engine, policy ? std::make_optional(policy->s3_request_budget) : std::nullopt,
+        storage::ScopedS3RequestUsageCapture::Counts::Apart);
     const auto begun = std::chrono::steady_clock::now();
     Count looked;
     for (std::size_t i = 0; i < files.size(); ++i, --reserved) {
@@ -645,6 +824,7 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
             if ((run.stopped = watch.stop())) break;
         if (seconds && run.looked_at && std::chrono::steady_clock::now() - begun >= std::chrono::seconds(*seconds)) {
             run.stopped = "the time for one run is up";
+            run.time_was_up = true;
             break;
         }
         if (!reserved) {
@@ -657,7 +837,21 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
             // A long run gets to a file hours after the list was made: what was written or deleted since isn't what the
             // buckets are asked about.
             const auto now = db::query::fs::File::getFileById(f->id);
-            stay = !now || now->encryption_iv != f->encryption_iv ? std::make_optional(Stay{Why::Changed}) : decider.free(*f);
+            if (!now || now->encryption_iv != f->encryption_iv) {
+                stay = Stay{Why::Changed};
+            } else if (!engine.onDisk(now)) {   // the server took it away by itself, or somebody freed it, meanwhile
+                ++run.looked_at;
+                run.freed.add(sealedSize(*f));
+                looked.add(sealedSize(*f));
+                if (watch.progress) watch.progress(looked);
+                continue;
+            } else if (decider.pins().bucketOnly(f->path)) {
+                // It is meant to stay away: what isn't made of it now never is.
+                stay = decider.file(*f);
+                if (!stay && !d::previewsMade(decider.engine(), now, decider.choices().by_limit ? std::chrono::seconds{0} : kPreviewsWait))
+                    stay = Stay{Why::Previews};
+            }
+            if (!stay) stay = decider.free(*f);
         } catch (const storage::s3::curl::http::Cancelled&) {
             run.stopped = "this server is shutting down";
             break;
@@ -681,14 +875,64 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
             continue;
         }
         run.stayed.emplace_back(f, *stay);
-        // The next one would find the same: these are about a bucket or, up to Rotating, about the whole vault.
-        if (stay->why == Why::Unreachable || stay->why == Why::Busy || stay->why <= Why::Rotating) {
+        // The next one would find the same: these are about a bucket or, up to Rotating, about the whole vault. NotCache may
+        // be about this file's setting only.
+        const bool whole = stay->why <= Why::Rotating && (stay->why != Why::NotCache || decider.vault());
+        if (stay->why == Why::Unreachable || stay->why == Why::Busy || whole) {
             run.stopped = text(*stay);
             break;
         }
     }
     settle();
     return run;
+}
+
+std::optional<MoveOut> moveOut(const std::shared_ptr<storage::CloudEngine>& engine, const unsigned int seconds,
+                               const Watch& watch, const std::time_t now) {
+    const auto vaultId = engine->vault->id;
+    Decider decider(engine, {.automatic = true, .now = now});
+    const auto& pins = decider.pins();
+    if (!pins.anyBucketOnly()) return std::nullopt;
+
+    // Only what lies below a setting is looked at: a vault may hold far more besides.
+    std::map<uint32_t, d::FilePtr> set;
+    for (const auto& pin : pins.all()) {
+        if (pin.setting != Setting::BucketOnly) continue;
+        for (auto& f : onDisk(*engine, pin.path).files)
+            if (pins.bucketOnly(f->path)) set.emplace(f->id, std::move(f));
+    }
+    std::vector<d::FilePtr> files;
+    for (auto& [_, f] : set) files.push_back(std::move(f));
+    std::ranges::stable_sort(files, {}, [](const d::FilePtr& f) { return f->updated_at; });
+
+    MoveOut out{.at = now};
+    const auto whole = decider.vault();
+    std::vector<d::FilePtr> candidates;
+    for (const auto& f : files) {
+        out.here.add(sealedSize(*f));
+        auto stay = whole ? whole : decider.file(*f);
+        if (!stay) stay = d::refusals().known(*f, now);
+        if (stay) out.stays[stay->why].add(sealedSize(*f));
+        else candidates.push_back(f);
+    }
+    if (candidates.empty()) return out;
+
+    const auto run = freeAll(*engine, decider, candidates, std::nullopt, seconds, "local.bucket_only", "/", watch);
+    out.freed = run.freed;
+    out.stopped = run.stopped;
+    out.time_was_up = run.time_was_up;
+    for (const auto& [f, stay] : run.stayed) {
+        d::refusals().remember(*f, stay, now);
+        out.stays[stay.why].add(sealedSize(*f));
+    }
+    for (std::size_t i = run.looked_at; i < candidates.size(); ++i) out.left.add(sealedSize(*candidates[i]));
+    if (out.freed.files || !out.stays.empty())
+        log::Registry::storage()->info("[LocalSpace] Vault {}: {} file(s) ({}) set to \"Only in the bucket\" left this "
+                                       "server's disk; {} to go{}{}", vaultId, out.freed.files,
+                                       vh::fs::ops::bytesToSize(out.freed.bytes), out.left.files,
+                                       out.stays.empty() ? std::string{} : ", these stay for now: " + toJson(out.stays).dump(),
+                                       out.stopped ? "; " + *out.stopped : std::string{});
+    return out;
 }
 
 std::optional<LimitRun> enforceLimit(const std::shared_ptr<storage::CloudEngine>& engine, const std::time_t now) {
@@ -703,7 +947,7 @@ std::optional<LimitRun> enforceLimit(const std::shared_ptr<storage::CloudEngine>
         return run;
     }
 
-    Decider decider(engine);
+    Decider decider(engine, {.by_limit = true, .now = now});
     const auto whole = decider.vault();
     const auto used = d::Space::lastUses(vaultId);
     const auto lastUse = [&](const d::FilePtr& f) {   // written over since it was last opened: that counts too
@@ -755,11 +999,19 @@ std::optional<LimitRun> enforceLimit(const std::shared_ptr<storage::CloudEngine>
 void noteUse(const storage::Engine& engine, const fs::model::File& f, const std::time_t now) noexcept {
     try {
         if (engine.type() != storage::StorageType::Cloud || !engine.vault || !f.id || !f.size_bytes) return;
-        const auto policy = std::dynamic_pointer_cast<d::RemotePolicy>(engine.sync);
-        if (!policy || policy->strategy != d::RemotePolicy::Strategy::Cache || !d::uses().due(f.id, now)) return;
-        d::Space::noteUse(f.id, now);
+        if (d::uses().due(f.id, now)) d::Space::noteUse(f.id, now);
     } catch (const std::exception& e) {
         log::Registry::storage()->debug("[LocalSpace] The use of file {} was not recorded: {}", f.id, e.what());
+    } catch (...) {
+    }
+}
+
+void noteFetched(const storage::CloudEngine& engine, const fs::model::File& f, const std::time_t now) noexcept {
+    try {
+        if (engine.vault && f.id) d::Space::noteFetched(f.id, now);
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[LocalSpace] That file {} was fetched was not recorded, so it may leave this disk "
+                                       "again soon: {}", f.id, e.what());
     } catch (...) {
     }
 }

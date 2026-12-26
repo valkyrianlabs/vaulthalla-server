@@ -586,8 +586,9 @@ def parser() -> argparse.ArgumentParser:
                                      "servers pair, reconnect, rotate and unlink (design/peers/link.md); opaque = a vault "
                                      "published as an opaque copy between two linked daemons, replay, recovery, "
                                      "teardown (#554); sync = live sync progress and copies "
-                                     "watched during an upload over a slow line that fails once (design/sync/progress.md)")
-    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync"))
+                                     "watched during an upload over a slow line that fails once (design/sync/progress.md); "
+                                     "bucket-only = files that leave this disk once an archive has them, with the daemon killed meanwhile")
+    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "bucket-only"))
     p.add_argument("--build", required=True)
     p.add_argument("--files", type=int, default=2000)
     p.add_argument("--s3", choices=("fake", "r2"), default="fake")

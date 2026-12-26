@@ -1,5 +1,6 @@
 #include "sync/Cloud.hpp"
 #include "vault/LocalSpace.hpp"
+#include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "storage/RemoteAccess.hpp"
@@ -300,6 +301,9 @@ void Cloud::operator()() {
     }
     clearBins();
 
+    // What the pass sent may leave this server's disk now, where that is set (vault/LocalSpaceMover.hpp).
+    if (!scope && !paused) vh::vault::local_space::Mover::instance()->wake(vaultId());
+
     // The vault's limit for this server's disk (vault/LocalSpace.hpp), once for every round of its buckets' passes.
     if (scope || start != PassStart::Maintenance || paused || passEnded() || isInterrupted()) return;
     try {
@@ -335,6 +339,8 @@ std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
         log::Registry::sync()->info("[CloudSync] Vault {}: {} archived object(s) not downloaded: each needs a restore "
                                     "first (vh fs restore)", vaultId(), planningNotes->archive_tier_downloads_skipped);
     flushConflictState();
+    // A pass over some keys knows of those only.
+    db::query::fs::LocalSpace::recordLost(vaultId(), lostFiles, scope == nullptr);
     return plan;
 }
 
@@ -466,17 +472,19 @@ void Cloud::sync() {
         if (recorded) return;
         recorded = true;
         if (everyOperationSucceeded) {
-            remote().applyRemoteIndexMutation(plan);
+            remote().applyRemoteIndexMutation(unrecorded(plan));
             return;
         }
-        if (completedActions.empty()) return;
+        const auto completed = unrecorded(completedActions);
+        if (completed.empty()) return;
         log::Registry::sync()->info("[CloudSync] Vault {}: recording the {} remote change(s) that completed",
-                                    engine->vault->id, completedActions.size());
-        remote().applyRemoteIndexMutation(completedActions);
+                                    engine->vault->id, completed.size());
+        remote().applyRemoteIndexMutation(completed);
     };
     try {
         remoteExecutionStarted = true;
         showPlan(plan);
+        beginRecording(plan, estimate);
         Executor::run(self, plan);
         live.phase(progress::Phase::Finishing);
         event->computeDashboardStats();
@@ -700,6 +708,8 @@ void Cloud::clearBins() {
     openConflicts.clear();
     conflictWrites = {};
     completedActions.clear();
+    sent_.reset();
+    recorded_.clear();
 }
 
 // ##########################################
@@ -713,7 +723,12 @@ void Cloud::upload(const std::shared_ptr<File>& file, const bool absentFromRemot
             previousETag = baseline->remote_etag;
     }
     push(std::make_shared<tasks::Upload>(
-        cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag), shown(*file)));
+        cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag), shown(*file),
+        [sent = sent_](const std::shared_ptr<File>& done) {
+            if (!sent) return;
+            std::scoped_lock lock(sent->mutex);
+            sent->files.push_back(done);
+        }));
 }
 
 void Cloud::relay(const std::shared_ptr<File>& file) {
@@ -815,7 +830,69 @@ void Cloud::showEnd(const bool stopped) const {
                     !event->stall_reason.empty() ? event->stall_reason : event->error_message, stopped);
 }
 
+namespace {
+std::optional<milliseconds>& firstRecordingForTesting() {
+    static std::optional<milliseconds> after;
+    return after;
+}
+}
+
+void Cloud::setFirstRecordingForTesting(const std::optional<milliseconds> after) { firstRecordingForTesting() = after; }
+
+void Cloud::beginRecording(const std::vector<Action>& plan, const S3CostEstimate& planned) {
+    sent_ = std::make_shared<Sent>();
+    recorded_.clear();
+    recordEvery_ = firstRecordingForTesting().value_or(kFirstRecording);
+    nextRecording_ = steady_clock::now() + recordEvery_;
+    plannedPuts_ = 2;   // the manifest's
+    const auto cloud = cloudEngine();
+    for (const auto& a : plan)
+        plannedPuts_ += a.type == ActionType::Upload && a.local && cloud->uploadPutRequests(a.local) == 1;
+    plannedHeads_ = planned.head_requests;
+}
+
+std::vector<Action> Cloud::unrecorded(const std::vector<Action>& actions) const {
+    if (recorded_.empty()) return actions;
+    std::vector<Action> out;
+    for (const auto& a : actions)
+        if (a.type != ActionType::Upload || !recorded_.contains(a.local.get())) out.push_back(a);
+    return out;
+}
+
+void Cloud::recordFinished() {
+    if (!opaque || scope || !sent_ || steady_clock::now() < nextRecording_) return;
+    // A few requests more than were planned. They must not be the ones the pass's own budget runs out with.
+    constexpr uint64_t kPuts = 4, kHeads = 2;
+    const auto fits = [](const std::optional<uint64_t>& limit, const uint64_t used) { return !limit || used <= *limit; };
+    const auto& budget = cloudEngine()->remote_policy()->s3_request_budget;
+    if (!fits(budget.max_put_requests, plannedPuts_ + kPuts) || !fits(budget.max_head_requests, plannedHeads_ + kHeads)) return;
+
+    std::vector<Action> batch;
+    {
+        std::scoped_lock lock(sent_->mutex);
+        for (const auto& f : sent_->files)
+            if (!recorded_.contains(f.get())) batch.push_back({.type = ActionType::Upload, .key = {}, .local = f, .remote = nullptr});
+    }
+    try {
+        const vh::vault::local_space::Pins pins(vaultId());
+        if (std::ranges::any_of(batch, [&](const Action& a) { return pins.bucketOnly(a.local->path); })) {
+            plannedPuts_ += kPuts;
+            plannedHeads_ += kHeads;
+            remote().applyRemoteIndexMutation(batch);
+            for (const auto& a : batch) recorded_.insert(a.local.get());
+            log::Registry::sync()->info("[CloudSync] Vault {}: {} finished upload(s) recorded while the others go on", vaultId(),
+                                        batch.size());
+            vh::vault::local_space::Mover::instance()->wake(vaultId());
+            recordEvery_ = std::min<milliseconds>(recordEvery_ * 2, hours(1));
+        }
+    } catch (const std::exception& e) {   // the pass's end records them
+        log::Registry::sync()->warn("[CloudSync] Vault {}: the finished uploads were not recorded yet: {}", vaultId(), e.what());
+    }
+    nextRecording_ = steady_clock::now() + recordEvery_;
+}
+
 void Cloud::whileWaiting() {
+    recordFinished();
     const auto moved = live.lastMove();
     const auto now = progress::Clock::now();
     if (!event || !moved || now - *moved > minutes(1)) return;

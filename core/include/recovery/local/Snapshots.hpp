@@ -28,6 +28,8 @@
 //   upload_staging       in-flight HTTP upload staging (.upload-http-*.part)
 //   content_unavailable  a cloud file with no local copy whose fetch the remote-read gate refused (price/request
 //                        budget, remote policy off, archived object) or that failed; never an unbounded download
+//   only_in_bucket       set to "Only in the bucket" (vault/LocalSpace.hpp) and not on this disk: a folder's snapshot leaves
+//                        it there. A snapshot of the file itself fetches it
 //   integrity_error      a remote object that failed authentication while being fetched
 //   unsealed             a legacy file still stored in plaintext (repairAtRest seals it on the next pass)
 //   vanished | moved     the file was deleted, or moved out of the tree, while the snapshot was being taken

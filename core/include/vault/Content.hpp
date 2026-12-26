@@ -141,9 +141,10 @@ void openFileTo(const std::filesystem::path& path, const Binding& binding, const
 
 // Authenticates a whole sealed file on fd (from offset 0) whose plaintext is plaintextSize bytes: the size, and every
 // chunk (Vhf1) or the tag (Gcm0). No plaintext leaves this function. false on any mismatch. `between` runs before each
-// piece of a Vhf1 file is read; throwing from it gives up.
+// piece of a Vhf1 file is read, and `sealed` gets the piece, for whoever wants to know more of the same bytes without
+// reading them again; throwing from either gives up.
 [[nodiscard]] bool verifyFd(int fd, uint64_t plaintextSize, const Binding& binding, const crypto::SecretKey& key,
-                            const std::function<void()>& between = {});
+                            const std::function<void()>& between = {}, const Sink& sealed = {});
 [[nodiscard]] bool verifyFile(const std::filesystem::path& path, uint64_t plaintextSize, const Binding& binding,
                               const crypto::SecretKey& key);
 // verifyFile for a file whose plaintext size isn't recorded (a content sidecar): the size its stored length implies.

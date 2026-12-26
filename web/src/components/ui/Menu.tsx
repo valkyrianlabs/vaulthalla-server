@@ -12,6 +12,8 @@ export interface MenuAction {
   danger?: boolean
   disabled?: boolean
   shortcut?: string
+  // One of several choices next to each other, of which at most one is on.
+  checked?: boolean
 }
 
 export type MenuEntry = MenuAction | 'separator'

@@ -400,6 +400,7 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.entry.copy", &handler::fs::Storage::copy);
     r->registerPayload("fs.entry.duplicate.check", &handler::fs::Storage::checkDuplicate);
     r->registerPayload("fs.keep.set", &handler::fs::Local::keepSet);
+    r->registerPayload("fs.bucket_only.set", &handler::fs::Local::bucketOnlySet);
     r->registerPayload("fs.keep.clear", &handler::fs::Local::keepClear);
     r->registerPayload("fs.keep.show", &handler::fs::Local::keepShow);
     r->registerPayload("fs.free", &handler::fs::Local::free);

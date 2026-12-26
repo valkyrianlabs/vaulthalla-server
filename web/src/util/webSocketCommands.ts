@@ -936,6 +936,7 @@ export interface WebSocketCommandMap {
   'fs.keep.set': WsContract['fs.keep.set']
   'fs.keep.clear': WsContract['fs.keep.clear']
   'fs.keep.show': WsContract['fs.keep.show']
+  'fs.bucket_only.set': WsContract['fs.bucket_only.set']
   'fs.free': WsContract['fs.free']
   'fs.local.status': WsContract['fs.local.status']
   'fs.local.job.get': WsContract['fs.local.job.get']

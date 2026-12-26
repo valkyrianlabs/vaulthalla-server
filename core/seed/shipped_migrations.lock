@@ -159,3 +159,4 @@ current    0f4a137e64ce86bf43156d451b6bae1633656b99148619484d2162944031db3f  204
 current    1038db44847900cab5f3b58ce6af0016ed6c292b8ac0d4fdc8012419b93d5cb4  205_local_space.sql  unreleased
 current    1f2d2858956accda9ebfe50506e7a958c3ca44a61f75ba66f01bf05f0697a0be  206_s3_gateway_object_generation.sql  unreleased
 current    dc1db3bab34b2cd38d9fd6596707fd2cca4f33a8bf4718d67d0d81cdad42d797  207_packages.sql  unreleased
+current    f07f9680c9ce38aa0aa74eb1838b7becb96195c0067f169f2b6f0805f480f95d  209_bucket_only.sql  unreleased

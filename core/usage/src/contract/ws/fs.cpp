@@ -164,8 +164,9 @@ std::vector<WsCommandUsage> fsCommands() {
 
     out.push_back({
         .command = "fs.keep.set",
-        .description = "Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's "
-                       "disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it "
+        .description = "Keep a file, or everything in a folder, of an S3 vault on this server's disk, or (keep: false) leave it "
+                       "to the vault's own behaviour below a folder that says otherwise. The nearest setting above a file "
+                       "holds, and it "
                        "stays with the entry through renames and moves. Without `apply` it only reports what would have to be "
                        "downloaded, from where and at what price. Refused (fetch_no_space) when it doesn't fit. Archived "
                        "files are named, never restored. With `apply` the setting is made and a job downloads what is "
@@ -181,7 +182,8 @@ std::vector<WsCommandUsage> fsCommands() {
 
     out.push_back({
         .command = "fs.keep.clear",
-        .description = "Remove a path's own setting; the next one above it holds. Frees nothing. Needs vault Edit and Lookup "
+        .description = "Remove a path's own setting; the next one above it holds. Frees nothing and downloads nothing: what is "
+                       "only in a bucket by then stays there until somebody opens or keeps it. Needs vault Edit and Lookup "
                        "on the path.",
         .payload = {vaultId(), vaultPath("path")},
         .response = {object("view", "FsKeepView")},
@@ -191,12 +193,36 @@ std::vector<WsCommandUsage> fsCommands() {
 
     out.push_back({
         .command = "fs.keep.show",
-        .description = "Whether a path is kept on this server's disk, by which setting, and how much of it is there. Needs "
+        .description = "What is set for a path (keep it on this server's disk, only in the bucket, or as the vault does), by "
+                       "which setting, how much of it is on the disk, and why what is to go is still there. Needs "
                        "Lookup on the path. No request goes to a bucket.",
         .payload = {vaultId(), vaultPath("path")},
         .response = {object("view", "FsKeepView")},
         .refusal_codes = localRefusals({}),
         .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "fs.bucket_only.set",
+        .description = "Set a file, or everything in a folder, of an S3 vault to \"Only in the bucket\", whatever the vault's sync "
+                       "strategy: once every bucket is proven to have a file, its copy leaves this server's disk by itself, in "
+                       "the background after a sync, now and for what is added later. The nearest setting above a file holds, "
+                       "and it stays with the entry through renames and moves; fs.keep.clear removes it. Without `apply` it "
+                       "only reports what it is about. Where the files' only other copies are, or will be, archived it needs "
+                       "archived_ok, confirmed with the vault's name, which is recorded with the setting. Refused "
+                       "(bucket_only_unavailable) in a vault whose files can't be only in a bucket: fs.local.status says why. "
+                       "Needs vault Edit and Lookup on the path. Audited fs.keep.set.",
+        .payload = {vaultId(), vaultPath("path"), boolean("apply").opt().nullable(),
+                    boolean("archived_ok").opt().nullable(),
+                    str("confirm").opt().nullable().desc("The vault's name: with archived_ok and apply.")},
+        .response = {object("report", "FsBucketOnlySet")},
+        .refusal_codes = localRefusals({"bucket_only_unavailable"}),
+        .confirmations = {{.code = "archived_only",
+                           .accept_field = "confirm",
+                           .description = "Files there are, or will be, only in archived copies, so opening one needs a paid "
+                                          "restore that takes hours: resend with archived_ok and the vault's name in confirm "
+                                          "once the person accepts."}},
+        .client_timeout = 180s,
     });
 
     out.push_back({
@@ -207,8 +233,8 @@ std::vector<WsCommandUsage> fsCommands() {
                        "confirmed with the vault's name. With `apply` a job does it: this answers at once, and "
                        "fs.local.job.get says how far it is. A vault runs one such job at a time, fs.keep.set's included "
                        "(local_job_running). A single file that has to stay is refused (not_releasable) where the server's "
-                       "records say so already. For S3 vaults with the sync strategy cache. Needs vault Edit and Lookup on "
-                       "the path.",
+                       "records say so already. For S3 vaults with the sync strategy cache, and in others for what is set to "
+                       "\"Only in the bucket\". Needs vault Edit and Lookup on the path.",
         .payload = {vaultId(), vaultPath("path"), boolean("apply").opt().nullable(),
                     boolean("archived_ok").opt().nullable(),
                     str("confirm").opt().nullable().desc("The vault's name: with archived_ok and apply.")},

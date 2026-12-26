@@ -31,6 +31,7 @@
 #include "sync/model/Baseline.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/Content.hpp"
+#include "vault/LocalSpace.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -638,6 +639,7 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::hydrateNow(const Remote& remot
             throw ContentUnavailable("File was moved while it was being fetched; retry: " + f->path.string());
     }
 
+    if (!catalogCommit_) vault::local_space::noteFetched(*this, *hydrated);
     log::Registry::cloud()->info("[CloudStorageEngine] Hydrated {} ({} bytes) for vault {}", log::file(f->id, f->path),
                                  f->size_bytes, vault ? vault->id : 0);
     return hydrated;

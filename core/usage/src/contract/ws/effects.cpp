@@ -135,6 +135,7 @@ std::vector<WsEffect> effectTable() {
         {"fs.entry.move", "write"},
         {"fs.entry.rename", "write"},
         {"fs.free", "destructive"},
+        {"fs.bucket_only.set", "destructive"},
         {"fs.keep.clear", "write"},
         {"fs.keep.set", "write"},
         {"fs.keep.show", "read"},

@@ -20,6 +20,7 @@
 #include "recovery/Store.hpp"
 #include "runtime/Deps.hpp"
 #include "vault/Content.hpp"
+#include "vault/LocalSpace.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
@@ -192,11 +193,19 @@ Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared
         }
         return std::nullopt;
     }();
+    //    A folder's files that are set to be only in the bucket, and are, stay there: fetching them would put on this disk,
+    //    for as long as the snapshot lives, what somebody wants off it. A snapshot of the file itself says otherwise.
+    std::optional<vault::local_space::Pins> pins;
+    if (cloud && !rootIsFile) pins.emplace(vaultId);
+    const auto leftInBucket = [&](const fs::model::File& f) {
+        std::error_code ec;
+        return pins && f.size_bytes > 0 && pins->bucketOnly(f.path) && !sfs::is_regular_file(f.backing_path, ec);
+    };
     uint64_t newBlobBytes = 0, hydrateBytes = 0, copyBytes = 0;
     for (const auto& e : entries) {
         if (e->isDirectory() || e->isSymlink()) continue;
         const auto f = db::query::fs::File::getFileById(e->id);
-        if (!f) continue;
+        if (!f || leftInBucket(*f)) continue;
         if (!f->encryption_iv.empty() &&
             rq::Blob::findByGeneration(vaultId, f->encryption_iv, f->encrypted_with_key_version))
             continue;
@@ -269,6 +278,11 @@ Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared
             // the content lock, as copy does); a refusal skips it.
             if (const auto f = db::query::fs::File::getFileById(e->id); f && f->size_bytes > 0) {
                 std::error_code ec;
+                if (leftInBucket(*f)) {
+                    skipped.push_back({.path = f->path.string(), .reason = "only_in_bucket",
+                                       .detail = "it is set to be only in the bucket"});
+                    continue;
+                }
                 if (!sfs::is_regular_file(f->backing_path, ec)) {
                     std::optional<SkippedEntry> refused;
                     if (!cloud) refused = SkippedEntry{.path = f->path.string(), .reason = "content_unavailable",

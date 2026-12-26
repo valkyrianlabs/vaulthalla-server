@@ -13,7 +13,9 @@ import { authSource } from '@/features/files/source'
 import { normalizePath, type Entry } from '@/features/files/entries'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 import type { VaultIdentityCheck } from '@/features/vaults/model'
+import { ServerMark } from '@/features/files/server/ServerMark'
 import type { ServerAction } from '@/features/files/server/ServerSpaceDialog'
+import { canFree, commonSetting, SETTING_NAME, type LocalSetting } from '@/models/localSetting'
 import dynamic from 'next/dynamic'
 
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
@@ -26,6 +28,12 @@ import { NAME } from '@/features/packages/name'
 import Link from 'next/link'
 
 const LAST_VAULT = 'vaulthalla-ui-last-vault'
+
+const SETTINGS: [LocalSetting, typeof CloudIcon][] = [
+  ['vault', VaultIcon],
+  ['keep', HardDriveIcon],
+  ['bucket', CloudIcon],
+]
 
 const encodePath = (path: string) =>
   normalizePath(path)
@@ -52,20 +60,23 @@ export function FilesPage() {
   const [historyTarget, setHistoryTarget] = useState<Entry | null>(null)
   const canEditVault = useCan({ anyOf: ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.vaults.admin.edit'] })
   const [space, setSpace] = useState<{ action: ServerAction; entries: Entry[] } | null>(null)
-  // `kept` is listed only where files may leave the server's disk (an S3 vault with the sync strategy cache).
+  // The setting is listed only where one counts (an S3 vault with a bucket).
   const serverActions = useCallback(
     (targets: Entry[]): MenuEntry[] =>
-      !canEditVault || targets.some(t => t.kept === undefined) ?
+      !canEditVault || targets.some(t => t.localSetting === undefined) ?
         []
-      : (
-          [
-            ['keep', 'Keep on server…', targets.some(t => !t.kept)],
-            ['unkeep', 'Stop keeping on server…', targets.some(t => t.kept)],
-            ['free', 'Free server space…', targets.some(t => !t.kept && t.onServer !== false)],
-          ] as [ServerAction, string, boolean][]
-        ).flatMap(([key, label, offered]) =>
-          offered ? [{ key, label, icon: HardDriveIcon, onSelect: () => setSpace({ action: key, entries: targets }) }] : [],
-        ),
+      : [
+          ...SETTINGS.map(([key, icon]) => ({
+            key,
+            label: `${SETTING_NAME[key]}…`,
+            icon,
+            checked: commonSetting(targets) === key,
+            onSelect: () => setSpace({ action: key, entries: targets }),
+          })),
+          ...(targets.some(canFree) ?
+            [{ key: 'free', label: 'Free server space…', icon: HardDriveIcon, onSelect: () => setSpace({ action: 'free' as const, entries: targets }) }]
+          : []),
+        ],
     [canEditVault],
   )
   // No "Share link…" while the operator allows no kind of link (sharing.*); the daemon would refuse it.
@@ -162,6 +173,7 @@ export function FilesPage() {
         onPack={canShare ? { label: `New ${NAME.one}…`, start: targets => void openPacking(vault.id, targets) } : undefined}
         onRecoveryHistory={setHistoryTarget}
         serverActions={serverActions}
+        ServerMark={ServerMark}
       />
       {space ? <ServerSpaceDialog {...space} vault={vault} onClose={() => setSpace(null)} /> : null}
       {shareTarget ? <ShareDialog vaultId={vault.id} target={shareTarget} onClose={() => setShareTarget(null)} /> : null}

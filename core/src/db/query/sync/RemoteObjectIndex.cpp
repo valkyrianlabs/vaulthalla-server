@@ -6,6 +6,7 @@
 #include "fs/model/File.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "sync/model/RemoteObject.hpp"
+#include "vault/Content.hpp"
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -140,21 +141,15 @@ void RemoteObjectIndex::replaceFromManifest(const RemoteRef remote, const std::v
 
 void RemoteObjectIndex::replace(const RemoteRef remote, const std::vector<FilePtr>& files, const std::string& source) {
     Transactions::exec("RemoteObjectIndex::replace", [&](pqxx::work& txn) {
-        // A listing doesn't say which archived objects are being restored, or which ones were proven to be what was
-        // sent: the same object (same ETag) keeps what the index knew.
-        struct Known {
-            std::string etag;
-            std::optional<std::string> restore_status;
-            bool verified{};
-        };
-        std::unordered_map<std::string, Known> known;
-        for (const auto& row : txn.exec("SELECT object_key, etag, restore_status, verified FROM remote_object_index "
-                                        "WHERE remote_id = $1 AND (restore_status IS NOT NULL OR verified) "
-                                        "AND etag IS NOT NULL",
+        // A listing doesn't say which archived objects are being restored, which ones were proven to be what was sent, or
+        // which sealing of a file an opaque object is: the same object (same ETag) keeps what the index knew. Without the
+        // last the manifest published next would name no generation for any file, and nobody could tell an archived object's
+        // from it.
+        std::unordered_map<std::string, vh::sync::model::RemoteObject> known;
+        for (const auto& row : txn.exec("SELECT * FROM remote_object_index WHERE remote_id = $1 AND etag IS NOT NULL "
+                                        "AND (restore_status IS NOT NULL OR verified OR encryption_iv IS NOT NULL)",
                                         pqxx::params{remote.id}))
-            known[row["object_key"].as<std::string>()] = {row["etag"].as<std::string>(),
-                                                          row["restore_status"].as<std::optional<std::string>>(),
-                                                          row["verified"].as<bool>()};
+            known.emplace(row["object_key"].as<std::string>(), vh::sync::model::RemoteObject(row));
         txn.exec(pqxx::prepped{"remote_object_index.delete_all"}, remote.id);
 
         for (const auto& file : files) {
@@ -163,8 +158,19 @@ void RemoteObjectIndex::replace(const RemoteRef remote, const std::vector<FilePt
             vh::sync::model::RemoteObject object(remote.vault_id, file, source);
             const auto before = known.find(to_utf8_string(object.object_key.u8string()));
             if (before != known.end() && object.etag == before->second.etag) {
-                if (!object.restore_status) object.restore_status = before->second.restore_status;
-                object.verified = object.verified || before->second.verified;
+                const auto& was = before->second;
+                if (!object.restore_status) object.restore_status = was.restore_status;
+                object.verified = object.verified || was.verified;
+                // Such a row has the size of the file's content, a listed one that of the object.
+                if (object.encryption_iv.empty() && object.object_key.string().starts_with("o/") &&
+                    vault::content::isVhf1(was.encryption_iv) &&
+                    vault::content::sealedSizeOf(was.size_bytes, was.encryption_iv) == object.size_bytes) {
+                    object.size_bytes = was.size_bytes;
+                    object.content_hash = was.content_hash;
+                    object.encrypted = was.encrypted;
+                    object.encryption_iv = was.encryption_iv;
+                    object.encrypted_with_key_version = was.encrypted_with_key_version;
+                }
             }
             upsert(txn, remote, object);
         }

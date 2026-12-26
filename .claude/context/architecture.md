@@ -1859,7 +1859,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `enforceLimit` runs at the end of a maintenance pass (`sync::Cloud`), least recently used first (`file_local_use`, by
   `noteUse` in `openPlaintextReader` and the working copies). "Open" there is a working copy or a read stream
   (`WorkingCopies::isOpen || isStreaming`). Settings: `local_pin`, the nearest at or above a path
-  (`Pins`). Only `cache` + `opaque_v1`, no mirror or open opaque copy, local versioning off. Surfaces: `ops::fs::local`
+  (`Pins`): `Keep`, `BucketOnly` or the vault's own. Only `opaque_v1`, no mirror or open opaque copy, local versioning off; in a
+  vault that isn't `cache` only files set to `BucketOnly` go (`behaviourOf`, `bucketOnlyRefusal`). Surfaces: `ops::fs::local`
   (`vh fs keep|free`, ws `fs.keep.*`, `fs.free`, `fs.local.*`), `ops::vaults::update` `local_limit`. Downloading and freeing
   are runs of `ops::fs::local::Jobs` (`FsLocalJobs.hpp`, the runtime service `LocalSpaceJobs`), one per vault: `vh` waits for
   its own, a ws request gets a job to ask about. A run holds no engine: every change of a vault's settings replaces it, so
@@ -1868,6 +1869,15 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `CloudEngine::presence` and the HEAD header `X-Vaulthalla-On-Server` say whether a read would download first;
   `storage::FetchRefused` why it can't (HTTP 507 `fetch_no_space`, 503 `fetch_budget`). A rename of a file without local
   bytes moves the row alone (`Filesystem::handleRename`), only under `opaque_v1`. Tests: `test_local_space.cpp`.
+- **"Only in the bucket"** (migration 209, any strategy; design section 5): `vault::local_space::Mover`
+  (`vault/LocalSpaceMover.hpp`, the runtime service) is the only automatic caller besides the limit. It is woken by a pass, by
+  `Cloud::recordFinished` in the middle of one (uploads that are done are recorded and the manifest published while others
+  still go up) and by the setting itself; `ByHand` makes it wait for a person's run. Whatever plans or purges must treat a live
+  file without local bytes as "in the bucket": `Planner::isOnlyInTheBucket`. An object that vanished goes to `file_lost`
+  (`LocalSpace::recordLost`) and health. `RemoteObjectIndex::replaceFromListObjects` keeps the generation, content hash and key
+  version of an object whose ETag is unchanged: without them the next manifest names no generation, and `Decider` finds every
+  file `not_published`. `fs.bucket_only.set`, `local_setting`/`leaving` in listings; `kept` stays absent outside `cache`, which is
+  what older Desktops go by. Tests: `test_bucket_only.cpp`.
 - **Rotation with several remotes** (`sync/rotation/Runtime.cpp`; design "Key rotation"): a file's new generation goes to
   the first remote of `CloudEngine::storeOrder` before the row moves (`storeObject`), the others get it as something they
   lack. The rotation stays in progress while `vault::remotes::olderKeyUse` names any remote, whatever its state (index rows,

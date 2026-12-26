@@ -21,6 +21,7 @@
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "config/Registry.hpp"
+#include "vault/LocalSpaceMover.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -602,6 +603,8 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
     addAwsFindings(card, vh::aws::overview());
     addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
+    addFilesLostFinding(card, vh::db::query::fs::LocalSpace::lost());
+    addBucketOnlyStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
 
     return card;
 }
@@ -1370,6 +1373,42 @@ void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::
     dashboardOverviewAddIssue(card, "system.storage.local_limit_unmet", "warning",
                               "More stays on this server's disk than its limit, as nothing else may be freed: " + list +
                                   ". vh fs free <vault> / lists what stays and why.", "vaults");
+}
+
+void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::LostFile>& files) {
+    if (files.empty()) return;
+    std::map<uint32_t, vh::vault::local_space::Count> byVault;
+    for (const auto& f : files) byVault[f.vault_id].add(f.size_bytes);
+    std::string list;
+    for (const auto& [vault, count] : byVault)
+        list += (list.empty() ? "" : "; ") + dashboardOverviewFormatCount(count.files) + " file(s), " +
+                dashboardOverviewFormatBytes(count.bytes) + ", of vault " + std::to_string(vault);
+    // Paths stay out of it: whoever sees the server's health need not see the vault.
+    dashboardOverviewAddIssue(card, "system.storage.files_lost", "error",
+                              "The content of files is neither on this server's disk nor in their bucket any more: " + list +
+                                  ". Their objects were deleted or replaced in the bucket. Nothing was removed from the vault; "
+                                  "vh fs keep show <vault> / lists them. A version the bucket kept, or another copy, can "
+                                  "bring them back.", "vaults");
+    card.severity = "error";
+}
+
+void addBucketOnlyStaysFinding(DashboardCardSummary& card, const std::vector<vh::vault::local_space::Stuck>& vaults) {
+    if (vaults.empty()) return;
+    std::string list;
+    for (const auto& v : vaults) {
+        list += (list.empty() ? "" : " ") + std::string("Vault ") + std::to_string(v.vault_id) + ": ";
+        bool first = true;
+        for (const auto& [why, count] : v.stays) {
+            list += (first ? "" : "; ") + dashboardOverviewFormatCount(count.files) + " file(s), " +
+                    dashboardOverviewFormatBytes(count.bytes) + ", as " + vh::vault::local_space::text({.why = why});
+            first = false;
+        }
+        list += ".";
+    }
+    // Nothing is at risk, so the card's own severity stays.
+    dashboardOverviewAddIssue(card, "system.storage.bucket_only_stays", "warning",
+                              "Files set to be only in the bucket stay on this server's disk. " + list +
+                                  " vh fs keep show <vault> / lists them.", "vaults");
 }
 
 void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {

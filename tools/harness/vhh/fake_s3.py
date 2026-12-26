@@ -28,6 +28,7 @@ from xml.etree import ElementTree as ET
 from xml.sax.saxutils import escape
 
 PAGE = 1000
+ARCHIVED = ("GLACIER", "DEEP_ARCHIVE")  # read only after POST ?restore
 
 
 @dataclass
@@ -39,6 +40,7 @@ class Version:
     delete_marker: bool = False
     meta: dict = field(default_factory=dict)
     storage_class: str | None = None
+    restored: bool = False  # an archived one that was asked back (at once: nothing here takes hours)
 
 
 @dataclass
@@ -344,9 +346,19 @@ class Handler(BaseHTTPRequestHandler):
         if method == "POST" and "uploads" in query:
             self._body()
             uid = uuid.uuid4().hex
-            b.uploads[uid] = {"key": key, "parts": {}, "meta": self._meta(), "t": time.time()}
+            b.uploads[uid] = {"key": key, "parts": {}, "meta": self._meta(), "t": time.time(),
+                              "class": self.headers.get("x-amz-storage-class")}
             return self._xml("InitiateMultipartUploadResult",
                              f"<Bucket>{escape(name)}</Bucket><Key>{escape(key)}</Key><UploadId>{uid}</UploadId>")
+        if method == "POST" and "restore" in query:
+            self._body()
+            v = self.store.latest(b, key)
+            if v is None or v.delete_marker:
+                return self._error(404, "NoSuchKey")
+            if v.storage_class not in ARCHIVED:
+                return self._error(403, "InvalidObjectState")
+            v.restored = True
+            return self._send(202)
         if "uploadId" in query:
             return self._multipart(method, b, key, query)
         if method == "PUT":
@@ -431,6 +443,10 @@ class Handler(BaseHTTPRequestHandler):
                 "Accept-Ranges": "bytes", "x-amz-storage-class": v.storage_class or "STANDARD"}
         if b.versioning is not None:
             hdrs["x-amz-version-id"] = v.version_id
+        if v.restored:
+            hdrs["x-amz-restore"] = f'ongoing-request="false", expiry-date="{formatdate(time.time() + 86400, usegmt=True)}"'
+        elif v.storage_class in ARCHIVED and not head:
+            return self._error(403, "InvalidObjectState", "The operation is not valid for the object's storage class")
         hdrs.update(v.meta)
         rng = self.headers.get("Range")
         if rng and rng.startswith("bytes="):
@@ -469,7 +485,7 @@ class Handler(BaseHTTPRequestHandler):
             if self._precondition(self.store.latest(b, key)):
                 return self._error(412, "PreconditionFailed")
             v = Version("", body, f'"{digest}-{len(nums)}"', time.time(), meta=up["meta"],
-                        storage_class=self.headers.get("x-amz-storage-class"))
+                        storage_class=up.get("class"))
             v = self.store.write(b, key, v)
             del b.uploads[uid]
             hdrs = {"x-amz-version-id": v.version_id} if b.versioning == "Enabled" else {}
