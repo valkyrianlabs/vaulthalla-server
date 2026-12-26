@@ -1045,11 +1045,18 @@ TEST_F(ManifestApplyDb, AnotherWritersEnvelopeKidsAreCarriedForTheGrantsThisServ
     EXPECT_EQ(listed(head().content), listed(first.published.content)) << "stable from one publish to the next";
 }
 
-// A vault on the mirror strategy deletes remote objects its database doesn't hold: with another writer it refuses the
-// head (the pass stalls), and the operator is alerted once for that root. The last apply's stop is in the status.
-TEST_F(ManifestApplyDb, AMirrorVaultRefusesASharedHeadAndAlertsOnce) {
+// A mirror and a hybrid vault delete remote objects their database doesn't hold: with another writer they refuse the
+// head (the pass stalls), and the operator is alerted once for that root. The last apply's stop is in the status. A
+// server from before hybrid vaults can still join the bucket of one, as it doesn't know the word.
+class ManifestApplyAlone : public ManifestApplyDb,
+                           public ::testing::WithParamInterface<sync::model::RemotePolicy::Strategy> {};
+
+INSTANTIATE_TEST_SUITE_P(Strategies, ManifestApplyAlone, ::testing::Values(sync::model::RemotePolicy::Strategy::Mirror,
+                                                                           sync::model::RemotePolicy::Strategy::Hybrid));
+
+TEST_P(ManifestApplyAlone, ItRefusesASharedHeadAndAlertsOnce) {
     seed();
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
+    v.engine->remote_policy()->strategy = GetParam();
     (void)notifications::OperatorNotificationBus::instance().drain(512);
     const auto h = head();
     auto named = h.root;

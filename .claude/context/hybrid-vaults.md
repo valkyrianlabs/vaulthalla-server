@@ -18,6 +18,9 @@ top-level entry is: no nesting, no exceptions inside a mirror. Operator docs: `d
   disk is uploaded again. No conflict record ever comes from a hybrid vault.
 - **Refused** (`space::cloudRefusal`, `ops::hybrid`): readable names, local versioning, mirrored by or offered to a linked server,
   replicated buckets (`vault_replicated`), joining one (`join_hybrid`), changing the bucket's name while files are nowhere else.
+- Servers from before hybrid vaults: a linked one never sees the strategy; one that recovers the bucket makes a `cache` vault (it does
+  so for every strategy); one that joins it (experimental there) publishes a shared root, which the hybrid vault refuses, stops and
+  alerts about (`manifest_mirror_shared`), as a mirror does. Nothing leaves the disk meanwhile (`not_published`).
 - **Becoming one**: `ops::hybrid::review` / `convert` (ws `sync.hybrid.*`, `vh vault sync hybrid`). The review names a plan, and
   convert takes exactly that (`hybrid_plan_changed`). It proposes "cloud" for an entry with nothing here, "disk" otherwise. One
   transaction with the strategy (`Vault::updateVaultSync(…, also)`), under `holdFiles`, so no file leaves meanwhile. By

@@ -89,8 +89,8 @@ Asks first, and says what a bucket still bills for files that leave an archive t
 ::usage[vh trash keep <vault> [90m|12h|7d|off|default] [--max-size 20GB|default] [--owner id|name] [--yes] [--json]]
 
 Without a time it prints the setting. `default` follows the server's `trash.keep`, also when that changes later. `off` turns
-the trash of the vault off; vaults that sync with their bucket in both directions (`cache` and `sync`) keep files for at
-least an hour. `--max-size` gives the vault's trash a limit of its own, below the server's. What would end the time of files
+the trash of the vault off for what people delete and replace; what somebody deletes or replaces in the vault's bucket itself is
+kept here for 24 hours whatever you choose. `--max-size` gives the vault's trash a limit of its own, below the server's. What would end the time of files
 asks first and says how many go with the next sync.
 
 ::docs-table[vh trash keep]{kind="options" from="cli:trash keep" complete}

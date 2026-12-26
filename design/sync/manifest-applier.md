@@ -552,7 +552,7 @@ root and alerts the operator once per root and reason (`manifest_apply_stopped`)
 
 **Tests.** `ManifestApplyDb.AnotherWritersEnvelopeKidsAreCarriedForTheGrantsThisServerHolds` (carried, stable across
 publishes, no grant or envelope rows; not carried: a recipient without a grant here, a missing object, another
-vault's or key version's envelope, a kid that isn't its bytes' hash), `.AMirrorVaultRefusesASharedHeadAndAlertsOnce`,
+vault's or key version's envelope, a kid that isn't its bytes' hash), `ManifestApplyAlone.ItRefusesASharedHeadAndAlertsOnce` (mirror and hybrid),
 `.AnUnrecordedOwnRootAnotherWriterBuiltOnIsTheBaseOfTheApply`, `.WithAnotherWriterATrashIsPurgedWithoutARemoteDelete`,
 `.RemoteOnlyFilesHydrateAfterAnAppliedMoveAndReplacement`; the interleaving crash test as above; the ws model checks.
 
