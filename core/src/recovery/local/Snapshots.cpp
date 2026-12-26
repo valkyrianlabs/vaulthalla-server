@@ -218,7 +218,7 @@ Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared
                                 std::to_string(quota > used ? quota - used : 0) + " left");
     }
     if (const auto required = copyBytes + hydrateBytes; required > 0) {
-        if (const auto free = engine->freeSpace(); required > free)
+        if (const auto free = engine->freeSpaceFor(required); required > free)
             throw ops::Conflict("the snapshot needs " + std::to_string(required) + " bytes but the vault has " +
                                 std::to_string(free) + " left in its quota");
     }

@@ -24,6 +24,7 @@ void vh::protocols::shell::commands::registerAllCommands(const std::shared_ptr<R
     registerUpstreamCommands(r);
     registerRecoveryCommands(r);
     registerSnapshotCommands(r);
+    registerTrashCommands(r);
     registerAuditCommands(r);
     registerHealthCommands(r);
     registerDeviceCommands(r);

@@ -496,8 +496,8 @@ void reserveUploadSpace(
     const char* message
 ) {
     const auto requested = static_cast<uintmax_t>(size);
-    const auto available = engine ? engine->freeSpace() : 0;
     auto& planned = plannedBytesByVault[vaultId];
+    const auto available = engine ? engine->freeSpaceFor(planned + requested) : 0;
 
     if (requested > available || planned > available - requested)
         throw std::runtime_error(message);

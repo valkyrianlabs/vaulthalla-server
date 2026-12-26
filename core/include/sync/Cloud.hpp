@@ -154,6 +154,8 @@ namespace vh::sync {
         // index says so again, and the manifest published next names them. Without that nothing but this server's own
         // database could tell which content an object holds.
         void regainGenerations();
+        // Every other layout: takes the objects of files in the trash off s3Map.
+        void hideTrashed();
         // opaque_v1: foreign keys of a listing or an event scope, reported or imported (see `opaque`).
         void handleForeignObjects(const std::vector<std::string>& keys);
 

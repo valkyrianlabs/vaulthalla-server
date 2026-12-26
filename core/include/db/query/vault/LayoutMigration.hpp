@@ -84,6 +84,8 @@ public:
     };
     struct CutoverInput {
         std::vector<CutoverFile> files;
+        // Objects of files in the trash (file_id: the trash entry's): a restore finds them by the index.
+        std::vector<CutoverFile> trashed;
         std::map<std::string, std::string> keyOf;   // legacy key -> o/<uid> (pending and migrated backlog rows)
         std::vector<VersionMove> versions;          // legacy version -> o/<uid> version (sent local versions, history times)
         unsigned int wait_days{7};

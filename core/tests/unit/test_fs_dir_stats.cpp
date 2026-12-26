@@ -269,7 +269,7 @@ TEST_F(FsDirStatsDbTest, DeletingTheLastFileKeepsItsFolders) {
     expectConsistent({"/"});
 }
 
-// FUSE unlink trashes through File::markFileAsTrashed and rmdir through Directory::deleteEmptyDirectory.
+// FUSE unlink trashes through trash::Hold (File::markFileAsTrashed) and rmdir through Directory::deleteEmptyDirectory.
 TEST_F(FsDirStatsDbTest, FuseUnlinkKeepsFoldersAndRmdirRefusesANonEmptyOne) {
     mkdir("/a");
     mkdir("/a/b");
@@ -277,7 +277,11 @@ TEST_F(FsDirStatsDbTest, FuseUnlinkKeepsFoldersAndRmdirRefusesANonEmptyOne) {
     write("/a/b/c/f.txt", 4);
     const auto rootBefore = stats("/");
 
-    db::query::fs::File::markFileAsTrashed(superUser->id, engine->vault->id, "/a/b/c/f.txt");
+    const auto file = db::query::fs::File::getFileByPath(engine->vault->id, "/a/b/c/f.txt");
+    ASSERT_TRUE(file);
+    db::Transactions::exec("test::trash", [&](pqxx::work& txn) {
+        db::query::fs::File::markFileAsTrashed(txn, superUser->id, file->id, file->backing_path, {});
+    });
     ASSERT_TRUE(db::query::fs::Directory::getDirectoryIdByPath(engine->vault->id, "/a/b/c"));
     EXPECT_EQ(stats("/a"), (DirStats{0, 0, 2}));
 

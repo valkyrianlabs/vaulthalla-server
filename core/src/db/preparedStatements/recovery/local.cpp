@@ -54,16 +54,18 @@ void vh::db::Connection::initPreparedRecoveryLocal() const {
     conn_->prepare("recovery_blob_get_by_storage_name",
                    "SELECT " + blobColumns + " FROM recovery_blob b WHERE b.vault_id = $1 AND b.storage_name = $2");
 
-    conn_->prepare("recovery_blob_ref_count", "SELECT count(*) FROM file_versions WHERE blob_id = $1");
+    // What holds a blob: snapshots and earlier versions (file_versions), and files in the trash.
+    const std::string unreferenced = "AND NOT EXISTS (SELECT 1 FROM file_versions fv WHERE fv.blob_id = b.id) "
+                                     "AND NOT EXISTS (SELECT 1 FROM files_trashed t WHERE t.blob_id = b.id) ";
+    conn_->prepare("recovery_blob_ref_count", "SELECT (SELECT count(*) FROM file_versions WHERE blob_id = $1) + "
+                                              "       (SELECT count(*) FROM files_trashed WHERE blob_id = $1)");
 
     // Two statements: the lock first, then the reference check in a fresh snapshot that sees a capture which committed
     // a reference while this transaction waited for the lock.
     conn_->prepare("recovery_blob_lock", "SELECT id FROM recovery_blob WHERE id = $1 FOR UPDATE");
 
     conn_->prepare("recovery_blob_delete_unreferenced",
-                   "DELETE FROM recovery_blob b WHERE b.id = $1 "
-                   "AND NOT EXISTS (SELECT 1 FROM file_versions fv WHERE fv.blob_id = b.id) "
-                   "RETURNING " + blobColumns);
+                   "DELETE FROM recovery_blob b WHERE b.id = $1 " + unreferenced + "RETURNING " + blobColumns);
 
     conn_->prepare("recovery_blob_physical_bytes",
                    "SELECT COALESCE(sum(cipher_bytes), 0)::bigint FROM recovery_blob WHERE vault_id = $1");
@@ -92,6 +94,7 @@ void vh::db::Connection::initPreparedRecoveryLocal() const {
                    CASE WHEN EXISTS (SELECT 1 FROM file_versions fv WHERE fv.blob_id = b.id AND fv.origin = 'version')
                         THEN 'v'
                         WHEN EXISTS (SELECT 1 FROM file_versions fv WHERE fv.blob_id = b.id) THEN 's'
+                        WHEN EXISTS (SELECT 1 FROM files_trashed t WHERE t.blob_id = b.id) THEN 't'
                         ELSE 'n' END AS kind
             FROM recovery_blob b WHERE b.vault_id = $1
         ) x
@@ -100,8 +103,7 @@ void vh::db::Connection::initPreparedRecoveryLocal() const {
     conn_->prepare("recovery_blob_list_unreferenced",
                    "SELECT " + blobColumns + " FROM recovery_blob b "
                    "WHERE b.vault_id = $1 AND b.created_at < CURRENT_TIMESTAMP - make_interval(secs => $2::double precision) "
-                   "AND NOT EXISTS (SELECT 1 FROM file_versions fv WHERE fv.blob_id = b.id) "
-                   "ORDER BY b.created_at, b.id LIMIT $3");
+                   + unreferenced + "ORDER BY b.created_at, b.id LIMIT $3");
 
     conn_->prepare("recovery_blob_list_by_vault",
                    "SELECT " + blobColumns + " FROM recovery_blob b WHERE b.vault_id = $1 AND b.id > $2 "
@@ -116,8 +118,7 @@ void vh::db::Connection::initPreparedRecoveryLocal() const {
                    "ORDER BY key_version");
 
     conn_->prepare("recovery_blob_still_unreferenced",
-                   "SELECT b.id FROM recovery_blob b WHERE b.id = ANY($1::bigint[]) "
-                   "AND NOT EXISTS (SELECT 1 FROM file_versions fv WHERE fv.blob_id = b.id) ORDER BY b.id");
+                   "SELECT b.id FROM recovery_blob b WHERE b.id = ANY($1::bigint[]) " + unreferenced + "ORDER BY b.id");
 
     // ---- snapshots ----
     const std::string snapshotColumns = R"SQL(

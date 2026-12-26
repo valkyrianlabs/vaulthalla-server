@@ -44,6 +44,8 @@ export interface SectionDef {
   warning?: string
   // Managed on another page.
   managedAt?: { href: string; label: string }
+  // Edited by a control of its own that saves by itself: not in the settings document.
+  panel?: true
   // Keys of the section a dedicated control on this page edits (not shown as generic fields).
   hiddenKeys?: string[]
   fields: FieldDef[]
@@ -521,6 +523,13 @@ export const SECTIONS: SectionDef[] = [
     ],
   },
   {
+    key: 'trash',
+    label: 'Trash',
+    description: 'How long deleted and replaced files can be brought back, and how much of the disk they may take.',
+    panel: true,
+    fields: [],
+  },
+  {
     key: 'auditing',
     label: 'Audit & retention',
     description: 'Audit log rotation and how long records are kept.',
@@ -563,8 +572,15 @@ export const SECTIONS: SectionDef[] = [
       },
       {
         key: 'files_trashed',
-        label: 'Trash',
-        fields: [{ key: 'retention_days', label: 'Keep trashed files for', type: int('days', 1) }],
+        label: 'Records of deleted files',
+        fields: [
+          {
+            key: 'retention_days',
+            label: 'Keep for',
+            type: int('days', 1),
+            hint: 'Of files that have left the trash. How long a file stays in the trash is set under Trash.',
+          },
+        ],
       },
     ],
   },

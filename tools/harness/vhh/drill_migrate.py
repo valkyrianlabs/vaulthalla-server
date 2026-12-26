@@ -123,6 +123,7 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
         node.vh("vault", "sync", str(vid))
         wait_for("the first upload", lambda: len(legacy_keys(bucket)) >= files, 900)
         node.sh("printf 'board notes, second draft\\n' > MNT/migrate/notes.txt && rm MNT/migrate/empty.txt")
+        node.vh("trash", "empty", str(vid), "--all", "--yes")   # else its object stays for the trash's time
         node.vh("vault", "sync", str(vid))
         wait_for("the overwrite and the delete marker",
                  lambda: len(legacy_keys(bucket).get("notes.txt", [])) >= 2 and

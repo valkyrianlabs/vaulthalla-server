@@ -90,12 +90,38 @@ std::vector<RemoteObjectIndex::FilePtr> RemoteObjectIndex::listFiles(const Remot
     });
 }
 
+namespace remote_object_index_detail {
+
+std::string normalized(const std::filesystem::path& key) {
+    auto out = to_utf8_string(key.lexically_normal().u8string());
+    while (!out.empty() && out.front() == '/') out.erase(out.begin());
+    return out;
+}
+
+}
+
+std::unordered_map<std::string, RemoteObjectIndex::FilePtr> RemoteObjectIndex::getFiles(const RemoteRef remote,
+                                                                                      const std::vector<std::string>& keys) {
+    std::unordered_map<std::string, FilePtr> out;
+    if (keys.empty()) return out;
+    std::unordered_map<std::string, std::string> given;
+    for (const auto& key : keys) given.emplace(remote_object_index_detail::normalized(key), key);
+    auto wanted = nlohmann::json::array();
+    for (const auto& [key, _] : given) wanted.push_back(key);
+    Transactions::exec("RemoteObjectIndex::getFiles", [&](pqxx::work& txn) {
+        out.clear();
+        for (const auto& row : txn.exec("SELECT i.* FROM jsonb_array_elements_text($2::jsonb) k "
+                                        "JOIN remote_object_index i ON i.remote_id = $1 AND i.object_key = k",
+                                        pqxx::params{remote.id, wanted.dump()}))
+            out.emplace(given.at(row["object_key"].as<std::string>()), vh::sync::model::RemoteObject(row).toFile());
+    });
+    return out;
+}
+
 RemoteObjectIndex::FilePtr RemoteObjectIndex::getFile(const RemoteRef remote, const std::filesystem::path& key) {
     return Transactions::exec("RemoteObjectIndex::getFile", [&](pqxx::work& txn) -> FilePtr {
-        auto normalized = to_utf8_string(key.lexically_normal().u8string());
-        while (!normalized.empty() && normalized.front() == '/') normalized.erase(normalized.begin());
         const auto res = txn.exec("SELECT * FROM remote_object_index WHERE remote_id = $1 AND object_key = $2 LIMIT 1",
-                                  pqxx::params{remote.id, normalized});
+                                  pqxx::params{remote.id, remote_object_index_detail::normalized(key)});
         if (res.empty()) return nullptr;
         return vh::sync::model::RemoteObject(res[0]).toFile();
     });
@@ -233,9 +259,7 @@ void RemoteObjectIndex::upsertEventFile(const RemoteRef remote, const FilePtr& f
 
 void RemoteObjectIndex::deleteKey(const RemoteRef remote, const std::filesystem::path& key) {
     Transactions::exec("RemoteObjectIndex::deleteKey", [&](pqxx::work& txn) {
-        auto normalized = to_utf8_string(key.lexically_normal().u8string());
-        while (!normalized.empty() && normalized.front() == '/') normalized.erase(normalized.begin());
-        txn.exec(pqxx::prepped{"remote_object_index.delete_key"}, pqxx::params{remote.id, normalized});
+        txn.exec(pqxx::prepped{"remote_object_index.delete_key"}, pqxx::params{remote.id, remote_object_index_detail::normalized(key)});
     });
 }
 
@@ -244,11 +268,9 @@ void RemoteObjectIndex::deleteEventKey(
     const std::filesystem::path& key,
     const std::optional<std::string>& sequencer) {
     Transactions::exec("RemoteObjectIndex::deleteEventKey", [&](pqxx::work& txn) {
-        auto normalized = to_utf8_string(key.lexically_normal().u8string());
-        while (!normalized.empty() && normalized.front() == '/') normalized.erase(normalized.begin());
         txn.exec(
             pqxx::prepped{"remote_object_index.delete_key_if_not_stale_event"},
-            pqxx::params{remote.id, normalized, sequencer});
+            pqxx::params{remote.id, remote_object_index_detail::normalized(key), sequencer});
     });
 }
 

@@ -157,6 +157,14 @@ Config& Config::operator=(Config&&) noexcept = default;
                 throw std::invalid_argument(std::string("config.yaml: ") + e.what());
             }
         }
+        if (auto node = root["trash"]) {
+            try {
+                YAML::convert<TrashConfig>::decode(node, cfg.trash);
+                validateTrash(cfg.trash);
+            } catch (const std::invalid_argument& e) {
+                throw std::invalid_argument(std::string("config.yaml: ") + e.what());
+            }
+        }
         if (auto node = root["vaults"]) YAML::convert<VaultsConfig>::decode(node, cfg.vaults);
         if (auto node = root["email"]) YAML::convert<EmailConfig>::decode(node, cfg.email);
         if (auto node = root["operator_emails"]) YAML::convert<OperatorEmailsConfig>::decode(node, cfg.operator_emails);
@@ -263,6 +271,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("stats_snapshots", stats_snapshots);
         put("sharing", sharing);
         put("lockbox", lockbox);
+        put("trash", trash);
         put("vaults", vaults);
         put("email", email);
         put("operator_emails", operator_emails);
@@ -1392,6 +1401,27 @@ Config& Config::operator=(Config&&) noexcept = default;
              "default_expiry_days must be 1 to max_expiry_days");
         need(c.sealed_retention_days >= 1 && c.sealed_retention_days <= 90, "sealed_retention_days must be 1 to 90");
         need(c.max_active_per_user >= 1 && c.max_active_per_user <= 10000, "max_active_per_user must be 1 to 10000");
+    }
+
+    void validateTrash(const TrashConfig &c) {
+        if (c.keep.count() != 0 && (c.keep < std::chrono::minutes(1) || c.keep > std::chrono::hours(8760)))
+            throw std::invalid_argument("trash.keep must be 1m to 365d, or off");
+        if (c.low_space.none() || c.low_space.percent > 50)
+            throw std::invalid_argument("trash.low_space must be 1% to 50% of the disk, or a size");
+    }
+
+    std::chrono::seconds parseKeepTime(const std::string &text) {
+        if (text == "off" || text == "0") return std::chrono::seconds(0);
+        if (text.empty() || !std::isalpha(static_cast<unsigned char>(text.back())))
+            throw std::invalid_argument("trash.keep: '" + text + "' has no unit: give minutes, hours or days (90m, 2h, 7d), or off");
+        return parseDuration(text);
+    }
+
+    std::string keepTimeToString(const std::chrono::seconds time) {
+        if (time.count() == 0) return "off";
+        // Hours up to two days, as people say it: "24h", "36h", "7d".
+        if (time < std::chrono::hours(48) && time.count() % 3600 == 0) return std::to_string(time.count() / 3600) + "h";
+        return durationToString(time);
     }
 
     void validateTransfer(const TransferConfig &c) {

@@ -16,6 +16,7 @@
 #include "fs/ops/file.hpp"
 #include "db/query/fs/ChangeLog.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "fs/Filesystem.hpp"
 #include "runtime/Deps.hpp"
@@ -28,8 +29,9 @@
 #include "sync/tasks/RotateKey.hpp"
 #include "sync/rotation/Rotation.hpp"
 #include "sync/rotation/Runtime.hpp"
-#include "sync/tasks/Delete.hpp"
 #include "storage/s3/Controller.hpp"
+#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/query/sync/TrashPurge.hpp"
@@ -158,7 +160,11 @@ void Local::processSharedOps() {
     // its core's log says (design/peers/mirror.md "Background work on the mirror"): none of this pass's jobs that
     // change content run here (the at-rest repair re-seals files, the trash purge, key rotation). A file re-sealed here
     // would carry a generation the core never wrote, and the next group naming it would stop the vault as diverged.
-    if (engine && engine->vault && vh::rbac::mirrored::find(engine->vault->id)) return;
+    // What its trash holds here is only a copy, though, and gives way on this server's disk like any other.
+    if (engine && engine->vault && vh::rbac::mirrored::find(engine->vault->id)) {
+        vh::trash::keepWithinLimits(*engine);
+        return;
+    }
 
     const std::vector<NamedOp> ops = {
         {"repairAtRest", [this]{ repairAtRestOnce(); }},
@@ -327,6 +333,7 @@ void Local::newEvent() {
 void Local::processFutures() {
     std::size_t failed = 0;
     std::vector<std::string> failures;
+    std::string waitsFor;
     futureOutcomes.assign(futures.size(), false);
     for (std::size_t i = 0; i < futures.size(); ++i) {
         auto& f = futures[i];
@@ -340,6 +347,8 @@ void Local::processFutures() {
             } else {
                 futureOutcomes[i] = true;
             }
+        } catch (const SyncStalled& e) {
+            waitsFor = e.what();
         } catch (const std::exception& e) {
             ++failed;
             failures.emplace_back(e.what());
@@ -349,6 +358,11 @@ void Local::processFutures() {
         }
     }
     futures.clear();
+    // What waits (for room in the trash) isn't done and no failure: the next pass plans it again.
+    if (!waitsFor.empty() && event && event->status != Event::Status::ERROR) {
+        event->status = Event::Status::STALLED;
+        event->stall_reason = waitsFor;
+    }
     if (failed == 0) return;
 
     // The request budget ran out: the operations it refused are simply not done (they are planned again next
@@ -604,6 +618,14 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
             if (!file) throw std::runtime_error("null trashed file");
             if (scoped) scoped->start(file->size_bytes);
             const auto key = cloud->objectKeyOf(*file);   // o/<uid> under opaque_v1, else the path
+            if (!vh::trash::hasObjectToDelete(*cloud, remote, *file, key)) {
+                // Sync took the file away because the bucket had lost it, or the name is another file's by now.
+                cloud->removeLocally(file);
+                Purge::noteDeleted(remote.ref(), file->id);
+                if (scoped) purged.push_back(scoped);
+                unpublished = true;
+                continue;
+            }
             if (shared) {
                 cloud->removeLocally(file);
                 db::query::sync::ManifestApply::notePurgedLocally(file->vault_id, key);   // collected later
@@ -662,7 +684,9 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
 }
 
 void Local::removeTrashedFiles() {
-    const auto files = db::query::fs::File::listTrashedFiles(engine->vault->id);
+    // A file waits in the trash for the vault's time, here and in every bucket: only what has ended goes.
+    vh::trash::expire(*engine);
+    const auto files = db::query::fs::Trash::emptied(engine->vault->id);
     if (files.empty()) return;
 
     if (engine->type() == StorageType::Cloud) {
@@ -678,9 +702,13 @@ void Local::removeTrashedFiles() {
         return;
     }
 
-    futures.reserve(files.size());
-    for (const auto& file : files)
-        push(std::make_shared<tasks::Delete>(engine, file, op(Throughput::Metric::DELETE), tasks::Delete::Type::LOCAL));
-
-    processFutures();
+    // No bucket: with its content gone from this disk (expire) the file is.
+    for (const auto& file : files) {
+        const auto scoped = op(Throughput::Metric::DELETE);
+        scoped->start(file->size_bytes);
+        engine->removeLocally(file);
+        db::query::fs::File::markTrashedFileDeleted(file->id);
+        scoped->success = true;
+        scoped->stop();
+    }
 }

@@ -442,7 +442,8 @@ std::vector<WsModel> adminSettingsModels() {
          boolean("strict_retention")}));
     out.push_back(model("EncryptionWaiverConfig",
         "auditing.encryption_waivers.* (Config.cpp to_json(EncryptionWaiverConfig)).", {uinteger("retention_days")}));
-    out.push_back(model("FilesTrashedConfig", "auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)).",
+    out.push_back(model("FilesTrashedConfig", "auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long "
+        "the record of a file is kept that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).",
         {uinteger("retention_days")}));
 
     out.push_back(model("LoggingConfig", "logging.* (Config.cpp to_json(LoggingConfig)).",

@@ -1,6 +1,7 @@
 #include "db/query/mirror/Takeover.hpp"
 
 #include "db/Transactions.hpp"
+#include "db/query/fs/Trash.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "rbac/Mirrored.hpp"
@@ -130,6 +131,8 @@ Takeovers::Taken Takeovers::take(const uint32_t vaultId, const std::optional<uin
             taken.pending_ids.push_back(row[0].as<uint64_t>());
         txn.exec("DELETE FROM mirror_pending WHERE vault_id = $1", v);
         txn.exec("DELETE FROM mirror_dirty WHERE vault_id = $1", v);
+
+        db::query::fs::Trash::takeCharge(txn, vaultId);
 
         // ---- the core in term + 1: its entry hashes and digest are its tree as it is now
         txn.exec("DELETE FROM mirror_entry_hash WHERE vault_id = $1", v);

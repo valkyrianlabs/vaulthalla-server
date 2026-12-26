@@ -94,9 +94,14 @@ namespace vh::storage {
                                            const fs::path &destination)> &authorize = {},
                   bool checkOnly = false);
 
-        void remove(const fs::path &rel_path, unsigned int userId, const std::function<void()> &authorize = {}) const;
+        // To the trash. `byProgram`: the S3 gateway, which can't ask anybody (trash::How).
+        void remove(const fs::path &rel_path, unsigned int userId, const std::function<void()> &authorize = {},
+                    bool byProgram = false) const;
 
+        // Sync takes the file away (its object went in the bucket): it goes to the trash, with its content.
         void removeLocally(const std::filesystem::path &rel_path) const;
+        // Past the trash: an entry nobody had content in yet, or one that goes everywhere at once.
+        void discardLocally(const std::filesystem::path &rel_path) const;
 
         void removeLocally(const std::shared_ptr<vh::fs::model::file::Trashed> &f) const;
 
@@ -112,6 +117,9 @@ namespace vh::storage {
         [[nodiscard]] uintmax_t getRecoverySize() const;
 
         [[nodiscard]] uintmax_t freeSpace() const;
+        // For whoever is about to store `needed` bytes: the same, after the trash made room where that is needed and
+        // enough (trash::makeRoom).
+        [[nodiscard]] uintmax_t freeSpaceFor(uintmax_t needed) const;
 
         [[nodiscard]] virtual StorageType type() const { return StorageType::Local; }
 
@@ -133,6 +141,8 @@ namespace vh::storage {
             const std::shared_ptr<vh::fs::model::File> &f, const ReaderOptions &options) const;
 
     private:
+        void takeAwayLocally(const std::filesystem::path &rel_path, bool toTrash) const;
+
         // By remote: the event whose final save failed; that remote's next pass tries once more.
         std::mutex syncEventMutex_;
         std::unordered_map<uint32_t, std::shared_ptr<sync::model::Event>> unsavedSyncEvents_;

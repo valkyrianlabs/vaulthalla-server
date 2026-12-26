@@ -375,6 +375,7 @@ protected:
 
     // One pass: trash purge, the plan, the uploads (each must succeed), the index and the manifest.
     static void pass(const std::shared_ptr<storage::CloudEngine>& engine) {
+        test_support::versioned::trashTimeIsOver(engine->vault->id);
         (void)test_support::versioned::runSyncPass(engine, {.purgeTrash = true, .downloads = false, .expectOk = true});
     }
 

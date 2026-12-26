@@ -44,6 +44,8 @@ public:
     static std::vector<FilePtr> listFiles(RemoteRef remote);
     // One indexed object by vault path or key (leading slashes ignored), or nullptr.
     static FilePtr getFile(RemoteRef remote, const std::filesystem::path& key);
+    // The same for many, by the key as given; one that isn't indexed isn't in it.
+    static std::unordered_map<std::string, FilePtr> getFiles(RemoteRef remote, const std::vector<std::string>& keys);
     // An archived object's restore state (s3::archive::indexValue), on the row as it is; no row is not an error.
     static void setRestoreStatus(RemoteRef remote, const std::string& objectKey, const std::optional<std::string>& status);
     static void replaceFromListObjects(RemoteRef remote, const std::vector<FilePtr>& files);

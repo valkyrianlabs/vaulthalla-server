@@ -27,6 +27,7 @@ The Vaulthalla CLI is installed as `vh` and `vaulthalla`. Both invoke the same l
 | Give someone access to a vault | `vh vault role assign <vault> <role> --user <name>` | [vh vault](/cli/vault) |
 | List, fetch, upload, move or delete files | `vh fs ls\|get\|put\|mv\|rm <vault> <path>` | [vh fs](/cli/fs) |
 | Check or run an S3/R2 sync | `vh vault sync info <vault>`, `vh sync` | [vh sync](/cli/sync) |
+| Bring back a deleted file | `vh trash list <vault>`, `vh trash restore <vault> <id>` | [vh trash](/cli/trash) |
 | Restore an earlier version | `vh recovery list <vault>` | [vh recovery](/cli/recovery) |
 | Export vault keys and secrets | `vh vault keys export`, `vh secret export` | [vh secrets](/cli/secrets) |
 | Pair Vaulthalla Desktop | `vh device pair` | [vh device](/cli/device) |
