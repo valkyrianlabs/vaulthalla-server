@@ -1,0 +1,1 @@
+- Web console: on a narrow screen the first tap on the menu button opens the navigation; it used to close itself at once.

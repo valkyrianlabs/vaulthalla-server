@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect } from 'react'
+import React, { useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import * as RD from '@radix-ui/react-dialog'
 import { useVisibleNav } from '@/components/shell/useVisibleNav'
@@ -9,7 +9,14 @@ import { Brand, NavSections } from '@/components/shell/AppShell'
 export const MobileNavSheet = ({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) => {
   const sections = useVisibleNav()
   const pathname = usePathname()
-  useEffect(() => onOpenChange(false), [pathname, onOpenChange])
+  // Closes when the page changes under it (back, the command palette). Not when it appears: the first tap loads this
+  // component with the sheet already open.
+  const shownOn = useRef(pathname)
+  useEffect(() => {
+    if (shownOn.current === pathname) return
+    shownOn.current = pathname
+    onOpenChange(false)
+  }, [pathname, onOpenChange])
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>

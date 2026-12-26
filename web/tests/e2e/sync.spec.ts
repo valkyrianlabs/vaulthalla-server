@@ -351,11 +351,7 @@ test('on a phone the sign is in the navigation sheet', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/sync')
   const sheet = page.getByRole('dialog')
-  // The first tap only loads the sheet.
-  await expect(async () => {
-    if (!(await sheet.isVisible())) await page.getByRole('button', { name: 'Open navigation' }).click()
-    await expect(sheet).toBeVisible({ timeout: 1000 })
-  }).toPass()
+  await page.getByRole('button', { name: 'Open navigation' }).click()
   await expect(sheet.getByRole('link', { name: /^Sync/ })).toHaveAccessibleName(/syncing, 65%/)
   await page.waitForTimeout(300)
   await page.screenshot({ path: test.info().outputPath('sync-sheet.png') })
