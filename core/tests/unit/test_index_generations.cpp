@@ -122,7 +122,8 @@ TEST_F(IndexGenerationsTest, AListingByASyncKeepsThemToo) {
     } hooks;
     bool listed = false;
     sync::Cloud::setEventHooks({.baselineNeeded = [](uint32_t) { return true; },
-                                .baselineListed = [&](uint32_t, std::time_t) { listed = true; }});
+                                .baselineListed = [&](uint32_t, std::time_t) { listed = true; },
+                                .indexFresh = {}});
     (void)pass(f, "aws");
     EXPECT_TRUE(listed);
     EXPECT_EQ(nameless(f), 0u);
