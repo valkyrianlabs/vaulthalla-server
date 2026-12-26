@@ -349,14 +349,14 @@ nlohmann::json gwUpstreamJson(const gw::CredentialUpstream& upstream) {
         upstream.reapply, upstream.reapply_effective, std::move(allowed));
 }
 
-// "API key 'b2-main' (Backblaze B2), encryption off, mirror + keep_local, upstream bucket <prefix><bucket>"
+// "API key 'b2-main' (Backblaze B2), encryption off, mirror, upstream bucket <prefix><bucket>"
 std::string gwProfileSettings(const gw::UpstreamProfile& profile) {
     const auto key = db::query::vault::APIKey::getAPIKey(profile.api_key_id);
     std::ostringstream out;
     out << "API key " << (key ? "'" + key->name + "' (" + vh::vault::model::to_string(key->provider) + ")"
                              : "#" + std::to_string(profile.api_key_id))
-        << ", upstream encryption " << (profile.encrypt_upstream ? "on" : "off") << ", " << profile.sync_strategy << " + "
-        << profile.conflict_policy << ", upstream bucket " << profile.bucket_prefix << "<bucket>, versioning "
+        << ", upstream encryption " << (profile.encrypt_upstream ? "on" : "off") << ", " << profile.sync_strategy
+        << (profile.sync_strategy == "mirror" || profile.sync_strategy == "hybrid" ? std::string() : " + " + profile.conflict_policy) << ", upstream bucket " << profile.bucket_prefix << "<bucket>, versioning "
         << (profile.versioning == "off" ? std::string("off (latest version only)") : profile.versioning);
     return out.str();
 }

@@ -1,5 +1,7 @@
 #include "json/Bounded.hpp"
 #include "protocols/shell/commands/vault.hpp"
+#include "ops/Hybrid.hpp"
+#include "ops/MirrorDirection.hpp"
 #include "ops/CloudStorage.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -22,12 +24,14 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "CommandUsage.hpp"
+#include "protocols/shell/Table.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ScopedS3RequestBudget.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "fs/model/File.hpp"
+#include "fs/ops/file.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "ops/Upstream.hpp"
@@ -892,6 +896,112 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
     }
 }
 
+static CommandResult handle_vault_sync_mirror(const CommandCall& call) {
+    constexpr const auto* ERR = "vault sync mirror";
+    const auto usage = resolveUsage({"vault", "sync", "mirror"});
+    validatePositionals(call, usage);
+    const auto eLkp = resolveEngine(call, call.positionals[0], usage, ERR);
+    if (!eLkp || !eLkp.ptr) return invalid(eLkp.error);
+    const auto vaultId = eLkp.ptr->vault->id;
+    const auto code = optVal(call, "confirm");
+
+    namespace direction = vh::ops::mirror_direction;
+    direction::Review r;
+    try {
+        r = code ? direction::confirm(call.user, vaultId, *code) : direction::review(call.user, vaultId);
+    } catch (const ops::Error& e) {
+        return invalid("vault sync mirror: " + std::string(e.what()));
+    }
+    if (hasFlag(call, "json")) return ok(direction::toJson(r).dump(2));
+
+    const auto title = fmt::format("vault '{}' (ID {})", r.vault_name, r.vault_id);
+    if (code) return ok(title + " mirrors to its bucket from its next sync on: vh vault sync " + std::to_string(vaultId));
+    if (!r.hold) return ok(title + " mirrors to its bucket, and waits for nothing");
+    std::string out = title + (*r.hold == "both"
+                                   ? " waits: its bucket was in charge (keep_remote), and a mirror goes the other way, from this "
+                                     "server to the bucket. Until you confirm it, nothing is sent, and nothing is replaced or "
+                                     "deleted on either side.\n"
+                                   : " waits: until you confirm it, nothing that this server didn't put into the bucket is "
+                                     "replaced or deleted. New and changed files are sent.\n");
+    const auto list = [&](const direction::Group& group, const std::string& what) {
+        if (!group.files) return;
+        out += fmt::format("\n{} {}, {}:\n", group.files, what, vh::fs::ops::bytesToSize(group.bytes));
+        for (const auto& item : group.first) out += "  " + item.path + "  " + vh::fs::ops::bytesToSize(item.bytes) + "\n";
+        if (group.first.size() < group.files) out += fmt::format("  and {} more\n", group.files - group.first.size());
+    };
+    list(r.deletes, "object(s) to delete from the bucket, which no file here has");
+    list(r.replaces, "object(s) to replace with this server's file");
+    list(r.sends, "file(s) to send");
+    if (!r.deletes.files && !r.replaces.files && !r.sends.files) out += "\nThe bucket holds nothing it would change now.\n";
+    out += "\nThe bucket as this server knows it" +
+           (r.listed_at ? ", last listed " + db::encoding::timestampToString(*r.listed_at) : std::string(", never listed")) +
+           ". vh vault sync reconcile " + std::to_string(vaultId) + " lists it again.\n" +
+           "To go ahead with exactly this:  vh vault sync mirror " + std::to_string(vaultId) + " --confirm " + r.plan + "\n" +
+           "To take changes from the bucket: vh vault sync set " + std::to_string(vaultId) + " --sync-strategy sync";
+    return ok(out);
+}
+
+static CommandResult handle_vault_sync_hybrid(const CommandCall& call) {
+    constexpr const auto* ERR = "vault sync hybrid";
+    const auto usage = resolveUsage({"vault", "sync", "hybrid"});
+    validatePositionals(call, usage);
+    const auto eLkp = resolveEngine(call, call.positionals[0], usage, ERR);
+    if (!eLkp || !eLkp.ptr) return invalid(eLkp.error);
+    const auto vaultId = eLkp.ptr->vault->id;
+    const bool yes = hasFlag(call, "yes");
+
+    namespace hybrid = vh::ops::hybrid;
+    hybrid::Review r;
+    try {
+        r = hybrid::review(call.user, vaultId);
+        if (yes && r.from != "hybrid") {
+            if (r.refused) return invalid("vault sync hybrid: " + *r.refused);
+            const hybrid::Ask ask{.plan = r.plan, .cloud = {}, .archived_ok = hasFlag(call, "archived-ok")};
+            (void)hybrid::convert(call.user, vaultId, ask);
+        }
+    } catch (const ops::Error& e) {
+        return invalid("vault sync hybrid: " + std::string(e.what()));
+    }
+    if (hasFlag(call, "json")) return ok(hybrid::toJson(r).dump(2));
+
+    const auto title = fmt::format("vault '{}' (ID {})", r.vault_name, r.vault_id);
+    const auto id = std::to_string(vaultId);
+    if (r.from == "hybrid") return ok(title + " is hybrid: vh fs store " + id + " shows how each file and folder at its top is stored");
+    if (yes) return ok(title + " is hybrid now. No file was moved. vh fs store " + id + " shows how each file and folder at its top "
+                               "is stored, and changes it");
+    if (r.refused) return ok(title + " can't become hybrid now: " + *r.refused);
+
+    const auto count = [](const hybrid::Count& c) { return fmt::format("{} file(s), {}", c.files, vh::fs::ops::bytesToSize(c.bytes)); };
+    std::string out = title + " has the strategy " + r.from + ". As a hybrid vault each file and folder at its top is stored on disk "
+                      "or in the cloud as a whole. The change itself moves nothing:\n\n";
+    Table table({{.header = "STORED"}, {.header = "FILES", .align = Align::Right}, {.header = "ON DISK NOW", .align = Align::Right},
+                 {.header = "TO DOWNLOAD THE REST", .align = Align::Right}, {.header = "NAME", .ellipsize_middle = true}});
+    for (const auto& e : r.entries)
+        table.add_row({e.cloud ? "cloud" : "disk", count(e.files), count(e.here),
+                       e.here.files == e.files.files ? "-" : e.fetch_cost ? *e.fetch_cost + " " + r.currency : "price not known",
+                       e.path + (e.folder ? "/" : "")});
+    out += r.entries.empty() ? "  The vault is empty.\n" : table.render();
+    if (r.hidden) out += fmt::format("\n{} more that you can't see are proposed the same way.\n", r.hidden);
+    out += "\nWhat has no file on this server now is proposed as stored in the cloud, anything else as stored on disk. Files of the "
+           "latter that aren't here now stay in the bucket until somebody opens them (vh fs store " + id + " <path> disk --yes "
+           "downloads them all).\n";
+    if (!r.settings.empty()) {
+        out += "\nThese settings end, as only files and folders at the top have one:\n";
+        for (const auto& s : r.settings) out += "  " + s.path + ": " + (s.keep ? "kept on this server" : "may be freed") + "\n";
+    }
+    if (r.limit) out += "\nThe limit of " + vh::fs::ops::bytesToSize(*r.limit) + " for this server's disk ends.\n";
+    if (!r.conflict_policy.empty())
+        out += "\nThe conflict policy " + r.conflict_policy + " ends: a hybrid vault goes one way, from this server to the bucket. What "
+               "somebody else changes in the bucket is no longer taken over.\n";
+    const bool archives = std::ranges::any_of(r.entries, [](const auto& e) { return e.cloud && e.archives; });
+    if (archives) {
+        out += "\nThe bucket archives files that would be stored there only. Opening one takes a restore first:\n";
+        for (const auto& line : r.archived_conditions) out += "  " + line + "\n";
+    }
+    out += "\nNothing was changed. To go ahead: vh vault sync hybrid " + id + " --yes" + (archives ? " --archived-ok" : "");
+    return ok(out);
+}
+
 static bool isVaultSyncMatch(const std::string& cmd, const std::string_view input) {
     return isCommandMatch({"vault", "sync", cmd}, input);
 }
@@ -901,6 +1011,8 @@ CommandResult commands::vault::handle_sync(const CommandCall& call) {
     if (call.positionals.size() == 1) return handle_vault_sync(call);
     if (isVaultSyncMatch("update", arg)) return handle_vault_sync_update(subcall);
     if (isVaultSyncMatch("reconcile", arg)) return handle_vault_sync_reconcile(subcall);
+    if (isVaultSyncMatch("hybrid", arg)) return handle_vault_sync_hybrid(subcall);
+    if (isVaultSyncMatch("mirror", arg)) return handle_vault_sync_mirror(subcall);
     if (isVaultSyncMatch("inventory", arg)) return handle_vault_sync_inventory(subcall);
     if (isVaultSyncMatch("events", arg)) return handle_vault_sync_events(subcall);
     if (isVaultSyncMatch("info", arg)) return handle_vault_sync_info(subcall);

@@ -10,7 +10,8 @@ void vh::db::Connection::initPreparedSyncStats() const {
                 s.last_sync_at,
                 s.last_success_at,
                 rs.strategy AS configured_strategy,
-                COALESCE(rs.conflict_policy, fs.conflict_policy) AS conflict_policy,
+                CASE WHEN rs.strategy IN ('mirror', 'hybrid') THEN 'keep_local'   -- one way: it has none
+                     ELSE COALESCE(rs.conflict_policy, fs.conflict_policy) END AS conflict_policy,
                 rs.s3_budget_list_requests,
                 rs.s3_budget_head_requests,
                 rs.s3_budget_get_requests,

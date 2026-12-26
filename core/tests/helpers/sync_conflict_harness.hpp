@@ -289,7 +289,8 @@ protected:
         Fixture f;
         f.vault = ops::vaults::create(superUser, {.name = "sc_vault_" + tag(), .type = vault::model::VaultType::S3,
                                                   .owner_id = owner->id,
-                                                  .s3 = ops::vaults::S3Spec{.api_key_id = keyId, .bucket = "sc-" + tag()}});
+                                                  .s3 = ops::vaults::S3Spec{.api_key_id = keyId, .bucket = "sc-" + tag()},
+                                                  .sync = {.strategy = "cache"}});
         f.engine = std::static_pointer_cast<storage::CloudEngine>(runtime::Deps::get().storageManager->getEngine(f.vault->id));
         f.bucket = std::make_shared<FakeBucket>();
         f.engine->setS3ControllerForTesting(f.bucket);

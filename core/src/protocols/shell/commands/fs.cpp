@@ -221,6 +221,7 @@ CommandResult handleLs(const CommandCall& call) {
     const ::vh::ops::fs::local::Listing local(ref->vault->id);
     std::vector<Column> columns{{.header = "TYPE"}, {.header = "SIZE", .align = Align::Right}, {.header = "MODIFIED"}};
     if (local.applies()) columns.push_back({.header = "ON DISK"});
+    if (local.byEntry()) columns.push_back({.header = "STORED"});
     columns.push_back({.header = "NAME", .ellipsize_middle = true});
     Table table(columns);
     // A detached vault's files whose contents never arrived say so (opening one fails).
@@ -232,6 +233,7 @@ CommandResult handleLs(const CommandCall& call) {
         std::vector<std::string> row{e->isDirectory() ? "dir" : e->isSymlink() ? "link" : isMissing(e) ? "missing" : "file",
                                      e->isDirectory() ? "-" : humanSize(e->size_bytes), utc(e->updated_at)};
         if (local.applies()) row.push_back(local.word(*e).empty() ? "-" : local.word(*e));
+        if (local.byEntry()) row.push_back(e->isSymlink() ? "-" : local.inCloud(*e) ? "cloud" : "disk");
         row.push_back(e->name + (e->isDirectory() ? "/" : ""));
         table.add_row(row);
     }
@@ -807,53 +809,17 @@ std::string staysText(const std::vector<local_ops::StayGroup>& stays) {
     return out;
 }
 
-std::string keepText(const local_ops::KeepView& v) {
-    using local_ops::Setting;
-    std::string out = v.path.string() + ":\n";
-    if (v.everything_stays) {
-        out += *v.everything_stays + ".\n";
-        if (v.on_disk.files < v.files.files)
-            out += "Of its files, " + countText({.files = v.files.files - v.on_disk.files,
-                                                 .bytes = v.files.bytes - v.on_disk.bytes}) +
-                   " were freed or never downloaded before that, and are downloaded when they are opened.\n";
-        return out;
-    }
-    const auto where = v.from ? *v.from == v.path ? std::string(" (set here)") : " (set on " + v.from->string() + ")" : std::string{};
-    if (v.setting == Setting::BucketOnly) {
-        out += "  only in the bucket:   yes" + where + "\n";
-        if (v.archived_ok)
-            out += "    also when that is archived, agreed" + (v.archived_ok->by.empty() ? "" : " by " + v.archived_ok->by) +
-                   " on " + ::vh::db::encoding::timestampToString(v.archived_ok->at).substr(0, 10) + "\n";
-    } else {
-        out += "  kept on this server:  " + std::string(v.kept() ? "yes" : "no") + where;
-        if (!v.from) out += v.vault_keeps == local_ops::Keeps::WhatItNeeds
-                                ? " (nothing is set: it may be freed)"
-                                : " (nothing is set, and the vault keeps its files here by its sync strategy)";
-        out += "\n";
-    }
-    out += "  on this server now:   " + countText(v.on_disk) + " of " + countText(v.files) + "\n";
-    if (v.leaving.files) {
-        out += "  still to leave it:    " + countText(v.leaving) + ", once every bucket is proven to have them\n";
-        out += staysText(v.stays);
-    }
-    if (const local_ops::Count away{.files = v.files.files - v.on_disk.files, .bytes = v.files.bytes - v.on_disk.bytes};
-        away.files && v.vault_keeps == local_ops::Keeps::UnlessSet && v.setting != Setting::BucketOnly)
-        out += "  only in the bucket:   " + countText(away) + ". They stay there: a sync doesn't download them. Opening one does, "
-               "and vh fs keep set " + (v.path.string() == "/" ? std::string("...") : "... " + v.path.string()) + " --yes "
-               "brings all of them back.\n";
-    if (v.lost.files) {
-        out += "  neither here nor in a bucket: " + countText(v.lost) + ". Their objects were deleted or replaced in the bucket:\n";
-        for (const auto& name : v.lost_files) out += "    " + name + "\n";
-        if (v.lost.files > v.lost_files.size())
-            out += "    and " + std::to_string(v.lost.files - v.lost_files.size()) + " more\n";
-    }
-    if (!v.below.empty()) {
-        out += "  settings below:\n";
-        for (const auto& b : v.below)
-            out += "    " + b.path.string() + ": " + (b.setting == Setting::Keep         ? "kept on this server"
-                                                    : b.setting == Setting::BucketOnly ? "only in the bucket"
-                                                                                       : "as the vault does") + "\n";
-    }
+std::string lostText(const local_ops::KeepView& v) {
+    if (!v.lost.files) return {};
+    std::string out = "  neither here nor in a bucket: " + countText(v.lost) + ". Their objects were deleted or replaced in the "
+                      "bucket:\n";
+    for (const auto& name : v.lost_files) out += "    " + name + "\n";
+    if (v.lost.files > v.lost_files.size()) out += "    and " + std::to_string(v.lost.files - v.lost_files.size()) + " more\n";
+    return out;
+}
+
+std::string bucketsText(const local_ops::KeepView& v) {
+    std::string out;
     for (const auto& c : v.copies) {
         out += "  in bucket " + c.name + ": " + c.state;
         if (c.state == "current" && !c.verified) out += ", not proven by a checksum yet";
@@ -861,6 +827,51 @@ std::string keepText(const local_ops::KeepView& v) {
         out += "\n";
     }
     return out;
+}
+
+// A path of a hybrid vault.
+std::string storeText(const local_ops::KeepView& v) {
+    const bool root = v.path.string() == "/", cloud = *v.cloud;
+    const auto top = ::vh::vault::local_space::topOf(v.path).string();
+    std::string out = v.path.string() + ":\n";
+    out += std::string(root ? "  new files and folders here: " : "  stored:               ") +
+           (cloud ? root ? "stored in the cloud" : "in the cloud" : root ? "stored on disk" : "on disk") +
+           (top != v.path.string() ? " (as " + top + " is)" : std::string()) + "\n";
+    if (v.archived_ok)
+        out += "    also when that is archived, agreed" + (v.archived_ok->by.empty() ? "" : " by " + v.archived_ok->by) + " on " +
+               ::vh::db::encoding::timestampToString(v.archived_ok->at).substr(0, 10) + "\n";
+    out += "  on this server now:   " + countText(v.on_disk) + " of " + countText(v.files) + "\n";
+    if (v.leaving.files) {
+        out += "  still to leave it:    " + countText(v.leaving) + ", once every bucket is proven to have them\n";
+        out += staysText(v.stays);
+    }
+    if (const local_ops::Count away{.files = v.files.files - v.on_disk.files, .bytes = v.files.bytes - v.on_disk.bytes};
+        away.files && !cloud && !root)
+        out += "  only in the bucket:   " + countText(away) + ". A sync doesn't download them. Opening one does, and vh fs store ... " +
+               top + " disk --yes brings all of them here.\n";
+    return out + lostText(v) + bucketsText(v);
+}
+
+std::string keepText(const local_ops::KeepView& v) {
+    if (v.cloud) return storeText(v);
+    std::string out = v.path.string() + ":\n";
+    if (v.everything_stays) {
+        out += *v.everything_stays + ".\n";
+        if (v.on_disk.files < v.files.files)
+            out += "Of its files, " + countText({.files = v.files.files - v.on_disk.files,
+                                                 .bytes = v.files.bytes - v.on_disk.bytes}) +
+                   " were freed or never downloaded before that, and are downloaded when they are opened.\n";
+        return out + lostText(v);
+    }
+    out += "  kept on this server:  " + std::string(v.kept ? "yes" : "no");
+    out += v.from ? *v.from == v.path ? std::string(" (set here)") : " (set on " + v.from->string() + ")"
+                  : std::string(" (nothing is set: it may be freed)");
+    out += "\n  on this server now:   " + countText(v.on_disk) + " of " + countText(v.files) + "\n" + lostText(v);
+    if (!v.below.empty()) {
+        out += "  settings below:\n";
+        for (const auto& b : v.below) out += "    " + b.path.string() + ": " + (b.keep ? "kept" : "may be freed") + "\n";
+    }
+    return out + bucketsText(v);
 }
 
 std::string keepReportText(const local_ops::KeepReport& r) {
@@ -884,22 +895,53 @@ std::string keepReportText(const local_ops::KeepReport& r) {
     for (const auto& [path, error] : r.failures) out += "    " + path + ": " + error + "\n";
     if (r.stopped) out += "Stopped: " + *r.stopped + "\n";
     if (r.left.files) out += countText(r.left) + " still to download: run the same command again.\n";
-    if (!r.set) out += "Nothing was changed. Add --yes to keep it and download them.\n";
+    if (!r.set) out += r.view.cloud ? "Nothing was changed. Add --yes to store it on disk and download them.\n"
+                                       : "Nothing was changed. Add --yes to keep it and download them.\n";
     return keepText(r.view) + out;
 }
 
-std::string bucketOnlyText(const local_ops::BucketOnlyReport& r) {
-    std::string out;
+std::string storeInCloudText(const local_ops::CloudReport& r) {
+    const bool root = r.view.path.string() == "/";
+    std::string conditions;
     if (r.archived) {
-        out += "  opening one of these files will take a restore first (vh fs restore), as the bucket archives them:\n";
-        for (const auto& line : r.archived_conditions) out += "    " + line + "\n";
+        conditions += "  the bucket archives " + std::string(root ? "what is stored there" : "these files") + ": opening one takes a "
+                      "restore first (vh fs restore)\n";
+        for (const auto& line : r.archived_conditions) conditions += "    " + line + "\n";
     }
-    if (r.set) return keepText(r.view) + out;
-    out = r.view.path.string() + ":\n  would only be in the bucket: " + countText(r.files) + ", " + countText(r.here) +
-          " of them on this server now\n" + (r.goes.files ? "  would go soon:               " + countText(r.goes) + "\n" : "") +
-          (r.stays.empty() ? "" : "  would stay for now:\n" + staysText(r.stays)) + out;
-    return out + "Nothing was changed. Add --yes" + (r.archived ? " --archived-ok --confirm <vault>" : "") +
-           " to set it. What is added later leaves this server too, once every bucket has it.\n";
+    if (r.set) return keepText(r.view) + conditions;
+    std::string buckets;
+    for (const auto& name : r.buckets) buckets += (buckets.empty() ? "" : ", ") + name;
+    std::string out = r.view.path.string() + ":\n";
+    if (root) {
+        out += "  new files and folders here would be stored in the cloud. What is there now stays as it is.\n";
+    } else {
+        out += "  would be stored in the cloud: " + countText(r.files) + ", " + countText(r.here) + " of them on this server now\n";
+        if (r.goes.files) out += "  would leave this server soon: " + countText(r.goes) + "\n";
+        if (!r.stays.empty()) out += "  would stay for now:\n" + staysText(r.stays);
+    }
+    out += "  the only copies left would be in: " + buckets + "\n";
+    if (r.read_cost && r.files.files)
+        out += "  downloading all of it once: about " + *r.read_cost + " " + r.currency + " at list prices\n";
+    return out + conditions + "Nothing was changed. Add --yes" + (r.archived ? " --archived-ok" : "") + " to store it in the cloud.\n";
+}
+
+std::string storedText(const uint32_t vaultId, const local_ops::Status& status, const std::vector<local_ops::Stored>& entries) {
+    std::string out = "New files and folders at the top of the vault are stored " +
+                      std::string(status.hybrid->cloud ? "in the cloud" : "on disk") + " (vh fs store " + std::to_string(vaultId) +
+                      " / disk|cloud).\n";
+    if (status.hybrid->unavailable) out += "Nothing can be stored in the cloud now: " + *status.hybrid->unavailable + "\n";
+    if (entries.empty()) return out + "The vault is empty.\n";
+    Table table({{.header = "STORED"}, {.header = "SIZE", .align = Align::Right}, {.header = "ON DISK", .align = Align::Right},
+                 {.header = "NOTE"}, {.header = "NAME", .ellipsize_middle = true}});
+    for (const auto& e : entries) {
+        std::string note;
+        if (e.lost.files) note = files(e.lost.files) + " lost";
+        else if (e.cloud && e.on_disk.files) note = "leaving";
+        else if (!e.cloud && e.on_disk.files < e.files.files) note = files(e.files.files - e.on_disk.files) + " in the bucket";
+        table.add_row({e.cloud ? "cloud" : "disk", humanSize(e.files.bytes), humanSize(e.on_disk.bytes), note.empty() ? "-" : note,
+                       e.path.string() + (e.folder ? "/" : "")});
+    }
+    return out + "\n" + table.render();
 }
 
 std::string freeText(const local_ops::FreeReport& r, const std::string& path, const bool sent, const bool archivedOk) {
@@ -976,15 +1018,36 @@ CommandResult handleKeep(const CommandCall& call) {
     }
 }
 
-CommandResult handleBucketOnly(const CommandCall& call) {
-    const std::string prefix = "fs bucket-only";
-    CommandResult refused;
-    const auto at = vaultAndPath(call, {"fs", "bucket-only"}, prefix, " [--archived-ok --confirm <vault>] [--yes]", refused);
-    if (!at) return refused;
+// `vh fs store <vault>` lists; with a path it shows it; with disk or cloud it sets it.
+CommandResult handleStore(const CommandCall& call) {
+    const std::string prefix = "fs store";
+    const auto usage = resolveUsage({"fs", "store"});
+    const auto given = call.positionals.size();
+    if (given < 1 || given > usage->positionals.size())
+        return fail(tx::exitcode::kUsage, prefix, "usage: vh fs store <vault> [<path> [disk|cloud]] [--archived-ok] [--yes]");
+    std::string error;
+    const auto ref = vaultFor(call, usage, prefix, error);
+    if (!ref) return {tx::exitcode::kNoInput, "", error};
+    const auto vaultId = ref->vault->id;
     try {
-        return {0, bucketOnlyText(local_ops::bucketOnly(call.user, at->ref.vault->id, at->path,
-                                                        {.send = hasFlag(call, "yes"), .archived_ok = hasFlag(call, "archived-ok"),
-                                                         .confirm = optVal(call, "confirm")})), ""};
+        if (given == 1) {
+            const auto entries = local_ops::entries(call.user, vaultId);
+            return {0, storedText(vaultId, local_ops::status(call.user, vaultId), entries), ""};
+        }
+        if (!share::Scope::contains("/", call.positionals.at(1)))
+            return fail(tx::exitcode::kUsage, prefix, "the path escapes the vault");
+        const auto path = share::Scope::normalizeVaultPath(call.positionals.at(1));
+        if (given == 2) return {0, keepText(local_ops::show(call.user, vaultId, path)), ""};
+        const auto& where = call.positionals.at(2);
+        if (where == "cloud")
+            return {0, storeInCloudText(local_ops::storeInCloud(call.user, vaultId, path,
+                                                                {.send = hasFlag(call, "yes"),
+                                                                 .archived_ok = hasFlag(call, "archived-ok")})), ""};
+        if (where != "disk") return fail(tx::exitcode::kUsage, prefix, "a file or folder is stored on disk or in the cloud: disk or "
+                                                                       "cloud, not '" + where + "'");
+        const auto report = local_ops::storeOnDisk(call.user, vaultId, path, hasFlag(call, "yes"));
+        const auto text = keepReportText(report);
+        return report.failed || report.stopped ? CommandResult{1, "", text} : CommandResult{0, text, ""};
     } catch (...) {
         return opsFailure(prefix);
     }
@@ -1018,7 +1081,7 @@ CommandResult handleFs(const CommandCall& call) {
     if (isCommandMatch({"fs", "restore"}, sub)) return handleRestore(subcall);
     if (isCommandMatch({"fs", "tier"}, sub)) return handleTier(subcall);
     if (isCommandMatch({"fs", "keep"}, sub)) return handleKeep(subcall);
-    if (isCommandMatch({"fs", "bucket-only"}, sub)) return handleBucketOnly(subcall);
+    if (isCommandMatch({"fs", "store"}, sub)) return handleStore(subcall);
     if (isCommandMatch({"fs", "free"}, sub)) return handleFree(subcall);
     return invalid(call.constructFullArgs(), "Unknown fs subcommand: '" + std::string(sub) + "'");
 }

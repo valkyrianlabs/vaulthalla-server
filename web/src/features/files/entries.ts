@@ -1,6 +1,6 @@
 import { parseDate } from '@/lib/format'
 import type { PreviewCapability, PreviewKind } from '@/models/file'
-import type { LocalSetting } from '@/models/localSetting'
+import type { Store } from '@/models/storedWhere'
 import { baseName, joinPath, normalizePath } from '@/features/files/paths'
 
 // Path helpers live in paths.ts so the console shell (transfers) doesn't pull this module into every route.
@@ -26,9 +26,9 @@ export interface Entry {
   // leave it by themselves, whether a setting keeps the entry there.
   onServer?: boolean
   kept?: boolean
-  // Where settings count: the one that holds for the entry, and, of one set to "Only in the bucket", whether it (or a file in
-  // it) is still on this server's disk.
-  localSetting?: LocalSetting
+  // Hybrid vaults: where the entry is stored, and, of one stored in the cloud, whether it (or a file in it) is still on this
+  // server's disk.
+  store?: Store
   leaving?: boolean
 }
 
@@ -82,7 +82,7 @@ export const toEntry = (raw: unknown, parentPath: string): Entry => {
     missing: !isDir && wire.contents_missing === true ? true : undefined,
     onServer: wire.on_disk as boolean | undefined,
     kept: wire.kept as boolean | undefined,
-    localSetting: wire.local_setting as LocalSetting | undefined,
+    store: wire.store as Store | undefined,
     leaving: wire.leaving as boolean | undefined,
   }
 }

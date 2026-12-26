@@ -245,8 +245,8 @@ static std::shared_ptr<CommandUsage> tierCmd(const std::weak_ptr<CommandUsage>& 
 
 static const auto keepYes = Flag::Alias("yes", "Set it and download what isn't on this server's disk yet; without it a "
                                                "command that would have to download only reports", "yes");
-static const auto keepOff = Flag::Alias("off", "Leave it to the vault's own behaviour, though a folder above it is kept or only "
-                                               "in the bucket", "off");
+static const auto keepOff = Flag::Alias("off", "Don't keep it: its files may be freed though a folder above it is kept", "off");
+
 static std::shared_ptr<CommandUsage> keepSetCmd(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"set"};
@@ -256,7 +256,8 @@ static std::shared_ptr<CommandUsage> keepSetCmd(const std::weak_ptr<CommandUsage
                        "stays with the file or folder when that is renamed or moved. When files are only in the vault's "
                        "buckets it shows how many, how much, what downloading them costs and whether they fit; --yes sets it "
                        "and downloads them, for up to five minutes per run (run it again for the rest). Archived files are "
-                       "listed and never restored. Needs the permission to edit "
+                       "listed and never restored. For vaults with the sync strategy cache; in a hybrid vault "
+                       "that is vh fs store. Needs the permission to edit "
                        "the vault and, to download, the vault's sync trigger permission. Exit status: 66 not found, 77 "
                        "permission denied, 1 it doesn't fit, stopped or a file failed.";
     cmd->positionals = {vaultPos, pathPos};
@@ -272,9 +273,9 @@ static std::shared_ptr<CommandUsage> keepClearCmd(const std::weak_ptr<CommandUsa
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"clear"};
     cmd->effect = CommandEffect::Write;
-    cmd->description = "Remove a file's or folder's own setting: the next one above it holds again, and without one the vault's "
-                       "own behaviour. Frees and downloads nothing: files that are only in the bucket by then stay there until "
-                       "somebody opens them or keeps them on this server. Needs the permission to edit the vault.";
+    cmd->description = "Remove a file's or folder's own setting: the next one above it holds again, and without one its files "
+                       "may be freed. Frees nothing itself. For vaults with the sync strategy cache. Needs the permission to edit "
+                       "the vault.";
     cmd->positionals = {vaultPos, pathPos};
     cmd->optional = {owner};
     cmd->examples = {{"vh fs keep clear 42 /photos", "Remove the setting of /photos."}};
@@ -285,8 +286,8 @@ static std::shared_ptr<CommandUsage> keepShowCmd(const std::weak_ptr<CommandUsag
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"show"};
     cmd->effect = CommandEffect::Read;
-    cmd->description = "Show whether a path is kept on this server's disk or only in the bucket, by which setting, how much of "
-                       "it is there now, and why files that are to go are still there. "
+    cmd->description = "Show whether a path is kept on this server's disk, by which setting, and how much of it is there now; in "
+                       "a hybrid vault, how it is stored. "
                        "For a folder it lists the settings below it; for a file, what each of the vault's buckets has of it. "
                        "It sends no request to a bucket.";
     cmd->positionals = {vaultPos, pathPos};
@@ -298,8 +299,8 @@ static std::shared_ptr<CommandUsage> keepShowCmd(const std::weak_ptr<CommandUsag
 static std::shared_ptr<CommandUsage> keepCmd(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"keep"};
-    cmd->description = "Choose what of an S3 vault always stays on this server's disk, and what is only in the "
-                       "bucket. This is about the server: what Vaulthalla Desktop keeps on a Mac is set there.";
+    cmd->description = "Choose what of a cache vault always stays on this server's disk (in a hybrid vault: vh fs store). This is "
+                       "about the server: what Vaulthalla Desktop keeps on a Mac is set there.";
     cmd->subcommands = {keepSetCmd(cmd->weak_from_this()), keepClearCmd(cmd->weak_from_this()),
                         keepShowCmd(cmd->weak_from_this())};
     cmd->examples = {{"vh fs keep set 42 /photos --yes", "Keep /photos on this server's disk."},
@@ -322,8 +323,9 @@ static std::shared_ptr<CommandUsage> freeCmd(const std::weak_ptr<CommandUsage>& 
                        "whole. Without --yes nothing is deleted: it shows what would go, what stays and why. With --yes each "
                        "file is checked against every bucket right before its copy goes, for up to five minutes per run (run "
                        "it again for the rest); a copy no checksum proves is downloaded once first. For vaults with the sync "
-                       "strategy cache, and in others for what is set to be only in the bucket (vh fs bucket-only). Needs the permission to edit the vault. Exit status: 66 not found, 77 permission "
-                       "denied, 1 stopped, or the file has to stay.";
+                       "strategy cache, and in hybrid ones for what is stored in the cloud, which goes by itself too. Needs the "
+                       "permission to edit the vault. Exit status: 66 not found, 77 permission denied, 1 stopped, or the file "
+                       "has to stay.";
     cmd->positionals = {vaultPos, pathPos};
     cmd->optional = {owner, freeConfirm};
     cmd->optional_flags = {freeYes, freeArchivedOk};
@@ -334,29 +336,37 @@ static std::shared_ptr<CommandUsage> freeCmd(const std::weak_ptr<CommandUsage>& 
     return cmd;
 }
 
-static const auto bucketOnlyYes = Flag::Alias("yes", "Set it; without it the command only reports", "yes");
-static const auto bucketOnlyArchivedOk = Flag::Alias(
-    "archived_ok", "Files may go though their only other copies are archived, so opening one needs a paid restore that takes "
-                   "hours. With --yes it also needs --confirm", "archived-ok");
+static const auto storeWhere = Positional::Alias(
+    "where", "disk (on this server and in the bucket) or cloud (in the bucket only); without it the command shows how the path is "
+             "stored, and without a path everything at the top of the vault", "where")
+    .withGen(contract::gen::oneOf({"disk", "cloud"}));
+static const auto storeYes = Flag::Alias("yes", "Set it; without it a command that would remove files from this server or "
+                                                "download any only reports", "yes");
+static const auto storeArchivedOk = Flag::Alias(
+    "archived_ok", "Store it in the cloud though the bucket archives it, so that opening a file takes a paid restore that lasts "
+                   "hours", "archived-ok");
 
-static std::shared_ptr<CommandUsage> bucketOnlyCmd(const std::weak_ptr<CommandUsage>& parent) {
+static std::shared_ptr<CommandUsage> storeCmd(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
-    cmd->aliases = {"bucket-only"};
+    cmd->aliases = {"store"};
     cmd->effect = CommandEffect::Destructive;
-    cmd->description = "Have a file, or everything in a folder, only in the bucket: once every bucket is proven to have a file, its "
-                       "copy leaves this server's disk by itself, now and for what is added later, whatever the vault's sync "
-                       "strategy (with mirror, its conflict policy must be keep_local). The files stay in the vault: opening one "
-                       "downloads it again, and it then stays for a day, or for a week when only archived copies would be left. "
-                       "The nearest setting above a file holds, and the setting stays with the file or folder when that is "
-                       "renamed or moved; vh fs keep clear removes it. Without --yes it shows how much may go, and what stays "
-                       "and why. Needs the permission to edit the vault. Exit status: 66 not found, 77 permission denied, 1 it "
-                       "can't be in this vault, or has to be confirmed.";
-    cmd->positionals = {vaultPos, pathPos};
-    cmd->optional = {owner, freeConfirm};
-    cmd->optional_flags = {bucketOnlyYes, bucketOnlyArchivedOk};
-    cmd->examples = {{"vh fs bucket-only 42 /films", "Show what it would be about."},
-                     {"vh fs bucket-only 42 /films --yes", "Have the files of /films only in the bucket."},
-                     {"vh fs bucket-only 42 /scans --archived-ok --yes --confirm studio", "The same where the bucket archives them."}};
+    cmd->description = "Choose how a file or folder at the top of a hybrid vault is stored: on disk or in the cloud. Everything in "
+                       "a folder is stored as the folder is. cloud: once every bucket is proven to have a file, its copy leaves "
+                       "this server's disk by itself, now and for what is added later. The files stay in the vault: opening one "
+                       "downloads it again, which the provider bills, and it then stays here for a day, or for a week where only "
+                       "archived copies would be left. disk: everything is here, and in the bucket too; what isn't here is "
+                       "downloaded, for up to five minutes per run (run it again for the rest). On / it sets how files and "
+                       "folders that are added at the top later are stored. Without --yes it shows what it is about and what it "
+                       "costs. For vaults with the sync strategy hybrid (vh vault sync hybrid). Needs the permission to edit the "
+                       "vault and, to download, the vault's sync trigger permission. Exit status: 66 not found, 77 permission "
+                       "denied, 1 it can't be done in this vault, needs --archived-ok, doesn't fit, or a file failed.";
+    cmd->positionals = {vaultPos, pathPos, storeWhere};
+    cmd->optional = {owner};
+    cmd->optional_flags = {storeYes, storeArchivedOk};
+    cmd->examples = {{"vh fs store 42", "Show how everything at the top of vault 42 is stored."},
+                     {"vh fs store 42 /films cloud --yes", "Store /films in the cloud."},
+                     {"vh fs store 42 /films disk --yes", "Store /films on disk again, and download it."},
+                     {"vh fs store 42 / cloud --yes", "Store what is added at the top of the vault from now on in the cloud."}};
     return cmd;
 }
 
@@ -368,7 +378,7 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
     cmd->subcommands = {lsCmd(cmd->weak_from_this()), getCmd(cmd->weak_from_this()), putCmd(cmd->weak_from_this()),
                         mkdirCmd(cmd->weak_from_this()), mvCmd(cmd->weak_from_this()), rmCmd(cmd->weak_from_this()),
                         restoreCmd(cmd->weak_from_this()), tierCmd(cmd->weak_from_this()),
-                        keepCmd(cmd->weak_from_this()), bucketOnlyCmd(cmd->weak_from_this()),
+                        keepCmd(cmd->weak_from_this()), storeCmd(cmd->weak_from_this()),
                         freeCmd(cmd->weak_from_this())};
     cmd->examples = {
         {"vh fs ls 42 /", "List the top of vault 42."},

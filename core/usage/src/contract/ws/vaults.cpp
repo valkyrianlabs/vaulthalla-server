@@ -22,7 +22,7 @@ WsField vaultSyncPatch() {
                                       alt({"string"}).desc("Interval text: \"15m\", \"1h 30m\", \"1d\".")})
                        .desc("How often the vault syncs (clamped to the minimum)."),
                    boolean("enabled").opt(),
-                   str("strategy").opt().oneOf({"cache", "sync", "mirror"}).desc("S3 vaults only."),
+                   str("strategy").opt().oneOf({"hybrid", "cache", "sync", "mirror"}).desc("S3 vaults only."),
                    str("conflict_policy")
                        .opt()
                        .oneOf({"overwrite", "keep_both", "ask", "keep_local", "keep_remote", "keep_newest"})
@@ -80,7 +80,10 @@ std::vector<std::string> remoteRefusals() {
 // Of an update: a client that doesn't know a vault may have several buckets changes "the" bucket.
 std::vector<std::string> updateRefusals() {
     auto out = capabilityRefusals();
-    out.emplace_back("remote_required");
+    // The strategy hybrid (sync.hybrid.review), and the way out of it.
+    for (const auto* code : {"hybrid_conflicts", "hybrid_files_in_cloud", "hybrid_needs_review", "hybrid_unavailable",
+                             "remote_required", "vault_replicated"})
+        out.emplace_back(code);
     return out;
 }
 

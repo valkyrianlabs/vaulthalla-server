@@ -144,7 +144,7 @@ void Mover::runLoop() {
         try {
             if (Clock::now() >= everyone) {
                 everyone = Clock::now() + kEvery;
-                const auto all = db::query::fs::LocalSpace::vaultsWithBucketOnly();
+                const auto all = db::query::fs::LocalSpace::vaultsWithCloud();
                 std::scoped_lock lock(mutex_);
                 for (const auto id : all) queue(id);
                 std::erase_if(last_, [&](const auto& v) { return std::ranges::find(all, v.first) == all.end(); });

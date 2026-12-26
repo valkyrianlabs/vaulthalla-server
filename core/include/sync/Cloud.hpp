@@ -69,6 +69,13 @@ namespace vh::sync {
         // Those missing ones, by file id: recorded by planPass() (table file_lost), for whoever has to be told.
         std::unordered_map<uint32_t, db::query::fs::LocalSpace::Lost> lostFiles;
 
+        // What a one-way pass found in its bucket that somebody else did there (Planner, planOneWay).
+        struct OneWayTally {
+            uint64_t put_back{};   // files sent again over a change or a deletion
+            uint64_t removed{};    // objects to delete that no file here put there
+            uint64_t held{};       // objects left as they are until somebody confirms (RemotePolicy::MirrorHold)
+        } oneWay;
+
         struct OpaqueTally {
             uint64_t orphans{};
             uint64_t foreign_ignored{};
@@ -175,7 +182,12 @@ namespace vh::sync {
         void loadRemovedKeys();
         // opaque_v1: re-keys localMap and s3Map by object key and binds remote rows to their files (see `opaque`).
         void keyByObjectUid();
+        // opaque_v1 rows a full listing left without a generation, for objects proven to be a file's current content: the
+        // index says so again, and the manifest published next names them. Without that nothing but this server's own
+        // database could tell which content an object holds.
+        void regainGenerations();
         // opaque_v1: foreign keys of a listing or an event scope, reported or imported (see `opaque`).
+        void endIdleMirrorHold();
         void handleForeignObjects(const std::vector<std::string>& keys);
 
         void clearBins();

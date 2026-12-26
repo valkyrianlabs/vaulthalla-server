@@ -16,13 +16,13 @@
 
 namespace vh::vault::local_space {
 
-// Files of a vault that are set to go and stay for a reason that doesn't end by itself.
+// Files of a vault that are stored in the cloud and stay here for a reason that doesn't end by itself.
 struct Stuck {
     uint32_t vault_id{};
     Stays stays;
 };
 
-// Takes the files set to "Only in the bucket" off this server's disk (moveOut()): the runtime service "LocalSpaceMover". It
+// Takes the files that are stored in the cloud off this server's disk (moveOut()): the runtime service "LocalSpaceMover". It
 // has one thread for the whole server and reads one file at a time, slowly, so that it never competes with what people
 // wait for. A vault gets a turn when something changed (wake(): a pass ended or recorded finished uploads, a setting was
 // given), when the server starts, and every kEvery; a turn that ends with files left goes to the end of the line.
@@ -43,7 +43,7 @@ public:
     // remember it.
     void wake(uint32_t vaultId);
 
-    // One turn, on the calling thread: what the service does. nullopt: nothing in the vault has the setting.
+    // One turn, on the calling thread: what the service does. nullopt: the vault stores nothing in the cloud.
     std::optional<MoveOut> turn(uint32_t vaultId, std::chrono::seconds time = kTurn);
 
     // What the vault's last turn found since the server started.

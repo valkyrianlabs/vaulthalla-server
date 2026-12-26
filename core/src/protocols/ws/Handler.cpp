@@ -405,7 +405,7 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.entry.copy", &handler::fs::Storage::copy);
     r->registerPayload("fs.entry.duplicate.check", &handler::fs::Storage::checkDuplicate);
     r->registerPayload("fs.keep.set", &handler::fs::Local::keepSet);
-    r->registerPayload("fs.bucket_only.set", &handler::fs::Local::bucketOnlySet);
+    r->registerPayload("fs.store.set", &handler::fs::Local::storeSet);
     r->registerPayload("fs.keep.clear", &handler::fs::Local::keepClear);
     r->registerPayload("fs.keep.show", &handler::fs::Local::keepShow);
     r->registerPayload("fs.free", &handler::fs::Local::free);
@@ -604,6 +604,10 @@ void Handler::registerSyncConflictHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("sync.progress.get", &handler::SyncProgress::get);
     r->registerPayload("sync.progress.subscribe", &handler::SyncProgress::subscribe);
     r->registerPayload("sync.progress.unsubscribe", &handler::SyncProgress::unsubscribe);
+    r->registerPayload("sync.hybrid.review", &handler::SyncProgress::hybridReview);
+    r->registerPayload("sync.hybrid.convert", &handler::SyncProgress::hybridConvert);
+    r->registerPayload("sync.mirror.review", &handler::SyncProgress::mirrorReview);
+    r->registerPayload("sync.mirror.confirm", &handler::SyncProgress::mirrorConfirm);
     r->registerPayload("sync.parity.get", &handler::SyncProgress::parity);
     r->registerPayload("sync.parity.missing", &handler::SyncProgress::missing);
 }

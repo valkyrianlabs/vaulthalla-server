@@ -216,6 +216,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
             const bool opaque = engine->opaqueLayout();
             if (opaque && vl::vaultfmt::keys::classify(objectKey) == vl::vaultfmt::keys::KeyClass::Foreign) {
                 const bool import = sub && sub->foreign_objects == amodel::ForeignObjects::Import &&
+                                    !engine->remote_policy()->serverDecides() &&   // it takes nothing over
                                     std::ranges::any_of(group, [](const auto* r) { return r->kind == amodel::InboxKind::Created; });
                 if (import) {
                     db::query::upstream::Inbox::markApplied(groupIds, amodel::InboxOrigin::External);

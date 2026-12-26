@@ -13,15 +13,15 @@
 
 namespace vh::db::query::fs {
 
-// What stays on this server's disk (migrations 205 and 210; design/storage/several-buckets.md §5): the settings of files and
-// folders, when files were last used, a vault's limit, and the files that are nowhere any more. Trusted primitives:
-// ops::fs::local and ops::vaults check and audit.
+// What stays on this server's disk (migrations 205 and 211; design/storage/several-buckets.md §5): the settings of files and
+// folders, where a hybrid vault's top-level entries are stored (.claude/context/hybrid-vaults.md), when files were last used, a
+// vault's limit, and the files that are nowhere any more. Trusted primitives: ops::fs::local and ops::vaults check and audit.
 class LocalSpace {
 public:
     enum class Setting {
-        Vault,        // as the vault does: set below a folder that says otherwise
-        Keep,
-        BucketOnly
+        Vault,   // a cache vault: it may be freed; set below a folder that is kept
+        Keep,    // a cache vault: "Keep on server"; a hybrid one: stored on disk
+        Cloud    // a hybrid vault: stored in the cloud only
     };
     // Somebody agreed that files go though their only other copies are archived.
     struct ArchivedOk {
@@ -32,18 +32,39 @@ public:
         uint32_t entry_id{};
         std::filesystem::path path;   // in the vault, as it is now
         Setting setting{Setting::Keep};
-        std::optional<ArchivedOk> archived_ok{};   // BucketOnly only
+        std::optional<ArchivedOk> archived_ok{};   // Cloud only
     };
+    // Those that mean something in the vault: of a hybrid one its root's and its top-level entries', of others none in Cloud.
     [[nodiscard]] static std::vector<Pin> pins(uint32_t vaultId);
     // False: the entry is gone. `archivedOkBy`: this account agrees now; none leaves nothing of what was agreed before.
     [[nodiscard]] static bool setPin(uint32_t vaultId, uint32_t entryId, Setting setting,
                                      std::optional<uint32_t> archivedOkBy = std::nullopt);
     static void clearPin(uint32_t entryId);
-    // The live vaults with a file or folder that is set to BucketOnly.
-    [[nodiscard]] static std::vector<uint32_t> vaultsWithBucketOnly();
-    // The vault has no bucket any more: what was only to be there isn't, and a bucket it gets later starts without. What was
+
+    // Hybrid vaults. What new top-level entries start with is the root's setting. Changing it changes no entry that is there:
+    // those without a setting of their own get what held for them.
+    static void setDefault(uint32_t vaultId, Setting setting, std::optional<uint32_t> archivedOkBy = std::nullopt);
+    // An entry is about to move within its vault, and has moved, in the same transaction: what comes to the top level stays
+    // stored as it was, and what goes below another entry is stored as that one is. nullopt: the vault isn't hybrid.
+    struct Moving {
+        bool top{};
+        Setting setting{Setting::Vault};
+        std::optional<int64_t> archived_ok_at{};
+        std::optional<uint32_t> archived_ok_by{};
+    };
+    [[nodiscard]] static std::optional<Moving> beforeMove(pqxx::work& txn, uint32_t vaultId, uint32_t entryId);
+    // `replaced`: it took a file's place, and that one's setting (passPin).
+    static void afterMove(pqxx::work& txn, uint32_t entryId, const Moving& was, bool replaced);
+    // The vault becomes hybrid: these are its settings, and no others, nor a limit. `inCloud`: entry ids; the rest is on disk.
+    static void becomeHybrid(pqxx::work& txn, uint32_t vaultId, const std::vector<uint32_t>& inCloud,
+                             std::optional<uint32_t> archivedOkBy);
+    // It stops being one: `kept` (it becomes a cache) keeps on this server what was stored on its disk.
+    static void leaveHybrid(pqxx::work& txn, uint32_t vaultId, bool kept);
+    // The live hybrid vaults that store something in the cloud.
+    [[nodiscard]] static std::vector<uint32_t> vaultsWithCloud();
+    // The vault has no bucket any more: nothing is stored in the cloud, and a bucket it gets later starts without. What was
     // recorded as lost is about that bucket too.
-    static void dropBucketOnly(pqxx::work& txn, uint32_t vaultId);
+    static void dropCloud(pqxx::work& txn, uint32_t vaultId);
     // An editor saves by renaming a new file over the old one: the new one takes the old one's setting unless it has one.
     static void passPin(pqxx::work& txn, uint32_t fromEntry, uint32_t toEntry);
 

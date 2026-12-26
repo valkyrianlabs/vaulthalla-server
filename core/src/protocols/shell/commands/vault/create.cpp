@@ -33,11 +33,14 @@ using namespace vh::protocols::shell;
 
 static constexpr const auto* SYNC_STRATEGY_HELP = R"(
 Sync Strategy Options:
-  cache  - Local cache of S3 bucket. Changes are uploaded to S3 on demand.
-           Downloads are served from cache if available, otherwise fetched from S3.
+  hybrid - Each file and folder at the top of the vault is stored on disk (here and in S3) or in the cloud
+           (in S3 only), as you choose with `vh fs store`. New ones start on disk. This server decides:
+           what somebody else changes in S3 is not taken over. Needs upstream encryption.
+  cache  - S3 holds every file, and this server's disk those that are used or kept: others may be freed and are
+           downloaded again when somebody opens them. Changes in S3 are taken over.
   sync   - Two-way sync between local and S3. Changes in either location are propagated
            to the other during sync operations.
-  mirror - One-way mirror of local to S3. Local changes are uploaded to S3,
+  mirror - Everything is on this server and in S3. Local changes are uploaded to S3,
            but changes in S3 are not downloaded locally.
 
 )";
@@ -198,23 +201,25 @@ namespace vh::protocols::shell::commands::vault {
             const auto& strategyDefault = remoteDefaults.default_remote_sync_strategy;
             const auto& conflictDefault = remoteDefaults.default_remote_conflict_policy;
             auto strategyStr = io->prompt(
-                "Enter sync strategy (cache/sync/mirror) [" + strategyDefault + "] --help for details:", strategyDefault);
+                "Enter sync strategy (hybrid/cache/sync/mirror) [" + strategyDefault + "] --help for details:", strategyDefault);
             while (isHelp(strategyStr)) {
                 io->print(SYNC_STRATEGY_HELP);
-                strategyStr = io->prompt("Enter sync strategy (cache/sync/mirror) [" + strategyDefault + "]:", strategyDefault);
+                strategyStr = io->prompt("Enter sync strategy (hybrid/cache/sync/mirror) [" + strategyDefault + "]:", strategyDefault);
             }
             req.sync.strategy = strategyStr;
 
-            auto conflictStr = io->prompt(
-                "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault +
-                "] --help for details:", conflictDefault);
-            while (isHelp(conflictStr)) {
-                io->print(REMOTE_CONFLICT_POLICY_HELP);
-                conflictStr = io->prompt(
-                    "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault + "]:",
-                    conflictDefault);
+            if (strategyStr != "mirror" && strategyStr != "hybrid") {   // they go one way: there is nothing to decide
+                auto conflictStr = io->prompt(
+                    "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault +
+                    "] --help for details:", conflictDefault);
+                while (isHelp(conflictStr)) {
+                    io->print(REMOTE_CONFLICT_POLICY_HELP);
+                    conflictStr = io->prompt(
+                        "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault + "]:",
+                        conflictDefault);
+                }
+                req.sync.conflict_policy = conflictStr;
             }
-            req.sync.conflict_policy = conflictStr;
             s3.encrypt_upstream = io->confirm("Enable upstream encryption? (yes/no) [yes]", false);
             req.s3 = s3;
             req.pricing_source = pricingSourceAnswer(call);

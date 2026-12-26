@@ -1,15 +1,16 @@
-"""A folder that is only in the bucket, in a mirror whose bucket archives everything (vault/LocalSpaceMover.hpp).
+"""A hybrid vault whose bucket archives everything (vault/LocalSpaceMover.hpp, ops/Hybrid.hpp).
 
-    sudo tools/harness/vhh.sh drill bucket-only --build build
+    sudo tools/harness/vhh.sh drill hybrid --build build
 
-One vault, strategy `mirror`, conflict policy `keep_local`, tier `deep_archive`, on the harness's own bucket. Two folders stay
-on this server's disk, two are set to "Only in the bucket". The daemon is killed three times while files leave, wherever that
-hits it, and starts again.
+One vault with the tier `deep_archive` on the harness's own bucket: a mirror first, then hybrid. Two folders are stored on disk,
+two in the cloud. The daemon is killed three times while files leave, wherever that hits it, and starts again.
 
-Pass criteria: nothing goes before somebody agreed that archived copies are enough; the files of the two folders leave the disk
-by themselves, also those that come later, and the others stay; no object is deleted, sent again or downloaded through all of
-it; every file has its bytes, here or in the bucket, after each kill; a freed file opens again after its restore, with the same
-bytes, and stays then; an object that is gone from the bucket is reported by name.
+Pass criteria: becoming hybrid sends, deletes and moves nothing; nothing goes before somebody agreed that archived copies are
+enough; the files of the two folders leave the disk by themselves, also those that come later, and the others stay; no object is
+deleted, sent again or downloaded through all of it; every file has its bytes, here or in the bucket, after each kill; the vault
+can't become a mirror while files are in the cloud only; a freed file opens again after its restore, with the same bytes, and
+stays then; what somebody writes over an object or deletes in the bucket never replaces or removes a file, and an object that is
+gone is reported by name.
 """
 from __future__ import annotations
 
@@ -71,7 +72,7 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
     report = Report()
     run_id = time.strftime("%Y%m%dT%H%M%S") + "_" + secrets.token_hex(3)
     admin = os.environ.get("SUDO_USER") or "coop"
-    private = Path(f"/tmp/vhh_bucketonly_{run_id}")
+    private = Path(f"/tmp/vhh_hybrid_{run_id}")
     private.mkdir(mode=0o700)
     pw = pwd.getpwnam(admin)
     os.chown(private, pw.pw_uid, pw.pw_gid)
@@ -84,7 +85,7 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
         name = f"vh-test-drill-{secrets.token_hex(4)}"
         s3.create_bucket(name, None)
         bucket = Bucket(name, s3, s3.endpoint, "AKIAVHHDRILL", secrets.token_hex(16), "aws", "us-east-1")
-        inst = Instance(build, run_id=f"bucketonlydrill_{run_id}", own_tpm=True)
+        inst = Instance(build, run_id=f"hybriddrill_{run_id}", own_tpm=True)
         inst.start()
         node = Node(inst, admin, private)
         code, said = node.frame(["api-key", "create", "drill", "--access", bucket.access, "--secret", bucket.secret,
@@ -93,8 +94,9 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
             raise DrillError(f"api-key create failed ({code}): {said[-300:]}")
         vid = vault_id_of(node.vh("vault", "create", VAULT, "--s3", "--api-key", "drill", "--bucket", bucket.name,
                                   "--storage-tier", "deep_archive").stdout)
-        node.vh("vault", "sync", "set", str(vid), "--sync-strategy", "mirror", "--on-sync-conflict", "keep_local",
-                "--s3-budget-preset", "unlimited")
+        info = node.vh("vault", "sync", "info", str(vid)).stdout.lower()
+        report.check("a new bucket vault is hybrid", "hybrid" in info, info[-600:])
+        node.vh("vault", "sync", "set", str(vid), "--sync-strategy", "mirror", "--s3-budget-preset", "unlimited")
         disk = Disk(node, vid)
         staging = private / "staging"
         sums: dict[str, str] = {}
@@ -127,11 +129,18 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
         report.check("everything is in the bucket, archived", len(sent) == len(sums) and all(
             s3.current(bucket.name, k).storage_class == "DEEP_ARCHIVE" for k in sent), f"{len(sent)} of {len(sums)}")
 
+        # ---- a mirror becomes hybrid
+        s3.clear_requests()
+        node.vh("vault", "sync", "hybrid", str(vid), "--yes")
+        node.sync(vid)
+        report.check("becoming hybrid moves nothing", objects() == sent and all(disk.here(f"/{f}") > 0 for f in (*AWAY, *HERE))
+                     and not [r for r in s3.requests() if r["key"].startswith("o/") and r["method"] in ("GET", "PUT", "DELETE")])
+
         # ---- the agreement
-        refused = node.vh("fs", "bucket-only", str(vid), "/Scans", "--yes", check=False)
+        refused = node.vh("fs", "store", str(vid), "/Scans", "cloud", "--yes", check=False)
         report.check("an archive needs the agreement", refused.returncode != 0 and "archived" in refused.stdout + refused.stderr,
                      (refused.stdout + refused.stderr)[-300:])
-        shown = node.vh("fs", "bucket-only", str(vid), "/Scans").stdout
+        shown = node.vh("fs", "store", str(vid), "/Scans", "cloud").stdout
         summary["shown"] = shown
         time.sleep(3)
         report.check("nothing went without it", disk.here("/Scans") == 26 and len(disk.sizes()) >= len(sums), shown[-600:])
@@ -139,7 +148,7 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
         # ---- they leave, and the daemon is killed meanwhile
         s3.clear_requests()
         for folder in AWAY:
-            node.vh("fs", "bucket-only", str(vid), f"/{folder}", "--archived-ok", "--yes", "--confirm", VAULT)
+            node.vh("fs", "store", str(vid), f"/{folder}", "cloud", "--archived-ok", "--yes")
         kills = []
         for _ in range(3):
             before = len(disk.sizes())
@@ -178,6 +187,10 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
                      and not {r["key"] for r in log if r["method"] == "PUT"} & set(sent),
                      json.dumps([r for r in log if r["method"] in ("GET", "DELETE")][:3]))
 
+        back = node.vh("vault", "sync", "set", str(vid), "--sync-strategy", "mirror", check=False)
+        report.check("it can't become a mirror while files are in the cloud only",
+                     back.returncode != 0 and "/Scans" in back.stdout + back.stderr, (back.stdout + back.stderr)[-400:])
+
         # ---- opening one again
         one = "Scans/first 03.bin"
         early = node.sh(f"cat 'MNT/{VAULT.lower()}/{one}' > /dev/null && echo read || echo refused", timeout=60).stdout.strip()
@@ -193,10 +206,13 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
                 if node.sh(f"sha256sum 'MNT/{VAULT.lower()}/{file}'").stdout.split()[0] != sums[file]:
                     report.check("the files that stayed are whole", False, file)
 
-        # ---- one is gone from the bucket
+        # ---- somebody else changes the bucket
         report.check("nothing is reported lost", "neither here" not in node.vh("fs", "keep", "show", str(vid), "/").stdout)
+        on_disk = [k for k in sent if 2 * MB < len(s3.current(bucket.name, k).body) < 5 * MB]   # Projects and Photos
+        for n, key in enumerate(on_disk):
+            bucket.admin("put", b"somebody else's", key=key) if n % 2 else bucket.admin("purge", b"x", key=key)
         for key in sent:
-            if s3.current(bucket.name, key) and len(s3.current(bucket.name, key).body) > 39 * MB:
+            if (v := s3.current(bucket.name, key)) and len(v.body) > 39 * MB:
                 bucket.admin("purge", b"x", key=key)
         node.vh("vault", "sync", "reconcile", str(vid), "--allow-list-scan")
         node.vh("vault", "sync", str(vid))   # the listing renews the index, the pass after it compares
@@ -207,6 +223,15 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
             text = node.vh("fs", "keep", "show", str(vid), "/").stdout
         summary["lost"] = text
         report.check("objects that are gone are reported by the files' names", "first 00.bin" in text, text[-600:])
+        node.sync(vid)
+        report.check("what is on disk is sent again over what was changed or deleted",
+                     all((v := s3.current(bucket.name, k)) and len(v.body) > 2 * MB for k in on_disk), f"{len(on_disk)} objects")
+        report.check("and its files are as they were", all(
+            node.sh(f"sha256sum 'MNT/{VAULT.lower()}/{f}'").stdout.split()[0] == sums[f] for f in sums if f.startswith(HERE)))
+        report.check("no conflict comes of it", "no open" in (said := node.vh("sync", "resolve", "--list").stdout.lower())
+                     or not said.strip(), said[-300:])
+        listed = node.sh(f"ls 'MNT/{VAULT.lower()}/Scans' | wc -l").stdout.strip()
+        report.check("a file whose object is gone stays listed", listed == "28", listed)
     except (DrillError, KeyboardInterrupt) as e:
         report.check("drill completed", False, str(e) or type(e).__name__)
     finally:

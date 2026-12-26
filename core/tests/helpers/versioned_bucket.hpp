@@ -1368,7 +1368,8 @@ inline CloudVault makeCloudVault(const std::shared_ptr<rbac::identities::User>& 
     const auto created = ops::vaults::create(owner, {.name = prefix + "_vault_" + vh::test::uniqueTag('c'),
                                                      .type = vault::model::VaultType::S3,
                                                      .s3 = ops::vaults::S3Spec{.api_key_id = keyId,
-                                                                               .bucket = v.bucketName}});
+                                                                               .bucket = v.bucketName},
+                                                     .sync = {.strategy = "cache"}});
     if (opaque)
         db::Transactions::exec("makeCloudVault::opaque", [&](pqxx::work& txn) {
             txn.exec("UPDATE s3 SET storage_layout = 'opaque_v1' WHERE vault_id = $1", pqxx::params{created->id});

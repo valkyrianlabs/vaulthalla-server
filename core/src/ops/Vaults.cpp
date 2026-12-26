@@ -1,5 +1,7 @@
 #include "mirror/start/Guard.hpp"
 #include "vault/Remotes.hpp"
+#include "ops/Hybrid.hpp"
+#include "ops/MirrorDirection.hpp"
 #include "ops/Vaults.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/CloudStorage.hpp"
@@ -141,19 +143,19 @@ std::optional<std::string> normalizedTier(const unsigned int keyId, const std::o
     return tier.normalized_id;
 }
 
-// A replicated vault refuses the mirror strategy: it deletes remote objects its database doesn't hold, the other
-// writers' among them (design/cloud/mirrors.md).
-void refuseMirrorOnReplica(const unsigned int vaultId, const SyncPatch& patch) {
+// A replicated vault refuses the strategies where this server alone decides what is in the bucket, the other writers' objects
+// included (design/cloud/mirrors.md).
+void refuseOneWayOnReplica(const unsigned int vaultId, const SyncPatch& patch) {
     if (!patch.strategy) return;
-    bool mirror = false;
+    bool oneWay = false;
     try {
-        mirror = sync::model::strategyFromString(*patch.strategy) == sync::model::RemotePolicy::Strategy::Mirror;
+        oneWay = sync::model::RemotePolicy::serverDecides(sync::model::strategyFromString(*patch.strategy));
     } catch (const std::exception&) {
         return;   // applySync says why
     }
-    if (mirror)
-        sync::replicas::refuseIfReplicated(vaultId, "the mirror sync strategy",
-                                           "use sync or cache; mirror deletes the other writers' objects");
+    if (oneWay)
+        sync::replicas::refuseIfReplicated(vaultId, "the sync strategy " + *patch.strategy,
+                                           "use sync or cache; " + *patch.strategy + " replaces what the other writers put there");
 }
 
 void applySync(sync::model::Policy& policy, const VaultType type, const SyncPatch& patch) {
@@ -194,14 +196,43 @@ void applySync(sync::model::Policy& policy, const VaultType type, const SyncPatc
     policy.rehash_config();
 }
 
-void requirePolicyForRemotes(const unsigned int vaultId, const sync::model::Policy& policy) {
-    if (vault::remotes::policyAllowsSeveral(policy)) return;
-    vault::remotes::requireSingle(vaultId, "a mirror with another conflict policy than keep_local");
-    // The same for a bucket that was added later and is the only one now: until it is full it lacks files.
-    const auto s3 = std::dynamic_pointer_cast<S3Vault>(db::query::vault::Vault::getVault(vaultId));
-    if (s3 && !s3->remotes.empty() && !s3->remotes.front().active_at)
-        throw Conflict("the vault's bucket is still being filled, and a mirror whose bucket wins deletes the files it lacks: "
-                       "choose keep_local, or wait until it is active (vh vault remote list)");
+// What a policy is after a change where one way holds (RemotePolicy::serverDecides()): it has no conflict policy, and a vault
+// that becomes a mirror asks before it changes what somebody else put into its bucket. (One that becomes hybrid is refused
+// then: ops/Hybrid.hpp.) `before` is null for a new vault.
+void settleDirection(const unsigned int vaultId, const sync::model::Policy* before, sync::model::Policy& after,
+                     const SyncPatch& patch) {
+    using Remote = sync::model::RemotePolicy;
+    using Conflicts = Remote::ConflictPolicy;
+    auto* policy = dynamic_cast<Remote*>(&after);
+    if (!policy) return;
+    const auto* was = dynamic_cast<const Remote*>(before);
+    const bool wasOneWay = was && was->serverDecides();
+    if (!policy->serverDecides()) {
+        policy->mirror_hold = Remote::MirrorHold::None;
+        // Both sides count again, and what a mirror had says nothing about that.
+        if (wasOneWay && !patch.conflict_policy)
+            policy->conflict_policy =
+                sync::model::rsConflictPolicyFromString(vh::config::Registry::get().vaults.s3.default_remote_conflict_policy);
+        policy->rehash_config();
+        return;
+    }
+    if (patch.conflict_policy && (wasOneWay ? policy->conflict_policy != Conflicts::KeepLocal
+                                            : policy->conflict_policy == Conflicts::KeepRemote))
+        throw Invalid("the strategy " + to_string(policy->strategy) + " has no conflict policy: it goes one way, from this server "
+                      "to the bucket, so " +
+                      to_string(policy->conflict_policy) + " has no meaning for it. Use the strategy sync or cache to take "
+                      "changes from the bucket");
+    if (wasOneWay) {
+        policy->conflict_policy = was->conflict_policy;   // what it was while it waits
+        policy->mirror_hold = was->mirror_hold;
+    } else {
+        policy->conflict_policy = Conflicts::KeepLocal;
+        policy->mirror_hold = before && policy->strategy == Remote::Strategy::Mirror
+                                  ? mirror_direction::holdFor(std::dynamic_pointer_cast<storage::CloudEngine>(
+                                           runtime::Deps::get().storageManager->getEngine(vaultId)))
+                                     : Remote::MirrorHold::None;
+    }
+    policy->rehash_config();
 }
 
 // A new vault's policy before the caller's settings: S3 vaults start from the operator's vaults.s3.* defaults, so
@@ -430,6 +461,17 @@ VaultPtr create(const Actor& actor, const Create& req) {
 
     auto policy = freshPolicy(req.type);
     applySync(*policy, req.type, req.sync);
+    if (const auto remote = std::dynamic_pointer_cast<sync::model::RemotePolicy>(policy);
+        remote && remote->strategy == sync::model::RemotePolicy::Strategy::Hybrid &&
+        vault::model::layoutForNewVault(std::static_pointer_cast<S3Vault>(vault)->encrypt_upstream) !=
+            vault::model::StorageLayout::OpaqueV1) {
+        if (req.sync.strategy)
+            throw Invalid("the strategy hybrid needs upstream encryption: without it the files lie in the bucket under their own "
+                          "names, where other programs can change or delete them");
+        remote->strategy = sync::model::RemotePolicy::Strategy::Cache;   // the operator's default doesn't fit
+        remote->rehash_config();
+    }
+    settleDirection(0, nullptr, *policy, req.sync);
 
     // Provisioning (#237) runs after every check that can refuse without touching the provider, and is compensated if
     // anything after it fails: a bucket this attempt created is deleted only while empty, an adoption is released.
@@ -454,6 +496,12 @@ VaultPtr create(const Actor& actor, const Create& req) {
                 const bool accepted = req.accept_waiver || (ticket.active() && ticket.mode == upstream::BucketMode::Adopt);
                 if (!accepted) throw NeedsConfirmation("encryption_waiver", waiverTextFor(*s3));
                 needsWaiver = s3;
+                // Under readable names a mirror would delete what is in the bucket: only once somebody has seen the list.
+                if (const auto remote = std::dynamic_pointer_cast<sync::model::RemotePolicy>(policy);
+                    remote && remote->serverDecides() && !s3->encrypt_upstream) {
+                    remote->mirror_hold = sync::model::RemotePolicy::MirrorHold::Bucket;
+                    remote->rehash_config();
+                }
             }
             probe = vault_capability::probeBinding(
                 s3->onlyRemote().api_key_id, s3->onlyRemote().bucket,
@@ -589,15 +637,16 @@ VaultPtr update(const Actor& actor, const Update& req) {
         if (bucketHoldsData(*s3) && !req.accept_waiver) throw NeedsConfirmation("encryption_waiver", waiverTextFor(*s3));
     }
 
-    PolicyPtr newPolicy;
+    PolicyPtr policyBefore, newPolicy;
     if (!req.sync.empty()) {
         if (!rbac::resolver::Vault::has<SyncConfigPerm>({.user = actor, .permission = SyncConfigPerm::Edit,
                                                         .vault_id = existing->id}))
             throw Denied("you do not have permission to change this vault's sync settings");
-        newPolicy = copyPolicy(currentPolicy(existing->id), existing->type);
-        refuseMirrorOnReplica(existing->id, req.sync);
+        policyBefore = currentPolicy(existing->id);
+        newPolicy = copyPolicy(policyBefore, existing->type);
+        refuseOneWayOnReplica(existing->id, req.sync);
         applySync(*newPolicy, existing->type, req.sync);
-        requirePolicyForRemotes(existing->id, *newPolicy);
+        settleDirection(existing->id, policyBefore.get(), *newPolicy, req.sync);
     }
 
     const auto limitNow = db::query::fs::LocalSpace::limit(existing->id);   // none for a vault without a bucket
@@ -615,12 +664,13 @@ VaultPtr update(const Actor& actor, const Update& req) {
         const auto& remote = s3->firstRemote();
         const auto& was = before->firstRemote();
         rebound = remote.api_key_id != was.api_key_id || remote.bucket != was.bucket;
+        if (remote.bucket != was.bucket) hybrid::refuseLeavingBucket(existing->id);
         if (rebound)
             probe = vault_capability::probeBinding(remote.api_key_id, remote.bucket,
                                                    before->storage_layout == vault::model::StorageLayout::OpaqueV1);
     }
 
-    if (newPolicy) db::query::vault::Vault::updateVaultSync(newPolicy, existing->type);
+    if (newPolicy) hybrid::writePolicy(existing->id, existing->type, *policyBefore, newPolicy);
     runtime::Deps::get().storageManager->updateVault(staged);
     if (rebound) vault_capability::record(existing->id, probe);
     if (encryptionChanged) recordWaiver(actor, std::static_pointer_cast<S3Vault>(staged));
@@ -1057,11 +1107,12 @@ PolicyPtr updateSync(const Actor& actor, const unsigned int vaultId, const SyncP
     if (patch.empty()) throw Invalid("no sync settings to change");
     vh::mirror::access::refuseIfHeld(vaultId, "vault.sync.update");   // a copy's settings are its core's
 
-    auto policy = copyPolicy(currentPolicy(vaultId), vault->type);
-    refuseMirrorOnReplica(vaultId, patch);
+    const auto before = currentPolicy(vaultId);
+    auto policy = copyPolicy(before, vault->type);
+    refuseOneWayOnReplica(vaultId, patch);
     applySync(*policy, vault->type, patch);
-    requirePolicyForRemotes(vaultId, *policy);
-    db::query::vault::Vault::updateVaultSync(policy, vault->type);
+    settleDirection(vaultId, before.get(), *policy, patch);
+    hybrid::writePolicy(vaultId, vault->type, *before, policy);
     pushSyncToEngine(vaultId, policy);
     return policy;
 }

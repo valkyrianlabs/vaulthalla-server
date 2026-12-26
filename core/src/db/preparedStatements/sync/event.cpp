@@ -90,7 +90,10 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 divergence_detected,
                 local_state_hash,
                 remote_state_hash,
-                config_hash
+                config_hash,
+                bucket_put_back,
+                bucket_removed,
+                bucket_held
             )
             VALUES
             (
@@ -145,7 +148,10 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 COALESCE($49, FALSE),
                 $50,
                 $51,
-                $52
+                $52,
+                COALESCE($53::bigint, 0),
+                COALESCE($54::bigint, 0),
+                COALESCE($55::bigint, 0)
             )
             ON CONFLICT (vault_id, run_uuid)
             DO UPDATE SET
@@ -198,6 +204,9 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 divergence_detected  = EXCLUDED.divergence_detected,
                 local_state_hash     = EXCLUDED.local_state_hash,
                 remote_state_hash    = EXCLUDED.remote_state_hash,
+                bucket_put_back      = EXCLUDED.bucket_put_back,
+                bucket_removed       = EXCLUDED.bucket_removed,
+                bucket_held          = EXCLUDED.bucket_held,
                 config_hash          = EXCLUDED.config_hash
             RETURNING id, run_uuid;
         )SQL"

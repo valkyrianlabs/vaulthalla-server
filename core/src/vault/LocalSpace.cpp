@@ -201,6 +201,7 @@ std::string_view code(const Why why) {
     using enum Why;
     switch (why) {
     case NotCache: return "not_cache";
+    case OnDisk: return "stored_on_disk";
     case ReadableNames: return "readable_names";
     case Mirrored: return "mirrored";
     case Versioned: return "local_versioning";
@@ -236,8 +237,8 @@ std::string text(const Stay& stay) {
     using enum Why;
     const auto bucket = stay.bucket.empty() ? std::string("a bucket") : "bucket " + stay.bucket;
     switch (stay.why) {
-    case NotCache: return "the vault keeps its files on this server's disk (its sync strategy isn't cache), but for those set to "
-                          "\"Only in the bucket\"";
+    case NotCache: return "the vault keeps every file on this server's disk (its sync strategy isn't cache)";
+    case OnDisk: return "it is stored on disk (vh fs store)";
     case ReadableNames: return "the bucket holds its files under their own names, where other programs can change or delete them";
     case Mirrored: return "the vault is mirrored with another server, which needs the files on this disk";
     case Versioned: return "local versioning is on: it keeps what an overwrite replaces, and takes it from this disk";
@@ -255,7 +256,7 @@ std::string text(const Stay& stay) {
     case NotPublished: return bucket + "'s own list of the vault's files doesn't name its current content yet";
     case Archived: return "no bucket can give it back at once: its copies there are archived";
     case NotAgreed: return "its copies in the bucket are archived, so opening it would take a restore first, and nobody agreed to "
-                           "that when \"Only in the bucket\" was set";
+                           "that when it was set to be stored in the cloud";
     case ChangedInBucket: return "its object in " + bucket + " is gone or isn't what was stored";
     case Unproven: return bucket + " gives no checksum of it, and its copy there hasn't been read back";
     case Unreachable: return bucket + " can't be asked now";
@@ -276,7 +277,7 @@ bool temporary(const Why why) {
     switch (why) {
     case BucketsChanging: case Rotating: case Unfinished: case Open: case Backlog: case NotUploaded: case Filling:
     case NotPublished: case Unreachable: case OpenedLately: case Previews: case Changed: case Busy: return true;
-    case NotCache: case ReadableNames: case Mirrored: case Versioned: case Kept: case Conflict: case Paused: case Restricted:
+    case NotCache: case OnDisk: case ReadableNames: case Mirrored: case Versioned: case Kept: case Conflict: case Paused: case Restricted:
     case Archived: case NotAgreed: case ChangedInBucket: case Unproven: case Budget: case Snapshot: case Damaged: return false;
     }
     return false;
@@ -286,23 +287,22 @@ bool temporary(const Why why) {
 
 Behaviour behaviourOf(const uint32_t vaultId, const storage::CloudEngine* engine) {
     using Strategy = d::RemotePolicy::Strategy;
-    using Conflicts = d::RemotePolicy::ConflictPolicy;
     if (!engine || engine->remotes().empty())
         return {.why = "This vault has no bucket: all of its files are on this server's disk"};
     const auto policy = std::dynamic_pointer_cast<d::RemotePolicy>(db::query::sync::Policy::getSync(vaultId));
     if (!policy) return {.why = "This vault's sync strategy is not known: its files stay on this server's disk"};
     if (policy->strategy == Strategy::Cache) return {.keeps = Keeps::WhatItNeeds};
-    const auto strategy = "This vault's sync strategy is " + sync::model::to_string(policy->strategy);
-    if (!engine->opaqueLayout())
-        return {.why = strategy + ", and its bucket holds the files under their own names, where other programs can change or "
-                                  "delete them: all of them stay on this server's disk"};
-    // Its passes never send a new file to the bucket, so there would be nothing it could be in instead.
-    if (policy->strategy == Strategy::Mirror && policy->conflict_policy != Conflicts::KeepLocal)
-        return {.why = strategy + " with the conflict policy " + sync::model::to_string(policy->conflict_policy) +
-                       ", under which files of this server are not sent to the bucket: all of them stay on this server's disk. "
-                       "\"Only in the bucket\" needs the policy keep_local, or the strategy sync or cache"};
-    return {.keeps = Keeps::UnlessSet};
+    if (policy->strategy == Strategy::Hybrid) return {.keeps = Keeps::ByEntry};
+    return {.why = "This vault's sync strategy is " + sync::model::to_string(policy->strategy) +
+                   ": all of its files are on this server's disk"};
 }
+
+std::filesystem::path topOf(const std::filesystem::path& vaultPath) {
+    const auto path = d::pathOf(vaultPath);
+    return path.substr(0, path.find('/', 1));
+}
+
+std::unique_lock<std::mutex> holdFiles(const uint32_t vaultId) { return std::unique_lock(*d::lastStepsOf(vaultId)); }
 
 Pins::Pins(const uint32_t vaultId) : pins_(db::query::fs::LocalSpace::pins(vaultId)) { index(); }
 
@@ -336,13 +336,13 @@ bool Pins::keeps(const std::filesystem::path& vaultPath) const {
     return found && found->setting == Setting::Keep;
 }
 
-bool Pins::bucketOnly(const std::filesystem::path& vaultPath) const {
+bool Pins::inCloud(const std::filesystem::path& vaultPath) const {
     const auto found = at(vaultPath);
-    return found && found->setting == Setting::BucketOnly;
+    return found && found->setting == Setting::Cloud;
 }
 
-bool Pins::anyBucketOnly() const {
-    return std::ranges::any_of(pins_, [](const Pin& p) { return p.setting == Setting::BucketOnly; });
+bool Pins::anyCloud() const {
+    return std::ranges::any_of(pins_, [](const Pin& p) { return p.setting == Setting::Cloud; });
 }
 
 // ---- the decision ------------------------------------------------------------------------------------------------------------
@@ -438,34 +438,41 @@ std::optional<Stay> wholeVault(const storage::CloudEngine& engine) {
 
 }
 
-std::optional<std::string> bucketOnlyRefusal(const uint32_t vaultId, const storage::CloudEngine* engine) {
-    if (const auto behaviour = behaviourOf(vaultId, engine); behaviour.keeps == Keeps::Everything) return behaviour.why;
+std::optional<std::string> cloudRefusal(const uint32_t vaultId, const storage::CloudEngine* engine) {
+    if (const auto behaviour = behaviourOf(vaultId, engine); behaviour.keeps != Keeps::ByEntry)
+        return behaviour.keeps == Keeps::Everything ? behaviour.why
+                                                    : "This vault's sync strategy is cache: any of its files may leave this "
+                                                      "server's disk, but for those that are kept (vh fs keep)";
     const auto stay = d::wholeVault(*engine);
-    return stay && !temporary(stay->why) ? std::make_optional("Files of this vault can't be only in the bucket: " + text(*stay))
-                                         : std::nullopt;
+    return stay && !temporary(stay->why)
+               ? std::make_optional("Files of this vault can't be stored in the cloud only: " + text(*stay)) : std::nullopt;
 }
 
 std::optional<Stay> Decider::vault() const {
     const auto keeps = behaviourOf(engine_->vault->id, engine_.get()).keeps;
-    if (keeps == Keeps::Everything || (keeps == Keeps::UnlessSet && !facts_->supposed && !Pins(engine_->vault->id).anyBucketOnly()))
-        return Stay{Why::NotCache};
+    if (keeps == Keeps::Everything) return Stay{Why::NotCache};
+    if (keeps == Keeps::ByEntry && !facts_->supposed && !Pins(engine_->vault->id).anyCloud()) return Stay{Why::OnDisk};
     return d::wholeVault(*engine_);
 }
 
 std::optional<Stay> Decider::file(const fs::model::File& f) const { return decide(f, *facts_); }
 
 std::optional<Stay> Decider::bySetting(const fs::model::File& f, const Pins& pins, const Keeps keeps) const {
-    const auto found = pins.at(f.path);
-    if (found && found->setting == Setting::Keep) return Stay{Why::Kept};
-    if (found && found->setting == Setting::BucketOnly) return std::nullopt;
-    // Nothing that nobody asked for touches a file whose setting is another one by now.
-    return keeps != Keeps::WhatItNeeds || choices_.automatic ? std::make_optional(Stay{Why::NotCache}) : std::nullopt;
+    switch (keeps) {
+    case Keeps::Everything: return Stay{Why::NotCache};
+    case Keeps::ByEntry: return pins.inCloud(f.path) ? std::nullopt : std::make_optional(Stay{Why::OnDisk});
+    case Keeps::WhatItNeeds:
+        if (pins.keeps(f.path)) return Stay{Why::Kept};
+        // Nothing that nobody asked for leaves a cache vault but by its limit.
+        return choices_.automatic ? std::make_optional(Stay{Why::NotCache}) : std::nullopt;
+    }
+    return Stay{Why::NotCache};
 }
 
 bool Decider::archivedOk(const fs::model::File& f, const Pins& pins) const {
     if (choices_.archived_ok) return true;
     const auto found = pins.at(f.path);
-    return found && found->setting == Setting::BucketOnly && found->archived_ok;
+    return found && found->setting == Setting::Cloud && found->archived_ok;
 }
 
 std::optional<Stay> Decider::decide(const fs::model::File& f, const Facts& facts) const {
@@ -503,7 +510,7 @@ std::optional<Stay> Decider::decide(const fs::model::File& f, const Facts& facts
         readable |= storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status).state ==
                     d::State::Readable;
     }
-    if (!readable && !archivedOk(f, facts.pins)) return Stay{facts.pins.bucketOnly(f.path) ? NotAgreed : Archived};
+    if (!readable && !archivedOk(f, facts.pins)) return Stay{facts.pins.inCloud(f.path) ? NotAgreed : Archived};
 
     struct stat st{};
     if (::lstat(d::backingOf(*engine_, f).c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return Stay{Changed};
@@ -511,7 +518,7 @@ std::optional<Stay> Decider::decide(const fs::model::File& f, const Facts& facts
     if (static_cast<uint64_t>(st.st_size) != sealedSize(f)) return Stay{Damaged};
 
     // Last, so that it is only said of a file that would go.
-    if (choices_.automatic || (choices_.by_limit && facts.pins.bucketOnly(f.path)))
+    if (choices_.automatic)
         if (const auto use = d::Space::useOf(f.id)) {
             const auto now = choices_.now.value_or(std::time(nullptr));
             if (now - use->last < kOpenedStays) return Stay{OpenedLately};
@@ -575,7 +582,7 @@ std::optional<Stay> Decider::free(const fs::model::File& f) {
             if (stay) return stay;
         }
         if (std::ranges::none_of(readableNow, [](const auto& r) { return r.second; }) && !archivedOk(f, facts_->pins))
-            return Stay{facts_->pins.bucketOnly(f.path) ? NotAgreed : Archived};
+            return Stay{facts_->pins.inCloud(f.path) ? NotAgreed : Archived};
         return std::nullopt;
     };
     if (const auto stay = askAll()) return stay;
@@ -661,7 +668,7 @@ std::optional<Stay> Decider::free(const fs::model::File& f) {
     if (const Pins last(vaultId); true) {
         if (const auto stay = bySetting(*now, last, fresh.keeps)) return stay;
         if (std::ranges::none_of(readableNow, [](const auto& r) { return r.second; }) && !archivedOk(*now, last))
-            return Stay{last.bucketOnly(now->path) ? NotAgreed : Archived};
+            return Stay{last.inCloud(now->path) ? NotAgreed : Archived};
     }
     if (::unlink(path.c_str()) != 0) throw std::system_error(errno, std::generic_category(), "free the local copy");
     d::reached("unlinked");
@@ -845,10 +852,10 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
                 looked.add(sealedSize(*f));
                 if (watch.progress) watch.progress(looked);
                 continue;
-            } else if (decider.pins().bucketOnly(f->path)) {
+            } else if (decider.pins().inCloud(f->path)) {
                 // It is meant to stay away: what isn't made of it now never is.
                 stay = decider.file(*f);
-                if (!stay && !d::previewsMade(decider.engine(), now, decider.choices().by_limit ? std::chrono::seconds{0} : kPreviewsWait))
+                if (!stay && !d::previewsMade(decider.engine(), now, kPreviewsWait))
                     stay = Stay{Why::Previews};
             }
             if (!stay) stay = decider.free(*f);
@@ -875,9 +882,9 @@ FreeRun freeAll(const storage::CloudEngine& engine, Decider& decider, const std:
             continue;
         }
         run.stayed.emplace_back(f, *stay);
-        // The next one would find the same: these are about a bucket or, up to Rotating, about the whole vault. NotCache may
-        // be about this file's setting only.
-        const bool whole = stay->why <= Why::Rotating && (stay->why != Why::NotCache || decider.vault());
+        // The next one would find the same: these are about a bucket or, up to Rotating, about the whole vault. OnDisk may
+        // be about this file only.
+        const bool whole = stay->why <= Why::Rotating && (stay->why != Why::OnDisk || decider.vault());
         if (stay->why == Why::Unreachable || stay->why == Why::Busy || whole) {
             run.stopped = text(*stay);
             break;
@@ -892,14 +899,14 @@ std::optional<MoveOut> moveOut(const std::shared_ptr<storage::CloudEngine>& engi
     const auto vaultId = engine->vault->id;
     Decider decider(engine, {.automatic = true, .now = now});
     const auto& pins = decider.pins();
-    if (!pins.anyBucketOnly()) return std::nullopt;
+    if (!pins.anyCloud()) return std::nullopt;
 
     // Only what lies below a setting is looked at: a vault may hold far more besides.
     std::map<uint32_t, d::FilePtr> set;
     for (const auto& pin : pins.all()) {
-        if (pin.setting != Setting::BucketOnly) continue;
+        if (pin.setting != Setting::Cloud) continue;
         for (auto& f : onDisk(*engine, pin.path).files)
-            if (pins.bucketOnly(f->path)) set.emplace(f->id, std::move(f));
+            if (pins.inCloud(f->path)) set.emplace(f->id, std::move(f));
     }
     std::vector<d::FilePtr> files;
     for (auto& [_, f] : set) files.push_back(std::move(f));
@@ -917,7 +924,7 @@ std::optional<MoveOut> moveOut(const std::shared_ptr<storage::CloudEngine>& engi
     }
     if (candidates.empty()) return out;
 
-    const auto run = freeAll(*engine, decider, candidates, std::nullopt, seconds, "local.bucket_only", "/", watch);
+    const auto run = freeAll(*engine, decider, candidates, std::nullopt, seconds, "local.cloud", "/", watch);
     out.freed = run.freed;
     out.stopped = run.stopped;
     out.time_was_up = run.time_was_up;
@@ -927,8 +934,8 @@ std::optional<MoveOut> moveOut(const std::shared_ptr<storage::CloudEngine>& engi
     }
     for (std::size_t i = run.looked_at; i < candidates.size(); ++i) out.left.add(sealedSize(*candidates[i]));
     if (out.freed.files || !out.stays.empty())
-        log::Registry::storage()->info("[LocalSpace] Vault {}: {} file(s) ({}) set to \"Only in the bucket\" left this "
-                                       "server's disk; {} to go{}{}", vaultId, out.freed.files,
+        log::Registry::storage()->info("[LocalSpace] Vault {}: {} file(s) ({}) that are stored in the cloud left "
+                                       "this server's disk; {} to go{}{}", vaultId, out.freed.files,
                                        vh::fs::ops::bytesToSize(out.freed.bytes), out.left.files,
                                        out.stays.empty() ? std::string{} : ", these stay for now: " + toJson(out.stays).dump(),
                                        out.stopped ? "; " + *out.stopped : std::string{});
@@ -947,7 +954,7 @@ std::optional<LimitRun> enforceLimit(const std::shared_ptr<storage::CloudEngine>
         return run;
     }
 
-    Decider decider(engine, {.by_limit = true, .now = now});
+    Decider decider(engine);
     const auto whole = decider.vault();
     const auto used = d::Space::lastUses(vaultId);
     const auto lastUse = [&](const d::FilePtr& f) {   // written over since it was last opened: that counts too

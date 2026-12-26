@@ -3,7 +3,7 @@
 // ops/VaultRemote.hpp, vault/Remotes.hpp, vault/RemoteRemoval.hpp. Loaded with the bucket screens only.
 
 import type { WsModels } from '../util/generated/wsContract.ts'
-import { MIRROR_NEEDS_LOCAL, type Bucket } from './vaultBuckets.ts'
+import { MIRROR_WAITS, type Bucket } from './vaultBuckets.ts'
 
 export type BucketEstimate = WsModels['VaultRemoteAdd']
 export type BucketRemoval = WsModels['VaultRemoteRemoval']
@@ -129,18 +129,17 @@ export const needsLifecycleRule = (provider: string | null | undefined): boolean
 
 // The console's own codes, beside the daemon's: cases one of its codes doesn't tell apart.
 const NOT_ENCRYPTED = 'console_not_encrypted'
-const MIRROR_POLICY = 'console_mirror_policy'
 
 // What the console can tell before it asks the server, from the vault it already has.
 export const knownAddRefusal = (vault: {
   remotes?: unknown[]
   storage_layout?: string
-  sync?: { strategy: string; conflict_policy: string }
+  sync?: { strategy: string; mirror_hold?: string | null }
 }): string | null => {
   if (vault.storage_layout === 'transparent') return NOT_ENCRYPTED
   if (vault.storage_layout && vault.storage_layout !== 'opaque_v1') return 'layout_not_opaque'
   if ((vault.remotes?.length ?? 0) >= MAX_BUCKETS) return 'too_many_remotes'
-  if (vault.sync?.strategy === 'mirror' && vault.sync.conflict_policy !== 'keep_local') return 'mirror_not_local'
+  if (vault.sync?.strategy === 'mirror' && vault.sync.mirror_hold) return 'mirror_not_local'
   return null
 }
 
@@ -250,10 +249,9 @@ export const bucketRefusal = (code: string | null | undefined, vaultId: number):
     case 'too_many_remotes':
       return { text: `A vault can be in ${MAX_BUCKETS} buckets at most. Remove one first.` }
     case 'mirror_not_local':
-    case MIRROR_POLICY:
       return {
-        text: MIRROR_NEEDS_LOCAL,
-        link: { label: 'Open sync settings', href: `/vaults/${vaultId}/sync` },
+        text: MIRROR_WAITS,
+        link: { label: 'Open Sync & cost', href: `/vaults/${vaultId}/sync` },
       }
     case 'key_rotation_running':
       return { text: 'The vault’s key is being changed. Try again when that has finished.' }

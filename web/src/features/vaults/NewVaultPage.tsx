@@ -95,7 +95,7 @@ export const NewVaultPage = () => {
 
 const TYPE_CHOICES: { value: VaultType; title: string; text: string; icon: React.ComponentType<React.SVGProps<SVGSVGElement>> }[] = [
   { value: 'local', title: 'Local disk', text: 'Files live on this server, encrypted at rest.', icon: HardDriveIcon },
-  { value: 's3', title: 'S3 bucket', text: 'Files live in an S3 or R2 bucket, with an encrypted local cache.', icon: CloudIcon },
+  { value: 's3', title: 'S3 bucket', text: 'Files live in an S3 or R2 bucket. You choose which are on this server too.', icon: CloudIcon },
 ]
 
 const NewVaultForm = () => {
@@ -130,7 +130,7 @@ const NewVaultForm = () => {
       ...provisionDefaults,
     },
   })
-  const { register, handleSubmit, control, setValue, formState, getFieldState, resetField } = form
+  const { register, handleSubmit, control, setValue, formState, getFieldState, getValues, resetField } = form
   const errors = formState.errors
   const type = useWatch({ control, name: 'type' })
   const apiKeyId = useWatch({ control, name: 'api_key_id' })
@@ -152,10 +152,15 @@ const NewVaultForm = () => {
 
   // New S3 vaults start from the operator's defaults (config vaults.s3.*), unless the user already chose.
   const remoteDefaults = useServerPolicy().data?.policy?.vaults?.s3
+  // Without encryption a vault can't be a hybrid one.
+  useEffect(() => {
+    const usual = remoteDefaults?.default_remote_sync_strategy ?? 'hybrid'
+    if (!getFieldState('sync.strategy').isDirty)
+      resetField('sync.strategy', { defaultValue: usual === 'hybrid' && !encrypt ? 'cache' : usual })
+    else if (!encrypt && getValues('sync.strategy') === 'hybrid') setValue('sync.strategy', 'cache', { shouldDirty: true })
+  }, [remoteDefaults, encrypt, getFieldState, getValues, resetField, setValue])
   useEffect(() => {
     if (!remoteDefaults) return
-    if (!getFieldState('sync.strategy').isDirty)
-      resetField('sync.strategy', { defaultValue: remoteDefaults.default_remote_sync_strategy })
     if (!getFieldState('sync.conflict_policy').isDirty)
       resetField('sync.conflict_policy', { defaultValue: remoteDefaults.default_remote_conflict_policy })
   }, [remoteDefaults, getFieldState, resetField])
@@ -383,7 +388,7 @@ const NewVaultForm = () => {
         {type === 's3' ? (
           <>
             <Panel title="Sync" description="How the vault and the bucket stay in step.">
-              <SyncPolicyFields />
+              <SyncPolicyFields hybrid={encrypt} />
             </Panel>
             <Panel title="Request guardrails" description="Per-run S3 request limits that keep a sync from running up the bill.">
               <RequestGuardrailFields />

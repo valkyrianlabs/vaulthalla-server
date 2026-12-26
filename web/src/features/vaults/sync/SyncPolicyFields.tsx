@@ -12,6 +12,8 @@ import {
   INTERVAL_CHOICES,
   PRESET_OPTIONS,
   STRATEGY_OPTIONS,
+  hasConflictPolicy,
+  strategiesFor,
   type BudgetPreset,
   type SyncFormValues,
 } from '@/features/vaults/syncPolicy'
@@ -22,7 +24,8 @@ import { cn } from '@/util/cn'
 
 type WithSync = { sync: SyncFormValues }
 
-export const SyncPolicyFields = ({ disabled }: { disabled?: boolean }) => {
+// `hybrid`: whether the vault can be a hybrid one by this form.
+export const SyncPolicyFields = ({ hybrid, disabled }: { hybrid: boolean; disabled?: boolean }) => {
   const { register, control, setValue } = useFormContext<WithSync>()
   const ids = useId()
   const strategy = useWatch({ control, name: 'sync.strategy' })
@@ -45,22 +48,24 @@ export const SyncPolicyFields = ({ disabled }: { disabled?: boolean }) => {
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Strategy" htmlFor={`${ids}-strategy`} hint={STRATEGY_OPTIONS.find(o => o.value === strategy)?.hint}>
           <Select id={`${ids}-strategy`} disabled={disabled} {...register('sync.strategy')}>
-            {STRATEGY_OPTIONS.map(o => (
+            {strategiesFor(hybrid).map(o => (
               <option key={o.value} value={o.value}>
                 {o.label}
               </option>
             ))}
           </Select>
         </Field>
-        <Field label="On conflict" htmlFor={`${ids}-conflict`} hint={CONFLICT_OPTIONS.find(o => o.value === conflictPolicy)?.hint ?? 'Which copy wins when a file changed on both sides.'}>
-          <Select id={`${ids}-conflict`} disabled={disabled} {...register('sync.conflict_policy')}>
-            {CONFLICT_OPTIONS.map(o => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </Select>
-        </Field>
+        {hasConflictPolicy(strategy) ? (
+          <Field label="On conflict" htmlFor={`${ids}-conflict`} hint={CONFLICT_OPTIONS.find(o => o.value === conflictPolicy)?.hint ?? 'Which copy wins when a file changed on both sides.'}>
+            <Select id={`${ids}-conflict`} disabled={disabled} {...register('sync.conflict_policy')}>
+              {CONFLICT_OPTIONS.map(o => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        ) : null}
         <Field label="Interval" htmlFor={`${ids}-interval`} hint={custom ? `Custom: every ${formatInt(interval)} s` : 'How often a scheduled sync runs.'}>
           <Select
             id={`${ids}-interval`}

@@ -46,6 +46,7 @@
 #include "sync/events/Subscriptions.hpp"
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "db/query/sync/ObjectIdentity.hpp"
+#include "db/query/sync/Policy.hpp"
 #include "db/encoding/u8.hpp"
 
 #include "vault/Content.hpp"
@@ -353,6 +354,9 @@ void Cloud::sync() {
     const auto plan = planPass(&planningNotes);
     lastPlanned_ = plan.size();
     const auto cloud = cloudEngine();
+    event->bucket_put_back = oneWay.put_back;
+    event->bucket_removed = oneWay.removed;
+    event->bucket_held = oneWay.held;
     auto estimate = Planner::estimateS3Cost(plan, opaque, cloud.get());
     estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
     event->applyS3CostEstimate(estimate);
@@ -489,6 +493,7 @@ void Cloud::sync() {
         live.phase(progress::Phase::Finishing);
         event->computeDashboardStats();
         recordCompleted(event->num_failed_ops == 0);
+        endIdleMirrorHold();
         budgetService.commit(
             budgetDecision.reservations,
             budgetPriceEstimate.available
@@ -513,6 +518,23 @@ void Cloud::sync() {
         else budgetService.release(budgetDecision.reservations);
         throw;
     }
+}
+
+// opaque_v1: objects no file names are never deleted (orphans), so all a waiting mirror (RemotePolicy::MirrorHold) could change
+// in its bucket are objects of its own files that aren't what it put there. A full pass that found none has nothing to ask.
+void Cloud::endIdleMirrorHold() {
+    const auto policy = cloudEngine()->remote_policy();
+    if (scope || !opaque || !policy->serverDecides() || policy->mirror_hold != model::RemotePolicy::MirrorHold::Bucket ||
+        oneWay.held || event->num_failed_ops)
+        return;
+    if (!db::query::sync::Policy::confirmMirror(vaultId(), "bucket")) return;
+    const auto stored = db::query::sync::Policy::getSync(vaultId());
+    {
+        std::unique_lock lock(engine->mutex);
+        engine->sync = stored;
+    }
+    log::Registry::sync()->info("[CloudSync] Vault {}: its bucket holds nothing that this server didn't put there, so the mirror "
+                                "doesn't wait for a confirmation", vaultId());
 }
 
 void Cloud::initBins() {
@@ -568,7 +590,40 @@ void Cloud::initBins() {
     }
     s3Files = uMap2Vector(s3Map);
     loadLocalBins();
+    regainGenerations();
     event->heartbeat();
+}
+
+void Cloud::regainGenerations() {
+    if (!opaque) return;
+    using Index = db::query::sync::RemoteObjectIndex;
+    std::vector<Index::Known> known;
+    for (const auto& [key, R] : s3Map) {
+        if (!R || !R->encryption_iv.empty() || !R->remote_etag) continue;
+        const auto it = localMap.find(key);
+        if (it == localMap.end()) continue;
+        const auto& L = it->second;
+        // The object both sides last agreed on (its ETag), as large as this content is sealed.
+        const auto* base = baselineFor(L->id);
+        if (!base || !base->content_hash || !L->content_hash || !vault::content::isVhf1(L->encryption_iv) ||
+            !model::holdsGeneration(*L, *R, base) ||
+            R->size_bytes != vault::content::sealedSizeOf(L->size_bytes, L->encryption_iv))
+            continue;
+        known.push_back({cloudEngine()->objectKeyOf(*L), R->remote_etag, L});
+    }
+    if (known.empty()) return;
+    const auto completed = Index::completeGenerations(remote().ref(), known);
+    if (!completed) return;
+    for (const auto& k : known) {
+        auto& R = *s3Map.at(vh::fs::model::makeAbsolute(k.object_key).u8string());
+        R.size_bytes = k.file->size_bytes;
+        R.content_hash = k.file->content_hash;
+        R.encryption_iv = k.file->encryption_iv;
+        R.encrypted_with_key_version = k.file->encrypted_with_key_version;
+    }
+    remote().markRemoteIndexRebuilt();
+    log::Registry::sync()->info("[CloudSync] Vault {}: the index says again which content {} object(s) of remote {} hold; "
+                                "an earlier listing had left that out", vaultId(), completed, remote().row().name);
 }
 
 void Cloud::initPreviewBins() {
@@ -680,7 +735,9 @@ void Cloud::keyByObjectUid() {
 void Cloud::handleForeignObjects(const std::vector<std::string>& keys) {
     if (keys.empty()) return;
     const auto vaultId = engine->vault->id;
-    if (!vh::sync::events::subscriptions::importsForeignObjects(vaultId)) {
+    // A one-way vault takes nothing over from its bucket, whatever the subscription says.
+    if (cloudEngine()->remote_policy()->serverDecides() ||
+        !vh::sync::events::subscriptions::importsForeignObjects(vaultId)) {
         opaqueTally.foreign_ignored += keys.size();
         log::Registry::sync()->warn("[CloudSync] Vault {}: {} foreign object(s) in the bucket (neither o/ nor "
                                     ".vaulthalla/); ignored and left untouched (foreign_objects = ignore)",
@@ -875,7 +932,7 @@ void Cloud::recordFinished() {
     }
     try {
         const vh::vault::local_space::Pins pins(vaultId());
-        if (std::ranges::any_of(batch, [&](const Action& a) { return pins.bucketOnly(a.local->path); })) {
+        if (std::ranges::any_of(batch, [&](const Action& a) { return pins.inCloud(a.local->path); })) {
             plannedPuts_ += kPuts;
             plannedHeads_ += kHeads;
             remote().applyRemoteIndexMutation(batch);

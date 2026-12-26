@@ -604,7 +604,8 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addAwsFindings(card, vh::aws::overview());
     addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
     addFilesLostFinding(card, vh::db::query::fs::LocalSpace::lost());
-    addBucketOnlyStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
+    addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
+    addMirrorUnconfirmedFinding(card, vh::db::query::sync::Policy::mirrorsWaiting());
 
     return card;
 }
@@ -1392,7 +1393,7 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::q
     card.severity = "error";
 }
 
-void addBucketOnlyStaysFinding(DashboardCardSummary& card, const std::vector<vh::vault::local_space::Stuck>& vaults) {
+void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vault::local_space::Stuck>& vaults) {
     if (vaults.empty()) return;
     std::string list;
     for (const auto& v : vaults) {
@@ -1406,9 +1407,26 @@ void addBucketOnlyStaysFinding(DashboardCardSummary& card, const std::vector<vh:
         list += ".";
     }
     // Nothing is at risk, so the card's own severity stays.
-    dashboardOverviewAddIssue(card, "system.storage.bucket_only_stays", "warning",
-                              "Files set to be only in the bucket stay on this server's disk. " + list +
-                                  " vh fs keep show <vault> / lists them.", "vaults");
+    dashboardOverviewAddIssue(card, "system.storage.cloud_stays", "warning",
+                              "Files that are to be stored in the cloud only stay on this server's disk. " + list +
+                                  " vh fs store <vault> / lists them.", "vaults");
+}
+
+void addMirrorUnconfirmedFinding(DashboardCardSummary& card,
+                                 const std::vector<vh::db::query::sync::Policy::Waiting>& vaults) {
+    if (vaults.empty()) return;
+    std::string ids;
+    bool both = false;
+    for (std::size_t i = 0; i < vaults.size(); ++i) {
+        ids += (i == 0 ? "" : i + 1 == vaults.size() ? " and " : ", ") + std::to_string(vaults[i].vault_id);
+        both = both || vaults[i].hold == "both";
+    }
+    // Files that aren't sent have no copy in the bucket; otherwise nothing is at risk, it only waits.
+    dashboardOverviewAddIssue(card, "system.storage.mirror_unconfirmed", "warning",
+                              std::string(vaults.size() == 1 ? "Vault " + ids + " mirrors" : "Vaults " + ids + " mirror") +
+                                  " to the bucket, but nothing that somebody else put there is replaced or deleted until you "
+                                  "confirm it" + (both ? ", and where the bucket was in charge no file is sent either" : "") +
+                                  ". vh vault sync mirror <vault> lists what would happen.", "vaults");
 }
 
 void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {

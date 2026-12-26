@@ -178,7 +178,7 @@ vh api-key create r2-main \
 
 ```bash
 vh vault create docs --local --quota 50G
-vh vault create archive --s3 --api-key r2-main --bucket vaulthalla-archive --sync-strategy cache
+vh vault create archive --s3 --api-key r2-main --bucket vaulthalla-archive
 ```
 
 ### Inspect sync state

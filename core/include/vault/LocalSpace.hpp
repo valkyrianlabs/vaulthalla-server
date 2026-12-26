@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -24,15 +25,15 @@
 // file's current generation can be read back from a bucket. Whatever is unknown, unreachable or under way keeps the file.
 // A freed file is one whose backing file isn't there; no row says so, so a crash leaves nothing wrong.
 //
-// Whose files may go: a cache vault's, all of them; in another vault those set to "Only in the bucket" (Setting::BucketOnly),
-// which also leave by themselves (moveOut(), run by LocalSpaceMover.hpp).
+// Whose files may go: a cache vault's, all of them; in a hybrid vault those of the top-level entries that are stored in the
+// cloud (Setting::Cloud), which also leave by themselves (moveOut(), run by LocalSpaceMover.hpp).
 namespace vh::vault::local_space {
 
 // Why a copy stays. The codes are a contract (ws fs.free, `not_releasable`).
 enum class Why {
     // the whole vault
-    NotCache,          // every file is on this disk by the vault's sync strategy, or it has no bucket. Of one file: only
-                       // its setting could let it go, and it has none
+    NotCache,          // every file is on this disk by the vault's sync strategy, or it has no bucket
+    OnDisk,            // a hybrid vault, and the file's top-level entry is stored on disk
     ReadableNames,     // the bucket's objects lie under the files' names, where other programs change and delete them
     Mirrored,          // held as another server's copy, or copied to one from this disk
     Versioned,         // local versioning keeps what an overwrite replaces, which it takes from this disk
@@ -51,7 +52,7 @@ enum class Why {
     Restricted,
     NotPublished,      // its manifest doesn't name that content yet: a recovery from it wouldn't find it
     Archived,          // no bucket can read it back at once
-    NotAgreed,         // the same for a file set to "Only in the bucket", and nobody agreed to that when it was set
+    NotAgreed,         // the same for a file that is stored in the cloud, and nobody agreed to that when it was set
     ChangedInBucket,   // the object is gone, or isn't what was stored
     Unproven,          // the bucket's checksum proves nothing and the object hasn't been read back
     Unreachable,
@@ -76,19 +77,26 @@ struct Stay {
 
 using Setting = db::query::fs::LocalSpace::Setting;
 
-// What the vault itself does with its files, and whether their settings can change it.
+// What the vault itself does with its files.
 enum class Keeps {
     WhatItNeeds,   // strategy cache: any file may be freed, by a person or by the vault's limit
-    UnlessSet,     // every file but those set to "Only in the bucket"
-    Everything     // and no setting changes it: there is no bucket, or files can't be in it only
+    ByEntry,       // strategy hybrid: on disk or in the cloud, as set for each top-level entry
+    Everything     // there is no bucket, or the strategy keeps every file here
 };
 struct Behaviour {
     Keeps keeps{Keeps::Everything};
     std::string why{};   // Everything: a sentence without a full stop
 };
 [[nodiscard]] Behaviour behaviourOf(uint32_t vaultId, const storage::CloudEngine* engine);
-// Why no file of the vault can be set to "Only in the bucket", for a reason that doesn't end by itself. nullopt: it can.
-[[nodiscard]] std::optional<std::string> bucketOnlyRefusal(uint32_t vaultId, const storage::CloudEngine* engine);
+// Why nothing of the vault can be stored in the cloud only, for a reason that doesn't end by itself. nullopt: it can.
+[[nodiscard]] std::optional<std::string> cloudRefusal(uint32_t vaultId, const storage::CloudEngine* engine);
+
+// While it is held, no local copy of the vault's files goes, whoever wants it to. For a short check of what is on the disk
+// and the change that depends on it (a vault's strategy).
+[[nodiscard]] std::unique_lock<std::mutex> holdFiles(uint32_t vaultId);
+
+// "/films" of "/films/2024/a.mov": in a hybrid vault that is what storage is chosen for. "/" of the root.
+[[nodiscard]] std::filesystem::path topOf(const std::filesystem::path& vaultPath);
 
 // The settings of a vault's files and folders: the nearest one at or above a path decides.
 class Pins {
@@ -104,8 +112,8 @@ public:
     };
     [[nodiscard]] std::optional<Found> at(const std::filesystem::path& vaultPath) const;
     [[nodiscard]] bool keeps(const std::filesystem::path& vaultPath) const;
-    [[nodiscard]] bool bucketOnly(const std::filesystem::path& vaultPath) const;
-    [[nodiscard]] bool anyBucketOnly() const;
+    [[nodiscard]] bool inCloud(const std::filesystem::path& vaultPath) const;
+    [[nodiscard]] bool anyCloud() const;
     [[nodiscard]] const std::vector<Pin>& all() const { return pins_; }
 
 private:
@@ -116,17 +124,14 @@ private:
 
 struct Choices {
     // A copy may go though its only other copies are archived: a person's word for one path (`vh fs free --archived-ok`).
-    // Files set to "Only in the bucket" don't need it when that was agreed to with the setting.
+    // Files that are stored in the cloud don't need it when that was agreed to with the setting.
     bool archived_ok{false};
     // Where a bucket's ETag is no checksum, the object may be downloaded once to prove it. Nothing automatic sets it.
     bool read_back{false};
-    // Nobody asked for this file now (moveOut): only what is set to "Only in the bucket" goes, nothing that was opened or
+    // Nobody asked for this file now (moveOut): only what is stored in the cloud goes, nothing that was opened or
     // fetched lately, and the disk is read slowly.
     bool automatic{false};
-    // For the vault's limit, in a sync pass: what is set to "Only in the bucket" stays after somebody opened it as it does when
-    // it goes by itself, and nothing waits for its previews.
-    bool by_limit{false};
-    std::optional<std::time_t> now{};   // automatic, by_limit: as if it were then
+    std::optional<std::time_t> now{};   // automatic: as if it were then
 };
 
 // How long a file that goes by itself stays after somebody opened it, and after it was fetched back when only archived
@@ -217,9 +222,9 @@ struct FreeRun {
                               std::optional<unsigned int> seconds, const std::string& operation, const std::string& path,
                               const Watch& watch = {});
 
-// Lets the files that are set to "Only in the bucket" go that may, for at most `seconds` (it begins no further file after
+// Lets the files go that are stored in the cloud and may, for at most `seconds` (it begins no further file after
 // that); the oldest first. Their previews are made before, as they never are from a freed file. A file whose proof failed
-// isn't tried again for a day unless its content changed. nullopt: no file of the vault has the setting.
+// isn't tried again for a day unless its content changed. nullopt: the vault stores nothing in the cloud.
 struct MoveOut {
     std::time_t at{};
     Count here{};            // on this disk when it began, though set to go

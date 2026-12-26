@@ -160,6 +160,78 @@ std::vector<Action> planForOneOfSeveral(const std::shared_ptr<Cloud>& ctx, S3Cos
     return plan;
 }
 
+// One way (mirror): the bucket is to hold this server's files, each in its current content, and nothing else. What somebody else
+// does in the bucket is undone, never taken over: nothing here is fetched, replaced or removed for it, with or without a
+// notification of it, so there is nothing to decide and no conflict to record. A mirror that waits for somebody
+// (RemotePolicy::MirrorHold) leaves alone what isn't its own.
+void planOneWay(const std::shared_ptr<Cloud>& ctx, const RemotePolicy& policy, std::vector<Action>& plan, const EntryKey& k,
+                const std::shared_ptr<File>& L, const std::shared_ptr<File>& R, S3CostEstimate* planningNotes) {
+    using Hold = RemotePolicy::MirrorHold;
+    // Not on disk (the vault was a cache before): there is nothing to send, and what the bucket has now isn't this file.
+    const auto send = [&] {
+        if (ctx->cloudEngine()->onDisk(L) || L->size_bytes == 0) {
+            plan.push_back({ActionType::Upload, k, L, R});
+            return true;
+        }
+        ++ctx->fillTally.missing;
+        vh::log::Registry::sync()->error("[SyncPlanner] Vault {}: {} is not on this server's disk, and {}", ctx->vaultId(),
+                                         vh::log::file(L->id, L->path),
+                                         R ? "the bucket has another object in its place" : "its object is not in the bucket");
+        return false;
+    };
+    const bool said = ctx->scope && ctx->scope->changed.contains(k.rel);   // somebody else wrote it, whatever the row shows
+
+    if (!L) {
+        if (policy.deleteRemoteLeftovers()) {
+            // This server's own upload wrote the content's hash into the row; a listing or a notification can't.
+            if (!R->content_hash || said) ++ctx->oneWay.removed;
+            plan.push_back({ActionType::DeleteRemote, k, nullptr, R});
+        } else if (policy.downloadRemoteOnly()) {
+            if (!skippedAsArchived(ctx, R, planningNotes)) plan.push_back({ActionType::Download, k, nullptr, R});
+        } else {
+            ++ctx->oneWay.held;
+        }
+        return;
+    }
+
+    const auto* base = ctx->baselineFor(L->id);
+    if (!R) {
+        if (!policy.uploadLocalOnly()) {
+            ++ctx->oneWay.held;
+            return;
+        }
+        if (!send()) return;
+        if (ctx->hasOpenConflict(L->id)) ctx->closeOpenConflict(L->id, "superseded");
+        if (base && base->remote_etag && !localChangedSince(*L, *base)) ++ctx->oneWay.put_back;
+        return;
+    }
+
+    // An interrupted backlog replay (recovery/local/Backlog): the object is an earlier content of this very file.
+    const bool replaying = base && base->publishing() && !remoteChangedSince(*R, *base);
+    bool theirs = false;
+    if (!replaying) {
+        const bool sameHash = L->content_hash && R->content_hash && *L->content_hash == *R->content_hash;
+        const bool same = ctx->opaque ? sameOpaqueGeneration(*L, *R) || holdsGeneration(*L, *R, base)
+                                      : *L == *R || sameHash || (base && classify(*L, *R, base) == Divergence::InSync);
+        // After a notification only its ETag tells whether it is still the object both sides last agreed on.
+        const bool sameObject = base && base->remote_etag && R->remote_etag && !remoteChangedSince(*R, *base);
+        if (same && (!said || sameObject)) {
+            if (ctx->hasOpenConflict(L->id)) ctx->closeOpenConflict(L->id, "superseded");
+            ctx->noteInSync(*L, *R);
+            return;
+        }
+        // Whether this server put the object there. Without anything to compare it with, it isn't known to have.
+        theirs = said || !base || remoteChangedSince(*R, *base);
+        if (policy.mirror_hold != Hold::None && (theirs || policy.mirror_hold == Hold::Both || ctx->hasOpenConflict(L->id))) {
+            ++ctx->oneWay.held;
+            return;
+        }
+    }
+    if (!send()) return;
+    if (ctx->hasOpenConflict(L->id)) ctx->closeOpenConflict(L->id, "kept_local");
+    if (theirs && base) ++ctx->oneWay.put_back;
+}
+
 }
 
 std::vector<Action> Planner::build(
@@ -171,6 +243,7 @@ std::vector<Action> Planner::build(
         return planForOneOfSeveral(ctx, planningNotes);
 
     std::vector<Action> plan;
+    ctx->oneWay = {};
     ctx->fillTally = {};
     ctx->lostFiles.clear();
 
@@ -194,14 +267,18 @@ std::vector<Action> Planner::build(
         if (L && vh::vault::remotes::neverSealedYet(*L)) continue;
         if (L && isOnlyInTheBucket(ctx, k, L, R)) continue;
 
+        if (policy->serverDecides()) {
+            if (L || R) planOneWay(ctx, *policy, plan, k, L, R, planningNotes);
+            continue;
+        }
+
         if (L && !R) {
             // The remote side of an open conflict went away: there is nothing left to decide between.
             if (ctx->hasOpenConflict(L->id)) ctx->closeOpenConflict(L->id, "superseded");
             // The provider said the object was removed (#96). A listing can't tell a deletion from an absence, an
             // event can: a local copy nobody changed since both sides last agreed follows the deletion; one that
             // changed (or never synced) is kept and uploaded again, as before.
-            // (mirror + keep_remote deletes every local leftover below anyway.)
-            if (ctx->removedKeys.contains(k.rel) && policy->propagatesRemoteRemoval() && !policy->deleteLocalLeftovers()) {
+            if (ctx->removedKeys.contains(k.rel) && policy->propagatesRemoteRemoval()) {
                 const auto* base = ctx->baselineFor(L->id);
                 if (base && !localChangedSince(*L, *base)) {
                     plan.push_back({ ActionType::DeleteLocal, k, L, nullptr });
@@ -211,18 +288,15 @@ std::vector<Action> Planner::build(
                     "[SyncPlanner] '{}' was removed upstream but its local copy changed since the last sync (or was never "
                     "synced); keeping it", L->path.string());
             }
-            if (policy->uploadLocalOnly())
-                plan.push_back({ ActionType::Upload, k, L, nullptr });
+            plan.push_back({ ActionType::Upload, k, L, nullptr });
             continue;
         }
 
         if (!L && R) {
-            if (policy->downloadRemoteOnly()) {
-                const bool indexOnly = policy->strategy == RemotePolicy::Strategy::Cache;
-                if (!indexOnly && skippedAsArchived(ctx, R, planningNotes)) continue;
+            const bool indexOnly = policy->strategy == RemotePolicy::Strategy::Cache;
+            if (!indexOnly && skippedAsArchived(ctx, R, planningNotes)) continue;
 
-                plan.push_back({ indexOnly ? ActionType::IndexRemoteOnly : ActionType::Download, k, nullptr, R, indexOnly });
-            }
+            plan.push_back({ indexOnly ? ActionType::IndexRemoteOnly : ActionType::Download, k, nullptr, R, indexOnly });
             continue;
         }
 
@@ -267,9 +341,7 @@ std::vector<Action> Planner::build(
                 // Same size, and no hash disagrees. When that is proof the object already holds this content (the
                 // hashes match: the index row is this file's own upload, or the manifest's copy of it), or neither
                 // side changed since they last agreed (a hashless row from a LIST, an inventory or an event, against
-                // the baseline), there is nothing to transfer under any strategy or policy. decideForBoth used to be
-                // asked anyway, and it answers mirror + keep_local with an upload (keep_remote with a download)
-                // unconditionally: a mirrored vault outside opaque_v1 sent every object again on every pass.
+                // the baseline), there is nothing to transfer under any strategy or policy.
                 const bool sameHash = L->content_hash && R->content_hash && *L->content_hash == *R->content_hash;
                 const auto* base = ctx->hasOpenConflict(L->id) ? nullptr : ctx->baselineFor(L->id);
                 // An event said the object was overwritten (#96): a same-size overwrite reads as unchanged against
@@ -343,16 +415,6 @@ std::vector<Action> Planner::build(
             }
         }
     }
-
-    if (policy->deleteRemoteLeftovers())
-        for (auto& [rel, r] : ctx->s3Map)
-            if (!ctx->localMap.contains(rel))
-                plan.push_back({ ActionType::DeleteRemote, {rel}, nullptr, r });
-
-    if (policy->deleteLocalLeftovers())
-        for (auto& [rel, l] : ctx->localMap)
-            if (!ctx->s3Map.contains(rel) && !ctx->lostFiles.contains(l->id))
-                plan.push_back({ ActionType::DeleteLocal, {rel}, l, nullptr });
 
     if (ctx->fillTally.missing)
         log::Registry::sync()->error("[SyncPlanner] Vault {}: {} file(s) are neither on this server's disk nor in the bucket "

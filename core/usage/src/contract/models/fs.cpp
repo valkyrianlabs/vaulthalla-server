@@ -44,34 +44,26 @@ WsField fsOnDisk() {
 }
 // vault::local_space::Why.
 WsField localReason() {
-    return str("reason").oneOf({"not_cache", "readable_names", "mirrored", "local_versioning", "buckets_changing",
+    return str("reason").oneOf({"not_cache", "stored_on_disk", "readable_names", "mirrored", "local_versioning", "buckets_changing",
                                 "key_rotation", "kept", "unfinished_upload", "open", "conflict", "version_backlog",
                                 "not_uploaded", "bucket_filling", "bucket_paused", "bucket_restricted", "not_published",
                                 "archived", "archived_not_agreed", "changed_in_bucket", "unproven", "unreachable", "budget",
                                 "snapshot", "damaged", "opened_lately", "previews", "changed", "busy"});
 }
-// vault::local_space::Setting: "vault" is the vault's own behaviour, "bucket" is "Only in the bucket".
-WsField localSetting(const char* name) { return str(name).oneOf({"vault", "keep", "bucket"}); }
+// ops::fs::local: how a hybrid vault stores it.
+WsField storeField(const char* name) { return str(name).oneOf({"disk", "cloud"}); }
 std::vector<WsField> stayFields() {
     return {localReason(),
             str("text").desc("For display."), str("remote").nullable().desc("The bucket it is about."),
             uinteger("files"), uinteger("bytes"), strArray("paths").desc("The first few."),
             boolean("waits").opt().desc("It ends by itself, as an upload does: nobody has to do anything about it.")};
 }
-WsField vaultKeeps() {
-    return str("vault_keeps").oneOf({"what_it_needs", "unless_set", "everything"})
-        .opt().desc("What the vault does with files that have no setting. what_it_needs (the sync strategy cache): they may be "
-                    "freed. unless_set: it keeps them on this server, but for those set to \"bucket\". everything: it keeps "
-                    "them, and settings mean nothing.");
-}
-void addFsLocalSetting(std::vector<WsField>& fields) {
-    fields.push_back(localSetting("local_setting").opt()
-        .desc("S3 vaults where settings count: what holds for it, by the nearest setting at or above it. keep: it stays on the "
-              "server's disk (fs.keep.set). bucket: it is only in the bucket (fs.bucket_only.set). vault: the vault's own "
-              "behaviour."));
-    fields.push_back(boolean("local_setting_own").opt().desc("With local_setting: it is set on this entry itself."));
+void addFsStore(std::vector<WsField>& fields) {
+    fields.push_back(storeField("store").opt()
+        .desc("Hybrid vaults: how it is stored, as its folder at the top of the vault is (fs.store.set). disk: on the server and in "
+              "the bucket. cloud: in the bucket only."));
     fields.push_back(boolean("leaving").opt()
-        .desc("With local_setting bucket: it is still on the server's disk and is to go; a folder: some file in it is."));
+        .desc("With store cloud: it is still on the server's disk and is to go; a folder: some file in it is."));
 }
 WsField fsKept() {
     return boolean("kept").opt().desc("S3 vaults with the sync strategy cache: a setting (fs.keep.set) keeps it on this server's disk.");
@@ -114,7 +106,7 @@ std::vector<WsModel> fsModels() {
         "their size, but opening one fails (mirror_contents_missing). Sent only when true."));
     entry.push_back(fsOnDisk());
     entry.push_back(fsKept());
-    addFsLocalSetting(entry);
+    addFsStore(entry);
     out.push_back(model("FsEntry",
         "A directory listing's entry: fs::model::to_json(std::vector<std::shared_ptr<Entry>>) dispatches to the File, "
         "Directory or Symlink serializer (core/src/fs/model/*.cpp), so `type` says which members follow.",
@@ -140,12 +132,12 @@ std::vector<WsModel> fsModels() {
     out.push_back(model("FsEntryBase",
         "The listed directory or looked-up entry itself (`entry` of fs.dir.list / fs.metadata): fs::model::to_json"
         "(Entry) on the Entry base (core/src/fs/model/Entry.cpp), so it carries no type, mime_type, preview or counts "
-        "(a file still carries content_version). fs.metadata adds on_disk, kept and remotes for an S3 vault.",
+        "(a file still carries content_version). For an S3 vault it has kept, store and leaving; fs.metadata adds on_disk and remotes.",
         [] {
             auto fields = fsModelEntryBaseFields();
             fields.push_back(fsOnDisk());
             fields.push_back(fsKept());
-            addFsLocalSetting(fields);
+            addFsStore(fields);
             fields.push_back(objectArray("remotes", "FsRemoteCopy").opt()
                                  .desc("fs.metadata of a file in an S3 vault: what each of the vault's buckets has of it."));
             return fields;
@@ -165,18 +157,15 @@ std::vector<WsModel> fsModels() {
                         {uinteger("files"), uinteger("bytes")}));
 
     out.push_back(model("FsKeepView",
-        "What of a path stays on this server's disk (ops::fs::local::toJson(KeepView)).",
+        "What of a path stays on this server's disk (ops::fs::local::toJson(KeepView)). A hybrid vault answers with store; "
+        "kept, from and below are a cache vault's.",
         {str("path"), boolean("folder"),
          boolean("kept").desc("What holds for the path: its files are never freed."),
          str("from").nullable().desc("The path whose setting that is; null: nothing is set at or above it."),
-         localSetting("setting").opt().desc("What holds for the path."),
-         boolean("own").opt().desc("It is set on the path itself."),
-         localSetting("above").opt().desc("What would hold without the path's own setting."),
-         str("above_from").opt().nullable(),
-         vaultKeeps(),
-         objectArray("below", "", {str("path"), boolean("keep"), localSetting("setting").opt()})
-             .desc("A folder: the settings under it."),
-         object("leaving", "FsFileCount").opt().desc("Of on_disk: set to \"bucket\", so they are to go."),
+         objectArray("below", "", {str("path"), boolean("keep")}).desc("A folder: the settings under it."),
+         storeField("store").opt().nullable()
+             .desc("A hybrid vault: how the path is stored; of \"/\": how what is added at the top later is. null: another vault."),
+         object("leaving", "FsFileCount").opt().desc("Of on_disk: stored in the cloud, so they are to go."),
          objectArray("stays", "", stayFields()).opt()
              .desc("Of leaving: what can't go now and why, as far as the server's records tell."),
          object("lost", "FsFileCount").opt()
@@ -184,15 +173,16 @@ std::vector<WsModel> fsModels() {
          strArray("lost_files").opt().desc("The first few of them."),
          object("archived_ok", "", {str("at").desc("ISO-8601 UTC."), str("by").nullable().desc("The account's name.")})
              .opt().nullable()
-             .desc("With the setting \"bucket\": when and by whom it was agreed that files go though their only other copies "
-                   "are archived; null: nobody did."),
+             .desc("With store cloud: when and by whom it was agreed that files go though their only other copies are archived; "
+                   "null: nobody did."),
          object("files", "FsFileCount").desc("At the path."), object("on_disk", "FsFileCount"),
          objectArray("remotes", "FsRemoteCopy").desc("A file's; empty for a folder."),
          str("everything_stays").nullable()
-             .desc("Why settings mean nothing in this vault: its files are all on this server's disk anyway.")}));
+             .desc("Why nothing can be kept or let go here (fs.keep.set): by the vault's strategy, or as it has no bucket.")}));
 
     out.push_back(model("FsKeepSet",
-        "fs.keep.set and its job (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what was done.",
+        "fs.keep.set, fs.store.set (disk) and their job (ops::fs::local::toJson(KeepReport)): what keeping the path on the "
+        "server downloads, and what was done.",
         {object("view", "FsKeepView"),
          boolean("set").desc("false: only reported, as `apply` was not given."),
          object("to_fetch", "FsFileCount").desc("Files to keep that aren't on this disk and can be downloaded now."),
@@ -209,17 +199,20 @@ std::vector<WsModel> fsModels() {
          str("stopped").nullable().desc("Why it ended early."),
          object("left", "FsFileCount").desc("Still to download.")}));
 
-    out.push_back(model("FsBucketOnlySet",
-        "fs.bucket_only.set (ops::fs::local::toJson(BucketOnlyReport)): what setting the path to \"Only in the bucket\" is "
-        "about, or did. The files leave the server's disk afterwards, by themselves.",
+    out.push_back(model("FsStoreInCloud",
+        "fs.store.set with where: cloud (ops::fs::local::toJson(CloudReport)): what storing the path in the cloud is about, or "
+        "did. The files leave the server's disk afterwards, by themselves.",
         {object("view", "FsKeepView").desc("With `set`: as it is now."),
          boolean("set").desc("false: only reported, as `apply` was not given."),
-         object("files", "FsFileCount").desc("At the path, without what a setting below it decides."),
+         object("files", "FsFileCount").desc("At the path; none for \"/\", as nothing that is there changes."),
          object("on_disk", "FsFileCount").desc("Of those."),
          object("goes", "FsFileCount").desc("Of on_disk: may go now, as far as the server's records tell."),
          objectArray("stays", "", stayFields()).desc("Of on_disk: what can't go yet and why."),
+         strArray("buckets").desc("The vault's: the only copies left are there."),
+         str("read_cost").nullable().desc("Of downloading all of files once, at list prices; null when not known."),
+         str("currency").nullable(),
          boolean("archived").desc("Files there are archived in every bucket, or new ones will be: opening one takes a restore, "
-                                  "so `apply` asks for archived_ok, confirmed with the vault's name."),
+                                  "so `apply` asks for archived_ok."),
          object("archived_files", "FsFileCount").desc("Of files: archived in every bucket now."),
          strArray("archived_conditions").desc("What reading those again takes and costs.")}));
 
@@ -238,7 +231,7 @@ std::vector<WsModel> fsModels() {
          uinteger("left").desc("Files it didn't get to.")}));
 
     out.push_back(model("FsLocalJob",
-        "A job that downloads files to this server's disk (fs.keep.set) or frees it of them (fs.free) "
+        "A job that downloads files to this server's disk (fs.keep.set, fs.store.set) or frees it of them (fs.free) "
         "(ops::fs::local::toJson(Job)).",
         {uinteger("id"), str("kind").oneOf({"keep", "free"}), str("path"), boolean("folder"),
          str("started_by").desc("The account's name."), str("started_at").desc("ISO-8601 UTC."),
@@ -257,11 +250,14 @@ std::vector<WsModel> fsModels() {
          object("files", "FsFileCount").desc("The vault's."), object("on_disk", "FsFileCount"),
          object("kept", "FsFileCount").desc("Of on_disk: what settings keep."),
          uinteger("limit_bytes").nullable().desc("null: no limit."),
-         vaultKeeps(),
-         object("bucket_only", "",
-                {str("unavailable").nullable().desc("Why no file of the vault can be set to \"Only in the bucket\"."),
-                 object("files", "FsFileCount").desc("Set to it."),
+         object("hybrid", "",
+                {storeField("new_entries").desc("How what is added at the top of the vault is stored."),
+                 str("unavailable").nullable().desc("Why nothing can be stored in the cloud only."),
+                 object("files", "FsFileCount").desc("Stored in the cloud."),
                  object("leaving", "FsFileCount").desc("Of on_disk: those that are still to go."),
+                 object("away", "FsFileCount").desc("In the cloud only, wherever they are in the vault."),
+                 str("read_cost").nullable().desc("Of downloading all of that, at list prices; null: not known, or there is nothing."),
+                 str("currency").nullable(),
                  object("last_run", "",
                         {str("at").desc("ISO-8601 UTC."), object("freed", "FsFileCount"),
                          object("left", "FsFileCount").desc("It didn't get to them."),
@@ -269,7 +265,7 @@ std::vector<WsModel> fsModels() {
                                                    uinteger("bytes"), boolean("waits")}),
                          str("stopped").nullable().desc("Why it ended early.")})
                      .nullable().desc("The last time the server took such files away, since it started.")})
-             .opt().desc("\"Only in the bucket\" in this vault. Absent from a server that doesn't know it."),
+             .opt().nullable().desc("A hybrid vault's; null: another strategy. Absent before 1.44."),
          object("lost", "FsFileCount").opt()
              .desc("Files that are neither on this server's disk nor, as it knows them, in a bucket."),
          object("checked", "",

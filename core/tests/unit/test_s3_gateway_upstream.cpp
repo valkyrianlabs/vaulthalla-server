@@ -902,7 +902,7 @@ TEST_F(GatewayUpstreamTest, TheCliAndTheWebSetAndReportTheSameThing) {
     std::tie(code, out) = cli("s3-gateway creds scope " + a.name + " show", superUser);
     ASSERT_EQ(code, 0) << out;
     EXPECT_NE(out.find("new buckets: upstream profile " + cliProfile), std::string::npos) << out;
-    EXPECT_NE(out.find("upstream encryption off, mirror + keep_local"), std::string::npos) << out;
+    EXPECT_NE(out.find("upstream encryption off, mirror, upstream bucket"), std::string::npos) << out;
 
     // Back to local vaults, and inheriting the server's re-apply setting, on both.
     std::tie(code, out) = cli("s3-gateway creds scope " + a.name + " set --upstream local --reapply inherit", superUser);

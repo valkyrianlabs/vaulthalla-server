@@ -263,8 +263,12 @@ vaults:
   retention_window: 5m           # Restore window before a deleted vault's data is purged
   tpm_retention_window: 90d      # How long a deleted vault's encryption key is kept
   s3:
-    default_remote_sync_strategy: cache        # cache (index the bucket, fetch files on demand) | sync | mirror
-    default_remote_conflict_policy: ask        # ask (record it; resolve with `vh sync resolve` or the console) | keep_local | keep_remote | keep_newest
+    # Of new vaults with a bucket. hybrid: each file and folder at the top of the vault is stored on disk or in the cloud
+    # (`vh fs store`), and new ones start on disk; a vault without upstream encryption gets cache. cache: files may leave
+    # this server's disk when it needs the room, and are fetched on demand. sync: both ways. mirror: everything is here,
+    # and in the bucket.
+    default_remote_sync_strategy: hybrid       # hybrid | cache | sync | mirror
+    default_remote_conflict_policy: ask        # not for hybrid and mirror, which go one way: ask (record it; resolve with `vh sync resolve` or the console) | keep_local | keep_remote | keep_newest
     tpm_retention_window: 180d                 # Key retention for S3-backed vaults (their data may stay upstream)
   # Background conversion of content stored in the legacy encryption format to VHF1 (`vh vault format status`).
   # It never rotates a key and verifies every item before the legacy form is removed.

@@ -50,7 +50,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     namespace {
-    constexpr std::array<std::string_view, 3> kRemoteSyncStrategies{"cache", "sync", "mirror"};
+    constexpr std::array<std::string_view, 4> kRemoteSyncStrategies{"hybrid", "cache", "sync", "mirror"};
     constexpr std::array<std::string_view, 4> kRemoteConflictPolicies{"keep_local", "keep_remote", "keep_newest", "ask"};
 
     void noteDeprecation(std::vector<std::string>* deprecations, std::string message) {
@@ -60,7 +60,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     void requireRemoteDefaults(const VaultsS3Config& s3) {
         if (!isRemoteSyncStrategy(s3.default_remote_sync_strategy))
             throw std::invalid_argument("vaults.s3.default_remote_sync_strategy: unknown value '" +
-                                        s3.default_remote_sync_strategy + "' (cache, sync or mirror)");
+                                        s3.default_remote_sync_strategy + "' (hybrid, cache, sync or mirror)");
         if (!isRemoteConflictPolicy(s3.default_remote_conflict_policy))
             throw std::invalid_argument("vaults.s3.default_remote_conflict_policy: unknown value '" +
                                         s3.default_remote_conflict_policy +

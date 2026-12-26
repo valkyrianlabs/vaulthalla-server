@@ -450,7 +450,7 @@ std::string requireStrategy(const std::string& value) {
     try {
         return sync::model::to_string(sync::model::strategyFromString(value));
     } catch (const std::exception&) {
-        throw Invalid("sync strategy must be cache, sync or mirror, got '" + value + "'");
+        throw Invalid("sync strategy must be hybrid, cache, sync or mirror, got '" + value + "'");
     }
 }
 
@@ -460,6 +460,22 @@ std::string requireConflictPolicy(const std::string& value) {
     } catch (const std::exception&) {
         throw Invalid("conflict policy must be keep_local, keep_remote, keep_newest or ask, got '" + value + "'");
     }
+}
+
+// Mirror and hybrid go one way and have no conflict policy, and hybrid needs encryption (ops::vaults, settleDirection and
+// create). `strategy`: somebody asked for it; otherwise it is the operator's default.
+void settleProfileDirection(UpstreamProfile& profile, const std::optional<std::string>& strategy,
+                            const std::optional<std::string>& asked) {
+    if (profile.sync_strategy == "hybrid" &&
+        vault::model::layoutForNewVault(profile.encrypt_upstream) != vault::model::StorageLayout::OpaqueV1) {
+        if (strategy || profile.id) throw Invalid("the strategy hybrid needs upstream encryption: use cache, sync or mirror without it");
+        profile.sync_strategy = "cache";
+    }
+    if (!sync::model::RemotePolicy::serverDecides(sync::model::strategyFromString(profile.sync_strategy))) return;
+    if (asked && *asked == "keep_remote")
+        throw Invalid("the strategy " + profile.sync_strategy + " has no conflict policy: it goes one way, from this server to the "
+                      "bucket. Use the strategy sync or cache to take changes from the bucket");
+    profile.conflict_policy = "keep_local";
 }
 
 UpstreamProfile requireProfile(const ProfileRef& ref) {
@@ -1065,6 +1081,7 @@ UpstreamProfile createUpstreamProfile(const Actor& actor, const CreateProfile& r
     profile.encrypt_upstream = req.encrypt_upstream.value_or(true);
     profile.sync_strategy = requireStrategy(req.sync_strategy.value_or(defaults.default_remote_sync_strategy));
     profile.conflict_policy = requireConflictPolicy(req.conflict_policy.value_or(defaults.default_remote_conflict_policy));
+    settleProfileDirection(profile, req.sync_strategy, req.conflict_policy);
     profile.bucket_prefix = requireBucketPrefix(req.bucket_prefix.value_or(""));
     profile.versioning = gwVersioningValue(req.versioning.value_or("off"));
     profile.description = req.description;
@@ -1091,6 +1108,7 @@ UpdatedProfile updateUpstreamProfile(const Actor& actor, const ProfileRef& ref, 
     if (req.encrypt_upstream) profile.encrypt_upstream = *req.encrypt_upstream;
     if (req.sync_strategy) profile.sync_strategy = requireStrategy(*req.sync_strategy);
     if (req.conflict_policy) profile.conflict_policy = requireConflictPolicy(*req.conflict_policy);
+    settleProfileDirection(profile, req.sync_strategy, req.conflict_policy);
     if (req.bucket_prefix) profile.bucket_prefix = requireBucketPrefix(*req.bucket_prefix);
     if (req.description) profile.description = *req.description;
     if (req.versioning) profile.versioning = gwVersioningValue(*req.versioning);

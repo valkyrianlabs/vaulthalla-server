@@ -50,7 +50,7 @@ TEST_F(ConfigSettingsTest, MissingSectionsKeepTheDefaults) {
     EXPECT_TRUE(cfg.sharing.enabled);
     EXPECT_TRUE(cfg.sharing.enable_anonymous);
     EXPECT_TRUE(cfg.sharing.enable_email_validated);
-    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "cache");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "hybrid");
     EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "ask");
     EXPECT_EQ(cfg.websocket.max_connections, 1024u);
     EXPECT_EQ(cfg.http_preview.max_connections, 512u);
@@ -284,7 +284,7 @@ TEST(ConfigSettingsSerialization, JsonRoundTripAndLegacyAliases) {
     both["s3_gateway"]["default_remote_sync_strategy"] = "sync";
     both["sharing"]["enable_public_links"] = true;
     const config::Config fromBoth(both);
-    EXPECT_EQ(fromBoth.vaults.s3.default_remote_sync_strategy, "cache");
+    EXPECT_EQ(fromBoth.vaults.s3.default_remote_sync_strategy, "hybrid");
     EXPECT_FALSE(fromBoth.sharing.enable_email_validated);
 }
 
@@ -378,7 +378,7 @@ TEST(ShippedConfig, UsesTheNewKeysWithTheirDefaults) {
     EXPECT_TRUE(cfg.sharing.enabled);
     EXPECT_TRUE(cfg.sharing.enable_anonymous);
     EXPECT_TRUE(cfg.sharing.enable_email_validated);
-    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "cache");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "hybrid");
     EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "ask");
     EXPECT_EQ(cfg.websocket.max_connections, 1024u);
     EXPECT_EQ(cfg.http_preview.max_connections, 512u);

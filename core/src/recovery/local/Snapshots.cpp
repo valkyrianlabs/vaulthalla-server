@@ -193,13 +193,13 @@ Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared
         }
         return std::nullopt;
     }();
-    //    A folder's files that are set to be only in the bucket, and are, stay there: fetching them would put on this disk,
+    //    A folder's files that are stored in the cloud, and aren't here, stay there: fetching them would put on this disk,
     //    for as long as the snapshot lives, what somebody wants off it. A snapshot of the file itself says otherwise.
     std::optional<vault::local_space::Pins> pins;
     if (cloud && !rootIsFile) pins.emplace(vaultId);
     const auto leftInBucket = [&](const fs::model::File& f) {
         std::error_code ec;
-        return pins && f.size_bytes > 0 && pins->bucketOnly(f.path) && !sfs::is_regular_file(f.backing_path, ec);
+        return pins && f.size_bytes > 0 && pins->inCloud(f.path) && !sfs::is_regular_file(f.backing_path, ec);
     };
     uint64_t newBlobBytes = 0, hydrateBytes = 0, copyBytes = 0;
     for (const auto& e : entries) {
@@ -280,7 +280,7 @@ Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared
                 std::error_code ec;
                 if (leftInBucket(*f)) {
                     skipped.push_back({.path = f->path.string(), .reason = "only_in_bucket",
-                                       .detail = "it is set to be only in the bucket"});
+                                       .detail = "it is stored in the cloud only (vh fs store)"});
                     continue;
                 }
                 if (!sfs::is_regular_file(f->backing_path, ec)) {

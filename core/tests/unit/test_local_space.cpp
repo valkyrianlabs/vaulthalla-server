@@ -728,7 +728,7 @@ TEST_F(LocalSpaceTest, TheNearestSettingHoldsAndStaysWithItsEntry) {
     EXPECT_FALSE(kept(f, "/raw/1.mkv"));
 
     const auto view = local_ops::show(superUser, f.vault, "/films/cut.mkv");
-    EXPECT_TRUE(view.kept());
+    EXPECT_TRUE(view.kept);
     EXPECT_EQ(view.from, std::filesystem::path("/films"));
     EXPECT_EQ(view.copies.size(), 2u);
     (void)local_ops::clear(superUser, f.vault, "/films");
@@ -796,7 +796,7 @@ TEST_F(LocalSpaceTest, ArchivedFilesAreNamedAndNeverRestored) {
 
 TEST_F(LocalSpaceTest, WhereEverythingIsOnDiskAnywayItSaysSo) {
     const auto f = one();
-    strategy(f, "mirror", "keep_remote");
+    strategy(f, "mirror");
     EXPECT_NE(cli("fs keep show " + f.id() + " /").second.find("sync strategy is mirror"), std::string::npos);
     EXPECT_THROW((void)local_ops::set(superUser, f.vault, "/", true, false), ops::Invalid);
     EXPECT_THROW((void)freeAt(f, "/", {}), ops::Invalid);

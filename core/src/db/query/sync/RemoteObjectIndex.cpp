@@ -210,6 +210,20 @@ void RemoteObjectIndex::upsertFile(const RemoteRef remote, const FilePtr& file, 
     });
 }
 
+uint64_t RemoteObjectIndex::completeGenerations(const RemoteRef remote, const std::vector<Known>& known) {
+    if (known.empty()) return 0;
+    return Transactions::exec("RemoteObjectIndex::completeGenerations", [&](pqxx::work& txn) {
+        uint64_t out = 0;
+        for (const auto& [key, etag, file] : known)
+            out += txn.exec("UPDATE remote_object_index SET size_bytes = $4, content_hash = $5, encrypted = TRUE, "
+                            "encryption_iv = $6, encrypted_with_key_version = $7 WHERE remote_id = $1 AND object_key = $2 "
+                            "AND etag IS NOT DISTINCT FROM $3 AND encryption_iv IS NULL",
+                            pqxx::params{remote.id, key, etag, static_cast<int64_t>(file->size_bytes), file->content_hash,
+                                         file->encryption_iv, file->encrypted_with_key_version}).affected_rows();
+        return out;
+    });
+}
+
 void RemoteObjectIndex::upsertEventFile(const RemoteRef remote, const FilePtr& file) {
     upsertFile(remote, file, "event");
 }

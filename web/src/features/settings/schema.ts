@@ -350,10 +350,11 @@ export const SECTIONS: SectionDef[] = [
           {
             key: 'default_remote_sync_strategy',
             label: 'Sync strategy',
-            hint: 'Cache indexes the bucket and fetches files when they are opened.',
+            hint: 'Hybrid: you choose what is stored on disk and what in the cloud, and new files start on disk. A vault without encryption gets Cache instead.',
             type: {
               kind: 'enum',
               options: [
+                { value: 'hybrid', label: 'Hybrid' },
                 { value: 'cache', label: 'Cache' },
                 { value: 'sync', label: 'Sync' },
                 { value: 'mirror', label: 'Mirror' },
@@ -363,7 +364,7 @@ export const SECTIONS: SectionDef[] = [
           {
             key: 'default_remote_conflict_policy',
             label: 'On conflict',
-            hint: 'Default for new S3 vaults. Ask records a file changed on both sides as a sync conflict and keeps syncing everything else; that file waits for a decision on the Sync Conflicts page or with vh sync resolve.',
+            hint: 'Default for new S3 vaults with the strategies Cache and Sync; the others go one way. Ask records a file changed on both sides as a sync conflict and keeps syncing everything else; that file waits for a decision on the Sync Conflicts page or with vh sync resolve.',
             type: {
               kind: 'enum',
               options: [

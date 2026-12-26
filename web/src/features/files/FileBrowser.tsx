@@ -66,8 +66,9 @@ const PreviewSheet = dynamic(() => import('@/features/files/PreviewSheet').then(
 
 type SortKey = 'name' | 'size' | 'modified'
 
-// What the server's disk has of an entry (features/files/server/ServerMark): the console's alone.
+// Where an entry, or the opened folder, is stored (features/files/server/ServerMark): the console's alone.
 type Mark = React.ComponentType<{ entry: Entry }>
+type Note = React.ComponentType<{ folder: Entry }>
 
 export interface FileBrowserProps {
   source: FsSource
@@ -84,9 +85,10 @@ export interface FileBrowserProps {
   onPack?: { label: string; start: (targets: Entry[]) => void }
   // Console only (FilesPage): opens the recovery history of a file or folder. Share pages never pass it.
   onRecoveryHistory?: (target: Entry) => void
-  // Console only: what of these stays on this server's disk (FilesPage). No entries: nothing to offer.
+  // Console only: where these are stored, or what of them stays on this server's disk (FilesPage). No entries: nothing to offer.
   serverActions?: (targets: Entry[]) => MenuEntry[]
   ServerMark?: Mark
+  FolderNote?: Note
   className?: string
 }
 
@@ -96,7 +98,7 @@ const ROW_HEIGHT = 52
 
 const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, serverActions, ServerMark, className }: FileBrowserProps) {
+export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
   const current = normalizePath(path)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
@@ -106,8 +108,6 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
     // disabled until the new listing arrives so nothing can target the wrong folder.
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === source.key ? previous : undefined),
     enabled: source.caps.list || source.mode === 'share',
-    // Files set to "Only in the bucket" leave this server by themselves.
-    refetchInterval: query => (query.state.data?.entries.some(e => e.leaving) ? 20_000 : false),
   })
   const stale = listing.isPlaceholderData
 
@@ -613,11 +613,11 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
             : null}
             {serverMenu.length ?
               <DropdownMenu
-                label="Space on this server"
+                label={selectedEntries[0].store ? 'Where this is stored' : 'Space on this server'}
                 entries={serverMenu}
                 trigger={
                   <Button size="sm" variant="ghost">
-                    <HardDriveIcon aria-hidden /> On server
+                    <HardDriveIcon aria-hidden /> {selectedEntries[0].store ? 'Store' : 'On server'}
                   </Button>
                 }
               />
@@ -662,6 +662,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
 
       {/* body */}
       <div className="panel relative overflow-hidden">
+        {FolderNote && listing.data?.dir && !stale ? <FolderNote folder={listing.data.dir} /> : null}
         {view === 'list' ?
           <div className="border-line text-fg-subtle grid grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 py-2 text-xs max-md:grid-cols-[2rem_minmax(0,1fr)_2.5rem]">
             <Checkbox

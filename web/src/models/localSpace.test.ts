@@ -1,23 +1,23 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { canFree, commonSetting, placeOf } from './localSetting.ts'
+import { canStore, commonStore, placeOf } from './storedWhere.ts'
 import {
   cannotText,
   copyState,
-  isSet,
+  inCloudAlready,
   limitState,
   mergeSources,
   mergeStays,
   neverFrees,
   reasonText,
+  sumCosts,
   totalCost,
-  type BucketOnlyReport,
   type LocalStatus,
   type RemoteCopy,
 } from './localSpace.ts'
 
 const REASONS = [
-  'not_cache', 'readable_names', 'mirrored', 'local_versioning', 'buckets_changing', 'key_rotation', 'kept', 'unfinished_upload',
+  'not_cache', 'stored_on_disk', 'readable_names', 'mirrored', 'local_versioning', 'buckets_changing', 'key_rotation', 'kept', 'unfinished_upload',
   'open', 'conflict', 'version_backlog', 'not_uploaded', 'bucket_filling', 'bucket_paused', 'bucket_restricted', 'not_published',
   'archived', 'changed_in_bucket', 'unproven', 'unreachable', 'budget', 'snapshot', 'damaged', 'changed', 'busy',
   'archived_not_agreed', 'opened_lately', 'previews',
@@ -86,42 +86,46 @@ test('an archived copy is up to date and says so', () => {
   assert.equal(copyState(copy({ state: 'missing', archive: null })).tone, 'danger')
 })
 
-test('the mark: gone, set to go and still here, kept, and nothing for the rest', () => {
-  const file = { kind: 'file', onServer: true } as const
+test('the mark: at the top of a hybrid vault, never below it, and nothing for what is simply here', () => {
+  const file = { kind: 'file', path: '/a.txt', onServer: true } as const
   assert.equal(placeOf(file), null)
-  assert.equal(placeOf({ ...file, localSetting: 'vault' }), null)
-  assert.equal(placeOf({ ...file, localSetting: 'keep' })?.mark, 'kept')
-  assert.equal(placeOf({ ...file, onServer: false, localSetting: 'vault' })?.mark, 'cloud')
-  assert.equal(placeOf({ ...file, localSetting: 'bucket', leaving: true })?.mark, 'going')
-  assert.equal(placeOf({ ...file, onServer: false, localSetting: 'bucket', leaving: false })?.mark, 'cloud')
-  const folder = { kind: 'dir', localSetting: 'bucket' } as const
-  assert.equal(placeOf({ ...folder, leaving: true })?.mark, 'going')
+  assert.equal(placeOf({ ...file, kept: true })?.mark, 'kept')
+  assert.equal(placeOf({ ...file, onServer: false, kept: false })?.mark, 'cloud')
+  assert.equal(placeOf({ ...file, store: 'disk' }), null)
+  assert.equal(placeOf({ ...file, store: 'cloud', leaving: true })?.mark, 'cloud')
+  assert.equal(placeOf({ ...file, store: 'cloud', onServer: false, leaving: false })?.mark, 'cloud')
+  const folder = { kind: 'dir', path: '/films', store: 'cloud' } as const
+  assert.equal(placeOf({ ...folder, leaving: true })?.mark, 'cloud')
   assert.equal(placeOf({ ...folder, leaving: false })?.mark, 'cloud')
   assert.notEqual(placeOf({ ...folder, leaving: true })?.text, placeOf({ ...folder, leaving: false })?.text)
+  // Inside it the line above the list says so for all of it.
+  assert.equal(placeOf({ kind: 'file', path: '/films/a.mkv', store: 'cloud', onServer: false, leaving: false }), null)
+  // Moved out of it: the file is in the cloud until somebody opens it, whatever its folder says.
+  assert.equal(placeOf({ kind: 'file', path: '/papers/a.mkv', store: 'disk', onServer: false })?.mark, 'cloud')
 })
 
-test('freeing is offered where something can go', () => {
-  // A vault that keeps its files says nothing of `kept`: only what is set to go can be freed.
-  assert.equal(canFree({ kind: 'file', onServer: true, localSetting: 'vault' }), false)
-  assert.equal(canFree({ kind: 'file', onServer: true, localSetting: 'bucket', leaving: true }), true)
-  assert.equal(canFree({ kind: 'dir', localSetting: 'bucket', leaving: false }), false)
-  assert.equal(canFree({ kind: 'file', onServer: true, kept: false, localSetting: 'vault' }), true)
-  assert.equal(canFree({ kind: 'file', onServer: false, kept: false, localSetting: 'vault' }), false)
-  assert.equal(canFree({ kind: 'dir', kept: true, localSetting: 'keep' }), false)
+test('the two choices are for what is at the top of a hybrid vault', () => {
+  const folder = { kind: 'dir', path: '/films', store: 'cloud' } as const
+  assert.equal(canStore([folder, { kind: 'file', path: '/a.txt', store: 'disk' }]), true)
+  assert.equal(canStore([folder, { kind: 'file', path: '/films/a.mkv', store: 'cloud' }]), false)
+  assert.equal(canStore([{ kind: 'dir', path: '/films', kept: false }]), false)
+  assert.equal(canStore([]), false)
+  assert.equal(commonStore([folder, { ...folder, path: '/tapes' }]), 'cloud')
+  assert.equal(commonStore([folder, { ...folder, store: 'disk' }]), null)
+  assert.equal(commonStore([]), null)
 })
 
-test('one choice is checked only when all items have it', () => {
-  assert.equal(commonSetting([{ kind: 'dir', localSetting: 'bucket' }, { kind: 'file', localSetting: 'bucket' }]), 'bucket')
-  assert.equal(commonSetting([{ kind: 'dir', localSetting: 'bucket' }, { kind: 'file', localSetting: 'keep' }]), null)
-  assert.equal(commonSetting([]), null)
+test('it is done already only with, where archived copies are all there is, the agreement', () => {
+  const report = (store: 'disk' | 'cloud', archived: boolean, agreed = false) =>
+    ({ archived, view: { store, archived_ok: agreed ? { at: '2026-12-23T00:00:00Z', by: 'ann' } : null } }) as const
+  assert.equal(inCloudAlready(report('cloud', false)), true)
+  assert.equal(inCloudAlready(report('cloud', true)), false)
+  assert.equal(inCloudAlready(report('cloud', true, true)), true)
+  assert.equal(inCloudAlready(report('disk', false)), false)
 })
 
-test('it is set only with a setting of its own and, where archived copies are all there is, the agreement', () => {
-  const report = (view: object, archived: boolean) => ({ view, archived }) as BucketOnlyReport
-  const agreed = { at: '2026-12-23T00:00:00Z', by: 'ann' }
-  assert.equal(isSet(report({ setting: 'bucket', own: true, archived_ok: null }, false)), true)
-  assert.equal(isSet(report({ setting: 'bucket', own: true, archived_ok: null }, true)), false)
-  assert.equal(isSet(report({ setting: 'bucket', own: true, archived_ok: agreed }, true)), true)
-  assert.equal(isSet(report({ setting: 'bucket', own: false, archived_ok: agreed }, true)), false)
-  assert.equal(isSet(report({ setting: 'vault', own: false }, false)), false)
+test('a price is known only when every part has one', () => {
+  assert.equal(sumCosts(['1.50', '0.25']), 1.75)
+  assert.equal(sumCosts(['1.50', null]), null)
+  assert.equal(sumCosts([]), 0)
 })

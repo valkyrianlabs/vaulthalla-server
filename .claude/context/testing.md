@@ -332,7 +332,7 @@ sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque co
 sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
 sudo tools/harness/vhh.sh drill sync --build build [--mb 500]        # live sync progress over a slow line that fails once
 sudo tools/harness/drill_recover_r2.sh --drill sync --build build   # the same on live R2 (vh-test-sync-drill)
-sudo tools/harness/vhh.sh drill bucket-only --build build            # files that leave the disk once an archive has them, daemon killed meanwhile
+sudo tools/harness/vhh.sh drill hybrid --build build                 # a hybrid vault: files that leave the disk once an archive has them, daemon killed meanwhile
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations
 bash tools/dev/verify.sh harness                                   # unit + self tests (CI tooling job)
 ```

@@ -15,36 +15,38 @@ import { InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { JobProgress, Stays, useLocalJob } from '@/features/files/server/JobProgress'
 import { quotaBytes, quotaDefaults, type QuotaUnit } from '@/features/vaults/fields'
+import { withConfirmation } from '@/features/credentials/upstream/hooks'
 import { VAULT_EDIT } from '@/features/vaults/hooks'
 import type { VaultDetail } from '@/features/vaults/model'
 import { cannotText, files, limitState, neverFrees, reasonText, running, type LocalStatus } from '@/models/localSpace'
+import { STORE_NAME, type Store } from '@/models/storedWhere'
 
-// How much of an S3 vault is on this server's disk, and the most it may take (local_limit_bytes).
+// How much of an S3 vault is on this server's disk. In a hybrid one, how new files are stored; in a cache one, the most it may
+// take (local_limit_bytes).
 const ServerSpacePanel = ({ vault }: { vault: VaultDetail }) => {
   const status = useWs('fs.local.status', { vault_id: vault.id }, { select: data => data.status, retry: false })
   // Without Lookup on the whole vault there is nothing to say.
   if (isWsError(status.error, 'denied', 'not_found')) return null
+  const fixed = status.data && !status.data.hybrid && neverFrees(status.data)
   return (
     <Panel
       id="server-space"
       title="Space on this server"
       description={
-        status.data && neverFrees(status.data) && !canSet(status.data) ? undefined : 'Files that leave this server’s disk stay in the vault’s buckets. Opening one downloads it again.'
+        fixed ? undefined
+        : status.data?.hybrid ? 'What is stored in the cloud is in the vault’s buckets only. Opening a file downloads it.'
+        : 'Files that leave this server’s disk stay in the vault’s buckets. Opening one downloads it again.'
       }>
       {status.isPending ?
         <div className="flex justify-center py-6">
           <Spinner className="size-5" label="Loading" />
         </div>
       : status.error ? <InlineError error={status.error} />
-      : neverFrees(status.data) && !canSet(status.data) ?
-        <p className="text-fg-muted text-sm">{status.data.bucket_only?.unavailable ?? cannotText(status.data.cannot!.reason)}</p>
+      : fixed ? <p className="text-fg-muted text-sm">{cannotText(status.data.cannot!.reason)}</p>
       : <Body vault={vault} status={status.data} />}
     </Panel>
   )
 }
-
-// The vault keeps its files here, but for what is set to "Only in the bucket".
-const canSet = (status: LocalStatus) => status.vault_keeps === 'unless_set' && !status.bucket_only?.unavailable
 
 const Body = ({ vault, status }: { vault: VaultDetail; status: LocalStatus }) => {
   const canEdit = useCan(VAULT_EDIT)
@@ -60,7 +62,7 @@ const Body = ({ vault, status }: { vault: VaultDetail; status: LocalStatus }) =>
     }
   }, [active])
 
-  const { files: all, on_disk: here, kept } = status
+  const { files: all, on_disk: here, kept, hybrid } = status
   return (
     <div className="space-y-5">
       <div>
@@ -74,44 +76,72 @@ const Body = ({ vault, status }: { vault: VaultDetail; status: LocalStatus }) =>
         </div>
         <Meter className="mt-2" ratio={all.bytes > 0 ? here.bytes / all.bytes : 0} label="Part of the vault that is on this server" />
         <p className="text-fg-subtle mt-2 text-xs">
-          {kept.files ? `${files(kept.files)}, ${formatBytes(kept.bytes)}, ${kept.files === 1 ? 'is' : 'are'} kept here by a setting. ` : ''}
-          {canSet(status) ?
-            'This vault keeps its files on this server. Choose “Only in the bucket” on a file or folder in the file browser to make an exception.'
-          : 'Choose “Keep on server”, “Only in the bucket” or “Free server space” on a file or folder in the file browser.'}
+          {hybrid ?
+            'Choose “Store on disk” or “Store in cloud” on a file or folder at the top of the vault, in the file browser.'
+          : <>
+              {kept.files ? `${files(kept.files)}, ${formatBytes(kept.bytes)}, ${kept.files === 1 ? 'is' : 'are'} kept here by a setting. ` : ''}
+              Choose “Keep on server” or “Free server space” on a file or folder in the file browser.
+            </>}
         </p>
       </div>
-      {status.cannot && !canSet(status) ? <p className="text-fg-muted text-sm">{cannotText(status.cannot.reason)}</p> : null}
-      <BucketOnly vaultId={vault.id} status={status} />
+      {status.cannot && !hybrid ? <p className="text-fg-muted text-sm">{cannotText(status.cannot.reason)}</p> : null}
+      <Lost vaultId={vault.id} lost={status.lost} />
       {active ? <JobProgress vaultId={vault.id} job={job} canStop={canEdit} /> : null}
-      {canSet(status) ? null : <Limit vault={vault} status={status} canEdit={canEdit} />}
+      {hybrid ? <Hybrid vault={vault} hybrid={hybrid} canEdit={canEdit} /> : <Limit vault={vault} status={status} canEdit={canEdit} />}
     </div>
   )
 }
 
-const BucketOnly = ({ vaultId, status }: { vaultId: number; status: LocalStatus }) => {
-  const { bucket_only: set, lost } = status
-  const run = set?.last_run
+const Lost = ({ vaultId, lost }: { vaultId: number; lost: LocalStatus['lost'] }) => {
   const names = useWs('fs.keep.show', { vault_id: vaultId, path: '/' }, { enabled: Boolean(lost?.files), retry: false, select: data => data.view.lost_files }).data ?? []
+  if (!lost?.files) return null
+  return (
+    <div role="alert" className="space-y-1">
+      <p className="text-danger text-sm">
+        {files(lost.files)}, {formatBytes(lost.bytes)}, {lost.files === 1 ? 'is' : 'are'} neither on this server nor in a bucket and can’t be opened.
+      </p>
+      {names.map(name => <p key={name} className="text-fg-subtle text-xs break-all">{name}</p>)}
+      {names.length && lost.files > names.length ? <p className="text-fg-subtle text-xs">and {(lost.files - names.length).toLocaleString('en-US')} more</p> : null}
+    </div>
+  )
+}
+
+const Hybrid = ({ vault, hybrid, canEdit }: { vault: VaultDetail; hybrid: NonNullable<LocalStatus['hybrid']>; canEdit: boolean }) => {
+  const ids = useId()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const { leaving, last_run: run } = hybrid
+
+  const save = async (where: Store) => {
+    setBusy(true)
+    setError(null)
+    try {
+      await withConfirmation(
+        'archived_only',
+        accepted => api.send('fs.store.set', { vault_id: vault.id, path: '/', where, apply: true, ...(accepted ? { archived_ok: true } : {}) }),
+        () => ({
+          title: 'Store new files in the cloud?',
+          description: 'The bucket archives them: once a file has left this server, opening it takes a restore first, which lasts hours and is billed.',
+          confirmLabel: STORE_NAME.cloud,
+          tone: 'primary',
+        }),
+      )
+      await invalidate('fs.local.status')
+    } catch (e) {
+      if (!isWsError(e, 'needs_confirmation')) setError(e)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <>
-      {lost?.files ?
-        <div role="alert" className="space-y-1">
-          <p className="text-danger text-sm">
-            {files(lost.files)}, {formatBytes(lost.bytes)}, {lost.files === 1 ? 'is' : 'are'} neither on this server nor in a bucket and can’t be opened.
-          </p>
-          {names.map(name => <p key={name} className="text-fg-subtle text-xs break-all">{name}</p>)}
-          {names.length && lost.files > names.length ? <p className="text-fg-subtle text-xs">and {(lost.files - names.length).toLocaleString('en-US')} more</p> : null}
-        </div>
-      : null}
-      {set?.files.files ?
-        <div className="space-y-2 text-sm" data-testid="bucket-only-status">
+      {leaving.files ?
+        <div className="space-y-2 text-sm" data-testid="leaving">
           <p className="text-fg-muted">
-            {files(set.files.files)}, {formatBytes(set.files.bytes)}, {set.files.files === 1 ? 'is' : 'are'} set to “Only in the bucket”.{' '}
-            {set.leaving.files ?
-              `${files(set.leaving.files)}, ${formatBytes(set.leaving.bytes)}, of them ${set.leaving.files === 1 ? 'is' : 'are'} still on this server and ${set.leaving.files === 1 ? 'goes by itself' : 'go by themselves'}.`
-            : 'None of them is on this server.'}
+            {files(leaving.files)}, {formatBytes(leaving.bytes)}, stored in the cloud {leaving.files === 1 ? 'is still on this server and leaves by itself' : 'are still on this server and leave by themselves'}.
           </p>
-          {set.leaving.files && run?.stays.length ?
+          {run?.stays.length ?
             <Stays groups={run.stays.map(s => ({ key: s.reason, text: reasonText(s), files: s.files, bytes: s.bytes }))} />
           : null}
           {run ?
@@ -121,6 +151,20 @@ const BucketOnly = ({ vaultId, status }: { vaultId: number; status: LocalStatus 
           : null}
         </div>
       : null}
+      {hybrid.unavailable ? <p className="text-warn text-sm">{hybrid.unavailable.charAt(0).toUpperCase() + hybrid.unavailable.slice(1)}</p> : null}
+      <div className="border-line border-t pt-4">
+        <Field
+          label="New files and folders at the top of the vault"
+          htmlFor={`${ids}-new`}
+          hint="How they are stored until somebody chooses otherwise. What is there already stays as it is.">
+          <div className="w-52">
+            <Select id={`${ids}-new`} disabled={!canEdit || busy} value={hybrid.new_entries} onChange={e => void save(e.target.value as Store)}>
+              {(['disk', 'cloud'] as const).map(s => <option key={s} value={s}>{STORE_NAME[s]}</option>)}
+            </Select>
+          </div>
+        </Field>
+        <InlineError error={error} className="mt-3" />
+      </div>
     </>
   )
 }

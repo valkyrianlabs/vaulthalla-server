@@ -66,10 +66,18 @@ export const BUDGET_FIELDS: { key: keyof S3RequestBudget; label: string; bytes?:
 ]
 
 export const STRATEGY_OPTIONS: { value: SyncStrategy; label: string; hint: string }[] = [
+  { value: 'hybrid', label: 'Hybrid', hint: 'You choose what is stored on disk and in the bucket, and what in the cloud only.' },
   { value: 'cache', label: 'Cache', hint: 'Fetch from the bucket on demand and keep a local cache.' },
   { value: 'sync', label: 'Sync', hint: 'Two-way: keep the vault and the bucket in step.' },
-  { value: 'mirror', label: 'Mirror', hint: 'One-way: make the bucket match the vault.' },
+  { value: 'mirror', label: 'Mirror', hint: 'Everything is on this server, and the bucket is a copy of it. What anything else changes there is put back.' },
 ]
+
+// A hybrid vault stores some files in the cloud only, so its bucket has to hold them encrypted. An existing vault becomes one
+// where somebody sees what that means (sync/MakeHybrid), not by a choice in a form.
+export const strategiesFor = (hybrid: boolean) => STRATEGY_OPTIONS.filter(o => hybrid || o.value !== 'hybrid')
+
+// Hybrid vaults and mirrors go one way, so there is nothing to decide and the server takes no conflict policy for them.
+export const hasConflictPolicy = (strategy: string) => strategy !== 'mirror' && strategy !== 'hybrid'
 
 // When a file changed on both sides since the last sync. Under Ask the file waits for a person (Sync Conflicts page or
 // `vh sync resolve`) while everything else keeps syncing.
@@ -137,8 +145,9 @@ const toText = (value: number | null) => (value === null ? '' : String(value))
 export const syncFormDefaults = (sync?: Partial<SyncPolicy> | null): SyncFormValues => {
   const budget = sync?.s3_request_budget ? normalizeBudget(sync.s3_request_budget) : BUDGET_PRESETS.balanced
   return {
-    strategy: sync?.strategy ?? 'cache',
-    conflict_policy: sync?.conflict_policy ?? 'ask',
+    strategy: sync?.strategy ?? 'hybrid',
+    // What a one-way vault says means nothing for another strategy.
+    conflict_policy: sync?.strategy && !hasConflictPolicy(sync.strategy) ? 'ask' : (sync?.conflict_policy ?? 'ask'),
     interval_seconds: parseIntervalSeconds(sync?.interval ?? DEFAULT_INTERVAL_SECONDS),
     enabled: sync?.enabled ?? true,
     preset: presetFor(budget),
@@ -163,7 +172,7 @@ export const budgetFromForm = (values: Pick<SyncFormValues, 'preset' | 'budget'>
 // The ws `sync` object. Built field by field; never a spread of what the server sent.
 export const syncPayload = (values: SyncFormValues) => ({
   strategy: values.strategy,
-  conflict_policy: values.conflict_policy,
+  ...(hasConflictPolicy(values.strategy) ? { conflict_policy: values.conflict_policy } : {}),
   interval: Math.max(1, Math.round(values.interval_seconds || DEFAULT_INTERVAL_SECONDS)),
   enabled: values.enabled,
   s3_request_budget: budgetFromForm(values),

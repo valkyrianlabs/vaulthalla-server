@@ -75,6 +75,8 @@ std::shared_ptr<sync::model::RemotePolicy> remotePolicy(const bool limited) {
     p->created_at = kT0;
     p->updated_at = kT0 + 30;
     if (limited) {
+        p->strategy = sync::model::RemotePolicy::Strategy::Mirror;
+        p->mirror_hold = sync::model::RemotePolicy::MirrorHold::Bucket;
         auto& b = p->s3_request_budget;
         b.max_list_requests = 10;
         b.max_head_requests = 20;

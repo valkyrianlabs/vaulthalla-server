@@ -355,7 +355,7 @@ std::vector<WsModel> adminSettingsModels() {
         {str("retention_window"), str("tpm_retention_window"), object("s3", "VaultsS3Config")}));
     out.push_back(model("VaultsS3Config",
         "vaults.s3.*: defaults for new S3/R2 vaults (Config.cpp to_json(VaultsS3Config)).",
-        {str("default_remote_sync_strategy").desc("cache | sync | mirror."),
+        {str("default_remote_sync_strategy").desc("hybrid | cache | sync | mirror."),
          str("default_remote_conflict_policy").desc("ask | keep_local | keep_remote | keep_newest."),
          str("tpm_retention_window").desc("Config duration string.")}));
 

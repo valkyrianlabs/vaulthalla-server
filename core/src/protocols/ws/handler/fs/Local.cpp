@@ -50,13 +50,19 @@ json Local::keepSet(const json& payload, const std::shared_ptr<Session>& session
     rethrowRequestErrorsAsInvalid();
 }
 
-json Local::bucketOnlySet(const json& payload, const std::shared_ptr<Session>& session) try {
+json Local::storeSet(const json& payload, const std::shared_ptr<Session>& session) try {
     namespace d = fs_local_payload;
     const auto [vault, path] = d::at(payload);
-    return {{"report", d::local::toJson(d::local::bucketOnly(session->user, vault, path,
-                                                             {.send = d::flag(payload, "apply", false),
-                                                              .archived_ok = d::flag(payload, "archived_ok", false),
-                                                              .confirm = d::textOf(payload, "confirm")}))}};
+    const auto where = payload.at("where").get<std::string>();
+    if (where != "disk" && where != "cloud") throw vh::ops::Invalid("where must be disk or cloud");
+    const bool apply = d::flag(payload, "apply", false);
+    if (where == "cloud")
+        return {{"cloud", d::local::toJson(d::local::storeInCloud(session->user, vault, path,
+                                                                  {.send = apply,
+                                                                   .archived_ok = d::flag(payload, "archived_ok", false)}))},
+                {"disk", nullptr}, {"job", nullptr}};
+    const auto begun = d::local::beginStoreOnDisk(session->user, vault, path, apply);
+    return {{"cloud", nullptr}, {"disk", d::local::toJson(begun.report)}, {"job", d::orNull(begun.job)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

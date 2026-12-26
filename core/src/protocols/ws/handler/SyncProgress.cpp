@@ -1,6 +1,8 @@
 #include "protocols/ws/handler/SyncProgress.hpp"
 
 #include "ops/Error.hpp"
+#include "ops/Hybrid.hpp"
+#include "ops/MirrorDirection.hpp"
 #include "ops/SyncStatus.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/SyncNotifier.hpp"
@@ -51,6 +53,41 @@ json SyncProgress::subscribe(const json& payload, const std::shared_ptr<Session>
 json SyncProgress::unsubscribe(const json& payload, const std::shared_ptr<Session>& session) {
     SyncNotifier::instance()->unsubscribe(session, syncProgressId(payload, "vault_id"));
     return {{"subscribed", false}};
+}
+
+json SyncProgress::hybridReview(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::hybrid::toJson(ops::hybrid::review(syncProgressActor(session), syncProgressVault(payload)));
+}
+
+json SyncProgress::hybridConvert(const json& payload, const std::shared_ptr<Session>& session) {
+    if (!payload.contains("plan") || !payload.at("plan").is_string()) throw ops::Invalid("plan is required");
+    ops::hybrid::Ask ask{.plan = payload.at("plan").get<std::string>(), .cloud = {}, .archived_ok = false};
+    if (const auto it = payload.find("archived_ok"); it != payload.end() && !it->is_null()) {
+        if (!it->is_boolean()) throw ops::Invalid("archived_ok must be true or false");
+        ask.archived_ok = it->get<bool>();
+    }
+    if (const auto it = payload.find("entries"); it != payload.end() && !it->is_null()) {
+        if (!it->is_array()) throw ops::Invalid("entries must be a list");
+        for (const auto& entry : *it) {
+            const auto where = entry.is_object() ? entry.value("store", std::string{}) : std::string{};
+            if ((where != "disk" && where != "cloud") || !entry.contains("path") || !entry.at("path").is_string())
+                throw ops::Invalid("each entry has a path and store: disk or cloud");
+            ask.cloud[entry.at("path").get<std::string>()] = where == "cloud";
+        }
+    }
+    return ops::hybrid::toJson(ops::hybrid::convert(syncProgressActor(session), syncProgressVault(payload), ask));
+}
+
+json SyncProgress::mirrorReview(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::mirror_direction::toJson(ops::mirror_direction::review(
+        syncProgressActor(session), syncProgressVault(payload), SyncNotifier::namesFor(session)));
+}
+
+json SyncProgress::mirrorConfirm(const json& payload, const std::shared_ptr<Session>& session) {
+    if (!payload.contains("plan") || !payload.at("plan").is_string()) throw ops::Invalid("plan is required");
+    return ops::mirror_direction::toJson(ops::mirror_direction::confirm(
+        syncProgressActor(session), syncProgressVault(payload), payload.at("plan").get<std::string>(),
+        SyncNotifier::namesFor(session)));
 }
 
 json SyncProgress::parity(const json& payload, const std::shared_ptr<Session>& session) {

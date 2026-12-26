@@ -3,7 +3,7 @@
 import React, { useEffect, useMemo } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { FormProvider, useForm, useWatch } from 'react-hook-form'
+import { FormProvider, useForm } from 'react-hook-form'
 import { useWs, useWsMutation } from '@/lib/query'
 import { Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
@@ -11,7 +11,7 @@ import { Badge } from '@/components/ui/Badge'
 import { EmptyState, InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { HardDriveIcon, SackDollarIcon } from '@/components/ui/icons'
-import { formatDateTime, formatDuration, formatInt, formatMoney, formatRelative, titleCase } from '@/lib/format'
+import { formatBytes, formatDateTime, formatDuration, formatInt, formatMoney, formatRelative, titleCase } from '@/lib/format'
 import { isWsError } from '@/lib/ws/errors'
 import { STATS_POLL_MS, useCurrentVault } from '@/features/vaults/VaultShell'
 import { realTimestamp } from '@/features/vaults/model'
@@ -19,11 +19,13 @@ import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/v
 import { RequestGuardrailFields, SyncPolicyFields } from '@/features/vaults/sync/SyncPolicyFields'
 import { Metric, MetricGrid, StatusBadge } from '@/features/vaults/overview/blocks'
 import type { PricingStats, SyncHealthStats } from '@/features/vaults/overview/types'
-import { hasSeveralBuckets, MIRROR_NEEDS_LOCAL } from '@/models/vaultBuckets'
+import { hasSeveralBuckets } from '@/models/vaultBuckets'
 
 const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
 const SyncProgress = dynamic(() => import('@/features/vaults/progress/SyncProgress'), { ssr: false })
 const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false })
+const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false })
+const MirrorWaiting = dynamic(() => import('@/features/vaults/sync/MirrorWaiting'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
 
 export const VaultSync = () => {
@@ -33,9 +35,13 @@ export const VaultSync = () => {
       <div className="min-w-0 space-y-4">
         {vault.type === 's3' ? (
           <>
+            {vault.sync?.mirror_hold ? <MirrorWaiting vaultId={vault.id} hold={vault.sync.mirror_hold} /> : null}
             {/* Both show nothing on a server without the sync.progress capability. */}
             <SyncProgress vaultId={vault.id} />
             <Copies vaultId={vault.id} />
+            {vault.storage_layout === 'opaque_v1' && vault.sync && vault.sync.strategy !== 'hybrid' && !vault.sync.mirror_hold ?
+              <MakeHybrid vault={vault} />
+            : null}
             <SyncPolicyForm />
             {/* The cost of keeping versions in the bucket: that works with one bucket only. */}
             {hasSeveralBuckets(vault) ? null : <RecoveryCostPanel vaultId={vault.id} />}
@@ -62,11 +68,8 @@ const SyncPolicyForm = () => {
   const vault = useCurrentVault()
   const defaults = useMemo(() => ({ sync: syncFormDefaults(vault.sync) }), [vault.sync])
   const form = useForm<{ sync: SyncFormValues }>({ defaultValues: defaults })
-  const { reset, handleSubmit, formState, control } = form
-  // A mirror that lets a bucket win would delete files a bucket lacks: the server refuses it with several buckets.
+  const { reset, handleSubmit, formState } = form
   const several = hasSeveralBuckets(vault)
-  const [strategy, onConflict] = useWatch({ control, name: ['sync.strategy', 'sync.conflict_policy'] })
-  const mirrorsAway = strategy === 'mirror' && onConflict !== 'keep_local'
 
   // A refetch of the vault (after a save, or another admin's change) resets an untouched form to the server's values.
   useEffect(() => {
@@ -81,12 +84,7 @@ const SyncPolicyForm = () => {
     },
   })
 
-  // The policy is the one thing here a vault with several buckets restricts (it may have got one since the page loaded).
-  const refused = isWsError(save.error) && save.error.code === 'several_remotes_unsupported'
-  const saveError =
-    refused ? new Error(MIRROR_NEEDS_LOCAL)
-    : save.error && !isWsError(save.error, 'needs_confirmation') ? save.error
-    : null
+  const saveError = save.error && !isWsError(save.error, 'needs_confirmation') ? save.error : null
 
   return (
     <FormProvider {...form}>
@@ -103,8 +101,7 @@ const SyncPolicyForm = () => {
         <Panel
           title="Sync policy"
           description={several ? 'How this vault and its buckets stay in step. The same for each bucket.' : 'How this vault and its bucket stay in step.'}>
-          <SyncPolicyFields />
-          {several && mirrorsAway ? <p className="mt-4 text-sm text-warn">{MIRROR_NEEDS_LOCAL}</p> : null}
+          <SyncPolicyFields hybrid={vault.sync?.strategy === 'hybrid'} />
         </Panel>
         <Panel title="Request guardrails" description="Per-run S3 request limits. A run that would go over stops and says so.">
           <RequestGuardrailFields />
@@ -115,7 +112,7 @@ const SyncPolicyForm = () => {
           <Button variant="ghost" disabled={!formState.isDirty || save.isPending} onClick={() => reset(defaults)}>
             Discard
           </Button>
-          <Button type="submit" variant="primary" disabled={!formState.isDirty || (several && mirrorsAway)} loading={save.isPending}>
+          <Button type="submit" variant="primary" disabled={!formState.isDirty} loading={save.isPending}>
             Save sync settings
           </Button>
         </div>
@@ -171,6 +168,19 @@ interface PolicyRow {
   vault_id?: number | null
 }
 
+// What it takes to have everything on this server again, for a hybrid vault with something in the cloud only.
+const FetchAll = ({ vaultId }: { vaultId: number }) => {
+  const hybrid = useWs('fs.local.status', { vault_id: vaultId }, { retry: false, select: data => data.status.hybrid }).data
+  if (!hybrid?.away.files) return null
+  const { away, read_cost: cost, currency } = hybrid
+  return (
+    <p className="mt-4 text-sm text-fg-muted" data-testid="fetch-all">
+      {formatInt(away.files)} {away.files === 1 ? 'file is' : 'files are'} in the cloud only ({formatBytes(away.bytes)}). Downloading all of it{' '}
+      {cost === null ? 'has no known price' : Number(cost) > 0 ? `costs about ${formatMoney(cost, currency ?? 'USD')}` : 'is free of charge'}.
+    </p>
+  )
+}
+
 // A read-only summary of the price budget that applies to this vault. Editing lives at /cost.
 const CostSummary = () => {
   const vault = useCurrentVault()
@@ -208,6 +218,7 @@ const CostSummary = () => {
       ) : (
         <p className="text-sm text-fg-subtle">Spend is not available{isWsError(pricing.error, 'denied') ? ' to your role' : ''}.</p>
       )}
+      {vault.sync?.strategy === 'hybrid' ? <FetchAll vaultId={vault.id} /> : null}
 
       <h3 className="mt-5 mb-2 text-[11px] font-medium tracking-wide text-fg-subtle uppercase">Budget policies</h3>
       {policies.isPending ? (

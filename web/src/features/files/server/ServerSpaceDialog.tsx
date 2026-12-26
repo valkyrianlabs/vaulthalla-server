@@ -12,10 +12,10 @@ import { Field, Input } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import type { Entry } from '@/features/files/entries'
 import { JobProgress, Stays, useLocalJob } from '@/features/files/server/JobProgress'
-import { BucketOnly, VaultSetting } from '@/features/files/server/Setting'
+import { StoreInCloud } from '@/features/files/server/StoreInCloud'
 import { Line, refusal, stayRows, Waiting, type BodyProps } from '@/features/files/server/parts'
 import { runItems, type Outcome } from '@/features/files/server/run'
-import type { LocalSetting } from '@/models/localSetting'
+import { STORE_NAME, type Store } from '@/models/storedWhere'
 import {
   files,
   mergeSources,
@@ -28,7 +28,8 @@ import {
   type LocalJob,
 } from '@/models/localSpace'
 
-export type ServerAction = LocalSetting | 'free'
+// The first three are a cache vault's, the others a hybrid one's.
+export type ServerAction = 'keep' | 'unkeep' | 'free' | Store
 
 const MOST = 100
 
@@ -43,9 +44,10 @@ interface Props {
 
 const BODIES: Record<ServerAction, { title: (names: string) => string; Body: React.ComponentType<BodyProps> }> = {
   keep: { title: names => `Keep ${names} on this server`, Body: props => <Keep {...props} /> },
-  bucket: { title: names => `Keep ${names} only in the bucket`, Body: BucketOnly },
-  vault: { title: names => `Use the vault’s setting for ${names}`, Body: VaultSetting },
+  unkeep: { title: names => `Stop keeping ${names} on this server`, Body: props => <Unkeep {...props} /> },
   free: { title: names => `Free this server’s disk of ${names}`, Body: props => <Free {...props} /> },
+  disk: { title: names => `Store ${names} on disk`, Body: props => <Keep {...props} hybrid /> },
+  cloud: { title: names => `Store ${names} in the cloud`, Body: StoreInCloud },
 }
 
 // What it will do first, then the job, then what came of it.
@@ -139,19 +141,30 @@ const Failures = ({ outcomes, of }: { outcomes: Outcome<unknown>[]; of: number }
 
 // ---------- keep ----------
 
-const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
+// "Keep on server", and "Store on disk" in a hybrid vault: both download what isn't here.
+const Keep = ({ vault, entries, onClose, title, hybrid }: BodyProps & { hybrid?: boolean }) => {
   const paths = entries.map(e => e.path)
+  const again = hybrid ? STORE_NAME.disk : 'Keep on server'
+  const ask = useCallback(
+    async (path: string, apply: boolean): Promise<{ report: KeepReport; job: LocalJob | null }> => {
+      const at = { vault_id: vault.id, path, apply }
+      if (!hybrid) return api.send('fs.keep.set', at)
+      const { disk, job } = await api.send('fs.store.set', { ...at, where: 'disk' })
+      return { report: disk!, job }
+    },
+    [vault.id, hybrid],
+  )
   const plan = useQuery({
-    queryKey: ['server-space', 'keep', vault.id, paths],
+    queryKey: ['server-space', again, vault.id, paths],
     queryFn: async () => {
       const out: KeepReport[] = []
-      for (const path of paths) out.push((await api.send('fs.keep.set', { vault_id: vault.id, path })).report)
+      for (const path of paths) out.push((await ask(path, false)).report)
       return out
     },
     staleTime: 0,
     gcTime: 0,
   })
-  const start = useCallback((path: string) => api.send('fs.keep.set', { vault_id: vault.id, path, apply: true }), [vault.id])
+  const start = useCallback((path: string) => ask(path, true), [ask])
   const { state, outcomes, run, stop } = useRun<KeepReport>(vault.id, paths, start, job => job.keep)
   const busy = useBusy(vault.id, !state && !outcomes)
 
@@ -175,14 +188,18 @@ const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
   return (
     <DialogContent
       title={title}
-      description="Files that are kept are always on this server’s disk, so they open at once. They stay in the vault’s buckets as well."
+      description={
+        hybrid ?
+          'The files stay on this server’s disk, so they open at once. They are in the vault’s buckets as well.'
+        : 'Files that are kept are always on this server’s disk, so they open at once. They stay in the vault’s buckets as well.'
+      }
       footer={
         outcomes || state ?
           <Button variant={outcomes ? 'primary' : 'ghost'} onClick={onClose}>Close</Button>
         : <>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
             <Button variant="primary" disabled={!plan.data || !fits || (Boolean(busy) && wanted.files > 0)} onClick={() => void run()}>
-              {wanted.files ? `Download ${formatBytes(wanted.bytes)} and keep` : 'Keep on server'}
+              {wanted.files ? `Download ${formatBytes(wanted.bytes)}${hybrid ? '' : ' and keep'}` : again}
             </Button>
           </>
       }>
@@ -190,7 +207,7 @@ const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
         <div className="space-y-3" data-testid="server-space-result">
           {kept ? <Line>{got.files ? `Done. This server downloaded ${files(got.files)}, ${formatBytes(got.bytes)}.` : left.files || lostCount ? 'The setting is made.' : 'Done. Everything is on this server and stays there.'}</Line> : null}
           {stopped ? <Line>It ended early: {stopped}.</Line> : null}
-          {left.files ? <Line>{files(left.files)}, {formatBytes(left.bytes)}, still {left.files === 1 ? 'has' : 'have'} to be downloaded. Choose “Keep on server” again to go on.</Line> : null}
+          {left.files ? <Line>{files(left.files)}, {formatBytes(left.bytes)}, still {left.files === 1 ? 'has' : 'have'} to be downloaded. Choose “{again}” again to go on.</Line> : null}
           {lostCount ?
             <div>
               <Line>{files(lostCount)} couldn’t be downloaded:</Line>
@@ -232,6 +249,65 @@ const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
           : null}
           {unavailable.files ? <Line>{files(unavailable.files)} can’t be read from any bucket now.</Line> : null}
         </div>}
+    </DialogContent>
+  )
+}
+
+// ---------- stop keeping ----------
+
+const Unkeep = ({ vault, entries, onClose, title }: BodyProps) => {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>(null)
+  const paths = entries.map(e => e.path)
+  const views = useQuery({
+    queryKey: ['server-space', 'show', vault.id, paths],
+    queryFn: () => Promise.all(paths.map(async path => (await api.send('fs.keep.show', { vault_id: vault.id, path })).view)),
+    staleTime: 0,
+    gcTime: 0,
+  })
+  const above = [...new Set((views.data ?? []).flatMap(v => (v.kept && v.from !== null && v.from !== v.path ? [v.from] : [])))]
+  const below = (views.data ?? []).some(v => v.below.some(b => b.keep))
+
+  const apply = async () => {
+    setBusy(true)
+    setError(null)
+    try {
+      for (const view of views.data ?? []) {
+        const at = { vault_id: vault.id, path: view.path }
+        let kept = view.kept
+        if (view.from === view.path) kept = (await api.send('fs.keep.clear', at)).view.kept
+        // A folder above is kept: only a setting of its own lets this one go.
+        if (kept) await api.send('fs.keep.set', { ...at, keep: false, apply: true })
+      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['fs', `vault:${vault.id}`] }),
+        invalidate('fs.metadata', 'fs.local.status'),
+      ])
+      onClose()
+    } catch (e) {
+      setError(new Error(refusal(e)))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <DialogContent
+      title={title}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+          <Button variant="primary" loading={busy} disabled={!views.data} onClick={() => void apply()}>Stop keeping</Button>
+        </>
+      }>
+      {views.error ? <InlineError error={new Error(refusal(views.error))} />
+      : !views.data ? <Waiting text="Looking at the setting…" />
+      : <div className="space-y-3">
+          <Line>Nothing is deleted now. The files may leave this server’s disk when you free space, or when the vault’s limit needs it. They stay in the vault’s buckets.</Line>
+          {above.map(from => <Line key={from}>{from === '/' ? 'The rest of the vault' : `The rest of “${from}”`} is still kept.</Line>)}
+          {below ? <Line>Items inside with a setting of their own are still kept.</Line> : null}
+        </div>}
+      <InlineError error={error} className="mt-3" />
     </DialogContent>
   )
 }

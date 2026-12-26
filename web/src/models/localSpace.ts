@@ -1,7 +1,6 @@
 // What of an S3 vault stays on this server's disk (daemon: ops/FsLocal.hpp, design/storage/several-buckets.md section 5):
-// "Keep on server", "Only in the bucket", "Free server space", its jobs, and the vault's limit. The wording is about the
-// server's disk.
-// Finder's "Keep Downloaded" is about a Mac.
+// "Store on disk" and "Store in cloud" in a hybrid vault, "Keep on server" and "Free server space" in a cache one, their job, and
+// the vault's limit. The wording is about the server's disk. Finder's "Keep Downloaded" is about a Mac.
 
 import type { WsModels } from '../util/generated/wsContract.ts'
 
@@ -9,8 +8,8 @@ export type LocalJob = WsModels['FsLocalJob']
 export type LocalStatus = WsModels['FsLocalStatus']
 export type KeepReport = WsModels['FsKeepSet']
 export type FreeReport = WsModels['FsFree']
-export type BucketOnlyReport = WsModels['FsBucketOnlySet']
-export type KeepView = WsModels['FsKeepView']
+export type CloudReport = WsModels['FsStoreInCloud']
+export type HybridReview = WsModels['SyncHybridReview']
 export type RemoteCopy = WsModels['FsRemoteCopy']
 export interface Count {
   files: number
@@ -32,7 +31,8 @@ export const files = (n: number) => `${n.toLocaleString('en-US')} ${n === 1 ? 'f
 
 // Each reads after "stays:" and alone. `b` names the bucket.
 const REASONS: Readonly<Record<string, (b: string) => string>> = {
-  not_cache: () => 'This vault keeps its files on this server',
+  not_cache: () => 'This vault always keeps all of its files on this server',
+  stored_on_disk: () => 'Stored on disk',
   readable_names: () => 'The bucket holds the files under their own names, where other programs can change them',
   mirrored: () => 'This vault is mirrored with another server, which needs the files on this one',
   local_versioning: () => 'Earlier versions of files are kept on this server',
@@ -49,7 +49,7 @@ const REASONS: Readonly<Record<string, (b: string) => string>> = {
   bucket_restricted: b => `Access to ${b} is restricted`,
   not_published: b => `${b}’s own list of the vault’s files isn’t up to date yet`,
   archived: () => 'Every copy in the buckets is archived, so opening one would take hours',
-  archived_not_agreed: () => 'Every copy in the buckets is archived, and nobody agreed to that yet. Choose “Only in the bucket” again to do so',
+  archived_not_agreed: () => 'Every copy in the buckets is archived, and nobody agreed to that yet. Choose “Store in cloud” again to do so',
   changed_in_bucket: b => `The copy in ${b} is gone, or isn’t what was stored`,
   unproven: b => `The copy in ${b} couldn’t be checked`,
   unreachable: b => `${b} can’t be reached now`,
@@ -74,7 +74,7 @@ const LASTING = new Set(['not_cache', 'readable_names', 'mirrored', 'local_versi
 export const neverFrees = (status: LocalStatus) => Boolean(status.cannot && LASTING.has(status.cannot.reason))
 
 export const cannotText = (reason: string) =>
-  reason === 'not_cache' ? 'This vault always keeps all of its files on this server.'
+  reason === 'not_cache' ? 'This vault always keeps all of its files on this server. A hybrid vault can store some in the cloud only.'
   : reason === 'readable_names' ? 'Files can’t leave this server: the bucket holds them under their own names, where other programs can change or delete them.'
   : reason === 'mirrored' ? 'Files can’t leave this server: the vault is mirrored with another server, which needs them here.'
   : reason === 'local_versioning' ? 'Files can’t leave this server while it keeps earlier versions of them (File recovery).'
@@ -82,11 +82,15 @@ export const cannotText = (reason: string) =>
 
 const lower = (text: string) => text[0].toLowerCase() + text.slice(1)
 
-// ---------- the setting ----------
+// ---------- stored in the cloud ----------
 
-// Set already, with everything the setting needs: asking again changes nothing.
-export const isSet = (r: BucketOnlyReport) =>
-  r.view.setting === 'bucket' && r.view.own === true && (!r.archived || Boolean(r.view.archived_ok))
+// Asking again would change nothing.
+export const inCloudAlready = (r: Pick<CloudReport, 'archived'> & { view: Pick<CloudReport['view'], 'store' | 'archived_ok'> }) =>
+  r.view.store === 'cloud' && (!r.archived || Boolean(r.view.archived_ok))
+
+// null: not known for a part of it.
+export const sumCosts = (costs: (string | null)[]) =>
+  costs.reduce<number | null>((all, cost) => (all === null || cost === null || !Number.isFinite(Number(cost)) ? null : all + Number(cost)), 0)
 
 // ---------- several items as one report ----------
 
