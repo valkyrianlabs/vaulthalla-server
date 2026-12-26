@@ -7,6 +7,7 @@ itself wasn't affected, but a vault recovered from such a bucket showed all of i
 - A manifest that has already lost it is completed by the next sync, without a download, for every file whose object is proven
   unchanged.
 - `vh vault recover` opens such a vault too: it reads the missing information from the start of each object. An archived file
-  opens once the provider has restored it.
+  opens once the provider has restored it. Only a bucket that has lost its manifest altogether needs its archived objects
+  restored before the recovery.
 
 If you have ever run a reconcile on an encrypted vault, let it sync once after the update.

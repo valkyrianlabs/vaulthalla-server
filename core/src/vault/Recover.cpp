@@ -13,6 +13,7 @@
 #include "vault/KeyCheck.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 #include <sodium.h>
 
@@ -832,6 +833,13 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
         if (options.join) continue;  // the other writers' (Options::join)
         auto h = readHeader(store, o, *uid, *u, lookup);
         if (h.version) seen.insert(*h.version);
+        // Without a manifest an archived object is a file nobody could name: a vault written without it would leave it out for
+        // good (nothing takes an unknown o/ object in later).
+        if (h.archived && out.blind)
+            throw Refusal("archived_objects",
+                          fmt::format("the bucket has no usable manifest, so every file has to be read from its object, and {} "
+                                      "is archived: restore the archived objects under {} at the provider first, then recover "
+                                      "again; nothing was written", o.key, mf::kObjectPrefix));
         if (!h.object) {
             out.rejected.push_back(o.key + ": " + h.reason);
             continue;
@@ -1034,6 +1042,20 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
             vp.proof = prove(v, vp.key->bytes(), evidence, out.pins, options.self_keys);
         }
         out.versions.push_back(std::move(vp));
+    }
+    // An archived file whose key version nobody could read may need any of them.
+    const auto unread = std::ranges::count_if(out.content.entries, [&](const mf::Entry& e) {
+        return nameless(e) && !e.key_version && listedByUid.contains(e.uid);
+    });
+    if (unread) {
+        std::vector<uint32_t> unsure;
+        for (const auto& vp : out.versions)
+            if (!vp.key || !vp.proof.canonical()) unsure.push_back(vp.version);
+        if (!unsure.empty())
+            out.issues.push_back(fmt::format(
+                "{} file(s) don't say which key version they need, and this recovery doesn't store key version(s) {} (their key is "
+                "missing or not proven): a file sealed under one of those doesn't open, also after a restore. Keep every key export "
+                "and recovery kit you have", unread, fmt::join(unsure, ", ")));
     }
 
     // Snapshot members: restorable only where the bucket still holds their generation (a listed provider version).

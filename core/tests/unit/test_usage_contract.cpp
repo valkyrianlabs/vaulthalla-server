@@ -406,7 +406,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"recover_requires_device", {"vault.recover"}}, {"salvage_required", {"vault.recover"}},
         {"rollback", {"vault.recover"}}, {"fork", {"vault.recover"}}, {"kit_vault_mismatch", {"vault.recover"}},
         {"export_vault_mismatch", {"vault.recover"}}, {"recovery_material_mismatch", {"vault.recover"}},
-        {"no_key_material", {"vault.recover"}}, {"vault_unknown", {"vault.recover"}},
+        {"no_key_material", {"vault.recover"}}, {"archived_objects", {"vault.recover"}},
+        {"vault_unknown", {"vault.recover"}},
         {"protocol_unsupported", {"meta.hello"}},
         // design/core/identity-gates.md: identity checks (auth::identity, ops::vault_identity, share::Manager).
         {"identity_check_paused", {"auth.stepup.begin", "auth.stepup.finish", "device.approval.challenge",

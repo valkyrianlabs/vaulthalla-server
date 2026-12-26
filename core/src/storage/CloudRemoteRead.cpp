@@ -624,8 +624,12 @@ std::shared_ptr<vh::fs::model::File> CloudEngine::withGeneration(const Remote& r
     }
 
     const auto& commit = catalogCommit_ ? catalogCommit_ : HydrateCatalogCommit(detail::commitHydratedEncryption);
-    if (!commit(*f, before.first, before.second))
-        throw ContentUnavailable("File changed while it was being opened; retry: " + f->path.string());
+    if (!commit(*f, before.first, before.second)) {
+        // Another reader that opened it at the same moment has recorded the same: that is no change.
+        const auto now = db::query::fs::File::getFileById(f->id);
+        if (!now || now->encryption_iv != f->encryption_iv || now->encrypted_with_key_version != f->encrypted_with_key_version)
+            throw ContentUnavailable("File changed while it was being opened; retry: " + f->path.string());
+    }
     try {
         const auto key = objectKeyOf(*f);
         if (const auto row = Index::getFile(remote.ref(), key); row && etag && row->remote_etag &&
