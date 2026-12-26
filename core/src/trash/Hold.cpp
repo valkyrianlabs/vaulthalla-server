@@ -76,6 +76,7 @@ std::optional<Staged> stageBytes(const storage::Engine& engine, const recovery::
                           vault, file.backing_path, {.encryption_iv = file.encryption_iv, .key_version = file.encrypted_with_key_version,
                                                      .plaintext_bytes = file.size_bytes, .content_hash = file.content_hash}),
                       .resealed = std::nullopt};
+    if (!engine.encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
     const auto sealed = file.backing_path.parent_path() /
                         (file.backing_path.filename().string() + ".vh-seal-" + fs::ops::generate_random_suffix(8));
     try {
@@ -108,16 +109,17 @@ bool same(const storage::Engine& engine, const fs::model::File& prior, const vau
 
 }
 
-Keep keepWith(const std::optional<int64_t> setting) {
+Keep keepWith(const storage::Engine& engine, const std::optional<int64_t> setting) {
     Keep k;
     k.setting = setting;
     k.server = config::Registry::trash().keep;
-    k.time = setting ? std::chrono::seconds(*setting) : k.server;
+    k.floor = engine.type() == storage::StorageType::Cloud ? kFloor : std::chrono::seconds(0);
+    k.time = std::max(setting ? std::chrono::seconds(*setting) : k.server, k.floor);
     return k;
 }
 
 Keep keepOf(const storage::Engine& engine) {
-    return keepWith(engine.vault ? db::query::fs::Trash::setting(engine.vault->id).keep_seconds : std::nullopt);
+    return keepWith(engine, engine.vault ? db::query::fs::Trash::setting(engine.vault->id).keep_seconds : std::nullopt);
 }
 
 bool needsNoRoom(const storage::Engine& engine, const fs::model::File& file) {

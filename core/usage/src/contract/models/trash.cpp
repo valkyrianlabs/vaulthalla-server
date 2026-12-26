@@ -12,6 +12,7 @@ std::vector<WsModel> trashModels() {
         {uinteger("seconds").desc("0: the vault has no trash."),
          uinteger("setting_seconds").nullable().desc("The vault's own; null: it follows the server's."),
          uinteger("server_seconds"),
+         uinteger("least_seconds").desc("Less can't be set in this vault."),
          uinteger("bucket_seconds").desc("How long this server keeps what somebody replaced or deleted in the bucket itself: seconds, "
                                          "but a day at least. No limit on the trash's size counts it for that day. 0: no bucket."),
          uinteger("max_bytes").nullable().desc("What the vault's trash may take of this server's disk, of its own setting."),

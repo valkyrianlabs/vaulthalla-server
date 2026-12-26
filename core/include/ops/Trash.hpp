@@ -37,6 +37,7 @@ struct Keep {
     int64_t seconds{};                      // how long a file stays; 0: the vault has no trash
     std::optional<int64_t> setting{};       // the vault's own; none: it follows config.yaml's trash.keep, as it changes
     int64_t server_seconds{};
+    int64_t least_seconds{};                // less can't be set here: an hour with a bucket
     int64_t bucket_seconds{};               // what somebody changed in the bucket itself: a day at least; 0: no bucket
     std::optional<uint64_t> max_bytes{};    // what the vault's trash may take of the disk, of its own setting
     std::optional<uint64_t> limit_bytes{};  // the lower of that and the server's limit for all vaults together; none: no limit
@@ -44,7 +45,7 @@ struct Keep {
     std::optional<std::string> managed_by{};// another server is in charge of the vault, and of its trash
 };
 [[nodiscard]] Keep keep(const Actor& actor, uint32_t vaultId);
-// nullopt: as the server's setting. Invalid outside [0, 8760 hours].
+// nullopt: as the server's setting. Invalid outside [least_seconds, 8760 hours].
 Keep setKeep(const Actor& actor, uint32_t vaultId, std::optional<int64_t> seconds, bool confirm = false);
 // nullopt: only the server's limit.
 Keep setMaxBytes(const Actor& actor, uint32_t vaultId, std::optional<uint64_t> bytes, bool confirm = false);

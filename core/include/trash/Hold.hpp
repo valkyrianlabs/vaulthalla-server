@@ -25,18 +25,21 @@ namespace vh::trash {
 // whatever the trash's time says, and no limit on the trash's size counts it meanwhile. Only a full disk ends it
 // (trash/Room.hpp).
 inline constexpr std::chrono::seconds kSyncWindow = std::chrono::hours(24);
+// The trash of a vault with a bucket can't be switched off or set below this.
+inline constexpr std::chrono::seconds kFloor = std::chrono::hours(1);
 inline constexpr std::chrono::seconds kLongest = std::chrono::hours(8760);
 
 struct Keep {
     std::chrono::seconds time{};             // how long a file waits; 0: the vault has no trash
     std::optional<int64_t> setting{};        // the vault's own, seconds; without one it follows the server
     std::chrono::seconds server{};           // config.yaml trash.keep
+    std::chrono::seconds floor{};            // kFloor, or 0 without a bucket
     // For what sync took away or replaced.
     [[nodiscard]] std::chrono::seconds bySync() const { return std::max(time, kSyncWindow); }
 };
 [[nodiscard]] Keep keepOf(const storage::Engine& engine);
 // The same for a setting that isn't stored yet.
-[[nodiscard]] Keep keepWith(std::optional<int64_t> setting);
+[[nodiscard]] Keep keepWith(const storage::Engine& engine, std::optional<int64_t> setting);
 
 struct How {
     std::string_view cause{"deleted"};       // deleted | replaced | sync

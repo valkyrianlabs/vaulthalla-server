@@ -502,7 +502,7 @@ works the same way. It is measured on the real disk and doesn't take anything fr
 ::docs-table[Trash]{#trash-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `trash.keep` | `24h` | How long a deleted or replaced file can be restored, in every vault without a time of its own (`vh trash keep`): minutes, hours or days (`90m`, `2h`, `7d`), or `off`. At most a year. What was replaced or deleted in a bucket itself stays for at least 24 hours. |
+| `trash.keep` | `24h` | How long a deleted or replaced file can be restored, in every vault without a time of its own (`vh trash keep`): minutes, hours or days (`90m`, `2h`, `7d`), or `off`. At most a year. A vault with a bucket keeps them for at least an hour, also with `off`. What was replaced or deleted in a bucket itself stays for at least 24 hours. |
 | `trash.max_size` | `5%` | The most the trash of all vaults together may take of this server's disk: a share of the disk (`5%`), a size (`200GB`) or `off`. |
 | `trash.low_space` | `10%` | While less of the disk is free than this, the trash is emptied early, the oldest files first: a share of the disk (at most `50%`) or a size (`50GB`). |
 | `auditing.files_trashed.retention_days` | `60` | How long the record of a file is kept that has left the trash, at least 7. It has no say in how long a file can be restored. |

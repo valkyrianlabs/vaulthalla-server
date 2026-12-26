@@ -194,8 +194,9 @@ Begun begin(const request& req, const std::optional<uint64_t> contentLength) {
         impl->fusePath = impl->engine->vaultPathToFusePath(impl->vaultPath);
 
         // Space as for an upload: the whole body must fit (a replacement's old bytes may be kept as a version).
-        if (impl->engine->freeSpaceFor(impl->expected) < impl->expected) {
-            out.refusal = jsonError(req, status::payload_too_large, "limit_exceeded", impl->engine->whyNoRoom(impl->expected));
+        // It is staged, then sealed beside the staged body.
+        if (!impl->engine->takes(impl->expected, impl->expected)) {
+            out.refusal = jsonError(req, status::payload_too_large, "limit_exceeded", impl->engine->whyNoRoom(2 * impl->expected));
             return out;
         }
 
@@ -262,7 +263,8 @@ model::preview::Response Upload::commit(const request& req) {
         try {
             vh::fs::NewFileContext ctx{.path = u.vaultPath, .fuse_path = u.fusePath, .engine = u.engine,
                                    .user = caller.session->user, .overwrite = true,
-                                   .expected_source_id = u.mode == Mode::Replace ? u.expectedSourceId : std::string{}};
+                                   .expected_source_id = u.mode == Mode::Replace ? u.expectedSourceId : std::string{},
+                                   .accepted = true};
             if (u.expected > 0) ctx.source = u.staged->source();
             saved = vh::fs::Filesystem::createFile(ctx);
         } catch (const vh::fs::ContentConflict& e) {

@@ -77,8 +77,8 @@ std::shared_ptr<CommandUsage> keep(const std::weak_ptr<CommandUsage>& parent) {
     cmd->effect = CommandEffect::Write;
     cmd->description = "Show or set how long a deleted or replaced file stays in a vault's trash: minutes, hours or days (90m, "
                        "12h, 7d, up to 365d), off, or default for this server's setting (vh trash server, a day unless it was "
-                       "changed). A vault whose sync can replace files by itself (cache and sync) keeps them for at least an "
-                       "hour. With --max-size its trash also has a size limit of its own, below the server's. What would end "
+                       "changed). A vault with a bucket keeps them for at least an hour, and what somebody replaces or deletes "
+                       "in the bucket itself for at least a day. With --max-size its trash also has a size limit of its own, below the server's. What would end "
                        "the time of files asks first and says how many go.";
     cmd->positionals = {vaultPos, Positional::Same("time", "90m, 12h, 7d, off or default; leave it out to see the setting",
                                                    contract::gen::pattern("{1-9}d"))};

@@ -9,7 +9,7 @@ namespace vh::test::contract_models {
 
 void checkTrashModels(Checker& c) {
     namespace trash = ops::trash;
-    const trash::Keep server{.seconds = 86400, .server_seconds = 86400, .bucket_seconds = 86400};
+    const trash::Keep server{.seconds = 86400, .server_seconds = 86400, .least_seconds = 3600, .bucket_seconds = 86400};
     const trash::Keep own{.seconds = 1800, .setting = 1800, .server_seconds = 86400, .max_bytes = 1 << 30, .limit_bytes = 1 << 30,
                           .warning = "Only 30 minutes."};
     const trash::Keep copy{.seconds = 86400, .server_seconds = 86400, .managed_by = "Another server's."};

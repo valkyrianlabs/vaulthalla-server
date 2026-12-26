@@ -97,6 +97,7 @@ std::string warningFor(const vh::trash::Keep& k) {
 Keep viewOf(const vh::storage::Engine& engine, const vh::trash::Keep& k) {
     const auto limits = vh::trash::limitsOf(engine);
     Keep out{.seconds = k.time.count(), .setting = k.setting, .server_seconds = k.server.count(),
+             .least_seconds = k.floor.count(),
              .bucket_seconds = engine.type() == vh::storage::StorageType::Cloud ? k.bySync().count() : 0, .max_bytes = limits.vault, .limit_bytes = limits.least(),
              .warning = {}, .managed_by = std::nullopt};
     if (vh::mirror::access::held(engine.vault->id))
@@ -241,7 +242,9 @@ Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int
     const auto before = vh::trash::keepOf(*engine);
     if (seconds && (*seconds < 0 || *seconds > vh::trash::kLongest.count()))
         throw Invalid(fmt::format("a file can stay in the trash for up to {}", d::words(vh::trash::kLongest.count())));
-    const auto after = vh::trash::keepWith(seconds);
+    if (seconds && *seconds < before.floor.count())
+        throw Invalid("The trash of a vault with a bucket keeps files for at least an hour");
+    const auto after = vh::trash::keepWith(*engine, seconds);
     if (after.time < before.time) {
         if (!confirm) {
             const auto text = d::warningFor(after);
@@ -409,14 +412,14 @@ Server setServer(const Actor& actor, const ServerChange& change) {
         for (const auto& engine : manager ? manager->getEngines() : std::vector<std::shared_ptr<vh::storage::Engine>>{}) {
             if (!engine || !engine->vault || vh::mirror::access::held(engine->vault->id)) continue;
             if (d::Q::setting(engine->vault->id).keep_seconds) continue;   // a time of its own
-            const auto part = d::Q::olderThan(engine->vault->id, next.keep.count());
+            const auto part = d::Q::olderThan(engine->vault->id, vh::trash::keepWith(*engine, next.keep.count()).time.count());
             due.files += part.files;
             due.bytes += part.bytes;
         }
         goes = (next.keep.count() ? "Files will stay in the trash for " + d::words(next.keep.count()) + " instead of " +
                                         d::words(before.keep.count()) + ", in every vault without a time of its own"
-                                  : std::string("There will be no trash in vaults without a time of their own. What is deleted there is "
-                                                "gone at once, here and in their buckets")) + ". " + d::endsNow(due);
+                                  : std::string("There will be no trash in vaults without a time of their own: what is deleted there is "
+                                                "gone at once. Those with a bucket keep it for an hour")) + ". " + d::endsNow(due);
     }
     const auto disk = vh::trash::disk();
     const auto capacity = disk ? disk->capacity : 0;
@@ -583,7 +586,7 @@ EmptyReport empty(const Actor& actor, const uint32_t vaultId, const EmptyAsk& as
 nlohmann::json toJson(const Keep& k) {
     namespace d = trash_detail;
     return {{"seconds", k.seconds}, {"setting_seconds", d::orNull(k.setting)}, {"server_seconds", k.server_seconds},
-            {"bucket_seconds", k.bucket_seconds}, {"max_bytes", d::orNull(k.max_bytes)}, {"limit_bytes", d::orNull(k.limit_bytes)},
+            {"least_seconds", k.least_seconds}, {"bucket_seconds", k.bucket_seconds}, {"max_bytes", d::orNull(k.max_bytes)}, {"limit_bytes", d::orNull(k.limit_bytes)},
             {"warning", k.warning.empty() ? nlohmann::json(nullptr) : nlohmann::json(k.warning)},
             {"managed_by", d::orNull(k.managed_by)}};
 }

@@ -81,9 +81,10 @@ public:
     // The file's row, nullopt when nothing is pending for it.
     [[nodiscard]] static std::optional<Expected> get(uint32_t vaultId, const vh::crypto::id::ObjectUid& objectUid);
     // What is outstanding for a vault, in the order it is fetched: priority (higher first), then the order the file was
-    // first expected in. Failed rows only with `includeFailed` (after every waiting one).
+    // first expected in. Failed rows only with `includeFailed` (after every waiting one); none larger than `most` bytes.
     [[nodiscard]] static std::vector<Expected> outstanding(uint32_t vaultId, std::size_t limit,
-                                                           bool includeFailed = false);
+                                                           bool includeFailed = false,
+                                                           std::optional<uint64_t> most = std::nullopt);
     [[nodiscard]] static std::size_t countOutstanding(uint32_t vaultId);
 
     // One failed attempt at `generation`: attempts + 1, the reason, and `failed` at kMaxAttempts. The row as it now

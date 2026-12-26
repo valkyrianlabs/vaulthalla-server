@@ -41,8 +41,9 @@ test('what a restore takes', () => {
 })
 
 test('a time set with vh is among the choices', () => {
-  const keep = { seconds: 86400, setting_seconds: null, server_seconds: 86400, max_bytes: null, limit_bytes: null, bucket_seconds: 86400, warning: null, managed_by: null }
-  assert.equal(keepChoices(keep)[0].label, 'No trash')
+  const keep = { seconds: 86400, setting_seconds: null, server_seconds: 86400, max_bytes: null, limit_bytes: null, least_seconds: 3600, bucket_seconds: 86400, warning: null, managed_by: null }
+  assert.equal(keepChoices(keep)[0].label, '1 hour', 'a vault with a bucket always has a trash')
+  assert.equal(keepChoices({ ...keep, least_seconds: 0 })[0].label, 'No trash')
   const own = keepChoices({ ...keep, setting_seconds: 5400 })
-  assert.deepEqual(own.slice(1, 3).map(c => c.label), ['1 hour', '90 minutes'])
+  assert.deepEqual(own.slice(0, 2).map(c => c.label), ['1 hour', '90 minutes'])
 })

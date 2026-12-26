@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '2232f5e6ad323d35d42130377111cd4b0b5db56f8893e260f623369e954d3c7a'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '94b00091658c5dd8a622bd78f9ff308d8ab5be339ae800fb146a124791b0e9d0'
+export const WS_MODELS_HASH = '74b3b549b9bde4e7b0a2091b4f8e2d334ce9f12946a0e50cd15d25830c6b2cf8'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3512,6 +3512,7 @@ export interface WsModels {
     seconds: number
     setting_seconds: number | null
     server_seconds: number
+    least_seconds: number
     bucket_seconds: number
     max_bytes: number | null
     limit_bytes: number | null

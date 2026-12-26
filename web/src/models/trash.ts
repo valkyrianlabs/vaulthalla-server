@@ -76,7 +76,7 @@ export const KEEP_CHOICES: readonly { seconds: number; label: string }[] = [
 
 // The choices this vault may have, with the one it has now (set with vh to something else) among them.
 export const keepChoices = (keep: TrashKeep) => {
-  const offered = [...KEEP_CHOICES]
+  const offered = KEEP_CHOICES.filter(c => c.seconds >= keep.least_seconds)
   const own = keep.setting_seconds
   if (own !== null && own !== undefined && !offered.some(c => c.seconds === own))
     offered.push({ seconds: own, label: keepText(own) })

@@ -49,7 +49,7 @@ public:
         if (!engine) throw std::runtime_error("Share upload storage engine is unavailable");
         if (!engine->paths) throw std::runtime_error("Share upload storage paths are unavailable");
         if (bytes.size() > engine->freeSpaceFor(bytes.size()))
-            throw vh::ops::Conflict(engine->whyNoRoom(bytes.size()));
+            throw vh::ops::Conflict("Share upload exceeds available vault storage");
 
         const auto vaultPath = std::filesystem::path(finalVaultPath);
         const auto fusePath = engine->vaultPathToFusePath(vaultPath);

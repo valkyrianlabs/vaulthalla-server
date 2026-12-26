@@ -54,10 +54,10 @@ std::optional<Space> space(const std::filesystem::path& at) {
                  .kept = config::Registry::get().disk.keptOf(info.capacity)};
 }
 
-void setSpaceForTesting(std::function<std::filesystem::space_info()> space) {
+std::function<std::filesystem::space_info()> setSpaceForTesting(std::function<std::filesystem::space_info()> space) {
     std::scoped_lock lock(disk_space_detail::mutex());
-    disk_space_detail::forTesting() = std::move(space);
     disk_space_detail::seen() = {};
+    return std::exchange(disk_space_detail::forTesting(), std::move(space));
 }
 
 bool fits(const uintmax_t bytes, const std::filesystem::path& at) {
@@ -82,6 +82,12 @@ bool fitsNow(const uintmax_t bytes) {
     std::scoped_lock lock(mutex());
     seen() = {.at = now, .writable = s ? std::make_optional(s->writable() - (ok ? bytes : 0)) : std::nullopt};
     return ok;
+}
+
+bool fitsStaged(const uintmax_t bytes) {
+    const auto s = space();
+    const auto left = s ? s->kept / 2 : 0;
+    return !s || (s->free > left && s->free - left >= bytes);
 }
 
 std::string whyFull(const Space& space) {

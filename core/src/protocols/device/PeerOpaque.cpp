@@ -11,6 +11,7 @@
 #include "protocols/http/handler/Common.hpp"
 #include "storage/DiskSpace.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "trash/Room.hpp"
 #include "vault/opaque/Store.hpp"
 
 #include <nlohmann/json.hpp>
@@ -225,6 +226,7 @@ Response putObject(const http::request& req, const Resolved& v, const uint64_t c
         return refusal(req, lane::kInvalid, "The object's facts are missing or malformed");
     if (contentLength != *size) return refusal(req, lane::kInvalid, "The body is not the stated size");
     const auto id = vl::keykit::toBase32(v.address.object);
+    vh::trash::makeRoomOnDisk(contentLength);
     if (!vh::storage::disk::fits(contentLength)) return refusal(req, store::kBusy, kNoSpace);
     try {
         const auto outcome = store::putObject(v.record.vault_id, v.caller,
@@ -250,6 +252,7 @@ Response putGeneration(const http::request& req, const Resolved& v, const uint64
     if (*size > std::numeric_limits<uint64_t>::max() - *introducesLength || contentLength != *introducesLength + *size)
         return refusal(req, lane::kInvalid, "The body is not the introduced objects' list and the stated size");
 
+    vh::trash::makeRoomOnDisk(contentLength);
     if (!vh::storage::disk::fits(contentLength)) return refusal(req, store::kBusy, kNoSpace);
     store::CommitGeneration request{.generation = v.address.generation, .parent_hash = parent, .size = *size,
                                     .hash = hash};

@@ -395,4 +395,15 @@ void makeRoomOnDisk(const storage::Engine& engine, const uintmax_t needed) noexc
     }
 }
 
+void makeRoomOnDisk(const uintmax_t needed) noexcept {
+    try {
+        const auto& manager = runtime::Deps::get().storageManager;
+        if (!manager || storage::disk::fits(needed)) return;
+        for (const auto& engine : manager->getEngines())
+            if (engine && engine->vault && engine->paths) return makeRoomOnDisk(*engine, needed);   // the disk is every vault's
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[Trash] Could not make room on the disk: {}", e.what());
+    }
+}
+
 }

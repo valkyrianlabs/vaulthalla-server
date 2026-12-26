@@ -201,13 +201,15 @@ std::optional<Expected> PendingContents::get(const uint32_t vaultId, const vh::c
 }
 
 std::vector<Expected> PendingContents::outstanding(const uint32_t vaultId, const std::size_t limit,
-                                                   const bool includeFailed) {
+                                                   const bool includeFailed, const std::optional<uint64_t> most) {
     return Transactions::exec("mirror::PendingContents::outstanding", [&](pqxx::work& txn) {
         std::vector<Expected> out;
         const auto res = txn.exec(
             selectPending("WHERE vault_id = $1 AND (state = 'waiting' OR ($2 AND state = 'failed')) "
+                          "AND ($4::bigint IS NULL OR size_bytes <= $4) "
                           "ORDER BY state = 'failed', priority DESC, queued LIMIT $3"),
-            pqxx::params{vaultId, includeFailed, static_cast<int64_t>(limit)});
+            pqxx::params{vaultId, includeFailed, static_cast<int64_t>(limit),
+                         most ? std::make_optional(static_cast<int64_t>(std::min<uint64_t>(*most, INT64_MAX))) : std::nullopt});
         out.reserve(res.size());
         for (const auto row : res) out.push_back(expectedFrom(row));
         return out;

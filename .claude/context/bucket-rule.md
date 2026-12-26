@@ -48,7 +48,7 @@ object is never deleted. Both changed: the conflict setting.** Which kind of buc
 
 ## The 24-hour window
 
-`trash::kSyncWindow`: what cause `sync` put into the trash stays max(trash time, 24 h), also in a vault without a trash. No limit on
+`trash::kSyncWindow`: what cause `sync` put into the trash stays max(trash time, 24 h). Whatever people delete stays an hour or more in every vault with a bucket (`trash::kFloor`). No limit on
 the trash's size counts it for that day (`Trash::countedBytes`), and it makes no room for anything (`Reserve::bySync`). Only a full
 disk ends it (`Disk::full()`, below `disk.keep_free`), after everything else, and `system.storage.low_disk` tells. While the disk is
 low and only such content is left, sync brings in nothing more (`whyNoRoomForSync`).

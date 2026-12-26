@@ -40,6 +40,7 @@
 #include "seed/include/init_db_tables.hpp"
 #include "seed/include/seed_db.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "storage/ScopedS3RequestBudget.hpp"
 #include "storage/ScopedS3RequestUsageCapture.hpp"
@@ -1389,15 +1390,16 @@ TEST(S3CostSafetyTest, EngineFreeSpaceTreatsZeroQuotaAsUnlimitedWithoutUnderflow
     std::filesystem::create_directories(engine.paths->backingVaultRoot);
     std::filesystem::create_directories(engine.paths->cacheRoot);
 
-    // Free space moves while the test runs (a shared CI disk): the engine's reading must fall between the readings
-    // taken just before and just after it, less what stays free (disk.keep_free), never an underflowed huge value.
-    const auto before = vh::storage::disk::space(engine.paths->backingRoot);
-    const auto reported = engine.freeSpace();
-    const auto after = vh::storage::disk::space(engine.paths->backingRoot);
-    ASSERT_TRUE(before && after);
-
-    EXPECT_GE(reported, std::min(before->writable(), after->writable()));
-    EXPECT_LE(reported, std::max(before->writable(), after->writable()));
+    uintmax_t free = 100ULL << 30;
+    const auto before = vh::storage::disk::setSpaceForTesting([&free] {
+        return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = free, .available = free};
+    });
+    const auto kept = vh::storage::disk::space()->kept;   // disk.keep_free
+    EXPECT_GT(kept, 0u);
+    EXPECT_EQ(engine.freeSpace(), free - kept);
+    free = kept - 1;
+    EXPECT_EQ(engine.freeSpace(), 0u) << "never an underflowed huge value";
+    vh::storage::disk::setSpaceForTesting(before);
 }
 
 TEST(S3CostSafetyTest, UnlimitedBudgetPolicyPrintsLegacyWarning) {

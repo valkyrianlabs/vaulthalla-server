@@ -493,15 +493,16 @@ void reserveUploadSpace(
     const uint32_t vaultId,
     const uint64_t size,
     const std::shared_ptr<vh::storage::Engine>& engine,
-    const char* message
+    const char* message,
+    const bool visitor   // of a share link: learns nothing of the server's disk
 ) {
     const auto requested = static_cast<uintmax_t>(size);
     auto& planned = plannedBytesByVault[vaultId];
-    const auto available = engine ? engine->freeSpaceFor(planned + requested) : 0;
-
-    if (requested > available || planned > available - requested)
-        throw std::runtime_error(engine && engine->diskLeft() < planned + requested ? engine->whyNoRoom(planned + requested)
-                                                                                    : std::string(message));
+    const auto all = planned + requested;
+    // Each file is staged, then sealed beside its staged body.
+    if (!engine || !engine->takes(all, requested))
+        throw std::runtime_error(!visitor && engine && engine->diskLeft() < all + requested ? engine->whyNoRoom(all + requested)
+                                                                                            : std::string(message));
 
     planned += requested;
 }
@@ -527,7 +528,8 @@ std::shared_ptr<vh::fs::model::File> commitCompletedUploadFile(
         .path = file.vault_path,
         .fuse_path = file.fuse_to,
         .engine = file.engine,
-        .user = user
+        .user = user,
+        .accepted = true
     };
     if (file.expected_size > 0) ctx.source = file.body->source();
     auto created = vh::fs::Filesystem::createFile(ctx);
@@ -735,7 +737,7 @@ nlohmann::json Coordinator::createSession(const request& req, const nlohmann::js
                     parent.vault_id,
                     size,
                     engine,
-                    "Share upload exceeds available vault storage");
+                    "Share upload exceeds available vault storage", true);
 
                 const auto vaultPath = std::filesystem::path(finalVaultPath);
                 const auto absPath = engine->paths->absPath(vaultPath, PathType::VAULT_ROOT);
@@ -814,7 +816,7 @@ nlohmann::json Coordinator::createSession(const request& req, const nlohmann::js
                     vaultId,
                     size,
                     engine,
-                    "Upload exceeds available vault storage");
+                    "Upload exceeds available vault storage", false);
 
                 const auto absPath = engine->paths->absPath(vaultPath, PathType::VAULT_ROOT);
                 const auto tmpPath = vh::protocols::http::upload::staging::pathFor(absPath, vaultId, ".upload-http-" + upload->id + "-" + fileId + ".part");

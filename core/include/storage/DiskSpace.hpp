@@ -20,12 +20,17 @@ struct Space {
 
 // The disk `at` is on; without it, that of the vaults' files. nullopt: it doesn't say, which is no reason to refuse.
 [[nodiscard]] std::optional<Space> space(const std::filesystem::path& at = {});
-void setSpaceForTesting(std::function<std::filesystem::space_info()> space);    // {}: the real one
+// {}: the real one. Returns the one before.
+std::function<std::filesystem::space_info()> setSpaceForTesting(std::function<std::filesystem::space_info()> space);
 
 // Whether this many bytes may be written.
 [[nodiscard]] bool fits(uintmax_t bytes, const std::filesystem::path& at = {});
 // fits() for a stream of small writes: asks the disk once a second.
 [[nodiscard]] bool fitsNow(uintmax_t bytes);
+
+// Whether a request's body may still be staged, before anybody knows whose it is and the trash can be asked: it may use half
+// of what stays free, for as long as the request takes.
+[[nodiscard]] bool fitsStaged(uintmax_t bytes);
 
 // "this server's disk has 3 GB free, and keeps 5 GB free (disk.keep_free)"
 [[nodiscard]] std::string whyFull(const Space& space);

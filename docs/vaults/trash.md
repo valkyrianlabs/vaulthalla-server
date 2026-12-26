@@ -94,11 +94,10 @@ Replacing needs the **Overwrite** permission. A visitor with a share link can't 
 can have a time of its own. One that has none follows the server's setting, also when you change it later. The time runs
 from the deletion, and ends with the first sync after it.
 
-The trash can be turned off. What you delete is then gone at once, and nothing but a snapshot, an earlier version or a backup
-brings it back.
+The trash of a vault without a bucket can be turned off. What you delete is then gone at once, and nothing but a snapshot, an
+earlier version or a backup brings it back. A vault with a bucket always has a trash, of an hour or more.
 
-**What sync removes or replaces here because of the bucket stays for at least 24 hours**, also with a shorter time or without a
-trash. Nobody was asked about it, so there is a day to notice a mistake. It doesn't count towards the trash's size limit, and only
+**What sync removes or replaces here because of the bucket stays for at least 24 hours**, also with a shorter time. Nobody was asked about it, so there is a day to notice a mistake. It doesn't count towards the trash's size limit, and only
 a nearly full disk ends it early, after everything else in the trash is gone. See
 [When The Bucket Changes](/vaults/sync#when-the-bucket-changes).
 
