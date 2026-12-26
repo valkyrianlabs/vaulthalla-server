@@ -163,6 +163,8 @@ namespace vh::sync {
         };
         std::shared_ptr<Sent> sent_;
         std::unordered_set<const fs::model::File *> recorded_;
+        bucket_change::Event bucketEvent_;
+        [[nodiscard]] bucket_change::Event eventOf(const std::vector<model::Action> &plan) const;
         std::chrono::milliseconds recordEvery_{};
         std::chrono::steady_clock::time_point nextRecording_{};
         uint64_t plannedPuts_{}, plannedHeads_{};   // of the pass's budget: a multipart upload has its own
@@ -228,14 +230,15 @@ namespace vh::sync {
         // ########### File Operations #############
         // ##########################################
 
-        // `there`: the index row of what it replaces.
-        void upload(const std::shared_ptr<fs::model::File> &file, const std::shared_ptr<fs::model::File> &there = nullptr);
+        void upload(const model::Action &action);
         // Readable names: a Download, IndexRemoteOnly or DeleteLocal of the plan (sync/BucketChange.hpp).
         void follow(const model::Action &action);
         // What each of the two hands on: what the bucket had under the name, and the change to follow.
         [[nodiscard]] std::optional<storage::Over> over(const fs::model::File &file,
                                                                      const std::shared_ptr<fs::model::File> &there) const;
         [[nodiscard]] bucket_change::Change changeOf(const model::Action &action) const;
+        // What the last plan found that somebody else did to files of this vault: one event, whatever becomes of each file.
+        [[nodiscard]] const bucket_change::Event &bucketEvent() const { return bucketEvent_; }
 
         // The upload of a file that is not on disk, from another bucket, done before it returns (one at a time). Throws
         // RequestBudgetExceeded once the pass has downloaded what its budget allows.

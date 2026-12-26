@@ -365,7 +365,10 @@ std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
     if (planningNotes && planningNotes->archive_tier_downloads_skipped)
         log::Registry::sync()->info("[CloudSync] Vault {}: {} archived object(s) not downloaded: each needs a restore "
                                     "first (vh fs restore)", vaultId(), planningNotes->archive_tier_downloads_skipped);
-    if (!opaque) requireSameBucket(plan);   // before anything is recorded of what may be another one
+    if (!opaque) {
+        requireSameBucket(plan);   // before anything is recorded of what may be another one
+        bucketEvent_ = eventOf(plan);
+    }
     flushConflictState();
     if (!opaque && !scope) {
         notTaken.insert(notTaken.end(), oddNames.begin(), oddNames.end());
@@ -897,7 +900,9 @@ void Cloud::clearBins() {
 // ########### File Operations #############
 // ##########################################
 
-void Cloud::upload(const std::shared_ptr<File>& file, const std::shared_ptr<File>& there) {
+void Cloud::upload(const Action& action) {
+    const auto& file = action.local;
+    const auto& there = action.remote;
     const auto key = makeAbsolute(file->path).u8string();
     std::optional<std::string> previousETag;
     if (!there)
@@ -912,7 +917,8 @@ void Cloud::upload(const std::shared_ptr<File>& file, const std::shared_ptr<File
             std::scoped_lock lock(sent->mutex);
             sent->files.push_back(done);
         },
-        over(*file, there)));
+        over(*file, there),
+        action.overrules ? std::optional(changeOf(action)) : std::nullopt));
 }
 
 std::optional<vh::storage::Over> Cloud::over(const File& file, const std::shared_ptr<File>& there) const {
@@ -923,15 +929,25 @@ std::optional<vh::storage::Over> Cloud::over(const File& file, const std::shared
     return out;
 }
 
+bucket_change::Event Cloud::eventOf(const std::vector<Action>& plan) const {
+    bucket_change::Event out{.id = event ? event->run_uuid : std::string{}};
+    for (const auto& a : plan)
+        if (a.local && (a.overrules || a.type == ActionType::Download || a.type == ActionType::IndexRemoteOnly ||
+                        a.type == ActionType::DeleteLocal))
+            ++out.changes;
+    if (out.changes) out.vault_files = scope ? Rule::filesOf(vaultId()) : localMap.size();   // a pass over some keys knows of those only
+    return out;
+}
+
 bucket_change::Change Cloud::changeOf(const Action& action) const {
     using What = bucket_change::Change::What;
-    return {.what = !action.remote ? What::Removed : action.local ? What::Replaced : What::Added,
+    return {.what = action.overrules ? What::Overruled : !action.remote ? What::Removed : action.local ? What::Replaced : What::Added,
             .remote = remote(),
             .key = db::encoding::to_utf8_string(action.key.rel),
             .previous = action.local,
             .object = action.remote,
             .record_only = action.type == ActionType::IndexRemoteOnly || action.freeAfterDownload,
-            .run_uuid = event ? event->run_uuid : std::string{}};
+            .event = bucketEvent_};
 }
 
 void Cloud::follow(const Action& action) {

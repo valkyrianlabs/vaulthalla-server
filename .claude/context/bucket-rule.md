@@ -19,7 +19,10 @@ object is never deleted. Both changed: the conflict setting.** Which kind of buc
 - **What the bucket caused goes through one place**: `sync::bucket_change::follow(engine, Change)` (`sync/BucketChange.*`), called
   by `sync::tasks::Follow`. It has the previous file, the object and the pass (`run_uuid`). It asks the bucket first (HEAD; a removal
   needs a 404), puts the previous content into the trash (`trash::Hold` / `trash::Replaced`, cause `sync`) or a version, and answers
-  Followed, PutBack or Later. Anything that has to act on such a change belongs there.
+  Followed, PutBack or Later. Anything that has to act on such a change belongs there. `Change::event` is the same for everything one
+  check found (`Cloud::eventOf`: the pass, how many files here it concerns, `large()`). Where this server's version goes over somebody
+  else's (`Action::overrules`), `bucket_change::beforeOverwrite` is called on the uploading thread first; it only writes the audit
+  line so far. A file that didn't fit is no part of the event of that pass.
 - **What the rule remembers**: `db::query::sync::BucketRule`: `sync_sent` (written before each upload, so that one that was cut off
   and arrives later is known as ours; `vh-published`/`vh-removed` for a restored server), `sync_left` (the object at a file's former
   name), `sync_not_taken` (and why), `vault_remote.listed_at/stopped_at/unsent_*`. `sync_file_baseline.object_key` says where the

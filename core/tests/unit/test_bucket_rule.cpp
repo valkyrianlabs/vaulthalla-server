@@ -240,6 +240,43 @@ TEST_F(BucketRuleTest, ANotificationIsFollowedAtOnce) {
     EXPECT_EQ(v.bucket->counters().list, lists);
 }
 
+// One check is one event, for whoever has to tell somebody or keep the versions together.
+TEST_F(BucketRuleTest, OneCheckOfTheBucketIsOneEvent) {
+    using Event = sync::bucket_change::Event;
+    EXPECT_FALSE((Event{.id = {}, .changes = 19, .vault_files = 19}.large()));
+    EXPECT_FALSE((Event{.id = {}, .changes = 20, .vault_files = 200}.large()));
+    EXPECT_TRUE((Event{.id = {}, .changes = 20, .vault_files = 199}.large()));
+
+    auto v = vault({{"/edited.txt", "old"}, {"/deleted.txt", "x"}, {"/both.txt", "old"}, {"/mine.txt", "old"}, {"/same.txt", "y"}});
+    v.bucket->setNow(std::time(nullptr) - 3600);
+    v.put("/edited.txt", "new");
+    v.put("/both.txt", "from there");
+    v.put("/new.txt", "takes nothing away here");
+    v.drop("/deleted.txt");
+    v.write("/both.txt", "from here, and later");
+    v.write("/mine.txt", "new");
+    v.sql("UPDATE vault_remote SET listed_at = NULL WHERE vault_id = $1");
+    const auto task = std::make_shared<sync::Cloud>(v.engine);
+    (*task)();
+    EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message << task->event->stall_reason;
+    EXPECT_EQ(v.there("/both.txt"), "from here, and later");
+    EXPECT_EQ(task->bucketEvent().id, task->event->run_uuid);
+    EXPECT_EQ(task->bucketEvent().changes, 3u) << "replaced, removed, and overruled by this server's later version";
+    EXPECT_EQ(task->bucketEvent().vault_files, 5u);
+    (*task)();
+    EXPECT_EQ(task->bucketEvent().changes, 0u);
+
+    v.put("/edited.txt", "newer");   // a notification names only some of the vault's files
+    (void)v.engine->onlyRemote().relearnObject("/edited.txt");
+    auto scope = std::make_shared<sync::model::PassScope>();
+    scope->changed.insert(u8"/edited.txt");
+    scope->keys.insert(u8"/edited.txt");
+    const auto told = std::make_shared<sync::Cloud>(v.engine, scope);
+    (*told)();
+    EXPECT_EQ(told->bucketEvent().changes, 1u);
+    EXPECT_EQ(told->bucketEvent().vault_files, 5u);
+}
+
 // ---- both changed ------------------------------------------------------------------------------------------------------
 
 TEST_F(BucketRuleTest, WhereBothChangedTheSettingDecides) {

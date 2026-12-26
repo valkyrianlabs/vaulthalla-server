@@ -36,9 +36,11 @@ void takeCurrentContent(const CloudEngine& engine, File& file) {
 Upload::Upload(std::shared_ptr<CloudEngine> eng, const Remote& to, std::shared_ptr<File> f,
                std::shared_ptr<model::ScopedOp> op,
                std::optional<std::string> previousETag, progress::Pass::Transfer shown,
-               std::function<void(const std::shared_ptr<File>&)> sent, std::optional<storage::Over> over)
+               std::function<void(const std::shared_ptr<File>&)> sent, std::optional<storage::Over> over,
+               std::optional<vh::sync::bucket_change::Change> overruled)
     : engine(std::move(eng)), remote(to), file(std::move(f)), op(std::move(op)),
-        previousETag(std::move(previousETag)), shown(std::move(shown)), sent(std::move(sent)), over(std::move(over)) {}
+        previousETag(std::move(previousETag)), shown(std::move(shown)), sent(std::move(sent)), over(std::move(over)),
+        overruled(std::move(overruled)) {}
 
 void Upload::operator()() {
     shown.start();
@@ -47,6 +49,7 @@ void Upload::operator()() {
         if (!op) throw std::runtime_error("UploadTask: null scoped operation");
         takeCurrentContent(*engine, *file);
         op->start(file->size_bytes);
+        if (overruled) vh::sync::bucket_change::beforeOverwrite(*engine, *overruled);
         // Local versioning's backlog first: the provider's history keeps the local order (recovery.md). A failed
         // replay holds this upload back; the next pass retries both.
         if (const auto replay = vh::recovery::local::backlog::replayBeforeUpload(*engine, *file, over ? &*over : nullptr);

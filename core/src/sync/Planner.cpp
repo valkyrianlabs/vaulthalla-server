@@ -276,7 +276,8 @@ private:
 
     void inSync(const File& L, const File& R) { ctx_->noteInSync(L, R); }
 
-    void send(const EntryKey& k, const std::shared_ptr<File>& L, const std::shared_ptr<File>& R, const char* closes) {
+    void send(const EntryKey& k, const std::shared_ptr<File>& L, const std::shared_ptr<File>& R, const char* closes,
+              const bool overrules = false) {
         if (L->size_bytes && !engine_->onDisk(L)) {
             // Nothing here to send (a cache's record, or a freed file).
             if (R) take(k, L, R);
@@ -287,7 +288,7 @@ private:
             return;
         }
         if (ctx_->hasOpenConflict(L->id)) ctx_->closeOpenConflict(L->id, closes);
-        plan_.push_back({ActionType::Upload, k, L, R});
+        plan_.push_back({.type = ActionType::Upload, .key = k, .local = L, .remote = R, .overrules = overrules});
         if (const auto* base = ctx_->baselineFor(L->id); !base && !R) {
             ++ctx_->tally.unsent_files;
             ctx_->tally.unsent_bytes += L->size_bytes;
@@ -379,7 +380,7 @@ private:
         if (base && !here) {
             if (setting_ != Setting::KeepLocal) return take(k, L, R);
             ++ctx_->tally.put_back;
-            return send(k, L, R, "kept_local");
+            return send(k, L, R, "kept_local", true);
         }
         const auto conflict = ctx_->conflictBetween(L, R);
         if (ctx_->handleConflict(conflict)) {   // recorded once; the file waits for somebody's decision
@@ -387,7 +388,7 @@ private:
             ++ctx_->tally.conflicts;
         } else if (conflict->resolution == Conflict::Resolution::KEPT_LOCAL) {
             if (base) ++ctx_->tally.put_back;
-            send(k, L, R, "kept_local");
+            send(k, L, R, "kept_local", true);
         } else {
             take(k, L, R);
         }

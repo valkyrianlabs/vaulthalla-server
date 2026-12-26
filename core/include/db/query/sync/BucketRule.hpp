@@ -39,6 +39,9 @@ public:
     // changes puts them there (Conflict.cpp, upsertBaselineTxn).
     [[nodiscard]] static std::unordered_map<std::string, std::string> left(RemoteRef remote);
 
+    // How many files the vault has now.
+    [[nodiscard]] static uint64_t filesOf(uint32_t vaultId);
+
     // What was on its way or left behind too long ago to matter.
     static void forgetOld(RemoteRef remote);
 

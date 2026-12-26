@@ -83,7 +83,7 @@ void Executor::dispatch(const std::shared_ptr<Cloud>& ctx, const model::Action& 
         return;
     case model::ActionType::Upload:
         if (action.relay) ctx->relay(action.local);
-        else ctx->upload(action.local, action.remote);
+        else ctx->upload(action);
         return;
     case model::ActionType::Download:
         // if cache mode sets freeAfterDownload, forward it

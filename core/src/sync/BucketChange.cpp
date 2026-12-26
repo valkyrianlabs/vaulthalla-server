@@ -145,8 +145,14 @@ Result follow(storage::CloudEngine& engine, const Change& change) {
         log::Registry::audit()->info("[bucket] vault {}: {} was {} here because it was in remote {} (pass {})", engine.vault->id,
                                      log::file(change.previous->id, change.previous->path),
                                      change.what == Change::What::Removed ? "removed" : "replaced",
-                                     change.remote.row().name, change.run_uuid);
+                                     change.remote.row().name, change.event.id);
     return result;
+}
+
+void beforeOverwrite(storage::CloudEngine& engine, const Change& change) {
+    log::Registry::audit()->info("[bucket] vault {}: {} was changed in remote {}, and this server's version goes over it (pass {})",
+                                 engine.vault->id, log::file(change.previous->id, change.previous->path),
+                                 change.remote.row().name, change.event.id);
 }
 
 }

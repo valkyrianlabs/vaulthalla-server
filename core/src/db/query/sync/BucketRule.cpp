@@ -179,6 +179,13 @@ void BucketRule::tellUnsent(const RemoteRef remote, const uint64_t files, const 
     });
 }
 
+uint64_t BucketRule::filesOf(const uint32_t vaultId) {
+    return Transactions::exec("BucketRule::filesOf", [&](pqxx::work& txn) {
+        return txn.exec("SELECT count(*) FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id WHERE e.vault_id = $1",
+                        pqxx::params{vaultId}).one_field_ref().as<uint64_t>();
+    });
+}
+
 std::vector<uint32_t> BucketRule::stoppedVaults() {
     return Transactions::exec("BucketRule::stoppedVaults", [&](pqxx::work& txn) {
         std::vector<uint32_t> out;
