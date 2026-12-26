@@ -79,7 +79,7 @@ version with an **Email** page.
   stored API key is sent there.
 - After a recovery-code sign-in or an MFA reset, a Mac waits for the
   [recovery cooldown](/admin/mfa#recovery-cooldown) to end.
-- AI agents, devices with limited access and devices connected through Vaulthalla Cloud can't change them.
+- AI agents, devices with limited access and devices connected through the relay can't change them.
 
 ## Notification Types
 

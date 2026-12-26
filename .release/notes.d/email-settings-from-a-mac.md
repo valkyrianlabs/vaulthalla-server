@@ -8,7 +8,7 @@ and the account's rights decide, as they already do for the provider's key. Befo
 page of the web console offered. Vaulthalla Desktop needs a version with an **Email** page.
 
 - **What stays closed:** every other setting, and the address Resend is reached at, because the stored API key is sent
-  there. AI agents, devices with limited access and devices connected through Vaulthalla Cloud can't change email settings
+  there. AI agents, devices with limited access and devices connected through the relay can't change email settings
   at all.
 - **It leaves a trace.** Every change to the email settings, from a Mac, the web console or `vh`, is now in the audit trail
   as `email.settings.change`, with the device it came from and the settings it changed. A removed
