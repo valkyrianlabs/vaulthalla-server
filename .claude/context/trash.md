@@ -74,7 +74,8 @@ a day per path. What a person does (console, `vh`, Desktop, uploads) is never th
   versions there is no row then: the bucket holds it.
 - Restored, it becomes a file of its own beside the one that goes on (new uid, sealed anew), or with `in_place` goes back
   into it through `Filesystem::createFile`, whose own old content is kept in turn. `in_place` needs Overwrite.
-- What a person confirmed (`asked`: console, Desktop, a restore) is never thinned; the rest follows "Repeated saves".
+- What a person confirmed (`asked`: console, Desktop, a restore) and what sync replaces are never thinned; the rest follows
+  "Repeated saves".
 - `content_facts` (`vault::facts`): per sealed generation a fingerprint of the plain content and the file's own modification
   date. The fingerprint is keyed BLAKE2b under a key from the vault key, over the generation and the content's BLAKE2b-256, so
   the database doesn't even show which files are equal. Rows without one (older contents) are "not known", never "different".

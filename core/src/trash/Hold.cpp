@@ -161,7 +161,7 @@ Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& p
     r.path_ = prior.path.generic_string();
     r.user_ = why.user;
     r.sync_ = why.sync;
-    r.thin_ = !why.asked;
+    r.thin_ = !why.asked && !why.sync;   // what sync replaces is what the trash's least hour is there for
     try {
         auto staged = stageBytes(engine, r.vault_, prior);
         if (staged) {

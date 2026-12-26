@@ -81,7 +81,7 @@ class Replaced {
 public:
     struct Why {
         std::optional<uint32_t> user{};
-        bool sync{false};                    // sync brought the new content, not anybody here
+        bool sync{false};                    // sync brought the new content, not anybody here: never thinned either
         bool asked{false};                   // a person was asked, or restored something: never thinned (Trash::thin)
         const vault::facts::Facts* next{};   // of the new content, if known: nothing is kept when it is the same
     };

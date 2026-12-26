@@ -165,6 +165,24 @@ TEST_F(ReplaceTest, WhatSyncReplacesWaitsToo) {
     EXPECT_EQ(body(v.engine, "/a (restored).txt"), "mine");
 }
 
+// Sync asks nobody, and is what the trash's least hour is there for: each content it replaces waits its full time.
+TEST_F(ReplaceTest, WhatSyncReplacesAgainAndAgainIsNotThinned) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "replace", Versioning::Suspended, false);
+    put(v.engine, "/a.txt", "mine");
+    for (const auto* other : {"b", "c", "d"}) put(v.engine, std::string("/") + other + ".txt", other);
+    run<sync::Cloud>(v.engine);
+    int64_t later = 60;
+    for (const auto* other : {"b", "c", "d"}) {
+        v.bucket->setNow(std::time(nullptr) + (later += 60));
+        const auto theirs = v.bucket->current(std::string(other) + ".txt");
+        (void)v.bucket->seed("a.txt", theirs->body, theirs->meta);
+        listed(v, "a.txt");
+        run<sync::Cloud>(v.engine);
+        ASSERT_EQ(body(v.engine, "/a.txt"), other);
+    }
+    EXPECT_EQ(contents(v.id()).size(), 3u);
+}
+
 TEST_F(ReplaceTest, WithLocalVersioningTheVersionKeepsItInstead) {
     const auto engine = localVault();
     const auto id = engine->vault->id;
