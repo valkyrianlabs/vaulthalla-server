@@ -10,7 +10,6 @@
 #include <array>
 #include <cctype>
 #include <yaml-cpp/yaml.h>
-#include <fstream>
 #include <sstream>
 #include <paths.h>
 #include <nlohmann/json.hpp>
@@ -123,10 +122,9 @@ Config& Config::operator=(Config&&) noexcept = default;
         return std::ranges::find(kRemoteConflictPolicies, value) != kRemoteConflictPolicies.end();
     }
 
-    Config loadConfig(const std::string &path, std::vector<std::string>* deprecations) {
+    // const: lookups of missing keys must never add nodes.
+    static Config parseConfig(const YAML::Node& root, std::vector<std::string>* deprecations) {
         Config cfg;
-        // const: lookups of missing keys must never add nodes.
-        const YAML::Node root = YAML::LoadFile(path);
 
         if (auto node = root["websocket_server"]) YAML::convert<WebsocketConfig>::decode(node, cfg.websocket);
         if (auto node = root["http_preview_server"]) YAML::convert<HttpPreviewConfig>::decode(node, cfg.http_preview);
@@ -232,57 +230,42 @@ Config& Config::operator=(Config&&) noexcept = default;
         return cfg;
     }
 
-    void Config::save() const {
-        using namespace std;
-        namespace fs = std::filesystem;
+    Config loadConfig(const std::string &path, std::vector<std::string>* deprecations) {
+        return parseConfig(YAML::LoadFile(path), deprecations);
+    }
 
-        const fs::path configFile = paths::getConfigPath();
-        const fs::path templateFile = paths::getConfigPath().parent_path() / "config_template.yaml.in";
+    Config configFromText(const std::string& text) { return parseConfig(YAML::Load(text), nullptr); }
 
-        YAML::Node root;
-        if (fs::exists(configFile)) root = YAML::LoadFile(configFile.string());
-        else if (fs::exists(templateFile)) root = YAML::LoadFile(templateFile.string());
-        else root = YAML::Node(YAML::NodeType::Map);
-
-        if (!root || !root.IsMap()) root = YAML::Node(YAML::NodeType::Map);
-
+    // `mount`, `cloud` and `secrets` are the operator's alone: config.yaml only, never written by the daemon.
+    YAML::Node writableSections(const Config& c) {
+        YAML::Node root(YAML::NodeType::Map);
         const auto put = [&root]<typename T>(const std::string& key, const T& section) {
             root[key] = YAML::convert<T>::encode(section);
         };
 
-        put("websocket_server", websocket);
-        put("http_preview_server", http_preview);
-        put("s3_gateway", s3_gateway);
-        put("device_server", device_server);
-        put("database", database);
-        put("auth", auth);
-        put("sync", sync);
-        put("discovery", discovery);
-        put("pricing", pricing);
-        put("services", services);
-        put("stats_snapshots", stats_snapshots);
-        put("sharing", sharing);
-        put("lockbox", lockbox);
-        put("vaults", vaults);
-        put("email", email);
-        put("operator_emails", operator_emails);
-        put("caching", caching);
-        put("preview", preview);
-        put("auditing", auditing);
-        put("logging", logging);
-        put("dev", dev);
-        put("transfer", transfer);
-
-        // Write the final result
-        ofstream out(configFile);
-        if (!out.is_open()) {
-            throw runtime_error("Failed to write config file");
-        }
-
-        YAML::Emitter emitted;
-        emitted << root;
-        out << emitted.c_str() << '\n';
-        out.close();
+        put("websocket_server", c.websocket);
+        put("http_preview_server", c.http_preview);
+        put("s3_gateway", c.s3_gateway);
+        put("device_server", c.device_server);
+        put("database", c.database);
+        put("auth", c.auth);
+        put("sync", c.sync);
+        put("discovery", c.discovery);
+        put("pricing", c.pricing);
+        put("services", c.services);
+        put("stats_snapshots", c.stats_snapshots);
+        put("sharing", c.sharing);
+        put("lockbox", c.lockbox);
+        put("vaults", c.vaults);
+        put("email", c.email);
+        put("operator_emails", c.operator_emails);
+        put("caching", c.caching);
+        put("preview", c.preview);
+        put("auditing", c.auditing);
+        put("logging", c.logging);
+        put("dev", c.dev);
+        put("transfer", c.transfer);
+        return root;
     }
 
     void to_json(nlohmann::json &j, const Config &c) {
