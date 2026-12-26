@@ -56,7 +56,7 @@ export interface SharingSettings extends SettingsSection {
 // Defaults for vaults created without an explicit sync strategy / conflict policy.
 export interface VaultRemoteDefaults extends SettingsSection {
   default_remote_sync_strategy: 'hybrid' | 'cache' | 'sync' | 'mirror'
-  default_remote_conflict_policy: 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+  default_remote_conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask'
 }
 
 export interface VaultsSettings extends SettingsSection {

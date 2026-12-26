@@ -2,7 +2,7 @@
 
 #include "ops/Error.hpp"
 #include "ops/Hybrid.hpp"
-#include "ops/MirrorDirection.hpp"
+#include "ops/BucketRule.hpp"
 #include "ops/SyncStatus.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/SyncNotifier.hpp"
@@ -78,16 +78,19 @@ json SyncProgress::hybridConvert(const json& payload, const std::shared_ptr<Sess
     return ops::hybrid::toJson(ops::hybrid::convert(syncProgressActor(session), syncProgressVault(payload), ask));
 }
 
-json SyncProgress::mirrorReview(const json& payload, const std::shared_ptr<Session>& session) {
-    return ops::mirror_direction::toJson(ops::mirror_direction::review(
-        syncProgressActor(session), syncProgressVault(payload), SyncNotifier::namesFor(session)));
+json SyncProgress::bucketGet(const json& payload, const std::shared_ptr<Session>& session) {
+    uint64_t offset = 0;
+    if (const auto it = payload.find("offset"); it != payload.end() && !it->is_null()) {
+        if (!it->is_number_unsigned()) throw ops::Invalid("offset must be a whole number");
+        offset = it->get<uint64_t>();
+    }
+    return ops::bucket_rule::toJson(ops::bucket_rule::get(syncProgressActor(session), syncProgressVault(payload), offset,
+                                                          SyncNotifier::namesFor(session)));
 }
 
-json SyncProgress::mirrorConfirm(const json& payload, const std::shared_ptr<Session>& session) {
-    if (!payload.contains("plan") || !payload.at("plan").is_string()) throw ops::Invalid("plan is required");
-    return ops::mirror_direction::toJson(ops::mirror_direction::confirm(
-        syncProgressActor(session), syncProgressVault(payload), payload.at("plan").get<std::string>(),
-        SyncNotifier::namesFor(session)));
+json SyncProgress::bucketResend(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::bucket_rule::toJson(ops::bucket_rule::resend(syncProgressActor(session), syncProgressVault(payload),
+                                                             SyncNotifier::namesFor(session)));
 }
 
 json SyncProgress::parity(const json& payload, const std::shared_ptr<Session>& session) {

@@ -5,11 +5,14 @@
 #include "model/helpers.hpp"
 #include "fs/Fwd.hpp"
 #include "storage/Fwd.hpp"
+#include "storage/Over.hpp"
+#include "sync/BucketChange.hpp"
 #include "sync/Fwd.hpp"
 #include "sync/Progress.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
 #include "db/query/fs/LocalSpace.hpp"
+#include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "sync/model/Scope.hpp"
 
@@ -69,12 +72,25 @@ namespace vh::sync {
         // Those missing ones, by file id: recorded by planPass() (table file_lost), for whoever has to be told.
         std::unordered_map<uint32_t, db::query::fs::LocalSpace::Lost> lostFiles;
 
-        // What a one-way pass found in its bucket that somebody else did there (Planner, planOneWay).
-        struct OneWayTally {
-            uint64_t put_back{};   // files sent again over a change or a deletion
-            uint64_t removed{};    // objects to delete that no file here put there
-            uint64_t held{};       // objects left as they are until somebody confirms (RemotePolicy::MirrorHold)
-        } oneWay;
+        // What the pass found that somebody else did in the bucket, and what waits because of a rule (bucket-rule.md).
+        struct BucketTally {
+            uint64_t put_back{};      // objects sent again over a change or a deletion
+            uint64_t followed{};      // files added, replaced or removed here
+            uint64_t held{};          // files that stay as they are, though the two sides differ
+            uint64_t conflicts{};     // of those: they wait for somebody's decision
+            uint64_t gone{};          // files both sides had, whose object isn't there
+            uint64_t unsent_files{}, unsent_bytes{};   // uploads of files the bucket never had
+        } tally;
+
+        // Readable names: what this server remembers of the bucket (db/query/sync/BucketRule.hpp).
+        using Rule = db::query::sync::BucketRule;
+        std::unordered_map<std::string, std::vector<Rule::Sent>> sentBefore;
+        std::unordered_map<std::string, std::string> leftBehind;
+        std::vector<Rule::Left> notTaken;                       // by this pass's plan
+        std::vector<Rule::Left> oddNames;                       // of the list it took: names no file can have
+        std::vector<std::shared_ptr<fs::model::File>> arriving;  // the plan's objects this server has no file for
+        std::unordered_map<std::u8string, std::string> hidden;   // objects of files in the trash, and their ETags
+        bool preview = false;                                   // the plan is only shown: no request, nothing recorded
 
         struct OpaqueTally {
             uint64_t orphans{};
@@ -129,6 +145,7 @@ namespace vh::sync {
 
     private:
         bool passLeaseAdopted_ = false;
+        bool listed_ = false;
         std::unordered_map<const fs::model::File *, std::size_t> shownFiles_;   // of the plan, by the file they move
         void showPlan(const std::vector<model::Action> &plan);
         [[nodiscard]] progress::Pass::Transfer shown(const fs::model::File &file) const;
@@ -188,8 +205,21 @@ namespace vh::sync {
         void regainGenerations();
         // Every other layout: takes the objects of files in the trash off s3Map.
         void hideTrashed();
+        // Says once what an upgraded mirror is about to send for the first time (RemotePolicy::tell_unsent).
+        void tellUnsent();
+        // Readable names: whether the bucket is to be listed now (RemotePolicy::list_every).
+        [[nodiscard]] bool listingDue(uint64_t objects, bool keptFresh) const;
+        static constexpr uint64_t kListedHourlyUpTo = 100'000;
+        // Without a setting of its own.
+        [[nodiscard]] static std::chrono::seconds listedEvery(uint64_t objects) {
+            return objects > kListedHourlyUpTo ? std::chrono::hours(24) : std::chrono::hours(1);
+        }
+        // Readable names: whether this is the bucket the vault knew. Vaulthalla's own index went together with files it had:
+        // the vault stops syncing with it, which SyncStalled says. Without an answer nothing is removed here (`plan`).
+        void requireSameBucket(std::vector<model::Action> &plan);
+        // A bucket that was stopped stays so until somebody decides: throws SyncStalled.
+        void requireNotStopped() const;
         // opaque_v1: foreign keys of a listing or an event scope, reported or imported (see `opaque`).
-        void endIdleMirrorHold();
         void handleForeignObjects(const std::vector<std::string>& keys);
 
         void clearBins();
@@ -198,7 +228,14 @@ namespace vh::sync {
         // ########### File Operations #############
         // ##########################################
 
-        void upload(const std::shared_ptr<fs::model::File> &file, bool absentFromRemoteIndex = false);
+        // `there`: the index row of what it replaces.
+        void upload(const std::shared_ptr<fs::model::File> &file, const std::shared_ptr<fs::model::File> &there = nullptr);
+        // Readable names: a Download, IndexRemoteOnly or DeleteLocal of the plan (sync/BucketChange.hpp).
+        void follow(const model::Action &action);
+        // What each of the two hands on: what the bucket had under the name, and the change to follow.
+        [[nodiscard]] std::optional<storage::Over> over(const fs::model::File &file,
+                                                                     const std::shared_ptr<fs::model::File> &there) const;
+        [[nodiscard]] bucket_change::Change changeOf(const model::Action &action) const;
 
         // The upload of a file that is not on disk, from another bucket, done before it returns (one at a time). Throws
         // RequestBudgetExceeded once the pass has downloaded what its budget allows.
@@ -234,6 +271,9 @@ namespace vh::sync {
         std::shared_ptr<model::Conflict> maybeBuildConflict(const std::shared_ptr<fs::model::File> &local,
                                                             const std::shared_ptr<fs::model::File> &upstream) const;
 
+        // Both sides changed since they last agreed, whatever their sizes and hashes say.
+        [[nodiscard]] std::shared_ptr<model::Conflict> conflictBetween(const std::shared_ptr<fs::model::File> &local,
+                                                                       const std::shared_ptr<fs::model::File> &upstream) const;
         // Records the conflict on the event; an unresolved one is queued for its single open row (or left alone
         // when that row already describes both sides), an auto-resolved one closes the file's open row.
         // True when it stays unresolved (nothing is planned for the file).

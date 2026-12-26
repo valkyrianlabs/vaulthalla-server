@@ -14,7 +14,6 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/FsLocalCost.hpp"
-#include "ops/MirrorDirection.hpp"
 #include "ops/PathVisibility.hpp"
 #include "rbac/identities/User.hpp"
 #include "rbac/permission/admin/Vaults.hpp"
@@ -89,8 +88,8 @@ std::vector<FilePtr> filesOf(const uint32_t vaultId) {
     return files;
 }
 
-// Why the vault can't become hybrid now: a code and a sentence. By the strategy it has.
-std::optional<std::pair<std::string, std::string>> refusal(const storage::CloudEngine& engine, const RemotePolicy& policy) {
+// Why the vault can't become hybrid now: a code and a sentence.
+std::optional<std::pair<std::string, std::string>> refusal(const storage::CloudEngine& engine) {
     const auto id = engine.vault->id;
     if (!engine.opaqueLayout())
         return std::pair{kUnavailable, "the bucket of vault " + engine.vault->name + " holds its files under their own names, where "
@@ -99,9 +98,6 @@ std::optional<std::pair<std::string, std::string>> refusal(const storage::CloudE
     if (sync::replicas::replicated(id))
         return std::pair{"vault_replicated", "other servers write to the bucket of vault " + engine.vault->name + " too. In a "
                                              "hybrid vault this server alone decides what is in the bucket: use sync or cache"};
-    if (policy.mirror_hold != RemotePolicy::MirrorHold::None)
-        return std::pair{kUnavailable, "vault " + engine.vault->name + " is a mirror that still waits for a confirmation: look at "
-                                       "that first (vh vault sync mirror " + std::to_string(id) + ")"};
     if (const auto open = db::query::sync::Conflict::openForVault(id).size())
         return std::pair{"hybrid_conflicts", fmt::format("vault {} has {} open sync conflict(s), and a hybrid vault has none: decide "
                                                          "them first (vh sync conflicts)", engine.vault->name, open)};
@@ -122,12 +118,11 @@ Look look(const Actor& actor, const EnginePtr& engine) {
     r.vault_name = engine->vault->name;
     r.from = to_string(policy->strategy);
     if (policy->strategy == Strategy::Hybrid) return out;
-    if (const auto why = refusal(*engine, *policy)) {
+    if (const auto why = refusal(*engine)) {
         r.refused_code = why->first;
         r.refused = why->second;
         return out;
     }
-    if (!policy->serverDecides()) r.conflict_policy = to_string(policy->conflict_policy);
     r.limit = Settings::limit(id);
 
     struct Seen {
@@ -281,14 +276,10 @@ Review convert(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
         throw NeedsConfirmation("archived_only", "The bucket archives files that are to be stored there only: opening one takes a "
                                                  "restore first, which takes hours and is billed. Add --archived-ok if that is "
                                                  "what you want");
-    if (const auto holds = d::refusal(*engine, *engine->remote_policy())) throw Refused(holds->first, holds->second);
-    if (mirror_direction::holdFor(engine) != d::RemotePolicy::MirrorHold::None)
-        throw Refused(d::kUnavailable, "the bucket of vault " + shown.vault_name + " holds changes that this server hasn't taken "
-                                       "over yet: let a sync finish first (vh vault sync " + std::to_string(vaultId) + ")");
+    if (const auto holds = d::refusal(*engine)) throw Refused(holds->first, holds->second);
 
     const auto policy = std::make_shared<d::RemotePolicy>(*engine->remote_policy());
     policy->strategy = d::Strategy::Hybrid;
-    policy->conflict_policy = d::RemotePolicy::ConflictPolicy::KeepLocal;
     const auto still = d::space::holdFiles(vaultId);   // nothing leaves this disk by the old settings meanwhile
     db::query::vault::Vault::updateVaultSync(policy, vault::model::VaultType::S3, [&](pqxx::work& txn) {
         d::Settings::becomeHybrid(txn, vaultId, inCloud, archives ? std::make_optional(actor->id) : std::nullopt);
@@ -318,7 +309,7 @@ void writePolicy(const uint32_t vaultId, const vault::model::VaultType type, con
     // Nothing leaves this disk between the look at it and the change.
     const auto still = d::space::holdFiles(vaultId);
     if (isHybrid) {
-        if (const auto why = d::refusal(*engine, *was)) throw Refused(why->first, why->second);
+        if (const auto why = d::refusal(*engine)) throw Refused(why->first, why->second);
         // Nobody has anything to choose where every file is on this disk and nothing is set.
         const auto files = d::filesOf(vaultId);
         const auto away = std::ranges::count_if(files, [&](const d::FilePtr& f) { return !engine->onDisk(f); });
@@ -331,9 +322,6 @@ void writePolicy(const uint32_t vaultId, const vault::model::VaultType type, con
                 "{}: vh vault sync hybrid {} shows what of vault {} is stored where, and what ends",
                 away ? std::to_string(away) + " file(s) aren't on this server's disk" : "settings for this server's disk end",
                 vaultId, engine->vault->name));
-        if (mirror_direction::holdFor(engine) != d::RemotePolicy::MirrorHold::None)
-            throw Refused(d::kUnavailable, "the bucket of vault " + engine->vault->name + " holds changes that this server hasn't "
-                                           "taken over yet: let a sync finish first (vh vault sync " + std::to_string(vaultId) + ")");
         return db::query::vault::Vault::updateVaultSync(after, type, [&](pqxx::work& txn) {
             d::Settings::becomeHybrid(txn, vaultId, {}, std::nullopt);
         });
@@ -368,7 +356,7 @@ nlohmann::json toJson(const Review& r) {
             {"refused", r.refused ? nlohmann::json{{"code", r.refused_code}, {"text", *r.refused}} : nlohmann::json(nullptr)},
             {"entries", std::move(entries)}, {"hidden", r.hidden}, {"settings", std::move(settings)},
             {"limit_bytes", r.limit ? nlohmann::json(*r.limit) : nlohmann::json(nullptr)},
-            {"conflict_policy", text(r.conflict_policy)}, {"asks", r.asks},
+            {"asks", r.asks},
             {"archived_conditions", r.archived_conditions}, {"currency", text(r.currency)},
             {"unpriced", r.unpriced ? nlohmann::json(*r.unpriced) : nlohmann::json(nullptr)}, {"plan", r.plan}};
 }

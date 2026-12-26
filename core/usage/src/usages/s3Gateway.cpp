@@ -439,7 +439,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
         return std::vector<Optional>{
             Optional::ManyToOne("sync_strategy", "Sync strategy of the vaults: hybrid (with encryption), cache, sync or mirror",
                                 {"sync-strategy", "strategy"}, "strategy"),
-            Optional::ManyToOne("on_sync_conflict", "Conflict policy: keep_local, keep_remote, keep_newest or ask. The strategy mirror has none",
+            Optional::ManyToOne("on_sync_conflict", "Conflict policy: auto (the newer one), keep_local, keep_remote or ask",
                                 {"on-sync-conflict", "conflict"}, "policy"),
             Optional::ManyToOne("bucket_prefix", "Prefix of the upstream bucket's name (the upstream bucket is "
                                 "<prefix><gateway bucket>); empty for none", {"bucket-prefix"}, "prefix"),

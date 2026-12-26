@@ -213,17 +213,16 @@ test('an event replaces its vault, adds a new one, and takes away one that ended
   assert.equal(withEvent(both, { now: NOW }), null)
 })
 
-test('what a mirror undid is said, and never made up', () => {
+test('what somebody else did in the bucket is said, and never made up', () => {
   const told = (bucket_changes: RemoteParity['bucket_changes']) => undone({ bucket_changes } as unknown as RemoteParity)
-  const none = { days: 30, put_back: 0, removed: 0, last_at: null, held: 0 }
+  const none = { days: 30, put_back: 0, followed: 0, last_at: null, held: 0 }
   assert.equal(told(null), null)
   assert.equal(told(undefined), null)
   assert.equal(told(none), null)
   assert.equal(
-    told({ ...none, put_back: 1, removed: 2 }),
-    'Something else changed the bucket in the last 30 days: 1 file put back, 2 foreign objects deleted.',
+    told({ ...none, put_back: 1, followed: 2 }),
+    'Changed in the bucket directly in the last 30 days: 2 changes taken over, 1 file put back.',
   )
-  assert.equal(told({ ...none, held: 1 }), '1 object left as it is until the mirror is confirmed.')
 })
 
 test('the sign: files on their way, trouble, or nothing', () => {

@@ -1034,9 +1034,6 @@ TEST_F(SyncRemotesDb, WhatIsRefusedWithSeveralIsInTheWayOfTheSecond) {
     };
     blockedBy("layout_not_opaque", "UPDATE s3 SET storage_layout = 'path_v0' WHERE vault_id = $1",
               "UPDATE s3 SET storage_layout = 'opaque_v1' WHERE vault_id = $1");
-    blockedBy("mirror_not_local", "UPDATE rsync SET strategy = 'mirror', mirror_hold = 'both' WHERE sync_id = "
-                                  "(SELECT id FROM sync WHERE vault_id = $1)",
-              "UPDATE rsync SET strategy = 'sync', mirror_hold = NULL WHERE sync_id = (SELECT id FROM sync WHERE vault_id = $1)");
     blockedBy("provider_versioning", "INSERT INTO vault_recovery_policy (vault_id, mode) VALUES ($1, 'provider_versioning') "
                                      "ON CONFLICT (vault_id) DO UPDATE SET mode = 'provider_versioning'",
               "UPDATE vault_recovery_policy SET mode = 'off' WHERE vault_id = $1");

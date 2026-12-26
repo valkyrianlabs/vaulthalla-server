@@ -7,10 +7,13 @@
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "recovery/local/Backlog.hpp"
+#include "sync/model/Event.hpp"
 #include "sync/model/ScopedOp.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/tasks/Baseline.hpp"
 #include "storage/s3/TransferObserver.hpp"
+
+#include <exception>
 
 using namespace vh::sync::tasks;
 using namespace vh::storage;
@@ -33,12 +36,13 @@ void takeCurrentContent(const CloudEngine& engine, File& file) {
 Upload::Upload(std::shared_ptr<CloudEngine> eng, const Remote& to, std::shared_ptr<File> f,
                std::shared_ptr<model::ScopedOp> op,
                std::optional<std::string> previousETag, progress::Pass::Transfer shown,
-               std::function<void(const std::shared_ptr<File>&)> sent)
+               std::function<void(const std::shared_ptr<File>&)> sent, std::optional<storage::Over> over)
     : engine(std::move(eng)), remote(to), file(std::move(f)), op(std::move(op)),
-        previousETag(std::move(previousETag)), shown(std::move(shown)), sent(std::move(sent)) {}
+        previousETag(std::move(previousETag)), shown(std::move(shown)), sent(std::move(sent)), over(std::move(over)) {}
 
 void Upload::operator()() {
     shown.start();
+    std::exception_ptr waits;
     try {
         if (!op) throw std::runtime_error("UploadTask: null scoped operation");
         takeCurrentContent(*engine, *file);
@@ -51,10 +55,10 @@ void Upload::operator()() {
         if (there) op->size_bytes = 0;
         else {
             const s3::ScopedTransferObserver watched(shown);
-            engine->upload(remote, file);
+            engine->upload(remote, file, over);
         }
         op->success = true;
-        recordBaseline(remote.ref(), vh::sync::model::Baseline::afterUpload(*file));
+        recordBaseline(remote.ref(), at(*engine, vh::sync::model::Baseline::afterUpload(*file), file->path));
         shown.done(!there);
         if (sent) sent(file);
     } catch (const storage::s3::RequestBudgetExceeded& e) {
@@ -62,11 +66,16 @@ void Upload::operator()() {
         log::Registry::sync()->debug("[UploadTask] Not uploaded (request budget): {} - {}", log::file(file->id, file->path),
                                      e.what());
         shown.notDone();
+    } catch (const model::SyncStalled& e) {
+        log::Registry::sync()->info("[UploadTask] Not uploaded yet: {} - {}", log::file(file->id, file->path), e.what());
+        waits = std::current_exception();   // no failure: the pass says what it waits for (Local::processFutures)
+        shown.notDone();
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[UploadTask] Failed to upload file: {} - {}", log::file(file->id, file->path), e.what());
         shown.failed(e.what());
     }
 
     if (op) op->stop();
-    promise.set_value(op && op->success);
+    if (waits) promise.set_exception(waits);
+    else promise.set_value(op && op->success);
 }

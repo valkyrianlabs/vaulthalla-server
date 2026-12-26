@@ -109,17 +109,17 @@ protected:
     static void everyStrategy(const std::vector<std::string>& files, const std::string& gone, const std::string& tier,
                               const std::function<void(const Fixture& f)>& test) {
         for (const std::string how : {"hybrid", "cache", "sync", "mirror"})
-            for (const std::string policy : {"keep_local", "keep_remote", "keep_newest", "ask"}) {
-                const bool oneWay = how == "hybrid" || how == "mirror";
-                if (oneWay && policy != "keep_local") continue;
-                SCOPED_TRACE(how + (oneWay ? "" : " " + policy));
+            for (const std::string policy : {"keep_local", "keep_remote", "auto", "ask"}) {
+                const bool none = how == "hybrid";   // it has no conflict setting
+                if (none && policy != "keep_local") continue;
+                SCOPED_TRACE(how + (none ? "" : " " + policy));
                 const auto f = how == "hybrid" ? vault(files, tier) : one(files, tier);
                 if (how == "hybrid") {
                     cloud(f, space::topOf(gone).string());
                     ASSERT_GE(move(f).freed.files, 1u);
                 } else {
                     ASSERT_EQ(freeOne(f, gone, {.archived_ok = true}), "");
-                    strategy(f, how, oneWay ? "" : policy);
+                    strategy(f, how, policy);
                 }
                 ASSERT_FALSE(here(f, gone));
                 forget(f);

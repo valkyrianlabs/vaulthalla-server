@@ -661,7 +661,7 @@ TEST_F(RecoveryVersionsTest, AnOutageQueuesVersionsInOrderAndTheReplayKeepsIt) {
 
 // A replay interrupted half way leaves the bucket's current object at one of the file's own earlier generations,
 // Vaulthalla's own write of its history. The next pass must finish the publication: before the fix it read that object
-// as a remote change, so `ask` recorded a spurious conflict and keep_remote / keep_newest (LastModified) downloaded the
+// as a remote change, so `ask` recorded a spurious conflict and keep_remote / auto (LastModified) downloaded the
 // stale generation over the live file. An already-synced file (g0 uploaded; g1 lands, g2 fails) and a new file (its
 // first upload replays g0, then g1 fails), with the remote index from the DB and from a full LIST (ETag, no hash).
 TEST_F(RecoveryVersionsTest, AnInterruptedReplayIsFinishedByTheNextPassUnderEveryPolicy) {
@@ -673,7 +673,7 @@ TEST_F(RecoveryVersionsTest, AnInterruptedReplayIsFinishedByTheNextPassUnderEver
         bool listed;    // the next pass lists the bucket instead of reading the index
     };
     for (const auto& [policy, fresh, listed] :
-         {Case{CP::Ask, false, false}, Case{CP::KeepNewest, true, false}, Case{CP::Ask, false, true},
+         {Case{CP::Ask, false, false}, Case{CP::Auto, true, false}, Case{CP::Ask, false, true},
           Case{CP::KeepRemote, true, false}, Case{CP::KeepRemote, true, true}, Case{CP::Ask, true, false}}) {
         SCOPED_TRACE(std::string(sync::model::to_string(policy)) + (fresh ? ", new file" : ", synced file") +
                      (listed ? ", listed" : ", indexed"));

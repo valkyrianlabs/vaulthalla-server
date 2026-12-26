@@ -68,24 +68,34 @@ export const BUDGET_FIELDS: { key: keyof S3RequestBudget; label: string; bytes?:
 export const STRATEGY_OPTIONS: { value: SyncStrategy; label: string; hint: string }[] = [
   { value: 'hybrid', label: 'Hybrid', hint: 'You choose what is stored on disk and in the bucket, and what in the cloud only.' },
   { value: 'cache', label: 'Cache', hint: 'Fetch from the bucket on demand and keep a local cache.' },
-  { value: 'sync', label: 'Sync', hint: 'Two-way: keep the vault and the bucket in step.' },
-  { value: 'mirror', label: 'Mirror', hint: 'Everything is on this server, and the bucket is a copy of it. What anything else changes there is put back.' },
+  { value: 'sync', label: 'Sync', hint: 'Everything is on this server and in the bucket, and each follows the other.' },
+  { value: 'mirror', label: 'Mirror', hint: 'Everything is on this server and in the bucket.' },
 ]
 
 // A hybrid vault stores some files in the cloud only, so its bucket has to hold them encrypted. An existing vault becomes one
 // where somebody sees what that means (sync/MakeHybrid), not by a choice in a form.
 export const strategiesFor = (hybrid: boolean) => STRATEGY_OPTIONS.filter(o => hybrid || o.value !== 'hybrid')
 
-// Hybrid vaults and mirrors go one way, so there is nothing to decide and the server takes no conflict policy for them.
-export const hasConflictPolicy = (strategy: string) => strategy !== 'mirror' && strategy !== 'hybrid'
+// Only a bucket that holds the files under their own names can be changed by hand. A hybrid vault never has one.
+export const hasConflictPolicy = (strategy: string) => strategy !== 'hybrid'
 
 // When a file changed on both sides since the last sync. Under Ask the file waits for a person (Sync Conflicts page or
 // `vh sync resolve`) while everything else keeps syncing.
 export const CONFLICT_OPTIONS: { value: ConflictPolicy; label: string; hint: string }[] = [
-  { value: 'keep_local', label: 'Keep local', hint: 'The vault’s copy wins: it is uploaded over the bucket’s.' },
-  { value: 'keep_remote', label: 'Keep remote', hint: 'The bucket’s copy wins: it is downloaded over the vault’s.' },
-  { value: 'keep_newest', label: 'Keep newest', hint: 'The most recently modified copy wins.' },
-  { value: 'ask', label: 'Ask', hint: 'Records a sync conflict and waits for a decision on the Sync Conflicts page; everything else keeps syncing.' },
+  { value: 'auto', label: 'Automatic', hint: 'Where a file changed here and in the bucket, the newer one wins.' },
+  { value: 'keep_local', label: 'Keep local', hint: 'This server wins. A file that somebody changes or deletes in the bucket is put back. Choose it when only Vaulthalla should write there.' },
+  { value: 'keep_remote', label: 'Keep remote', hint: 'The bucket wins. Choose it when another program fills it.' },
+  { value: 'ask', label: 'Ask', hint: 'A file that changed on both sides waits for a decision on the Sync Conflicts page. Everything else keeps syncing.' },
+]
+
+// How often the bucket is listed, to notice what somebody changed there. '' is null: hourly up to 100,000 files, daily above.
+export const LIST_CHOICES = [
+  { value: '', label: 'Automatic' },
+  { value: '900', label: 'Every 15 minutes' },
+  { value: '3600', label: 'Every hour' },
+  { value: '86400', label: 'Every day' },
+  { value: '604800', label: 'Every week' },
+  { value: '0', label: 'Only on request' },
 ]
 
 export const DEFAULT_INTERVAL_SECONDS = 300
@@ -138,6 +148,7 @@ export interface SyncFormValues {
   budget: Record<keyof S3RequestBudget, string>
   // Empty = no age limit.
   max_remote_index_age_seconds: string
+  list_every_seconds: string
 }
 
 const toText = (value: number | null) => (value === null ? '' : String(value))
@@ -146,14 +157,14 @@ export const syncFormDefaults = (sync?: Partial<SyncPolicy> | null): SyncFormVal
   const budget = sync?.s3_request_budget ? normalizeBudget(sync.s3_request_budget) : BUDGET_PRESETS.balanced
   return {
     strategy: sync?.strategy ?? 'hybrid',
-    // What a one-way vault says means nothing for another strategy.
-    conflict_policy: sync?.strategy && !hasConflictPolicy(sync.strategy) ? 'ask' : (sync?.conflict_policy ?? 'ask'),
+    conflict_policy: sync?.conflict_policy ?? 'auto',
     interval_seconds: parseIntervalSeconds(sync?.interval ?? DEFAULT_INTERVAL_SECONDS),
     enabled: sync?.enabled ?? true,
     preset: presetFor(budget),
     budget: Object.fromEntries(BUDGET_FIELDS.map(({ key }) => [key, toText(budget[key])])) as SyncFormValues['budget'],
     max_remote_index_age_seconds:
       sync && sync.max_remote_index_age_seconds === null ? '' : String(sync?.max_remote_index_age_seconds ?? DEFAULT_INDEX_AGE_SECONDS),
+    list_every_seconds: toText(sync?.list_every_seconds ?? null),
   }
 }
 
@@ -169,10 +180,13 @@ export const budgetFromForm = (values: Pick<SyncFormValues, 'preset' | 'budget'>
     ? (Object.fromEntries(BUDGET_FIELDS.map(({ key }) => [key, nullableCount(values.budget[key])])) as unknown as S3RequestBudget)
     : { ...BUDGET_PRESETS[values.preset] }
 
-// The ws `sync` object. Built field by field; never a spread of what the server sent.
-export const syncPayload = (values: SyncFormValues) => ({
+// The ws `sync` object. Built field by field; never a spread of what the server sent. `readable`: the bucket holds the files
+// under their own names.
+export const syncPayload = (values: SyncFormValues, readable: boolean) => ({
   strategy: values.strategy,
-  ...(hasConflictPolicy(values.strategy) ? { conflict_policy: values.conflict_policy } : {}),
+  ...(readable && hasConflictPolicy(values.strategy) ?
+    { conflict_policy: values.conflict_policy, list_every_seconds: nullableCount(values.list_every_seconds) }
+  : {}),
   interval: Math.max(1, Math.round(values.interval_seconds || DEFAULT_INTERVAL_SECONDS)),
   enabled: values.enabled,
   s3_request_budget: budgetFromForm(values),

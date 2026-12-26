@@ -60,7 +60,6 @@ const char* toString(const Missing why) noexcept {
     case Missing::Waiting: return "waiting";
     case Missing::Conflict: return "conflict";
     case Missing::Incoming: return "incoming";
-    case Missing::NotSent: return "not_sent";
     case Missing::InUse: return "in_use";
     case Missing::Archived: return "archived";
     case Missing::Unavailable: return "unavailable";
@@ -135,12 +134,6 @@ Table survey(const storage::CloudEngine& engine, const storage::Remote& remote) 
             case Elsewhere::HeldBack: row.missing = Missing::Unavailable; break;
             case Elsewhere::Nowhere: row.missing = Missing::Lost; break;
             }
-        } else if (!several && policy && policy->serverDecides()) {
-            // A mirror that waits for somebody (Planner, planOneWay): it leaves alone what isn't its own in the bucket.
-            using Hold = model::RemotePolicy::MirrorHold;
-            if (policy->mirror_hold == Hold::Both ||
-                (policy->mirror_hold == Hold::Bucket && indexed && (!base || model::remoteChangedSince(*indexed, *base))))
-                row.missing = Missing::NotSent;
         } else if (!several && indexed && base && model::classify(*f, *indexed, base) == model::Divergence::RemoteOnly) {
             row.missing = Missing::Incoming;
         }

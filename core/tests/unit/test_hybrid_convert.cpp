@@ -79,7 +79,6 @@ TEST_F(HybridConvertTest, AMirrorBecomesHybridAndNothingMoves) {
         EXPECT_FALSE(review.at("asks").get<bool>()) << review.dump();
         EXPECT_EQ(review.at("entries").size(), 3u);
         for (const auto& e : review.at("entries")) EXPECT_EQ(e.at("store"), "disk") << e.dump();
-        EXPECT_EQ(review.at("conflict_policy").is_null(), how == "mirror");
         const Untouched before(f);
         strategy(f, "hybrid");
         EXPECT_EQ(stored(f)->strategy, Strategy::Hybrid);
@@ -254,11 +253,6 @@ TEST_F(HybridConvertTest, WhereItCannotBeItIsRefusedWithTheReason) {
     EXPECT_EQ(why(f), "hybrid_conflicts");
     sql("DELETE FROM sync_conflicts WHERE vault_id = $1", {f.vault});
 
-    sql("UPDATE rsync SET strategy = 'mirror', mirror_hold = 'bucket' WHERE sync_id = (SELECT id FROM sync WHERE vault_id = $1)", {f.vault});
-    runtime::Deps::get().storageManager->swapEngine(f.vault);
-    EXPECT_EQ(why(f), "hybrid_unavailable") << "a mirror that waits for somebody";
-    sql("UPDATE rsync SET strategy = 'cache', mirror_hold = NULL WHERE sync_id = (SELECT id FROM sync WHERE vault_id = $1)", {f.vault});
-
     sql("UPDATE s3 SET storage_layout = 'path_v0' WHERE vault_id = $1", {f.vault});
     runtime::Deps::get().storageManager->swapEngine(f.vault);
     EXPECT_EQ(why(f), "hybrid_unavailable") << "readable names";
@@ -331,10 +325,10 @@ TEST_F(HybridConvertTest, ToACacheItKeepsWhatWasOnDisk) {
     ASSERT_EQ(cli("fs store " + f.id() + " /films cloud --yes").first, 0);
     ASSERT_EQ(space::moveOut(f.engine(), 10)->freed.files, 1u);
     const Untouched before(f);
-    strategy(f, "cache", "keep_newest");
+    strategy(f, "cache", "auto");
     for (int i = 0; i < 2; ++i) (void)pass(f, "aws");
     before.check("becoming a cache");
-    EXPECT_EQ(to_string(stored(f)->conflict_policy), "keep_newest");
+    EXPECT_EQ(to_string(stored(f)->conflict_policy), "auto");
     EXPECT_EQ(freeOne(f, "/photos/1.txt"), "kept");
     EXPECT_FALSE(kept(f, "/films/1.txt"));
     EXPECT_FALSE(space::Pins(f.vault).anyCloud());
@@ -353,7 +347,7 @@ TEST_F(HybridConvertTest, ThereIsNoConflictPolicy) {
     strategy(f, "hybrid");
     const auto [code, text] = cli("vault sync set " + f.id() + " --on-sync-conflict ask");
     EXPECT_NE(code, 0);
-    EXPECT_NE(text.find("hybrid has no conflict policy"), std::string::npos) << text;
+    EXPECT_NE(text.find("a hybrid vault has no conflict setting"), std::string::npos) << text;
     const auto [_, info] = cli("vault sync info " + f.id());
     EXPECT_EQ(info.find("Conflict Policy"), std::string::npos) << info;
     ASSERT_EQ(cli("vault sync set " + f.id() + " --sync-strategy sync").first, 0);

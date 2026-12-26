@@ -137,7 +137,7 @@ TEST(SqlDeployerHistory, EveryEntryNamesAnExistingFileAndForwardMigration) {
 void undoVaultRemotes(pqxx::work& txn) {
     txn.exec("DELETE FROM s3");
     txn.exec("TRUNCATE vault_remote CASCADE");
-    txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge");
+    txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge, sync_sent, sync_left, sync_not_taken");
     txn.exec("DROP FUNCTION vh_remote_short_name(TEXT)");
     txn.exec("ALTER TABLE remote_object_index DROP COLUMN verified");
     for (const auto* t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root", "remote_manifest_gc",

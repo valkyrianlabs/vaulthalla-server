@@ -279,7 +279,9 @@ vaults:
     # this server's disk when it needs the room, and are fetched on demand. sync: both ways. mirror: everything is here,
     # and in the bucket.
     default_remote_sync_strategy: hybrid       # hybrid | cache | sync | mirror
-    default_remote_conflict_policy: ask        # not for hybrid and mirror, which go one way: ask (record it; resolve with `vh sync resolve` or the console) | keep_local | keep_remote | keep_newest
+    # For a file that changed here and in the bucket, where its files have readable names. auto: the newer one wins.
+    # ask: neither is touched until somebody decides (`vh sync resolve` or the console).
+    default_remote_conflict_policy: auto       # auto | keep_local | keep_remote | ask
     tpm_retention_window: 180d                 # Key retention for S3-backed vaults (their data may stay upstream)
   # Background conversion of content stored in the legacy encryption format to VHF1 (`vh vault format status`).
   # It never rotates a key and verifies every item before the legacy form is removed.

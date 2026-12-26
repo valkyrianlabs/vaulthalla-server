@@ -51,7 +51,7 @@ Config& Config::operator=(Config&&) noexcept = default;
 
     namespace {
     constexpr std::array<std::string_view, 4> kRemoteSyncStrategies{"hybrid", "cache", "sync", "mirror"};
-    constexpr std::array<std::string_view, 4> kRemoteConflictPolicies{"keep_local", "keep_remote", "keep_newest", "ask"};
+    constexpr std::array<std::string_view, 4> kRemoteConflictPolicies{"auto", "keep_local", "keep_remote", "ask"};
 
     void noteDeprecation(std::vector<std::string>* deprecations, std::string message) {
         if (deprecations) deprecations->push_back(std::move(message));
@@ -64,7 +64,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (!isRemoteConflictPolicy(s3.default_remote_conflict_policy))
             throw std::invalid_argument("vaults.s3.default_remote_conflict_policy: unknown value '" +
                                         s3.default_remote_conflict_policy +
-                                        "' (keep_local, keep_remote, keep_newest or ask)");
+                                        "' (auto, keep_local, keep_remote or ask)");
     }
 
     // Keys renamed or moved by #164. config.yaml is never rewritten on upgrade, so the old spellings keep working:
@@ -120,7 +120,8 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     bool isRemoteConflictPolicy(const std::string_view value) {
-        return std::ranges::find(kRemoteConflictPolicies, value) != kRemoteConflictPolicies.end();
+        return value == "keep_newest" ||   // auto's name before 1.44, in a config.yaml that was never rewritten
+               std::ranges::find(kRemoteConflictPolicies, value) != kRemoteConflictPolicies.end();
     }
 
     Config loadConfig(const std::string &path, std::vector<std::string>* deprecations) {

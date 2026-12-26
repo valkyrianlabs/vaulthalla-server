@@ -3,6 +3,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "recovery/Fwd.hpp"
 #include "storage/Engine.hpp"
+#include "storage/Over.hpp"
 #include "storage/Remote.hpp"
 #include "storage/RemoteFetch.hpp"
 #include "storage/s3/Archive.hpp"
@@ -133,7 +134,11 @@ namespace vh::storage {
         // DELETE of one object as Vaulthalla's own write; rel_path names the file whose derived artifacts go with it.
         void removeRemoteKey(const Remote &remote, const std::string &key, const std::filesystem::path &rel_path) const;
 
-        void upload(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f) const;
+        // `over`: under names that can be read, what the pass knows to be there. The upload is noted before it is sent
+        // (sync_sent), and takes the place of nothing else: when something else is there it is not done, the index learns what,
+        // and sync::model::SyncStalled says that the next pass decides.
+        void upload(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f,
+                    const std::optional<Over> &over = std::nullopt) const;
         // Uploads a file that is not on disk to `to`: its sealed bytes from another of the vault's buckets (readSources,
         // the price preflight of every remote read), through a file in `dir` that is gone afterwards. Refused when the
         // disk has no room for it. Throws what a read throws, and what an upload throws.
@@ -155,6 +160,9 @@ namespace vh::storage {
         // Brings the content of a file in the trash from `from` to this server (the recovery store, where the trash keeps
         // it), whole and authenticated, by the price preflight of every remote read. Throws what a read throws.
         void fetchTrashed(const Remote &from, const vh::fs::model::file::Trashed &f) const;
+        // Readable names: whether an object with this ETag has the file's present content, which is read for it. nullopt: the
+        // ETag can't tell (sent in parts of a size this server wouldn't use, or no checksum at all).
+        [[nodiscard]] std::optional<bool> holdsObject(const vh::fs::model::File &f, const std::string &etag) const;
         // The file's sealed bytes are here.
         [[nodiscard]] bool onDisk(const std::shared_ptr<vh::fs::model::File> &f) const;
         [[nodiscard]] static uint64_t uploadPutRequests(uint64_t storedSize, bool encryptedUpstream);
@@ -351,6 +359,9 @@ namespace vh::storage {
             const std::shared_ptr<vh::fs::model::File> &f) const;
         [[nodiscard]] std::unique_ptr<RemoteFetchReservation> reserveRemoteFetch(const RemoteFetchRequest &request) const;
 
+        struct Bound;   // an upload with an Over (CloudEngine.cpp)
+        void uploadTo(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f, Bound *bound) const;
+
         struct RemoteEncryptionContext {
             bool encrypted{};
             std::optional<std::pair<std::string, unsigned int>> payload;
@@ -391,11 +402,11 @@ namespace vh::storage {
         // part size, storage/ObjectKeys.hpp partSizeFor). opaque_v1 records the PUT's ETag and version id on f, for
         // the index row and the manifest's object reference.
         void putContent(const Remote &remote, const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
-                        const std::filesystem::path &source, uint64_t size) const;
+                        const std::filesystem::path &source, uint64_t size, Bound *bound = nullptr) const;
         void putContent(const Remote &remote, const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
-                        const std::vector<uint8_t> &bytes) const;
+                        const std::vector<uint8_t> &bytes, Bound *bound = nullptr) const;
         void putPlaintext(const Remote &remote, const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
-                          PlaintextReader &source) const;
+                          PlaintextReader &source, Bound *bound = nullptr) const;
         // opaque_v1 reads (spec 01 §4.4, 03 §4.4): the sealed bytes of the file's object opened against this vault and
         // the file's uid (mandatory), and the generation and key version the row records when it records one; a row
         // without one (indexed from a listing) learns them from the authenticated header.

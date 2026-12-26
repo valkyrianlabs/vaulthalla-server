@@ -10,6 +10,7 @@ import {
   BUDGET_PRESETS,
   CONFLICT_OPTIONS,
   INTERVAL_CHOICES,
+  LIST_CHOICES,
   PRESET_OPTIONS,
   STRATEGY_OPTIONS,
   hasConflictPolicy,
@@ -24,14 +25,16 @@ import { cn } from '@/util/cn'
 
 type WithSync = { sync: SyncFormValues }
 
-// `hybrid`: whether the vault can be a hybrid one by this form.
-export const SyncPolicyFields = ({ hybrid, disabled }: { hybrid: boolean; disabled?: boolean }) => {
+// `hybrid`: whether the vault can be a hybrid one by this form. `readable`: its bucket holds the files under their own names, so
+// that somebody can change them there.
+export const SyncPolicyFields = ({ hybrid, readable, disabled }: { hybrid: boolean; readable: boolean; disabled?: boolean }) => {
   const { register, control, setValue } = useFormContext<WithSync>()
   const ids = useId()
   const strategy = useWatch({ control, name: 'sync.strategy' })
   const conflictPolicy = useWatch({ control, name: 'sync.conflict_policy' })
   const interval = useWatch({ control, name: 'sync.interval_seconds' })
   const enabled = useWatch({ control, name: 'sync.enabled' })
+  const listEvery = useWatch({ control, name: 'sync.list_every_seconds' })
   const custom = !INTERVAL_CHOICES.some(c => c.value === Number(interval))
 
   return (
@@ -55,17 +58,6 @@ export const SyncPolicyFields = ({ hybrid, disabled }: { hybrid: boolean; disabl
             ))}
           </Select>
         </Field>
-        {hasConflictPolicy(strategy) ? (
-          <Field label="On conflict" htmlFor={`${ids}-conflict`} hint={CONFLICT_OPTIONS.find(o => o.value === conflictPolicy)?.hint ?? 'Which copy wins when a file changed on both sides.'}>
-            <Select id={`${ids}-conflict`} disabled={disabled} {...register('sync.conflict_policy')}>
-              {CONFLICT_OPTIONS.map(o => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        ) : null}
         <Field label="Interval" htmlFor={`${ids}-interval`} hint={custom ? `Custom: every ${formatInt(interval)} s` : 'How often a scheduled sync runs.'}>
           <Select
             id={`${ids}-interval`}
@@ -83,10 +75,44 @@ export const SyncPolicyFields = ({ hybrid, disabled }: { hybrid: boolean; disabl
             {custom ? <option value="custom">Every {formatInt(interval)} s</option> : null}
           </Select>
         </Field>
-        <Field label="Max remote index age (seconds)" htmlFor={`${ids}-index-age`} hint="Re-list the bucket when the cached index is older than this. Empty = never.">
-          <Input id={`${ids}-index-age`} inputMode="numeric" placeholder="No limit" disabled={disabled} className="tabular" {...register('sync.max_remote_index_age_seconds', { pattern: { value: /^\s*\d*\s*$/, message: 'Whole seconds, or empty' } })} />
-        </Field>
       </div>
+      <details className="group" open={readable && conflictPolicy !== 'auto' ? true : undefined}>
+        <summary className="cursor-pointer text-sm text-fg-muted hover:text-fg">Further settings</summary>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2">
+          {readable && hasConflictPolicy(strategy) ? (
+            <>
+              <Field label="On conflict" htmlFor={`${ids}-conflict`} hint={CONFLICT_OPTIONS.find(o => o.value === conflictPolicy)?.hint}>
+                <Select id={`${ids}-conflict`} disabled={disabled} {...register('sync.conflict_policy')}>
+                  {CONFLICT_OPTIONS.map(o => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              <Field
+                label="Look for changes in the bucket"
+                htmlFor={`${ids}-list`}
+                hint={
+                  listEvery === '0' ? 'What somebody changes there is only noticed by events or a reconcile.'
+                  : 'Lists the bucket, one request for each 1,000 files. Automatic: every hour up to 100,000 files, every day above. Not needed while event-driven sync works.'
+                }>
+                <Select id={`${ids}-list`} disabled={disabled} {...register('sync.list_every_seconds')}>
+                  {LIST_CHOICES.map(o => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                  {LIST_CHOICES.some(o => o.value === listEvery) ? null : <option value={listEvery}>Every {formatInt(Number(listEvery))} s</option>}
+                </Select>
+              </Field>
+            </>
+          ) : null}
+          <Field label="Max remote index age (seconds)" htmlFor={`${ids}-index-age`} hint="A sync stops when what this server knows of the bucket is older than this. Empty = no limit.">
+            <Input id={`${ids}-index-age`} inputMode="numeric" placeholder="No limit" disabled={disabled} className="tabular" {...register('sync.max_remote_index_age_seconds', { pattern: { value: /^\s*\d*\s*$/, message: 'Whole seconds, or empty' } })} />
+          </Field>
+        </div>
+      </details>
     </div>
   )
 }

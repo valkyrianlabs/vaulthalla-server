@@ -119,9 +119,9 @@ std::vector<WsCommandUsage> syncCommands() {
         .client_timeout = 60s,
     });
 
-    auto mirrorRefusals = opsRefusals();
-    mirrorRefusals.emplace_back("mirror_plan_changed");
-    std::ranges::sort(mirrorRefusals);
+    auto bucketRefusals = opsRefusals();
+    bucketRefusals.emplace_back("bucket_not_stopped");
+    std::ranges::sort(bucketRefusals);
     out.push_back({
         .command = "sync.hybrid.review",
         .description = "What a vault with a bucket is as a hybrid one: how each file and folder at its top would be stored, and what "
@@ -158,24 +158,25 @@ std::vector<WsCommandUsage> syncCommands() {
     });
 
     out.push_back({
-        .command = "sync.mirror.review",
-        .description = "What a mirror that waits for somebody (RemoteSyncPolicy.mirror_hold) would do to its bucket. Needs "
-                       "vault Edit and the right to change the vault's sync settings.",
-        .payload = {vaultId()},
-        .response = modelFields("SyncMirrorReview"),
+        .command = "sync.bucket.get",
+        .description = "How a vault and its bucket get on: what was changed there by hand, what waits, and what is not taken over. "
+                       "Needs the vault's View and its sync settings' View.",
+        .payload = {vaultId(), uinteger("offset").opt().nullable().desc("Of not_taken.first; default 0.")},
+        .response = modelFields("SyncBucketStatus"),
         .refusal_codes = opsRefusals(),
-        .response_model = "SyncMirrorReview",
+        .response_model = "SyncBucketStatus",
         .client_timeout = 60s,
     });
 
     out.push_back({
-        .command = "sync.mirror.confirm",
-        .description = "Let a waiting mirror go ahead: from its next round on the bucket is made to hold exactly the vault's "
-                       "files. Refused with mirror_plan_changed when the list isn't the one that was looked at.",
-        .payload = {vaultId(), str("plan").gen(gen::ref("sync.mirror", {"plan"})).desc("SyncMirrorReview.plan of the list somebody saw.")},
-        .response = modelFields("SyncMirrorReview"),
-        .refusal_codes = mirrorRefusals,
-        .response_model = "SyncMirrorReview",
+        .command = "sync.bucket.resend",
+        .description = "Take the bucket for a new one and upload every file again, once syncing with it stopped "
+                       "(SyncBucketStatus.stopped_at). Needs vault Edit and the right to change the vault's sync settings. Refused "
+                       "with bucket_not_stopped otherwise. Audited vault.sync.bucket.resend.",
+        .payload = {vaultId()},
+        .response = modelFields("SyncBucketStatus"),
+        .refusal_codes = bucketRefusals,
+        .response_model = "SyncBucketStatus",
         .client_timeout = 60s,
     });
 

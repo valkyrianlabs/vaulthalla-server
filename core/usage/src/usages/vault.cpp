@@ -35,12 +35,20 @@ static const Optional syncStrategyOpt = Optional::Multi("sync_strategy",
                                         .withLiteralValues();
 static const Optional s3ConflictOpt = Optional::Multi("s3_conflict",
                                                       "Conflict resolution strategy for S3 vaults (new vaults default "
-                                                      "to vaults.s3.default_remote_conflict_policy in config.yaml). The "
-                                                      "strategies hybrid and mirror have none: they go one way, to "
-                                                      "the bucket",
+                                                      "to vaults.s3.default_remote_conflict_policy in config.yaml): what "
+                                                      "happens to a file that changed here and in the bucket. auto: the newer "
+                                                      "one wins, formerly keep_newest. It applies to buckets whose files have "
+                                                      "readable names; in an encrypted one nobody changes a file by hand, "
+                                                      "and hybrid has no such setting",
                                                       {"on-sync-conflict", "conflict"},
-                                                      {"keep_local", "keep_remote", "keep_newest", "ask"})
+                                                      {"auto", "keep_local", "keep_remote", "ask"})
                                       .withLiteralValues();
+static const auto listEveryOpt = Optional::ManyToOne("list_every",
+                                                     "How often the bucket is listed, to notice what was changed there by hand (1h, 1d, "
+                                                     "or auto: hourly up to 100,000 objects, daily above). 0 lists it only on "
+                                                     "request. Not needed while event-driven sync works",
+                                                     {"list-every"}, "duration")
+                                     .withGen("duration", contract::gen::oneOf({"auto", "1h", "1d", "0"}));
 
 static const auto intervalOpt = Optional::ManyToOne("interval", "Sync interval in seconds (default 5m)", {"interval", "sync-interval"}, "interval")
                                     .withGen("interval", contract::gen::oneOf({"300", "5m", "30m", "1h"}));
@@ -1297,7 +1305,7 @@ static std::shared_ptr<CommandUsage> remote_add(const std::weak_ptr<CommandUsage
         "vault's ordinary sync passes fill it in the background; it counts as filling until every file is there and was "
         "checked, then as active. The vault stays in use, and files changed meanwhile go to every bucket. The vault must "
         "encrypt under opaque names, sync alone (no replicas, no event-driven sync, no read grants) and have no key "
-        "rotation, migration or open conflict; a mirror vault needs the conflict policy keep_local. The bucket must be "
+        "rotation, migration or open conflict; The bucket must be "
         "empty and used by no vault. No storage tier is set unless you name one. A vault with several buckets can't yet "
         "rotate its key or use event-driven sync; at most four buckets. vh vault remote remove undoes it.";
     cmd->positionals = {vaultPos};
@@ -1483,6 +1491,7 @@ static std::shared_ptr<CommandUsage> sync_set(const std::weak_ptr<CommandUsage>&
         {"S3 Vault Options", {
              syncStrategyOpt,
              s3ConflictOpt,
+             listEveryOpt,
              s3BudgetPresetOpt,
              maxRemoteIndexAgeOpt,
              s3BudgetListOpt,
@@ -1524,7 +1533,7 @@ static std::shared_ptr<CommandUsage> sync_hybrid(const std::weak_ptr<CommandUsag
     cmd->effect = CommandEffect::Destructive;
     cmd->description = "Make an S3 vault hybrid: each file and folder at its top is then stored on disk or in the cloud as a whole "
                        "(vh fs store). Without --yes it shows how each would be stored and what ends: settings for folders below "
-                       "the top, the limit for this server's disk, the conflict policy. The change moves no file: what has none "
+                       "the top, the limit for this server's disk. The change moves no file: what has none "
                        "of its files on this server is stored in the cloud, anything else on disk. It needs upstream encryption "
                        "and a bucket that no other server writes to. vh vault sync set --sync-strategy leaves it again: to mirror "
                        "or sync once every file is on this server's disk.";
@@ -1542,22 +1551,21 @@ static std::shared_ptr<CommandUsage> sync_hybrid(const std::weak_ptr<CommandUsag
     return cmd;
 }
 
-static std::shared_ptr<CommandUsage> sync_mirror(const std::weak_ptr<CommandUsage>& parent) {
+static std::shared_ptr<CommandUsage> sync_bucket(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
-    cmd->aliases = {"mirror"};
-    cmd->effect = CommandEffect::Destructive;
-    cmd->description = "Show what a mirror that waits for you would do to its bucket, and let it go ahead. A mirror goes one way: "
-                       "its bucket is made to hold exactly the vault's files. One from before 1.44 that wasn't keep_local, or a "
-                       "vault that became a mirror of a bucket with something else in it, first waits: nothing that this server "
-                       "didn't put into the bucket is replaced or deleted. Without --confirm nothing changes. To take changes "
-                       "from the bucket instead, choose another strategy (vh vault sync set).";
+    cmd->aliases = {"bucket"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Show how a vault and its bucket get on: when the bucket was last listed, what was changed there by hand and "
+                       "taken over or put back, which files wait, and which objects are not taken over and why. When a bucket turns "
+                       "out not to be the one the vault knew, syncing stops and nothing is removed here: --upload-again takes the "
+                       "bucket for a new one and sends every file.";
     cmd->positionals = {vaultPos};
-    cmd->optional = {owner, Optional::Single("confirm", "Go ahead with exactly the list this code names; it is shown with the "
-                                             "list and changes with it", "confirm", "code")};
-    cmd->optional_flags = {jsonFlag};
+    cmd->optional = {owner};
+    cmd->optional_flags = {Flag::WithAliases("upload_again", "Upload every file to the bucket again, once syncing with it stopped",
+                                             {"upload-again"}), jsonFlag};
     cmd->examples = {
-        {"vh vault sync mirror 42", "List the objects that would be deleted or replaced in the bucket of vault 42."},
-        {"vh vault sync mirror 42 --confirm 3f9a02c1d4e7", "Let vault 42 mirror to its bucket, as listed."}
+        {"vh vault sync bucket 42", "Show how vault 42 and its bucket get on."},
+        {"vh vault sync bucket 42 --upload-again", "Take the bucket of vault 42 for a new one, and upload everything."}
     };
     return cmd;
 }
@@ -1642,7 +1650,7 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         sync_dry_run(cmd->weak_from_this()),
         sync_reconcile(cmd->weak_from_this()),
         sync_hybrid(cmd->weak_from_this()),
-        sync_mirror(cmd->weak_from_this()),
+        sync_bucket(cmd->weak_from_this()),
         sync_inventory(cmd->weak_from_this()),
         sync_events(cmd->weak_from_this()),
         sync_set(cmd->weak_from_this())

@@ -5,6 +5,7 @@
 #include "db/query/stats/RetentionStats.hpp"
 #include "db/query/stats/Snapshot.hpp"
 #include "db/query/sync/Event.hpp"
+#include "fs/ops/file.hpp"
 #include "fs/cache/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
@@ -605,7 +606,8 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
     addFilesLostFinding(card, vh::db::query::fs::LocalSpace::lost());
     addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
-    addMirrorUnconfirmedFinding(card, vh::db::query::sync::Policy::mirrorsWaiting());
+    using BucketRule = vh::db::query::sync::BucketRule;
+    addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent());
 
     return card;
 }
@@ -1412,21 +1414,41 @@ void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vaul
                                   " vh fs store <vault> / lists them.", "vaults");
 }
 
-void addMirrorUnconfirmedFinding(DashboardCardSummary& card,
-                                 const std::vector<vh::db::query::sync::Policy::Waiting>& vaults) {
-    if (vaults.empty()) return;
-    std::string ids;
-    bool both = false;
-    for (std::size_t i = 0; i < vaults.size(); ++i) {
-        ids += (i == 0 ? "" : i + 1 == vaults.size() ? " and " : ", ") + std::to_string(vaults[i].vault_id);
-        both = both || vaults[i].hold == "both";
+void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& stopped,
+                       const std::vector<vh::db::query::sync::BucketRule::Finding>& held,
+                       const std::vector<vh::db::query::sync::BucketRule::Finding>& neverSent) {
+    const auto listed = [](const std::vector<std::string>& parts) {
+        std::string out;
+        for (std::size_t i = 0; i < parts.size(); ++i) out += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+        return out;
+    };
+    std::vector<std::string> parts;
+    if (!stopped.empty()) {
+        for (const auto v : stopped) parts.push_back(std::to_string(v));
+        card.severity = "error";
+        dashboardOverviewAddIssue(card, "system.storage.bucket_stopped", "error",
+                                  std::string(parts.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + listed(parts) +
+                                      (parts.size() == 1 ? " isn't the one it knew" : " aren't the ones they knew") +
+                                      ": files that were there are gone, and Vaulthalla's own index with them. Syncing stopped, and "
+                                      "nothing was removed here. Upload everything again, or disconnect the bucket: vh vault sync "
+                                      "bucket <vault>.", "vaults");
     }
-    // Files that aren't sent have no copy in the bucket; otherwise nothing is at risk, it only waits.
-    dashboardOverviewAddIssue(card, "system.storage.mirror_unconfirmed", "warning",
-                              std::string(vaults.size() == 1 ? "Vault " + ids + " mirrors" : "Vaults " + ids + " mirror") +
-                                  " to the bucket, but nothing that somebody else put there is replaced or deleted until you "
-                                  "confirm it" + (both ? ", and where the bucket was in charge no file is sent either" : "") +
-                                  ". vh vault sync mirror <vault> lists what would happen.", "vaults");
+    if (!held.empty()) {
+        parts.clear();
+        for (const auto& v : held) parts.push_back(std::to_string(v.files) + " in vault " + std::to_string(v.vault_id));
+        dashboardOverviewAddIssue(card, "system.storage.files_unsent", "warning",
+                                  "Files wait and aren't sent to their bucket: " + listed(parts) +
+                                      ". They changed on both sides, or the bucket's change couldn't be taken over. vh vault sync "
+                                      "bucket <vault> says which and why.", "vaults");
+    }
+    if (!neverSent.empty()) {
+        parts.clear();
+        for (const auto& v : neverSent)
+            parts.push_back("vault " + std::to_string(v.vault_id) + ": " + std::to_string(v.files) + " (" +
+                            ::vh::fs::ops::bytesToSize(v.bytes) + ")");
+        dashboardOverviewAddIssue(card, "system.storage.never_sent", "warning",
+                                  "Files were never sent to their bucket. They are being uploaded now. " + listed(parts) + ".", "vaults");
+    }
 }
 
 void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {

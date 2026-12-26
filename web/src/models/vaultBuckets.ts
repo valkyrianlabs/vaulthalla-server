@@ -56,6 +56,3 @@ export const bucketState = (bucket: Pick<Bucket, 'state'>): { label: string; ton
       return { label: String(bucket.state), tone: 'unknown', pulse: false }
   }
 }
-
-// The server refuses another bucket while the vault's mirror waits (features/vaults/sync/MirrorWaiting.tsx).
-export const MIRROR_WAITS = 'This vault’s mirror waits until you confirm what happens to its bucket. Do that first.'

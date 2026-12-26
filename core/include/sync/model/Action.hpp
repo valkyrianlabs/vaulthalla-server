@@ -3,6 +3,7 @@
 #include "helpers.hpp"
 #include "fs/Fwd.hpp"
 
+#include <cstdint>
 #include <memory>
 
 namespace vh::sync::model {
@@ -23,6 +24,8 @@ struct Action {
     std::shared_ptr<fs::model::File> remote{};
     bool freeAfterDownload = false; // cache mode hint
     bool relay = false;             // Upload: not on disk, fetched from another of the vault's buckets first
+    // DeleteRemote of the object under a renamed file's old name: only once this file's upload in the same pass is through.
+    uint32_t after_upload_of = 0;
 };
 
 struct S3CostEstimate {

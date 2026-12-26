@@ -366,13 +366,13 @@ export const SECTIONS: SectionDef[] = [
           {
             key: 'default_remote_conflict_policy',
             label: 'On conflict',
-            hint: 'Default for new S3 vaults with the strategies Cache and Sync; the others go one way. Ask records a file changed on both sides as a sync conflict and keeps syncing everything else; that file waits for a decision on the Sync Conflicts page or with vh sync resolve.',
+            hint: 'Default for new S3 vaults whose bucket holds the files under their own names. Automatic: where a file changed here and in the bucket, the newer one wins. Ask: that file waits for a decision on the Sync Conflicts page or with vh sync resolve, and everything else keeps syncing.',
             type: {
               kind: 'enum',
               options: [
+                { value: 'auto', label: 'Automatic' },
                 { value: 'keep_local', label: 'Keep local' },
                 { value: 'keep_remote', label: 'Keep remote' },
-                { value: 'keep_newest', label: 'Keep newest' },
                 { value: 'ask', label: 'Ask' },
               ],
             },

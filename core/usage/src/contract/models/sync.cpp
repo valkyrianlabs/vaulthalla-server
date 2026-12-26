@@ -124,7 +124,7 @@ std::vector<WsModel> syncModels() {
                      syncTally("records").desc("Only this server's records of a finished upload say so.")})
                  .desc("What says so for each file of `held`, the strongest that applies."),
              objectArray("missing", "",
-                         {str("reason").oneOf({"lost", "conflict", "failed", "unavailable", "archived", "not_sent", "sending",
+                         {str("reason").oneOf({"lost", "conflict", "failed", "unavailable", "archived", "sending",
                                                "waiting", "incoming", "in_use"}),
                           uinteger("files"), uinteger("bytes")})
                  .desc("What is not up to date, by reason; what needs somebody first."),
@@ -132,36 +132,43 @@ std::vector<WsModel> syncModels() {
              syncTime("last_success_at").nullable().desc("When a round last ended without a failure."),
              syncTime("surveyed_at").desc("When this was worked out; answers are shared for a few seconds."),
              object("bucket_changes", "",
-                    {uinteger("days").desc("put_back and removed are of the last so many days."),
-                     uinteger("put_back").desc("Files sent again over what somebody changed or deleted in the bucket."),
-                     uinteger("removed").desc("Objects deleted from the bucket that no file of the vault put there."),
+                    {uinteger("days").desc("put_back and followed are of the last so many days."),
+                     uinteger("put_back").desc("Files put back in the bucket over what somebody changed or deleted there."),
+                     uinteger("followed").desc("Changes made in the bucket and taken over."),
                      syncTime("last_at").nullable().desc("The last time either happened."),
-                     uinteger("held").desc("Objects left as they are now, until somebody confirms the mirror "
-                                           "(sync.mirror.review).")})
+                     uinteger("held").desc("Files that wait, as the last round left them (sync.bucket.get).")})
                  .opt().nullable()
-                 .desc("What somebody else did in the bucket of a vault that goes one way (the sync strategies mirror and hybrid), and "
-                       "what became of it: nothing of it is taken over. null: another strategy, or the caller sees only a part of "
+                 .desc("What somebody else did in the bucket, and what became of it. null: the caller sees only a part of "
                        "the vault. Absent before 1.44.")})));
 
-    out.push_back(model("SyncMirrorItem", "A file or an object in a list of SyncMirrorReview.", {str("path"), uinteger("bytes")}));
-    const auto mirrorGroup = [](const std::string& name) {
-        return object(name, "", {uinteger("files"), uinteger("bytes"),
-                                 objectArray("first", "SyncMirrorItem").desc("The first 100 that the caller may see, by path.")});
-    };
-    out.push_back(model("SyncMirrorReview",
-        "What a mirror that waits would do to its bucket once somebody confirms it: ops::mirror_direction::toJson. From the "
-        "server's records: asking makes no request to the provider.",
-        {uinteger("vault_id"), str("vault_name"),
-         str("hold").nullable().oneOf({"bucket", "both"})
-             .desc("bucket: nothing in the bucket that this server didn't put there is replaced or deleted. both: the bucket was "
-                   "in charge until now, so no file is sent either. null: it waits for nothing, and the lists are empty."),
-         str("was").nullable().desc("The conflict policy it had."),
-         mirrorGroup("deletes").desc("Objects in the bucket that no file of the vault has."),
-         mirrorGroup("replaces").desc("Objects that aren't what this server put there."),
-         mirrorGroup("sends").desc("Files the bucket lacks and that wait too."),
-         boolean("names_hidden").desc("The lists leave out names the caller may not see; the counts don't."),
+    out.push_back(model("SyncBucketStatus",
+        "How a vault and its bucket get on: ops::bucket_rule::toJson. From the server's records: asking makes no request to the "
+        "provider.",
+        {uinteger("vault_id"), str("vault_name"), str("bucket"),
+         boolean("readable").desc("Its objects have their files' names, so somebody can change them by hand: the conflict policy and "
+                                  "the listing apply. false: an encrypted bucket, where this server puts back what is damaged."),
+         str("conflict_policy").nullable().oneOf({"auto", "keep_local", "keep_remote", "ask"}),
+         uinteger("list_every_seconds").nullable().desc("How often it is listed now; 0: only on request."),
          syncTime("listed_at").nullable().desc("The last complete list from the provider."),
-         str("plan").desc("Names exactly this list, for sync.mirror.confirm.")}));
+         syncTime("stopped_at").nullable()
+             .desc("Since when the vault doesn't sync with it, as it isn't the bucket the vault knew: files that were there are gone, "
+                   "and Vaulthalla's own index with them. Nothing was removed here. sync.bucket.resend uploads everything again, "
+                   "vault.remote.detach disconnects it."),
+         object("never_sent", "", {uinteger("files"), uinteger("bytes"), syncTime("at")}).nullable()
+             .desc("Files the bucket never had that an upgraded mirror began to upload, for a week."),
+         object("not_taken", "",
+                {uinteger("files"), uinteger("bytes"),
+                 objectArray("first", "", {str("path"), str("reason").oneOf({"archived", "no_space", "budget", "name"}),
+                                           uinteger("bytes"), syncTime("since")})
+                     .desc("Up to 100 of them from offset on, by path.")})
+             .desc("Objects that are not taken over, and stay in the bucket. archived: it takes a restore first; no_space: the "
+                   "vault or its disk is full; budget: more than a round may download; name: no file can have that name."),
+         object("changes", "",
+                {uinteger("days").desc("put_back and followed are of the last so many days."), uinteger("put_back"),
+                 uinteger("followed"), syncTime("last_at").nullable(), uinteger("held").desc("As the last round left them.")})
+             .desc("What was changed in the bucket by hand (SyncRemoteParity.bucket_changes)."),
+         uinteger("conflicts").desc("Files that changed on both sides and wait for somebody (sync.conflicts.list)."),
+         boolean("names_hidden").desc("not_taken.first is left out: the caller may not be told the vault's names.")}));
 
     out.push_back(model("SyncHybridReview",
         "What a vault is as a hybrid one: ops::hybrid::toJson. From the server's records: asking makes no request to the provider.",
@@ -182,7 +189,6 @@ std::vector<WsModel> syncModels() {
          objectArray("settings", "", {str("path"), boolean("keep")})
              .desc("Settings of fs.keep.set that end, as a hybrid vault has none below its top."),
          uinteger("limit_bytes").nullable().desc("The limit for this server's disk, which ends."),
-         str("conflict_policy").nullable().desc("Which ends: a hybrid vault goes one way, to the bucket."),
          boolean("asks").desc("There is something to look at: files aren't on this server's disk, or something ends. Only then does "
                               "storage.vault.update refuse the strategy hybrid (hybrid_needs_review)."),
          strArray("archived_conditions").desc("What reading archived files takes and costs."),

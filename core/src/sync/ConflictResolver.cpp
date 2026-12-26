@@ -15,6 +15,7 @@
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "sync/Planner.hpp"
+#include "sync/tasks/Baseline.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -246,7 +247,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
             engine->onlyRemote().applyRemoteIndexMutation({action});
         }
         price.commit();
-        baseline = model::Baseline::afterUpload(*local);
+        baseline = tasks::at(*engine, model::Baseline::afterUpload(*local), local->path);
     } else {
         const auto expectedSourceId = storage::generationOf(*local).sourceId();
         const model::Action action{model::ActionType::Download, {local->path.u8string()}, local, remote};
@@ -275,7 +276,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
             }
         }
         price.commit();
-        if (replaced) baseline = model::Baseline::afterDownload(*replaced, *remote);
+        if (replaced) baseline = tasks::at(*engine, model::Baseline::afterDownload(*replaced, *remote), remote->path);
     }
 
     if (!db::query::sync::Conflict::finishResolution(conflict.id, resolutionFor(decision), baseline,

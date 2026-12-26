@@ -120,8 +120,8 @@ std::vector<WsField> s3gwProfileSettings() {
     return {boolean("encrypt_upstream").opt().desc("Encrypt objects before upload. Create: defaults to true."),
             str("sync_strategy").opt().oneOf({"hybrid", "cache", "sync", "mirror"})
                 .desc("Create: defaults to vaults.s3.default_remote_sync_strategy."),
-            str("conflict_policy").opt().oneOf({"keep_local", "keep_remote", "keep_newest", "ask"})
-                .desc("Create: defaults to vaults.s3.default_remote_conflict_policy."),
+            str("conflict_policy").opt().oneOf({"auto", "keep_local", "keep_remote", "ask"})
+                .desc("Create: defaults to vaults.s3.default_remote_conflict_policy. keep_newest is still read, as auto."),
             str("bucket_prefix").opt().desc("The upstream bucket is <prefix><gateway bucket>; \"\" for none."),
             str("description").opt().nullable().desc("null or \"\" clears it."),
             str("versioning").opt().gen(gen::constant("off"))

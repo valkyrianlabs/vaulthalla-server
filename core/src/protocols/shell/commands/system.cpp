@@ -1,6 +1,6 @@
 #include "protocols/shell/commands/all.hpp"
 #include "db/query/fs/LocalSpace.hpp"
-#include "db/query/sync/Policy.hpp"
+#include "db/query/sync/BucketRule.hpp"
 #include "fs/ops/file.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -51,9 +51,14 @@ std::vector<db::query::fs::LocalSpace::Unmet> localLimitsUnmet() {
     }
 }
 
-std::vector<db::query::sync::Policy::Waiting> mirrorsWaiting() {
+struct BucketFindings {
+    std::vector<uint32_t> stopped;
+    std::vector<db::query::sync::BucketRule::Finding> held, unsent;
+};
+BucketFindings bucketFindings() {
+    using Rule = db::query::sync::BucketRule;
     try {
-        return db::query::sync::Policy::mirrorsWaiting();
+        return {.stopped = Rule::stoppedVaults(), .held = Rule::held(), .unsent = Rule::toldUnsent()};
     } catch (const std::exception&) {
         return {};
     }
@@ -162,14 +167,20 @@ CommandResult handleStatus(const CommandCall& call) {
                 << ::vh::fs::ops::bytesToSize(v.limit) << "\n";
         out << "  see what stays and why: vh fs free <vault> /\n";
     }
-    if (const auto waiting = health.database && health.database->reachable ? mirrorsWaiting()
-                                                                           : std::vector<db::query::sync::Policy::Waiting>{};
-        !waiting.empty()) {
-        out << "mirrors that wait for you (nothing somebody else put into the bucket is replaced or deleted until then):\n";
-        for (const auto& v : waiting)
-            out << "  - vault " << v.vault_id << (v.hold == "both" ? ": no file is sent either" : "") << "\n";
-        out << "  see what would happen, and confirm it: vh vault sync mirror <vault>\n";
+    const auto buckets = health.database && health.database->reachable ? bucketFindings() : BucketFindings{};
+    if (!buckets.stopped.empty()) {
+        out << "buckets that aren't the ones their vaults knew (syncing stopped, nothing was removed here):\n";
+        for (const auto v : buckets.stopped) out << "  - vault " << v << "\n";
+        out << "  upload everything again, or disconnect the bucket: vh vault sync bucket <vault>\n";
     }
+    if (!buckets.held.empty()) {
+        out << "vaults with files that wait and aren't sent to their bucket:\n";
+        for (const auto& v : buckets.held) out << "  - vault " << v.vault_id << ": " << v.files << " file(s)\n";
+        out << "  see which and why: vh vault sync bucket <vault>\n";
+    }
+    for (const auto& v : buckets.unsent)
+        out << "vault " << v.vault_id << ": " << v.files << " file(s) (" << ::vh::fs::ops::bytesToSize(v.bytes)
+            << ") were never sent to the bucket. They are being uploaded now.\n";
     if (health.cloudAccountKey)
         out << "account recovery key (" << health.cloudAccountKey->issue << "): " << health.cloudAccountKey->detail << "\n";
     if (!health.remoteDetachesUnfinished.empty())

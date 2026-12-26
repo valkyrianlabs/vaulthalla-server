@@ -25,8 +25,13 @@ WsField vaultSyncPatch() {
                    str("strategy").opt().oneOf({"hybrid", "cache", "sync", "mirror"}).desc("S3 vaults only."),
                    str("conflict_policy")
                        .opt()
-                       .oneOf({"overwrite", "keep_both", "ask", "keep_local", "keep_remote", "keep_newest"})
-                       .desc("Local vaults: overwrite|keep_both|ask; S3 vaults: keep_local|keep_remote|keep_newest|ask."),
+                       .oneOf({"overwrite", "keep_both", "ask", "auto", "keep_local", "keep_remote", "keep_newest"})
+                       .desc("Local vaults: overwrite|keep_both|ask; S3 vaults: auto|keep_local|keep_remote|ask, for a file that "
+                             "changed on both sides, in a bucket whose files have readable names. keep_newest: before 1.44, auto."),
+                   anyOf("list_every_seconds", {"integer"})
+                       .opt().nullable()
+                       .desc("S3 vaults only: how often the bucket is listed, to notice what was changed there by hand; 0 only on "
+                             "request, null as Vaulthalla sees fit (hourly up to 100,000 objects, daily above)."),
                    uinteger("max_remote_index_age_seconds").opt().nullable().desc("S3 vaults only; null clears it."),
                    object("s3_request_budget", "",
                           {budgetLimit("list_requests"), budgetLimit("head_requests"), budgetLimit("get_requests"),

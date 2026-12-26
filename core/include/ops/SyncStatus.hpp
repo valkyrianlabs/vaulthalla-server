@@ -71,7 +71,7 @@ struct RemoteParity {
     std::vector<std::pair<std::string, sync::progress::Tally>> missing;   // by reason
     std::optional<std::time_t> listed_at, last_success_at;
     std::time_t surveyed_at{};
-    // One way only (RemotePolicy::serverDecides()), and for who sees the whole vault: the files may be anybody's.
+    // For who sees the whole vault: the files may be anybody's.
     std::optional<db::query::sync::Event::BucketChanges> bucket_changes;
 };
 struct MissingFile {

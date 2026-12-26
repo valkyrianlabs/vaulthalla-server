@@ -10,7 +10,6 @@ import { Select } from '@/components/ui/Field'
 import { Panel } from '@/components/ui/Panel'
 import { InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
-import { CONFLICT_OPTIONS } from '@/features/vaults/syncPolicy'
 import { STORE_NAME, type Store } from '@/models/storedWhere'
 import type { HybridReview } from '@/models/localSpace'
 
@@ -142,9 +141,7 @@ const Choices = ({ entries, storeOf, choose, currency }: { entries: Entry[]; sto
 )
 
 const Ends = ({ review }: { review: HybridReview }) => {
-  const policy = CONFLICT_OPTIONS.find(o => o.value === review.conflict_policy)?.label ?? review.conflict_policy
   const lines = [
-    policy ? `The conflict policy “${policy}”. This server alone decides what is in the bucket from then on.` : null,
     review.limit_bytes ? `The limit of ${formatBytes(review.limit_bytes)} for this server’s disk.` : null,
     review.settings.length ? `The settings below the top of the vault: ${review.settings.slice(0, 5).map(s => s.path).join(', ')}${review.settings.length > 5 ? ` and ${formatInt(review.settings.length - 5)} more` : ''}.` : null,
   ].filter(Boolean)

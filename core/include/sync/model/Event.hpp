@@ -97,7 +97,7 @@ struct Event : public std::enable_shared_from_this<Event> {
     std::uint64_t s3_archive_downloads_skipped{0};
     // A one-way vault and its bucket (RemotePolicy::serverDecides): what somebody else did there.
     std::uint64_t bucket_put_back{0};   // files sent again over a change or deletion
-    std::uint64_t bucket_removed{0};    // objects deleted that no file here put there
+    std::uint64_t bucket_followed{0};    // objects deleted that no file here put there
     std::uint64_t bucket_held{0};       // objects left as they are, though they aren't what is here
     std::optional<std::string> s3_estimated_cost;
     std::optional<std::string> s3_estimated_cost_currency;

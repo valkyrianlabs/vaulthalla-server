@@ -143,12 +143,6 @@ void refuseUnnamed(const model::S3Vault& vault, const std::string_view hint) {
     refuseUnnamedAmong(vault.id, remotesOf(vault), hint);
 }
 
-bool policyAllowsSeveral(const sync::model::Policy& policy) {
-    using Remote = sync::model::RemotePolicy;
-    const auto* remote = dynamic_cast<const Remote*>(&policy);
-    return !remote || !remote->serverDecides() || remote->mirror_hold == Remote::MirrorHold::None;
-}
-
 std::vector<Blocker> addBlockers(const uint32_t vaultId) {
     using KeyQ = db::query::vault::Key;
     using Detach = db::query::vault::RemoteDetach;
@@ -164,10 +158,6 @@ std::vector<Blocker> addBlockers(const uint32_t vaultId) {
     if (s3->remotes.size() >= kMaxRemotes)
         out.push_back({"too_many_remotes", fmt::format("the vault has {} remotes already, the most there may be",
                                                        s3->remotes.size())});
-
-    if (const auto policy = db::query::sync::Policy::getSync(vaultId); policy && !policyAllowsSeveral(*policy))
-        out.push_back({"mirror_not_local", "the vault mirrors to its bucket, but waits until somebody confirms what happens to "
-                                           "it: do that first (vh vault sync mirror)"});
 
     if (KeyQ::keyRotationInProgress(vaultId))
         out.push_back({"key_rotation_running", "a key rotation of the vault is in progress"});

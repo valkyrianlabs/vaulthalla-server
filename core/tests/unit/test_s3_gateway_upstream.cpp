@@ -830,7 +830,7 @@ TEST_F(GatewayUpstreamTest, ChangedSyncSettingsFollowToTheBucketsCreatedFromTheP
         }
     }
     EXPECT_EQ(policyOf(followed)->strategy, sync::model::RemotePolicy::Strategy::Sync);
-    EXPECT_EQ(policyOf(followed)->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::KeepNewest);
+    EXPECT_EQ(policyOf(followed)->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::Auto);
     EXPECT_EQ(policyOf(kept)->strategy, sync::model::RemotePolicy::Strategy::Mirror) << "its credential opted out";
     EXPECT_EQ(policyOf(kept)->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::KeepLocal);
 

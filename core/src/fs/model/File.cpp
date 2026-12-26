@@ -84,22 +84,20 @@ std::vector<std::shared_ptr<File>> vh::fs::model::files_from_pq_res(const pqxx::
     return files;
 }
 
-std::vector<std::shared_ptr<File>> vh::fs::model::filesFromS3XML(const std::u8string& xml) {
+std::vector<std::shared_ptr<File>> vh::fs::model::filesFromS3XML(const std::u8string& xml, std::vector<OddObject>* odd) {
     std::vector<std::shared_ptr<File>> files;
 
     pugi::xml_document doc;
     pugi::xml_parse_result result = doc.load_string(reinterpret_cast<const char*>(xml.c_str()));
 
     if (!result) {
-        log::Registry::types()->error("[File] [filesFromS3XML] Failed to parse XML: {}", result.description());
-        return {};
+        throw std::runtime_error(std::string("the bucket's listing can't be read: ") + result.description());
     }
 
     // Controller::listObjects concatenates one ListBucketResult per ListObjectsV2 page: read every page, not just
     // the first (a bucket over 1000 objects used to index only its first page, #246).
     if (!doc.child("ListBucketResult")) {
-        log::Registry::types()->error("[File] [filesFromS3XML] No ListBucketResult node found in XML");
-        return {};
+        throw std::runtime_error("the bucket's listing can't be read: it isn't one");
     }
 
     for (pugi::xml_node root : doc.children("ListBucketResult")) {
@@ -120,6 +118,11 @@ std::vector<std::shared_ptr<File>> vh::fs::model::filesFromS3XML(const std::u8st
 
             const std::string lastMod = modifiedNode.text().get();
             const uint64_t size = std::stoull(sizeNode.text().get());
+
+            if (const std::string name(reinterpret_cast<const char*>(key.c_str())); !isPlainKey(name)) {
+                if (odd) odd->push_back({.key = name, .bytes = size});
+                continue;
+            }
 
             std::tm tm{};
             std::istringstream ss(lastMod);

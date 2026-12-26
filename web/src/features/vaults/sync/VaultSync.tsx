@@ -25,8 +25,11 @@ const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyn
 const SyncProgress = dynamic(() => import('@/features/vaults/progress/SyncProgress'), { ssr: false })
 const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false })
 const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false })
-const MirrorWaiting = dynamic(() => import('@/features/vaults/sync/MirrorWaiting'), { ssr: false })
+const BucketStatus = dynamic(() => import('@/features/vaults/sync/BucketStatus'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
+
+// Whether the bucket holds the files under their own names.
+const isReadable = (vault: { storage_layout?: string }) => vault.storage_layout !== undefined && vault.storage_layout !== 'opaque_v1'
 
 export const VaultSync = () => {
   const vault = useCurrentVault()
@@ -35,11 +38,11 @@ export const VaultSync = () => {
       <div className="min-w-0 space-y-4">
         {vault.type === 's3' ? (
           <>
-            {vault.sync?.mirror_hold ? <MirrorWaiting vaultId={vault.id} hold={vault.sync.mirror_hold} /> : null}
+            {isReadable(vault) ? <BucketStatus vault={vault} /> : null}
             {/* Both show nothing on a server without the sync.progress capability. */}
             <SyncProgress vaultId={vault.id} />
             <Copies vaultId={vault.id} />
-            {vault.storage_layout === 'opaque_v1' && vault.sync && vault.sync.strategy !== 'hybrid' && !vault.sync.mirror_hold ?
+            {vault.storage_layout === 'opaque_v1' && vault.sync && vault.sync.strategy !== 'hybrid' ?
               <MakeHybrid vault={vault} />
             : null}
             <SyncPolicyForm />
@@ -77,7 +80,7 @@ const SyncPolicyForm = () => {
   }, [defaults, formState.isDirty, reset])
 
   const save = useWsMutation('storage.vault.update', {
-    toPayload: (values: { sync: SyncFormValues }) => ({ id: vault.id, sync: syncPayload(values.sync) }),
+    toPayload: (values: { sync: SyncFormValues }) => ({ id: vault.id, sync: syncPayload(values.sync, isReadable(vault)) }),
     invalidates: ['storage.vault.get', 'stats.vault.sync'],
     onSuccess: () => {
       notify.success('Sync settings saved')
@@ -101,7 +104,7 @@ const SyncPolicyForm = () => {
         <Panel
           title="Sync policy"
           description={several ? 'How this vault and its buckets stay in step. The same for each bucket.' : 'How this vault and its bucket stay in step.'}>
-          <SyncPolicyFields hybrid={vault.sync?.strategy === 'hybrid'} />
+          <SyncPolicyFields hybrid={vault.sync?.strategy === 'hybrid'} readable={isReadable(vault)} />
         </Panel>
         <Panel title="Request guardrails" description="Per-run S3 request limits. A run that would go over stops and says so.">
           <RequestGuardrailFields />

@@ -1229,10 +1229,7 @@ Q::CutoverInput cutoverInput(const Ctx& ctx) {
     const sync::model::RemotePolicy defaults;
     const auto& s3 = config::Registry::get().vaults.s3;
     in.remote_strategy = s3.default_remote_sync_strategy;
-    // One way has none (RemotePolicy::serverDecides()).
-    in.remote_conflict_policy = sync::model::RemotePolicy::serverDecides(
-                                           sync::model::strategyFromString(s3.default_remote_sync_strategy))
-                                           ? "keep_local" : s3.default_remote_conflict_policy;
+    in.remote_conflict_policy = to_string(sync::model::rsConflictPolicyFromString(s3.default_remote_conflict_policy));
     in.budget = {.max_list_requests = defaults.s3_request_budget.max_list_requests,
                  .max_head_requests = defaults.s3_request_budget.max_head_requests,
                  .max_get_requests = defaults.s3_request_budget.max_get_requests,

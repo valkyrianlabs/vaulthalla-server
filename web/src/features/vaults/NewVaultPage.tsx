@@ -204,7 +204,7 @@ const NewVaultForm = () => {
             bucket: mode === 'create' && values.generate_name ? '' : values.bucket.trim(),
             storage_tier_id: values.storage_tier_id || null,
             encrypt_upstream: values.encrypt_upstream,
-            sync: syncPayload(values.sync),
+            sync: syncPayload(values.sync, !values.encrypt_upstream),
             ...(accept ? { accept_encryption_waiver: true } : {}),
             ...(provision ? { provision } : {}),
             ...(askPricing ? { pricing_source: pricingChoice } : {}),
@@ -388,7 +388,7 @@ const NewVaultForm = () => {
         {type === 's3' ? (
           <>
             <Panel title="Sync" description="How the vault and the bucket stay in step.">
-              <SyncPolicyFields hybrid={encrypt} />
+              <SyncPolicyFields hybrid={encrypt} readable={!encrypt} />
             </Panel>
             <Panel title="Request guardrails" description="Per-run S3 request limits that keep a sync from running up the bill.">
               <RequestGuardrailFields />

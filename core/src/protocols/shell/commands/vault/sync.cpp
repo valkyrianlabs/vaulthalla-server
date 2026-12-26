@@ -1,7 +1,7 @@
 #include "json/Bounded.hpp"
 #include "protocols/shell/commands/vault.hpp"
 #include "ops/Hybrid.hpp"
-#include "ops/MirrorDirection.hpp"
+#include "ops/BucketRule.hpp"
 #include "ops/CloudStorage.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -493,12 +493,16 @@ static CommandResult handle_vault_sync_reconcile(const CommandCall& call) {
     try {
         const ScopedS3RequestBudget s3Budget(remote, policy->s3_request_budget);
 
+        if (db::query::sync::BucketRule::bucket(remote.ref()).stopped_at)
+            return invalid("vault sync reconcile: syncing with this bucket stopped, as it isn't the one the vault knew. See "
+                           "vh vault sync bucket " + std::to_string(engine->vault->id));
         const auto listStartedAt = std::time(nullptr);
         const auto remoteMap = remote.getGroupedFilesFromS3();
         std::vector<std::shared_ptr<vh::fs::model::File>> files;
         files.reserve(remoteMap.size());
         for (const auto& [_, file] : remoteMap) files.push_back(file);
         db::query::sync::RemoteObjectIndex::replaceFromListObjects(remote.ref(), files);
+        db::query::sync::BucketRule::listed(remote.ref());
         remote.publishRemoteIndexManifestWithRetry();
         // A full listing: the event subscription's new baseline (older events are superseded by it).
         try {
@@ -896,48 +900,59 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
     }
 }
 
-static CommandResult handle_vault_sync_mirror(const CommandCall& call) {
-    constexpr const auto* ERR = "vault sync mirror";
-    const auto usage = resolveUsage({"vault", "sync", "mirror"});
+static CommandResult handle_vault_sync_bucket(const CommandCall& call) {
+    constexpr const auto* ERR = "vault sync bucket";
+    const auto usage = resolveUsage({"vault", "sync", "bucket"});
     validatePositionals(call, usage);
     const auto eLkp = resolveEngine(call, call.positionals[0], usage, ERR);
     if (!eLkp || !eLkp.ptr) return invalid(eLkp.error);
     const auto vaultId = eLkp.ptr->vault->id;
-    const auto code = optVal(call, "confirm");
+    const auto id = std::to_string(vaultId);
+    const bool again = hasFlag(call, "upload-again");
 
-    namespace direction = vh::ops::mirror_direction;
-    direction::Review r;
+    namespace rule = vh::ops::bucket_rule;
+    rule::Status s;
     try {
-        r = code ? direction::confirm(call.user, vaultId, *code) : direction::review(call.user, vaultId);
+        s = again ? rule::resend(call.user, vaultId) : rule::get(call.user, vaultId);
     } catch (const ops::Error& e) {
-        return invalid("vault sync mirror: " + std::string(e.what()));
+        return invalid("vault sync bucket: " + std::string(e.what()));
     }
-    if (hasFlag(call, "json")) return ok(direction::toJson(r).dump(2));
+    if (hasFlag(call, "json")) return ok(rule::toJson(s).dump(2));
 
-    const auto title = fmt::format("vault '{}' (ID {})", r.vault_name, r.vault_id);
-    if (code) return ok(title + " mirrors to its bucket from its next sync on: vh vault sync " + std::to_string(vaultId));
-    if (!r.hold) return ok(title + " mirrors to its bucket, and waits for nothing");
-    std::string out = title + (*r.hold == "both"
-                                   ? " waits: its bucket was in charge (keep_remote), and a mirror goes the other way, from this "
-                                     "server to the bucket. Until you confirm it, nothing is sent, and nothing is replaced or "
-                                     "deleted on either side.\n"
-                                   : " waits: until you confirm it, nothing that this server didn't put into the bucket is "
-                                     "replaced or deleted. New and changed files are sent.\n");
-    const auto list = [&](const direction::Group& group, const std::string& what) {
-        if (!group.files) return;
-        out += fmt::format("\n{} {}, {}:\n", group.files, what, vh::fs::ops::bytesToSize(group.bytes));
-        for (const auto& item : group.first) out += "  " + item.path + "  " + vh::fs::ops::bytesToSize(item.bytes) + "\n";
-        if (group.first.size() < group.files) out += fmt::format("  and {} more\n", group.files - group.first.size());
-    };
-    list(r.deletes, "object(s) to delete from the bucket, which no file here has");
-    list(r.replaces, "object(s) to replace with this server's file");
-    list(r.sends, "file(s) to send");
-    if (!r.deletes.files && !r.replaces.files && !r.sends.files) out += "\nThe bucket holds nothing it would change now.\n";
-    out += "\nThe bucket as this server knows it" +
-           (r.listed_at ? ", last listed " + db::encoding::timestampToString(*r.listed_at) : std::string(", never listed")) +
-           ". vh vault sync reconcile " + std::to_string(vaultId) + " lists it again.\n" +
-           "To go ahead with exactly this:  vh vault sync mirror " + std::to_string(vaultId) + " --confirm " + r.plan + "\n" +
-           "To take changes from the bucket: vh vault sync set " + std::to_string(vaultId) + " --sync-strategy sync";
+    const auto title = fmt::format("vault '{}' (ID {}), bucket {}", s.vault_name, s.vault_id, s.bucket);
+    const auto size = [](const uint64_t bytes) { return vh::fs::ops::bytesToSize(bytes); };
+    if (again) return ok(title + ": every file is being uploaded again. vh vault sync progress " + id + " shows how far it is");
+    if (s.state.stopped_at)
+        return ok(title + " isn't the bucket this vault knew: files that were there are gone, and Vaulthalla's own index with them. "
+                  "Syncing stopped " + db::encoding::timestampToString(*s.state.stopped_at) + ". Nothing was removed here.\n\n"
+                  "To upload every file to it again:  vh vault sync bucket " + id + " --upload-again\n"
+                  "To disconnect the bucket:          vh vault detach-remote " + id);
+    std::string out = title + "\n";
+    if (s.readable) {
+        out += "\nWhat changes on one side, the other side follows. Where both changed: " + s.conflict_policy + "\n";
+        const auto every = s.list_every_seconds.value_or(0);
+        out += "Listed " + (every ? "every " + db::encoding::intervalToString(std::chrono::seconds(every)) : std::string("only by hand")) +
+               (s.state.listed_at ? ", last " + db::encoding::timestampToString(*s.state.listed_at) : std::string(", never so far")) + "\n";
+    } else {
+        out += "\nThe bucket is encrypted, so nobody can change a file there by hand. This server puts back what is missing or damaged.\n";
+    }
+    if (const auto& u = s.state.unsent)
+        out += fmt::format("{} file(s) ({}) had never been sent to the bucket; they have been uploading since {}\n", u->files,
+                           size(u->bytes), db::encoding::timestampToString(u->at));
+    out += fmt::format("In the last {} days: {} change(s) made in the bucket were taken over, and {} file(s) were put back there\n",
+                       s.changes.days, s.changes.followed, s.changes.put_back);
+    if (s.conflicts) out += fmt::format("{} file(s) changed on both sides and wait for you: vh vault sync conflicts {}\n", s.conflicts, id);
+    if (!s.not_taken.total) return ok(out);
+    out += fmt::format("\n{} object(s), {}, are not taken over. They stay in the bucket as they are:\n", s.not_taken.total,
+                       size(s.not_taken.bytes));
+    Table table({{.header = "WHY"}, {.header = "SIZE", .align = Align::Right}, {.header = "SINCE"}, {.header = "NAME", .ellipsize_middle = true}});
+    for (const auto& n : s.not_taken.first)
+        table.add_row({n.why == "archived" ? "archived" : n.why == "no_space" ? "no space here" : n.why == "budget" ? "over the budget"
+                                                                                                                     : "no name for a file",
+                       size(n.bytes), db::encoding::timestampToString(n.since), n.key});
+    out += table.render();
+    if (s.not_taken.first.size() < s.not_taken.total)
+        out += fmt::format("and {} more\n", s.not_taken.total - s.not_taken.first.size());
     return ok(out);
 }
 
@@ -990,9 +1005,6 @@ static CommandResult handle_vault_sync_hybrid(const CommandCall& call) {
         for (const auto& s : r.settings) out += "  " + s.path + ": " + (s.keep ? "kept on this server" : "may be freed") + "\n";
     }
     if (r.limit) out += "\nThe limit of " + vh::fs::ops::bytesToSize(*r.limit) + " for this server's disk ends.\n";
-    if (!r.conflict_policy.empty())
-        out += "\nThe conflict policy " + r.conflict_policy + " ends: a hybrid vault goes one way, from this server to the bucket. What "
-               "somebody else changes in the bucket is no longer taken over.\n";
     const bool archives = std::ranges::any_of(r.entries, [](const auto& e) { return e.cloud && e.archives; });
     if (archives) {
         out += "\nThe bucket archives files that would be stored there only. Opening one takes a restore first:\n";
@@ -1012,7 +1024,7 @@ CommandResult commands::vault::handle_sync(const CommandCall& call) {
     if (isVaultSyncMatch("update", arg)) return handle_vault_sync_update(subcall);
     if (isVaultSyncMatch("reconcile", arg)) return handle_vault_sync_reconcile(subcall);
     if (isVaultSyncMatch("hybrid", arg)) return handle_vault_sync_hybrid(subcall);
-    if (isVaultSyncMatch("mirror", arg)) return handle_vault_sync_mirror(subcall);
+    if (isVaultSyncMatch("bucket", arg)) return handle_vault_sync_bucket(subcall);
     if (isVaultSyncMatch("inventory", arg)) return handle_vault_sync_inventory(subcall);
     if (isVaultSyncMatch("events", arg)) return handle_vault_sync_events(subcall);
     if (isVaultSyncMatch("info", arg)) return handle_vault_sync_info(subcall);

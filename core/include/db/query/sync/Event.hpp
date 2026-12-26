@@ -34,11 +34,10 @@ public:
     [[nodiscard]] static std::optional<LastPass> lastPass(::vh::vault::model::RemoteRef remote);
     // When a remote's last successful pass ended.
     [[nodiscard]] static std::optional<std::time_t> lastSuccess(::vh::vault::model::RemoteRef remote);
-    // What somebody else did in the bucket of a one-way vault, and what became of it: over the last days, and `held` by the
-    // last successful pass.
+    // What somebody else did in the bucket, and what became of it: over the last days, and `held` by the last pass that got to its end.
     struct BucketChanges {
         uint32_t days{};
-        uint64_t put_back{}, removed{};
+        uint64_t put_back{}, followed{};
         std::optional<std::time_t> last_at;
         uint64_t held{};
     };

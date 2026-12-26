@@ -34,14 +34,14 @@ using namespace vh::protocols::shell;
 static constexpr const auto* SYNC_STRATEGY_HELP = R"(
 Sync Strategy Options:
   hybrid - Each file and folder at the top of the vault is stored on disk (here and in S3) or in the cloud
-           (in S3 only), as you choose with `vh fs store`. New ones start on disk. This server decides:
-           what somebody else changes in S3 is not taken over. Needs upstream encryption.
+           (in S3 only), as you choose with `vh fs store`. New ones start on disk. Needs upstream
+           encryption, so nobody can change a file in S3 by hand.
   cache  - S3 holds every file, and this server's disk those that are used or kept: others may be freed and are
            downloaded again when somebody opens them. Changes in S3 are taken over.
   sync   - Two-way sync between local and S3. Changes in either location are propagated
            to the other during sync operations.
-  mirror - Everything is on this server and in S3. Local changes are uploaded to S3,
-           but changes in S3 are not downloaded locally.
+  mirror - Everything is on this server and in S3. What changes on one side, the other side
+           follows, as with sync.
 
 )";
 
@@ -53,10 +53,10 @@ On-Sync-Conflict Policy Options:
 )";
 
 static constexpr const auto* REMOTE_CONFLICT_POLICY_HELP = R"(
-On-Sync-Conflict Policy Options:
-  keep_local  - In case of conflict, keep the local version and overwrite the remote.
-  keep_remote - In case of conflict, keep the remote version and overwrite the local.
-  keep_newest - In case of conflict, keep whichever version was modified last.
+On-Sync-Conflict Policy Options, for a file that changed here and in S3:
+  auto        - The newer version wins (formerly keep_newest).
+  keep_local  - This server's version wins. An object changed or deleted in S3 directly is put back.
+  keep_remote - The version in S3 wins.
   ask         - Record the conflict and leave both versions as they are until someone decides
                 (`vh sync resolve` or the console's Sync Conflicts page). Everything else keeps
                 syncing; a file changed on only one side still syncs normally.
@@ -208,14 +208,14 @@ namespace vh::protocols::shell::commands::vault {
             }
             req.sync.strategy = strategyStr;
 
-            if (strategyStr != "mirror" && strategyStr != "hybrid") {   // they go one way: there is nothing to decide
+            if (strategyStr != "hybrid") {   // its bucket is encrypted: nobody changes a file there by hand
                 auto conflictStr = io->prompt(
-                    "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault +
+                    "Enter on-sync-conflict policy (auto/keep_local/keep_remote/ask) [" + conflictDefault +
                     "] --help for details:", conflictDefault);
                 while (isHelp(conflictStr)) {
                     io->print(REMOTE_CONFLICT_POLICY_HELP);
                     conflictStr = io->prompt(
-                        "Enter on-sync-conflict policy (keep_local/keep_remote/keep_newest/ask) [" + conflictDefault + "]:",
+                        "Enter on-sync-conflict policy (auto/keep_local/keep_remote/ask) [" + conflictDefault + "]:",
                         conflictDefault);
                 }
                 req.sync.conflict_policy = conflictStr;

@@ -144,12 +144,11 @@ std::vector<Capability> capabilities() {
                         "auth.identity_check.idle_seconds. auth.identity.status, auth.identity.lock, auth.stepup.cancel, "
                         "vault.identity.status and vault.identity.set; vaults carry identity_check. Agents are refused "
                         "(identity_check_required_person)."},
-        {.name = "sync.mirror.one_way",
+        {.name = "sync.bucket_rule",
          .since = "1.44.0",
-         .description = "The sync strategy mirror goes one way, from the server to the bucket, and has no conflict policy: "
-                        "RemoteSyncPolicy.mirror_hold, sync.mirror.review, sync.mirror.confirm and "
-                        "SyncRemoteParity.bucket_changes (docs/vaults/s3-r2-vaults.md). Without it a mirror follows its "
-                        "conflict policy."},
+         .description = "A vault and its bucket follow each other (.claude/context/bucket-rule.md): the conflict policy auto, "
+                        "RemoteSyncPolicy.list_every_seconds, sync.bucket.get, sync.bucket.resend and "
+                        "SyncRemoteParity.bucket_changes."},
         {.name = "vaults.hybrid",
          .since = "1.44.0",
          .description = "The sync strategy hybrid: each file and folder at the top of a vault is stored on disk or in the cloud "

@@ -92,7 +92,7 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 remote_state_hash,
                 config_hash,
                 bucket_put_back,
-                bucket_removed,
+                bucket_followed,
                 bucket_held
             )
             VALUES
@@ -205,7 +205,7 @@ void vh::db::Connection::initPreparedSyncEvents() const {
                 local_state_hash     = EXCLUDED.local_state_hash,
                 remote_state_hash    = EXCLUDED.remote_state_hash,
                 bucket_put_back      = EXCLUDED.bucket_put_back,
-                bucket_removed       = EXCLUDED.bucket_removed,
+                bucket_followed       = EXCLUDED.bucket_followed,
                 bucket_held          = EXCLUDED.bucket_held,
                 config_hash          = EXCLUDED.config_hash
             RETURNING id, run_uuid;

@@ -22,7 +22,7 @@ void vh::db::Connection::initPreparedSync() const {
                    "INSERT INTO rsync (sync_id, conflict_policy, strategy, "
                    "s3_budget_list_requests, s3_budget_head_requests, s3_budget_get_requests, "
                    "s3_budget_put_requests, s3_budget_copy_requests, s3_budget_delete_requests, "
-                   "s3_budget_downloaded_bytes, max_remote_index_age_seconds, mirror_hold) "
+                   "s3_budget_downloaded_bytes, max_remote_index_age_seconds, list_every_seconds) "
                    "SELECT id, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13 FROM ins "
                    "RETURNING sync_id as id");
 
@@ -48,7 +48,7 @@ void vh::db::Connection::initPreparedSync() const {
                    "s3_budget_delete_requests = $11, "
                    "s3_budget_downloaded_bytes = $12, "
                    "max_remote_index_age_seconds = $13, "
-                   "mirror_hold = $14 "
+                   "list_every_seconds = $14 "
                    "WHERE sync_id = (SELECT id FROM updated_sync)");
 
     conn_->prepare("report_sync_started", "UPDATE sync SET last_sync_at = NOW() WHERE id = $1");

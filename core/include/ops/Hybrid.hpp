@@ -50,7 +50,6 @@ struct Review {
     };
     std::vector<Dropped> settings{};        // "Keep on server" settings that end, as hybrid has none below the top level
     std::optional<uint64_t> limit{};        // the limit for this server's disk, which ends
-    std::string conflict_policy{};          // which ends too; empty: there is none
     bool asks{false};                       // files aren't on this disk, or settings end: ops::vaults::update refuses it
     std::vector<std::string> archived_conditions{};
     std::string currency{};

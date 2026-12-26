@@ -193,11 +193,12 @@ std::vector<WsModel> vaultModels() {
          vaultModelTimestamp("created_at"),
          vaultModelTimestamp("updated_at"),
          str("strategy").oneOf({"hybrid", "cache", "sync", "mirror"}),
-         str("conflict_policy").oneOf({"keep_local", "keep_remote", "keep_newest", "ask"})
-             .desc("Without a meaning for a mirror, which goes one way: always keep_local there."),
-         str("mirror_hold").opt().nullable().oneOf({"bucket", "both"})
-             .desc("A mirror that waits until somebody confirms what happens to its bucket (sync.mirror.review). Absent before "
-                   "1.44."),
+         str("conflict_policy").oneOf({"auto", "keep_local", "keep_remote", "ask", "keep_newest"})
+             .desc("For a file that changed here and in the bucket; auto: the newer one wins; before 1.44 it was called keep_newest. Without a "
+                   "meaning for an encrypted bucket."),
+         uinteger("list_every_seconds").opt().nullable()
+             .desc("How often the bucket is listed, to notice what was changed there by hand; 0: only on request. null: hourly up to "
+                   "100,000 objects, daily above. Absent before 1.44."),
          object("s3_request_budget", "",
                 {uinteger("list_requests").nullable(), uinteger("head_requests").nullable(),
                  uinteger("get_requests").nullable(), uinteger("put_requests").nullable(),

@@ -401,7 +401,7 @@ TEST_F(LocalSpaceTest, NothingIsFreedBesideADetachOrAnotherFree) {
 // Sync takes a freed file for what it is, whatever the vault's strategy becomes and whoever wins its conflicts.
 TEST_F(LocalSpaceTest, AFreedFileIsNoDeletionInAnyStrategyOrConflictPolicy) {
     for (const std::string how : {"cache", "sync", "mirror"})
-        for (const std::string policy : {"keep_local", "keep_remote", "keep_newest", "ask"}) {
+        for (const std::string policy : {"keep_local", "keep_remote", "auto", "ask"}) {
             if (how == "mirror" && policy == "ask") continue;
             SCOPED_TRACE(how + " " + policy);
             const auto f = two({"/a.txt", "/d/b.txt"});

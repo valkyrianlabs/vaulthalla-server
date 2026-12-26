@@ -356,7 +356,7 @@ std::vector<WsModel> adminSettingsModels() {
     out.push_back(model("VaultsS3Config",
         "vaults.s3.*: defaults for new S3/R2 vaults (Config.cpp to_json(VaultsS3Config)).",
         {str("default_remote_sync_strategy").desc("hybrid | cache | sync | mirror."),
-         str("default_remote_conflict_policy").desc("ask | keep_local | keep_remote | keep_newest."),
+         str("default_remote_conflict_policy").desc("auto | keep_local | keep_remote | ask."),
          str("tpm_retention_window").desc("Config duration string.")}));
 
     out.push_back(model("EmailConfig", "email.*: the outbound email provider (Config.cpp to_json(EmailConfig)).",

@@ -6,7 +6,7 @@ import { vaultBuckets, type Bucket } from '@/models/vaultBuckets'
 
 export type VaultType = 'local' | 's3'
 export type SyncStrategy = 'hybrid' | 'cache' | 'sync' | 'mirror'
-export type ConflictPolicy = 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+export type ConflictPolicy = 'auto' | 'keep_local' | 'keep_remote' | 'ask'
 
 export interface S3RequestBudget {
   list_requests: number | null
@@ -23,8 +23,8 @@ export interface SyncPolicy {
   vault_id?: number
   strategy: SyncStrategy
   conflict_policy: ConflictPolicy
-  // A mirror that waits until somebody confirms what happens to its bucket (sync/MirrorWaiting.tsx).
-  mirror_hold?: 'bucket' | 'both' | null
+  // How often the bucket is listed; null: as Vaulthalla sees fit, 0: only on request. Absent before 1.44.
+  list_every_seconds?: number | null
   // The daemon sends "10m 0s"; it accepts that form or a number of seconds.
   interval: number | string
   enabled: boolean

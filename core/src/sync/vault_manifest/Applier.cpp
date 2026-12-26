@@ -491,7 +491,7 @@ ApplyReport apply(const db::query::RemoteRef remote, const vl::vaultfmt::manifes
     const bool shared = head.root.writers && head.root.writers->size() > 1;
     if (shared) {
         const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(c.engine);
-        if (cloud && cloud->remote_policy()->serverDecides())
+        if (cloud && cloud->remote_policy()->soleWriter())
             d::stop(vaultId, head, "manifest_mirror_shared",
                     fmt::format("the root of epoch {} names {} writers, and this vault syncs with the {} strategy, where "
                                 "this server alone decides what is in the bucket: another writer's objects would go",

@@ -219,7 +219,7 @@ public:
     mutable std::atomic<bool> headEntered{false};
     std::atomic<bool> blockBodies{false};  // a GET stops after its first 16 KiB until released or cancelled the same way
     std::atomic<bool> failPuts{false};     // uploads throw before metering
-    std::function<void(const std::string& key)> beforePut{};   // on the uploading thread, before a file is stored; set it first
+    std::function<void(const std::string& key)> beforePut{};   // on the uploading thread, before a file or buffer is stored; set it first
     std::atomic<bool> md5Etags{false};     // S3 MD5 ETags (see the header comment)
     mutable std::atomic<bool> corruptNextPut{false};  // the next buffer or file PUT stores (and answers for) other bytes
     std::atomic<bool> refuseDeletes{false};  // every DELETE answers 403 AccessDenied
@@ -504,6 +504,7 @@ public:
         audit(Op::Put, storage::s3::RequestOp::Put, key.string(), &options);
         resetLastPutOutcome();
         if (failPuts.load()) throw std::runtime_error("upload refused (test)");
+        if (beforePut) beforePut(key.string());
         recordRequest(RequestKind::Put);
         recordUploadBytes(buffer.size());
         putVersion(key.string(), buffer, options, ifMatch, ifNoneMatch);
@@ -1336,6 +1337,7 @@ private:
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/model/Throughput.hpp"
 #include "sync/tasks/Download.hpp"
+#include "sync/tasks/Follow.hpp"
 #include "sync/tasks/Upload.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -1431,10 +1433,17 @@ inline SyncPass runSyncPass(const std::shared_ptr<storage::CloudEngine>& engine,
         out.ok = std::get<bool>(done.get()) && out.ok;
     };
     for (const auto& a : out.plan) {
-        if (a.type == AT::EnsureDirectories && options.remoteOnlyActions) {
+        const bool follows = !cloud->opaque && ((a.type == AT::Download && options.downloads) || a.type == AT::DeleteLocal ||
+                                                (a.type == AT::IndexRemoteOnly && options.remoteOnlyActions));
+        if (follows) {
+            run(sync::tasks::Follow(engine, cloud->changeOf(a), cloud->op(Metric::DOWNLOAD)));
+        } else if (!cloud->opaque && a.type != AT::Upload && a.type != AT::EnsureDirectories) {
+            continue;
+        } else if (a.type == AT::EnsureDirectories && options.remoteOnlyActions) {
             cloud->ensureDirectoriesFromRemote();
         } else if (a.type == AT::Upload) {
-            run(sync::tasks::Upload(engine, engine->onlyRemote(), a.local, cloud->op(Metric::UPLOAD)));
+            run(sync::tasks::Upload(engine, engine->onlyRemote(), a.local, cloud->op(Metric::UPLOAD), std::nullopt, {}, {},
+                                    cloud->over(*a.local, a.remote)));
         } else if (a.type == AT::Download && options.downloads) {
             run(sync::tasks::Download(engine, engine->onlyRemote(), a.remote, cloud->op(Metric::DOWNLOAD), false));
         } else if (a.type == AT::IndexRemoteOnly && options.remoteOnlyActions) {
