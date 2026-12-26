@@ -149,6 +149,12 @@ std::vector<Capability> capabilities() {
                         "auth.identity_check.idle_seconds. auth.identity.status, auth.identity.lock, auth.stepup.cancel, "
                         "vault.identity.status and vault.identity.set; vaults carry identity_check. Agents are refused "
                         "(identity_check_required_person)."},
+        {.name = "setup.guide",
+         .since = "1.44.0",
+         .description = "The first-time setup guide: setup.guide.get, .state, .answer, .recommended and .update. A "
+                        "full-access paired device connected directly saves its answers on its own session, with no "
+                        "approval; an answer that weakens the sign-in policy, changes passkeys or opens the device port "
+                        "still answers step_up_required. Scoped devices are refused."},
         {.name = "sync.progress",
          .since = "1.44.0",
          .description = "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited "

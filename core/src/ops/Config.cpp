@@ -1,4 +1,5 @@
 #include "ops/Config.hpp"
+#include "ops/SetupGuide.hpp"
 #include "audit/Trail.hpp"
 #include "auth/mfa/Policy.hpp"
 #include "auth/session/Assurance.hpp"
@@ -12,6 +13,7 @@
 
 #include "config/File.hpp"
 #include "config/Registry.hpp"
+#include "config/config_yaml.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "email/Message.hpp"
 #include "rbac/identities/User.hpp"
@@ -361,6 +363,40 @@ Config saveEmailSettings(const Actor& actor, const nlohmann::json& patch) {
     auto out = commit(next);
     sesSignInChanged(actor, emailBefore.ses, out.email.ses);
     recordEmailChange(actor, emailBefore, operatorsBefore, out);
+    return out;
+}
+
+Config saveGuideSettings(const Actor& actor, const std::string& questions, const std::function<void(Config&)>& set) {
+    requireActor(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+    const auto was = vh::config::Registry::get();
+    auto next = was;
+    set(next);
+    std::string changed;
+    for (const auto& change : vh::config::file::changes(vh::config::writableSections(was), vh::config::writableSections(next))) {
+        if (!setup_guide::isGuideKey(change.name()))
+            throw std::logic_error("the setup guide may not change " + change.name());
+        changed += (changed.empty() ? "" : ",") + change.name();
+    }
+    if (changed.empty()) return was;
+    validateSettings(nlohmann::json(next));
+    // The address passkeys belong to comes from the client: a device doesn't get to choose it on its session alone.
+    const bool passkeysChange = was.auth.webauthn.rp_id != next.auth.webauthn.rp_id || was.auth.webauthn.origins != next.auth.webauthn.origins;
+    if (!passkeysChange && auth::mfa::policy::weakenings(was.auth, next.auth).empty())
+        auth::stepup::requireForSetupGuide();
+    else
+        auth::stepup::require(auth::stepup::Family::Settings);
+    auto out = commit(next);
+    recordMfaPolicyChange(actor, was.auth, out.auth);
+
+    nlohmann::json details{{"questions", questions}, {"changed", changed}};
+    if (const auto* scope = auth::stepup::Scope::current()) {
+        details["channel"] = std::string(auth::stepup::to_string(scope->channel()));
+        if (const auto& peer = scope->session() ? scope->session()->devicePeer() : nullptr; peer && peer->deviceRowId)
+            details["device"] = *peer->deviceRowId;
+    }
+    vh::audit::record({.action = "setup.guide.change", .actor_id = actor->id, .actor = actor->name(), .details = details},
+                      "[ops::config] " + actor->name() + " changed settings in the setup guide: " + changed);
     return out;
 }
 

@@ -6,6 +6,7 @@ import Link from 'next/link'
 import { api } from '@/lib/session'
 import type { Payload } from '@/lib/ws/client'
 import { useWs, invalidate } from '@/lib/query'
+import { useHelloCapability } from '@/lib/hello'
 import { cn } from '@/util/cn'
 import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
@@ -248,6 +249,7 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
 
 export const SettingsPage = () => {
   const allowed = useIsSuperAdmin()
+  const guide = useHelloCapability('setup.guide', allowed)
   const query = useWs('settings.get', null, {
     enabled: allowed,
     staleTime: Infinity,
@@ -263,6 +265,13 @@ export const SettingsPage = () => {
             <code className="text-fg-muted font-mono text-xs">/etc/vaulthalla/config.yaml</code>. Only the values you
             change are written.
           </>
+        }
+        actions={
+          allowed && guide ?
+            <Button asChild>
+              <Link href="/setup">Open the setup guide</Link>
+            </Button>
+          : null
         }
       />
       {!allowed ?

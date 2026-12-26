@@ -296,6 +296,11 @@ psql_local_dev_db() {
     "$@"
 }
 
+# A new server leads its first administrator from /files to the setup guide; the specs are about the pages behind it
+# (setup-guide.spec.ts scripts its own). Servers from before the guide have no such table.
+SETUP_GUIDE_SEEN_SQL="DO \$\$ BEGIN IF to_regclass('setup_guide') IS NOT NULL THEN
+  UPDATE setup_guide SET status = 'dismissed' WHERE status IN ('new', 'offered'); END IF; END \$\$;"
+
 ensure_required_admin_permissions() {
   local role_name
   if ! local_dev_db_seed_allowed; then
@@ -351,6 +356,8 @@ SQL
     return 1
   fi
 
+  printf '%s\n' "$SETUP_GUIDE_SEEN_SQL" | psql_local_dev_db --quiet
+
   echo "Verified E2E user '$E2E_USER' has required admin permissions in local dev DB." >&2
 }
 
@@ -402,6 +409,7 @@ ON CONFLICT (user_id) DO UPDATE SET
   role_id = EXCLUDED.role_id,
   assigned_at = CURRENT_TIMESTAMP;
 SQL
+  printf '%s\n' "$SETUP_GUIDE_SEEN_SQL" >>"$sql_file"
 }
 
 new_e2e_password_hash() {

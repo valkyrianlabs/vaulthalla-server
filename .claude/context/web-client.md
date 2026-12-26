@@ -97,6 +97,14 @@
   dot from `stats.dashboard.severity` for `admin.stats.view`, Sync Conflicts button, transfers, cost-alerts bell, user
   menu), session gate (reconnecting state, never
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).
+- **Setup guide** (`/setup`, own route group `(setup)`: session gate and Step-up dialog, no sidebar; `features/setup`):
+  everything shown comes from `setup.guide.get`, one list on the server (`core/src/ops/SetupGuideList.cpp`; the pure view in
+  `SetupGuideView.cpp`; state in table `setup_guide`, migration 210). A new `config.yaml` key fails
+  `SetupGuide.EveryKeyOfTheConfigIsSortedOnce` until it is a question, a fact or listed as documentation only.
+  `components/shell/SetupGuideNotice.tsx` redirects `/files` there once on a new server (status `new`) and shows one line for
+  `offered | started | later`. `preselected` is what is set, or the recommendation on a fresh install, so Continue alone
+  never changes a server that was in use. The console sends its `origin` for the passkeys question. Tests:
+  `setup-guide.spec.ts` (scripted, runs offline); `provision_e2e_user.sh` dismisses the guide for the other specs.
 - **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health dot counts
   the unattended findings only; the Overview's "Needs attention" and "Silenced" lists carry each finding's state and,
   for `can_manage` accounts, Acknowledge / Silence / Turn back on. The dot and every health view share one

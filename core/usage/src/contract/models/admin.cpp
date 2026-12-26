@@ -547,6 +547,36 @@ std::vector<WsModel> adminPricingSourceModels() {
     return out;
 }
 
+// ---- the setup guide (core/src/ops/SetupGuide.cpp, render) ----------------------------------------------------------
+
+std::vector<WsModel> adminSetupGuideModels() {
+    std::vector<WsModel> out;
+    out.push_back(model("SetupGuideFact", "Something worth knowing that the setup guide doesn't ask about.",
+                        {str("text"), strArray("keys").desc("Its names in config.yaml.")}));
+    out.push_back(model("SetupGuideChoice", "One choice of a question.",
+                        {str("id"), str("title"), str("text"),
+                         str("unavailable").desc("Why it can't be chosen here; empty when it can.")}));
+    out.push_back(model("SetupGuideQuestion", "One question of the setup guide, with what is set on this server now.",
+        {str("id"), str("name").desc("Short, for lists."), str("title"), str("text"),
+         str("keep_in_mind").desc("The consequence people don't expect."), str("applies").desc("When an answer takes effect."),
+         strArray("keys").desc("What it changes in config.yaml; empty when it is kept elsewhere."),
+         objectArray("choices", "SetupGuideChoice"), str("recommended").desc("A choice's id, or empty."),
+         str("current").desc("The choice in force; empty for a value the guide doesn't offer."),
+         str("preselected").desc("The choice to open the question with: what is set, or on a new install what is "
+                                 "recommended. May be empty."),
+         str("answer").desc("What is in force, in words."), boolean("answered"),
+         str("value").nullable().desc("cost_warning: the amount in force, or suggested.")}));
+    out.push_back(model("SetupGuideStep", "One step of the setup guide.",
+                        {str("id"), str("title"), objectArray("facts", "SetupGuideFact"),
+                         objectArray("questions", "SetupGuideQuestion")}));
+    out.push_back(model("SetupGuide", "The first-time setup guide (setup.guide.get).",
+        {str("status").oneOf(setupGuideStatuses()), str("question").nullable().desc("Where it was left."),
+         uinteger("vault_id").nullable().desc("The only vault, when there is exactly one."), objectArray("steps", "SetupGuideStep"), objectArray("facts", "SetupGuideFact"),
+         objectArray("open", "", {str("id"), str("title"), str("text")}).desc("What is still to do."),
+         uinteger("answered"), uinteger("total")}));
+    return out;
+}
+
 }
 
 std::vector<WsModel> adminModels() {
@@ -554,6 +584,7 @@ std::vector<WsModel> adminModels() {
     for (auto& m : adminPricingSourceModels()) out.push_back(std::move(m));
     for (auto& m : adminSettingsModels()) out.push_back(std::move(m));
     out.push_back(adminEmailDeliveryRecord());
+    for (auto& m : adminSetupGuideModels()) out.push_back(std::move(m));
     return out;
 }
 

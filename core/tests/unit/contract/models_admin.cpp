@@ -8,6 +8,7 @@
 #include "email/DeliveryHistory.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Pricing.hpp"
+#include "ops/SetupGuide.hpp"
 #include "protocols/ws/handler/Email.hpp"
 #include "storage/s3/pricing/LocalEstimator.hpp"
 #include "storage/s3/pricing/PriceBotModels.hpp"
@@ -368,6 +369,18 @@ void checkAudit(Checker& c) {
 
 namespace vh::test_contract_models_admin {
 
+void checkSetupGuide(Checker& c) {
+    c.check(ops::setup_guide::render({}, {}), "SetupGuide", "a new server");
+    ops::setup_guide::Situation used;
+    used.passkey_host = "files.example.com";
+    used.vaults = 1;
+    used.vault_id = 1;
+    used.vault_name = "Family";
+    used.warn_above = "25";
+    c.check(ops::setup_guide::render(used, {.status = "later", .question = "idle", .answers = {{"idle", "minutes_30"}}}),
+            "SetupGuide", "a server in use");
+}
+
 // ops/Pricing.cpp toJson: an empty status (nothing cached) and one with every member set.
 void checkPricingSource(Checker& c) {
     c.check(ops::pricing::toJson(ops::pricing::SourceSetting{}), "PricingSource", "undecided");
@@ -442,6 +455,7 @@ void checkAdminModels(Checker& c) {
     test_contract_models_admin::checkEstimates(c);
     test_contract_models_admin::checkSettings(c);
     test_contract_models_admin::checkEmail(c);
+    test_contract_models_admin::checkSetupGuide(c);
 }
 
 }
