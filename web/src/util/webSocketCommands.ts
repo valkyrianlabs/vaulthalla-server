@@ -623,6 +623,13 @@ export interface WebSocketCommandMap {
   // A JSON merge patch (RFC 7386) onto the current config: send only what changed; null removes an optional key.
   'settings.update': { payload: Partial<Record<keyof Settings, SettingsSection>>; response: { settings: Settings } }
 
+  // The first-time setup guide (super admins). `origin`: this console's address, which passkeys need.
+  'setup.guide.get': WsContract['setup.guide.get']
+  'setup.guide.state': WsContract['setup.guide.state']
+  'setup.guide.answer': WsContract['setup.guide.answer']
+  'setup.guide.recommended': WsContract['setup.guide.recommended']
+  'setup.guide.update': WsContract['setup.guide.update']
+
   // Operator email administration
   'email.config.get': { payload: null; response: OperatorEmailConfigResponse }
 

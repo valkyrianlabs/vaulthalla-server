@@ -1347,7 +1347,10 @@ offer still waits it out), audited the same way; every other keys/data.destroy t
 `stepup::requireForEmailSettings` (Cooper, 2026-12-26): the same session confirms `email.config.update`
 (`ops::config::saveEmailSettings`, which takes the two email sections only), after the cooldown gate and without marking
 `settings` satisfied; a new `email.resend.endpoint` still asks `settings`, since the stored key is sent there. Capability
-`email.settings.device`; any saved email change is audited `email.settings.change`. A device's
+`email.settings.device`; any saved email change is audited `email.settings.change`. Fourth, `stepup::requireForSetupGuide`: the setup guide's
+settings and no others (`ops::config::saveGuideSettings` refuses a change outside `setup_guide::isGuideKey`), same gate and
+audit, plus `setup.guide.change`; an answer with `mfa::policy::weakenings` or any passkey change asks `settings`, the device port `device.trust`.
+A device's
 `vault.keys.export` needs no step-up for a vault its live, unsuspended key-backup grant names (`ops::backup_grants::covering`,
 #362, below); anything else is the keys step-up. Web: a grant on
 `ws::Session::stepUp()` bound to user + refresh jti + family (+ target), `auth.mfa.step_up_ttl_seconds` (default 300,
