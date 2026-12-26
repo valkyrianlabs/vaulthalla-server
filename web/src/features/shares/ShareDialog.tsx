@@ -12,6 +12,7 @@ import { Segmented, Tabs, TabsContent, TabsList, TabsTrigger } from '@/component
 import { InlineError } from '@/components/ui/State'
 import { DownloadIcon, EyeIcon, UploadIcon, XmarkIcon, PlusIcon } from '@/components/ui/icons'
 import type { Entry } from '@/features/files/entries'
+import { DEFAULT_LINK_DAYS, defaultLinkEnd } from '@/features/shares/expiry'
 import { PRESETS, presetOperations, publicUrl, type SharePreset } from '@/features/shares/shareMeta'
 import { OneTimeUrl, ShareLinkList, SharingNotice } from '@/features/shares/ShareLinks'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
@@ -60,7 +61,7 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
     setPreset(target.kind === 'dir' ? 'access' : 'download')
     setAccess('public')
     setLabel(target.name || 'Shared files')
-    setExpires('')
+    setExpires(defaultLinkEnd(new Date()))
     setRoleId(null)
     setRecipients([])
     setUrl(null)
@@ -188,8 +189,22 @@ export const ShareDialog = ({ vaultId, target, onClose }: { vaultId: number; tar
                     <Field label="Label recipients see" htmlFor="share-label">
                       <Input id="share-label" value={label} onChange={e => setLabel(e.target.value)} required />
                     </Field>
-                    <Field label="Expires" htmlFor="share-expires" hint="Leave empty for no expiry">
-                      <Input id="share-expires" type="datetime-local" value={expires} onChange={e => setExpires(e.target.value)} />
+                    <Field
+                      label="Stops working"
+                      htmlFor="share-expires"
+                      hint={expires ? 'Clear the date for a link that never ends.' : 'Never. The link works until you revoke it.'}>
+                      <div className="flex gap-2">
+                        <Input
+                          id="share-expires"
+                          type="datetime-local"
+                          className="min-w-0"
+                          value={expires}
+                          onChange={e => setExpires(e.target.value)}
+                        />
+                        <Button onClick={() => setExpires(expires ? '' : defaultLinkEnd(new Date()))}>
+                          {expires ? 'Clear' : `${DEFAULT_LINK_DAYS} days`}
+                        </Button>
+                      </div>
                     </Field>
                   </div>
 

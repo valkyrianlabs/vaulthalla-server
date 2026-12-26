@@ -88,7 +88,6 @@ They lived in a directory `unittest discover` skipped. They are now `tools/contr
 
 - `make build` is broken (conan, no conanfile). `run-test` is PHONY without a recipe.
 - The dev VM Node (22.16) and pnpm (10.12) don't match the pins (24.13, 11.0.8); CI and dev drift is possible.
-- `Config.hpp` default ports (33369/33370) disagree with the shipped config (36969/36970).
 - `bin/install_deb.sh --push` is a second, older publication path alongside CI. Decide whether to retire it.
 - `debian/changelog` top entry: only the version string is bumped locally, and CI refreshes the body. A manual build
   ships stale bullets (the current 1.6.6 entry body dates from 2026-04-23).
