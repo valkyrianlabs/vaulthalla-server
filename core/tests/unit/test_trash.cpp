@@ -1093,6 +1093,73 @@ TEST_F(TrashTest, WhatStaysFreeIsNotTakenFromAQuota) {
     EXPECT_EQ(engine->freeSpace(), 45ULL << 30);
 }
 
+// An upload is staged, then sealed beside its staged body: both are asked for when it begins, and its commit isn't refused.
+TEST_F(TrashTest, AnUploadIsTakenOrRefusedWhenItBegins) {
+    server("24h", "off", "1%");
+    const auto engine = localVault();
+    disk([] { return 13ULL << 30; });             // 8 GB above what stays free
+    EXPECT_TRUE(engine->takes(3ULL << 30, 3ULL << 30));
+    EXPECT_FALSE(engine->takes(6ULL << 30, 6ULL << 30));
+    EXPECT_TRUE(engine->takes(6ULL << 30, 0));
+    disk([] { return 4ULL << 30; });
+    const auto body = std::vector<uint8_t>{'x'};
+    fs::NewFileContext ctx{.path = "/taken", .fuse_path = engine->vaultPathToFusePath("/taken"), .buffer = body, .engine = engine,
+                           .user = superUser};
+    EXPECT_THROW(fs::Filesystem::createFile(ctx), storage::disk::Full);
+    ctx.accepted = true;
+    EXPECT_TRUE(fs::Filesystem::createFile(ctx));
+}
+
+TEST_F(TrashTest, ADiskThatDoesntSayLeavesAVaultItsQuota) {
+    const auto engine = localVault();
+    trash::setDiskForTesting([] { return sfs::space_info{}; });
+    EXPECT_EQ(engine->freeSpace(), 0u);
+    engine->vault->quota = 1ULL << 30;
+    EXPECT_GT(engine->freeSpace(), 900ULL << 20);
+    EXPECT_TRUE(engine->takes(1 << 20, 1 << 20));
+}
+
+TEST_F(TrashTest, TheMountCreatesAFileOnceTheTrashGaveWay) {
+    server("24h", "off", "1%");
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    for (const auto* p : {"/1", "/2"}) {
+        put(engine, p, megabyte() + megabyte());
+        del(engine, p);
+    }
+    fuse::resolver::Resolved resolved;
+    resolved.user = superUser;
+    resolved.engine = engine;
+    resolved.path = engine->vaultPathToFusePath("/new");
+    resolved.parentEntry = runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath("/"));
+    ASSERT_TRUE(resolved.parentEntry);
+    disk([&] { return (5ULL << 30) + (2 - db::query::fs::Trash::waiting(id).size()) * 2 * kMegabyte; });
+    EXPECT_EQ(fs::Filesystem::createFile(fs::FuseCreateFileContext{.resolved = resolved}).first, 0);
+    EXPECT_EQ(db::query::fs::Trash::waiting(id).size(), 1u) << "one was enough";
+    del(engine, "/new");
+    ops::trash::empty(superUser, id, {.all = true, .confirm = true});
+    disk([] { return 5ULL << 30; });
+    EXPECT_EQ(fs::Filesystem::createFile(fs::FuseCreateFileContext{.resolved = resolved}).first, -ENOSPC);
+}
+
+TEST_F(TrashTest, AFullQuotaIsNoWaitForTheDisk) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
+    inCache(v.engine);
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    (void)v.bucket->seed("big.bin", megabyte());
+    const auto pass = [&] {
+        const auto task = std::make_shared<sync::Cloud>(v.engine);
+        (*task)();
+        return task->event->status;
+    };
+    v.engine->vault->quota = storage::Engine::MIN_FREE_SPACE + 1000;
+    disk([] { return 8ULL << 30; });              // low, with room for it
+    EXPECT_EQ(pass(), sync::model::Event::Status::ERROR);
+    v.engine->vault->quota = 0;
+    disk([] { return 4ULL << 30; });
+    EXPECT_EQ(pass(), sync::model::Event::Status::STALLED);
+}
+
 TEST_F(TrashTest, SyncWaitsForDiskSpaceAndSaysWhy) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, true);
     disk([] { return 4ULL << 30; });
@@ -1210,6 +1277,12 @@ TEST_F(TrashTest, AnEditOfTheConfigFileCountsWithoutARestart) {
     (void)ops::config::saveSettings(superUser, nlohmann::json(config::Registry::get()));
     EXPECT_EQ(config::loadConfig(path).trash.keep, std::chrono::hours(3));
     EXPECT_EQ(config::Registry::trash(true).keep, std::chrono::hours(3));
+    edit("keep_free: auto", "keep_free: 7GB");
+    (void)ops::config::saveSettings(superUser, nlohmann::json(config::Registry::get()));
+    ASSERT_TRUE(config::loadConfig(path).disk.keep_free);
+    EXPECT_EQ(config::loadConfig(path).disk.keep_free->bytes, 7ULL << 30);
+    edit("keep_free: 7GB", "keep_free: auto");
+    (void)ops::config::saveSettings(superUser, nlohmann::json(config::Registry::get()));
     edit("keep: 3h", "keep: sometimes");
     EXPECT_EQ(config::Registry::trash(true).keep, std::chrono::hours(3));
     edit("keep: sometimes", "keep: 4h");

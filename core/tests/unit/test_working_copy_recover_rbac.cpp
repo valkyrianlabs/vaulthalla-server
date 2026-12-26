@@ -10,6 +10,7 @@
 #include "ops/Vaults.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -98,5 +99,16 @@ TEST_F(WorkingCopyRecoverRbacTest, AWriterWhoMayWriteThereGetsTheFileBack) {
     const auto hooks = vh::fuse::WorkingCopies::daemonHooks();
     const auto last = lastSeen("/notes-admin.txt");
     hooks.recover(last, wcrbac::bytes("unsaved"), static_cast<int32_t>(admin->id));
+    EXPECT_TRUE(vh::runtime::Deps::get().fsCache->entryExists(last.fuse_path));
+}
+
+// The program was told that it is written: what stays free on the disk is for exactly this.
+TEST_F(WorkingCopyRecoverRbacTest, AFullDiskTakesNoUnsavedChanges) {
+    const auto before = vh::storage::disk::setSpaceForTesting([] {
+        return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = 1ULL << 30, .available = 1ULL << 30};
+    });
+    const auto last = lastSeen("/notes-full-disk.txt");
+    EXPECT_NO_THROW(vh::fuse::WorkingCopies::daemonHooks().recover(last, wcrbac::bytes("unsaved"), static_cast<int32_t>(admin->id)));
+    vh::storage::disk::setSpaceForTesting(before);
     EXPECT_TRUE(vh::runtime::Deps::get().fsCache->entryExists(last.fuse_path));
 }

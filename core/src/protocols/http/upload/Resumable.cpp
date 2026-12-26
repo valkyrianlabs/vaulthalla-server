@@ -1712,7 +1712,7 @@ struct NewFile {
     const auto reserved = reservedBytes(vaultId);
     const auto available = engine->freeSpaceFor(reserved + total);
     if (total > available || reserved > available - total)
-        throw HttpError(status::insufficient_storage, "insufficient_storage", engine->whyNoRoom(reserved + total));
+        throw HttpError(status::insufficient_storage, "insufficient_storage", shareMode ? std::string("Not enough space") : engine->whyNoRoom(reserved + total));
 
     const auto current = engine->encryptionManager->currentKey();
     for (auto& nf : files) {

@@ -107,10 +107,14 @@ Buckets have no size limit: they follow the time, and their figure is shown.
 **The disk's reserve** (`storage/DiskSpace.*`, `disk.keep_free`, default min(5 GB, 5%)): what always stays free. Every writer
 of new bytes asks it: `Engine::freeSpace` (the least of quota and disk), `Filesystem::createFile` (throws `storage::disk::Full`,
 ENOSPC; the S3 gateway answers 507), the mount's create and write, multipart parts, fetches from a bucket, a mirror's background
-contents, the opaque lane (503 busy, which every key owner retries), and the space checks of offers. What was accepted is
-finished whatever the disk has left (a mount's seal, an upload's commit), and nothing that deletes or restores from this disk
-asks. `Engine::MIN_FREE_SPACE` (10 MB) is only a quota's remainder now. A sync pass whose downloads don't fit is STALLED
-with the reason while the disk is low, not failed; the planner refuses the whole plan then, uploads included.
+contents (one that doesn't fit holds up nothing behind it) and an open of one that hasn't arrived (`Reason::NoSpace`), the
+opaque lane (503 busy, which every key owner retries), and the space checks of offers. All but the background ones let the
+trash give way first. What was accepted is finished whatever the disk has left (`NewFileContext::accepted`: a mount's
+unsaved changes, an upload's commit), so an upload asks for its staged and its sealed copy when it begins (`Engine::takes`).
+The S3 gateway stages a body before it knows whose it is: that may use half of the reserve (`disk::fitsStaged`), and is refused
+by the announced length. Visitors of a share link get no figures (`whyNoRoom` is for accounts). Nothing that deletes or
+restores from this disk asks. `Engine::MIN_FREE_SPACE` (10 MB) is only a quota's remainder now. A sync pass whose downloads don't fit is STALLED
+with the reason while it is the disk that is short, not failed (a full quota is a failure); the planner refuses the whole plan then, uploads included.
 
 `setDiskForTesting` gives tests a disk. The DB suites always have one of 1 TB that is half free: a developer's machine with
 less than a tenth free would empty the trash under them.

@@ -124,11 +124,20 @@ void validateEmail(const Config& cfg) {
         throw Invalid("operator_emails.alerting.min_severity must be info, warning, or critical");
 }
 
+// disk.* is in no settings document: what config.yaml has, also after an edit by hand.
+vh::config::DiskConfig diskOnFile() {
+    try {
+        return vh::config::loadConfig(vh::paths::getConfigPath()).disk;
+    } catch (const std::exception&) {   // no file, or one that can't be read: what the server runs with
+        return vh::config::Registry::get().disk;
+    }
+}
+
 // `restartGateway`: restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands).
 // `trash`: the only one that changes trash.*; everybody else keeps what config.yaml has, also after an edit by hand.
 Config commit(Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
     next.trash = trash ? *trash : vh::config::Registry::trash(true);
-    next.disk = vh::config::Registry::get().disk;   // config.yaml only: it is in no settings document
+    next.disk = diskOnFile();
     const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
     const auto deviceServerWas = nlohmann::json(vh::config::Registry::get().device_server);
     const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);

@@ -338,8 +338,9 @@ std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
         try {
             return Planner::build(self, cloudEngine()->remote_policy(), planningNotes);
         } catch (const std::exception&) {
-            // The plan's downloads don't fit. While the disk is low the pass waits, which is no failure.
-            if (const auto d = vh::trash::disk(); event && event->error_code == "Insufficient Disk Space" && d && d->low())
+            // The plan's downloads don't fit. While it is the disk that is short, and not the quota, the pass waits, which is no failure.
+            if (const auto d = vh::trash::disk(); event && event->error_code == "Insufficient Disk Space" && d && d->low() &&
+                                                          cloudEngine()->diskLeft() < cloudEngine()->quotaLeft())
                 throw SyncStalled("waiting for disk space: " + event->error_message);
             throw;
         }

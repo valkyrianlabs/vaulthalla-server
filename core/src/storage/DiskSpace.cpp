@@ -84,6 +84,12 @@ bool fitsNow(const uintmax_t bytes) {
     return ok;
 }
 
+bool fitsStaged(const uintmax_t bytes) {
+    const auto s = space();
+    const auto left = s ? s->kept / 2 : 0;
+    return !s || (s->free > left && s->free - left >= bytes);
+}
+
 std::string whyFull(const Space& space) {
     return fmt::format("this server's disk has {} free, and keeps {} free (disk.keep_free)",
                        vh::fs::ops::bytesToSize(space.free), vh::fs::ops::bytesToSize(space.kept));
