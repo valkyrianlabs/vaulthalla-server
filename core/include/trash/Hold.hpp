@@ -36,7 +36,7 @@ struct Keep {
 };
 [[nodiscard]] Keep keepOf(const storage::Engine& engine);
 // The same for a setting that isn't stored yet.
-[[nodiscard]] Keep keepWith(const storage::Engine& engine, std::optional<int64_t> setting);
+[[nodiscard]] Keep keepWith(std::optional<int64_t> setting);
 
 struct How {
     std::string_view cause{"deleted"};       // deleted | replaced | sync

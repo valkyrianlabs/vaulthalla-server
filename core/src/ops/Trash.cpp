@@ -241,7 +241,7 @@ Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int
     const auto before = vh::trash::keepOf(*engine);
     if (seconds && (*seconds < 0 || *seconds > vh::trash::kLongest.count()))
         throw Invalid(fmt::format("a file can stay in the trash for up to {}", d::words(vh::trash::kLongest.count())));
-    const auto after = vh::trash::keepWith(*engine, seconds);
+    const auto after = vh::trash::keepWith(seconds);
     if (after.time < before.time) {
         if (!confirm) {
             const auto text = d::warningFor(after);

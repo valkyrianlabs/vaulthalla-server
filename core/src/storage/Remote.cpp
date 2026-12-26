@@ -558,13 +558,6 @@ void Remote::applyRemoteIndexMutation(const std::vector<sync::model::Action>& pl
     auto expectedETag = db::query::sync::RemoteObjectIndex::getManifestETag(
         ref(),
         sync::model::remote_manifest::INDEX_V1_KEY);
-    // The index is what proves that this is the vault's bucket (sync::Cloud::requireSameBucket). One that disappeared is
-    // written again only after a pass has seen that the files are still there, and forgotten the old one.
-    const auto known = expectedETag.has_value();
-    const auto leaveIt = [&] {
-        log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the bucket's index is gone; it isn't written again before the "
-                                     "next pass has looked at the bucket", vaultId());
-    };
     if (!expectedETag) {
         (void)refreshRemoteIndexFromManifestIfChanged();
         expectedETag = db::query::sync::RemoteObjectIndex::getManifestETag(

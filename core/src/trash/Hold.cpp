@@ -108,7 +108,7 @@ bool same(const storage::Engine& engine, const fs::model::File& prior, const vau
 
 }
 
-Keep keepWith(const storage::Engine& engine, const std::optional<int64_t> setting) {
+Keep keepWith(const std::optional<int64_t> setting) {
     Keep k;
     k.setting = setting;
     k.server = config::Registry::trash().keep;
@@ -117,7 +117,7 @@ Keep keepWith(const storage::Engine& engine, const std::optional<int64_t> settin
 }
 
 Keep keepOf(const storage::Engine& engine) {
-    return keepWith(engine, engine.vault ? db::query::fs::Trash::setting(engine.vault->id).keep_seconds : std::nullopt);
+    return keepWith(engine.vault ? db::query::fs::Trash::setting(engine.vault->id).keep_seconds : std::nullopt);
 }
 
 bool needsNoRoom(const storage::Engine& engine, const fs::model::File& file) {

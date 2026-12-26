@@ -6,19 +6,23 @@
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "json/Bounded.hpp"
 #include "log/Registry.hpp"
+#include "storage/PlaintextReader.hpp"
 #include <vl/vaultfmt/manifest/Chain.hpp>
 #include <vl/vaultfmt/manifest/Objects.hpp>
 #include "vault/Content.hpp"
 #include "vault/KeyCheck.hpp"
 
 #include <fmt/format.h>
+#include <fmt/ranges.h>
 #include <nlohmann/json.hpp>
 #include <sodium.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <ranges>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -111,17 +115,27 @@ std::string sourceOf(const Candidate& c) {
     return c.envelope ? "envelope" : "export";
 }
 
+constexpr std::size_t kHeaderReaders = 16;
+
 // One o/<uid> object's 120-byte header, authenticated against this vault, the uid and a held key.
 struct HeaderResult {
     std::optional<mf::RecoveredObject> object;
     std::string reason;
     std::optional<uint32_t> version;  // the key version the header asked for (also when it wasn't held)
+    bool archived{false};             // nobody can read it before the provider has restored it
 };
 
 HeaderResult readHeader(mf::ObjectStore& store, const mf::ListedObject& listed, const Uid& vaultUid, const Uid& uid,
                         const vl::vaultfmt::vhf1::KeyLookup& keys) {
     HeaderResult out;
-    const auto head = store.getRange(listed.key, 0, vl::vaultfmt::vhf1::kHeaderSize);
+    std::optional<std::vector<uint8_t>> head;
+    try {
+        head = store.getRange(listed.key, 0, vl::vaultfmt::vhf1::kHeaderSize);
+    } catch (const storage::ContentArchived&) {
+        out.archived = true;
+        out.reason = "archived: its header can be read once the provider has restored it";
+        return out;
+    }
     if (!head) {
         out.reason = "gone since the listing";
         return out;
@@ -149,6 +163,32 @@ HeaderResult readHeader(mf::ObjectStore& store, const mf::ListedObject& listed, 
     } catch (const std::exception& e) {
         out.reason = e.what();
     }
+    return out;
+}
+
+// The headers of many objects, several at a time: a small request each, whose wait is what takes the time.
+std::vector<HeaderResult> readHeaders(mf::ObjectStore& store, const std::vector<const mf::ListedObject*>& objects,
+                                      const Uid& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys) {
+    std::vector<HeaderResult> out(objects.size());
+    std::atomic<std::size_t> next{0};
+    std::mutex mutex;
+    std::exception_ptr failed;
+    {
+        std::vector<std::jthread> threads;
+        for (std::size_t t = 0; t < std::min(kHeaderReaders, objects.size()); ++t)
+            threads.emplace_back([&] {
+                for (auto i = next++; i < objects.size(); i = next++) {
+                    try {
+                        out[i] = readHeader(store, *objects[i], vaultUid, *mf::uidOfObjectKey(objects[i]->key), keys);
+                    } catch (...) {
+                        std::scoped_lock lock(mutex);
+                        if (!failed) failed = std::current_exception();
+                        next = objects.size();
+                    }
+                }
+            });
+    }
+    if (failed) std::rethrow_exception(failed);
     return out;
 }
 
@@ -414,6 +454,7 @@ Proof prove(const uint32_t version, const std::span<const uint8_t> key, const st
 // ---- metering -------------------------------------------------------------------------------------------------------
 
 void MeteredStore::count(const std::string& key, const uint64_t bytes, const bool ranged) {
+    std::scoped_lock lock(mutex_);
     if (ranged) ++downloads_.ranged_gets;
     else ++downloads_.gets;
     if (key.starts_with(vl::keykit::kev1::kObjectPrefix)) downloads_.envelope_bytes += bytes;
@@ -792,6 +833,13 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
         if (options.join) continue;  // the other writers' (Options::join)
         auto h = readHeader(store, o, *uid, *u, lookup);
         if (h.version) seen.insert(*h.version);
+        // Without a manifest an archived object is a file nobody could name: a vault written without it would leave it out for
+        // good (nothing takes an unknown o/ object in later).
+        if (h.archived && out.blind)
+            throw Refusal("archived_objects",
+                          fmt::format("the bucket has no usable manifest, so every file has to be read from its object, and {} "
+                                      "is archived: restore the archived objects under {} at the provider first, then recover "
+                                      "again; nothing was written", o.key, mf::kObjectPrefix));
         if (!h.object) {
             out.rejected.push_back(o.key + ": " + h.reason);
             continue;
@@ -810,6 +858,21 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
         out.content.entries.push_back(std::move(entry));
     }
     std::erase_if(out.content.entries, [](const mf::Entry& e) { return e.uid.empty(); });
+    // Entries whose content the manifest doesn't name (one published after a listing had left that out of the bucket's
+    // index, up to 1.43.0): the object's header names it. A trashed file's never does.
+    const auto nameless = [](const mf::Entry& e) {
+        return e.kind == mf::EntryKind::File && !e.trashed && e.object && !e.generation && e.size.value_or(0) > 0;
+    };
+    std::unordered_map<std::string, HeaderResult> headers;
+    {
+        std::vector<const mf::ListedObject*> objects;
+        for (const auto& e : out.content.entries)
+            if (const auto it = listedByUid.find(e.uid); it != listedByUid.end() && nameless(e)) objects.push_back(it->second);
+        auto read = readHeaders(store, objects, *uid, lookup);
+        for (std::size_t i = 0; i < objects.size(); ++i)
+            headers.emplace(mf::uidText(*mf::uidOfObjectKey(objects[i]->key)), std::move(read[i]));
+    }
+    std::size_t namedByHeader = 0;
     for (auto& e : out.content.entries) {
         if (e.kind != mf::EntryKind::File) continue;
         const auto it = listedByUid.find(e.uid);
@@ -823,13 +886,18 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
         };
         const bool etagMoved = e.object && e.object->etag && it->second->etag &&
                                unquote(*e.object->etag) != unquote(*it->second->etag);
-        if (e.object && (e.object->size != it->second->size || etagMoved)) {
+        const bool moved = e.object && (e.object->size != it->second->size || etagMoved);
+        if (moved || nameless(e)) {
             // Another generation than the manifest's (a write after its last publish, or a root older than the
-            // bucket): its 120-byte header says which generation and key version the object holds.
-            const auto uidBytes = mf::parseUid(e.uid, "bad_segment", "entry uid");
-            auto h = readHeader(store, *it->second, *uid, uidBytes, lookup);
+            // bucket), or one the manifest doesn't name: its 120-byte header says which generation and key version the
+            // object holds. An archived one's is read when the file is opened after its restore
+            // (CloudEngine::withGeneration).
+            const auto had = headers.find(e.uid);
+            const auto h = had != headers.end()
+                               ? std::move(had->second)
+                               : readHeader(store, *it->second, *uid, mf::parseUid(e.uid, "bad_segment", "entry uid"), lookup);
             e.object->etag = it->second->etag;
-            e.object->version_id.reset();
+            if (moved) e.object->version_id.reset();
             e.object->size = it->second->size;
             if (h.object) {
                 e.generation = h.object->generation;
@@ -837,16 +905,24 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
                 e.size = h.object->plaintext_size;
             } else {
                 e.generation.reset();
-                e.key_version = h.version;
+                if (moved || h.version) e.key_version = h.version;
                 if (const auto plain = content::plaintextSizeOf(it->second->size, content::Format::Vhf1)) e.size = *plain;
             }
             if (h.version) seen.insert(*h.version);
-            out.issues.push_back("o/" + e.uid + ": the object changed since the manifest (" +
-                                 (h.object ? "its header names generation " + h.object->generation.substr(0, 8) + "…"
-                                           : h.reason) +
-                                 ")");
+            if (moved)
+                out.issues.push_back("o/" + e.uid + ": the object changed since the manifest (" +
+                                     (h.object ? "its header names generation " + h.object->generation.substr(0, 8) + "…"
+                                               : h.reason) +
+                                     ")");
+            else if (h.object) ++namedByHeader;
+            else out.issues.push_back("o/" + e.uid + ": the manifest doesn't say which content the object holds, and " +
+                                      (h.archived ? "it is archived: the file opens once the provider has restored it"
+                                                  : "its header doesn't open (" + h.reason + ")"));
         }
     }
+    if (namedByHeader)
+        out.issues.push_back(fmt::format("the manifest doesn't say which content {} object(s) hold; their headers do",
+                                         namedByHeader));
 
     // 6. A tree reachable from the root: entries whose parent is gone (a lost segment) or that form a cycle go under
     //    /Recovered with their names; duplicate names in one folder get the uid appended.
@@ -966,6 +1042,20 @@ Plan plan(vl::vaultfmt::manifest::ObjectStore& inner, const Material& material, 
             vp.proof = prove(v, vp.key->bytes(), evidence, out.pins, options.self_keys);
         }
         out.versions.push_back(std::move(vp));
+    }
+    // An archived file whose key version nobody could read may need any of them.
+    const auto unread = std::ranges::count_if(out.content.entries, [&](const mf::Entry& e) {
+        return nameless(e) && !e.key_version && listedByUid.contains(e.uid);
+    });
+    if (unread) {
+        std::vector<uint32_t> unsure;
+        for (const auto& vp : out.versions)
+            if (!vp.key || !vp.proof.canonical()) unsure.push_back(vp.version);
+        if (!unsure.empty())
+            out.issues.push_back(fmt::format(
+                "{} file(s) don't say which key version they need, and this recovery doesn't store key version(s) {} (their key is "
+                "missing or not proven): a file sealed under one of those doesn't open, also after a restore. Keep every key export "
+                "and recovery kit you have", unread, fmt::join(unsure, ", ")));
     }
 
     // Snapshot members: restorable only where the bucket still holds their generation (a listed provider version).

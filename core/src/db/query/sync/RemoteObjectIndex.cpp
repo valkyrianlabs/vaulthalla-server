@@ -6,6 +6,7 @@
 #include "fs/model/File.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "sync/model/RemoteObject.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "vault/Content.hpp"
 
 #include <nlohmann/json.hpp>
@@ -183,7 +184,9 @@ void RemoteObjectIndex::replace(const RemoteRef remote, const std::vector<FilePt
             if (vh::sync::model::remote_manifest::isVaulthallaManifestKey(file->path)) continue;
             vh::sync::model::RemoteObject object(remote.vault_id, file, source);
             const auto before = known.find(to_utf8_string(object.object_key.u8string()));
-            if (before != known.end() && object.etag == before->second.etag) {
+            // An S3 Inventory has the ETag without the quotes a listing has.
+            if (before != known.end() && object.etag &&
+                storage::s3::etag::unquoted(*object.etag) == storage::s3::etag::unquoted(*before->second.etag)) {
                 const auto& was = before->second;
                 if (!object.restore_status) object.restore_status = was.restore_status;
                 object.verified = object.verified || was.verified;

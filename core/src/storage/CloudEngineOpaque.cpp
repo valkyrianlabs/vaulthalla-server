@@ -108,16 +108,18 @@ std::vector<uint8_t> CloudEngine::openOpaqueObject(const std::vector<uint8_t>& s
 }
 
 std::pair<std::string, unsigned int>
-CloudEngine::opaqueObjectGeneration(const Remote& remote, const crypto::id::ObjectUid& uid) const {
+CloudEngine::opaqueObjectGeneration(const Remote& remote, const crypto::id::ObjectUid& uid,
+                                    std::optional<std::string>* const etag) const {
     if (!encryptionManager) throw std::runtime_error("Vault has no encryption key loaded");
     std::vector<uint8_t> header;
     s3::GetObjectOptions options;
     options.range = std::make_pair(uint64_t{0}, uint64_t{vl::vaultfmt::vhf1::kHeaderSize - 1});
     options.max_body_bytes = vl::vaultfmt::vhf1::kHeaderSize;
-    (void)remote.controller()->streamObject(vl::vaultfmt::keys::contentKey(uid), options,
-                                            [&](const std::span<const uint8_t> bytes) {
+    const auto got = remote.controller()->streamObject(vl::vaultfmt::keys::contentKey(uid), options,
+                                                       [&](const std::span<const uint8_t> bytes) {
         header.insert(header.end(), bytes.begin(), bytes.end());
     });
+    if (etag) *etag = got.etag;
     return opaqueHeaderGeneration(header, uid);
 }
 
