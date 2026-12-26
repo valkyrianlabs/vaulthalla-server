@@ -199,6 +199,7 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
             if s3.current(bucket.name, key) and len(s3.current(bucket.name, key).body) > 39 * MB:
                 bucket.admin("purge", b"x", key=key)
         node.vh("vault", "sync", "reconcile", str(vid), "--allow-list-scan")
+        node.vh("vault", "sync", str(vid))   # the listing renews the index, the pass after it compares
         end = time.monotonic() + 60
         text = ""
         while time.monotonic() < end and "first 00.bin" not in text:

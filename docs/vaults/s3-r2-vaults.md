@@ -637,8 +637,9 @@ vh fs keep show finance /archive            # how far it is
 
 A sync never takes a missing copy for a deleted file, and never sends, deletes or downloads one because of it. If the object
 of such a file is gone from the bucket, or was replaced by another program, the file can't be read any more. Health then
-reports an error, and `vh fs keep show <vault> /` and the vault's settings name the files. The server notices that when the
-bucket is listed (a full reconciliation), when the bucket's [events](/vaults/sync) say so, or when somebody opens the file.
+reports an error, and `vh fs keep show <vault> /` and the vault's settings name the files. The server notices that in the
+first sync after the bucket was listed (`vh vault sync reconcile`), when the bucket's [events](/vaults/sync) say so, or when
+somebody opens the file.
 
 It is refused, with the reason, for a vault without a bucket, with local versioning, that a linked server mirrors or holds as
 an opaque copy, and whose bucket has the files under their own names. If one of these starts later, nothing more leaves this
