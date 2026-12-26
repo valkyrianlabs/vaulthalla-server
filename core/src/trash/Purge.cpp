@@ -1,30 +1,26 @@
 #include "trash/Purge.hpp"
 
+#include "config/Config.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/File.hpp"
-#include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
-#include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
-#include "storage/Manager.hpp"
 #include "storage/Remote.hpp"
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/ETagProof.hpp"
 #include "trash/Hold.hpp"
+#include "trash/Restore.hpp"
+#include "trash/Room.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
 #include <filesystem>
-#include <functional>
-#include <limits>
-#include <mutex>
 #include <optional>
 #include <ranges>
 #include <stdexcept>
@@ -36,26 +32,31 @@ namespace purge_detail {
 using Q = db::query::fs::Trash;
 using Index = db::query::sync::RemoteObjectIndex;
 
-std::vector<uint32_t> idsOf(const std::vector<Q::Row>& rows) {
-    std::vector<uint32_t> out;
-    for (const auto& r : rows) out.push_back(r->id);
+}
+
+std::unordered_set<uint32_t> provenInBucket(const storage::CloudEngine& engine, const std::vector<purge_detail::Q::Row>& files) {
+    std::unordered_map<uint32_t, std::string> keys;
+    std::vector<std::string> all;
+    for (const auto& f : files)
+        if (f->encryption_iv && !f->encryption_iv->empty() && (!engine.opaqueLayout() || f->object_uid))
+            all.push_back(keys[f->id] = engine.objectKeyOf(*f));
+    std::unordered_set<uint32_t> out;
+    for (const auto& remote : engine.remotes()) {
+        if (!remote->allowsReads()) continue;
+        const auto indexed = purge_detail::Index::getFiles(remote->ref(), all);
+        for (const auto& f : files) {
+            const auto key = keys.find(f->id);
+            const auto it = key == keys.end() ? indexed.end() : indexed.find(key->second);
+            if (it == indexed.end()) continue;
+            const auto& row = it->second;
+            if (row->remote_verified && row->encryption_iv == *f->encryption_iv &&
+                row->encrypted_with_key_version == f->encrypted_with_key_version && isObjectOf(engine, *f, *row) &&
+                storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status).state ==
+                    storage::s3::archive::State::Readable)
+                out.insert(f->id);
+        }
+    }
     return out;
-}
-
-// A bucket holds this very content, checked against its checksum when it was sent, and gives it back at once.
-bool provenInBucket(const storage::CloudEngine& engine, const fs::model::file::Trashed& file) {
-    if (!file.encryption_iv || file.encryption_iv->empty()) return false;
-    const auto key = engine.objectKeyOf(file);
-    return std::ranges::any_of(engine.remotes(), [&](const auto& remote) {
-        if (!remote->allowsReads()) return false;
-        const auto row = Index::getFile(remote->ref(), key);
-        return row && row->remote_verified && row->encryption_iv == *file.encryption_iv &&
-               row->encrypted_with_key_version == file.encrypted_with_key_version && isObjectOf(engine, file, *row) &&
-               storage::s3::archive::fromIndex(row->remote_storage_class, row->remote_restore_status).state ==
-                   storage::s3::archive::State::Readable;
-    });
-}
-
 }
 
 void freeContent(const recovery::store::VaultRef& vault, const std::vector<uint32_t>& ids) noexcept {
@@ -71,27 +72,6 @@ std::vector<uint32_t> empty(const storage::Engine& engine, const std::vector<uin
     const auto ended = purge_detail::Q::empty(ids, why);
     if (!ended.empty()) freeContent(recovery::store::vaultRef(*engine.vault), ended);
     return ended;
-}
-
-void expire(const storage::Engine& engine) {
-    using purge_detail::Q;
-    const auto id = engine.vault->id;
-    if (mirror::access::held(id)) return;   // another server's vault: its files wait as long as that server says
-    const auto keep = keepOf(engine);
-    if (const auto due = Q::endDue(id, keep.time.count()))
-        log::Registry::storage()->info("[Trash] Vault {}: {} file(s) have been in the trash for {} hour(s) and go now", id, due,
-                                       keep.time.count() / 3600);
-    Q::endWithoutContent(id);
-    std::vector<uint32_t> held;
-    for (const auto& row : Q::emptied(id))
-        if (row->blob_id) held.push_back(row->id);
-    if (!held.empty()) freeContent(recovery::store::vaultRef(*engine.vault), held);
-
-    // A disk that is nearly full: the database and every other write need it too.
-    std::error_code ec;
-    if (!engine.paths) return;
-    if (const auto disk = std::filesystem::space(engine.paths->backingRoot, ec); !ec)
-        makeRoomOnDisk(engine, std::min<uintmax_t>(disk.capacity / 20, kLowDisk));
 }
 
 namespace purge_detail {
@@ -143,6 +123,16 @@ bool isObjectInBucket(const storage::CloudEngine& engine, const storage::Remote&
         Index::deleteKey(remote.ref(), key);
         return false;
     }
+    const auto asListed = [&] {   // the index says what a listing would now
+        const auto now = std::make_shared<fs::model::File>(key, head->content_length.value_or(0), std::time(nullptr));
+        now->remote_etag = head->etag;
+        if (!head->archive.storage_class.empty()) now->remote_storage_class = head->archive.storage_class;
+        Index::upsertFile(remote.ref(), now, "event");
+    };
+    if (engine.opaqueLayout()) {   // an object belongs to one file for good
+        if (!Index::getFile(remote.ref(), key)) asListed();
+        return true;
+    }
     if (!head->iv_b64.empty() && file.encryption_iv == head->iv_b64) return true;
     if (file.remote_etag) {
         const auto noted = notedObject(*file.remote_etag);
@@ -152,11 +142,7 @@ bool isObjectInBucket(const storage::CloudEngine& engine, const storage::Remote&
     }
     log::Registry::sync()->info("[Trash] Vault {}: trash entry {} is over, and the object under its name in remote {} is not "
                                 "its own any more: it stays", engine.vault->id, file.id, remote.row().name);
-    // The index said it was: it says what a listing would now, and the pass takes that for the new file it is.
-    const auto now = std::make_shared<fs::model::File>(key, head->content_length.value_or(0), std::time(nullptr));
-    now->remote_etag = head->etag;
-    if (!head->archive.storage_class.empty()) now->remote_storage_class = head->archive.storage_class;
-    Index::upsertFile(remote.ref(), now, "event");
+    asListed();   // the index said it was; the pass takes it for the new file it is
     return false;
 }
 
@@ -203,102 +189,73 @@ void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remo
 
 namespace purge_detail {
 
-std::mutex& oneAtATime() {
-    static std::mutex m;
-    return m;
-}
+constexpr std::size_t kAskPerPass = 50;   // files a pass asks the buckets about
 
-struct Part {
-    Q::Held held;
-    std::shared_ptr<const storage::Engine> engine;
-    bool elsewhere{};   // a bucket holds the same content, proven and readable
-};
-struct Reserve {
-    std::vector<Part> parts;   // in the order they go
-    uintmax_t bytes{};
-};
-
-// What of the trash can go early: of one vault, or of all that have their files on this disk.
-Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> vaultId) {
-    const auto& manager = runtime::Deps::get().storageManager;
-    const auto engineOf = [&](const uint32_t id) -> std::shared_ptr<const storage::Engine> {
-        if (id == engine.vault->id) return engine.shared_from_this();
-        return manager ? manager->getEngine(id) : nullptr;
-    };
-    Reserve out;
-    for (const auto& held : Q::heldHere(vaultId)) {
-        if (held.shared) continue;   // a snapshot or an earlier version keeps the same bytes
-        auto of = engineOf(held.vault_id);
-        if (!of || !of->vault) continue;
-        const auto cloud = std::dynamic_pointer_cast<const storage::CloudEngine>(of);
-        const auto row = cloud ? Q::get(held.id) : nullptr;
-        const bool elsewhere = row && provenInBucket(*cloud, *row);
-        if (!elsewhere && held.age_seconds < kFloor.count()) continue;
-        out.bytes += held.bytes;
-        out.parts.push_back({held, std::move(of), elsewhere});
-    }
-    std::ranges::stable_partition(out.parts, [](const Part& p) { return p.elsewhere; });
-    return out;
-}
-
-// Frees until `free()` reaches `needed`; nothing at all when everything together wouldn't do.
-uintmax_t release(const storage::Engine& engine, const std::optional<uint32_t> vaultId, const uintmax_t needed,
-                  const std::function<uintmax_t()>& freeNow) {
-    std::scoped_lock lock(oneAtATime());
-    auto free = freeNow();
-    if (free >= needed) return free;
-    const auto reserve = reserveOf(engine, vaultId);
-    if (free + reserve.bytes < needed) return free;
-
-    uint64_t copies = 0, ended = 0;
-    for (const auto& part : reserve.parts) {
-        if (free >= needed) break;
-        if (part.elsewhere) {
-            freeContent(recovery::store::vaultRef(*part.engine->vault), {part.held.id});
-            ++copies;
-        } else if (!empty(*part.engine, {part.held.id}, Q::Why::Room).empty()) {
-            ++ended;
-            log::Registry::audit()->info("[trash] vault {}: trash entry {} went early, after {} hour(s): the server ran out of "
-                                         "space", part.held.vault_id, part.held.id, part.held.age_seconds / 3600);
-        }
-        free = freeNow();
-    }
-    log::Registry::storage()->warn("[Trash] {} was low on space: {} file(s) that a bucket holds too left this disk, {} left the "
-                                   "trash early", vaultId ? "The vault's quota" : "The disk", copies, ended);
-    return free;
-}
-
-// What may be written to the disk of the engine's files.
-uintmax_t diskFree(const storage::Engine& engine) {
+// Content that isn't on this disk any more. Only while the store itself is there: a disk that isn't mounted says nothing.
+void letGoOfLost(const storage::Engine& engine) {
+    const auto ref = recovery::store::vaultRef(*engine.vault);
+    const auto held = Q::heldHere(ref.id);
     std::error_code ec;
-    const auto info = std::filesystem::space(engine.paths->backingRoot, ec);
-    if (ec) return std::numeric_limits<uintmax_t>::max();   // not known: no reason to delete anything
-    return info.available > storage::Engine::MIN_FREE_SPACE ? info.available - storage::Engine::MIN_FREE_SPACE : 0;
+    if (held.empty() || !std::filesystem::is_directory(recovery::store::vaultDir(ref), ec)) return;
+    std::vector<uint32_t> lost;
+    for (const auto& h : held)
+        if (!std::filesystem::exists(recovery::store::blobPath(ref, h.storage_name), ec) && !ec) lost.push_back(h.id);
+    if (lost.empty()) return;
+    log::Registry::storage()->warn("[Trash] Vault {}: the content of {} file(s) in the trash is not on this disk any more",
+                                   ref.id, lost.size());
+    freeContent(ref, lost);
 }
 
+// Every bucket of the vault says that it hasn't got the file's object. False too when one can't be asked.
+bool isInNoBucket(const storage::CloudEngine& engine, const fs::model::file::Trashed& file) {
+    if (engine.opaqueLayout() && !file.object_uid) return true;
+    const auto key = engine.objectKeyOf(file);
+    return std::ranges::none_of(engine.remotes(), [&](const auto& remote) {
+        return !remote->allowsReads() || isObjectInBucket(engine, *remote, file, key);
+    });
 }
 
-uintmax_t makeRoom(const storage::Engine& engine, const uintmax_t needed) {
-    const auto free = engine.freeSpace();
-    if (free >= needed || !engine.vault || !engine.paths) return free;
-    // A quota is the vault's own; without one its disk is every vault's.
-    return purge_detail::release(engine, engine.vault->quota ? std::make_optional(engine.vault->id) : std::nullopt, needed,
-                                 [&] { return engine.freeSpace(); });
-}
-
-uintmax_t roomFor(const storage::Engine& engine, const uintmax_t needed) {
-    const auto free = engine.freeSpace();
-    if (free >= needed || !engine.vault || !engine.paths) return free;
-    return free + purge_detail::reserveOf(engine, engine.vault->quota ? std::make_optional(engine.vault->id) : std::nullopt).bytes;
-}
-
-void makeRoomOnDisk(const storage::Engine& engine, const uintmax_t needed) noexcept {
+// No bucket's index knows of these: the buckets themselves decide, once, as the index then says what they said.
+uint64_t endMissing(const storage::CloudEngine& engine) {
+    auto rows = Q::waiting(engine.vault->id);
+    std::erase_if(rows, [](const Q::Row& r) { return r->blob_id || r->size_bytes == 0; });
+    if (rows.empty()) return 0;
+    const auto where = whereabouts(engine, rows);
+    std::erase_if(rows, [&](const Q::Row& r) { return where.at(r->id).any(); });
+    std::vector<uint32_t> gone;
     try {
-        if (!engine.vault || !engine.paths || purge_detail::diskFree(engine) >= needed) return;
-        purge_detail::release(engine, std::nullopt, needed, [&] { return purge_detail::diskFree(engine); });
+        for (const auto& row : rows | std::views::take(kAskPerPass))
+            if (isInNoBucket(engine, *row)) gone.push_back(row->id);
     } catch (const std::exception& e) {
-        log::Registry::storage()->warn("[Trash] Vault {}: could not make room on the disk: {}", engine.vault->id, e.what());
+        log::Registry::storage()->info("[Trash] Vault {}: a bucket doesn't say whether it has a file of the trash, and is asked "
+                                       "again in the next pass: {}", engine.vault->id, e.what());
     }
+    return Q::empty(gone, Q::Why::Missing).size();
+}
+
+}
+
+void expire(const storage::Engine& engine) {
+    using purge_detail::Q;
+    const auto id = engine.vault->id;
+    if (mirror::access::held(id)) {   // another server's vault: its files wait as long as that server says
+        keepWithinLimits(engine);
+        return;
+    }
+    const auto keep = keepOf(engine);
+    if (const auto due = Q::endDue(id, keep.time.count()))
+        log::Registry::storage()->info("[Trash] Vault {}: {} file(s) have been in the trash for {} and go now", id, due,
+                                       config::keepTimeToString(keep.time));
+    purge_detail::letGoOfLost(engine);
+    const auto* cloud = dynamic_cast<const storage::CloudEngine*>(&engine);
+    if (const auto gone = Q::endWithoutContent(id) + (cloud ? purge_detail::endMissing(*cloud) : 0))
+        log::Registry::storage()->warn("[Trash] Vault {}: {} file(s) left the trash because nobody holds their content", id, gone);
+    std::vector<uint32_t> held;
+    for (const auto& row : Q::emptied(id))
+        if (row->blob_id) held.push_back(row->id);
+    if (!held.empty()) freeContent(recovery::store::vaultRef(*engine.vault), held);
+
+    keepWithinLimits(engine);
 }
 
 }

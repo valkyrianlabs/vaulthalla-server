@@ -251,11 +251,14 @@ lockbox:
 
 
 # === 🗑️ TRASH ===
-# A deleted or replaced file stays in its vault's trash for this long, on this server and in every bucket, and can be
-# restored (vh trash). Then it is gone. One vault can have a time of its own: vh trash keep <vault> 7d. When the disk runs
-# low the oldest files go sooner, though none within its first hour.
+# A deleted or replaced file stays in its vault's trash for a while, on this server and in every bucket, and can be
+# restored (vh trash). It goes when its time is over, when the trash is full, or when the disk is low, the oldest first.
+# A change counts at once, without a restart, for every vault that has no time of its own (vh trash keep <vault> 7d) and
+# for files that are in the trash already. vh trash server and Settings > Trash say first how much would go.
 trash:
-  keep_hours: 24               # 1 to 8760 (a year)
+  keep: 24h                    # 90m, 2h, 7d or off. Vaults whose sync can replace files keep them for at least an hour
+  max_size: 5%                 # The most it may take of this server's disk, all vaults together: 5%, 200GB or off
+  low_space: 10%               # While less of the disk is free than this, it is emptied early: 10% or 50GB
 
 
 # === 🗃️ VAULTS: DEFAULTS, DELETION & RETENTION ===
@@ -389,7 +392,7 @@ auditing:
   encryption_waivers:
     retention_days: 180          # Permanently delete encryption waivers after this many days, minimum 30 days
 
-  files_trashed:                 # Records of files that have left the trash. How long a file stays in it: trash.keep_hours.
+  files_trashed:                 # Records of files that have left the trash. How long a file stays in it: trash.keep.
     retention_days: 60           # Permanently delete these records after this many days, minimum 7 days
 
 

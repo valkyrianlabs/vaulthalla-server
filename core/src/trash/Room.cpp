@@ -1,0 +1,329 @@
+#include "trash/Room.hpp"
+
+#include "config/Registry.hpp"
+#include "db/query/fs/Trash.hpp"
+#include "fs/model/Path.hpp"
+#include "fs/model/file/Trashed.hpp"
+#include "fs/ops/file.hpp"
+#include "log/Registry.hpp"
+#include "runtime/Deps.hpp"
+#include "storage/CloudEngine.hpp"
+#include "storage/Manager.hpp"
+#include "sync/model/Event.hpp"
+#include "trash/Hold.hpp"
+#include "trash/Purge.hpp"
+#include "vault/model/Vault.hpp"
+
+#include <fmt/format.h>
+#include <paths.h>
+
+#include <algorithm>
+#include <chrono>
+#include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <span>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace vh::trash {
+
+namespace room_detail {
+
+using Q = db::query::fs::Trash;
+
+std::mutex& oneAtATime() {
+    static std::mutex m;
+    return m;
+}
+
+std::function<std::filesystem::space_info()>& spaceForTesting() {
+    static std::function<std::filesystem::space_info()> f;
+    return f;
+}
+
+// What the trash of a vault (0: of all) takes, without asking the database for each file of a deleted folder: what it was a
+// moment ago, and what came since. What went since makes it too high, which only asks too often. Under oneAtATime.
+struct Meter {
+    uintmax_t bytes{};
+    std::chrono::steady_clock::time_point asked{};
+};
+constexpr auto kAskAgain = std::chrono::seconds(30);
+std::map<uint32_t, Meter>& meters() {
+    static std::map<uint32_t, Meter> m;
+    return m;
+}
+
+struct Scope {
+    std::optional<uint32_t> vault;      // none: all of them
+    uintmax_t limit{};
+};
+std::vector<Scope> scopesOf(const storage::Engine& engine) {
+    const auto limits = limitsOf(engine);
+    std::vector<Scope> out;
+    if (limits.vault) out.push_back({engine.vault->id, *limits.vault});
+    if (limits.server) out.push_back({std::nullopt, *limits.server});
+    return out;
+}
+
+struct Part {
+    Q::Held held;
+    std::shared_ptr<const storage::Engine> engine;
+    bool elsewhere{};        // the same content is somewhere else, too: only the copy here goes
+};
+struct Reserve {
+    std::vector<Part> parts;                    // in the order they go
+    uintmax_t bytes{};
+    uintmax_t recent{};                         // what sync did within the hour, which can't go
+};
+
+// What of the trash can go early: of one vault, or of all.
+Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> vaultId) {
+    const auto& manager = runtime::Deps::get().storageManager;
+    struct Of {
+        std::shared_ptr<const storage::Engine> engine;
+        std::unordered_set<uint32_t> inBucket;
+    };
+    std::map<uint32_t, Of> vaults;
+    Reserve out;
+    for (auto& held : Q::heldHere(vaultId)) {
+        if (held.shared) continue;   // a snapshot or an earlier version keeps the same bytes
+        auto [it, added] = vaults.try_emplace(held.vault_id);
+        if (added) {
+            it->second.engine = held.vault_id == engine.vault->id ? engine.shared_from_this()
+                                : manager                         ? manager->getEngine(held.vault_id)
+                                                                  : nullptr;
+            const auto cloud = std::dynamic_pointer_cast<const storage::CloudEngine>(it->second.engine);
+            if (cloud && cloud->vault && held.role.empty()) it->second.inBucket = provenInBucket(*cloud, Q::waiting(held.vault_id));
+        }
+        const auto& of = it->second.engine;
+        if (!of || !of->vault) continue;
+        const bool elsewhere = held.role == "mirror" || it->second.inBucket.contains(held.id);
+        if (!elsewhere && held.by_sync && held.role.empty() && held.age_seconds < kFloor.count() && syncReplaces(*of)) {
+            out.recent += held.bytes;
+            continue;
+        }
+        out.bytes += held.bytes;
+        out.parts.push_back({std::move(held), of, elsewhere});
+    }
+    std::ranges::stable_partition(out.parts, [](const Part& p) { return p.elsewhere; });
+    return out;
+}
+
+struct Freed {
+    uint64_t copies{}, files{};
+    uintmax_t bytes{};
+    std::size_t parts{};
+};
+
+// The first of them, until `needed` bytes are free or none is left.
+Freed freeFirst(const std::span<const Part> parts, const uintmax_t needed, const Q::Why why, const std::string_view reason) {
+    struct Of {
+        std::shared_ptr<const storage::Engine> engine;
+        std::vector<uint32_t> content, files;
+        uintmax_t bytes{};
+    };
+    std::map<uint32_t, Of> vaults;
+    Freed out;
+    for (const auto& p : parts) {
+        if (out.bytes >= needed) break;
+        auto& of = vaults[p.held.vault_id];
+        of.engine = p.engine;
+        // Of a linked server's vault only the content here goes: its row is that server's to end.
+        const bool copy = p.elsewhere || !p.held.role.empty();
+        (copy ? of.content : of.files).push_back(p.held.id);
+        ++(copy ? out.copies : out.files);
+        if (!copy) of.bytes += p.held.bytes;
+        out.bytes += p.held.bytes;
+        ++out.parts;
+    }
+    for (const auto& [id, of] : vaults) {
+        if (!of.content.empty()) freeContent(recovery::store::vaultRef(*of.engine->vault), of.content);
+        if (of.files.empty()) continue;
+        const auto ended = empty(*of.engine, of.files, why);
+        log::Registry::audit()->info("[trash] vault {}: {} file(s), {}, left the trash early: {}", id, ended.size(),
+                                     vh::fs::ops::bytesToSize(of.bytes), reason);
+    }
+    if (out.parts)
+        log::Registry::storage()->warn("[Trash] {}: {} file(s) left the trash early, and the copies here of {} that are "
+                                       "somewhere else too were removed", reason, out.files, out.copies);
+    return out;
+}
+
+// Frees until `freeNow()` reaches `needed`; nothing at all when everything together wouldn't do.
+uintmax_t release(const storage::Engine& engine, const std::optional<uint32_t> vaultId, const uintmax_t needed,
+                  const std::function<uintmax_t()>& freeNow) {
+    std::scoped_lock lock(oneAtATime());
+    auto free = freeNow();
+    if (free >= needed) return free;
+    const auto reserve = reserveOf(engine, vaultId);
+    if (free + reserve.bytes < needed) return free;
+    for (std::span<const Part> rest(reserve.parts); free < needed && !rest.empty(); free = freeNow())
+        rest = rest.subspan(freeFirst(rest, needed - free, Q::Why::Room,
+                                      vaultId ? "the vault's quota was used up" : "the disk was full").parts);
+    return free;
+}
+
+// What may be written to the disk of the engine's files.
+uintmax_t diskFree(const storage::Engine& engine) {
+    std::error_code ec;
+    const auto info = std::filesystem::space(engine.paths->backingRoot, ec);
+    if (ec) return std::numeric_limits<uintmax_t>::max();   // not known: no reason to delete anything
+    return info.available > storage::Engine::MIN_FREE_SPACE ? info.available - storage::Engine::MIN_FREE_SPACE : 0;
+}
+
+// What the trash of the scope takes, and what of it can go.
+struct Weighed {
+    uintmax_t total{};
+    Reserve reserve;
+    Fits fits{Fits::Yes};
+};
+Weighed weigh(const storage::Engine& engine, const Scope& scope, const uintmax_t bytes, const bool bySync) {
+    Weighed w{.total = Q::hereBytes(scope.vault), .reserve = {}};
+    if (w.total + bytes <= scope.limit) return w;
+    w.reserve = reserveOf(engine, scope.vault);
+    const auto stays = w.total - std::min<uintmax_t>(w.total, w.reserve.bytes);
+    if (stays + bytes > scope.limit) w.fits = !bySync ? Fits::TooLarge : w.reserve.recent ? Fits::Later : Fits::Yes;
+    return w;
+}
+
+}
+
+std::optional<Disk> disk() {
+    std::filesystem::space_info info;
+    if (const auto& test = room_detail::spaceForTesting()) info = test();
+    else {
+        std::error_code ec;
+        info = std::filesystem::space(paths::getBackingPath(), ec);
+        if (ec) return std::nullopt;
+    }
+    if (info.capacity == 0 || info.capacity == static_cast<uintmax_t>(-1)) return std::nullopt;
+    const auto low = config::Registry::trash().low_space.of(info.capacity);
+    return Disk{.capacity = info.capacity, .free = info.available, .low_below = std::min<uintmax_t>(low, info.capacity / 2)};
+}
+
+void setDiskForTesting(std::function<std::filesystem::space_info()> space) {
+    std::scoped_lock lock(room_detail::oneAtATime());
+    room_detail::spaceForTesting() = std::move(space);
+    room_detail::meters().clear();
+}
+
+std::optional<uintmax_t> Limits::least() const {
+    if (server && vault) return std::min(*server, *vault);
+    return server ? server : vault;
+}
+
+Limits limitsOf(const storage::Engine& engine) {
+    Limits out;
+    const auto share = config::Registry::trash().max_size;
+    if (share.percent) {
+        if (const auto d = disk()) out.server = share.of(d->capacity);
+    } else if (!share.none()) out.server = share.bytes;
+    if (engine.vault) out.vault = db::query::fs::Trash::setting(engine.vault->id).max_bytes;
+    return out;
+}
+
+std::optional<uintmax_t> largestThatFits(const storage::Engine& engine) {
+    std::optional<uintmax_t> out;
+    for (const auto& scope : room_detail::scopesOf(engine)) {
+        const auto recent = room_detail::reserveOf(engine, scope.vault).recent;
+        const auto room = scope.limit - std::min<uintmax_t>(scope.limit, recent);
+        out = out ? std::min(*out, room) : room;
+    }
+    return out;
+}
+
+uintmax_t overLimit(const std::optional<uint32_t> vaultId, const uintmax_t limit) {
+    const auto total = room_detail::Q::hereBytes(vaultId);
+    return total - std::min<uintmax_t>(total, limit);
+}
+
+Fits makeRoomInTrash(const storage::Engine& engine, const uintmax_t bytes, const bool bySync) {
+    using namespace room_detail;
+    const auto scopes = scopesOf(engine);
+    std::scoped_lock lock(oneAtATime());
+    const auto now = std::chrono::steady_clock::now();
+    std::vector<std::pair<Scope, Weighed>> asked;
+    for (const auto& scope : scopes) {
+        const auto& m = meters()[scope.vault.value_or(0)];
+        if (now - m.asked < kAskAgain && m.asked.time_since_epoch().count() && m.bytes + bytes <= scope.limit) continue;
+        auto w = weigh(engine, scope, bytes, bySync);
+        if (w.fits != Fits::Yes) return w.fits;
+        asked.emplace_back(scope, std::move(w));
+    }
+    bool freed = false;
+    for (auto& [scope, w] : asked) {
+        if (freed) w = weigh(engine, scope, bytes, bySync);   // what went for the vault's own limit counts for the server's
+        // A twentieth more than needed: in a full trash, not every file of a deleted folder has to ask.
+        if (w.total + bytes > scope.limit) {
+            w.total -= std::min<uintmax_t>(w.total, freeFirst(w.reserve.parts, w.total + bytes - scope.limit + scope.limit / 20,
+                                                              Q::Why::Size, "the trash was full").bytes);
+            freed = true;
+        }
+        meters()[scope.vault.value_or(0)] = {w.total, now};
+    }
+    for (const auto& scope : scopes) meters()[scope.vault.value_or(0)].bytes += bytes;
+    return Fits::Yes;
+}
+
+void keepWithinLimits(const storage::Engine& engine) noexcept {
+    using namespace room_detail;
+    try {
+        if (!engine.vault) return;
+        const auto scopes = scopesOf(engine);
+        std::scoped_lock lock(oneAtATime());
+        for (const auto& scope : scopes)
+            if (const auto total = Q::hereBytes(scope.vault); total > scope.limit) {
+                (void)freeFirst(reserveOf(engine, scope.vault).parts, total - scope.limit, Q::Why::Size, "the trash was full");
+                meters().erase(scope.vault.value_or(0));
+            }
+
+        auto d = disk();
+        if (!d || !d->low()) return;
+        const auto reserve = reserveOf(engine, std::nullopt);
+        for (std::span<const Part> rest(reserve.parts); d && d->low() && !rest.empty(); d = disk())
+            rest = rest.subspan(freeFirst(rest, d->low_below - d->free, Q::Why::Room, "the disk was low").parts);
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[Trash] Vault {}: the trash's limits were not checked: {}",
+                                       engine.vault ? engine.vault->id : 0u, e.what());
+    }
+}
+
+void requireRoomForSync(const storage::Engine& engine) {
+    if (!engine.vault || !syncReplaces(engine)) return;
+    const auto d = disk();
+    if (!d || !d->low()) return;
+    const auto reserve = room_detail::reserveOf(engine, std::nullopt);
+    if (!reserve.parts.empty() || !reserve.recent) return;
+    throw sync::model::SyncStalled(fmt::format(
+        "waiting for disk space: this server has {} free, and all that is left in the trash is what sync replaced or removed "
+        "within the last hour. Sync goes on when that hour is over, or when there is more space",
+        vh::fs::ops::bytesToSize(d->free)));
+}
+
+uintmax_t makeRoom(const storage::Engine& engine, const uintmax_t needed) {
+    const auto free = engine.freeSpace();
+    if (free >= needed || !engine.vault || !engine.paths) return free;
+    // A quota is the vault's own; without one its disk is every vault's.
+    return room_detail::release(engine, engine.vault->quota ? std::make_optional(engine.vault->id) : std::nullopt, needed,
+                                [&] { return engine.freeSpace(); });
+}
+
+uintmax_t roomFor(const storage::Engine& engine, const uintmax_t needed) {
+    const auto free = engine.freeSpace();
+    if (free >= needed || !engine.vault || !engine.paths) return free;
+    return free + room_detail::reserveOf(engine, engine.vault->quota ? std::make_optional(engine.vault->id) : std::nullopt).bytes;
+}
+
+void makeRoomOnDisk(const storage::Engine& engine, const uintmax_t needed) noexcept {
+    try {
+        if (!engine.vault || !engine.paths || room_detail::diskFree(engine) >= needed) return;
+        room_detail::release(engine, std::nullopt, needed, [&] { return room_detail::diskFree(engine); });
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[Trash] Vault {}: could not make room on the disk: {}", engine.vault->id, e.what());
+    }
+}
+
+}

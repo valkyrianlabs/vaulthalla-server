@@ -938,6 +938,9 @@ export interface WebSocketCommandMap {
   'trash.empty': WsContract['trash.empty']
   'trash.keep.get': WsContract['trash.keep.get']
   'trash.keep.set': WsContract['trash.keep.set']
+  'trash.check': WsContract['trash.check']
+  'trash.server.get': WsContract['trash.server.get']
+  'trash.server.set': WsContract['trash.server.set']
 
   // What stays on the server's disk (S3 vaults).
   'fs.keep.set': WsContract['fs.keep.set']

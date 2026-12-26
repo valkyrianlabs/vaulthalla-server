@@ -33,7 +33,7 @@
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/Content.hpp"
 #include "vault/RemoteFill.hpp"

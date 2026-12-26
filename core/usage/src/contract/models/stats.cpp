@@ -269,7 +269,7 @@ std::vector<WsModel> statsSystemModels() {
         "RetentionStats.cpp to_json).",
         {statsNullable(statsUint("vault_id")).desc("null for the system scope."), str("scope").oneOf({"system", "vault"}),
          str("cleanup_status").oneOf({"healthy", "warning", "overdue", "unknown"}),
-         statsUint("trash_retention_days"), statsUint("sync_event_retention_days"), statsUint("sync_event_max_entries"),
+         statsUint("trash_retention_days"), statsUint("trash_keep_seconds"), statsUint("sync_event_retention_days"), statsUint("sync_event_max_entries"),
          statsUint("audit_log_retention_days"), statsUint("cache_expiry_days"), statsUint("cache_max_size_bytes"),
          statsUint("trashed_files_count"), statsUint("trashed_bytes_total"),
          statsNullable(statsUint("oldest_trashed_age_seconds")), statsUint("trashed_files_past_retention_count"),

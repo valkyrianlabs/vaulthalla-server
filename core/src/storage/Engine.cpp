@@ -29,7 +29,7 @@
 #include "preview/cache/Store.hpp"
 #include "recovery/Store.hpp"
 #include "trash/Hold.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "recovery/local/Versions.hpp"
 #include "db/Transactions.hpp"
 #include "mirror/Contents.hpp"
@@ -383,10 +383,10 @@ namespace vh::storage {
             auto kept = vh::recovery::local::versions::retain(*this, *file, vh::recovery::local::Reason::Delete,
                                                               {.actor = std::nullopt, .upstream = false});
             std::optional<vh::trash::Hold> hold;
-            if (toTrash) hold.emplace(vh::trash::Hold::stage(*this, *file));
+            if (toTrash) hold.emplace(vh::trash::Hold::stage(*this, *file, {.cause = "sync"}));
             vh::db::Transactions::exec("Engine::removeLocally", [&](pqxx::work& txn) {
                 kept.attach(txn);
-                if (hold) hold->trash(txn, vault->owner_id, {.cause = "sync"});
+                if (hold) hold->trash(txn, vault->owner_id);
                 else db::query::fs::File::deleteFile(txn, vault->owner_id, file);
             });
             kept.committed();

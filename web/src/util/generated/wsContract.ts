@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '3644663e5dacda718908b44dcfb2ad8645da861166c6e85fa65544c9ffb0ce1b'
+export const WS_CONTRACT_HASH = '250edfb95b384a14566ed7c38ede962dea9fbc52bd55d34254c647535e63071a'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '3a99d3c8c11ee281e16b21921af34f1ca238229ee514bd043596bc7a4ff13f31'
+export const WS_MODELS_HASH = '19202a251ee03e9a7b1fda98b610af6d1539c8311f65f0e57bb17bb3bb9a66c8'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -772,7 +772,7 @@ export interface WsModels {
   'EncryptionWaiverConfig': { retention_days: number }
   /**
    * auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long the record of a file is kept
-   * that has left the trash. How long it stays in the trash is trash.keep_hours.
+   * that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).
    */
   'FilesTrashedConfig': { retention_days: number }
   /**
@@ -2318,6 +2318,7 @@ export interface WsModels {
     scope: 'system' | 'vault'
     cleanup_status: 'healthy' | 'warning' | 'overdue' | 'unknown'
     trash_retention_days: number
+    trash_keep_seconds: number
     sync_event_retention_days: number
     sync_event_max_entries: number
     audit_log_retention_days: number
@@ -2666,7 +2667,6 @@ export interface WsModels {
     services: WsModels['ServicesConfig']
     stats_snapshots: WsModels['StatsSnapshotsConfig']
     sharing: WsModels['SharingConfig']
-    trash?: WsModels['TrashConfig']
     vaults: WsModels['VaultsConfig']
     email: WsModels['EmailConfig']
     operator_emails: WsModels['OperatorEmailsConfig']
@@ -3331,9 +3331,9 @@ export interface WsModels {
    */
   'TransferHttpConfig': { max_part_bytes: number }
   /**
-   * trash.* (Config.cpp to_json(TrashConfig)).
+   * What a delete or a replacement can undo (ops::trash::toJson(Check)).
    */
-  'TrashConfig': { keep_hours: number }
+  'TrashCheck': { undo: boolean; files: number; too_large: number; low_space: boolean; text: string; seconds: number }
   /**
    * What trash.empty did (ops::trash::toJson(EmptyReport)).
    */
@@ -3351,7 +3351,7 @@ export interface WsModels {
     cause: 'deleted' | 'replaced' | 'sync'
     seconds_left: number | null
     name_in_use: boolean
-    content: 'here' | 'bucket' | 'archived' | 'gone'
+    content: 'here' | 'bucket' | 'archived' | 'managed'
     bucket: string | null
     cost: string | null
     conditions: string[]
@@ -3364,6 +3364,8 @@ export interface WsModels {
     setting_seconds: number | null
     server_seconds: number
     least_seconds: number
+    max_bytes: number | null
+    limit_bytes: number | null
     warning: string | null
     managed_by: string | null
   }
@@ -3375,6 +3377,7 @@ export interface WsModels {
     files: number
     bytes: number
     here_bytes: number
+    bucket_bytes: number
     items: WsModels['TrashItem'][]
     next: number | null
     currency: string | null
@@ -3388,6 +3391,32 @@ export interface WsModels {
     restored: number
     failed: number
     left: number[]
+  }
+  /**
+   * The trash of the whole server (ops::trash::toJson(Server)).
+   */
+  'TrashServer': {
+    keep: string
+    keep_seconds: number
+    max_size: string
+    low_space: string
+    limit_bytes: number | null
+    disk: { size_bytes: number; used_bytes: number; free_bytes: number; low_below_bytes: number; low: boolean } | null
+    files: number
+    bytes: number
+    here_bytes: number
+    bucket_bytes: number
+    vaults: {
+      vault_id: number
+      name: string
+      files: number
+      bytes: number
+      here_bytes: number
+      bucket_bytes: number
+      keep_seconds: number
+      own_time: boolean
+      managed: boolean
+    }[]
   }
   /**
    * The provider account behind an API key (storage::s3::provider::admin::to_json(AccountIdentity)).
@@ -11803,7 +11832,6 @@ export interface WsContract {
       services?: WsPartial<WsModels['ServicesConfig']>
       stats_snapshots?: WsPartial<WsModels['StatsSnapshotsConfig']>
       sharing?: WsPartial<WsModels['SharingConfig']>
-      trash?: WsPartial<WsModels['TrashConfig']>
       vaults?: WsPartial<WsModels['VaultsConfig']>
       email?: WsPartial<WsModels['EmailConfig']>
       operator_emails?: WsPartial<WsModels['OperatorEmailsConfig']>
@@ -12683,6 +12711,14 @@ export interface WsContract {
     response: { subscribed: boolean }
   }
   /**
+   * Before files are deleted or replaced: whether they can be brought back and for how long, in words for the
+   * person who is asked. Files that are too large for the trash are gone at once. Needs Lookup on each path.
+   */
+  'trash.check': {
+    payload: { vault_id: number; paths: string[] }
+    response: { check: WsModels['TrashCheck'] }
+  }
+  /**
    * Deletes files in the trash for good, here and in every bucket of the vault: these ids, or everything the
    * caller may delete (all). Needs Delete at each old path, a confirmation (trash_empty) and a data.destroy
    * step-up. Refused (read_only) on a vault held here as another server's copy.
@@ -12699,13 +12735,14 @@ export interface WsContract {
     response: { keep: WsModels['TrashKeep'] }
   }
   /**
-   * Sets how long a file stays in the vault's trash; seconds null follows the server's setting
-   * (trash.keep_hours). A vault whose sync can replace files (cache, sync) keeps them for at least an hour.
-   * Less time than now needs a confirmation (trash_keep_less) and a data.destroy step-up. Needs the
-   * permission to edit the vault's sync settings.
+   * Sets how long a file stays in the vault's trash (seconds; null follows the server's setting, trash.keep,
+   * as it changes), or how much of this server's disk the vault's trash may take (max_bytes; null: only the
+   * server's limit), one of the two. A vault whose sync can replace files (cache, sync) keeps them for at
+   * least an hour. What ends the time of files needs a confirmation (trash_keep_less) and a data.destroy
+   * step-up. Needs the permission to edit the vault's sync settings.
    */
   'trash.keep.set': {
-    payload: { vault_id: number; seconds: number | null; confirm?: boolean }
+    payload: { vault_id: number; seconds?: number | null; max_bytes?: number | null; confirm?: boolean }
     response: { keep: WsModels['TrashKeep'] }
   }
   /**
@@ -12727,6 +12764,26 @@ export interface WsContract {
   'trash.restore': {
     payload: { vault_id: number; ids: number[] }
     response: { result: WsModels['TrashRestoreResult'] }
+  }
+  /**
+   * The trash of all vaults together beside the disk it is on: how large the disk is, how much of it is used
+   * and free, what the trash takes here and in the buckets, by vault, and the server's settings for it. Needs
+   * the permission to view system statistics.
+   */
+  'trash.server.get': {
+    payload: Record<string, never>
+    response: { server: WsModels['TrashServer'] }
+  }
+  /**
+   * Sets the server's trash.* in config.yaml, without a restart: how long files stay (keep, for every vault
+   * without a time of its own), what the trash of all vaults together may take of the disk (max_size), and
+   * how much of the disk stays free before the trash is emptied early (low_space). It counts for files that
+   * are in the trash already: when some would go, that needs a confirmation (trash_keep_less) and a
+   * data.destroy step-up. Super admins only.
+   */
+  'trash.server.set': {
+    payload: { keep?: string | null; max_size?: string | null; low_space?: string | null; confirm?: boolean }
+    response: { server: WsModels['TrashServer'] }
   }
   /**
    * Turn provider administration off. Refused while an event subscription runs through the key.
@@ -14074,11 +14131,14 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'sync.progress.get',
   'sync.progress.subscribe',
   'sync.progress.unsubscribe',
+  'trash.check',
   'trash.empty',
   'trash.keep.get',
   'trash.keep.set',
   'trash.list',
   'trash.restore',
+  'trash.server.get',
+  'trash.server.set',
   'upstream.admin.disable',
   'upstream.admin.enable',
   'upstream.admin.status',
@@ -14159,6 +14219,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   'storage.vault.update': [{ code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' }],
   'trash.empty': [{ code: 'trash_empty', accept_field: 'confirm' }],
   'trash.keep.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
+  'trash.server.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'upstream.bucket.cleanup': [{ code: 'upstream_cleanup', accept_field: 'confirm_token' }],
   'upstream.bucket.lifecycle.set': [
     { code: 'upstream_destructive_lifecycle', accept_field: 'accept_destructive' },
@@ -14263,6 +14324,7 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'storage.vault.remove': 'data.destroy',
   'trash.empty': 'data.destroy',
   'trash.keep.set': 'data.destroy',
+  'trash.server.set': 'data.destroy',
   'upstream.admin.enable': 'secrets',
   'upstream.bucket.cleanup': 'data.destroy',
   'upstream.bucket.lifecycle.set': 'data.destroy',
@@ -14348,6 +14410,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'trash.empty': 60000,
   'trash.list': 60000,
   'trash.restore': 1800000,
+  'trash.server.get': 60000,
+  'trash.server.set': 60000,
   'upstream.admin.enable': 60000,
   'upstream.admin.status': 60000,
   'upstream.bucket.adopt.preflight': 180000,

@@ -88,7 +88,6 @@ export interface Settings {
   vaults: VaultsSettings
   email: SettingsSection
   operator_emails: SettingsSection
-  trash?: SettingsSection
   auditing: SettingsSection
   logging: SettingsSection
   dev: SettingsSection

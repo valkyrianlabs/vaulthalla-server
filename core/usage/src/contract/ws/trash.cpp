@@ -61,17 +61,58 @@ std::vector<WsCommandUsage> trashCommands() {
 
     out.push_back({
         .command = "trash.keep.set",
-        .description = "Sets how long a file stays in the vault's trash; seconds null follows the server's setting "
-                       "(trash.keep_hours). A vault whose sync can replace files (cache, sync) keeps them for at least an hour. "
-                       "Less time than now needs a confirmation (trash_keep_less) and a data.destroy step-up. Needs the "
-                       "permission to edit the vault's sync settings.",
-        .payload = {vaultId(), uinteger("seconds").nullable().max(31536000).gen(gen::intRange(3600, 31536000)).desc("0: no trash."), confirm()},
+        .description = "Sets how long a file stays in the vault's trash (seconds; null follows the server's setting, trash.keep, "
+                       "as it changes), or how much of this server's disk the vault's trash may take (max_bytes; null: only the "
+                       "server's limit), one of the two. A vault whose sync can replace files (cache, sync) keeps them for at "
+                       "least an hour. What ends the time of files needs a confirmation (trash_keep_less) and a data.destroy "
+                       "step-up. Needs the permission to edit the vault's sync settings.",
+        .payload = {vaultId(), uinteger("seconds").opt().nullable().max(31536000).gen(gen::intRange(3600, 31536000)).desc("0: no trash."),
+                    uinteger("max_bytes").opt().nullable(), confirm()},
         .response = {object("keep", "TrashKeep")},
         .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized", "read_only"},
         .confirmations = {{.code = "trash_keep_less",
                            .accept_field = "confirm",
-                           .description = "Says what the shorter time means for the vault's files."}},
+                           .description = "Says what the lower setting means for the vault's files, and how many go."}},
         .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "trash.check",
+        .description = "Before files are deleted or replaced: whether they can be brought back and for how long, in words for the "
+                       "person who is asked. Files that are too large for the trash are gone at once. Needs Lookup on each path.",
+        .payload = {vaultId(), strArray("paths").gen(gen::path("/{a}{a}{a}{9}")).desc("Files and folders.")},
+        .response = {object("check", "TrashCheck")},
+        .refusal_codes = opsRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "trash.server.get",
+        .description = "The trash of all vaults together beside the disk it is on: how large the disk is, how much of it is used and "
+                       "free, what the trash takes here and in the buckets, by vault, and the server's settings for it. Needs the "
+                       "permission to view system statistics.",
+        .payload = {},
+        .response = {object("server", "TrashServer")},
+        .refusal_codes = opsRefusals(),
+        .client_timeout = 60s,
+    });
+
+    out.push_back({
+        .command = "trash.server.set",
+        .description = "Sets the server's trash.* in config.yaml, without a restart: how long files stay (keep, for every vault "
+                       "without a time of its own), what the trash of all vaults together may take of the disk (max_size), and how "
+                       "much of the disk stays free before the trash is emptied early (low_space). It counts for files that are in "
+                       "the trash already: when some would go, that needs a confirmation (trash_keep_less) and a data.destroy "
+                       "step-up. Super admins only.",
+        .payload = {str("keep").opt().nullable().desc("90m, 2h, 7d or off."),
+                    str("max_size").opt().nullable().desc("A share of the disk (5%), a size (200GB) or off."),
+                    str("low_space").opt().nullable().desc("A share of the disk (10%) or a size (50GB)."), confirm()},
+        .response = {object("server", "TrashServer")},
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .confirmations = {{.code = "trash_keep_less",
+                           .accept_field = "confirm",
+                           .description = "Says how many files go with the next sync, and how much that is."}},
+        .client_timeout = 60s,
     });
 
     return out;

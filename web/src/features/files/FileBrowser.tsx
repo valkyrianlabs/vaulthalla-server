@@ -183,7 +183,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
   const remove = useCallback(
     async (targets: Entry[]) => {
       if (!targets.length) return
-      const undo = (await source.trashText?.()) ?? ''
+      const undo = (await source.trashText?.(targets.map(t => t.path))) ?? ''
       const ok = await confirm({
         title: targets.length === 1 ? `Delete “${targets[0].name}”?` : `Delete ${targets.length} items?`,
         description: targets.some(t => t.kind === 'dir') ? `Folders are deleted with everything inside them. ${undo}` : undo,

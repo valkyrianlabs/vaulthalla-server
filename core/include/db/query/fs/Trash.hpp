@@ -28,12 +28,12 @@ public:
     [[nodiscard]] static std::vector<Row> emptied(uint32_t vaultId);            // and not gone yet
     [[nodiscard]] static Row get(uint32_t id);                                  // as it is, gone rows too
 
-    enum class Why { Time, Person, Room, Superseded };
+    enum class Why { Time, Person, Room, Size, Superseded, Missing };
     [[nodiscard]] static std::string_view code(Why why);
     // Ends the wait of what has waited `keepSeconds`. How many.
     static uint64_t endDue(uint32_t vaultId, int64_t keepSeconds);
-    // Ends the wait of what nobody holds: a file with content, not a byte of it here, in a vault without a bucket.
-    static void endWithoutContent(uint32_t vaultId);
+    // Ends the wait of what nobody holds: a file with content, not a byte of it here, in a vault without a bucket. How many.
+    static uint64_t endWithoutContent(uint32_t vaultId);
     // Of many saves of one file in an hour, only the first and the last stay (thin_trashed_saves): the ones that go now.
     [[nodiscard]] static std::vector<uint32_t> thin(pqxx::work& txn, uint32_t vaultId, const std::string& path);
     // Every file that waits gets its full time again (a deleted vault that is restored).
@@ -71,12 +71,15 @@ public:
     [[nodiscard]] static std::optional<unsigned int> bringBack(pqxx::work& txn, const vh::fs::model::file::Trashed& row,
                                                                const Place& place);
 
-    // What waits with content here, of one vault or of all that are this server's own, the longest waiting first.
+    // What waits with content here, of one vault or of all, the longest waiting first.
     struct Held {
         uint32_t id{}, vault_id{};
         int64_t blob_id{};
+        std::string storage_name;           // the content's file (recovery::store::blobPath)
         uint64_t bytes{};                   // of the content here, sealed
         bool shared{false};                 // a snapshot or an earlier version keeps that content too
+        bool by_sync{false};                // sync took the file away or put another in its place, no person did
+        std::string role;                   // of a linked server's vault held here: mirror | orphaned. Else ""
         int64_t age_seconds{};
     };
     [[nodiscard]] static std::vector<Held> heldHere(std::optional<uint32_t> vaultId);
@@ -86,13 +89,30 @@ public:
         uint64_t here_bytes{};              // of its content on this disk that nothing else keeps, sealed
     };
     [[nodiscard]] static Usage usage(uint32_t vaultId);
+    // here_bytes alone, of one vault or of all.
+    [[nodiscard]] static uint64_t hereBytes(std::optional<uint32_t> vaultId);
+
+    // What a time of `keepSeconds` would end now, in one vault.
+    [[nodiscard]] static Usage olderThan(uint32_t vaultId, int64_t keepSeconds);
+    // The live files at or below these paths, and those of them with more than `above` bytes, the largest first.
+    struct Files {
+        uint64_t files{}, bytes{};
+        std::vector<uint32_t> large;        // at most 100
+        uint64_t larger{};                  // how many there are
+    };
+    [[nodiscard]] static Files filesAt(uint32_t vaultId, const std::vector<std::string>& paths, uint64_t above);
 
     // The names of accounts that trashed files; accounts that are gone aren't in it.
     [[nodiscard]] static std::map<uint32_t, std::string> accountNames(const std::vector<uint32_t>& ids);
 
-    // vault_recovery_policy.trash_keep_seconds.
-    [[nodiscard]] static std::optional<int64_t> keepSetting(uint32_t vaultId);
-    static void setKeep(uint32_t vaultId, std::optional<int64_t> seconds, std::optional<uint32_t> by);
+    // A vault's own settings (vault_recovery_policy).
+    struct Setting {
+        std::optional<int64_t> keep_seconds;
+        std::optional<uint64_t> max_bytes;
+        bool operator==(const Setting&) const = default;
+    };
+    [[nodiscard]] static Setting setting(uint32_t vaultId);
+    static void setSetting(uint32_t vaultId, const Setting& setting, std::optional<uint32_t> by);
 };
 
 }

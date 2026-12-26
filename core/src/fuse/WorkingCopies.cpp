@@ -28,7 +28,7 @@
 #include "vault/model/Vault.hpp"
 #include "db/Transactions.hpp"
 #include "recovery/local/Versions.hpp"
-#include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 
 #include <paths.h>
 

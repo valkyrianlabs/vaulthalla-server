@@ -511,6 +511,9 @@ void Handler::registerSettingsHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("trash.empty", &handler::Trash::empty);
     r->registerPayload("trash.keep.get", &handler::Trash::keepGet);
     r->registerPayload("trash.keep.set", &handler::Trash::keepSet);
+    r->registerPayload("trash.check", &handler::Trash::check);
+    r->registerSessionOnlyHandler("trash.server.get", &handler::Trash::serverGet);
+    r->registerPayload("trash.server.set", &handler::Trash::serverSet);
     r->registerPayload("health.findings.list", &handler::Health::findingsList);
     r->registerPayload("health.finding.acknowledge", &handler::Health::findingAcknowledge);
     r->registerPayload("health.finding.silence", &handler::Health::findingSilence);

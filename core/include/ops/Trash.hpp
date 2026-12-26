@@ -18,10 +18,12 @@
 //   list       Lookup on the file. Others are left out without a word
 //   restore    + Write at its old path, and Touch for each folder that has to be made again
 //   empty      + Delete on the file; a data.destroy step-up, and the caller's confirmation
-//   keep       see it: what reads the vault's sync settings (sync.config.view). Set it: sync.config.edit; less time than now
-//              takes a confirmation and the step-up too, as it can end the wait of files that are there
+//   check      Lookup on what is asked about
+//   keep       see it: what reads the vault's sync settings (sync.config.view). Set it: sync.config.edit; less time or room
+//              than now takes a confirmation and the step-up too, as it can end the wait of files that are there
+//   server     see it: admin.stats.view. Set it: super admins, with the same confirmation
 // On a vault held here as another server's copy, only list and keep's reading work: that server is in charge of its trash.
-// Audited trash.restore, trash.empty and trash.keep.set.
+// Audited trash.restore, trash.empty, trash.keep.set and trash.server.set.
 namespace vh::ops::trash {
 
 inline constexpr const char* EMPTY_CONFIRM = "trash_empty";     // NeedsConfirmation codes
@@ -33,15 +35,62 @@ inline constexpr unsigned int kMaxRestoreSeconds = 20;
 
 struct Keep {
     int64_t seconds{};                      // how long a file stays; 0: the vault has no trash
-    std::optional<int64_t> setting{};       // the vault's own; none: it follows config.yaml's trash.keep_hours
+    std::optional<int64_t> setting{};       // the vault's own; none: it follows config.yaml's trash.keep, as it changes
     int64_t server_seconds{};
     int64_t least_seconds{};                // less can't be set here (cache and sync: an hour)
+    std::optional<uint64_t> max_bytes{};    // what the vault's trash may take of the disk, of its own setting
+    std::optional<uint64_t> limit_bytes{};  // the lower of that and the server's limit for all vaults together; none: no limit
     std::string warning{};                  // what this time means for the vault's files, when it is less than a day
     std::optional<std::string> managed_by{};// another server is in charge of the vault, and of its trash
 };
 [[nodiscard]] Keep keep(const Actor& actor, uint32_t vaultId);
 // nullopt: as the server's setting. Invalid outside [least_seconds, 8760 hours].
 Keep setKeep(const Actor& actor, uint32_t vaultId, std::optional<int64_t> seconds, bool confirm = false);
+// nullopt: only the server's limit.
+Keep setMaxBytes(const Actor& actor, uint32_t vaultId, std::optional<uint64_t> bytes, bool confirm = false);
+
+// Before a delete or a replacement: what can be undone of it, in one or two sentences a person is asked with.
+struct Check {
+    bool undo{true};                        // whether anything of it can be brought back
+    uint64_t files{};                       // how many files these are
+    uint64_t too_large{};                   // of them larger than the trash may be, which are gone at once
+    bool low_space{false};                  // the disk is low: files may leave the trash early
+    std::string text{};
+    int64_t seconds{};                      // how long they wait
+};
+[[nodiscard]] Check check(const Actor& actor, uint32_t vaultId, const std::vector<std::string>& paths);
+
+// The trash of the whole server, beside the disk it is on.
+struct Server {
+    std::string keep{}, max_size{}, low_space{};    // config.yaml trash.*
+    int64_t keep_seconds{};
+    std::optional<uint64_t> limit_bytes{};          // max_size of this disk; none: no limit
+    struct DiskSpace {
+        uint64_t size_bytes{}, used_bytes{}, free_bytes{};
+        uint64_t low_below_bytes{};
+        bool low{};
+    };
+    std::optional<DiskSpace> disk{};                // none: it doesn't say
+    uint64_t files{}, bytes{};
+    uint64_t here_bytes{};                          // of the disk: used_bytes has them in it
+    uint64_t bucket_bytes{};                        // in all buckets, which bill them
+    struct Vault {
+        uint32_t id{};
+        std::string name{};
+        uint64_t files{}, bytes{}, here_bytes{}, bucket_bytes{};
+        int64_t keep_seconds{};
+        bool own{};                                 // a time of its own
+        bool managed{};                             // held here as another server's copy, which decides
+    };
+    std::vector<Vault> vaults{};                    // those with something in it, the largest here first
+};
+[[nodiscard]] Server server(const Actor& actor);
+struct ServerChange {
+    std::optional<std::string> keep{}, max_size{}, low_space{};     // as config.yaml has them; none: as it is
+    bool confirm{false};
+};
+// Saves it in config.yaml; it counts at once, also for what is in the trash.
+Server setServer(const Actor& actor, const ServerChange& change);
 
 struct Item {
     uint32_t id{};
@@ -52,7 +101,7 @@ struct Item {
     std::string cause{};                            // deleted | replaced | sync
     std::optional<int64_t> seconds_left{};          // none: this server doesn't end it (another one's vault)
     bool name_in_use{false};                        // it comes back beside the file that has its name now
-    // Where its content is: here (free) | bucket | archived | gone.
+    // Where its content is: here (free) | bucket | archived | managed (the server in charge of the vault has it).
     std::string content{};
     std::optional<std::string> bucket{};
     std::optional<std::string> cost{};              // of downloading it, list price, when it has to be
@@ -63,6 +112,7 @@ struct Listing {
     Keep keep{};
     uint64_t files{}, bytes{};                      // everything in the trash the caller may see (and that matches)
     uint64_t here_bytes{};                          // what the vault's trash takes of this disk, whoever may see it
+    uint64_t bucket_bytes{};                        // and of its buckets, which bill it
     std::vector<Item> items{};                      // the newest first
     std::optional<uint32_t> next{};                 // more: list again before this id
     std::string currency{};                         // of the costs
@@ -103,6 +153,8 @@ struct EmptyReport {
 EmptyReport empty(const Actor& actor, uint32_t vaultId, const EmptyAsk& ask);
 
 [[nodiscard]] nlohmann::json toJson(const Keep& keep);
+[[nodiscard]] nlohmann::json toJson(const Check& check);
+[[nodiscard]] nlohmann::json toJson(const Server& server);
 [[nodiscard]] nlohmann::json toJson(const Listing& listing);
 [[nodiscard]] nlohmann::json toJson(const RestoreReport& report);
 [[nodiscard]] nlohmann::json toJson(const EmptyReport& report);

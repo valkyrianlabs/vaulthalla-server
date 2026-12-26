@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { causeText, contentText, deletedText, keepChoices, keepText, leftText } from './trash.ts'
+import { causeText, contentText, keepChoices, keepText, keepValue, leftText } from './trash.ts'
 
 test('time left is rounded down and never negative', () => {
   assert.equal(leftText(null), null)
@@ -19,10 +19,9 @@ test('a keep time reads in its own unit', () => {
   assert.equal(keepText(7 * 86400), '7 days')
 })
 
-test('what the question before deleting promises', () => {
-  assert.match(deletedText({ seconds: 86400, managed_by: null }), /for 24 hours/)
-  assert.match(deletedText({ seconds: 0, managed_by: null }), /can’t be undone/)
-  assert.match(deletedText({ seconds: 86400, managed_by: 'north' }), /in charge/)
+test('a keep time as config.yaml has it', () => {
+  for (const [seconds, value] of [[0, 'off'], [5400, '90m'], [7200, '2h'], [86400, '24h'], [7 * 86400, '7d']] as const)
+    assert.equal(keepValue(seconds), value)
 })
 
 test('who took a file away', () => {
@@ -38,13 +37,13 @@ test('what a restore takes', () => {
     'Only in the bucket “main”: restoring downloads it, about $0.12',
   )
   assert.match(contentText({ content: 'archived', bucket: 'main', cost: null }) ?? '', /before it opens/)
-  assert.equal(contentText({ content: 'gone', bucket: null, cost: null }), 'Its content is gone')
+  assert.equal(contentText({ content: 'managed', bucket: null, cost: null }), 'Its content is with the server in charge of this vault')
 })
 
 test('a vault whose sync replaces files can’t go below an hour', () => {
-  const keep = { seconds: 86400, setting_seconds: null, server_seconds: 86400, least_seconds: 3600, warning: null, managed_by: null }
+  const keep = { seconds: 86400, setting_seconds: null, server_seconds: 86400, max_bytes: null, limit_bytes: null, least_seconds: 3600, warning: null, managed_by: null }
   assert.equal(keepChoices(keep)[0].label, '1 hour')
-  assert.equal(keepChoices({ ...keep, least_seconds: 0 })[0].label, 'No trash')
+  assert.equal(keepChoices({ ...keep, max_bytes: null, limit_bytes: null, least_seconds: 0 })[0].label, 'No trash')
   const own = keepChoices({ ...keep, setting_seconds: 5400 })
   assert.deepEqual(own.slice(0, 2).map(c => c.label), ['1 hour', '90 minutes'])
 })

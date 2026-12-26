@@ -9,6 +9,7 @@ test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1
 
 const HOUR = 3600
 const DAY = 24 * HOUR
+const GIB = 1024 ** 3
 const EDITOR = ['admin.vaults.self.edit', 'admin.vaults.self.view']
 const iso = (secondsAgo: number) => new Date((NOW - secondsAgo) * 1000).toISOString()
 
@@ -40,7 +41,21 @@ const vault = {
 const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
   const state = {
     items,
-    keep: { seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, warning: null, managed_by: null, ...keepOver } as Record<string, unknown>,
+    keep: {
+      seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, max_bytes: null, limit_bytes: 200 * GIB, warning: null,
+      managed_by: null, ...keepOver,
+    } as Record<string, unknown>,
+    check: 'Deleted files can be restored from the trash for 24 hours.',
+    whole: {
+      keep: '24h', keep_seconds: DAY, max_size: '5%', low_space: '10%', limit_bytes: 200 * GIB,
+      disk: { size_bytes: 4000 * GIB, used_bytes: 2600 * GIB, free_bytes: 1400 * GIB, low_below_bytes: 400 * GIB, low: false },
+      files: 214, bytes: 96 * GIB, here_bytes: 61 * GIB, bucket_bytes: 48 * GIB,
+      vaults: [
+        { vault_id: 5, name: 'Family', files: 180, bytes: 80 * GIB, here_bytes: 45 * GIB, bucket_bytes: 48 * GIB, keep_seconds: DAY, own_time: false, managed: false },
+        { vault_id: 6, name: 'Scans', files: 30, bytes: 14 * GIB, here_bytes: 14 * GIB, bucket_bytes: 0, keep_seconds: 7 * DAY, own_time: true, managed: false },
+        { vault_id: 9, name: 'Studio copy', files: 4, bytes: 2 * GIB, here_bytes: 2 * GIB, bucket_bytes: 0, keep_seconds: DAY, own_time: false, managed: true },
+      ],
+    } as Record<string, unknown> & { vaults: Record<string, unknown>[] },
     files: ['notes.txt'],
   }
   const answer = (frame: Frame): Answer | undefined => {
@@ -66,6 +81,7 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
           data: {
             trash: {
               keep: state.keep, files: state.items.length, bytes: state.items.reduce((n, i) => n + i.size_bytes, 0), here_bytes: 0,
+              bucket_bytes: 0,
               items: state.items, next: null, currency: 'USD', unpriced: null,
             },
           },
@@ -94,9 +110,24 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
         state.items = state.items.filter(i => !ids.includes(i.id))
         return { data: { result: { files: gone.length, bytes: 0, kept: 0 } } }
       }
+      case 'trash.check':
+        return { data: { check: { undo: true, files: 1, too_large: 0, low_space: false, seconds: DAY, text: state.check } } }
+      case 'trash.server.get':
+        return { data: { server: state.whole } }
+      case 'trash.server.set':
+        if (p.keep && !p.confirm)
+          return { error: 'Files will stay in the trash for 2 hours instead of 24 hours, in every vault without a time of its own. 171 files (74 GB) have been in it for longer, and go with the next sync. That can\'t be undone.', code: 'trash_keep_less' }
+        state.whole = { ...state.whole, keep: String(p.keep ?? state.whole.keep), keep_seconds: p.keep === '2h' ? 2 * HOUR : state.whole.keep_seconds, max_size: String(p.max_size ?? state.whole.max_size) }
+        return { data: { server: state.whole } }
+      case 'settings.get':
+        return { data: { settings: {} } }
       case 'trash.keep.get':
         return { data: { keep: state.keep } }
       case 'trash.keep.set':
+        if ('max_bytes' in p) {
+          state.keep = { ...state.keep, max_bytes: p.max_bytes, limit_bytes: p.max_bytes ?? 200 * GIB }
+          return { data: { keep: state.keep } }
+        }
         if (p.seconds !== null && Number(p.seconds) < Number(state.keep.seconds) && !p.confirm)
           return { error: 'Files that have waited longer than 1 hour go with the next sync.', code: 'trash_keep_less' }
         state.keep = { ...state.keep, setting_seconds: p.seconds, seconds: p.seconds ?? DAY, warning: p.seconds === HOUR ? 'A deleted file can be restored for 1 hour only.' : null }
@@ -172,7 +203,7 @@ test('several are deleted for good only after the daemon’s own question', asyn
   expect(sent.filter(f => f.command === 'trash.empty' && f.payload?.confirm).length).toBe(1)
 })
 
-test('deleting in Files says how long it can be undone, and with no trash that it can’t', async ({ page }) => {
+test('deleting in Files says in the server’s words what can be undone', async ({ page }) => {
   const s = server([])
   await open(page, s)
   const file = page.getByRole('option').filter({ hasText: 'notes.txt' })
@@ -181,10 +212,11 @@ test('deleting in Files says how long it can be undone, and with no trash that i
   await expect(page.getByRole('dialog')).toContainText('can be restored from the trash for 24 hours')
   await shot(page, '04-delete')
   await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click()
-  s.state.keep = { ...s.state.keep, seconds: 0 }
+  s.state.check = 'notes.txt (12 GB) is too large for the trash (8 GB), so this can’t be undone.'
   await file.click({ button: 'right' })
   await page.getByRole('menuitem', { name: /^Delete/ }).click()
-  await expect(page.getByRole('dialog')).toContainText('can’t be undone')
+  await expect(page.getByRole('dialog')).toContainText('too large for the trash (8 GB), so this can’t be undone')
+  await shot(page, '06-too-large')
   await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click()
   await page.getByRole('button', { name: 'Trash' }).click()
   await expect(row(page, 'notes.txt')).toBeVisible()
@@ -209,7 +241,7 @@ test('the vault’s time: longer at once, shorter after a question, never under 
   await expect(page.getByText('Trash setting saved')).toBeVisible()
   expect(s.state.keep.setting_seconds).toBe(7 * DAY)
   await select.selectOption({ label: '1 hour' })
-  const question = page.getByRole('dialog', { name: 'Keep files in the trash for less time?' })
+  const question = page.getByRole('dialog', { name: 'Keep less in the trash?' })
   await question.getByRole('button', { name: 'Cancel' }).click()
   await expect(select).toHaveValue(String(7 * DAY))
   await select.selectOption({ label: '1 hour' })
@@ -218,4 +250,51 @@ test('the vault’s time: longer at once, shorter after a question, never under 
   await page.locator('#trash').scrollIntoViewIfNeeded()
   await shot(page, '05-setting')
   expect(count(sent, 'trash.keep.set')).toBe(4)
+  await page.getByLabel('At most, in GB').fill('20')
+  await page.locator('#trash').getByRole('button', { name: 'Save' }).click()
+  await expect(page.locator('#trash')).toContainText('can take 20.0 GB')
+  expect(sent.filter(f => f.command === 'trash.keep.set').at(-1)?.payload).toEqual({ vault_id: 5, max_bytes: 20 * GIB, confirm: false })
+})
+
+const openServer = async (page: Page, s: ReturnType<typeof server>, path: string, superAdmin: true | string[] = true) => {
+  const sent = await scriptWs(page, command => command !== 'auth.refresh', s.answer, { superAdmin })
+  await page.goto(path)
+  return sent
+}
+
+test('the server’s setting says how much goes before it changes', async ({ page }) => {
+  const s = server([])
+  const sent = await openServer(page, s, '/settings')
+  const panel = page.getByTestId('server-trash-settings')
+  await expect(panel).toContainText('200 GB now')
+  await panel.getByLabel('Keep files for').selectOption({ label: '2 hours' })
+  await panel.getByRole('button', { name: 'Save the trash settings' }).click()
+  const question = page.getByRole('dialog', { name: 'Keep less in the trash?' })
+  await expect(question).toContainText('171 files (74 GB)')
+  await shot(page, '07-server-question')
+  await question.getByRole('button', { name: 'Change' }).click()
+  await expect(page.getByText('Trash settings saved')).toBeVisible()
+  expect(sent.filter(f => f.command === 'trash.server.set').at(-1)?.payload).toEqual({ keep: '2h', max_size: null, low_space: null, confirm: true })
+  await expect(panel.getByLabel('Keep files for')).toHaveValue(String(2 * HOUR))
+  await shot(page, '08-server-setting')
+})
+
+test('storage shows the trash as a figure of its own, with a button to empty it', async ({ page }) => {
+  const s = server(full())
+  const sent = await openServer(page, s, '/health/storage', ['admin.stats.view', ...EDITOR])
+  const panel = page.getByTestId('server-trash')
+  await expect(panel).toContainText('of 3.91 TB')
+  await expect(panel).toContainText('61.0 GB')
+  await expect(panel).toContainText('your provider bills it')
+  await expect(panel.getByRole('button', { name: 'Empty the trash of Studio copy' })).toHaveCount(0)
+  await panel.scrollIntoViewIfNeeded()
+  await shot(page, '09-storage')
+  await panel.getByRole('button', { name: 'Empty the trash of Family' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete for good' }).click()
+  await expect(page.getByText('Deleted 4 files for good')).toBeVisible()
+  expect(sent.filter(f => f.command === 'trash.empty').at(-1)?.payload).toEqual({ vault_id: 5, all: true, confirm: true })
+  s.state.whole = { ...s.state.whole, disk: { size_bytes: 4000 * GIB, used_bytes: 3962 * GIB, free_bytes: 38 * GIB, low_below_bytes: 400 * GIB, low: true } }
+  await page.reload()
+  await expect(panel).toContainText('This server is low on disk space: 38.0 GB free')
+  await shot(page, '10-storage-low')
 })

@@ -328,6 +328,7 @@ void Local::newEvent() {
 void Local::processFutures() {
     std::size_t failed = 0;
     std::vector<std::string> failures;
+    std::string waitsFor;
     futureOutcomes.assign(futures.size(), false);
     for (std::size_t i = 0; i < futures.size(); ++i) {
         auto& f = futures[i];
@@ -341,6 +342,8 @@ void Local::processFutures() {
             } else {
                 futureOutcomes[i] = true;
             }
+        } catch (const SyncStalled& e) {
+            waitsFor = e.what();
         } catch (const std::exception& e) {
             ++failed;
             failures.emplace_back(e.what());
@@ -350,6 +353,11 @@ void Local::processFutures() {
         }
     }
     futures.clear();
+    // What waits (for room in the trash) isn't done and no failure: the next pass plans it again.
+    if (!waitsFor.empty() && event && event->status != Event::Status::ERROR) {
+        event->status = Event::Status::STALLED;
+        event->stall_reason = waitsFor;
+    }
     if (failed == 0) return;
 
     // The request budget ran out: the operations it refused are simply not done (they are planned again next

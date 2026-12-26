@@ -44,6 +44,8 @@ export interface SectionDef {
   warning?: string
   // Managed on another page.
   managedAt?: { href: string; label: string }
+  // Edited by a control of its own that saves by itself: not in the settings document.
+  panel?: true
   // Keys of the section a dedicated control on this page edits (not shown as generic fields).
   hiddenKeys?: string[]
   fields: FieldDef[]
@@ -523,15 +525,9 @@ export const SECTIONS: SectionDef[] = [
   {
     key: 'trash',
     label: 'Trash',
-    description: 'How long deleted and replaced files can be brought back.',
-    fields: [
-      {
-        key: 'keep_hours',
-        label: 'Keep files for',
-        type: int('hours', 1),
-        hint: 'In every vault without a time of its own, on this server and in its buckets. On a nearly full disk the oldest files go sooner, though none within its first hour.',
-      },
-    ],
+    description: 'How long deleted and replaced files can be brought back, and how much of the disk they may take.',
+    panel: true,
+    fields: [],
   },
   {
     key: 'auditing',

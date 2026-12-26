@@ -4,7 +4,9 @@ import React, { useId, useState } from 'react'
 import { api } from '@/lib/session'
 import { invalidate, queryClient, useWs, wsKey } from '@/lib/query'
 import { isWsError } from '@/lib/ws/errors'
-import { Field, Select } from '@/components/ui/Field'
+import { Button } from '@/components/ui/Button'
+import { Field, Input, Select } from '@/components/ui/Field'
+import { formatBytes } from '@/lib/format'
 import { Panel } from '@/components/ui/Panel'
 import { InlineError } from '@/components/ui/State'
 import { Spinner } from '@/components/ui/Spinner'
@@ -15,6 +17,7 @@ import { confirmed } from '@/features/trash/confirmed'
 import { keepChoices, keepText, type TrashKeep } from '@/models/trash'
 
 const SERVER = 'server'
+const GIB = 1024 ** 3
 
 // Vault settings → Trash (lazy): how long a deleted or replaced file stays. ops::trash::setKeep decides who may change it
 // and asks before files get less time than now.
@@ -45,18 +48,20 @@ const Body = ({ vaultId, keep }: { vaultId: number; keep: TrashKeep }) => {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
   const own = keep.setting_seconds ?? null
+  const ownSize = keep.max_bytes ? String(Number((keep.max_bytes / GIB).toFixed(3))) : ''
+  const [size, setSize] = useState(ownSize)
+  const sizeChanged = size.trim() !== ownSize
+  const sizeValid = !size.trim() || Number(size) >= 0.001
 
-  const save = async (value: string) => {
-    const seconds = value === SERVER ? null : Number(value)
-    if (seconds === own) return
+  const save = async (change: { seconds: number | null } | { max_bytes: number | null }) => {
     setBusy(true)
     setError(null)
     try {
       const saved = await confirmed(
         'trash_keep_less',
-        { title: 'Keep files in the trash for less time?', confirmLabel: 'Change' },
+        { title: 'Keep less in the trash?', confirmLabel: 'Change' },
         async confirm => {
-          const answer = await api.send('trash.keep.set', { vault_id: vaultId, seconds, confirm })
+          const answer = await api.send('trash.keep.set', { vault_id: vaultId, ...change, confirm })
           queryClient.setQueryData(wsKey('trash.keep.get', { vault_id: vaultId }), answer)
         },
       )
@@ -79,9 +84,12 @@ const Body = ({ vaultId, keep }: { vaultId: number; keep: TrashKeep }) => {
         hint={
           keep.least_seconds > 0 ?
             `At least ${keepText(keep.least_seconds)} in this vault, because syncing with its bucket can replace files too.`
-          : 'On a nearly full disk the oldest files go sooner, though none within its first hour.'
+          : 'When the disk is low or the trash is full, the oldest files go sooner.'
         }>
-        <Select id={id} value={own === null ? SERVER : String(own)} disabled={busy} onChange={e => void save(e.target.value)}>
+        <Select id={id} value={own === null ? SERVER : String(own)} disabled={busy} onChange={e => {
+            const seconds = e.target.value === SERVER ? null : Number(e.target.value)
+            if (seconds !== own) void save({ seconds })
+          }}>
           <option value={SERVER}>The server’s setting ({keepText(keep.server_seconds)})</option>
           {keepChoices(keep).map(c => (
             <option key={c.seconds} value={c.seconds}>
@@ -90,6 +98,36 @@ const Body = ({ vaultId, keep }: { vaultId: number; keep: TrashKeep }) => {
           ))}
         </Select>
       </Field>
+      <form
+        className="flex items-end gap-2"
+        onSubmit={e => {
+          e.preventDefault()
+          void save({ max_bytes: size.trim() ? Math.round(Number(size) * GIB) : null })
+        }}>
+        <Field
+          className="flex-1"
+          label="At most, in GB"
+          htmlFor={`${id}-size`}
+          hint={
+            keep.limit_bytes ?
+              `The trash of this vault can take ${formatBytes(keep.limit_bytes)} of this server now. The oldest files go first, and a larger file isn’t kept.`
+            : 'Empty: only the server’s limit for all vaults together.'
+          }>
+          <Input
+            id={`${id}-size`}
+            inputMode="decimal"
+            placeholder="The server’s limit"
+            value={size}
+            disabled={busy}
+            onChange={e => setSize(e.target.value)}
+          />
+        </Field>
+        {sizeChanged ?
+          <Button type="submit" size="sm" variant="secondary" loading={busy} disabled={!sizeValid}>
+            Save
+          </Button>
+        : null}
+      </form>
       {keep.warning ?
         <Notice tone="warn" icon={TriangleExclamationIcon} role="note">
           {keep.warning}

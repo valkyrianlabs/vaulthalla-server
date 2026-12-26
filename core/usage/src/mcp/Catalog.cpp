@@ -83,6 +83,7 @@ const std::vector<Exclusion>& exclusions() {
         {{"health", "unsilence"}, kHealthReason},
         {{"trash", "empty"}, "the trash is what brings back a file an agent deleted by mistake: a human empties it"},
         {{"trash", "keep"}, "how long a deleted file can be brought back is decided by a human"},
+        {{"trash", "server"}, "how long deleted files can be brought back on this server is decided by a human"},
         {{"secrets", "export"}, kKeysReason},
         {{"secrets", "update"}, "internal secrets are changed by the operator, never by an agent"},
         {{"secrets", "master", "rotate"}, kMasterReason},
