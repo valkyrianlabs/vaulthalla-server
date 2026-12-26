@@ -150,7 +150,16 @@ void Manager::tryRehydrate(const std::shared_ptr<Session>& session) {
         );
 
         rotateRefreshToken(session);
+        return;
     }
+
+    // Ending a sign-in revokes its row, then ends the sockets it finds. A socket that read the row before that and was
+    // cached after it was in neither: now that it can be found, the row says whether it still may be signed in.
+    const auto jti = humanRefreshJti(session);
+    const auto row = jti ? db::query::auth::RefreshToken::get(*jti) : nullptr;
+    if (row && !row->revoked) return;
+    invalidate(session);
+    throw std::runtime_error("the sign-in ended during the handshake");
 }
 
 namespace {
@@ -633,6 +642,15 @@ bool Manager::expireIfIdle(const std::shared_ptr<Session>& session) {
     return true;
 }
 
+std::size_t Manager::signOut(const std::shared_ptr<Session>& session) {
+    if (!session) return 0;
+    const auto user = session->user;
+    const auto jti = humanRefreshJti(session);
+    invalidate(session);  // revokes the row, so nothing can rehydrate from it while the other sockets are ended
+    if (!user || !jti) return 0;
+    return endSessionsWithRefreshJti(user->id, *jti, session);
+}
+
 std::size_t Manager::endSessionsWithRefreshJti(const uint32_t userId, const std::string& jti,
                                                const std::shared_ptr<Session>& caller) {
     if (jti.empty()) return 0;
@@ -646,7 +664,12 @@ std::size_t Manager::endSessionsWithRefreshJti(const uint32_t userId, const std:
         targets.push_back(indexed);
 
     for (const auto& session : targets) {
-        invalidate(session);
+        // Its row is revoked already: one that fails to invalidate is closed all the same, and the rest still end.
+        try {
+            invalidate(session);
+        } catch (const std::exception& e) {
+            log::Registry::ws()->error("[session::Manager] Could not invalidate session {}: {}", session->uuid, e.what());
+        }
         // The socket ends now; the caller's own (revoking its own session) after its reply has gone out.
         if (session == caller) session->closeAfterReply();
         else session->close();

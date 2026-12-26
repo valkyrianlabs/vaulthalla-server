@@ -20,6 +20,8 @@ public:
     // `slot`: the server's websocket_server.max_connections slot, held by the session until it closes.
     void accept(boost::asio::ip::tcp::socket&& socket, const std::shared_ptr<protocols::ws::Router>& router,
                 std::unique_ptr<protocols::ws::ConnectionSlot> slot);
+    // Signs a new socket in from its refresh cookie, or gives it a fresh refresh token. Throws (the handshake is
+    // refused) when that sign-in ended while it was being checked.
     void tryRehydrate(const std::shared_ptr<protocols::ws::Session>& session);
 
     // Signs the socket's session in: inserts its refresh token's row once, with how the sign-in was proven (aal, amr,
@@ -50,6 +52,12 @@ public:
     // The MFA policy against a signed-in web session's row (#354; assurance::enforce): when the row is below it, the
     // row is revoked, the session invalidated, and this says so. Devices and share sessions are not checked here.
     bool endIfBelowPolicy(const std::shared_ptr<protocols::ws::Session>& session);
+
+    // auth.logout: the sign-in ends, not just the tab that asked. Every tab of a browser holds the same refresh token, so
+    // its row is revoked first and then every live socket holding it is ended (invalidated, closed). `session` itself is
+    // invalidated and stays open for its answer. Other sign-ins of the account (another browser, a paired device) are
+    // not touched. Returns how many other sockets ended.
+    std::size_t signOut(const std::shared_ptr<protocols::ws::Session>& session);
 
     // auth.sessions.revoke: ends every live socket of `userId` that holds refresh token `jti` (invalidated, closed;
     // `caller` after its reply). The row itself is revoked by the caller first. Returns how many sessions ended.

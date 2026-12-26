@@ -188,11 +188,12 @@ json Auth::revokeSessions(const json &payload, const std::shared_ptr<Session> &s
 
 json Auth::logout(const std::shared_ptr<Session> &session) {
     if (session && session->mfa().pendingKind()) vh::auth::mfa::signin::end(session, "signed_out");
+    // Every tab of this browser shares the sign-in, so it ends in all of them.
+    const auto otherTabs = runtime::Deps::get().sessionManager->signOut(session);
     if (session && session->user)
         audit::record({.action = "auth.logout", .actor_id = session->user->id, .actor = session->user->name(),
-                       .details = {{"ip", session->ipAddress}}},
+                       .details = {{"ip", session->ipAddress}, {"sockets_closed", otherTabs}}},
                       "[auth] " + session->user->name() + " signed out");
-    runtime::Deps::get().sessionManager->invalidate(session);
     return {};
 }
 
