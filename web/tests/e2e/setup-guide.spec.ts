@@ -46,6 +46,9 @@ const guideServer = (over: Partial<Guide> = {}) => {
         guide.question = (p.question as string | undefined) ?? guide.question
         return { data: state() }
       case 'setup.guide.answer':
+        if (p.question === 'trash' && p.choice === 'hours_2' && !p.confirm)
+          return { error: 'Files will stay in the trash for 2 hours instead of 24 hours. 3 files (12MB) have been in it for longer, and go with the next sync.',
+            code: 'trash_keep_less' }
         set(questions.find(q => q.id === p.question)!, String(p.choice), p.value as string | undefined)
         if (guide.status !== 'finished') guide.status = 'started'
         guide.question = String(p.question)
@@ -73,11 +76,13 @@ test('a new server leads to the guide once, and it goes on where it was left', a
   const { answers } = await start(page)
   await page.goto('/files')
   await expect(page).toHaveURL(/\/setup/)
-  await expect(title(page)).toHaveText('How long can a deleted vault be brought back?')
+  await expect(title(page)).toHaveText('How long should deleted files be kept?')
   await expect(page.getByRole('radio', { name: /One day/ })).toBeChecked()
+  await next(page)
+  await expect(title(page)).toHaveText('How long can a deleted vault be brought back?')
   await page.getByText('One week', { exact: true }).click()
   await next(page)
-  expect(answers()).toEqual([expect.objectContaining({ question: 'deleted_vaults', choice: 'week' })])
+  expect(answers()).toEqual([expect.objectContaining({ question: 'trash', choice: 'day' }), expect.objectContaining({ question: 'deleted_vaults', choice: 'week' })])
   await expect(title(page)).toHaveText('Who needs a second step to sign in?')
   await next(page)
 
@@ -93,12 +98,27 @@ test('back shows the answer, and going on again saves nothing twice', async ({ p
   const { answers } = await start(page)
   await page.goto('/setup')
   await next(page)
-  await expect(title(page)).toHaveText('Who needs a second step to sign in?')
+  await expect(title(page)).toHaveText('How long can a deleted vault be brought back?')
   await page.getByRole('button', { name: 'Back' }).click()
   await expect(page.getByRole('radio', { name: /One day/ })).toBeChecked()
   await next(page)
-  await expect(title(page)).toHaveText('Who needs a second step to sign in?')
+  await expect(title(page)).toHaveText('How long can a deleted vault be brought back?')
   expect(answers()).toHaveLength(1)
+})
+
+test('a shorter time in the trash says what goes, and is saved only after a yes', async ({ page }) => {
+  const { answers } = await start(page)
+  await page.goto('/setup?at=trash')
+  await page.getByText('2 hours', { exact: true }).click()
+  await next(page)
+  const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
+  await expect(dialog).toContainText('3 files (12MB) have been in it for longer')
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await expect(title(page)).toHaveText('How long should deleted files be kept?')
+  await next(page)
+  await dialog.getByRole('button', { name: 'Change' }).click()
+  await expect(title(page)).toHaveText('How long can a deleted vault be brought back?')
+  expect(answers().at(-1)).toEqual(expect.objectContaining({ question: 'trash', choice: 'hours_2', confirm: true }))
 })
 
 test('recommended settings fill in the rest and leave the keys open', async ({ page }) => {
@@ -160,7 +180,7 @@ test('fits a phone', async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 })
   await start(page)
   await page.goto('/setup')
-  await expect(page.getByText('0 of 13 answered')).toBeVisible()
+  await expect(page.getByText('0 of 14 answered')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Finish later' })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375)
 })

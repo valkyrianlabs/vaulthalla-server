@@ -8,6 +8,7 @@
 #include "ops/MasterSecrets.hpp"
 #include "ops/Pricing.hpp"
 #include "ops/Recovery.hpp"
+#include "ops/Trash.hpp"
 #include "ops/VaultKeys.hpp"
 #include "rbac/identities/User.hpp"
 #include "vault/model/Vault.hpp"
@@ -76,7 +77,9 @@ std::string guideAmount(std::string decimal) {
 
 Situation guideNow(const Actor& actor, const std::optional<std::string>& origin) {
     Situation now;
+    const auto trash = vh::config::Registry::trash(true);   // an edit of the file by hand counts
     now.config = vh::config::Registry::get();
+    now.config.trash = trash;
     now.passkey_host = now.config.auth.webauthn.rp_id;
     if (now.passkey_host.empty() && origin) now.passkey_host = passkeyHost(*origin);
 #ifdef __APPLE__
@@ -129,6 +132,12 @@ void guideWarnAbove(const Actor& actor, const std::optional<std::string>& amount
     (void)pricing::upsertPolicy(actor, spec);
 }
 
+void setGuideTrash(const Actor& actor, const Question& q, const std::string& choice, const bool confirm) {
+    Config next;
+    q.set(next, choice);
+    (void)trash::setServer(actor, {.keep = vh::config::keepTimeToString(next.trash.keep), .confirm = confirm});
+}
+
 void setGuidePasskeys(Config& c, const std::string& choice, const std::string& host, const std::optional<std::string>& origin) {
     auto& w = c.auth.webauthn;
     if (choice == "no") {
@@ -172,6 +181,8 @@ json answer(const Actor& actor, const Answer& a) {
         throw Conflict(now.vaults ? "add the bucket to the vault first" : "create the vault first");
     } else if (isSet || q.id == "vault" || q.id == "keys") {
         // Nothing to change. How the keys get backed up is not a setting: the answer only says it was read.
+    } else if (q.id == "trash") {
+        setGuideTrash(actor, q, a.choice, a.confirm);
     } else if (q.set) {
         (void)config::saveGuideSettings(actor, q.id, [&](Config& c) { q.set(c, a.choice); });
     } else if (q.id == "passkeys") {
@@ -206,10 +217,13 @@ json useRecommended(const Actor& actor, const std::optional<std::string>& origin
         const auto change = recommendedChange(q, now);
         // What stays counts as decided when it is one of the choices.
         if (const auto kept = change.value_or(current(q, now).first); !kept.empty()) answers[q.id] = kept;
-        if (!change || (!q.set && q.id != "passkeys")) continue;
+        if (!change || q.id == "trash" || (!q.set && q.id != "passkeys")) continue;
         settings.push_back(&q);
         names += (names.empty() ? "" : ",") + q.id;
     }
+    // Only ever longer than it was, so nothing goes. First: what still needs an approval stops here, before anything is saved.
+    if (const auto& q = question("trash"); !answered(q, progress, now) && recommendedChange(q, now))
+        setGuideTrash(actor, q, q.recommended, false);
     // One save, one confirmation.
     if (!settings.empty())
         (void)config::saveGuideSettings(actor, names, [&](Config& c) {

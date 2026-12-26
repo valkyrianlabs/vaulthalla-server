@@ -139,6 +139,12 @@ Config withSettings(const nlohmann::json& settings) {
     return next;
 }
 
+// Less time takes something away for good: vaults deleted from now on, and at once the older part of the audit trail.
+bool guideKeepsLess(const Config& was, const Config& next) {
+    return next.vaults.retention_window < was.vaults.retention_window ||
+           next.auditing.trail.retention_days < was.auditing.trail.retention_days;
+}
+
 // `restartGateway`: restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands).
 // `trash`: the only one that changes trash.*; everybody else keeps what config.yaml has, also after an edit by hand.
 Config commit(Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
@@ -391,7 +397,7 @@ Config saveGuideSettings(const Actor& actor, const std::string& questions, const
     validateSettings(nlohmann::json(next));
     // The address passkeys belong to comes from the client: a device doesn't get to choose it on its session alone.
     const bool passkeysChange = was.auth.webauthn.rp_id != next.auth.webauthn.rp_id || was.auth.webauthn.origins != next.auth.webauthn.origins;
-    if (!passkeysChange && auth::mfa::policy::weakenings(was.auth, next.auth).empty())
+    if (!passkeysChange && !guideKeepsLess(was, next) && auth::mfa::policy::weakenings(was.auth, next.auth).empty())
         auth::stepup::requireForSetupGuide();
     else
         auth::stepup::require(auth::stepup::Family::Settings);

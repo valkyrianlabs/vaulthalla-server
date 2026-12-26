@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 import { QueryState } from '@/components/ui/State'
 import { CheckIcon } from '@/components/ui/icons'
+import { confirmed } from '@/features/trash/confirmed'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import {
   allQuestions, answeredIn, initialChoice, isAmount, needsSaving, neighbour, startAt, stepOf, SUMMARY,
@@ -112,14 +113,17 @@ const QuestionCard = ({ guide, question, onSaved, onGo, onLeave }: {
         await api.send('storage.vault.add', { name: vaultName.trim(), type: 'local' })
         await invalidate('storage.vault.list', 'stats.system.storage')
       }
-      const answer = await api.send('setup.guide.answer', {
-        question: question.id,
-        choice,
-        ...(asksAmount ? { value: amount } : {}),
-        ...guidePayload(),
+      const saved = await confirmed('trash_keep_less', { title: 'Keep less in the trash?', confirmLabel: 'Change' }, async confirm => {
+        const answer = await api.send('setup.guide.answer', {
+          question: question.id,
+          choice,
+          ...(asksAmount ? { value: amount } : {}),
+          ...guidePayload(),
+          ...(confirm ? { confirm } : {}),
+        })
+        onSaved(answer.guide)
       })
-      onSaved(answer.guide)
-      onGo(next)
+      if (saved) onGo(next)
     } catch (e) {
       setError(errorMessage(e))
     } finally {
@@ -383,7 +387,7 @@ export const SetupGuidePage = () => {
   const saved = (guide: Guide) => {
     queryClient.setQueryData(wsKey('setup.guide.get', payload), { guide })
     // The pages that show the same settings; Settings never reads them again by itself.
-    void invalidate('settings.get', 'pricing.source.get', 'pricing.status', 'pricing.budget.policy.list')
+    void invalidate('settings.get', 'trash.server.get', 'pricing.source.get', 'pricing.status', 'pricing.budget.policy.list')
   }
   // Read again on coming back to the page: keys get backed up and vaults change elsewhere.
   const query = useWs('setup.guide.get', payload, { staleTime: 0, refetchOnWindowFocus: true })

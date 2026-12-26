@@ -223,7 +223,7 @@ void requireForEmailSettings();
 
 // setup.guide.answer and setup.guide.recommended: the same for the setup guide's own settings and no others
 // (ops::config::saveGuideSettings holds the list), target setup.guide.answer. Never an answer that weakens the sign-in
-// policy or changes passkeys: those ask require(Settings) instead.
+// policy, changes passkeys, or keeps deleted vaults or the audit trail for less time: those ask require(Settings) instead.
 void requireForSetupGuide();
 
 // What `user` can answer a step-up of `family` with on a web session: "webauthn" (a usable passkey and passkeys

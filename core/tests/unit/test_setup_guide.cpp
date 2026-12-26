@@ -209,6 +209,7 @@ TEST(SetupGuide, AFreshConfigIsWhatTheGuideRecommends) {
 
 TEST(SetupGuide, RecommendedNeverLowersAProtection) {
     guide::Situation strict;
+    strict.config.trash.keep = std::chrono::days(30);
     strict.config.vaults.retention_window = std::chrono::days(30);
     strict.config.auth.mfa.policy = "all";
     strict.config.auth.webauthn.rp_id = "old.example.com";
@@ -227,9 +228,11 @@ TEST(SetupGuide, RecommendedNeverLowersAProtection) {
     for (const auto& q : guide::questions()) EXPECT_FALSE(guide::recommendedChange(q, strict)) << q.id;
 
     guide::Situation loose;
+    loose.config.trash.keep = std::chrono::seconds(0);
     loose.config.vaults.retention_window = std::chrono::minutes(5);
     loose.config.auth.mfa.policy = "optional";
     loose.config.services.connection_lifecycle_manager.idle_timeout_minutes = 0;
+    EXPECT_EQ(guide::recommendedChange(guide::question("trash"), loose), "day");
     EXPECT_EQ(guide::recommendedChange(guide::question("deleted_vaults"), loose), "day");
     EXPECT_EQ(guide::recommendedChange(guide::question("second_step"), loose), "admins");
     EXPECT_EQ(guide::recommendedChange(guide::question("idle"), loose), "minutes_30");
@@ -323,11 +326,12 @@ TEST(SetupGuide, TheVaultQuestionKnowsTheVaultThatIsThere) {
 TEST(SetupGuide, AValueOfItsOwnIsAnsweredAndStays) {
     guide::Situation now;
     now.vaults = 2;
+    now.config.trash.keep = std::chrono::hours(12);
     now.config.vaults.retention_window = std::chrono::hours(6);
     now.config.caching.max_size_mb = 5000;
     now.config.services.connection_lifecycle_manager.idle_timeout_minutes = 45;
     now.config.auditing.trail.retention_days = std::chrono::days(400);
-    for (const auto* id : {"deleted_vaults", "previews", "idle", "history", "versions"}) {
+    for (const auto* id : {"trash", "deleted_vaults", "previews", "idle", "history", "versions"}) {
         SCOPED_TRACE(id);
         const auto& q = guide::question(id);
         EXPECT_TRUE(guide::answered(q, {}, now));

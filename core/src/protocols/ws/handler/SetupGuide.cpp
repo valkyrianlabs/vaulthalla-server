@@ -21,6 +21,13 @@ std::optional<std::string> guideText(const json& payload, const char* key) {
     return it->get<std::string>();
 }
 
+bool guideConfirmed(const json& payload) {
+    const auto it = payload.find("confirm");
+    if (it == payload.end() || it->is_null()) return false;
+    if (!it->is_boolean()) throw vh::ops::Invalid("confirm must be true or false");
+    return it->get<bool>();
+}
+
 std::string guideRequired(const json& payload, const char* key) {
     auto value = guideText(payload, key);
     if (!value) throw vh::ops::Invalid(std::string(key) + " is required");
@@ -39,7 +46,8 @@ json SetupGuide::answer(const json& payload, const std::shared_ptr<Session>& ses
     return {{"guide", guide::answer(session->user, {.question = guideRequired(payload, "question"),
                                                     .choice = guideRequired(payload, "choice"),
                                                     .value = guideText(payload, "value"),
-                                                    .origin = guideText(payload, "origin")})}};
+                                                    .origin = guideText(payload, "origin"),
+                                                    .confirm = guideConfirmed(payload)})}};
 }
 
 json SetupGuide::recommended(const json& payload, const std::shared_ptr<Session>& session) {

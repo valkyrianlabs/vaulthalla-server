@@ -34,6 +34,28 @@ std::string guideTime(const std::chrono::seconds time) {
     return say(time.count(), "second");
 }
 
+Question guideTrash() {
+    // Written through ops::trash::setServer, which asks first when files that are in the trash would go.
+    Question q{.id = "trash", .step = "deleted", .name = "Deleted files",
+               .title = "How long should deleted files be kept?",
+               .text = "When someone deletes or replaces a file, the old one waits in the trash first. Until it’s gone from there, "
+                       "you can bring it back.",
+               .keep_in_mind = "When the trash is full or the disk runs low, the oldest files go first, even before their time is "
+                               "up. If a vault’s sync can replace files, it keeps them for at least an hour.",
+               .applies = "Works at once, also for what is in the trash already",
+               .keys = {"trash.keep"},
+               .choices = {{"hours_2", "2 hours", "For a quick undo. Takes up the least room.", "2 hours"},
+                           {"day", "One day", "Enough to notice most mistakes.", "One day"},
+                           {"week", "One week", "For mistakes you notice late.", "One week"},
+                           {"off", "Don’t keep them", "Nobody can bring them back, not even you.", "Not kept"}},
+               .recommended = "day"};
+    guideValues<std::chrono::seconds>(q, {{"hours_2", 2h}, {"day", 24h}, {"week", 24h * 7}, {"off", 0s}},
+                                      [](Config& c) -> auto& { return c.trash.keep; });
+    q.other = [](const Config& c) { return guideTime(c.trash.keep); };
+    q.careful = [](const Config& c) { return c.trash.keep >= 24h; };
+    return q;
+}
+
 Question guideDeletedVaults() {
     Question q{.id = "deleted_vaults", .step = "deleted", .name = "Deleted vaults",
                .title = "How long can a deleted vault be brought back?",
@@ -262,13 +284,16 @@ Question guideVersions() {
 
 const std::vector<Step>& steps() {
     static const std::vector<Step> all{
-        {"deleted", "When something is deleted", {}},
+        {"deleted", "When something is deleted",
+         {{"How much of the disk the trash may take is under Settings. A vault can have a time of its own.",
+           {"trash.max_size", "trash.low_space"}}}},
         {"access", "Who can get in",
          {{"After a sign-in with a recovery code, sensitive changes wait 24 hours.", {"auth.mfa.recovery_cooldown_hours"}},
           {"Any vault can ask again who you are before it opens.", {"auth.identity_check.all_vaults"}}}},
         {"space", "Cost and disk space",
          {{"Statistics are kept for up to a year.", {"stats_snapshots.retention_days", "stats_snapshots.rollup_1h_retention_days"}},
-          {"Log files take 1 GB at most.", {"auditing.audit_log.max_retained_logs_size"}}}},
+          {"Log files take 1 GB at most.", {"auditing.audit_log.max_retained_logs_size"}},
+          {"The server always keeps some of its disk free. When there is less, it takes no new files.", {"disk.keep_free"}}}},
         {"vault", "Your first vault",
          {{"A vault has no size limit until you set one in its settings.", {}},
           {"Opening a file that is only in the bucket downloads all of it, and the provider bills that.", {"preview.media.remote"}}}},
@@ -281,8 +306,8 @@ const std::vector<Step>& steps() {
 
 const std::vector<Question>& questions() {
     static const std::vector<Question> all{
-        guideDeletedVaults(), guideSecondStep(), guidePasskeys(), guideIdle(),    guideDesktop(), guideLinks(), guidePrices(),
-        guideCostWarning(),   guidePreviews(),   guideHistory(),  guideVault(),   guideKeys(),    guideVersions(),
+        guideTrash(),  guideDeletedVaults(), guideSecondStep(), guidePasskeys(), guideIdle(),  guideDesktop(), guideLinks(),
+        guidePrices(), guideCostWarning(),   guidePreviews(),   guideHistory(),  guideVault(), guideKeys(),    guideVersions(),
     };
     return all;
 }

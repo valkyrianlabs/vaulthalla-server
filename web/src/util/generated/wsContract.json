@@ -92215,7 +92215,13 @@
       "auth": "human",
       "client_timeout_ms": 15000,
       "command": "setup.guide.answer",
-      "confirmations": [],
+      "confirmations": [
+        {
+          "accept_field": "confirm",
+          "code": "trash_keep_less",
+          "description": "The trash question: says how many files in the trash go with the next sync, and how much that is."
+        }
+      ],
       "description": "Save one answer of the setup guide and return the guide. Changes only the setting the question is about. Super admins only.",
       "effect": "write",
       "input": "payload",
@@ -92266,6 +92272,15 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "The person confirmed.",
+          "name": "confirm",
+          "required": false,
+          "types": [
+            "boolean",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
@@ -92275,7 +92290,8 @@
         "conflict",
         "unauthorized",
         "step_up_required",
-        "recovery_cooldown"
+        "recovery_cooldown",
+        "trash_keep_less"
       ],
       "refusal_kinds": [
         "denied",
@@ -106635,5 +106651,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "f49d31c3d858521ee8b5d75e8ed94fde52ba48e20e5017f795b75b22ea24e4a0"
+  "ws_hash": "ca5b1b32cf72c9aee273d27d8bdf04b0b36a5193e3f4afb0ef175542e618dfae"
 }

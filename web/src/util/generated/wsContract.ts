@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'f49d31c3d858521ee8b5d75e8ed94fde52ba48e20e5017f795b75b22ea24e4a0'
+export const WS_CONTRACT_HASH = 'ca5b1b32cf72c9aee273d27d8bdf04b0b36a5193e3f4afb0ef175542e618dfae'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '4445b988808b01b1dd2137d3ebab9147a6c12451076e78cdd1f287b5683761ca'
@@ -11907,7 +11907,13 @@ export interface WsContract {
    * Super admins only.
    */
   'setup.guide.answer': {
-    payload: { question: string; choice: string; value?: string | null; origin?: string | null }
+    payload: {
+      question: string
+      choice: string
+      value?: string | null
+      origin?: string | null
+      confirm?: boolean | null
+    }
     response: { guide: WsModels['SetupGuide'] }
   }
   /**
@@ -14311,6 +14317,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   's3.gateway.upstreamProfiles.update': [
     { code: 'upstream_profile_versioning', accept_field: 'accept_versioning' },
   ],
+  'setup.guide.answer': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'storage.vault.add': [
     { code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' },
     { code: 'upstream_adoption', accept_field: 'provision.accept_adoption' },

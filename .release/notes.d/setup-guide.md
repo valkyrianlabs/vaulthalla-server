@@ -2,7 +2,7 @@
 
 ### A new server asks what it should know
 
-The first super admin who signs in to a new server is led through a short guide: 13 questions about deleted vaults, who can
+The first super admin who signs in to a new server is led through a short guide: 14 questions about deleted files and vaults, who can
 get in, cost and disk space, the first vault, and what happens if the server breaks. Each one says what the setting does,
 what is set now, what is recommended, and what people often don't expect.
 
@@ -19,6 +19,6 @@ with your own settings chosen. Later you find it under **Settings → Open the s
 ### A paired Mac can save the guide's answers
 
 A super admin's Mac, paired with full access and connected directly, can answer the guide without an approval in the web
-console. This covers the guide's settings and nothing else. Asking fewer people for a second step at sign-in, changing
-anything about passkeys, and letting Vaulthalla Desktop connect from other computers still need one. Each change is in the audit trail
-as `setup.guide.change`, with the device it came from.
+console. This covers the guide's settings and nothing else. Keeping deleted vaults or the history for less time, asking
+fewer people for a second step at sign-in, changing anything about passkeys or how long the trash keeps files, and letting
+Vaulthalla Desktop connect from other computers still need one. Each change is in the audit trail as `setup.guide.change`, with the device it came from.

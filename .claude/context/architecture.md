@@ -1349,7 +1349,8 @@ offer still waits it out), audited the same way; every other keys/data.destroy t
 `settings` satisfied; a new `email.resend.endpoint` still asks `settings`, since the stored key is sent there. Capability
 `email.settings.device`; any saved email change is audited `email.settings.change`. Fourth, `stepup::requireForSetupGuide`: the setup guide's
 settings and no others (`ops::config::saveGuideSettings` refuses a change outside `setup_guide::isGuideKey`), same gate and
-audit, plus `setup.guide.change`; an answer with `mfa::policy::weakenings` or any passkey change asks `settings`, the device port `device.trust`.
+audit, plus `setup.guide.change`; an answer with `mfa::policy::weakenings`, any passkey change, or less time for deleted vaults or the audit trail asks `settings`, the device port `device.trust`.
+The trash question saves through `ops::trash::setServer`: its confirmation and step-up, on a device too.
 A device's
 `vault.keys.export` needs no step-up for a vault its live, unsuspended key-backup grant names (`ops::backup_grants::covering`,
 #362, below); anything else is the keys step-up. Web: a grant on

@@ -50,9 +50,13 @@ std::vector<WsCommandUsage> setupGuideCommands() {
         .payload = {str("question").gen(gen::constant("idle")).desc("A question's id."),
                     str("choice").gen(gen::constant("minutes_30")).desc("One of its choices' ids."),
                     str("value").opt().nullable().desc("cost_warning: the amount a month in US dollars (\"10\")."),
-                    setupGuideOrigin()},
+                    setupGuideOrigin(), boolean("confirm").opt().nullable().desc("The person confirmed.")},
         .response = {object("guide", "SetupGuide")},
         .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .confirmations = {{.code = "trash_keep_less",
+                           .accept_field = "confirm",
+                           .description = "The trash question: says how many files in the trash go with the next sync, and how much "
+                                          "that is."}},
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({

@@ -15,7 +15,8 @@
 
 // The first-time setup guide: what a new administrator should have decided, one question at a time. One list, on the
 // server, read by the web console, Vaulthalla Desktop and `vh`: texts, choices, what is recommended and what is set now.
-// An answer is saved at once and changes only the setting it is about (ops::config::saveGuideSettings). Super admins only.
+// An answer is saved at once and changes only the setting it is about (ops::config::saveGuideSettings, or the operation
+// that owns the setting). Super admins only.
 //
 // Every key of config.yaml is sorted: a question, one line (facts), or the reference documentation only
 // (core/tests/unit/test_setup_guide.cpp fails on a key nobody sorted).
@@ -117,6 +118,8 @@ struct Answer {
     std::optional<std::string> value{};
     // The console's own address ("https://files.example.com"), which passkeys need; absent on any other surface.
     std::optional<std::string> origin{};
+    // trash: files that are in it go sooner than they would (NeedsConfirmation says how many).
+    bool confirm{false};
 };
 
 // The whole guide as JSON (the contract's setup.guide.get). Nothing changes.

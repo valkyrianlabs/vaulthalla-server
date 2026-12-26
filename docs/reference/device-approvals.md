@@ -33,11 +33,11 @@ so only the account's permissions decide, with no approval:
   sent there, and so does every other setting, including the same email settings through `settings.update`. A client finds
   this behind the capability `email.settings.device`;
 - the answers of the [setup guide](/getting-started/web-console#setup-guide) (`setup.guide.answer`,
-  `setup.guide.recommended`), for an account that may change settings: how long a deleted vault can be restored, the idle
-  sign-out, who may open links, the space for previews, how long the history is kept, and a second step for more people.
-  The recovery cooldown holds them back. A second step for fewer people, any change to passkeys, and letting Desktop
-  connect from other computers still need an approval. The same settings through `settings.update` do too. A scoped device can't use the guide at all.
-  Capability `setup.guide`.
+  `setup.guide.recommended`), for an account that may change settings: the idle sign-out, who may open links, the space
+  for previews, a second step for more people, and more time for deleted vaults and for the history. The recovery cooldown
+  holds them back. Less time for deleted vaults or the history, a second step for fewer people, any change to passkeys or
+  to how long the trash keeps files, and letting Desktop connect from other computers still need an approval. The same
+  settings through `settings.update` do too. A scoped device can't use the guide at all. Capability `setup.guide`.
 
 Each such operation is audited as `auth.stepup.grant` with `method: device_session`. For anything else a command on a
 paired device's session answers `step_up_required` with `methods` saying how this device can get it approved:

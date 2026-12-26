@@ -46,7 +46,7 @@ TEST(SetupGuideShell, WalksTheQuestionsInOrder) {
 
 TEST(SetupGuideShell, GoesOnWhereItWasLeft) {
     EXPECT_EQ(shown::startAt(newServer({.status = "later", .question = "idle"})), "idle");
-    EXPECT_EQ(shown::startAt(newServer({.status = "later", .question = "deleted_vaults", .answers = {{"deleted_vaults", "day"}}})),
+    EXPECT_EQ(shown::startAt(newServer({.status = "later", .question = "trash", .answers = {{"trash", "day"}}})),
               guide::questions()[1].id);
     EXPECT_EQ(shown::startAt(newServer({.status = "finished"})), "");
 }

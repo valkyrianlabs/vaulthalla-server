@@ -89,7 +89,15 @@ CommandResult handleGuide(const CommandCall& call) {
             guideOps::Answer answer{.question = at, .choice = input.choice};
             // The amount can be wrong or new even where the choice stays.
             const bool saves = guideView::needsSaving(question, input.choice) || (at == "cost_warning" && input.choice == "on");
-            if (saves && completeGuideAnswer(call, question, answer)) guide = guideOps::answer(call.user, answer);
+            if (saves && completeGuideAnswer(call, question, answer)) {
+                try {
+                    guide = guideOps::answer(call.user, answer);
+                } catch (const ops::NeedsConfirmation& e) {
+                    if (!call.io->confirm(std::string(e.what()) + " Go on? [y/N]", false)) continue;
+                    answer.confirm = true;
+                    guide = guideOps::answer(call.user, answer);
+                }
+            }
             at = guideView::after(guide, at);
         } catch (const ops::Error& e) {
             call.io->print("Not saved: " + std::string(e.what()) + "\n");

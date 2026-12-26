@@ -128,6 +128,48 @@ TEST_F(SetupGuideDb, AnswersAreSavedOneByOneAndThePlaceIsKept) {
     EXPECT_EQ(status(other).at("status"), "finished") << "changing an answer later doesn't start it over";
 }
 
+// The trash's own operation saves it: less than now is confirmed, and the caller's step-up is the trash's.
+TEST_F(SetupGuideDb, TheTrashAsksBeforeItKeepsLess) {
+    const auto admin = newUser("super_admin");
+    const auto web = console(admin);
+    const auto longer = reply(web, "trash", "week");
+    ASSERT_TRUE(longer.ok) << longer.code << " " << longer.message;
+    EXPECT_EQ(onDisk().trash.keep, std::chrono::days(7));
+    EXPECT_EQ(audited(admin, "trash.server.set"), 1);
+    EXPECT_EQ(longer.data.at("guide").at("steps")[0].at("questions")[0].at("current"), "week");
+
+    const auto less = reply(web, "trash", "hours_2");
+    EXPECT_EQ(less.code, "trash_keep_less");
+    EXPECT_NE(less.message.find("2 hours instead of 7 days"), std::string::npos) << less.message;
+    EXPECT_EQ(reply(web, "trash", "hours_2", {{"confirm", "yes"}}).code, "invalid");
+    EXPECT_EQ(reply(web, "trash", "hours_2", {{"confirm", true}}).code, "step_up_required");
+    EXPECT_EQ(onDisk().trash.keep, std::chrono::days(7));
+    web->stepUp().addGrant(grantFor(web, stepup::Family::DataDestroy, "trash.server.set"));
+    ASSERT_TRUE(reply(web, "trash", "hours_2", {{"confirm", true}}).ok);
+    EXPECT_EQ(onDisk().trash.keep, std::chrono::hours(2));
+
+    // An edit by hand counts, and an answer to another question leaves it alone.
+    auto text = vh::config::file::read(paths::configPath);
+    const std::string was = "keep: 2h";
+    ASSERT_NE(text.find(was), std::string::npos);
+    const auto written = std::filesystem::last_write_time(paths::configPath);
+    std::ofstream(paths::configPath) << text.replace(text.find(was), was.size(), "keep: off");
+    std::filesystem::last_write_time(paths::configPath, written + std::chrono::seconds(1));
+    ASSERT_TRUE(reply(web, "idle", "minutes_15").ok);
+    EXPECT_EQ(onDisk().trash.keep.count(), 0);
+
+    // A Mac answers with an approval here, also for a longer time. "Recommended" stops there before it saves anything.
+    const auto mac = pairedDevice(admin);
+    EXPECT_EQ(reply(mac.session, "trash", "day").code, "step_up_required");
+    db::Transactions::exec("setup guide test", [](pqxx::work& txn) { txn.exec("UPDATE setup_guide SET answers = '{}'"); });
+    const auto idle = vh::config::file::read(paths::configPath);
+    EXPECT_EQ(run(mac.session, [&] { return h::SetupGuide::recommended(json::object(), mac.session); }).code, "step_up_required");
+    EXPECT_EQ(vh::config::file::read(paths::configPath), idle);
+    mac.session->close();
+    ASSERT_TRUE(run(web, [&] { return h::SetupGuide::recommended(json::object(), web); }).ok);
+    EXPECT_EQ(onDisk().trash.keep, std::chrono::hours(24));
+}
+
 TEST_F(SetupGuideDb, WhatIsKeptOutsideTheFile) {
     const auto admin = newUser("super_admin");
     const auto web = console(admin);
@@ -222,6 +264,19 @@ TEST_F(SetupGuideDb, AMacSavesTheGuidesSettingsAndNothingElse) {
     EXPECT_EQ(onDisk().auth.mfa.policy, "all");
     EXPECT_EQ(onDisk().auth.webauthn.rp_id, "files.example.com");
     EXPECT_FALSE(onDisk().device_server.remote);
+
+    // More time is only saved. Less takes something away for good, and with the trail also the traces of who did it.
+    cfg = vh::config::Registry::get();
+    cfg.auditing.trail.retention_days = std::chrono::days(365);
+    vh::config::Registry::save(cfg);
+    ASSERT_TRUE(reply(mac.session, "deleted_vaults", "week").ok);
+    ASSERT_TRUE(reply(mac.session, "history", "years_6").ok);
+    EXPECT_EQ(onDisk().vaults.retention_window, std::chrono::days(7));
+    EXPECT_EQ(onDisk().auditing.trail.retention_days, std::chrono::days(2190));
+    EXPECT_EQ(reply(mac.session, "deleted_vaults", "day").code, "step_up_required");
+    EXPECT_EQ(reply(mac.session, "history", "year_1").code, "step_up_required");
+    EXPECT_EQ(onDisk().vaults.retention_window, std::chrono::days(7));
+    EXPECT_EQ(onDisk().auditing.trail.retention_days, std::chrono::days(2190));
 
     // The door is the guide's: the same setting through settings.update asks as before.
     const auto direct = run(mac.session, [&] {
