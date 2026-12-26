@@ -46,7 +46,7 @@ Email-validated links need [operator email](/admin/operator-emails) set up first
 | Access mode | Public, or email-validated | See [Share Types](#share-types). |
 | Preset or role | **Browse & download**, **Download only**, **Upload dropbox**, or a custom role | See [Presets](#presets). |
 | Recipients | The addresses allowed to open an email-validated link | Not used by public links. |
-| Expiry | A date after which the link stops working | Set in the console's share dialog. |
+| Stops working | A date and time, or never | The share dialog starts with 30 days from now. Move the date, or clear it for a link that works until you revoke it. Links made through the share API without a date never end. |
 | Download limit (`max_downloads`) | A number of downloads | Set through the share API only; the console's dialog sets an expiry but no download limit. See [Download Counting And Limits](#download-counting-and-limits). |
 | Upload limits | Maximum upload size, file count, MIME types and extensions | Checked when an upload begins. Share uploads only create files; they never replace an existing one. |
 

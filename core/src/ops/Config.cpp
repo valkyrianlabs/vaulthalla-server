@@ -10,6 +10,7 @@
 #include "email/providers/SesProvider.hpp"
 #include "notifications/AccountSecurity.hpp"
 
+#include "config/File.hpp"
 #include "config/Registry.hpp"
 #include "db/query/s3/Gateway.hpp"
 #include "email/Message.hpp"
@@ -128,6 +129,14 @@ void validateEmail(const Config& cfg) {
         throw Invalid("operator_emails.alerting.min_severity must be info, warning, or critical");
 }
 
+// The settings document applied to the current configuration. It doesn't carry everything (lockbox, mount, secrets, cloud
+// and several vaults groups are missing), and what it doesn't name stays as it is.
+Config withSettings(const nlohmann::json& settings) {
+    auto next = vh::config::Registry::get();
+    settings.get_to(next);
+    return next;
+}
+
 // `restartGateway`: restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands).
 Config commit(const Config& next, const bool restartGateway = false) {
     const bool gatewayWas = vh::config::Registry::get().s3_gateway.enabled;
@@ -135,8 +144,11 @@ Config commit(const Config& next, const bool restartGateway = false) {
     const bool sharingChanged = nlohmann::json(vh::config::Registry::get().sharing) != nlohmann::json(next.sharing);
     const auto discoveryWas = vh::config::Registry::get().discovery;
     const auto pricingWas = vh::config::Registry::get().pricing;
-    next.save();
-    vh::config::Registry::set(next);
+    try {
+        vh::config::Registry::save(next);
+    } catch (const vh::config::file::SaveError& e) {
+        throw Error(e.what());
+    }
     // Share principals cached under the old switches (HTTP access, 15 s) must not outlive them.
     if (sharingChanged) {
         rbac::bumpPolicyEpoch();
@@ -184,7 +196,7 @@ void validateSettings(const nlohmann::json& settings) {
     requireNonEmpty(settings, {"email", "resend", "endpoint"}, "email.resend.endpoint");
     requireNonEmpty(settings, {"email", "ses", "region"}, "email.ses.region");
     try {
-        const Config next(settings);
+        const auto next = withSettings(settings);
         // A default that names no profile would fail every CreateBucket of the credentials that follow it.
         if (const auto& profile = next.s3_gateway.default_upstream_profile;
             !profile.empty() && profile != vh::config::Registry::get().s3_gateway.default_upstream_profile &&
@@ -315,7 +327,7 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
     const auto before = vh::config::Registry::get().auth;
     const auto emailBefore = vh::config::Registry::get().email;
     const auto operatorsBefore = vh::config::Registry::get().operator_emails;
-    Config next(settings);
+    auto next = withSettings(settings);
     // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
     if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
         auth::identity::requireVerifiedForChange(std::nullopt);

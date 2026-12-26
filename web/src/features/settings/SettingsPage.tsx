@@ -15,7 +15,7 @@ import { notify } from '@/components/ui/Toast'
 import { ArrowUpRightFromSquareIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { titleCase } from '@/lib/format'
 import { useIsSuperAdmin } from '@/features/cost/queries'
-import { SECTIONS, type FieldDef, type SectionDef } from '@/features/settings/schema'
+import { needsRestart, SECTIONS, type FieldDef, type SectionDef } from '@/features/settings/schema'
 import { SettingField, genericDef, validate } from '@/features/settings/fields'
 import { getAt, isObject, leafPaths, mergePatch, setAt, type Json, type JsonObject } from '@/features/settings/patch'
 
@@ -93,17 +93,7 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
     return list
   }, [draft, settings, editable, changed])
 
-  const restartChanges = [...changed].filter(p => {
-    const [sectionKey] = p.split('.')
-    const section = SECTIONS.find(s => s.key === sectionKey)
-    if (section?.restart) return true
-    return Boolean(
-      section
-      && [...section.fields, ...(section.groups ?? []).flatMap(g => g.fields)].find(
-        f => f.restart && p === `${sectionKey}.${f.key}`,
-      ),
-    )
-  })
+  const restartChanges = [...changed].filter(needsRestart)
 
   const dirty = changed.size > 0
   useEffect(() => {

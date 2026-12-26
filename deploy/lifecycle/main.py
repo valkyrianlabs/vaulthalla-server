@@ -160,8 +160,8 @@ def parse_scalar(raw: str) -> Any:
 
 def parse_config_projection_from_text(text: str) -> dict[str, dict[str, Any]]:
     projection: dict[str, dict[str, Any]] = {
-        "websocket_server": {"enabled": True, "host": "127.0.0.1", "port": 33369},
-        "http_preview_server": {"enabled": True, "host": "127.0.0.1", "port": 33370},
+        "websocket_server": {"enabled": True, "host": "127.0.0.1", "port": 36969},
+        "http_preview_server": {"enabled": True, "host": "127.0.0.1", "port": 36970},
         "s3_gateway": {"enabled": False, "host": "127.0.0.1", "port": 39000},
         "database": {"host": "localhost", "port": 5432, "name": DB_NAME, "user": DB_USER, "pool_size": 24},
     }
@@ -891,7 +891,7 @@ def render_managed_nginx_config(
     def add_web_locations() -> None:
         out.extend(security_header_lines(hsts=bool(cert_name)))
         if bool(websocket.get("enabled", True)):
-            ws_port = int(websocket.get("port", 33369))
+            ws_port = int(websocket.get("port", 36969))
             out.extend([
                 "    location /ws {",
                 f"        proxy_pass http://{ws_host}:{ws_port};",
@@ -907,7 +907,7 @@ def render_managed_nginx_config(
             ])
 
         if bool(preview.get("enabled", True)):
-            preview_port = int(preview.get("port", 33370))
+            preview_port = int(preview.get("port", 36970))
             out.extend([
                 "    location /preview {",
                 f"        proxy_pass http://{preview_host}:{preview_port};",

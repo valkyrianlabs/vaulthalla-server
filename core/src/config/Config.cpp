@@ -10,7 +10,6 @@
 #include <array>
 #include <cctype>
 #include <yaml-cpp/yaml.h>
-#include <fstream>
 #include <sstream>
 #include <paths.h>
 #include <nlohmann/json.hpp>
@@ -123,10 +122,9 @@ Config& Config::operator=(Config&&) noexcept = default;
         return std::ranges::find(kRemoteConflictPolicies, value) != kRemoteConflictPolicies.end();
     }
 
-    Config loadConfig(const std::string &path, std::vector<std::string>* deprecations) {
+    // const: lookups of missing keys must never add nodes.
+    static Config parseConfig(const YAML::Node& root, std::vector<std::string>* deprecations) {
         Config cfg;
-        // const: lookups of missing keys must never add nodes.
-        const YAML::Node root = YAML::LoadFile(path);
 
         if (auto node = root["websocket_server"]) YAML::convert<WebsocketConfig>::decode(node, cfg.websocket);
         if (auto node = root["http_preview_server"]) YAML::convert<HttpPreviewConfig>::decode(node, cfg.http_preview);
@@ -232,57 +230,42 @@ Config& Config::operator=(Config&&) noexcept = default;
         return cfg;
     }
 
-    void Config::save() const {
-        using namespace std;
-        namespace fs = std::filesystem;
+    Config loadConfig(const std::string &path, std::vector<std::string>* deprecations) {
+        return parseConfig(YAML::LoadFile(path), deprecations);
+    }
 
-        const fs::path configFile = paths::getConfigPath();
-        const fs::path templateFile = paths::getConfigPath().parent_path() / "config_template.yaml.in";
+    Config configFromText(const std::string& text) { return parseConfig(YAML::Load(text), nullptr); }
 
-        YAML::Node root;
-        if (fs::exists(configFile)) root = YAML::LoadFile(configFile.string());
-        else if (fs::exists(templateFile)) root = YAML::LoadFile(templateFile.string());
-        else root = YAML::Node(YAML::NodeType::Map);
-
-        if (!root || !root.IsMap()) root = YAML::Node(YAML::NodeType::Map);
-
+    // `mount`, `cloud` and `secrets` are the operator's alone: config.yaml only, never written by the daemon.
+    YAML::Node writableSections(const Config& c) {
+        YAML::Node root(YAML::NodeType::Map);
         const auto put = [&root]<typename T>(const std::string& key, const T& section) {
             root[key] = YAML::convert<T>::encode(section);
         };
 
-        put("websocket_server", websocket);
-        put("http_preview_server", http_preview);
-        put("s3_gateway", s3_gateway);
-        put("device_server", device_server);
-        put("database", database);
-        put("auth", auth);
-        put("sync", sync);
-        put("discovery", discovery);
-        put("pricing", pricing);
-        put("services", services);
-        put("stats_snapshots", stats_snapshots);
-        put("sharing", sharing);
-        put("lockbox", lockbox);
-        put("vaults", vaults);
-        put("email", email);
-        put("operator_emails", operator_emails);
-        put("caching", caching);
-        put("preview", preview);
-        put("auditing", auditing);
-        put("logging", logging);
-        put("dev", dev);
-        put("transfer", transfer);
-
-        // Write the final result
-        ofstream out(configFile);
-        if (!out.is_open()) {
-            throw runtime_error("Failed to write config file");
-        }
-
-        YAML::Emitter emitted;
-        emitted << root;
-        out << emitted.c_str() << '\n';
-        out.close();
+        put("websocket_server", c.websocket);
+        put("http_preview_server", c.http_preview);
+        put("s3_gateway", c.s3_gateway);
+        put("device_server", c.device_server);
+        put("database", c.database);
+        put("auth", c.auth);
+        put("sync", c.sync);
+        put("discovery", c.discovery);
+        put("pricing", c.pricing);
+        put("services", c.services);
+        put("stats_snapshots", c.stats_snapshots);
+        put("sharing", c.sharing);
+        put("lockbox", c.lockbox);
+        put("vaults", c.vaults);
+        put("email", c.email);
+        put("operator_emails", c.operator_emails);
+        put("caching", c.caching);
+        put("preview", c.preview);
+        put("auditing", c.auditing);
+        put("logging", c.logging);
+        put("dev", c.dev);
+        put("transfer", c.transfer);
+        return root;
     }
 
     void to_json(nlohmann::json &j, const Config &c) {
@@ -364,7 +347,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     void from_json(const nlohmann::json &j, WebsocketConfig &c) {
         c.enabled = j.value("enabled", true);
         c.host = j.value("host", "127.0.0.1");
-        c.port = j.value("port", 33369);
+        c.port = j.value("port", WebsocketConfig{}.port);
         c.max_connections = j.value("max_connections", 1024u);
         c.allowed_origins = j.value("allowed_origins", std::vector<std::string>{});
     }
@@ -383,7 +366,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     void from_json(const nlohmann::json &j, HttpPreviewConfig &c) {
         c.enabled = j.value("enabled", true);
         c.host = j.value("host", "127.0.0.1");
-        c.port = j.value("port", 33370);
+        c.port = j.value("port", HttpPreviewConfig{}.port);
         c.max_connections = j.value("max_connections", 512);
         c.max_preview_size_bytes = j.value("max_preview_size_bytes", MAX_PREVIEW_SIZE_BYTES);
     }
@@ -560,8 +543,9 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     void from_json(const nlohmann::json &j, LogLevelsConfig &c) {
-        c.console_log_level = j.value("console_log_level", spdlog::level::info);
-        c.file_log_level = j.value("file_log_level", spdlog::level::debug);
+        const LogLevelsConfig d;
+        c.console_log_level = j.value("console_log_level", d.console_log_level);
+        c.file_log_level = j.value("file_log_level", d.file_log_level);
         j.at("subsystem_levels").get_to(c.subsystem_levels);
     }
 
@@ -585,20 +569,21 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     void from_json(const nlohmann::json &j, SubsystemLogLevelsConfig &c) {
-        c.vaulthalla = j.value("vaulthalla", spdlog::level::debug);
-        c.filesystem = j.value("filesystem", spdlog::level::info);
-        c.crypto = j.value("crypto", spdlog::level::info);
-        c.cloud = j.value("cloud", spdlog::level::info);
-        c.auth = j.value("auth", spdlog::level::info);
-        c.websocket = j.value("websocket", spdlog::level::info);
-        c.http = j.value("http", spdlog::level::info);
-        c.shell = j.value("shell", spdlog::level::info);
-        c.db = j.value("db", spdlog::level::warn);
-        c.sync = j.value("sync", spdlog::level::info);
-        c.thumb = j.value("thumb", spdlog::level::info);
-        c.storage = j.value("storage", spdlog::level::info);
-        c.types = j.value("types", spdlog::level::info);
-        c.runtime = j.value("runtime", spdlog::level::info);
+        const SubsystemLogLevelsConfig d;
+        c.vaulthalla = j.value("vaulthalla", d.vaulthalla);
+        c.filesystem = j.value("filesystem", d.filesystem);
+        c.crypto = j.value("crypto", d.crypto);
+        c.cloud = j.value("cloud", d.cloud);
+        c.auth = j.value("auth", d.auth);
+        c.websocket = j.value("websocket", d.websocket);
+        c.http = j.value("http", d.http);
+        c.shell = j.value("shell", d.shell);
+        c.db = j.value("db", d.db);
+        c.sync = j.value("sync", d.sync);
+        c.thumb = j.value("thumb", d.thumb);
+        c.storage = j.value("storage", d.storage);
+        c.types = j.value("types", d.types);
+        c.runtime = j.value("runtime", d.runtime);
     }
 
     void to_json(nlohmann::json &j, const ThumbnailsConfig &c) {
@@ -949,7 +934,7 @@ Config& Config::operator=(Config&&) noexcept = default;
 
     void from_json(const nlohmann::json &j, SyncConfig &c) {
         c.event_audit_retention_days = std::max(7, j.value("event_audit_retention_days", 30));
-        c.event_audit_max_entries = std::max(1000, j.value("event_audit_max_entries", 10000));
+        c.event_audit_max_entries = std::max(1000, j.value("event_audit_max_entries", 5000));
         // Absent from older clients' settings updates: unchanged.
         c.worker_threads = j.value("worker_threads", c.worker_threads);
         c.max_concurrent_passes = j.value("max_concurrent_passes", c.max_concurrent_passes);
@@ -1056,7 +1041,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         // 0 turns idle sign-out off (#319).
         const int idle = j.value("idle_timeout_minutes", 30);
         c.idle_timeout_minutes = idle <= 0 ? 0 : static_cast<uint32_t>(idle);
-        c.unauthenticated_timeout_seconds = std::max(30, j.value("unauthenticated_timeout_seconds", 300));
+        c.unauthenticated_timeout_seconds = std::max(30, j.value("unauthenticated_timeout_seconds", 60));
         c.sweep_interval_seconds = std::max(15, j.value("sweep_interval_seconds", 60));
     }
 
