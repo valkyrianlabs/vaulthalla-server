@@ -164,8 +164,7 @@ protected:
         if (skipTests) return;
         auto config = config::Registry::get();
         config.trash = {};
-        config.save();
-        config::Registry::set(config);
+        config::Registry::save(config);
         trash::setDiskForTesting([] {
             return sfs::space_info{.capacity = 1ULL << 40, .free = 1ULL << 39, .available = 1ULL << 39};
         });
