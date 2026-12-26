@@ -24,6 +24,11 @@ inline uintmax_t decodeSize(const YAML::Node& node, const std::string& key, cons
     return mb ? mb.as<uintmax_t>() * 1024 * 1024 : fallback;
 }
 
+// Every section the daemon may write, as config.yaml spells it (Registry::save compares two of these).
+YAML::Node writableSections(const Config& config);
+// loadConfig for a text that isn't in the file yet: throws like it.
+Config configFromText(const std::string& text);
+
 }
 
 namespace YAML {

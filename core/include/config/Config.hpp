@@ -701,7 +701,6 @@ struct Config {
     Config& operator=(const Config&);
     Config& operator=(Config&&) noexcept;
 
-    void save() const;
     SecretsConfig secrets;
 };
 
