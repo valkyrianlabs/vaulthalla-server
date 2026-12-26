@@ -17,6 +17,7 @@
 #include "crypto/id/Generator.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/model/Path.hpp"
+#include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
 #include "identities/Manager.hpp"
@@ -2238,6 +2239,49 @@ TEST(S3CostSafetyTest, IndexRemoteOnlyPreservesEncryptionMetadataInLocalRow) {
     EXPECT_EQ("remote-content-hash", *indexed->content_hash);
     EXPECT_EQ("remote-iv", indexed->encryption_iv);
     EXPECT_EQ(5u, indexed->encrypted_with_key_version);
+}
+
+// A `cache` vault takes a file of its bucket in without its content. What the mount, the gateway and the console see is the
+// cached entry, which stayed at 0 bytes (new file) or at the old size and generation (changed file) until a restart.
+TEST(S3CostSafetyTest, AFileIndexedFromTheBucketIsAtOnceWhatTheMountSees) {
+    if (!vh::test::db::available()) GTEST_SKIP() << "Skipping db-backed remote index-only test due to missing environment variables.";
+
+    auto fake = std::make_shared<CountingS3Controller>();
+    const auto vaultId = seedDryRunS3VaultForDbTest(uniqueSuffix("index_only_cache"), fake);
+    auto engine = std::static_pointer_cast<vh::storage::CloudEngine>(
+        vh::runtime::Deps::get().storageManager->getEngine(vaultId));
+    engine->setS3ControllerForTesting(fake);
+    const auto& cache = vh::runtime::Deps::get().fsCache;
+    const auto fusePath = engine->vaultPathToFusePath("/arrived.txt");
+    const auto seen = [&] { return std::dynamic_pointer_cast<vh::fs::model::File>(cache->getEntry(fusePath)); };
+    const auto rootSize = [&] { return cache->getEntry(engine->vaultPathToFusePath("/"))->size_bytes; };
+    const auto before = rootSize();
+
+    auto remote = remoteFile("arrived.txt");
+    remote->size_bytes = 2'100;
+    remote->content_hash = "first";
+    engine->indexAndDeleteFile(engine->onlyRemote(), remote);
+    ASSERT_TRUE(seen());
+    EXPECT_EQ(seen()->size_bytes, 2'100u);
+    EXPECT_EQ(seen()->content_hash, "first");
+    EXPECT_EQ(rootSize(), before + 2'100u);
+    const auto entry = seen();
+    ASSERT_TRUE(entry->inode);
+
+    remote->size_bytes = 4'200;
+    remote->content_hash = "second";
+    remote->remote_encrypted = true;
+    remote->encryption_iv = "remote-iv";
+    remote->encrypted_with_key_version = 5;
+    engine->indexAndDeleteFile(engine->onlyRemote(), remote);
+    ASSERT_TRUE(seen());
+    EXPECT_EQ(seen()->size_bytes, 4'200u);
+    EXPECT_EQ(seen()->content_hash, "second");
+    EXPECT_EQ(seen()->encryption_iv, "remote-iv");
+    EXPECT_EQ(seen()->encrypted_with_key_version, 5u);
+    EXPECT_EQ(seen(), entry) << "a save that waits for the file's lock must not find another one";
+    EXPECT_EQ(cache->getEntry(*entry->inode), entry) << "by inode as by path";
+    EXPECT_EQ(rootSize(), before + 4'200u);
 }
 
 TEST(S3CostSafetyTest, RemoteEncryptedDownloadCreatesBackingParentsAndDecrypts) {
