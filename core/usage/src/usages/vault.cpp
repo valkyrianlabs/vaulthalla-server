@@ -1396,18 +1396,50 @@ static std::shared_ptr<CommandUsage> remote_remove(const std::weak_ptr<CommandUs
     return cmd;
 }
 
+static std::shared_ptr<CommandUsage> remote_catch_up(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"catch-up"};
+    cmd->effect = CommandEffect::Destructive;
+    cmd->description =
+        "After this server was restored from an older backup: take in what an encrypted vault's bucket gained since. When "
+        "this server can prove that it published that state itself, it does so on its own. This command is for the rest: "
+        "until someone decides nothing is written to the bucket; files still open, and local changes wait. all asks about "
+        "every vault of the server at once, and one answer (--confirm all) is enough. Without --confirm nothing is changed: "
+        "it asks the bucket, and shows how many files would come in, be replaced, or go to the trash here because they were deleted after the backup was made. With "
+        "--confirm the next sync, which starts at once, takes exactly that state in. What was changed here since the restore "
+        "is kept and uploaded; a file changed on both sides waits as a conflict (vh sync resolve). If another server is "
+        "running with a copy of this server's database, the two look the same at first; once the bucket changes while this "
+        "server only watches, it says so and refuses, until the other one is switched off and --other-server-off says it.";
+    cmd->positionals = {vaultOrAll};
+    cmd->optional = {owner, remoteOpt,
+                     Optional::Single("confirm", "The vault's name (or all), confirming that the bucket's state is taken in; "
+                                                 "without it the command only reports", "confirm", "name")
+                         .withGen("name", contract::gen::ref("vault", {"name"}))};
+    cmd->optional_flags = {jsonFlag,
+                           Flag::Alias("other_server_off", "The other server that wrote to the bucket is switched off",
+                                       "other-server-off")};
+    cmd->examples = {
+        {"vh vault remote catch-up all", "Show what every bucket holds that this restored server doesn't know."},
+        {"vh vault remote catch-up all --confirm all", "Take it all in and go on syncing."},
+        {"vh vault remote catch-up finance", "The same for the bucket of vault 'finance' alone."},
+        {"vh vault remote catch-up finance --confirm finance", "Take it in and go on syncing."}
+    };
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> vault_remote(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"remote"};
     cmd->description = "Attach a bucket to an existing local vault, or detach it again; add further buckets to a vault that "
-                       "has one, list them, change their settings and take them away.";
+                       "has one, list them, change their settings and take them away; go on with a bucket that is newer than a "
+                       "restored server.";
     cmd->examples = {{"vh vault remote status all", "Every vault with an attach or detach."},
                      {"vh vault remote list finance", "The buckets of vault 'finance'."}};
     cmd->subcommands = {remote_attach(cmd->weak_from_this()), remote_detach(cmd->weak_from_this()),
                         remote_add(cmd->weak_from_this()), remote_list(cmd->weak_from_this()),
                         remote_set(cmd->weak_from_this()), remote_remove(cmd->weak_from_this()),
                         remote_access(cmd->weak_from_this()), remote_status(cmd->weak_from_this()),
-                        remote_abort(cmd->weak_from_this())};
+                        remote_abort(cmd->weak_from_this()), remote_catch_up(cmd->weak_from_this())};
     return cmd;
 }
 

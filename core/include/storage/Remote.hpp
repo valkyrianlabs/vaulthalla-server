@@ -79,7 +79,17 @@ public:
     // The gate allows it, and the remote isn't paused.
     [[nodiscard]] bool allowsReads() const;
     [[nodiscard]] bool allowsWrites() const;
-    void requireWrite(std::string_view operation) const;   // throws remote_access::Restricted
+    // Throws remote_access::Restricted. The first one after a start also asks the bucket whether this server knows what it
+    // holds (storage/BucketAhead.hpp): a restored server must not write to a bucket that has moved on.
+    void requireWrite(std::string_view operation) const;
+    // The same for a sync pass, before it does anything at all; a pass that applies roots (`apply`) also takes in a state a
+    // person accepted. Throws sync::model::SyncStalled while the bucket waits for a decision. An outage is left to the
+    // requests that follow, which it refuses too.
+    void requireKnownState(bool apply) const;
+    // Asks the bucket now whether it is ahead of this server, and what taking its state in would do here. nullopt when it
+    // isn't, or can't be told (a vault without a manifest). Throws sync::vault_manifest::ApplyStopped while a pass is taking
+    // it in, and the request's own failures.
+    [[nodiscard]] std::optional<sync::vault_manifest::AheadReport> previewAhead() const;
 
     // ---- request budget ----------------------------------------------------------------------------------------------
     void configureS3RequestBudget(const s3::S3RequestBudget& budget) const;
@@ -253,6 +263,9 @@ private:
     mutable std::shared_ptr<const DirectoryTiers> directoryTiers_;
     [[nodiscard]] std::shared_ptr<const DirectoryTiers> directoryTiers() const;
 
+    // The bucket was asked since the start whether this server knows what it holds, and it does (requireWrite).
+    mutable std::atomic<bool> stateKnown_{false};
+
     // markRemoteIndexRebuilt: the index holds a full LIST the manifest doesn't have yet.
     mutable std::atomic<bool> remoteIndexPublishPending_{false};
     // opaque_v1 vaults: the encrypted manifest v2 (#368, spec 03) replaces index-v1.json. Created on first use, and
@@ -266,6 +279,8 @@ private:
     // fork) or repeated conflicts stall the pass (SyncStalled): nothing is written over a root the chain rules
     // refuse. onlyIfChanged: nothing is written when the vault's content equals what the last publish produced.
     void publishManifestV2(bool onlyIfChanged = false) const;
+    // An apply stopped: the pass stalls with its reason.
+    [[noreturn]] void stalledOn(const sync::vault_manifest::ApplyStopped& e) const;
 
     [[nodiscard]] uint32_t vaultId() const;
     // Resolves the tier the vault's model names with the provider's profile, and writes its normal form back.

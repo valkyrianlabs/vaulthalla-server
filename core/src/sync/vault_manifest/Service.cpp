@@ -6,11 +6,16 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "log/Registry.hpp"
 #include "notifications/OperatorNotificationBus.hpp"
+#include "sync/vault_manifest/PublishedRoots.hpp"
 #include "vault/EncryptionManager.hpp"
+
+#include <vl/vaultfmt/manifest/Objects.hpp>
+#include <vl/vaultfmt/vhf1/Format.hpp>
 
 #include <fmt/format.h>
 #include <paths.h>
 
+#include <atomic>
 #include <cstdlib>
 #include <set>
 #include <filesystem>
@@ -21,20 +26,23 @@ namespace vh::sync::vault_manifest {
 namespace service_detail {
 
 // The session's memory in PostgreSQL: one remote's rows of remote_manifest_state, remote_manifest_root and
-// remote_manifest_gc.
+// remote_manifest_gc. What it publishes also goes into the server's list beside the database (PublishedRoots.hpp).
 class DatabaseState final : public vl::vaultfmt::manifest::StateStore {
 public:
-    explicit DatabaseState(const db::query::RemoteRef remote) : remote_(remote) {}
+    DatabaseState(const db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid)
+        : remote_(remote), vaultUid_(vaultUid) {}
 
     vl::vaultfmt::manifest::ChainState state() override { return db::query::sync::Manifest::state(remote_); }
     void recordRoot(const vl::vaultfmt::manifest::RootRecord& record) override {
         db::query::sync::Manifest::recordRoot(remote_, record);
+        if (record.own) published_roots::noteSent(remote_, vaultUid_, record.root_sha256);
     }
     std::optional<vl::vaultfmt::manifest::BaseCopy> base() override { return db::query::sync::Manifest::base(remote_); }
     void markApplying(const uint64_t epoch, const std::string& rootSha256) override {
         db::query::sync::Manifest::markApplying(remote_, epoch, rootSha256);
     }
     void notePublishing(const std::string& rootSha256, const vl::vaultfmt::manifest::BaseCopy& pending) override {
+        published_roots::noteSending(remote_, vaultUid_, rootSha256);
         db::query::sync::Manifest::notePublishing(remote_, rootSha256, pending);
     }
     std::optional<vl::vaultfmt::manifest::BaseCopy> pendingBase(const std::string& rootSha256) override {
@@ -54,11 +62,84 @@ public:
 
 private:
     db::query::RemoteRef remote_;
+    vl::vaultfmt::manifest::Uid vaultUid_;
 };
 
 vl::vaultfmt::vhf1::KeyLookup lookupOf(std::shared_ptr<vault::EncryptionManager> keys) {
     return keyLookupOf(std::move(keys));
 }
+
+// The key version `root` is sealed with, when it is newer than any key of this server (which was restored from a backup made
+// before a key rotation); nullopt for one it can open, and for anything that isn't a root of this vault.
+std::optional<uint32_t> newerKeyOf(const std::vector<uint8_t>& root, const vl::vaultfmt::manifest::Uid& vaultUid,
+                                   const vault::EncryptionManager& keys) {
+    namespace f = vl::vaultfmt::vhf1;
+    uint32_t version = 0;
+    try {
+        (void)f::openHeader(root, {.kind = f::Kind::ManifestRoot, .vaultUid = vaultUid, .objectUid = vaultUid,
+                                   .generation = std::nullopt},
+                            [&version](const uint32_t v) -> f::KeyPtr { version = v; return nullptr; });
+    } catch (const f::Error&) {
+        // Asked for its key only when it is a root of this vault.
+    }
+    return version > keys.currentKey().version && !keys.hasKeyVersion(version) ? std::make_optional(version) : std::nullopt;
+}
+
+// The bucket as the session sees it. Its repair deletes root versions that don't belong to the chain it can read; one that
+// is sealed with a newer key than this server has is not a stray: it is the state the server doesn't know yet.
+class RootKeepingStore final : public vl::vaultfmt::manifest::ObjectStore {
+public:
+    using Bytes = std::vector<uint8_t>;
+    RootKeepingStore(std::shared_ptr<ObjectStore> store, const vl::vaultfmt::manifest::Uid& vaultUid,
+                     std::shared_ptr<vault::EncryptionManager> keys)
+        : store_(std::move(store)), vaultUid_(vaultUid), keys_(std::move(keys)) {}
+
+    std::optional<vl::vaultfmt::manifest::StoredObject> get(const std::string& key,
+                                                            const std::optional<std::string>& versionId) override {
+        return store_->get(key, versionId);
+    }
+    std::optional<Bytes> getRange(const std::string& key, const uint64_t offset, const uint64_t length) override {
+        return store_->getRange(key, offset, length);
+    }
+    std::optional<std::string> headEtag(const std::string& key) override { return store_->headEtag(key); }
+    std::string putIfAbsent(const std::string& key, const Bytes& bytes) override { return store_->putIfAbsent(key, bytes); }
+    std::string putIfMatch(const std::string& key, const Bytes& bytes, const std::string& etag) override {
+        return store_->putIfMatch(key, bytes, etag);
+    }
+    std::string commitRoot(const std::string& key, const uint64_t epoch, const Bytes& bytes,
+                           const std::optional<std::string>& parentEtag) override {
+        return store_->commitRoot(key, epoch, bytes, parentEtag);
+    }
+    vl::vaultfmt::manifest::PutResult put(const std::string& key, const Bytes& bytes) override {
+        return store_->put(key, bytes);
+    }
+    std::vector<vl::vaultfmt::manifest::ListedObject> list(const std::string& prefix) override { return store_->list(prefix); }
+    std::vector<vl::vaultfmt::manifest::StoredVersion> versions(const std::string& key) override {
+        return store_->versions(key);
+    }
+    std::vector<vl::vaultfmt::manifest::StoredVersion> versionsSince(const std::string& key,
+                                                                     const std::optional<std::string>& stopAt) override {
+        return store_->versionsSince(key, stopAt);
+    }
+    std::vector<vl::vaultfmt::manifest::StoredVersion> versionsUnder(const std::string& prefix) override {
+        return store_->versionsUnder(prefix);
+    }
+    void remove(const std::string& key) override { store_->remove(key); }
+    void removeVersion(const std::string& key, const std::string& versionId) override {
+        if (key == vl::vaultfmt::manifest::kRootKey)
+            if (const auto root = store_->get(key, versionId))
+                if (const auto version = newerKeyOf(root->bytes, vaultUid_, *keys_))
+                    throw std::runtime_error(fmt::format("it is sealed with key version {}, which this server doesn't have",
+                                                         *version));
+        store_->removeVersion(key, versionId);
+    }
+    vl::vaultfmt::manifest::WriteCapability mode() const override { return store_->mode(); }
+
+private:
+    std::shared_ptr<ObjectStore> store_;
+    vl::vaultfmt::manifest::Uid vaultUid_;
+    std::shared_ptr<vault::EncryptionManager> keys_;
+};
 
 // Both or nothing: the session is never built without the bucket or the vault's keys.
 std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> required(std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store,
@@ -68,13 +149,17 @@ std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> required(std::shared_ptr<vl
 }
 
 vl::vaultfmt::manifest::SessionHost hostOf(const db::query::RemoteRef remote, const std::shared_ptr<vault::EncryptionManager>& keys,
-                                           const uint32_t writerRevision) {
+                                           const uint32_t writerRevision, std::shared_ptr<std::atomic<bool>> keyMissed) {
     const auto vaultId = remote.vault_id;
     vl::vaultfmt::manifest::SessionHost host;
     host.writerRevision = writerRevision;   // Service.hpp, kWriterRevision; writerFloor stays 0: no member needs one
     host.collect = [remote] { return db::query::sync::Manifest::collect(remote); };
     host.currentKey = [keys] { return sealingKeyOf(*keys); };
-    host.keys = lookupOf(keys);
+    host.keys = [lookup = lookupOf(keys), keyMissed = std::move(keyMissed)](const uint32_t version) {
+        auto key = lookup(version);
+        if (!key) *keyMissed = true;
+        return key;
+    };
     host.nodeId = [] { return db::query::device::Devices::nodeId(); };
     host.vaultId = vaultId;
     if (paths::testMode) {
@@ -110,9 +195,19 @@ Service::Service(const db::query::RemoteRef remote, const vl::vaultfmt::manifest
                  std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store,
                  std::shared_ptr<vault::EncryptionManager> keys, const uint32_t writerRevision)
     : remote_(remote), vaultId_(remote.vault_id), writerRevision_(writerRevision), vaultUid_(vaultUid), keys_(std::move(keys)),
-      store_(service_detail::required(store, keys_)),
-      session_(vaultUid, store_, std::make_shared<service_detail::DatabaseState>(remote),
-               service_detail::hostOf(remote, keys_, writerRevision)) {}
+      store_(service_detail::required(store, keys_)), session_(newSession()) {}
+
+std::shared_ptr<vl::vaultfmt::manifest::Session> Service::newSession() const {
+    return std::make_shared<vl::vaultfmt::manifest::Session>(
+        vaultUid_, std::make_shared<service_detail::RootKeepingStore>(store_, vaultUid_, keys_),
+        std::make_shared<service_detail::DatabaseState>(remote_, vaultUid_),
+        service_detail::hostOf(remote_, keys_, writerRevision_, keyMissed_));
+}
+
+std::shared_ptr<vl::vaultfmt::manifest::Session> Service::session() const {
+    std::scoped_lock lock(sessionMutex_);
+    return session_;
+}
 
 vl::vaultfmt::vhf1::KeyLookup Service::keyLookup() const { return service_detail::lookupOf(keys_); }
 
@@ -152,7 +247,7 @@ void Service::noteFloorRefused(const vl::vaultfmt::manifest::WriterFloorRefused&
                 // unreadable: judged by the head below
             }
     if (!root) try {
-            if (const auto head = session_.verifyRemote(); head && head->head && head->above_floor) {
+            if (const auto head = session()->verifyRemote(); head && head->head && head->above_floor) {
                 root = mf::Known{head->epoch, head->root_sha256, std::nullopt};
                 producer = head->head->root.producer.node_id;
             }
@@ -174,39 +269,117 @@ void Service::noteFloorRefused(const vl::vaultfmt::manifest::WriterFloorRefused&
 }
 
 vl::vaultfmt::manifest::PublishReport Service::publish() {
-    auto report = publishRounds([&] { return session_.publish(); });
+    auto report = publishRounds([&] { return session()->publish(); });
     db::query::sync::ManifestApply::clearStopped(vaultId_, kWriterFloorStop);   // published: the floor no longer binds
     return report;
 }
 
 std::optional<vl::vaultfmt::manifest::PublishReport> Service::publishIfChanged() {
-    auto report = publishRounds([&] { return session_.publishIfChanged(); });
+    auto report = publishRounds([&] { return session()->publishIfChanged(); });
     if (report) db::query::sync::ManifestApply::clearStopped(vaultId_, kWriterFloorStop);
     return report;
 }
 
-std::optional<vl::vaultfmt::manifest::RemoteHead> Service::verifyRemote() { return session_.verifyRemote(); }
+std::optional<vl::vaultfmt::manifest::RemoteHead> Service::verifyRemote() { return session()->verifyRemote(); }
 
 std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
     // One apply per vault at a time: a pass and a publish meeting HeadMoved on another thread both come here.
     std::scoped_lock lock(applyMutex_);
     (void)finishDeferred(remote_, options);
-    auto verified = session_.verifyRemote();
-    if (verified && verified->own_unexplained)
-        throw ApplyStopped(fmt::format("the bucket's root of epoch {} names this server and vault as its producer but is "
-                                       "not a root this server published on its recorded one: another installation "
-                                       "may be publishing under this server's identity (a cloned database)",
-                                       verified->epoch));
+    namespace ahead = storage::bucket_ahead;
+    const auto before = db::query::vault::RemoteAhead::get(remote_);
+    const bool waiting = before && before->waiting();
+    const bool keyIsBack = waiting && !before->epoch && keys_->hasKeyVersion(before->key_version.value_or(0));
+    if (waiting && !before->accepted() && !keyIsBack && before->etag &&
+        store_->headEtag(std::string(vl::vaultfmt::manifest::kRootKey)) == before->etag)
+        throw ApplyStopped(ahead::message(*before), ahead::kStop);   // still the same: not loaded again every pass
+    const auto [verified, sealed] = look(before);
+    if (sealed) throw ApplyStopped(ahead::message(*sealed), ahead::kStop);
+    const bool ownUnknown = verified && verified->own_unexplained;
+    if (ownUnknown) {
+        if (const auto row = noteAhead(*verified); !row.accepted()) throw ApplyStopped(ahead::message(row), ahead::kStop);
+    } else if (waiting) {
+        ahead::settleWaiting(remote_);   // the bucket holds a root this server knows, or another server's, again
+    }
     if (!verified || !verified->head) return std::nullopt;
-    if (verified->above_floor)   // before reconcile: nothing of it is taken in (Applier.hpp, kWriterFloorStop)
+    // Before reconcile: nothing of it is taken in (Applier.hpp, kWriterFloorStop).
+    if (const auto floor = vl::vaultfmt::manifest::writerFloorOf(verified->head->root); floor > writerRevision_)
         stopAt(vaultId_, verified->epoch, verified->root_sha256, verified->head->root.producer.node_id, kWriterFloorStop,
-               writerFloorMessage(verified->epoch, vl::vaultfmt::manifest::writerFloorOf(verified->head->root),
-                                  writerRevision_));
+               writerFloorMessage(verified->epoch, floor, writerRevision_));
     auto withStore = options;
     if (!withStore.store) withStore.store = store_.get();
     auto report = apply(remote_, vaultUid_, keyLookup(), *verified->head, db::query::device::Devices::nodeId(), withStore);
-    if (report.recorded) session_.applied();
+    if (report.recorded) session()->applied();
+    if (ownUnknown) {
+        if (!report.recorded)   // still between two states: the bucket stays held
+            throw ApplyStopped(fmt::format("{} change(s) of the bucket's newer state were not taken in yet, as the files changed "
+                                           "here meanwhile; the next pass goes on", report.skipped), ahead::kStop);
+        ahead::taken(remote_);
+    }
     return report;
+}
+
+storage::bucket_ahead::Row Service::noteAhead(const vl::vaultfmt::manifest::RemoteHead& verified) const {
+    return storage::bucket_ahead::note(remote_, {.seen = verified.root_sha256, .etag = verified.head->etag,
+                                                 .epoch = verified.epoch,
+                                                 .published_at = verified.head->root.published_at},
+                                       published_roots::standingOf(remote_, vaultUid_, verified.root_sha256) ==
+                                           published_roots::Standing::Newest);
+}
+
+std::optional<storage::bucket_ahead::Row> Service::noteSealed() const {
+    if (!db::query::sync::Manifest::state(remote_).epoch) return std::nullopt;   // no state of its own to compare with
+    const auto root = store_->get(std::string(vl::vaultfmt::manifest::kRootKey));
+    if (!root) return std::nullopt;
+    const auto version = service_detail::newerKeyOf(root->bytes, vaultUid_, *keys_);
+    if (!version) return std::nullopt;
+    return storage::bucket_ahead::note(remote_, {.seen = vl::vaultfmt::manifest::sha256Hex(root->bytes), .etag = root->etag,
+                                                 .epoch = std::nullopt, .key_version = version, .published_at = {}});
+}
+
+Service::Look Service::look(const std::optional<storage::bucket_ahead::Row>& before) {
+    if (before && before->waiting() && !before->epoch) {
+        if (auto row = noteSealed()) return {.verified = std::nullopt, .sealed = std::move(row)};
+        // The key is back, or the root is another one: what the session remembers of roots it couldn't open is out of date.
+        std::scoped_lock lock(sessionMutex_);
+        session_ = newSession();
+    }
+    *keyMissed_ = false;
+    std::optional<vl::vaultfmt::manifest::RemoteHead> verified;
+    try {
+        verified = session()->verifyRemote();
+    } catch (const vl::vaultfmt::manifest::ChainRejected&) {
+        // An older root that a versioned bucket keeps stood in for the newest one.
+        if (*keyMissed_)
+            if (auto row = noteSealed()) return {.verified = std::nullopt, .sealed = std::move(row)};
+        throw;
+    }
+    if (*keyMissed_)
+        if (auto row = noteSealed()) return {.verified = std::nullopt, .sealed = std::move(row)};
+    return {.verified = std::move(verified), .sealed = std::nullopt};
+}
+
+bool Service::bucketAhead() {
+    const auto [verified, sealed] = look(db::query::vault::RemoteAhead::get(remote_));
+    if (sealed) return true;
+    if (!verified || !verified->own_unexplained) return false;
+    (void)noteAhead(*verified);
+    return true;
+}
+
+std::optional<AheadReport> Service::previewAhead() {
+    const std::unique_lock lock(applyMutex_, std::try_to_lock);
+    if (!lock) throw ApplyStopped("a sync pass is taking in the bucket's state now; try again shortly");
+    const auto [verified, sealed] = look(db::query::vault::RemoteAhead::get(remote_));
+    if (sealed)
+        return AheadReport{.row = *sealed,
+                           .preview = {.stop = Preview::Stop{"manifest_key_missing", storage::bucket_ahead::message(*sealed)}}};
+    if (!verified || !verified->own_unexplained) return std::nullopt;
+    AheadReport out{.row = noteAhead(*verified), .preview = {}};
+    if (const auto floor = vl::vaultfmt::manifest::writerFloorOf(verified->head->root); floor > writerRevision_)
+        out.preview.stop = Preview::Stop{kWriterFloorStop, writerFloorMessage(verified->epoch, floor, writerRevision_)};
+    else out.preview = preview(remote_, vaultUid_, keyLookup(), *verified->head);
+    return out;
 }
 
 std::size_t Service::collectSharedOrphans(const std::time_t now, const std::time_t grace,
@@ -261,7 +434,7 @@ std::size_t Service::collectSharedOrphans(const std::time_t now, const std::time
 }
 
 std::optional<vl::vaultfmt::manifest::GcReport> Service::collectGarbageIfDue(const std::time_t now) {
-    return session_.collectGarbageIfDue(now);
+    return session()->collectGarbageIfDue(now);
 }
 
 vl::vaultfmt::vhf1::KeyLookup keyLookupOf(std::shared_ptr<vault::EncryptionManager> keys) {

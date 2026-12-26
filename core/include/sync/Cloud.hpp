@@ -56,6 +56,8 @@ namespace vh::sync {
         // "Content edit/edit across replicas"): a two-sided content change is never decided by the policy (the loser's
         // bytes would be lost); it stays an open conflict, both sides kept, as under `ask`.
         bool askTwoSided = false;
+        // The state of a bucket that was ahead of this server is being merged (storage/BucketAhead.hpp): asked about too.
+        bool mergingAhead = false;
         // A vault with several buckets (design/storage/several-buckets.md): this server's catalogue is the truth, and the
         // pass only brings its bucket up to it. What the planner found it can't send in this pass:
         struct FillTally {

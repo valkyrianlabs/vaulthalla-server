@@ -27649,7 +27649,60 @@
           ]
         },
         {
-          "description": "This server has not taken in everything the bucket's head says: an apply in progress, skipped or stopped, entries waiting for an open file, or a writers change not published yet.",
+          "description": "The bucket holds a newer state than this server remembers, written under its own name: nothing is written there until someone decides (vault.remote.catch_up). null: it doesn't.",
+          "fields": [
+            {
+              "description": "Of the bucket's newest root; null: sealed with a key this server doesn't have.",
+              "minimum": 0,
+              "name": "epoch",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "name": "published_at",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Unix seconds.",
+              "name": "found_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "The bucket changed while this server only watched: another server writes to it.",
+              "name": "moved",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "description": "Someone decided to take it in; the next pass does.",
+              "name": "accepted",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            }
+          ],
+          "name": "ahead",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "This server has not taken in everything the bucket's head says: an apply in progress, skipped or stopped, entries waiting for an open file, a bucket that is ahead, or a writers change not published yet.",
           "name": "behind",
           "required": true,
           "types": [
@@ -29843,6 +29896,328 @@
         }
       ],
       "name": "VaultRemoteAttach"
+    },
+    {
+      "description": "ops::vault_remote::toJson(CatchUpResult): the vault's buckets that hold a newer state than this server remembers, what taking it in would change here, and whether it was started.",
+      "fields": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Empty: no bucket is ahead of this server.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "remote_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Its name.",
+              "name": "remote",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "bucket",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Of the bucket's newest manifest root; null: it is sealed with a key this server doesn't have (the blocker manifest_key_missing).",
+              "minimum": 0,
+              "name": "epoch",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "ISO-8601 UTC, as that root says.",
+              "name": "published_at",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "The last root this server remembers; null: none.",
+              "minimum": 0,
+              "name": "known_epoch",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "ISO-8601 UTC: when it recorded that one.",
+              "name": "known_at",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Unix seconds: when the server first found the bucket ahead.",
+              "name": "found_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Unix seconds: the bucket changed while this server only watched, so another server writes to it.",
+              "name": "moved_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "What is in the way of the request as it was made; empty: it can start.",
+              "fields": [
+                {
+                  "enum": [
+                    "bucket_still_changing",
+                    "manifest_key_missing",
+                    "manifest_key_mismatch",
+                    "manifest_head_incomplete",
+                    "manifest_writer_floor",
+                    "remote_access_limited",
+                    "sync_disabled"
+                  ],
+                  "name": "code",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "message",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "blockers",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "null: the state can't be taken in as it is (blockers says why).",
+              "fields": [
+                {
+                  "description": "Only in the bucket: they come in.",
+                  "minimum": 0,
+                  "name": "files_new",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes_new",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Newer in the bucket: replaced here.",
+                  "minimum": 0,
+                  "name": "files_changed",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Gone in the bucket's state: they go to the trash here.",
+                  "minimum": 0,
+                  "name": "files_deleted",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Under another name or in another folder there.",
+                  "minimum": 0,
+                  "name": "moved",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "folders_new",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "folders_deleted",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Changed there and here.",
+                  "minimum": 0,
+                  "name": "conflicts",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "This server can't tell what the bucket held at the time of its last root, so nothing is deleted here.",
+                  "name": "nothing_deleted",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                }
+              ],
+              "name": "plan",
+              "required": true,
+              "types": [
+                "object",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "buckets",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "VaultRemoteCatchUp"
+    },
+    {
+      "description": "ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.",
+      "fields": [
+        {
+          "description": "At least one vault takes its buckets' state in now (its own started says which).",
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "A bucket changed while this server only watched, so another server runs with a copy of its database; confirm then needs other_server_off. That bucket may be one of a vault that could not be asked now.",
+          "name": "second_server",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Those with a bucket ahead of this server.",
+          "items": "object",
+          "model": "VaultRemoteCatchUp",
+          "name": "vaults",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Vaults whose buckets could not be asked now, or changed since: nothing is known about them.",
+          "fields": [
+            {
+              "description": "Vault id.",
+              "generator": {
+                "attrs": [
+                  "id"
+                ],
+                "entity": "vault",
+                "kind": "ref",
+                "scope": "any"
+              },
+              "minimum": 0,
+              "name": "vault_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "vault_name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "message",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "unasked",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "VaultRemoteCatchUpAll"
     },
     {
       "description": "A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).",
@@ -32762,7 +33137,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "ff9ded74bef1b65d9d495c42f95e962fcd08501384c599e7ba1104ba593ef54e",
+  "models_hash": "3b8b3df8efde3c55d58cd5010ce56a45b510cc414016f13d8e63e32611297b76",
   "protocol": {
     "min": 1,
     "version": 1
@@ -104776,6 +105151,484 @@
     {
       "auth": "human",
       "client_timeout_ms": 60000,
+      "command": "vault.remote.catch_up",
+      "confirmations": [],
+      "description": "Buckets that hold a newer state of the vault than this server remembers, written under its own name (design/sync/restored-server.md): the server was restored from an older backup, or another one runs with a copy of its database. A state that this server can prove to have published itself is taken in by the next pass without a question; for any other one nothing is written to the bucket until someone decides. Asks the buckets now. Without confirm it only reports what was found and what taking it in would change here. With confirm (the vault's name) exactly the reported state is taken in by the vault's next sync pass, which is started: what changed there comes in, what is gone there goes to the trash here, and what changed here since is kept and sent. Refused (bucket_still_changing) once the bucket changed while this server only watched, unless other_server_off says that the other server is switched off. With a keys step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Only this bucket; without it every one that is ahead.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The vault's name: takes the state in. Absent: only the report.",
+          "generator": {
+            "attrs": [
+              "name"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "confirm",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The other server that wrote to the bucket is switched off.",
+          "name": "other_server_off",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "bucket_not_ahead",
+        "bucket_still_changing",
+        "manifest_key_missing",
+        "manifest_key_mismatch",
+        "manifest_head_incomplete",
+        "manifest_writer_floor",
+        "remote_access_limited",
+        "remote_not_found",
+        "sync_disabled",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "bucket_not_ahead",
+        "bucket_still_changing",
+        "manifest_key_missing",
+        "manifest_key_mismatch",
+        "manifest_head_incomplete",
+        "manifest_writer_floor",
+        "remote_access_limited",
+        "remote_not_found",
+        "sync_disabled",
+        "step_up_required",
+        "recovery_cooldown"
+      ],
+      "response": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Empty: no bucket is ahead of this server.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "remote_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Its name.",
+              "name": "remote",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "bucket",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "Of the bucket's newest manifest root; null: it is sealed with a key this server doesn't have (the blocker manifest_key_missing).",
+              "minimum": 0,
+              "name": "epoch",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "ISO-8601 UTC, as that root says.",
+              "name": "published_at",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "The last root this server remembers; null: none.",
+              "minimum": 0,
+              "name": "known_epoch",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "ISO-8601 UTC: when it recorded that one.",
+              "name": "known_at",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "Unix seconds: when the server first found the bucket ahead.",
+              "name": "found_at",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Unix seconds: the bucket changed while this server only watched, so another server writes to it.",
+              "name": "moved_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "What is in the way of the request as it was made; empty: it can start.",
+              "fields": [
+                {
+                  "enum": [
+                    "bucket_still_changing",
+                    "manifest_key_missing",
+                    "manifest_key_mismatch",
+                    "manifest_head_incomplete",
+                    "manifest_writer_floor",
+                    "remote_access_limited",
+                    "sync_disabled"
+                  ],
+                  "name": "code",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "name": "message",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "blockers",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "null: the state can't be taken in as it is (blockers says why).",
+              "fields": [
+                {
+                  "description": "Only in the bucket: they come in.",
+                  "minimum": 0,
+                  "name": "files_new",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "bytes_new",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Newer in the bucket: replaced here.",
+                  "minimum": 0,
+                  "name": "files_changed",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Gone in the bucket's state: they go to the trash here.",
+                  "minimum": 0,
+                  "name": "files_deleted",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Under another name or in another folder there.",
+                  "minimum": 0,
+                  "name": "moved",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "folders_new",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "minimum": 0,
+                  "name": "folders_deleted",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "Changed there and here.",
+                  "minimum": 0,
+                  "name": "conflicts",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "This server can't tell what the bucket held at the time of its last root, so nothing is deleted here.",
+                  "name": "nothing_deleted",
+                  "required": true,
+                  "types": [
+                    "boolean"
+                  ]
+                }
+              ],
+              "name": "plan",
+              "required": true,
+              "types": [
+                "object",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "buckets",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": "VaultRemoteCatchUp",
+      "step_up": "keys",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 120000,
+      "command": "vault.remote.catch_up_all",
+      "confirmations": [],
+      "description": "vault.remote.catch_up for the whole server, which was restored as a whole: asks the buckets of every encrypted vault the user may decide about, and one confirm takes them all in. A vault with a blocker is left out (its started stays false), and the others start. Refused as a whole (bucket_still_changing) when one of the buckets shows that another server is running, unless other_server_off says that it is switched off. With a keys step-up to start.",
+      "effect": "destructive",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Takes the reported states in. Absent or false: only the report.",
+          "name": "confirm",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The other server that wrote to a bucket is switched off.",
+          "name": "other_server_off",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "bucket_not_ahead",
+        "bucket_still_changing",
+        "denied",
+        "manifest_head_incomplete",
+        "manifest_key_mismatch",
+        "manifest_key_missing",
+        "manifest_writer_floor",
+        "remote_access_limited",
+        "step_up_required",
+        "sync_disabled",
+        "unauthorized",
+        "recovery_cooldown"
+      ],
+      "refusal_kinds": [
+        "bucket_not_ahead",
+        "bucket_still_changing",
+        "denied",
+        "manifest_head_incomplete",
+        "manifest_key_mismatch",
+        "manifest_key_missing",
+        "manifest_writer_floor",
+        "remote_access_limited",
+        "step_up_required",
+        "sync_disabled",
+        "unauthorized",
+        "recovery_cooldown"
+      ],
+      "response": [
+        {
+          "description": "At least one vault takes its buckets' state in now (its own started says which).",
+          "name": "started",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "A bucket changed while this server only watched, so another server runs with a copy of its database; confirm then needs other_server_off. That bucket may be one of a vault that could not be asked now.",
+          "name": "second_server",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Those with a bucket ahead of this server.",
+          "items": "object",
+          "model": "VaultRemoteCatchUp",
+          "name": "vaults",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Vaults whose buckets could not be asked now, or changed since: nothing is known about them.",
+          "fields": [
+            {
+              "description": "Vault id.",
+              "generator": {
+                "attrs": [
+                  "id"
+                ],
+                "entity": "vault",
+                "kind": "ref",
+                "scope": "any"
+              },
+              "minimum": 0,
+              "name": "vault_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "vault_name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "message",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "unasked",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": "VaultRemoteCatchUpAll",
+      "step_up": "keys",
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 60000,
       "command": "vault.remote.detach",
       "confirmations": [],
       "description": "Detach the remote of an S3 vault (design/storage/attach-remote.md, \"The reverse\"): the vault keeps its id, keys, permissions, shares and files and becomes a local vault in place. Checks the preconditions now (an S3 vault with its keys loaded, no attach, layout migration, key rotation or salvage running, no content in a legacy format, every key version its files use held, no event-driven sync, no open sync conflict); then in the background every file without a local copy is fetched, every local copy is authenticated, and every recovery envelope is copied from the bucket into the database, before the vault switches in one transaction. The bucket and its objects are left in place. vault.remote.status follows it; a failed detach started again resumes. confirm must be the vault's name. A vault with several buckets is refused until all but one are removed (vault.remote.remove). With a keys step-up bound to the vault (#359); the vault's admin Edit and sync config Edit permissions and the encryption-key Rotate permission.",
@@ -105977,5 +106830,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "250edfb95b384a14566ed7c38ede962dea9fbc52bd55d34254c647535e63071a"
+  "ws_hash": "4af6f44f46e032cc2441d24ea3b63f3cd68a3d07cbadfa227bb8a4b1a8cba7c5"
 }

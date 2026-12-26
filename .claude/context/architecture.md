@@ -2091,6 +2091,23 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   service is to call `remote_access::set` with `system:<service>`). Status: `vault.remote.status` `access`; health
   `vault_remote_restricted` / `vault_remote_unavailable` (degraded). A detach deletes the row (`forget`). Tests
   `RemoteAccess*` (`test_remote_access.cpp`).
+- **A bucket that is ahead of this server** (`storage/BucketAhead.hpp`, `design/sync/restored-server.md`, migration 212
+  `remote_ahead`). A manifest root that names this node and vault and that the server doesn't remember publishing
+  (`OwnUnexplained`): the server was restored from an older backup, or a copy of its database runs elsewhere. Found by
+  `Service::applyRemote` / `bucketAhead`, which `storage::Remote` asks once per start before anything is written
+  (`requireKnownState` at the start of a pass, before the trash purge; `requireWrite` for every other write). While it waits
+  the access gate holds the remote read-only (`remote_access::hold`, in memory from the row; it can only tighten the mode an
+  operator set). Proven to be this server's own (`vault_manifest/PublishedRoots.hpp`: a list beside the logs, outside the
+  database and the documented backup, whose last sent root is the bucket's), it is accepted at once and the same pass goes on.
+  Otherwise passes stall with `bucket_ahead` and one answer covers the server: `ops::vault_remote::catchUpAll` (`vh vault
+  remote catch-up all`, ws `vault.remote.catch_up_all`, console Health › Storage `RestoredServer.tsx`; `catchUp` for one
+  vault). A decision is bound to one root hash (`accepted_at`); the next pass applies it like another
+  writer's (deletions wait in the trash, `trash.md`), and two-sided content changes stay conflicts
+  whatever the policy until none is open (`taken_at`, `Cloud::mergingAhead`). A bucket that changes meanwhile sets
+  `moved_at`, voids the decision and needs `other_server_off`. Vaults with readable names have no such check (the design says how the general rule recognises the server's own content).
+  A root sealed with a newer key than this server has (a backup from before a key rotation) is held the same way until the
+  key is imported (`Service::look`, `noteSealed`).
+  Tests `RestoredServerDb` (`test_restored_server.cpp`).
 - **Local-vault recovery envelopes** (attach-remote open question 2): `vault::envelopes::storeFor(vaultId)` returns a
   database-backed `ObjectStore` for a local vault (bytes in `vault_key_envelope.envelope`, written in the transaction
   that records the envelope; `KeyEnvelope::envelope`), so `ops::recovery_recipients::add`, rotation, salvage and

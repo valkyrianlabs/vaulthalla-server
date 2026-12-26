@@ -40,11 +40,9 @@ WsField vaultKeyAttestation(std::string name) {
         .desc("This node's attestation of the version (public, like the key check); null when none is recorded.");
 }
 
-}
-
-std::vector<WsModel> vaultKeyModels() {
-    std::vector<WsModel> out;
-
+// Three functions: an unoptimized build keeps every model's temporaries on the stack at once, and all of them together are
+// more than a secondary thread has on macOS (512 KiB).
+void recoveryAndCloudModels(std::vector<WsModel>& out) {
     out.push_back(model("VaultKeyAttestation",
         "This node's Ed25519 signature over one key version (vault/KeyAttestation.hpp): \"vh-key-attest-v1\" ‖ node_id "
         "‖ UInt64BE(vault_id) ‖ UInt32BE(version) ‖ key_check (16 bytes). `vh vault keys import` restores a version as "
@@ -389,6 +387,9 @@ std::vector<WsModel> vaultKeyModels() {
                              objectArray("deletable_entries", "VaultLayoutEntry")})}));
 
     // ---- attaching a remote to a local vault (ops::vault_remote, core/src/ops/VaultRemote.cpp) -----------------
+}
+
+void vaultRemoteModels(std::vector<WsModel>& out) {
     out.push_back(model("VaultRemoteEstimate",
         "RemoteAttachCost: what the attach sends (vault::remote::toJson(Estimate)), computed before the first content "
         "PUT.",
@@ -583,6 +584,48 @@ std::vector<WsModel> vaultKeyModels() {
                  str("fetch_cost").nullable().desc("Of downloading only_copy, at list prices."),
                  str("currency").nullable(), str("unpriced").nullable().desc("Why the price is missing.")})}));
 
+    out.push_back(model("VaultRemoteCatchUp",
+        "ops::vault_remote::toJson(CatchUpResult): the vault's buckets that hold a newer state than this server remembers, "
+        "what taking it in would change here, and whether it was started.",
+        {vaultId(), str("vault_name"), boolean("started"),
+         objectArray("buckets", "",
+             {uinteger("remote_id"), str("remote").desc("Its name."), str("bucket"),
+              uinteger("epoch").nullable().desc("Of the bucket's newest manifest root; null: it is sealed with a key this server "
+                                                 "doesn't have (the blocker manifest_key_missing)."),
+              str("published_at").nullable().desc("ISO-8601 UTC, as that root says."),
+              uinteger("known_epoch").nullable().desc("The last root this server remembers; null: none."),
+              str("known_at").nullable().desc("ISO-8601 UTC: when it recorded that one."),
+              integer("found_at").desc("Unix seconds: when the server first found the bucket ahead."),
+              integer("moved_at").nullable().desc("Unix seconds: the bucket changed while this server only watched, so another "
+                                                  "server writes to it."),
+              objectArray("blockers", "",
+                          {str("code").oneOf({"bucket_still_changing", "manifest_key_missing", "manifest_key_mismatch",
+                                              "manifest_head_incomplete", "manifest_writer_floor",
+                                              "remote_access_limited", "sync_disabled"}), str("message")})
+                  .desc("What is in the way of the request as it was made; empty: it can start."),
+              object("plan", "",
+                     {uinteger("files_new").desc("Only in the bucket: they come in."), uinteger("bytes_new"),
+                      uinteger("files_changed").desc("Newer in the bucket: replaced here."),
+                      uinteger("files_deleted").desc("Gone in the bucket's state: they go to the trash here."),
+                      uinteger("moved").desc("Under another name or in another folder there."),
+                      uinteger("folders_new"), uinteger("folders_deleted"),
+                      uinteger("conflicts").desc("Changed there and here."),
+                      boolean("nothing_deleted").desc("This server can't tell what the bucket held at the time of its last root, "
+                                                      "so nothing is deleted here.")})
+                  .nullable().desc("null: the state can't be taken in as it is (blockers says why).")})
+             .desc("Empty: no bucket is ahead of this server.")}));
+
+    out.push_back(model("VaultRemoteCatchUpAll", "ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.",
+        {boolean("started").desc("At least one vault takes its buckets' state in now (its own started says which)."),
+         boolean("second_server").desc("A bucket changed while this server only watched, so another server runs with a copy of "
+                                       "its database; confirm then needs other_server_off. That bucket may be one of a vault "
+                                       "that could not be asked now."),
+         objectArray("vaults", "VaultRemoteCatchUp").desc("Those with a bucket ahead of this server."),
+         objectArray("unasked", "", {vaultId(), str("vault_name"), str("message")})
+             .desc("Vaults whose buckets could not be asked now, or changed since: nothing is known about them.")}));
+}
+
+void vaultStorageAndKeyModels(std::vector<WsModel>& out) {
     out.push_back(model("VaultStorageProbe",
         "ops::vault_storage::toJson(ProbeAnswer): what the vault's bucket supports for writes that must never overwrite "
         "(design/encryption/06-publish-without-preconditions.md §7), probed now and recorded.",
@@ -874,7 +917,15 @@ std::vector<WsModel> vaultKeyModels() {
          boolean("dry_run"), boolean("written"), uinteger("vault_id").nullable(), str("vault_name"),
          boolean("key_available"), uinteger("published_epoch").nullable(),
          object("salvage", "VaultKeySalvageReport").nullable(), str("note").nullable()}));
+}
 
+}
+
+std::vector<WsModel> vaultKeyModels() {
+    std::vector<WsModel> out;
+    recoveryAndCloudModels(out);
+    vaultRemoteModels(out);
+    vaultStorageAndKeyModels(out);
     return out;
 }
 

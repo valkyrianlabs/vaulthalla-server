@@ -164,7 +164,7 @@ TEST(McpCatalog, ExclusionListIsExactlyTheAgreedOne) {
                                             "vault key recipient add",
                                             "vault key recipient revoke", "vault read-grant recipient add",
                                             "vault read-grant recipient remove", "vault remote attach",
-                                            "vault remote detach", "vault remote add", "vault remote remove", "vault remote set", "vault remote access",
+                                            "vault remote detach", "vault remote add", "vault remote remove", "vault remote set", "vault remote access", "vault remote catch-up",
                                             "pricing source set", "health ack",
                                             "health silence", "health unsilence", "trash empty", "trash keep", "trash server", "secrets export",
                                             "secrets update",
@@ -191,7 +191,7 @@ TEST(McpCatalog, ExcludedCommandsAreNeitherListedNorRunnable) {
     for (const auto& l : catalog().leaves())
         if (l.excluded) excluded.insert(l.command);
     for (const auto* c : {"vault key export", "vault key import", "vault recover", "vault remote attach",
-                          "vault remote detach", "vault remote add", "vault remote remove", "vault remote set", "vault remote access",
+                          "vault remote detach", "vault remote add", "vault remote remove", "vault remote set", "vault remote access", "vault remote catch-up",
                           "secrets export", "secrets update",
                           "secrets master rotate", "secrets master finalize", "secrets master rollback",
                           "secrets jwt rotate", "secrets device-identity rotate", "secrets reseal", "trash empty", "trash keep", "trash server", "setup db", "setup caddy",

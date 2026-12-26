@@ -23,6 +23,10 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
   (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
+- **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
+  vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
+  watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by
+  `vh vault remote catch-up`. Tests: `RestoredServerDb.*`.
 - **`system.storage.local_limit_unmet`** (card `system.storage`, warning, doesn't notify, leaves the card's severity alone,
   remedy Health › Storage): one per node listing the vaults with more on this disk than their limit and nothing left that may
   be freed (`db::query::fs::LocalSpace::unmet`, `addLocalLimitFinding`); what is only waiting, as an upload does

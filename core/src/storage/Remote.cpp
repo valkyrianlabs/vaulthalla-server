@@ -16,6 +16,7 @@
 #include "log/Registry.hpp"
 #include "recovery/Model.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/BucketAhead.hpp"
 #include "storage/BucketCapability.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ObjectHeaders.hpp"
@@ -62,6 +63,7 @@ Remote::Remote(const CloudEngine& engine, const std::size_t position, std::share
     applyLayout();
     remote_access::refresh(ref());        // the access gate as the database says (storage/RemoteAccess.hpp)
     remote_access::follow(ref(), state());
+    bucket_ahead::refresh(ref());
 }
 
 Remote::~Remote() = default;
@@ -100,7 +102,43 @@ bool Remote::allowsReads() const { return remote_access::allowsReads(remote_acce
 
 bool Remote::allowsWrites() const { return remote_access::allowsWrites(remote_access::mode(ref())); }
 
-void Remote::requireWrite(const std::string_view operation) const { remote_access::requireWrite(ref(), operation); }
+void Remote::requireWrite(const std::string_view operation) const {
+    remote_access::requireWrite(ref(), operation);
+    // Only a manifest says whose state a bucket holds, and a vault without a uid has none yet.
+    if (stateKnown_.load() || !usesManifestV2() || !engine_.vault->uid || !controller_ || !engine_.encryptionManager) return;
+    try {
+        if (manifestV2()->bucketAhead()) remote_access::requireWrite(ref(), operation);   // held now: refused
+    } catch (const vl::vaultfmt::manifest::ChainRejected&) {
+        // A root the chain rules refuse is the pass's to stop on; it isn't this server's own.
+    }
+    stateKnown_ = true;
+}
+
+void Remote::requireKnownState(const bool apply) const {
+    if (stateKnown_.load() || !usesManifestV2()) return;
+    try {
+        if (apply) (void)refreshRemoteIndexFromManifestIfChanged();
+        else requireWrite("sync");
+        stateKnown_ = true;
+    } catch (const remote_access::Restricted& e) {
+        throw sync::model::SyncStalled(std::string(bucket_ahead::kStop) + ": " + e.what());
+    } catch (const sync::model::SyncStalled&) {
+        throw;
+    } catch (const s3::RequestBudgetExceeded&) {
+        throw;
+    } catch (const std::exception& e) {
+        log::Registry::cloud()->debug("[CloudStorageEngine] Vault {}: the bucket's state was not checked yet: {}", vaultId(),
+                                      e.what());
+    }
+}
+
+std::optional<vh::sync::vault_manifest::AheadReport> Remote::previewAhead() const {
+    if (!usesManifestV2()) return std::nullopt;
+    auto report = manifestV2()->previewAhead();
+    stateKnown_ = !report;
+    if (!report) bucket_ahead::settleWaiting(ref());
+    return report;
+}
 
 void Remote::resolveStorageTier() {
     storageTier_.reset();
@@ -241,6 +279,11 @@ vl::vaultfmt::manifest::Content Remote::loadManifestFromBucket() const {
         .content;
 }
 
+void Remote::stalledOn(const vh::sync::vault_manifest::ApplyStopped& e) const {
+    if (std::string_view(e.code()) == bucket_ahead::kStop) stateKnown_ = false;   // every pass looks again
+    throw sync::model::SyncStalled(std::string(e.code()) + ": " + e.what());
+}
+
 void Remote::publishManifestV2(const bool onlyIfChanged) const {
     try {
         if (onlyIfChanged) (void)manifestV2()->publishIfChanged();
@@ -268,7 +311,7 @@ void Remote::publishManifestV2(const bool onlyIfChanged) const {
         // Nothing was written; recorded and alerted once by the service. The vault waits for this server's upgrade.
         throw sync::model::SyncStalled(std::string(vh::sync::vault_manifest::kWriterFloorStop) + ": " + e.what());
     } catch (const vh::sync::vault_manifest::ApplyStopped& e) {
-        throw sync::model::SyncStalled(std::string("manifest_apply_stopped: ") + e.what());
+        stalledOn(e);
     }
     try {
         (void)manifestV2()->collectSharedOrphans(std::time(nullptr));
@@ -295,7 +338,7 @@ bool Remote::refreshRemoteIndexFromManifestIfChanged() const {
         } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
             throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what());
         } catch (const vh::sync::vault_manifest::ApplyStopped& e) {
-            throw sync::model::SyncStalled(std::string("manifest_apply_stopped: ") + e.what());
+            stalledOn(e);
         }
         return false;
     }
@@ -756,6 +799,7 @@ s3::S3RequestMetrics Remote::s3RequestMetrics() const {
 void Remote::setS3ControllerForTesting(std::shared_ptr<s3::Controller> controller) {
     controller_ = std::move(controller);
     if (controller_ && engine_.vault) controller_->setUsageRemote(ref());
+    stateKnown_ = false;
     applyLayout();
 }
 

@@ -60,6 +60,8 @@ claim in place (`--from-held`) and the claim verifier with orphans claimed over 
 `vh vault recover --from-orphan`, migration 192; a kit alone through claim envelopes, migration 193; `--keep-copy`
 re-binding the orphan to the claimant, migration 194; the proof bound to the holder's attestation key, migration 195):
 `.claude/context/opaque-mirror.md`.
+A server restored from an older backup and its buckets (its own newer state is taken in, else one question: `vh vault remote
+catch-up all`, migration 212): `design/sync/restored-server.md`.
 Other context: `.claude/context/environment.md` (VM topology: this box, the lab, dev-db, price bot), `link-sharing.md`
 (share model, invariants, open gaps), `history/stats-dashboard.md` (dashboard design log).
 `.claude/scratch/` is gitignored working notes, including the pre-migration Codex archive. Use it for

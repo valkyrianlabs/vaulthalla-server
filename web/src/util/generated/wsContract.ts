@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '250edfb95b384a14566ed7c38ede962dea9fbc52bd55d34254c647535e63071a'
+export const WS_CONTRACT_HASH = '4af6f44f46e032cc2441d24ea3b63f3cd68a3d07cbadfa227bb8a4b1a8cba7c5'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'ff9ded74bef1b65d9d495c42f95e962fcd08501384c599e7ba1104ba593ef54e'
+export const WS_MODELS_HASH = '3b8b3df8efde3c55d58cd5010ce56a45b510cc414016f13d8e63e32611297b76'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -4151,6 +4151,7 @@ export interface WsModels {
     last_apply: WsModels['ManifestApplyReport'] | null
     replicas: WsModels['ManifestReplica'][]
     writers_change: WsModels['ManifestWritersChange'] | null
+    ahead: { epoch: number | null; published_at: string | null; found_at: number; moved: boolean; accepted: boolean } | null
     behind: boolean
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
@@ -4427,6 +4428,50 @@ export interface WsModels {
     } | null
     first_pass: { status: string; started_at: number | null; finished_at: number | null; error: string | null } | null
     last_error: string | null
+  }
+  /**
+   * ops::vault_remote::toJson(CatchUpResult): the vault's buckets that hold a newer state than this server
+   * remembers, what taking it in would change here, and whether it was started.
+   */
+  'VaultRemoteCatchUp': {
+    vault_id: number
+    vault_name: string
+    started: boolean
+    buckets: {
+      remote_id: number
+      remote: string
+      bucket: string
+      epoch: number | null
+      published_at: string | null
+      known_epoch: number | null
+      known_at: string | null
+      found_at: number
+      moved_at: number | null
+      blockers: {
+        code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
+        message: string
+      }[]
+      plan: {
+        files_new: number
+        bytes_new: number
+        files_changed: number
+        files_deleted: number
+        moved: number
+        folders_new: number
+        folders_deleted: number
+        conflicts: number
+        nothing_deleted: boolean
+      } | null
+    }[]
+  }
+  /**
+   * ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.
+   */
+  'VaultRemoteCatchUpAll': {
+    started: boolean
+    second_server: boolean
+    vaults: WsModels['VaultRemoteCatchUp'][]
+    unasked: { vault_id: number; vault_name: string; message: string }[]
   }
   /**
    * A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).
@@ -13530,6 +13575,68 @@ export interface WsContract {
     }
   }
   /**
+   * Buckets that hold a newer state of the vault than this server remembers, written under its own name
+   * (design/sync/restored-server.md): the server was restored from an older backup, or another one runs with
+   * a copy of its database. A state that this server can prove to have published itself is taken in by the
+   * next pass without a question; for any other one nothing is written to the bucket until someone decides.
+   * Asks the buckets now. Without confirm it only reports what was found and what taking it in would change
+   * here. With confirm (the vault's name) exactly the reported state is taken in by the vault's next sync
+   * pass, which is started: what changed there comes in, what is gone there goes to the trash here, and what
+   * changed here since is kept and sent. Refused (bucket_still_changing) once the bucket changed while this
+   * server only watched, unless other_server_off says that the other server is switched off. With a keys
+   * step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.
+   */
+  'vault.remote.catch_up': {
+    payload: { vault_id: number; remote_id?: number | null; confirm?: string | null; other_server_off?: boolean }
+    response: {
+      vault_id: number
+      vault_name: string
+      started: boolean
+      buckets: {
+        remote_id: number
+        remote: string
+        bucket: string
+        epoch: number | null
+        published_at: string | null
+        known_epoch: number | null
+        known_at: string | null
+        found_at: number
+        moved_at: number | null
+        blockers: {
+          code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
+          message: string
+        }[]
+        plan: {
+          files_new: number
+          bytes_new: number
+          files_changed: number
+          files_deleted: number
+          moved: number
+          folders_new: number
+          folders_deleted: number
+          conflicts: number
+          nothing_deleted: boolean
+        } | null
+      }[]
+    }
+  }
+  /**
+   * vault.remote.catch_up for the whole server, which was restored as a whole: asks the buckets of every
+   * encrypted vault the user may decide about, and one confirm takes them all in. A vault with a blocker is
+   * left out (its started stays false), and the others start. Refused as a whole (bucket_still_changing) when
+   * one of the buckets shows that another server is running, unless other_server_off says that it is switched
+   * off. With a keys step-up to start.
+   */
+  'vault.remote.catch_up_all': {
+    payload: { confirm?: boolean; other_server_off?: boolean }
+    response: {
+      started: boolean
+      second_server: boolean
+      vaults: WsModels['VaultRemoteCatchUp'][]
+      unasked: { vault_id: number; vault_name: string; message: string }[]
+    }
+  }
+  /**
    * Detach the remote of an S3 vault (design/storage/attach-remote.md, "The reverse"): the vault keeps its
    * id, keys, permissions, shares and files and becomes a local vault in place. Checks the preconditions now
    * (an S3 vault with its keys loaded, no attach, layout migration, key rotation or salvage running, no
@@ -14179,6 +14286,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.remote.abort',
   'vault.remote.add',
   'vault.remote.attach',
+  'vault.remote.catch_up',
+  'vault.remote.catch_up_all',
   'vault.remote.detach',
   'vault.remote.list',
   'vault.remote.remove',
@@ -14342,6 +14451,8 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'vault.remote.abort': 'keys',
   'vault.remote.add': 'keys',
   'vault.remote.attach': 'keys',
+  'vault.remote.catch_up': 'keys',
+  'vault.remote.catch_up_all': 'keys',
   'vault.remote.detach': 'keys',
   'vault.remote.remove': 'keys',
 }
@@ -14437,6 +14548,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'vault.remote.abort': 60000,
   'vault.remote.add': 120000,
   'vault.remote.attach': 120000,
+  'vault.remote.catch_up': 60000,
+  'vault.remote.catch_up_all': 120000,
   'vault.remote.detach': 60000,
   'vault.remote.remove': 60000,
   'vault.storage.probe': 60000,

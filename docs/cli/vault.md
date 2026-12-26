@@ -650,7 +650,9 @@ makes the vault local, leaving the bucket as it is; `abort` stops a detach befor
 S3/R2 vault may do with its bucket (read-only: no uploads, deletes or manifest publish; none: no request at all); see
 [Remote Access](/vaults/s3-r2-vaults#remote-access). `add`, `list`, `set` and `remove` give an encrypted vault that has a
 bucket further ones, show and change them, and take one away again; see
-[Several Buckets For One Vault](/vaults/s3-r2-vaults#several-buckets-for-one-vault).
+[Several Buckets For One Vault](/vaults/s3-r2-vaults#several-buckets-for-one-vault). `catch-up` is for a server that was
+restored from an older backup and finds its bucket newer than itself; see
+[Buckets That Have Moved On](/vaults/backup-and-recovery#buckets-that-have-moved-on).
 
 ```bash
 vh vault remote attach <vault> --api-key <key> --bucket <name> [--storage-tier <tier>] [--accept-unpriced]
@@ -661,6 +663,7 @@ vh vault remote add <vault> --api-key <key> --bucket <name> [--name <remote>] [-
 vh vault remote list <vault>
 vh vault remote set <vault> <remote> --read-rank <n>|auto | --pause | --resume | --tier <tier>
 vh vault remote remove <vault> <remote> [--fetch-first] [--archived-ok] [--confirm <vault name>]
+vh vault remote catch-up <vault>|all [--other-server-off] [--confirm <vault name>|all]
 ```
 
 ::docs-table[vh vault remote]{#vh-vault-remote-commands kind="commands" from="cli:vault remote" complete omit="join, leave, replica"}
@@ -675,6 +678,7 @@ vh vault remote remove <vault> <remote> [--fetch-first] [--archived-ok] [--confi
 | `list` | `<vault>` | `ls` | read | Show a vault's buckets: the name, provider, bucket, storage tier and state (filling, active or paused) of each, in which order it is read, and with several how many files it holds, what is still to be sent and why something waits. |
 | `set` | `<vault> <remote>` |  | write | Change the settings of one of a vault's buckets. |
 | `remove` | `<vault> <remote>` |  | destructive | Take one of a vault's several buckets away. |
+| `catch-up` | `<vault>` |  | destructive | After this server was restored from an older backup: take in what an encrypted vault's bucket gained since. |
 
 ### `vh vault remote attach`
 
@@ -782,7 +786,7 @@ downloaded from another of the vault's buckets, and what that costs.
 
 ### `vh vault remote remove`
 
-:::usage[vh vault remote remove <vault> <remote> [--confirm <name>] [--fetch-first] [--archived-ok] [--owner id|name] [--json]]
+::usage[vh vault remote remove <vault> <remote> [--confirm <name>] [--fetch-first] [--archived-ok] [--owner id|name] [--json]]
 
 Without `--confirm` nothing changes: the command shows what only this bucket holds, and what is in the way. The bucket
 itself is never changed. See [Taking A Bucket Away](/vaults/s3-r2-vaults#taking-a-bucket-away).
@@ -795,6 +799,27 @@ itself is never changed. See [Taking A Bucket Away](/vaults/s3-r2-vaults#taking-
 | `--archived-ok` |  | `flag` |  | Accept that some files are left only in archived copies. |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+### `vh vault remote catch-up`
+
+::usage[vh vault remote catch-up <vault>|all [--owner id|name] [--remote <remote>] [--confirm <name>] [--json] [--other-server-off]]
+
+When this server can prove that it published the bucket's newer state itself, it takes that in on its own, and this command
+isn't needed. For the rest, `all` asks about every vault of the server at once, and one answer (`--confirm all`) covers them.
+
+Without `--confirm` nothing changes: the command asks the bucket, and shows how many files would come in, be replaced, or go
+to the trash here because they were deleted after the backup was made. With it, the next sync, which starts at once, takes in
+exactly the state that was shown. Only encrypted vaults with opaque storage can tell that their bucket is newer. See
+[Buckets That Have Moved On](/vaults/backup-and-recovery#buckets-that-have-moved-on).
+
+::docs-table[vh vault remote catch-up]{kind="options" from="cli:vault remote catch-up" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
+| `--confirm` |  | `name` |  | The vault's name (or `all`), confirming that the bucket's state is taken in; without it the command only reports. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+| `--other-server-off` |  | `flag` |  | The other server that wrote to the bucket is switched off. |
 
 ## `vh vault sync`
 

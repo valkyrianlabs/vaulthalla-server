@@ -505,6 +505,8 @@ std::vector<WsEffect> effectTable() {
         {"vault.remote.abort", "destructive"},
         {"vault.remote.add", "write"},
         {"vault.remote.attach", "write"},
+        {"vault.remote.catch_up", "destructive"},
+        {"vault.remote.catch_up_all", "destructive"},
         {"vault.remote.detach", "destructive"},
         {"vault.remote.list", "read"},
         {"vault.remote.remove", "destructive"},

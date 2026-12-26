@@ -144,6 +144,7 @@ void undoVaultRemotes(pqxx::work& txn) {
                           "remote_manifest_base", "remote_manifest_pending", "sync_file_baseline", "vault_remote_access",
                           "directory_storage_tier", "upstream_object_version", "vault_upstream_usage_daily", "sync_event"})
         txn.exec(std::string("ALTER TABLE ") + t + " DROP COLUMN remote_id");
+    txn.exec("DROP TABLE remote_ahead");   // 212, which refers to it
     txn.exec("DROP TABLE vault_remote");
     txn.exec(R"SQL(
         ALTER TABLE remote_object_index ADD UNIQUE (vault_id, object_key);

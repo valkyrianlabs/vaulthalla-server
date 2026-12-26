@@ -1355,6 +1355,10 @@ export interface WebSocketCommandMap {
   'vault.remote.set': WsContract['vault.remote.set']
   // One of them goes; the bucket is left as it is. Only a report until `confirm` (a keys step-up).
   'vault.remote.remove': WsContract['vault.remote.remove']
+  // A server restored from an older backup takes in what its buckets hold. Only a report until `confirm` (a keys step-up).
+  'vault.remote.catch_up': WsContract['vault.remote.catch_up']
+  // The same for every encrypted vault, with one answer (Health → Storage).
+  'vault.remote.catch_up_all': WsContract['vault.remote.catch_up_all']
   // The linked account's recovery key (design/cloud/key-manager.md), behind the cloud.account_key capability. Status and
   // link status read the server's database; confirm answers only a paired device's session (cloud_key_requires_device
   // elsewhere) with a keys step-up; refresh asks the server's background check. No console page uses them yet.
