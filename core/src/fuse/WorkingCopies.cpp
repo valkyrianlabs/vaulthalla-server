@@ -551,6 +551,18 @@ void WorkingCopies::truncate(const Handle& handle, const off_t size, const std::
     if (userId) handle.copy->lastWriter = userId;
 }
 
+void WorkingCopies::updateLiveEntry(fs::model::File& live, const fs::model::File& stored) const {
+    // A read stream being opened copies the entry under the registry mutex (openStream): it never sees half of this.
+    std::scoped_lock registry(mutex_);
+    live.encryption_iv = stored.encryption_iv;
+    live.encrypted_with_key_version = stored.encrypted_with_key_version;
+    live.size_bytes = stored.size_bytes;
+    live.content_hash = stored.content_hash;
+    live.mime_type = stored.mime_type;
+    live.last_modified_by = stored.last_modified_by;
+    live.updated_at = stored.updated_at;
+}
+
 void WorkingCopies::seal(WorkingCopy& copy) const {
     if (!copy.dirty) return;
 
@@ -651,18 +663,7 @@ void WorkingCopies::seal(WorkingCopy& copy) const {
         std::filesystem::rename(sealed, entry->backing_path);
         fs::ops::fsyncDirectory(entry->backing_path.parent_path());
 
-        {
-            // A read stream being opened copies the entry under the registry mutex (openStream): it never sees half
-            // of this.
-            std::scoped_lock registry(mutex_);
-            entry->encryption_iv = staged->encryption_iv;
-            entry->encrypted_with_key_version = staged->encrypted_with_key_version;
-            entry->size_bytes = staged->size_bytes;
-            entry->content_hash = staged->content_hash;
-            entry->mime_type = staged->mime_type;
-            entry->last_modified_by = staged->last_modified_by;
-            entry->updated_at = staged->updated_at;
-        }
+        updateLiveEntry(*entry, *staged);
         hooks_.saved(entry);
         markSaved(copy);
         if (pending) pending->content(*entry);

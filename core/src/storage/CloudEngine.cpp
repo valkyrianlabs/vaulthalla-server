@@ -22,6 +22,8 @@
 #include "concurrency/ThreadPoolManager.hpp"
 #include "concurrency/ThreadPool.hpp"
 #include "fs/Filesystem.hpp"
+#include "fs/cache/Registry.hpp"
+#include "fuse/WorkingCopies.hpp"
 #include "runtime/Deps.hpp"
 #include "config/Registry.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -463,6 +465,30 @@ std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
     return f;
 }
 
+namespace cloud_engine_index_detail {
+
+// The mount, the gateway and the console read a file through its cached entry (size, IV, key version). One whose row was
+// written to the database only stayed as it had been cached until the next restart: 0 bytes for a new file, the old size and
+// generation for a changed one. Updated in place under the file's content lock, as an overwrite does: a save that waits for
+// that lock still finds the same entry.
+void refreshCachedRow(const unsigned int fileId, const fs::path& fusePath) {
+    const auto& cache = vh::runtime::Deps::get().fsCache;
+    if (!cache) return;
+    try {
+        const auto stored = vh::db::query::fs::File::getFileById(fileId);
+        const auto cached = std::dynamic_pointer_cast<File>(cache->getEntry(fusePath));
+        if (!stored || !cached || cached->id != fileId) return;   // moved or removed meanwhile, which updated the cache
+        vh::fuse::WorkingCopies::instance().updateLiveEntry(*cached, *stored);
+        if (cached->parent_id) (void)cache->refreshDirStats(*cached->parent_id);
+    } catch (const std::exception& e) {
+        vh::log::Registry::cloud()->warn("[CloudStorageEngine] The cached entry of file {} was dropped, not refreshed: {}", fileId,
+                                         e.what());
+        cache->evictId(fileId);   // read from the database at the next look
+    }
+}
+
+}
+
 std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, const std::shared_ptr<File>& listed) {
     if (!listed) throw std::invalid_argument("[CloudStorageEngine] Cannot index null remote file");
     auto remoteFile = listed;
@@ -527,6 +553,8 @@ std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, cons
 
     if (!indexed->backing_path.empty() && fs::exists(indexed->backing_path))
         fs::remove(indexed->backing_path);
+    // After the old copy is gone: nobody reads its bytes as the new generation.
+    cloud_engine_index_detail::refreshCachedRow(indexed->id, vaultPathToFusePath(rel_path));
     return indexed;
 }
 
