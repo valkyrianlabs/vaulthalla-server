@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '31b8a3866f04298fd74ac2fab539a2ebd614be73e06db67ec102015cf0424a47'
+export const WS_CONTRACT_HASH = '332e9400c9a50fa05dd416d67281c9a4ed0016663d87bd2cb7b97ca3d7ae7dc8'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '67a8e245dda0cbd93b5c6b45ddd76fd0a2b258f10b3e9d954b83096a328ec8a8'
+export const WS_MODELS_HASH = 'f473a4db88e2a3c3d737ce91a48fe39718240bd01d03dfa80deb5bb3ab159491'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1535,6 +1535,7 @@ export interface WsModels {
     until: string | null
     emails: string[]
     via: { node_id: string; name: string; url: string | null } | null
+    via_denied: boolean
     items: { name: string; type: 'file' | 'directory'; files: number; size_bytes: number }[]
     files: number
     size_bytes: number
@@ -9066,6 +9067,7 @@ export interface WsContract {
     response: {
       email: { available: boolean; reason: 'not_configured' | 'disabled' | null }
       servers: { node_id: string; name: string; url: string | null }[]
+      server_vaults: number[]
     }
   }
   /**

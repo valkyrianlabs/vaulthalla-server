@@ -4,7 +4,9 @@
 // the visitor comes, and `home`, which has the files. Everything between them is real except the network: what one sends the
 // other goes through a function here. The invariants of the design are the tests below.
 #include "../helpers/packages_suite.hpp"
+#include "../helpers/recovery_provider_harness.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "ops/FsRestore.hpp"
 #include "ops/Peers.hpp"
 #include "peer/PackageLane.hpp"
 #include "peer/Peer.hpp"
@@ -12,6 +14,8 @@
 #include "protocols/packages/Front.hpp"
 #include "protocols/packages/Home.hpp"
 #include "protocols/ws/core/Refusal.hpp"
+#include "storage/s3/provider/Registry.hpp"
+#include "vault/model/S3Vault.hpp"
 
 #include <atomic>
 #include <chrono>
@@ -34,7 +38,17 @@ class PackageDeliveryTest : public PackagesDbTest {
 protected:
     static constexpr const char* kAddress = "https://files.example.com";
 
-    static void SetUpTestSuite() { PackagesDbTest::SetUpTestSuite(); }
+    // A power user who may also send through a linked server, which no built-in role includes.
+    static constexpr const char* kThrough = "sends_through_servers";
+    static constexpr const char* kFilesRight = "vault.fs.files.share.through_server";
+    static constexpr const char* kFoldersRight = "vault.fs.directories.share.through_server";
+
+    static void SetUpTestSuite() {
+        PackagesDbTest::SetUpTestSuite();
+        if (skipTests) return;
+        (void)ops::roles::createVaultRole(superUser, {.name = kThrough, .from = ops::roles::Ref("power_user"),
+                                                      .permissions = {.changes = {{kFilesRight, true}, {kFoldersRight, true}}}});
+    }
 
     peer::Record homeRow, frontRow;                 // as front knows home, and as home knows front
     peer::Principal homeCaller, frontCaller;        // who is at the other end of a connection
@@ -68,6 +82,7 @@ protected:
     void SetUp() override {
         PackagesDbTest::SetUp();
         if (IsSkipped()) return;
+        giveRole(sender, kThrough);
         // Home is this server, so it has this server's own node id: what a link says has to lead there.
         homeRow = link("home", protocols::device::endpoints::nodeId());
         frontRow = link("front", "front-" + vh::test::uniqueTag('n'));
@@ -531,6 +546,50 @@ TEST_F(PackageDeliveryTest, AHomeThatMakesThingsUpIsNotBelieved) {
 
 // Invariant 5: an answer that ends early never looks complete. (What the visitor's connection does then is
 // http::Session::write_stream's: it closes with bytes owed.)
+// A vault whose files are only in an archive class of its (in-memory) bucket.
+struct Archive : test_support::recovery_provider::ProviderHarness {
+    static VFixture with(const UserPtr& admin, const std::vector<std::string>& paths) {
+        superUser = admin;
+        auto f = versionedVault();
+        std::static_pointer_cast<vault::model::S3Vault>(f.engine->vault)->onlyRemote().storage_tier_id = "glacier";
+        f.engine->setS3ProviderProfileForTesting(storage::s3::provider::resolve(vault::model::S3Provider::AWS));
+        for (const auto& path : paths) (void)put(f, path, "content of " + path);
+        (void)runPass(f);
+        for (const auto& path : paths) evict(f, path);
+        return f;
+    }
+};
+
+// It would break the download off in the middle, so it is said before the first byte: at home's own address and at front's.
+TEST_F(PackageDeliveryTest, AnArchivedFileIsSaidAndNothingBreaksOff) {
+    const auto f = Archive::with(superUser, {"/tapes/one.mkv", "/tapes/two.mkv"});
+    engine = f.engine;
+    giveRole(sender, kThrough);
+    write("/tapes/here.txt", "still here");
+    const auto folder = sendThroughFront({"+/tapes"}), film = sendThroughFront({"+/tapes/one.mkv"}), rest = sendThroughFront({"+/tapes/here.txt"});
+    f.bucket->resetCounters();
+    for (const auto& token : {folder.token, via(folder.token), film.token, via(film.token)})
+        for (const auto method : {verb::get, verb::head}) {
+            const auto answer = ask(token, {}, method);
+            const auto* text = std::get_if<string_response>(&answer);
+            ASSERT_TRUE(text) << token;
+            EXPECT_EQ(text->result(), status::conflict);
+            EXPECT_NE(text->body().find("archived in cloud storage"), std::string::npos) << text->body();
+        }
+    EXPECT_EQ(connections, 0);
+    EXPECT_EQ(f.bucket->counters().body_gets, 0u);
+    EXPECT_EQ(page("open", {{"token", folder.token}})["status"], "ready") << "the page says what it is";
+    EXPECT_EQ(open(via(rest.token)).code, status::ok) << "nothing else of the vault is held up by it";
+
+    // Restored, the same links work.
+    (void)ops::fs::restore(superUser, {.vault_id = f.vault->id, .path = "/tapes", .days = 3, .bulk = true, .send = true});
+    for (const auto* key : {"tapes/one.mkv", "tapes/two.mkv"}) f.bucket->finishRestore(key);
+    const Contents all{{"tapes/", "<dir>"}, {"tapes/one.mkv", "content of /tapes/one.mkv"}, {"tapes/two.mkv", "content of /tapes/two.mkv"},
+                       {"tapes/here.txt", "still here"}};
+    EXPECT_EQ(unpacked(via(folder.token)), all);
+    EXPECT_EQ(unpacked(folder.token), all);
+}
+
 TEST_F(PackageDeliveryTest, ABrokenConnectionIsAFailedDownload) {
     const auto sent = sendBig();
     breakAfter = kBig / 2;
@@ -633,6 +692,8 @@ TEST_F(PackageDeliveryTest, SwitchingOffAndLeavingEndItOnBothSides) {
         (void)packages::update(sender, sent.id, {.front = std::optional<std::string>{}});
         std::this_thread::sleep_for(1100ms);
     }, [&] { (void)packages::update(sender, sent.id, {.front = frontRow.node_id}); });
+    ends("its sender may not send that way any more", [&] { giveRole(sender, "power_user"); std::this_thread::sleep_for(1100ms); },
+         [&] { giveRole(sender, kThrough); });
     ends("paused", [&] { packages::setPaused(sender, sent.id, true); std::this_thread::sleep_for(1100ms); }, [&] { packages::setPaused(sender, sent.id, false); });
 }
 
@@ -722,6 +783,122 @@ TEST_F(PackageDeliveryTest, WhoMayBeChosenAndWhatTheLinkLooksLike) {
     Peers::setPackages(row.id, std::nullopt, true);
     Peers::setPackageOffer(row.id, kAddress);
     EXPECT_EQ(Commands::link({{"id", id}}, session), link);
+}
+
+// The files pass front decrypted, so sending them that way takes a permission of its own, beside the one to share by link.
+TEST_F(PackageDeliveryTest, ItTakesTheRightToSendThroughAServer) {
+    const auto refusal = [](const std::function<void()>& work) -> std::string {
+        try {
+            work();
+            return "";
+        } catch (...) {
+            return protocols::ws::core::describeCurrentError().data.value("code", "none");
+        }
+    };
+    const auto vaults = [&](const UserPtr& user) {
+        const auto options = Commands::options({}, sessionOf(user));
+        EXPECT_EQ(problemsOf("package.options", options), "");
+        EXPECT_FALSE(options["servers"].empty());
+        return options["server_vaults"].get<std::vector<uint32_t>>();
+    };
+    const auto id = engine->vault->id;
+    const auto through = [&](const bool draft) {
+        return refusal([&] {
+            (void)packages::create(sender, id, {.name = "x", .picks = picks({"+/films/a.mkv"}), .front = frontRow.node_id, .draft = draft});
+        });
+    };
+    EXPECT_EQ(vaults(sender), std::vector{id});
+    EXPECT_TRUE(vaults(other).empty());
+
+    // No built-in role has it, whatever else it shares, and half of it is not enough.
+    for (const std::string role : {"power_user", "manager", "editor", "contributor"}) {
+        giveRole(sender, role);
+        EXPECT_TRUE(vaults(sender).empty()) << role;
+        EXPECT_EQ(through(true), "package_server_denied") << role;
+    }
+    for (const auto* half : {kFilesRight, kFoldersRight}) {
+        const auto name = vh::test::uniqueTag('r');
+        (void)ops::roles::createVaultRole(superUser, {.name = name, .from = ops::roles::Ref("power_user"), .permissions = {.changes = {{half, true}}}});
+        giveRole(sender, name);
+        EXPECT_TRUE(vaults(sender).empty()) << half;
+        EXPECT_EQ(through(false), "package_server_denied") << half;
+    }
+    // Neither does it stand in for the right to share.
+    const auto alone = vh::test::uniqueTag('r');
+    (void)ops::roles::createVaultRole(superUser, {.name = alone, .from = ops::roles::Ref("reader"),
+                                                  .permissions = {.changes = {{kFilesRight, true}, {kFoldersRight, true}}}});
+    giveRole(sender, alone);
+    EXPECT_EQ(through(false), "denied");
+    // An ordinary gift is as it was.
+    giveRole(sender, "power_user");
+    EXPECT_EQ(codeOf(send({"+/films"}).token), status::ok);
+    // Admins have it as every other right over anybody's vault.
+    const auto admin = ops::users::create(superUser, {.name = vh::test::uniqueTag('a'), .role = "admin", .password = std::string("Package-Test-Pass-123")}).user;
+    for (const auto& user : {superUser, vh::identities::manager().user(admin->id)}) {
+        const auto all = vaults(user);
+        EXPECT_NE(std::ranges::find(all, id), all.end()) << user->name();
+    }
+}
+
+TEST_F(PackageDeliveryTest, WhoeverLosesTheRightLosesTheLinksThroughTheServer) {
+    const auto refusal = [](const std::function<void()>& work) -> std::string {
+        try {
+            work();
+            return "";
+        } catch (...) {
+            return protocols::ws::core::describeCurrentError().data.value("code", "none");
+        }
+    };
+    const auto session = [&] { return sessionOf(sender); };
+    const auto stands = [&](const std::string& id) {
+        const auto one = Commands::get({{"id", id}}, session());
+        EXPECT_EQ(problemsOf("package.get", one), "");
+        for (const auto& listed : Commands::list({}, session())["packages"])
+            if (listed["id"] == id) EXPECT_EQ(listed["via_denied"], one["package"]["via_denied"]);
+        return one["package"]["via_denied"].get<bool>();
+    };
+    const auto sent = sendThroughFront({"+/films"}, {.name = "For Oma"});
+    const auto moved = sendThroughFront({"+/films"});
+    const json at{{"id", sent.id}};
+    EXPECT_FALSE(stands(sent.id));
+    EXPECT_EQ(open(via(sent.token)).code, status::ok);
+
+    giveRole(sender, "power_user");
+    const auto before = connections.load();
+    EXPECT_EQ(refusalOf("open", {{"token", sent.token}}), "package_unavailable");
+    EXPECT_EQ(refusalOf("code", {{"token", sent.token}, {"email", "oma@example.com"}}), "package_unavailable");
+    EXPECT_EQ(open(via(sent.token)).code, status::not_found);
+    EXPECT_EQ(connections, before);
+    EXPECT_EQ(codeOf(sent.token), status::ok) << "at home's own address nothing passes another server";
+
+    // Its sender is told, gets no link that leads nowhere, and can neither send it that way again nor to anybody else.
+    EXPECT_TRUE(stands(sent.id));
+    EXPECT_EQ(refusal([&] { (void)Commands::link(at, session()); }), "package_server_denied");
+    EXPECT_EQ(refusal([&] { (void)Commands::replaceLink(at, session()); }), "package_server_denied");
+    EXPECT_EQ(refusal([&] { (void)packages::update(sender, sent.id, {.picks = picks({"+/other"})}); }), "package_server_denied");
+    EXPECT_EQ(refusal([&] { (void)packages::update(sender, sent.id, {.emails = std::vector<std::string>{"a@example.com"}}); }),
+              "share_email_unavailable");
+    packages::setPaused(sender, sent.id, true);
+    EXPECT_EQ(refusal([&] { packages::setPaused(sender, sent.id, false); }), "package_server_denied");
+    // Its words can still be changed, which reaches nobody new.
+    EXPECT_EQ(Commands::update({{"id", sent.id}, {"message", "soon"}}, session())["link"], nullptr);
+
+    // Given back to this server it works again, under the same token; going back there takes the right.
+    const auto own = Commands::update({{"id", moved.id}, {"via", nullptr}}, session());
+    EXPECT_EQ(own["link"], (json{{"origin", nullptr}, {"url_path", "/gift#" + moved.token}}));
+    EXPECT_EQ(own["package"]["via_denied"], false);
+    EXPECT_EQ(codeOf(moved.token), status::ok);
+    EXPECT_EQ(refusal([&] { (void)packages::update(sender, moved.id, {.front = frontRow.node_id}); }), "package_server_denied");
+
+    // Somebody who manages sharing in the vault sees it too, and an account that is gone sends nothing.
+    giveRole(sender, kThrough);
+    packages::setPaused(sender, sent.id, false);
+    EXPECT_FALSE(stands(sent.id));
+    EXPECT_EQ(open(via(sent.token)).code, status::ok);
+    (void)ops::roles::unassignVaultRole(superUser, subject(sender));
+    EXPECT_EQ(open(via(sent.token)).code, status::not_found);
+    for (const auto& listed : Commands::list({}, sessionOf(superUser))["packages"])
+        if (listed["id"] == sent.id) EXPECT_EQ(listed["via_denied"], true);
 }
 
 TEST_F(PackageDeliveryTest, OnlyASuperAdminSwitchesItOn) {

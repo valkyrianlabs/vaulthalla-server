@@ -51,10 +51,37 @@ vh peer packages <public> --send on
 
 In the web console, both are under **Linked servers › Gifts** in the row of the other server.
 
+## Who May Send Through It
+
+Sending gifts this way takes a permission of its own, on top of the one to share by link. The files pass through the other server's
+memory decrypted, and whoever controls that server could read them; they aren't written to its disk.
+
+::docs-table[Who may send gifts through a linked server]{kind="generic"}
+| | |
+| --- | --- |
+| Super admins | Yes, in every vault. |
+| New accounts with the `admin` role | Yes, in every vault. |
+| `admin` accounts from before this permission existed | Only with a vault role that includes it: an upgrade gives it to nobody. |
+| Everybody else | Only with a vault role that includes it. No built-in vault role does. |
+
+To let somebody send gifts of one vault through a linked server, make a role for it on the server at home and give it to them:
+
+```bash
+vh role vault create gift-sender --from power_user \
+  --allow-files-share-through_server --allow-dirs-share-through_server
+vh vault role assign films gift-sender --user maria
+```
+
+In the web console, the permission is called **Send gifts through a linked server**. A role needs it for files and for folders. It
+holds for the whole vault and can't be set for single folders.
+
+Gifts with your home server's own address don't need it.
+
 ## Send A Gift Through It
 
 When you wrap up a gift on the server at home, choose the public server under **Link opens at**. The link then has its address.
-You can change this later; copy the new link and send it again. Gifts you don't choose it for can't be opened there.
+You can change this later; copy the new link and send it again. Gifts you don't choose it for can't be opened there. If **Link opens
+at** isn't there, no linked server hands out gifts, or you may not send files of this vault that way.
 
 Your home server has to be on and connected while somebody downloads. If it isn't, the page says that the files can't be reached
 at the moment and that the link still works. A download that breaks off can be continued.
@@ -64,7 +91,7 @@ at the moment and that the link still works. A download that breaks off can be c
 ::docs-table[What the public server sees and does]{kind="generic"}
 | | |
 | --- | --- |
-| The files | Pass through its memory, decrypted. They are not written to its disk or its logs. |
+| The files | Pass through its memory, decrypted. They are not written to its disk or its logs. Like all memory, the operating system may move it to swap: encrypt the swap space or switch it off if that matters to you. |
 | The link | Passes through too. Whoever controls that server could open the gifts it hands out. |
 | Email codes | Your home server makes, sends and checks them, with its own [operator email](/admin/operator-emails). |
 | Other files, your console, your accounts | Nothing. |
@@ -82,6 +109,10 @@ vh peer packages <public> --send off     # on the server at home
 
 Either one is enough. Downloads that are running stop, and the links don't open until it is on again. Unlinking the servers does the
 same. **Gifts** on the home server marks the ones that can't be opened.
+
+When somebody loses the permission, only their gifts stop working at the public server. **Gifts** tells them why. They can choose
+**This server** under **Change › Link opens at** and send the new link, or ask an admin for the permission; with it, the old link
+works again.
 
 ## Limits
 

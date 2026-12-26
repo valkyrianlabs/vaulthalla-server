@@ -108,7 +108,9 @@ is only the key. What must stay true:
 `design/sharing/linked-delivery.md`: a linked server with a public address hands out packages of one that has none (migration 208;
 `peer/PackageLane`, `protocols/packages/{Front,Home}`). The home server decides everything and is the only one that dials; the front
 passes bytes through one 256 KiB buffer, builds the response header itself, and can ask for nothing but a package that was given to
-it (`share::packages::requireFront`). Two switches on the `peer` row, one on each server (`peer.packages.set`). Proof with two real
+it (`share::packages::requireFront`). Two switches on the `peer` row, one on each server (`peer.packages.set`), and a right of the sender beside the one to share
+(`share.through_server`, vl-rbac `SharePermissions::ThroughServer`; in no built-in vault role, granted to nobody by the upgrade), asked for
+when a package is given to front and on everything front asks (`stillGoesThrough`, `frontGuard`). Proof with two real
 daemons and the packaged nginx: `sudo tools/harness/vhh.sh drill packages --build build`.
 
 ## Open items (verified 2026-09-30)

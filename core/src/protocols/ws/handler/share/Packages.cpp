@@ -89,7 +89,8 @@ using vh::share::packages::UserPtr;
     if (details.mine && package->published_at) try {
             link = linkJson(vh::share::packages::token(user, id), vh::share::packages::address(*package));
         } catch (const ops::Refused&) {
-            // The server that hands it out doesn't at the moment, which its `via` says.
+            // The server that hands it out doesn't at the moment, or its sender may not send through it any more: its `via` and
+            // `via_denied` say so.
         }
     return {{"package", Packages::packageJson(details)}, {"link", std::move(link)}};
 }
@@ -116,6 +117,7 @@ json Packages::packageJson(const vh::share::packages::Overview& overview) {
         {"until", packages_detail::timeJson(link.expires_at)},
         {"emails", package.emails},
         {"via", overview.via ? packages_detail::frontJson(*overview.via) : json(nullptr)},
+        {"via_denied", overview.via_denied},
         {"items", overview.mine ? packages_detail::itemsJson(overview.items) : json::array()},
         {"files", files},
         {"size_bytes", bytes},
@@ -133,11 +135,12 @@ json Packages::packageJson(const vh::share::packages::Overview& overview) {
 }
 
 json Packages::options(const json&, const std::shared_ptr<Session>& session) {
-    (void)packages_detail::userOf(session);
+    const auto& user = packages_detail::userOf(session);
     const auto email = vh::share::packages::emailOption();
     auto servers = json::array();
     for (const auto& front : vh::share::packages::fronts()) servers.push_back(packages_detail::frontJson(front));
     return {{"email", {{"available", email.available}, {"reason", email.available ? json(nullptr) : json(email.reason)}}},
+            {"server_vaults", servers.empty() ? json::array() : json(vh::share::packages::vaultsThroughFronts(user))},
             {"servers", std::move(servers)}};
 }
 

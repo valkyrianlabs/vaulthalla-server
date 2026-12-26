@@ -13,3 +13,17 @@ ALTER TABLE peer
 
 ALTER TABLE share_package
     ADD COLUMN front_node_id TEXT CHECK (char_length(front_node_id) BETWEEN 1 AND 64);
+
+-- The permission it takes to send files of a vault through a linked server (vl-rbac's share.through_server, bit 19 of both
+-- masks, beside the ones to share by link at 17 and 18). The catalog is seeded from core only on a fresh database, so it is
+-- listed here for upgraded ones. Nobody gets it with the upgrade: no role and no account's rights are touched.
+INSERT INTO permission (name, description, category, bit_position)
+VALUES ('vault.fs.files.share.through_server',
+        'Allows sending gifts through a linked server, on top of the right to share by link. The files pass through the other '
+        'server''s memory decrypted, and whoever controls that server could read them; they aren''t written to its disk.',
+        'vault', 19),
+       ('vault.fs.directories.share.through_server',
+        'Allows sending gifts through a linked server, on top of the right to share by link. The files pass through the other '
+        'server''s memory decrypted, and whoever controls that server could read them; they aren''t written to its disk.',
+        'vault', 19)
+ON CONFLICT DO NOTHING;

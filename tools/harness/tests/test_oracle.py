@@ -117,7 +117,9 @@ class GlobAndRoles(unittest.TestCase):
         self.assertNotIn("files.upload", reader)
         self.assertIn("files.delete", manager)
         self.assertNotIn("files.delete", roles.template_perms("editor"))
-        self.assertEqual(roles.template_perms("power_user"), roles.template_perms("full"))
+        # Sending through a linked server is in no other template, whatever else that one shares.
+        self.assertEqual(roles.template_perms("full") - roles.template_perms("power_user"),
+                         {"files.share.through_server", "dirs.share.through_server"})
         owner = roles.apply_flags(manager, ["allow-files-share-public", "allow-dirs-share-public"])
         self.assertIn("dirs.share.public", owner)
 

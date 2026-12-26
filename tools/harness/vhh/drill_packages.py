@@ -18,7 +18,9 @@ front, as a home server behind a router does. The visitor is a websocket client 
   6. switched off on front in the middle of one over HTTP/2: it fails too, and the link leads nowhere until it is on again;
   7. one that asks for a code: home makes it and sends it with its own operator email (a stand-in provider on loopback here),
      the visitor types it in at front;
-  8. unlinked: gone for good.
+  8. a sender with an ordinary role may give a gift only home's own address; with the permission to send through a linked server
+     it goes through front; when that is taken away, a running download fails, the link stops, and the gift can be moved home;
+  9. unlinked: gone for good.
 
 Nothing secret is printed or kept: the drill's directory holds only its report.
 """
@@ -48,6 +50,7 @@ from tools.lab.pentest.client import Target as WsTarget
 from tools.lab.pentest.client import Ws, ok
 from vhh.drill import DrillError, Node, Report
 from vhh.drill_peers import _connected, _identity, _json, _link, _live, _pending, _sql, _wait, _window
+from vhh.drill_sync import web_account
 from vhh.instance import Instance, _free_port
 
 REPO = Path(__file__).resolve().parents[3]
@@ -230,18 +233,20 @@ class World:
             node.close()
             node.inst.stop()
 
-    def as_console(self, work):
-        """`work(session)` with home's super admin signed in, as the web console is."""
+    def as_console(self, work, account: tuple[str, str] | None = None):
+        """`work(session)` with home's super admin signed in (or `account`: name, password), as the web console is."""
         target = WsTarget("127.0.0.1", ws_port=self.home.inst.target.ws_port, http_port=self.home.inst.target.http_port)
         if not hasattr(self, "_login"):
             self._login = [(self.home.inst.backing / "super_admin_initial_password").read_text().strip(), None]
 
         async def signed_in():
             async with Ws(target) as session:
-                answer = await session.sign_in("admin", self._login[0], self._login[1], enroll=True)
+                answer = await (session.sign_in(*account) if account else
+                                session.sign_in("admin", self._login[0], self._login[1], enroll=True))
                 if not ok(answer):
                     raise DrillError(f"home's console sign-in failed: {answer.get('error')}")
-                self._login[1] = session.totp
+                if not account:
+                    self._login[1] = session.totp
                 return await work(session)
 
         return asyncio.run(signed_in())
@@ -519,20 +524,69 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             finally:
                 mailbox.close()
 
-            say("8. what front knows of it afterwards; unlinked")
+            say("8. a sender who may not send through front, who may, and who no longer may")
+            account = web_account(home)
+            flags = ("--allow-files-share-through_server", "--allow-dirs-share-through_server")
+            home.vh("role", "vault", "create", "gift_sender", "--from", "power_user", *flags)
+
+            def role(name: str) -> None:
+                home.vh("vault", "role", "assign", "films", name, "-u", account[0])
+
+            def as_sender(command: str, payload: dict) -> dict:
+                return world.as_console(lambda session: session.send(command, payload), account)["data"]
+
+            wrap = {"vault_id": vault, "name": "From somebody else", "draft": False,
+                    "picks": [{"entry_id": world.entry(vault, f"/{NAMES[0]}"), "include": True}]}
+            role("power_user")
+            offered = as_sender("package.options", {})
+            refused = as_sender("package.create", {**wrap, "via": world.front_id})
+            report.check("8: without the permission home offers no server and refuses one",
+                         offered.get("server_vaults") == [] and refused.get("code") == "package_server_denied", json.dumps([offered, refused]))
+            own = as_sender("package.create", wrap)
+            report.check("8: an ordinary gift is made as ever, with home's own address",
+                         own.get("link", {}).get("origin", "none") is None, json.dumps(own.get("link", {}).get("origin", "none")))
+            role("gift_sender")
+            offered = as_sender("package.options", {})
+            made = as_sender("package.create", {**wrap, "via": world.front_id})
+            their_token, their_via = _behind(made.get("link", {"url_path": ""}))
+            their = {"token": their_token, "via": their_via}
+            their_path = world.visit("package.public.open", their)["data"].get("package", {}).get("download_path", "/download/package")
+            whole = Download(world.curl(nginx.base() + their_path)).result()
+            report.check("8: with it the gift goes through front", offered.get("server_vaults") == [vault]
+                         and made.get("link", {}).get("origin") == nginx.base() and whole.sha256 == wanted[NAMES[0]], whole.facts())
+            running = Download(world.curl(nginx.base() + their_path, "--limit-rate", rate))
+            _wait("it running", lambda: running.bytes > 2 * MIB, timeout=60, every=0.1)
+            role("power_user")
+            running.result(120)
+            report.check("8: taken away, a running download fails", running.code != 0 and running.bytes < whole.bytes, running.facts())
+            status, _, _ = world.answer(nginx.base() + their_path)
+            page = world.visit("package.public.open", their)
+            report.check("8: and the link leads nowhere", status == 404 and page.get("data", {}).get("code") == "package_unavailable",
+                         json.dumps([status, page.get("data")]))
+            gift = made.get("package", {}).get("id", "")
+            seen = as_sender("package.get", {"id": gift}).get("package", {})
+            again = as_sender("package.link", {"id": gift})
+            report.check("8: its sender is told, and gets no link", seen.get("via_denied") is True
+                         and again.get("code") == "package_server_denied", json.dumps([seen.get("via_denied"), again.get("code")]))
+            moved = as_sender("package.update", {"id": gift, "via": None})
+            direct = Download(["curl", "-sS", f"http://127.0.0.1:{home.inst.target.http_port}/download/package?t={their_token}"]).result()
+            report.check("8: moved to home's own address it works again", moved.get("link", {}).get("origin", "none") is None
+                         and moved.get("package", {}).get("via_denied") is False and direct.sha256 == wanted[NAMES[0]], direct.facts())
+
+            say("9. what front knows of it afterwards; unlinked")
             logs = b"".join(f.read_bytes() for f in [front.inst.log_path, *front.inst.run_dir.glob("log/*"), nginx.dir / "logs/access.log"]
                             if f.is_file())
             known = [word for word in (token, "Film", "Filme", "Oma", "oma@") if word.encode() in logs]
-            report.check("8: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
-            report.check("8: front's database has no package, no share link and no file",
+            report.check("9: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
+            report.check("9: front's database has no package, no share link and no file",
                          _sql(front, "SELECT (SELECT count(*) FROM share_package) + (SELECT count(*) FROM share_link) + "
                                      "(SELECT count(*) FROM files)") == "0")
             home.vh("peer", "unlink", world.front_id)
             _wait("front being told", lambda: not _live(front, world.home_id) or None, timeout=30)
             status, _, _ = world.answer(nginx.base() + path)
-            report.check("8: unlinked, there is nothing to be had", status == 404, str(status))
+            report.check("9: unlinked, there is nothing to be had", status == 404, str(status))
             for who, node in (("home", home), ("front", front)):
-                report.check(f"8: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
+                report.check(f"9: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
     except (DrillError, subprocess.SubprocessError, OSError, ValueError) as error:
         report.check("the drill ran to its end", False, f"{type(error).__name__}: {error}"[:1500])
     summary["checks"] = report.checks

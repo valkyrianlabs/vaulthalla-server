@@ -63,7 +63,8 @@ std::vector<WsField> packageFields(const bool creating) {
 }
 
 std::vector<std::string> packageSaveRefusals() {
-    return packageRefusals({"share_email_unavailable", "identity_check_shares_not_allowed", "package_server_unavailable"});
+    return packageRefusals({"share_email_unavailable", "identity_check_shares_not_allowed", "package_server_unavailable",
+                            "package_server_denied"});
 }
 
 std::vector<WsField> packageSaved() {
@@ -101,7 +102,10 @@ std::vector<WsCommandUsage> packageCommands() {
                                  "Why not: no email delivery is set up (vh email), or the operator switched email-verified "
                                  "links off (sharing.enable_email_validated).")}),
                      objectArray("servers", "", {str("node_id"), str("name"), str("url").nullable()})
-                         .desc("Linked servers a package can be given to: switched on on both (peer.packages.set).")},
+                         .desc("Linked servers a package can be given to: switched on on both (peer.packages.set)."),
+                     intArray("server_vaults")
+                         .desc("Ids of the vaults whose files the caller may send through them: that takes the permission "
+                               "share.through_server on the vault's files and folders.")},
         .refusal_codes = packageRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -198,7 +202,7 @@ std::vector<WsCommandUsage> packageCommands() {
         .description = "Its link, to copy it again. A draft's doesn't work yet.",
         .payload = {packageId()},
         .response = packageLink(),
-        .refusal_codes = packageRefusals({"package_server_unavailable"}),
+        .refusal_codes = packageRefusals({"package_server_unavailable", "package_server_denied"}),
         .client_timeout = kDefaultTimeout,
     });
     out.push_back({
@@ -206,7 +210,7 @@ std::vector<WsCommandUsage> packageCommands() {
         .description = "Give it a new link. The old one, and every session opened with it, stop working at once.",
         .payload = {packageId()},
         .response = packageLink(),
-        .refusal_codes = packageRefusals({"package_server_unavailable"}),
+        .refusal_codes = packageRefusals({"package_server_unavailable", "package_server_denied"}),
         .client_timeout = kDefaultTimeout,
     });
 

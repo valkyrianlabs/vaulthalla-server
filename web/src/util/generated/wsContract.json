@@ -10306,6 +10306,14 @@
           ]
         },
         {
+          "description": "true: its sender may not send files of the vault through a linked server any more, so its link there doesn't open. It can be given back to this server (package.update via: null).",
+          "name": "via_denied",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
           "description": "As in PackageForRecipient; empty for somebody who isn't its sender.",
           "fields": [
             {
@@ -32067,7 +32075,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "67a8e245dda0cbd93b5c6b45ddd76fd0a2b258f10b3e9d954b83096a328ec8a8",
+  "models_hash": "f473a4db88e2a3c3d737ce91a48fe39718240bd01d03dfa80deb5bb3ab159491",
   "protocol": {
     "min": 1,
     "version": 1
@@ -67126,7 +67134,8 @@
         "unauthorized",
         "share_email_unavailable",
         "identity_check_shares_not_allowed",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
@@ -67136,7 +67145,8 @@
         "unauthorized",
         "share_email_unavailable",
         "identity_check_shares_not_allowed",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -67506,7 +67516,8 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
@@ -67514,7 +67525,8 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -67572,7 +67584,8 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
@@ -67580,7 +67593,8 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -67726,6 +67740,15 @@
           ],
           "items": "object",
           "name": "servers",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Ids of the vaults whose files the caller may send through them: that takes the permission share.through_server on the vault's files and folders.",
+          "items": "integer",
+          "name": "server_vaults",
           "required": true,
           "types": [
             "array"
@@ -68295,7 +68318,8 @@
         "unauthorized",
         "share_email_unavailable",
         "identity_check_shares_not_allowed",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
@@ -68305,7 +68329,8 @@
         "unauthorized",
         "share_email_unavailable",
         "identity_check_shares_not_allowed",
-        "package_server_unavailable"
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -104651,5 +104676,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "31b8a3866f04298fd74ac2fab539a2ebd614be73e06db67ec102015cf0424a47"
+  "ws_hash": "332e9400c9a50fa05dd416d67281c9a4ed0016663d87bd2cb7b97ca3d7ae7dc8"
 }

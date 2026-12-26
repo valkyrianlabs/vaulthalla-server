@@ -7,6 +7,7 @@
 
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -37,6 +38,11 @@ struct Front {
 };
 // The ones a package can be given to now: switched on on both sides.
 [[nodiscard]] std::vector<Front> fronts();
+// The vaults whose files this account may send through one: it takes a permission of its own (share.through_server), because
+// the other server gets the files decrypted. Nobody who lacks it can give a package to one, and a package whose sender loses
+// it doesn't open there any more (kServerDeniedCode); it can still be given back to this server.
+[[nodiscard]] std::vector<uint32_t> vaultsThroughFronts(const UserPtr& user);
+inline constexpr const char* kServerDeniedCode = "package_server_denied";
 // The one with this node id, whatever it does now; the bare id when this server doesn't know it any more.
 [[nodiscard]] Front front(const std::string& nodeId);
 
@@ -48,6 +54,7 @@ struct Overview {
     uint64_t changed{}, moved{};     // of the others: written anew, or somewhere else in the vault now; only for who made it
     std::string owner;
     std::optional<Front> via{};      // the linked server that hands it out
+    bool via_denied{false};          // its sender may not send through one any more, so its link there doesn't open
     bool mine{false};
 };
 
@@ -80,7 +87,8 @@ void remove(const UserPtr& user, const std::string& id);
 // The link's token. It can be worked out again at any time, so that a link can be copied again (Token::forPackage).
 [[nodiscard]] std::string token(const UserPtr& user, const std::string& id);
 // Where that link opens: what goes before "/gift#" and what behind the token. ops::Refused "package_server_unavailable"
-// while the linked server it was given to doesn't hand out packages.
+// while the linked server it was given to doesn't hand out packages, and kServerDeniedCode when its sender may not send
+// through one any more.
 struct Address {
     std::optional<std::string> origin;  // none: this server's own
     std::string suffix;                 // through a front: this server's node id, so that the front knows whom to ask
@@ -106,8 +114,10 @@ struct Visit {
 [[nodiscard]] Visit visit(const std::string& id);
 
 // Refuses a visitor who came by another server than the one the package was given to: `front` is that server's node id, none
-// for a visitor of this one, who gets in either way.
+// for a visitor of this one, who gets in either way. It also takes that its sender may still send through a linked server.
 void requireFront(const std::string& id, const std::optional<std::string>& front);
+// The same for a download that goes on: false once the package isn't that server's to hand out any more.
+[[nodiscard]] std::function<bool()> frontGuard(const std::string& id, const std::string& front);
 
 // The one answer to a link that doesn't open a package: unknown, paused, over, ended, or empty by now. code
 // "package_unavailable".

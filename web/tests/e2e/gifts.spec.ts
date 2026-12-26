@@ -23,7 +23,7 @@ const VAULT = { id: 4, name: 'Family', slug: 'family', type: 'local', is_active:
 const pack = (over: Record<string, unknown> = {}) => ({
   id: '5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10', vault_id: 4, name: 'Films from the old tapes', recipient: 'Alex', sender: 'Cooper', message: 'Enjoy!', state: 'active',
   until: '2099-01-31T12:00:00Z', emails: [], items: [{ name: 'Films', type: 'directory', files: 2, size_bytes: 118 * GB }], files: 2, size_bytes: 118 * GB, missing: 0, changed: 0, moved: 0, opens: 3, downloads: 1,
-  last_download_at: '2026-12-01T12:00:00Z', created_at: '2026-11-01T12:00:00Z', packed_at: '2026-11-01T12:00:00Z', via: null, owner: 'e2e-user', mine: true, ...over,
+  last_download_at: '2026-12-01T12:00:00Z', created_at: '2026-11-01T12:00:00Z', packed_at: '2026-11-01T12:00:00Z', via: null, via_denied: false, owner: 'e2e-user', mine: true, ...over,
 })
 
 // The answer of package.get.
@@ -45,7 +45,7 @@ const console_ = (page: Page, answer: (frame: Frame) => Answer | undefined = () 
       case 'storage.vault.list': return { data: { vaults: [VAULT, { ...VAULT, id: 5, name: 'Studio', slug: 'studio' }] } }
       case 'fs.dir.list': { const path = String(frame.payload?.path); return { data: { vault: 'Family', path, entry: null, files: TREE[path] ?? [] } } }
       case 'fs.search': return { data: { entries: ALL.filter(e => e.name.toLowerCase().includes(String(frame.payload?.query).toLowerCase())), more: false } }
-      case 'package.options': return { data: { email: email ? { available: true, reason: null } : { available: false, reason: 'not_configured' }, servers: [] } }
+      case 'package.options': return { data: { email: email ? { available: true, reason: null } : { available: false, reason: 'not_configured' }, server_vaults: [], servers: [] } }
       case 'package.list': return { data: { packages: [pack()] } }
       case 'package.link': return { data: HERE }
       case 'package.create': case 'package.update': return { data: { package: pack(), link: HERE } }
@@ -128,7 +128,7 @@ test('changing the words of a sent one leaves its contents alone; other picks pa
 
 test('its link can open at a linked server, which is remembered for the next one', async ({ page }) => {
   const sent = await console_(page, frame =>
-    frame.command === 'package.options' ? { data: { email: { available: true, reason: null }, servers: [VPS] } }
+    frame.command === 'package.options' ? { data: { email: { available: true, reason: null }, server_vaults: [4], servers: [VPS] } }
     : frame.command === 'package.create' ? { data: { package: pack({ via: VPS }), link: THERE } }
     : undefined)
   const wrap = async () => {
@@ -140,7 +140,7 @@ test('its link can open at a linked server, which is remembered for the next one
   await wrap()
   await expect(page.getByLabel('Link opens at')).toHaveValue('')
   await page.getByLabel('Link opens at').selectOption({ label: 'vps (files.example.com)' })
-  await expect(page.getByText('keeps nothing')).toBeVisible()
+  await expect(page.getByText('keeps nothing, but whoever runs it could read them')).toBeVisible()
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect(page.getByText(`https://files.example.com/gift#${TOKEN}.${HOME}`)).toBeVisible()
   expect(last(sent, 'package.create')).toMatchObject({ via: VPS.node_id })
@@ -163,6 +163,44 @@ test('a server that stopped handing out is said, and no link that leads nowhere 
   expect(sent.filter(f => f.command === 'package.link')).toEqual([])
   await page.goto(`/gifts/${pack().id}?step=wrap`)
   await expect(page.getByLabel('Link opens at')).toHaveValue(VPS.node_id)
+  await page.getByLabel('Link opens at').selectOption('')
+  await page.getByRole('button', { name: 'Save changes' }).click()
+  await expect.poll(() => last(sent, 'package.update')).toMatchObject({ via: null })
+})
+
+test('who may not send through a linked server is not offered one', async ({ page }) => {
+  await page.addInitScript(node => localStorage.setItem('vh.package.via', node), VPS.node_id)
+  const sent = await console_(page, frame =>
+    frame.command === 'package.options' ? { data: { email: { available: true, reason: null }, server_vaults: [5], servers: [VPS] } } : undefined)
+  await page.goto('/gifts/new')
+  await item(page, 'Films').locator('input').click()
+  await page.getByRole('button', { name: 'Wrap it up' }).last().click()
+  await page.getByLabel('Name', { exact: true }).fill('Films')
+  await expect(page.getByLabel('Stays active for')).toBeVisible()
+  await expect(page.getByLabel('Link opens at')).toHaveCount(0)
+  // Not even as what was chosen last.
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect.poll(() => last(sent, 'package.create')).toMatchObject({ via: null })
+})
+
+test('whoever loses the right to send through a linked server is told, and can let the link open here', async ({ page }) => {
+  const denied = pack({ via: VPS, via_denied: true })
+  const sent = await console_(page, frame => {
+    if (frame.command === 'package.options') return { data: { email: { available: true, reason: null }, server_vaults: [], servers: [VPS] } }
+    if (frame.command === 'package.list') return { data: { packages: [denied, pack({ id: '6b2f4d73-9a5c-4c2e-8a38-1d7a3c8b0e21', name: 'Of somebody else', mine: false, owner: 'maria', message: null, items: [], via: VPS, via_denied: true })] } }
+    if (frame.command === 'package.get') return got(denied, [{ entry_id: 10, include: true, name: 'Films', path: '/Films', type: 'directory', files: 3, size_bytes: 118 * GB }])
+  })
+  await page.goto('/gifts')
+  await page.getByText('Of somebody else').click()
+  await expect(page.getByText('maria may not send files of this vault through vps any more')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.getByText(pack().name).click()
+  await expect(page.getByText('You may not send files of this vault through vps any more')).toBeVisible()
+  expect(sent.filter(f => f.command === 'package.link')).toEqual([])
+  await page.goto(`/gifts/${pack().id}?step=wrap`)
+  await expect(page.getByLabel('Link opens at')).toHaveValue(VPS.node_id)
+  await expect(page.getByLabel('Link opens at').locator('option')).toHaveText([/^This server/, 'vps (not allowed any more)'])
+  await expect(page.getByText('ask an admin for the permission “Send gifts through a linked server”')).toBeVisible()
   await page.getByLabel('Link opens at').selectOption('')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect.poll(() => last(sent, 'package.update')).toMatchObject({ via: null })

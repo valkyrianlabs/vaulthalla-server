@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button'
 import { SwitchRow } from '@/components/ui/Choice'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Field, Input } from '@/components/ui/Field'
-import { NAME } from '@/features/packages/name'
+import { NAME, THROUGH_SERVER } from '@/features/packages/name'
 import { PEER_READS, peerLabel, type LinkedPeer } from './model'
 import { PeerError } from './parts'
 
@@ -38,7 +38,7 @@ export default function PackagesDialog({ peer, close }: { peer: LinkedPeer; clos
             label={`Let ${name} hand out ${NAME.many} of this server`}
             hint={
               <>
-                Only the {NAME.many} whose sender picks it. Whoever runs {name} could read what passes through.
+                Only the {NAME.many} whose sender picks it, which takes the permission “{THROUGH_SERVER}”. Whoever runs {name} could read what passes through.
                 {sends ? <span className="mt-1 block">{now?.offer_url ? `It hands them out at ${now.offer_url}.` : 'It has to be switched on there too.'}</span> : null}
               </>
             }

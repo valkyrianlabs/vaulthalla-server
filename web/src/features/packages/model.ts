@@ -43,6 +43,8 @@ export interface PackageInfo {
   created: string
   // The linked server that hands it out. No url: not at the moment, and its link doesn't work until it does.
   via: Server | null
+  // Its sender may not send through it any more: its link there doesn't open, but it can be given back to this server.
+  viaDenied: boolean
   // Whose it is. Somebody else's: listed for who manages sharing in the vault, without what is in it.
   owner: string
   mine: boolean
@@ -74,6 +76,7 @@ export const toPackage = (p: WsModels['Package']): PackageInfo => ({
   lastDownload: p.last_download_at,
   created: p.created_at,
   via: p.via,
+  viaDenied: p.via_denied,
   owner: p.owner,
   mine: p.mine,
 })

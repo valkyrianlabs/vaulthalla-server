@@ -42,10 +42,27 @@ Three columns of the `peer` row:
 audited, never on an API-only link. Switching off and unlinking end the downloads that are running, on both sides. A new link
 starts with both off.
 
-Once both are on, whoever may send a package may choose where its link opens. The choice is stored with the package as front's
-node id (`share_package.front_node_id`), so it survives linking the same server again. While front doesn't offer to hand out
+Once both are on, a package's sender may choose where its link opens, if they have the right to. The choice is stored with the
+package as front's node id (`share_package.front_node_id`), so it survives linking the same server again. While front doesn't offer to hand out
 packages, home gives out no link for it (`package_server_unavailable`) and the console says why. Home's own address keeps
 working for those who can reach it.
+
+## Who may send this way
+
+Sharing by link hands files to a recipient. This also passes them, decrypted, through another machine's memory, so it takes a
+permission of its own on top: `vault.fs.files.share.through_server` and `vault.fs.directories.share.through_server`
+(vl-rbac, `SharePermissions::ThroughServer`). Both are needed, for the vault as a whole; a rule for a path can't set them.
+
+- **Who has it:** super admins, `admin` accounts made since it exists, and whoever has a vault role that includes it. It is in no
+  built-in vault role, and migration 208 gives it to nobody. Only the shapes with every right over a vault have it
+  (`role::vault::Base::Full`, `VaultGlobals::Full`).
+- **Home asks for it** when a package is given to front or its files, its recipients or its time are changed there
+  (`package_server_denied`), and again on every question and download that comes from front, of the package's sender. A download
+  that is running ends within a second of the change (`share::packages::frontGuard`).
+- **Losing it** stops the sender's links at front at once. Home's own address keeps working, and the sender may move the package
+  there (`via: null`), which takes nothing but the ordinary right. The console says so (`via_denied`), and gives out no link that
+  leads nowhere. With the right back, the old link works again.
+- The console offers front only for the vaults in `package.options`' `server_vaults`.
 
 ## The link
 

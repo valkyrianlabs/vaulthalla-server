@@ -20,7 +20,7 @@ import {
 } from '@/components/ui/icons'
 import { ContentsList } from '@/features/packages/ContentsList'
 import { CopyUrl } from '@/features/packages/CopyUrl'
-import { NAME } from '@/features/packages/name'
+import { NAME, THROUGH_SERVER } from '@/features/packages/name'
 import { STATE, toPackage, type PackageInfo } from '@/features/packages/model'
 import { Since, sinceText, tells } from '@/features/packages/Since'
 import { countFiles } from '@/features/packages/selection'
@@ -111,7 +111,7 @@ export const PackagesPage = () => {
                           </span>
                         ) : null}
                         {isCutOff(p) ? (
-                          <span title={`${p.via?.name} doesn’t hand it out at the moment`}>
+                          <span title={p.viaDenied ? `It may not be sent through ${p.via?.name} any more` : `${p.via?.name} doesn’t hand it out at the moment`}>
                             <TriangleExclamationIcon className="size-3.5 text-warn" aria-label="Its link doesn’t work at the moment" />
                           </span>
                         ) : null}
@@ -240,8 +240,9 @@ const remove = async (p: PackageInfo) => {
     await run(packageAction(p.id, 'package.delete'), 'Could not delete it')
 }
 
-// Given to a linked server that doesn't hand out packages at the moment: nobody can open it there.
-const isCutOff = (p: PackageInfo) => Boolean(p.via && !p.via.url) && p.state !== 'ended'
+// Given to a linked server that doesn't hand out packages at the moment, or whose sender may not send that way any more:
+// nobody can open it there.
+const isCutOff = (p: PackageInfo) => Boolean(p.via && (!p.via.url || p.viaDenied)) && p.state !== 'ended'
 
 const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void }) => {
   const link = usePackageLink(p.id, p.mine && !isCutOff(p) && (p.state === 'active' || p.state === 'paused')).data
@@ -275,7 +276,9 @@ const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void })
         {isCutOff(p) ? (
           <p className="flex gap-2 rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn">
             <TriangleExclamationIcon className="mt-px size-3.5 shrink-0 text-inherit" aria-hidden />
-            {p.via?.name} doesn’t hand out {NAME.many} of this server at the moment, so the link doesn’t work. Choose where it opens under Change, or ask an admin to switch it on again.
+            {p.viaDenied ?
+              `${p.mine ? 'You' : p.owner} may not send files of this vault through ${p.via?.name} any more, so the link doesn’t work. ${p.mine ? `Let it open at this server under Change, or ask an admin for the permission “${THROUGH_SERVER}”.` : ''}`
+            : `${p.via?.name} doesn’t hand out ${NAME.many} of this server at the moment, so the link doesn’t work. Choose where it opens under Change, or ask an admin to switch it on again.`}
           </p>
         ) : null}
         <Since pack={now ? toPackage(now.package) : p} lists={now} onRepack={() => void again(p)} />

@@ -319,15 +319,23 @@ model::preview::Response package(request&& req, const std::optional<std::string>
         } catch (const ops::Refused& e) {
             throw access::LinkUnavailable(e.what());
         }
+        const auto passing = [&](model::preview::Response response) {
+            if (auto* stream = front ? std::get_if<model::preview::StreamResponse>(&response) : nullptr)
+                stream->mayContinue = [link = std::move(stream->mayContinue),
+                                       server = share::packages::frontGuard(target.share->principal->share_id, *front)] {
+                    return (!link || link()) && server();
+                };
+            return response;
+        };
         auto filename = visit.contents.filename(*visit.package->link->name);
         if (const auto* only = visit.contents.single()) {
             // Under the name it was packed with.
             target.file = std::make_shared<fs::model::File>(*only->file);
             target.file->name = std::move(filename);
             target.entry = target.file;
-            return serveFile(req, {}, target, false);
+            return passing(serveFile(req, {}, target, false));
         }
-        return zip(req, {}, target, archive::plan(visit.contents), std::move(filename));
+        return passing(zip(req, {}, target, archive::plan(visit.contents), std::move(filename)));
     });
 }
 

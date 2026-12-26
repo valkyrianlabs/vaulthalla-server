@@ -93,6 +93,42 @@ void requireOpen(const EnginePtr& engine) {
     if (!auth::identity::admit(*engine->vault)) throw ops::Denied("You can't open this vault");
 }
 
+// Whether `user` may send files of this vault through a linked server: a right of its own beside the one to share by link,
+// because that server gets the files decrypted (design/sharing/linked-delivery.md). No path rule carries it, so it is the
+// vault's as a whole, and it takes both halves: one folder and one file answer for all of them.
+[[nodiscard]] bool maySendThrough(const UserPtr& user, const EnginePtr& engine, const bool beforeIdentityCheck = false) {
+    if (!user) return false;
+    const rbac::resolver::vault::QuietFilesystemDenials quiet;
+    const auto ask = [&](std::shared_ptr<fs::model::Entry> entry, const char* path) {
+        entry->vault_id = static_cast<int32_t>(engine->vault->id);
+        entry->path = path;
+        entry->fuse_path = engine->vaultPathToFusePath(path);
+        const rbac::resolver::vault::Context<Action> asked{
+            .user = user, .permission = Action::ShareThroughServer, .vault_id = engine->vault->id, .entry = std::move(entry)};
+        return beforeIdentityCheck ? rbac::resolver::Vault::grantsBeforeIdentityCheck<Action>(asked)
+                                   : rbac::resolver::Vault::has<Action>(asked);
+    };
+    return ask(std::make_shared<fs::model::Directory>(), "/") && ask(std::make_shared<fs::model::File>(), "/any");
+}
+
+void requireSendThrough(const UserPtr& user, const EnginePtr& engine) {
+    requireOpen(engine);
+    if (!maySendThrough(user, engine))
+        throw ops::Refused(kServerDeniedCode,
+                           "You can't send files of this vault through a linked server. That takes a permission of its own, "
+                           "\"Send gifts through a linked server\". Let the link open at this server, or ask an admin.");
+}
+
+// The same for a package that is out: what its sender may do now. For a visitor of its link, or to say how it stands, which
+// is about rights and not about an identity check.
+[[nodiscard]] bool stillGoesThrough(const Package& package, const bool forVisitor) {
+    const auto& storage = runtime::Deps::get().storageManager;
+    const auto engine = storage ? storage->getEngine(package.link->vault_id) : nullptr;
+    if (!engine || !engine->vault) return false;
+    const auth::identity::SurfaceScope surface(auth::identity::Surface::Share);
+    return maySendThrough(vh::identities::manager().user(package.link->created_by), engine, !forVisitor);
+}
+
 // What `user` can pack.
 [[nodiscard]] PackSource sourceFor(const UserPtr& user, const EnginePtr& engine, const AccessMode mode) {
     requireOpen(engine);
@@ -189,7 +225,10 @@ void requireAllowed(const AccessMode mode, const EnginePtr& engine) {
 }
 
 // Letting people have the files takes the right to do that when it happens, not only when they were packed.
-void requireMaySend(const UserPtr& user, const EnginePtr& engine, const std::string& id, const AccessMode mode) {
+void requireMaySend(const UserPtr& user, const EnginePtr& engine, const Package& package) {
+    const auto& id = package.link->id;
+    const auto mode = package.link->access_mode;
+    if (package.front) requireSendThrough(user, engine);
     const auto source = sourceFor(user, engine, mode);
     for (const auto& member : Query::members(id))
         if (const auto entry = member.entry_id && !member.directory ? source.entry(*member.entry_id) : nullptr;
@@ -224,9 +263,10 @@ void requireMaySend(const UserPtr& user, const EnginePtr& engine, const std::str
 }
 
 // The server that is to hand it out: one that does so now. The one it has already is left alone, so that another change
-// doesn't fail because that server is away.
-void requireServing(const Package& package, const Changes& changes) {
+// doesn't fail because that server is away. It is its sender who picks one, and that takes the right to.
+void requireServing(const UserPtr& user, const EnginePtr& engine, const Package& package, const Changes& changes) {
     if (!changes.front || !*changes.front || *changes.front == package.front) return;
+    requireSendThrough(user, engine);
     if (std::ranges::none_of(fronts(), [&](const Front& front) { return front.node_id == **changes.front; }))
         throw ops::Refused("package_server_unavailable", "That server doesn't hand out packages of this one. A super admin can switch "
                                                          "it on, on both servers, under Linked servers.");
@@ -403,7 +443,7 @@ PackagePtr create(const UserPtr& user, const uint32_t vaultId, const Changes& ch
     link.root_entry_id = root->id;
     link.target_type = TargetType::Package;
     package.packed_by = user->id;
-    packages_detail::requireServing(package, changes);
+    packages_detail::requireServing(user, engine, package, changes);
     (void)packages_detail::apply(package, changes, std::time(nullptr));
     packages_detail::requireAllowed(link.access_mode, engine);
     const auto members = pack(*changes.picks, vaultId, kMaxPackageMembers,
@@ -423,16 +463,17 @@ PackagePtr update(const UserPtr& user, const std::string& id, const Changes& cha
     const bool mine = link.created_by == user->id;
     if (mine) packages_detail::requireOpen(engine);  // its sender is shown what is in it afterwards
     const auto now = std::time(nullptr);
-    packages_detail::requireServing(*package, changes);
+    packages_detail::requireServing(user, engine, *package, changes);
     const auto planned = packages_detail::apply(*package, changes, now);
     const auto mode = link.access_mode;
     packages_detail::requireAllowed(mode, engine);
 
     std::vector<PackageMember> members;
+    if (changes.picks && package->front) packages_detail::requireSendThrough(user, engine);
     if (changes.picks)
         members = pack(*changes.picks, link.vault_id, kMaxPackageMembers, packages_detail::sourceFor(user, engine, mode));
     else if (planned.reaches && mine)
-        packages_detail::requireMaySend(user, engine, id, mode);  // anybody else here manages sharing in the vault
+        packages_detail::requireMaySend(user, engine, *package);  // anybody else here manages sharing in the vault
 
     // Packing a big folder takes its time, and somebody may have paused it meanwhile.
     packages_detail::Effect effect;
@@ -472,6 +513,7 @@ std::vector<Overview> list(const UserPtr& user) {
             one.items = std::move(standing.items);
             one.missing = standing.missing;
             if (mine) one.changed = standing.changed, one.moved = standing.moved;
+            one.via_denied = one.via && !packages_detail::stillGoesThrough(*one.package, false);
         }
         out.push_back(std::move(one));
     }
@@ -487,7 +529,10 @@ Details get(const UserPtr& user, const std::string& id) {
     out.mine = link.created_by == user->id;
     const auto engine = packages_detail::engineOf(link.vault_id);
     const auto source = out.mine ? std::make_optional(packages_detail::sourceFor(user, engine, link.access_mode)) : std::nullopt;
-    if (out.package->front) out.via = front(*out.package->front);
+    if (out.package->front) {
+        out.via = front(*out.package->front);
+        out.via_denied = out.package->state(std::time(nullptr)) != PackageState::Ended && !packages_detail::stillGoesThrough(*out.package, false);
+    }
     auto contents = packages_detail::contentsOf(*out.package);
     out.items = contents.items();
     out.missing = contents.missing.size();
@@ -521,7 +566,7 @@ void setPaused(const UserPtr& user, const std::string& id, const bool paused) {
     if (!paused) {
         const auto engine = packages_detail::engineOf(link.vault_id);
         packages_detail::requireAllowed(link.access_mode, engine);
-        packages_detail::requireMaySend(user, engine, id, link.access_mode);
+        packages_detail::requireMaySend(user, engine, *package);
     }
     packages_detail::save(id, [&](Package& current) {
         if (current.link->isRevoked()) throw ops::Conflict("This package has ended");
@@ -557,6 +602,9 @@ std::string token(const UserPtr& user, const std::string& id) {
 Address address(const Package& package) {
     if (!package.front) return {};
     const auto by = front(*package.front);
+    if (!packages_detail::stillGoesThrough(package, false))
+        throw ops::Refused(kServerDeniedCode, "Its link through " + by.name + " doesn't work any more: its sender may not send files of "
+                                              "this vault through a linked server. Let the link open at this server, or ask an admin.");
     if (!by.url) throw ops::Refused("package_server_unavailable", by.name + " doesn't hand out this server's packages at the moment");
     // It opens at the front, which asks the server named here for the package: this one.
     return {.origin = by.url, .suffix = "." + protocols::device::endpoints::nodeId()};
@@ -579,7 +627,41 @@ Front front(const std::string& nodeId) {
 void requireFront(const std::string& id, const std::optional<std::string>& front) {
     if (!front) return;
     const auto package = Query::get(id);
-    if (!package || package->front != front) refuseUnavailable();
+    if (!package || package->front != front || !packages_detail::stillGoesThrough(*package, true)) refuseUnavailable();
+}
+
+std::vector<uint32_t> vaultsThroughFronts(const UserPtr& user) {
+    packages_detail::requireUser(user);
+    std::vector<uint32_t> out;
+    for (const auto& engine : runtime::Deps::get().storageManager->getEngines())
+        if (engine && engine->vault && packages_detail::maySendThrough(user, engine, true))
+            out.push_back(engine->vault->id);
+    std::ranges::sort(out);
+    return out;
+}
+
+std::function<bool()> frontGuard(const std::string& id, const std::string& front) {
+    using Clock = std::chrono::steady_clock;
+    struct State {
+        std::optional<uint64_t> epoch{};
+        Clock::time_point retryAt{};
+    };
+    // Everything that could end it moves the policy epoch, so nothing is asked in between.
+    return [id, front, state = std::make_shared<State>()] {
+        const auto now = Clock::now();
+        const auto epoch = rbac::policyEpoch();
+        if (epoch == state->epoch || now < state->retryAt) return true;
+        try {
+            const auto package = Query::get(id);
+            if (!package || package->front != front || !packages_detail::stillGoesThrough(*package, true)) return false;
+            state->epoch = epoch;
+        } catch (const std::exception& e) {
+            // It was allowed when it started, and a database that doesn't answer has not taken that back: ask again soon.
+            state->retryAt = now + std::chrono::seconds(5);
+            log::Registry::http()->warn("[share::packages] Could not check a running download through a linked server: {}", e.what());
+        }
+        return true;
+    };
 }
 
 std::string replaceToken(const UserPtr& user, const std::string& id) {
@@ -587,7 +669,7 @@ std::string replaceToken(const UserPtr& user, const std::string& id) {
     packages_detail::requireSender(user, *package);
     if (package->link->isRevoked()) throw ops::Conflict("This package has ended");
     if (package->published_at)
-        packages_detail::requireMaySend(user, packages_detail::engineOf(package->link->vault_id), id, package->link->access_mode);
+        packages_detail::requireMaySend(user, packages_detail::engineOf(package->link->vault_id), *package);
     const auto token = Token::forPackage();
     db::query::share::Link::rotateToken(id, token.lookup_id, token.hash, user->id);
     db::query::share::Session::revokeForShare(id);

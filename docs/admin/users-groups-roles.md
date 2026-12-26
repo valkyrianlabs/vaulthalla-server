@@ -219,7 +219,7 @@ vh role vault create download-only --allow-files-preview --allow-files-download
 | --- | --- | --- |
 | Files | `vault.fs.files.preview`, `.upload`, `.download`, `.overwrite`, `.rename`, `.delete`, `.move`, `.copy` | Work with files. `preview` yields server-rendered JPEGs only; `download` yields the original bytes. |
 | Folders | `vault.fs.directories.list`, `.upload`, `.download`, `.touch`, `.delete`, `.rename`, `.move`, `.copy` | Browse and change folders (`touch` creates one). |
-| Sharing | `vault.fs.files.share.*` and `vault.fs.directories.share.*` with `internal`, `public`, `public_with_val` | Create internal, public and email-validated [share links](/sharing). |
+| Sharing | `vault.fs.files.share.*` and `vault.fs.directories.share.*` with `internal`, `public`, `public_with_val`, `through_server` | Create internal, public and email-validated [share links](/sharing). `through_server` allows sending [gifts through a linked server](/mirroring/gifts-through-a-server), on top of the right to share: the files pass through the other server's memory decrypted, and whoever controls that server could read them; they aren't written to its disk. No built-in vault role includes it, and it can't be set for single paths. |
 | Sync settings | `vault.sync.config.view`, `.edit` | Read or change the vault's sync policy. |
 | Sync actions | `vault.sync.action.trigger`, `.sign_waiver`, `.resolve_conflicts`, `.read_grants` | Run a sync, sign the upstream-encryption waiver, resolve sync conflicts (each file also needs `overwrite`), manage read grants. |
 | Vault roles | `vault.roles.assign`, `.modify`, `.revoke`, `.view`, plus `assign_override`, `modify_override`, `revoke_override`, `view_override` | Manage who holds which role in the vault, and path overrides. |

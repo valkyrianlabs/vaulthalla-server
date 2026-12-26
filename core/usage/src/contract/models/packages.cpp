@@ -35,6 +35,8 @@ std::vector<WsModel> packageModels() {
                             str("url").nullable().desc("null: that server doesn't hand out packages of this one at the moment.")})
              .nullable()
              .desc("The linked server whose address its link has; null: this server's own."),
+         boolean("via_denied").desc("true: its sender may not send files of the vault through a linked server any more, so its link there "
+                                    "doesn't open. It can be given back to this server (package.update via: null)."),
          packageItems().desc("As in PackageForRecipient; empty for somebody who isn't its sender."),
          uinteger("files"),
          uinteger("size_bytes"),
