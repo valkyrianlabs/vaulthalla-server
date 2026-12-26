@@ -20,7 +20,7 @@ Principle for open questions: **Vaulthalla never destroys the last copy it holds
 
 ## States of a `files_trashed` row
 
-waiting (`deleted_at`, `emptied_at` NULL) → emptied (`emptied_at`, `emptied_why` time/person/room/size/superseded/missing: not
+waiting (`deleted_at`, `emptied_at` NULL) → emptied (`emptied_at`, `emptied_why` time/person/room (the vault's quota)/disk (low or full)/size/superseded/missing: not
 restorable, its blob freed, buckets still to be cleaned by passes) → gone (`deleted_at`; trigger `vh_trash_ended` drops
 `blob_id`). `held_since` runs the clock: the delete, the upgrade (backfill), or a deleted vault's restore
 (`Trash::restartWait`). `trashed_at` stays the delete's time. `cause` is deleted, replaced or sync; `by_program` marks what

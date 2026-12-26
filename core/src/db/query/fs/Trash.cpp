@@ -71,6 +71,7 @@ std::string_view Trash::code(const Why why) {
     case Why::Time: return "time";
     case Why::Person: return "person";
     case Why::Room: return "room";
+    case Why::Disk: return "disk";
     case Why::Size: return "size";
     case Why::Missing: return "missing";
     case Why::Superseded: return "superseded";

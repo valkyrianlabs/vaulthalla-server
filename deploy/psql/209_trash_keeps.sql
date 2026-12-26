@@ -33,7 +33,7 @@ ALTER TABLE files_trashed
     ADD COLUMN blob_id                    BIGINT      REFERENCES recovery_blob (id),
     ADD COLUMN emptied_at                 TIMESTAMPTZ,
     ADD COLUMN emptied_why                TEXT
-        CONSTRAINT files_trashed_emptied_why_check CHECK (emptied_why IN ('time', 'person', 'room', 'size', 'superseded', 'missing')),
+        CONSTRAINT files_trashed_emptied_why_check CHECK (emptied_why IN ('time', 'person', 'room', 'disk', 'size', 'superseded', 'missing')),
     ADD COLUMN remote_etag                TEXT,
     ADD COLUMN trashed_by_name            TEXT,
     ADD COLUMN encryption_iv              TEXT,

@@ -833,7 +833,7 @@ TEST_F(TrashTest, ALowDiskEmptiesTheTrashEarlyUntilThereIsRoomAgain) {
     EXPECT_FALSE(inTrash(id, "/1"));
     EXPECT_FALSE(inTrash(id, "/2"));
     EXPECT_TRUE(inTrash(id, "/3")) << "there is room again";
-    EXPECT_EQ(whyGone(id, "/1"), "room");
+    EXPECT_EQ(whyGone(id, "/1"), "disk");
     disk([] { return 1ULL << 30; });
     run<sync::Local>(engine);
     EXPECT_EQ(waiting(id), 0u) << "all of it, when it stays low";

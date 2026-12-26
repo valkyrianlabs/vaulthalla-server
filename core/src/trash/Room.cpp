@@ -182,7 +182,7 @@ uintmax_t release(const storage::Engine& engine, const std::optional<uint32_t> v
         auto& coming = comings().write;
         const auto pending = stillComing(coming, free);
         if (free + pending >= needed) return free;
-        const auto freed = freeFirst(reserve.parts, needed - free - pending, Q::Why::Room, "the disk was full").bytes;
+        const auto freed = freeFirst(reserve.parts, needed - free - pending, Q::Why::Disk, "the disk was full").bytes;
         coming = {.bytes = pending + freed, .before = free, .at = std::chrono::steady_clock::now()};
         return freeNow();
     }
@@ -328,7 +328,7 @@ void keepWithinLimits(const storage::Engine& engine) noexcept {
         auto& coming = comings().low;
         const auto pending = stillComing(coming, d->free);
         if (d->free + pending >= d->low_below) return;
-        const auto freed = freeFirst(reserveOf(engine, std::nullopt).parts, d->low_below - d->free - pending, Q::Why::Room,
+        const auto freed = freeFirst(reserveOf(engine, std::nullopt).parts, d->low_below - d->free - pending, Q::Why::Disk,
                                      "the disk was low").bytes;
         coming = {.bytes = pending + freed, .before = d->free, .at = std::chrono::steady_clock::now()};
     } catch (const std::exception& e) {

@@ -28,7 +28,7 @@ public:
     [[nodiscard]] static std::vector<Row> emptied(uint32_t vaultId);            // and not gone yet
     [[nodiscard]] static Row get(uint32_t id);                                  // as it is, gone rows too
 
-    enum class Why { Time, Person, Room, Size, Superseded, Missing };
+    enum class Why { Time, Person, Room, Disk, Size, Superseded, Missing };
     [[nodiscard]] static std::string_view code(Why why);
     // Ends the wait of what has waited `keepSeconds`. How many.
     static uint64_t endDue(uint32_t vaultId, int64_t keepSeconds);
