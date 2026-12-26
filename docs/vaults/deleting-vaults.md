@@ -21,7 +21,7 @@ Deleting a vault is a schedule, not an instant wipe. The vault disappears at onc
 ## Quick Answer
 
 ```bash
-vh vault delete <vault>          # restorable until the retention window ends (default 5 minutes)
+vh vault delete <vault>          # restorable until the retention window ends (default 1 day)
 vh vault deleted                 # what is pending, purging, or purged with its key still kept
 vh vault restore <vault>         # bring it back before the purge starts
 ```
@@ -32,7 +32,7 @@ vh vault restore <vault>         # bring it back before the purge starts
 | When | What happens |
 | --- | --- |
 | Right away | The vault disappears from listings, the FUSE mount at `/mnt/vaulthalla`, sync, share links and the S3 gateway. Its name, slug, FUSE name and S3 bucket binding stay reserved. |
-| Until `vaults.retention_window` ends (default `5m`) | You can restore it exactly as it was: files, roles, share links and sync settings. |
+| Until `vaults.retention_window` ends (default `1d`) | You can restore it exactly as it was: files, roles, share links and sync settings. |
 | Then | The daemon purges it: the vault's local backing and cache directories are removed, the bucket's objects too when you chose that, and the vault's database rows go. The name is free again. |
 | Until `vaults.tpm_retention_window` ends (default `90d`, `180d` for S3 vaults, counted from the deletion) | The sealed encryption key is kept, so encrypted copies elsewhere stay recoverable. After that it is destroyed. A small record of the deleted vault (name, key version, timestamps) stays. |
 
@@ -141,7 +141,7 @@ A purge interrupted by a restart resumes on the next start. A failed attempt is 
 
 ```yaml
 vaults:
-  retention_window: 5m
+  retention_window: 1d
   tpm_retention_window: 90d
   s3:
     tpm_retention_window: 180d

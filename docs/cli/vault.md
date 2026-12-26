@@ -142,7 +142,7 @@ While this server has no [pricing source](/reference/configuration#pricing-sourc
 ::usage[vh vault delete <vault> [options]]
 
 `vault delete` schedules the deletion: the vault disappears at once and `vault restore` brings it back until
-`vaults.retention_window` ends (default `5m`); then its data is purged. `--now` purges right away and needs `--yes` (or
+`vaults.retention_window` ends (default `1d`); then its data is purged. `--now` purges right away and needs `--yes` (or
 a typed confirmation in a terminal). For S3 vaults, `--delete-upstream` also deletes the bucket's objects at purge
 time; the default keeps them, and keeping encrypted objects whose key was never exported needs `--accept-key-loss`. In
 a terminal, without `--yes`, the command asks instead. See [Deleting And Restoring Vaults](/vaults/deleting-vaults).

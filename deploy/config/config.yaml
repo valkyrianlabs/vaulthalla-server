@@ -260,7 +260,7 @@ lockbox:
 # full key retention window even after "delete now", so encrypted copies elsewhere stay recoverable with
 # `vh vault keys export`. Durations: s, m, h, d or w (e.g. 5m, 90d). Changes apply to vaults deleted afterwards.
 vaults:
-  retention_window: 5m           # Restore window before a deleted vault's data is purged
+  retention_window: 1d           # Restore window before a deleted vault's data is purged
   tpm_retention_window: 90d      # How long a deleted vault's encryption key is kept
   s3:
     default_remote_sync_strategy: cache        # cache (index the bucket, fetch files on demand) | sync | mirror

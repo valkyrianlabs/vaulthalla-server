@@ -232,10 +232,12 @@ encodings, delimiters, all three modes, and the bucket subresource answers, writ
 `S3GatewayDbTest.Boto3PaginatorsListABucketLargerThanOnePage` (real boto3, 2,500 keys, skips without boto3),
 `S3GatewayDbTest.Boto3HearsS3sAnswersForBucketConfiguration` (real boto3 configuration calls).
 
-> `core/include/config/Config.hpp` compiled-in defaults are **33369/33370**, but the shipped config,
-> web fallbacks, and Caddyfile all use **36969/36970**. Trust the config file, and treat that
-> header/config mismatch as a known wart. Every listener's compiled-in host is `127.0.0.1` (#324): a config without
-> a `host` key never binds all interfaces.
+> What the daemon uses for a key `config.yaml` doesn't have (the member initialisers in
+> `core/include/config/Config.hpp`, the fallbacks in `config_yaml.hpp` and `Config.cpp`'s `from_json`) is the shipped
+> `deploy/config/config.yaml`'s value, and a missing group never stops the start. `ConfigDefaults.*`
+> (`test_config_defaults.cpp`) takes every key out in turn and fails when they differ: change a default in both
+> places. Every listener's compiled-in host is `127.0.0.1` (#324): a config without a `host` key never binds all
+> interfaces.
 
 ### Shell CLI flow
 

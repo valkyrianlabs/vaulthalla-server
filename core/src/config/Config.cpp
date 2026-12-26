@@ -347,7 +347,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     void from_json(const nlohmann::json &j, WebsocketConfig &c) {
         c.enabled = j.value("enabled", true);
         c.host = j.value("host", "127.0.0.1");
-        c.port = j.value("port", 33369);
+        c.port = j.value("port", WebsocketConfig{}.port);
         c.max_connections = j.value("max_connections", 1024u);
         c.allowed_origins = j.value("allowed_origins", std::vector<std::string>{});
     }
@@ -366,7 +366,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     void from_json(const nlohmann::json &j, HttpPreviewConfig &c) {
         c.enabled = j.value("enabled", true);
         c.host = j.value("host", "127.0.0.1");
-        c.port = j.value("port", 33370);
+        c.port = j.value("port", HttpPreviewConfig{}.port);
         c.max_connections = j.value("max_connections", 512);
         c.max_preview_size_bytes = j.value("max_preview_size_bytes", MAX_PREVIEW_SIZE_BYTES);
     }
@@ -543,8 +543,9 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     void from_json(const nlohmann::json &j, LogLevelsConfig &c) {
-        c.console_log_level = j.value("console_log_level", spdlog::level::info);
-        c.file_log_level = j.value("file_log_level", spdlog::level::debug);
+        const LogLevelsConfig d;
+        c.console_log_level = j.value("console_log_level", d.console_log_level);
+        c.file_log_level = j.value("file_log_level", d.file_log_level);
         j.at("subsystem_levels").get_to(c.subsystem_levels);
     }
 
@@ -568,20 +569,21 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     void from_json(const nlohmann::json &j, SubsystemLogLevelsConfig &c) {
-        c.vaulthalla = j.value("vaulthalla", spdlog::level::debug);
-        c.filesystem = j.value("filesystem", spdlog::level::info);
-        c.crypto = j.value("crypto", spdlog::level::info);
-        c.cloud = j.value("cloud", spdlog::level::info);
-        c.auth = j.value("auth", spdlog::level::info);
-        c.websocket = j.value("websocket", spdlog::level::info);
-        c.http = j.value("http", spdlog::level::info);
-        c.shell = j.value("shell", spdlog::level::info);
-        c.db = j.value("db", spdlog::level::warn);
-        c.sync = j.value("sync", spdlog::level::info);
-        c.thumb = j.value("thumb", spdlog::level::info);
-        c.storage = j.value("storage", spdlog::level::info);
-        c.types = j.value("types", spdlog::level::info);
-        c.runtime = j.value("runtime", spdlog::level::info);
+        const SubsystemLogLevelsConfig d;
+        c.vaulthalla = j.value("vaulthalla", d.vaulthalla);
+        c.filesystem = j.value("filesystem", d.filesystem);
+        c.crypto = j.value("crypto", d.crypto);
+        c.cloud = j.value("cloud", d.cloud);
+        c.auth = j.value("auth", d.auth);
+        c.websocket = j.value("websocket", d.websocket);
+        c.http = j.value("http", d.http);
+        c.shell = j.value("shell", d.shell);
+        c.db = j.value("db", d.db);
+        c.sync = j.value("sync", d.sync);
+        c.thumb = j.value("thumb", d.thumb);
+        c.storage = j.value("storage", d.storage);
+        c.types = j.value("types", d.types);
+        c.runtime = j.value("runtime", d.runtime);
     }
 
     void to_json(nlohmann::json &j, const ThumbnailsConfig &c) {
@@ -932,7 +934,7 @@ Config& Config::operator=(Config&&) noexcept = default;
 
     void from_json(const nlohmann::json &j, SyncConfig &c) {
         c.event_audit_retention_days = std::max(7, j.value("event_audit_retention_days", 30));
-        c.event_audit_max_entries = std::max(1000, j.value("event_audit_max_entries", 10000));
+        c.event_audit_max_entries = std::max(1000, j.value("event_audit_max_entries", 5000));
         // Absent from older clients' settings updates: unchanged.
         c.worker_threads = j.value("worker_threads", c.worker_threads);
         c.max_concurrent_passes = j.value("max_concurrent_passes", c.max_concurrent_passes);
@@ -1039,7 +1041,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         // 0 turns idle sign-out off (#319).
         const int idle = j.value("idle_timeout_minutes", 30);
         c.idle_timeout_minutes = idle <= 0 ? 0 : static_cast<uint32_t>(idle);
-        c.unauthenticated_timeout_seconds = std::max(30, j.value("unauthenticated_timeout_seconds", 300));
+        c.unauthenticated_timeout_seconds = std::max(30, j.value("unauthenticated_timeout_seconds", 60));
         c.sweep_interval_seconds = std::max(15, j.value("sweep_interval_seconds", 60));
     }
 

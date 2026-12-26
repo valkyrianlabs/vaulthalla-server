@@ -174,7 +174,7 @@ TEST_F(ConfigSaveTest, EverySectionTakesAChangeAndNothingElseMoves) {
         {"stats_snapshots", [](Config& c) { c.stats_snapshots.retention_days = 31; }},
         {"sharing", [](Config& c) { c.sharing.enable_anonymous = false; }},
         {"lockbox", [](Config& c) { c.lockbox.max_active_per_user = 5; }},
-        {"vaults", [](Config& c) { c.vaults.retention_window = std::chrono::hours(24); }},
+        {"vaults", [](Config& c) { c.vaults.retention_window = std::chrono::hours(48); }},
         {"caching", [](Config& c) { c.caching.thumbnails.sizes = {128, 256, 1024}; }},
         {"logging", [](Config& c) { c.logging.file_paths = config::LogFilePaths::Full; }},
         {"auditing", [](Config& c) { c.auditing.trail.syslog = true; }},
@@ -239,7 +239,7 @@ TEST_F(ConfigSaveTest, AHandEditIsKeptAndOnlyTheSameSettingIsRefused) {
     save([](Config& c) { c.dev.enabled = true; });
     auto text = onDisk();
     const auto put = [&text](const std::string& from, const std::string& to) { text.replace(text.find(from), from.size(), to); };
-    put("retention_window: 5m ", "retention_window: 3h ");
+    put("retention_window: 1d ", "retention_window: 3h ");
     put("max_active_per_user: 100 ", "max_active_per_user: 6   # mine ");
     std::ofstream(paths::configPath) << text;
 
@@ -248,10 +248,10 @@ TEST_F(ConfigSaveTest, AHandEditIsKeptAndOnlyTheSameSettingIsRefused) {
     EXPECT_EQ(reloaded().lockbox.max_active_per_user, 6u);
 
     const auto before = onDisk();
-    const auto why = refused([](Config& c) { c.vaults.retention_window = std::chrono::hours(24); });
+    const auto why = refused([](Config& c) { c.vaults.retention_window = std::chrono::hours(48); });
     EXPECT_NE(why.find("vaults.retention_window"), std::string::npos) << why;
     EXPECT_EQ(onDisk(), before);
-    EXPECT_EQ(config::Registry::get().vaults.retention_window, std::chrono::minutes(5)) << "nothing half applied";
+    EXPECT_EQ(config::Registry::get().vaults.retention_window, std::chrono::hours(24)) << "nothing half applied";
     // Asking for what the file already says is no conflict.
     save([](Config& c) { c.vaults.retention_window = std::chrono::hours(3); });
     EXPECT_EQ(onDisk(), before);
@@ -271,11 +271,11 @@ TEST_F(ConfigSaveTest, AFileWithAnErrorOrAValueItCouldNotStartWithIsRefused) {
 }
 
 TEST_F(ConfigSaveTest, AMissingFileIsWrittenAgainWithEverythingThatIsNotADefault) {
-    save([](Config& c) { c.vaults.retention_window = std::chrono::hours(24); });
+    save([](Config& c) { c.vaults.retention_window = std::chrono::hours(48); });
     const auto full = config::writableSections(config::Registry::get());
     fs::remove(paths::configPath);
     save([](Config& c) { c.dev.enabled = true; });
-    EXPECT_EQ(reloaded().vaults.retention_window, std::chrono::hours(24));
+    EXPECT_EQ(reloaded().vaults.retention_window, std::chrono::hours(48));
     EXPECT_EQ(file::changes(full, config::writableSections(reloaded())).size(), 1u);
 }
 

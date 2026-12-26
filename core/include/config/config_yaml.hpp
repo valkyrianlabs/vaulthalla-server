@@ -24,6 +24,11 @@ inline uintmax_t decodeSize(const YAML::Node& node, const std::string& key, cons
     return mb ? mb.as<uintmax_t>() * 1024 * 1024 : fallback;
 }
 
+// A level that isn't given stays as it is.
+inline void decodeLevel(const YAML::Node& node, const char* key, spdlog::level::level_enum& out) {
+    if (const auto given = node[key]) out = spdlog::level::from_str(given.as<std::string>());
+}
+
 // Every section the daemon may write, as config.yaml spells it (Registry::save compares two of these).
 YAML::Node writableSections(const Config& config);
 // loadConfig for a text that isn't in the file yet: throws like it.
@@ -51,7 +56,7 @@ struct convert<WebsocketConfig> {
         if (!node.IsMap()) return false;
         rhs.enabled = node["enabled"].as<bool>(true);
         rhs.host = node["host"].as<std::string>("127.0.0.1");
-        rhs.port = node["port"].as<uint16_t>(8080);
+        rhs.port = node["port"].as<uint16_t>(WebsocketConfig{}.port);
         rhs.max_connections = node["max_connections"].as<unsigned int>(1024);
         rhs.allowed_origins = node["allowed_origins"] ? node["allowed_origins"].as<std::vector<std::string>>()
                                                       : std::vector<std::string>{};
@@ -75,7 +80,7 @@ struct convert<HttpPreviewConfig> {
         if (!node.IsMap()) return false;
         rhs.enabled = node["enabled"].as<bool>(true);
         rhs.host = node["host"].as<std::string>("127.0.0.1");
-        rhs.port = node["port"].as<uint16_t>(8081);
+        rhs.port = node["port"].as<uint16_t>(HttpPreviewConfig{}.port);
         rhs.max_connections = node["max_connections"].as<unsigned int>(512);
         rhs.max_preview_size_bytes = vh::config::decodeSize(node, "max_preview_size", MAX_PREVIEW_SIZE_BYTES);
         return true;
@@ -277,21 +282,22 @@ struct convert<SubsystemLogLevelsConfig> {
 
     static bool decode(const Node& node, SubsystemLogLevelsConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.vaulthalla = spdlog::level::from_str(node["vaulthalla"].as<std::string>("debug"));
-        rhs.fuse = spdlog::level::from_str(node["fuse"].as<std::string>("debug"));
-        rhs.filesystem = spdlog::level::from_str(node["filesystem"].as<std::string>("info"));
-        rhs.crypto = spdlog::level::from_str(node["crypto"].as<std::string>("info"));
-        rhs.cloud = spdlog::level::from_str(node["cloud"].as<std::string>("info"));
-        rhs.auth = spdlog::level::from_str(node["auth"].as<std::string>("info"));
-        rhs.websocket = spdlog::level::from_str(node["websocket"].as<std::string>("info"));
-        rhs.http = spdlog::level::from_str(node["http"].as<std::string>("info"));
-        rhs.shell = spdlog::level::from_str(node["shell"].as<std::string>("info"));
-        rhs.db = spdlog::level::from_str(node["db"].as<std::string>("warn"));
-        rhs.sync = spdlog::level::from_str(node["sync"].as<std::string>("info"));
-        rhs.thumb = spdlog::level::from_str(node["thumb"].as<std::string>("info"));
-        rhs.storage = spdlog::level::from_str(node["storage"].as<std::string>("info"));
-        rhs.types = spdlog::level::from_str(node["types"].as<std::string>("info"));
-        rhs.runtime = spdlog::level::from_str(node["runtime"].as<std::string>("info"));
+        rhs = {};
+        vh::config::decodeLevel(node, "vaulthalla", rhs.vaulthalla);
+        vh::config::decodeLevel(node, "fuse", rhs.fuse);
+        vh::config::decodeLevel(node, "filesystem", rhs.filesystem);
+        vh::config::decodeLevel(node, "crypto", rhs.crypto);
+        vh::config::decodeLevel(node, "cloud", rhs.cloud);
+        vh::config::decodeLevel(node, "auth", rhs.auth);
+        vh::config::decodeLevel(node, "websocket", rhs.websocket);
+        vh::config::decodeLevel(node, "http", rhs.http);
+        vh::config::decodeLevel(node, "shell", rhs.shell);
+        vh::config::decodeLevel(node, "db", rhs.db);
+        vh::config::decodeLevel(node, "sync", rhs.sync);
+        vh::config::decodeLevel(node, "thumb", rhs.thumb);
+        vh::config::decodeLevel(node, "storage", rhs.storage);
+        vh::config::decodeLevel(node, "types", rhs.types);
+        vh::config::decodeLevel(node, "runtime", rhs.runtime);
         return true;
     }
 };
@@ -308,9 +314,10 @@ struct convert<LogLevelsConfig> {
 
     static bool decode(const Node& node, LogLevelsConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.console_log_level = spdlog::level::from_str(node["console_log_level"].as<std::string>("info"));
-        rhs.file_log_level = spdlog::level::from_str(node["file_log_level"].as<std::string>("debug"));
-        rhs.subsystem_levels = node["subsystem_levels"].as<SubsystemLogLevelsConfig>();
+        rhs = {};
+        vh::config::decodeLevel(node, "console_log_level", rhs.console_log_level);
+        vh::config::decodeLevel(node, "file_log_level", rhs.file_log_level);
+        if (const auto levels = node["subsystem_levels"]) rhs.subsystem_levels = levels.as<SubsystemLogLevelsConfig>();
         return true;
     }
 };
@@ -345,8 +352,8 @@ struct convert<ThumbnailsConfig> {
 
     static bool decode(const Node& node, ThumbnailsConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.formats = node["formats"].as<std::vector<std::string>>();
-        rhs.sizes = node["sizes"].as<std::vector<unsigned int>>();
+        if (const auto n = node["formats"]) rhs.formats = n.as<std::vector<std::string>>();
+        if (const auto n = node["sizes"]) rhs.sizes = n.as<std::vector<unsigned int>>();
         rhs.expiry_days = node["expiry_days"].as<unsigned int>(30);
         return true;
     }
@@ -364,7 +371,7 @@ struct convert<CachingConfig> {
     static bool decode(const Node& node, CachingConfig& rhs) {
         if (!node.IsMap()) return false;
         rhs.max_size_mb = node["max_size_mb"].as<unsigned int>(10240);
-        rhs.thumbnails = node["thumbnails"].as<ThumbnailsConfig>();
+        if (node["thumbnails"]) rhs.thumbnails = node["thumbnails"].as<ThumbnailsConfig>();
         return true;
     }
 };
@@ -582,7 +589,7 @@ struct convert<SyncConfig> {
     static bool decode(const Node& node, SyncConfig& rhs) {
         if (!node.IsMap()) return false;
         rhs.event_audit_retention_days = std::max(static_cast<uint32_t>(7), node["event_audit_retention_days"].as<uint32_t>(30));
-        rhs.event_audit_max_entries = std::max(static_cast<uint32_t>(1000), node["event_audit_max_entries"].as<uint32_t>(10000));
+        rhs.event_audit_max_entries = std::max(static_cast<uint32_t>(1000), node["event_audit_max_entries"].as<uint32_t>(SyncConfig{}.event_audit_max_entries));
         rhs.worker_threads = node["worker_threads"].as<uint32_t>(SyncConfig{}.worker_threads);
         rhs.max_concurrent_passes = node["max_concurrent_passes"].as<uint32_t>(SyncConfig{}.max_concurrent_passes);
         if (const auto replicas = node["replicas"]; replicas && replicas.IsMap())
@@ -699,7 +706,7 @@ struct convert<ConnectionLifecycleManagerConfig> {
         // 0 turns idle sign-out off (#319); otherwise at least a minute.
         const int idle = node["idle_timeout_minutes"].as<int>(30);
         rhs.idle_timeout_minutes = idle <= 0 ? 0 : static_cast<uint32_t>(idle);
-        rhs.unauthenticated_timeout_seconds = std::max(30, node["unauthenticated_timeout_seconds"].as<int>(300));
+        rhs.unauthenticated_timeout_seconds = std::max(30, node["unauthenticated_timeout_seconds"].as<int>(60));
         rhs.sweep_interval_seconds = std::max(15, node["sweep_interval_seconds"].as<int>(60));
         return true;
     }
@@ -749,8 +756,9 @@ struct convert<ServicesConfig> {
 
     static bool decode(const Node& node, ServicesConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.db_sweeper = node["db_sweeper"].as<DBSweeperConfig>();
-        rhs.connection_lifecycle_manager = node["connection_lifecycle_manager"].as<ConnectionLifecycleManagerConfig>();
+        if (node["db_sweeper"]) rhs.db_sweeper = node["db_sweeper"].as<DBSweeperConfig>();
+        if (const auto connections = node["connection_lifecycle_manager"])
+            rhs.connection_lifecycle_manager = connections.as<ConnectionLifecycleManagerConfig>();
         return true;
     }
 };
@@ -1249,10 +1257,10 @@ struct convert<AuditConfig> {
 
     static bool decode(const Node& node, AuditConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.audit_log = node["audit_log"].as<AuditLogConfig>();
+        if (node["audit_log"]) rhs.audit_log = node["audit_log"].as<AuditLogConfig>();
         if (node["trail"]) YAML::convert<AuditTrailConfig>::decode(node["trail"], rhs.trail);
-        rhs.encryption_waivers = node["encryption_waivers"].as<EncryptionWaiverConfig>();
-        rhs.files_trashed = node["files_trashed"].as<FilesTrashedConfig>();
+        if (node["encryption_waivers"]) rhs.encryption_waivers = node["encryption_waivers"].as<EncryptionWaiverConfig>();
+        if (node["files_trashed"]) rhs.files_trashed = node["files_trashed"].as<FilesTrashedConfig>();
         return true;
     }
 };
