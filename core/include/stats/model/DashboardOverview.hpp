@@ -5,6 +5,7 @@
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "stats/model/StorageBackendStats.hpp"
+#include "storage/BucketAhead.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
 
 #include <chrono>
@@ -152,6 +153,10 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::Unmet>& vaults);
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds);
+
+// system.storage.bucket_ahead (storage/BucketAhead.hpp): the vaults whose bucket holds a newer state than this server
+// remembers, so that nothing is written to it until a person decides.
+void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<storage::bucket_ahead::Row>& buckets);
 
 // system.storage.opaque_copy_behind (#554 slice E2): one finding per node listing the accepted opaque copies on this
 // server's core side that need attention (db::query::mirror::OpaqueLinkPublish::behindSince): each failed one (a reason

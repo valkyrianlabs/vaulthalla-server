@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vl/vaultfmt/manifest/Session.hpp>
+#include "storage/BucketAhead.hpp"
 #include "sync/vault_manifest/Applier.hpp"
 #include "vault/Fwd.hpp"
 
@@ -33,6 +34,12 @@ namespace vh::sync::vault_manifest {
 // applier carrying them); declaring a revision whose members this database drops is the loss the floor exists to stop.
 inline constexpr uint32_t kWriterRevision = vl::vaultfmt::manifest::kBaselineWriterRevision;
 
+// A bucket that is ahead of this server, and what taking its state in would do.
+struct AheadReport {
+    storage::bucket_ahead::Row row;
+    Preview preview;
+};
+
 class Service {
 public:
     // `writerRevision`: kWriterRevision; tests stand in a server of another revision (an upgraded or a downgraded one).
@@ -62,7 +69,19 @@ public:
     // open are finished once it closed, then the head is verified and, when it moved, applied (Applier.hpp). nullopt
     // when nothing was applied; a solo vault's pass costs its one HEAD. Rethrows ChainRejected and ApplyStopped (a head
     // above this server's writer revision stops before reconcile: manifest_writer_floor).
+    //
+    // A head this server is named as the producer of and doesn't know (it was restored from an older backup, or another
+    // server runs with a copy of its database) is recorded and holds the bucket (storage/BucketAhead.hpp), and the pass
+    // stops with that code. Once a person has accepted exactly that root, it is applied like another writer's; what the
+    // merge deletes goes to the trash (ApplyOptions::keepDeleted), and the bucket is released.
     std::optional<ApplyReport> applyRemote(const ApplyOptions& options = {});
+
+    // Whether the bucket's head is such a root now, recorded and held if so: one HEAD while the head is the recorded root.
+    // Applies nothing, also when it was accepted. Rethrows ChainRejected and the store's errors.
+    bool bucketAhead();
+    // What taking it in would do, asked of the bucket now; nullopt when the bucket isn't ahead. Throws ApplyStopped while
+    // an apply runs.
+    std::optional<AheadReport> previewAhead();
 
     // Shared-vault trash this server purged locally (migration 148): each object older than `grace` is deleted from the
     // bucket when the recorded root is still the bucket's head (HEAD, again right before each DELETE), and neither it,
@@ -81,6 +100,8 @@ public:
 private:
     template <typename F>
     auto publishRounds(F&& once) -> decltype(once());
+    // Records a head this server is named as the producer of and doesn't know.
+    storage::bucket_ahead::Row noteAhead(const vl::vaultfmt::manifest::RemoteHead& verified) const;
     // A publish met WriterFloorRefused: the root whose floor binds is recorded as the stop and alerted once.
     void noteFloorRefused(const vl::vaultfmt::manifest::WriterFloorRefused& e);
 

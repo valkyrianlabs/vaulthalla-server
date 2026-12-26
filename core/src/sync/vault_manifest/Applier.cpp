@@ -97,6 +97,11 @@ std::optional<std::pair<unsigned int, std::string>> liveDir(const Ctx& c, const 
     return std::make_pair(r->id, r->path);
 }
 
+bool hasLocalBytes(const ApplyRow& r) {
+    std::error_code ec;
+    return r.backing_path && !r.backing_path->empty() && std::filesystem::is_regular_file(*r.backing_path, ec);
+}
+
 // The local copy is the generation the bucket's object holds (no change waiting for its upload).
 bool inSync(const ApplyRow& r) { return r.files_generation == r.index_generation; }
 
@@ -259,7 +264,8 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
         return Outcome::Applied;
     }
     if (cur->index_generation != op.ours->generation) return Outcome::Skipped;
-    const auto kind = op.kind == mf::OpKind::Trash ? "trash" : "delete";
+    const bool toTrash = op.kind == mf::OpKind::Trash || (c.options->keepDeleted && hasLocalBytes(*cur));
+    const auto kind = toTrash ? "trash" : "delete";
     if (inUse(*c.options, cur->inode)) {
         db::Transactions::exec("ManifestApply::defer", [&](pqxx::work& txn) {
             Q::defer(txn, c.vaultId, {op.uid, kind, op.kind == mf::OpKind::Trash ? op.target : std::nullopt,
@@ -268,8 +274,10 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
         return Outcome::Deferred;
     }
     if (!inSync(*cur)) return Outcome::Kept;   // an edit not yet uploaded beats the delete; the next publish carries it
-    if (op.kind == mf::OpKind::Trash) {
+    if (toTrash) {
         fs::Filesystem::remove(c.fuse(cur->path), c.owner);
+        if (op.kind == mf::OpKind::Delete)   // the bucket has no object of it any more
+            db::Transactions::exec("ManifestApply::deleteIndex", [&](pqxx::work& txn) { Q::deleteIndex(txn, c.remote, op.uid); });
         return Outcome::Applied;
     }
     return deleteFile(c, *cur, op.uid);
@@ -378,6 +386,61 @@ void carryEnvelopes(const Ctx& c, const mf::Uid& vaultUid, const mf::Loaded& hea
     stopAt(vaultId, head.acceptance.epoch, head.acceptance.root_sha256, head.root.producer.node_id, reason, why);
 }
 
+// The head merged with what this server holds: base = the content of `known`, from the local copy; without a usable one,
+// none (a union: nothing deleted).
+struct Merge {
+    mf::Content ours;
+    mf::Reconciliation rec;
+    bool union_base{false};
+    std::string base_problem;
+};
+
+Merge mergeOf(const db::query::RemoteRef remote, const mf::Uid& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys,
+              const mf::Loaded& head) {
+    const auto vaultId = remote.vault_id;
+    Merge out;
+    const auto state = db::query::sync::Manifest::state(remote);
+    std::optional<mf::Content> base;
+    if (state.epoch && state.root_sha256)
+        if (const auto copy = db::query::sync::Manifest::base(remote)) {
+            base = mf::openBaseCopy(*copy, vaultUid, keys, mf::Known{*state.epoch, *state.root_sha256}, &out.base_problem);
+            if (base) out.base_problem.clear();
+            else if (out.base_problem.empty()) out.base_problem = "unknown reason";
+        }
+    if (!base) {
+        out.union_base = true;
+        base = mf::Content{};
+    }
+    out.ours = db::query::sync::Manifest::collect(remote);
+    // Theirs' key checks are over the producer's vault id: recomputed with our key (vault/KeyCheck.hpp).
+    const mf::SameKey sameKey = [&](const mf::KeyRecord& t, const mf::KeyRecord& o, const mf::Producer& producer) {
+        if (!producer.vault_id || *producer.vault_id == vaultId) return *t.key_check == *o.key_check;
+        const auto key = keys(t.version);
+        if (!key) return false;
+        return vault::keyCheckEquals(vault::keyCheck(key->bytes(), static_cast<unsigned>(*producer.vault_id), t.version),
+                                     *t.key_check);
+    };
+    out.rec = mf::reconcile(*base, head.content, out.ours, sameKey);
+    return out;
+}
+
+// Why a head can't be merged at all, and why the merge stopped.
+std::optional<Preview::Stop> loadStop(const mf::Loaded& head) {
+    if (head.issues.empty() && head.blind_ranges.empty()) return std::nullopt;
+    return Preview::Stop{"manifest_head_incomplete",
+                         fmt::format("the root of epoch {} did not load completely ({} segment issue(s)); applying it would "
+                                     "delete what it lost", head.acceptance.epoch, head.issues.size())};
+}
+
+std::optional<Preview::Stop> keyStop(const mf::Loaded& head, const mf::Reconciliation& rec) {
+    if (!rec.stopped()) return std::nullopt;
+    std::string codes;
+    for (const auto& p : rec.key_problems)
+        codes += fmt::format("{}{} (version {})", codes.empty() ? "" : ", ", p.code, p.version);
+    return Preview::Stop{rec.key_problems.front().code,
+                         "the root of epoch " + std::to_string(head.acceptance.epoch) + " can't be applied: " + codes};
+}
+
 Ctx contextFor(const db::query::RemoteRef remote, const ApplyOptions& options, ApplyReport& report) {
     const auto vaultId = remote.vault_id;
     Ctx c;
@@ -472,11 +535,7 @@ ApplyReport apply(const db::query::RemoteRef remote, const vl::vaultfmt::manifes
     report.epoch = head.acceptance.epoch;
     report.root_sha256 = head.acceptance.root_sha256;
     report.producer = head.root.producer.node_id;
-    if (!head.issues.empty() || !head.blind_ranges.empty())
-        d::stop(vaultId, head, "manifest_head_incomplete",
-                fmt::format("the root of epoch {} did not load completely ({} segment issue(s)); applying it would delete "
-                            "what it lost",
-                            head.acceptance.epoch, head.issues.size()));
+    if (const auto stopped = d::loadStop(head)) d::stop(vaultId, head, stopped->code, stopped->why);
 
     auto c = d::contextFor(remote, options, report);
     const bool shared = head.root.writers && head.root.writers->size() > 1;
@@ -492,35 +551,13 @@ ApplyReport apply(const db::query::RemoteRef remote, const vl::vaultfmt::manifes
 
     (void)finishDeferred(remote, options);
 
-    // The base: the content of `known`, from the local copy; without a usable one, none (a union: nothing deleted).
-    const auto state = db::query::sync::Manifest::state(remote);
-    std::optional<mf::Content> base;
-    if (state.epoch && state.root_sha256)
-        if (const auto copy = db::query::sync::Manifest::base(remote)) {
-            std::string why;
-            base = mf::openBaseCopy(*copy, vaultUid, keys, mf::Known{*state.epoch, *state.root_sha256}, &why);
-            if (!base) report.notes.push_back("the local base copy is not usable (" + why + ")");
-        }
-    if (!base) {
-        report.union_base = true;
-        base = mf::Content{};
-    }
-    const auto ours = db::query::sync::Manifest::collect(remote);
-    // Theirs' key checks are over the producer's vault id: recomputed with our key (vault/KeyCheck.hpp).
-    const mf::SameKey sameKey = [&](const mf::KeyRecord& t, const mf::KeyRecord& o, const mf::Producer& producer) {
-        if (!producer.vault_id || *producer.vault_id == vaultId) return *t.key_check == *o.key_check;
-        const auto key = keys(t.version);
-        if (!key) return false;
-        return vault::keyCheckEquals(vault::keyCheck(key->bytes(), static_cast<unsigned>(*producer.vault_id), t.version),
-                                     *t.key_check);
-    };
-    auto rec = mf::reconcile(*base, head.content, ours, sameKey);
-    if (rec.stopped()) {
-        std::string codes;
-        for (const auto& p : rec.key_problems) codes += fmt::format("{}{} (version {})", codes.empty() ? "" : ", ", p.code, p.version);
-        d::stop(vaultId, head, rec.key_problems.front().code,
-                "the root of epoch " + std::to_string(head.acceptance.epoch) + " can't be applied: " + codes);
-    }
+    auto merged = d::mergeOf(remote, vaultUid, keys, head);
+    auto& rec = merged.rec;
+    const auto& ours = merged.ours;
+    report.union_base = merged.union_base;
+    if (!merged.base_problem.empty())
+        report.notes.push_back("the local base copy is not usable (" + merged.base_problem + ")");
+    if (const auto stopped = d::keyStop(head, rec)) d::stop(vaultId, head, stopped->code, stopped->why);
     report.conflicts = rec.conflicts;
     if (shared) {
         // Replicas hold the same grants (the account's policy): a recipient one writer has and the other lacks makes
@@ -614,6 +651,54 @@ ApplyReport apply(const db::query::RemoteRef remote, const vl::vaultfmt::manifes
                               vaultId, report.epoch, report.producer, report.applied, report.deferred, report.kept,
                               rec.conflicts.size()));
     return report;
+}
+
+Preview preview(const db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid,
+                const vl::vaultfmt::vhf1::KeyLookup& keys, const vl::vaultfmt::manifest::Loaded& head) {
+    namespace d = applier_detail;
+    namespace mf = vl::vaultfmt::manifest;
+    Preview out;
+    if ((out.stop = d::loadStop(head))) return out;
+    const auto merged = d::mergeOf(remote, vaultUid, keys, head);
+    out.union_base = merged.union_base;
+    if ((out.stop = d::keyStop(head, merged.rec))) return out;
+    out.conflicts = merged.rec.conflicts.size();
+    for (const auto& op : merged.rec.plan) {
+        const auto& entry = op.target ? op.target : op.ours;
+        if (!entry) continue;   // settings, snapshots, envelopes
+        const bool file = entry->kind == mf::EntryKind::File;
+        // Changed here and not uploaded yet, which the merge can't see: replaced or deleted there, it is kept here.
+        const auto keptHere = [&] {
+            const auto row = d::Q::row(remote, op.uid);
+            return row && !d::inSync(*row);
+        };
+        switch (op.kind) {
+        case mf::OpKind::Create:
+        case mf::OpKind::Restore:
+            if (!file || entry->trashed) break;
+            ++out.files_new;
+            out.bytes_new += entry->size.value_or(0);
+            break;
+        case mf::OpKind::CreateDir: ++out.folders_new; break;
+        case mf::OpKind::ReplaceContent: ++(keptHere() ? out.conflicts : out.files_changed); break;
+        case mf::OpKind::Move: ++out.moved; break;
+        case mf::OpKind::Trash:
+            if (file && op.ours && !op.ours->trashed) ++(keptHere() ? out.conflicts : out.files_deleted);
+            break;
+        case mf::OpKind::Delete:
+            if (entry->kind == mf::EntryKind::Dir) ++out.folders_deleted;
+            else if (file && op.ours && !op.ours->trashed) ++(keptHere() ? out.conflicts : out.files_deleted);
+            break;
+        case mf::OpKind::SetVault:
+        case mf::OpKind::AddEnvelopes:
+        case mf::OpKind::SetAttributes:
+        case mf::OpKind::Purge:
+        case mf::OpKind::AddHistory:
+        case mf::OpKind::CreateSnapshot:
+        case mf::OpKind::DeleteSnapshot: break;
+        }
+    }
+    return out;
 }
 
 }

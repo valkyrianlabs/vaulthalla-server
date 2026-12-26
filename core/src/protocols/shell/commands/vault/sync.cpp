@@ -654,6 +654,13 @@ static std::string manifestStatusString(const std::shared_ptr<vh::storage::Engin
     std::ostringstream out;
     out << "\nManifest:\n  root epoch: " << num(st["epoch"]) << " (last own: " << num(st["own_epoch"]) << ")\n";
     if (!st["applying_epoch"].is_null()) out << "  applying: epoch " << num(st["applying_epoch"]) << " (incomplete)\n";
+    if (const auto& a = st["ahead"]; !a.is_null())
+        out << "  the bucket is newer than this server: epoch " << a["epoch"].get<uint64_t>()
+            << (a["published_at"].is_null() ? "" : " of " + a["published_at"].get<std::string>())
+            << (a["moved"].get<bool>() ? ", and another server keeps writing to it under this server's name" : "") << "\n"
+            << (a["accepted"].get<bool>() ? "    it is taken in by the next sync\n"
+                                          : "    nothing is written there until you decide: vh vault remote catch-up " +
+                                                std::to_string(remote.vault_id) + "\n");
     if (st["writers"].size() > 1) {
         // A replicated vault (experimental): each writer and its last root this server recorded.
         out << "  writers: " << st["writers"].size() << (st["behind"].get<bool>() ? " (this server is behind)" : "")

@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -39,7 +40,13 @@ namespace vh::sync::vault_manifest {
 // didn't load completely (a segment from an older root or blind: applying it would delete what it lost).
 class ApplyStopped : public std::runtime_error {
 public:
-    explicit ApplyStopped(const std::string& message) : std::runtime_error(message) {}
+    explicit ApplyStopped(const std::string& message, const char* code = "manifest_apply_stopped")
+        : std::runtime_error(message), code_(code) {}
+    // The first word of the stalled pass's reason: manifest_apply_stopped, or bucket_ahead (storage/BucketAhead.hpp).
+    [[nodiscard]] const char* code() const noexcept { return code_; }
+
+private:
+    const char* code_;
 };
 
 // The apply stops at this root for `reason` (manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete,
@@ -71,6 +78,9 @@ struct ApplyOptions {
     std::function<bool(uint64_t inode)> isRead{};
     std::function<void(const vl::vaultfmt::manifest::Op& op)> beforeOp{};         // tests: a local write or a crash before an op
     vl::vaultfmt::manifest::ObjectStore* store{};                                // the bucket (other writers' envelopes); the service's
+    // A file whose content is on this server's disk and that the head no longer has goes to the trash here, never away at
+    // once: this server was restored from a backup that still had it (design/sync/restored-server.md).
+    bool keepDeleted{false};
 };
 
 struct ApplyReport {
@@ -87,6 +97,22 @@ struct ApplyReport {
 [[nodiscard]] ApplyReport apply(db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid, const vl::vaultfmt::vhf1::KeyLookup& keys,
                                 const vl::vaultfmt::manifest::Loaded& head, const std::string& selfNode,
                                 const ApplyOptions& options = {});
+
+// What applying `head` would do here now, without doing any of it. `stop`: why it would stop instead (its code and the
+// operator's text); the counts are none then.
+struct Preview {
+    struct Stop {
+        std::string code, why;
+    };
+    std::optional<Stop> stop;
+    bool union_base{false};               // no usable base copy: nothing would be deleted
+    uint64_t files_new{}, bytes_new{}, files_changed{}, files_deleted{};
+    uint64_t moved{};                     // files, folders and links under another name or in another folder
+    uint64_t folders_new{}, folders_deleted{};
+    uint64_t conflicts{};                 // changed here and in the head; what was changed here is kept
+};
+[[nodiscard]] Preview preview(db::query::RemoteRef remote, const vl::vaultfmt::manifest::Uid& vaultUid,
+                              const vl::vaultfmt::vhf1::KeyLookup& keys, const vl::vaultfmt::manifest::Loaded& head);
 
 // Entries deferred while their file was open whose file is closed now: applied when the local copy is the one the
 // deferral saw, handed to the planner as a two-sided change when the close sealed new bytes. How many were finished.

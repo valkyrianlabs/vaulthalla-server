@@ -191,22 +191,61 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
     // One apply per vault at a time: a pass and a publish meeting HeadMoved on another thread both come here.
     std::scoped_lock lock(applyMutex_);
     (void)finishDeferred(remote_, options);
+    namespace ahead = storage::bucket_ahead;
+    const auto before = db::query::vault::RemoteAhead::get(remote_);
+    const bool waiting = before && before->waiting();
+    if (waiting && !before->accepted() && before->etag &&
+        store_->headEtag(std::string(vl::vaultfmt::manifest::kRootKey)) == before->etag)
+        throw ApplyStopped(ahead::message(*before), ahead::kStop);   // still the same: not loaded again every pass
     auto verified = session_.verifyRemote();
-    if (verified && verified->own_unexplained)
-        throw ApplyStopped(fmt::format("the bucket's root of epoch {} names this server and vault as its producer but is "
-                                       "not a root this server published on its recorded one: another installation "
-                                       "may be publishing under this server's identity (a cloned database)",
-                                       verified->epoch));
+    const bool ownUnknown = verified && verified->own_unexplained;
+    if (ownUnknown) {
+        if (const auto row = noteAhead(*verified); !row.accepted()) throw ApplyStopped(ahead::message(row), ahead::kStop);
+    } else if (waiting) {
+        ahead::settleWaiting(remote_);   // the bucket holds a root this server knows, or another server's, again
+    }
     if (!verified || !verified->head) return std::nullopt;
-    if (verified->above_floor)   // before reconcile: nothing of it is taken in (Applier.hpp, kWriterFloorStop)
+    // Before reconcile: nothing of it is taken in (Applier.hpp, kWriterFloorStop).
+    if (const auto floor = vl::vaultfmt::manifest::writerFloorOf(verified->head->root); floor > writerRevision_)
         stopAt(vaultId_, verified->epoch, verified->root_sha256, verified->head->root.producer.node_id, kWriterFloorStop,
-               writerFloorMessage(verified->epoch, vl::vaultfmt::manifest::writerFloorOf(verified->head->root),
-                                  writerRevision_));
+               writerFloorMessage(verified->epoch, floor, writerRevision_));
     auto withStore = options;
     if (!withStore.store) withStore.store = store_.get();
+    if (ownUnknown) withStore.keepDeleted = true;
     auto report = apply(remote_, vaultUid_, keyLookup(), *verified->head, db::query::device::Devices::nodeId(), withStore);
     if (report.recorded) session_.applied();
+    if (ownUnknown) {
+        if (!report.recorded)   // still between two states: the bucket stays held
+            throw ApplyStopped(fmt::format("{} change(s) of the bucket's newer state were not taken in yet, as the files changed "
+                                           "here meanwhile; the next pass goes on", report.skipped), ahead::kStop);
+        ahead::taken(remote_);
+    }
     return report;
+}
+
+storage::bucket_ahead::Row Service::noteAhead(const vl::vaultfmt::manifest::RemoteHead& verified) const {
+    return storage::bucket_ahead::note(remote_, {.seen = verified.root_sha256, .etag = verified.head->etag,
+                                                 .epoch = verified.epoch,
+                                                 .published_at = verified.head->root.published_at});
+}
+
+bool Service::bucketAhead() {
+    const auto verified = session_.verifyRemote();
+    if (!verified || !verified->own_unexplained) return false;
+    (void)noteAhead(*verified);
+    return true;
+}
+
+std::optional<AheadReport> Service::previewAhead() {
+    const std::unique_lock lock(applyMutex_, std::try_to_lock);
+    if (!lock) throw ApplyStopped("a sync pass is taking in the bucket's state now; try again shortly");
+    const auto verified = session_.verifyRemote();
+    if (!verified || !verified->own_unexplained) return std::nullopt;
+    AheadReport out{.row = noteAhead(*verified), .preview = {}};
+    if (const auto floor = vl::vaultfmt::manifest::writerFloorOf(verified->head->root); floor > writerRevision_)
+        out.preview.stop = Preview::Stop{kWriterFloorStop, writerFloorMessage(verified->epoch, floor, writerRevision_)};
+    else out.preview = preview(remote_, vaultUid_, keyLookup(), *verified->head);
+    return out;
 }
 
 std::size_t Service::collectSharedOrphans(const std::time_t now, const std::time_t grace,

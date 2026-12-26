@@ -2,6 +2,7 @@
 #include "vault/LocalSpace.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
+#include "storage/BucketAhead.hpp"
 #include "storage/RemoteAccess.hpp"
 
 #include "storage/CloudEngine.hpp"
@@ -213,6 +214,10 @@ void Cloud::operator()() {
                                           access.reason ? " (" + *access.reason + ")" : std::string{}));
         const ScopedS3RequestBudget s3Budget(*bucket, cloudEngine()->remote_policy()->s3_request_budget);
 
+        // Before anything else, the trash included: a server restored from an older backup must not change a bucket that has
+        // moved on (storage/BucketAhead.hpp).
+        bucket->requireKnownState(/*apply=*/!scope);
+
         loadRemovedKeys();
 
         // A scoped pass reconciles the named keys only: the vault-wide maintenance (at-rest repair, trash purge,
@@ -240,6 +245,10 @@ void Cloud::operator()() {
         if (!scope && bucket->state() == vh::vault::model::RemoteState::Filling && lastPlanned_ == 0 &&
             fillTally.total() == 0 && event->num_failed_ops == 0)
             (void)vh::vault::remotes::finishFilling(*cloudEngine(), *bucket);
+
+        if (!scope && mergingAhead && !passEnded() && event->num_failed_ops == 0 &&
+            db::query::sync::Conflict::listOpen(std::vector<uint32_t>{vaultId()}).empty())
+            vh::storage::bucket_ahead::merged(bucket->ref());
 
         const auto s3Metrics = s3Budget.metrics();
         event->applyS3RequestMetrics(s3Metrics);
@@ -512,7 +521,10 @@ void Cloud::initBins() {
     opaque = cloud->opaqueLayout();
     if (cloud->remotes().size() > 1 && !opaque)
         throw SyncStalled("several_remotes_unsupported: only a vault with opaque object names can have several remotes");
-    askTwoSided = opaque && remote().manifestNamesOtherWriters() && !remote().keepsVersions();
+    // Files changed both here and in the bucket: also asked about while the state of a bucket that was ahead of this server
+    // is merged (storage/BucketAhead.hpp).
+    mergingAhead = opaque && vh::storage::bucket_ahead::merging(remote().ref());
+    askTwoSided = mergingAhead || (opaque && remote().manifestNamesOtherWriters() && !remote().keepsVersions());
     opaqueTally = {};
     const auto policy = cloud->remote_policy();
     const auto hooks = eventHooks();
@@ -580,6 +592,7 @@ void Cloud::loadLocalBins() {
 void Cloud::initScopedBins() {
     opaque = cloudEngine()->opaqueLayout();
     opaqueTally = {};
+    askTwoSided = mergingAhead = opaque && vh::storage::bucket_ahead::merging(remote().ref());
     if (opaque) {
         // opaque_v1: the scope names object keys; the file with that uid is the local side, and foreign keys are
         // reported or imported (an event subscription's foreign_objects).

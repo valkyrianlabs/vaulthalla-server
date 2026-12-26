@@ -29,7 +29,11 @@ struct Held {
     std::shared_mutex mutex;
     std::map<uint32_t, State> states;   // by remote; only those whose row says something: no entry = full
     std::map<uint32_t, Hold> holds;     // by remote
+    std::map<uint32_t, uint32_t> ahead; // remotes hold() keeps to reads, with their vault
 };
+
+constexpr std::string_view kAhead = "waiting for a decision, as the bucket holds a newer state of the vault than this server "
+                                    "remembers (vh vault remote catch-up)";
 
 Held& held() {
     static Held h;
@@ -46,7 +50,9 @@ void remember(const vault::model::RemoteRef remote, const State& s) {
     auto& h = held();
     std::shared_lock lock(h.mutex);
     const auto hold = h.holds.find(remote.id);
-    throw Restricted(remote.vault_id, mode, operation, hold == h.holds.end() ? std::string_view{} : hold->second.why);
+    const auto why = hold != h.holds.end() ? hold->second.why
+                   : h.ahead.contains(remote.id) && mode == Mode::ReadOnly ? kAhead : std::string_view{};
+    throw Restricted(remote.vault_id, mode, operation, why);
 }
 
 }
@@ -72,7 +78,9 @@ Mode mode(const vault::model::RemoteRef remote) noexcept {
     const auto it = h.states.find(remote.id);
     const auto set = it == h.states.end() ? Mode::Full : it->second.mode;
     const auto hold = h.holds.find(remote.id);
-    return hold == h.holds.end() ? set : std::max(set, hold->second.mode);   // the stricter of the two
+    // The strictest of what holds.
+    return std::max({set, hold == h.holds.end() ? Mode::Full : hold->second.mode,
+                     h.ahead.contains(remote.id) ? Mode::ReadOnly : Mode::Full});
 }
 
 State state(const vault::model::RemoteRef remote) {
@@ -96,10 +104,24 @@ void follow(const vault::model::RemoteRef remote, const vault::model::RemoteStat
     else h.holds.erase(remote.id);
 }
 
+void hold(const vault::model::RemoteRef remote) {
+    if (remote.id == 0) return;   // not stored yet
+    auto& h = remote_access_detail::held();
+    std::unique_lock lock(h.mutex);
+    h.ahead[remote.id] = remote.vault_id;
+}
+
+void release(const vault::model::RemoteRef remote) noexcept {
+    auto& h = remote_access_detail::held();
+    std::unique_lock lock(h.mutex);
+    h.ahead.erase(remote.id);
+}
+
 void close(const vault::model::RemoteRef remote) noexcept {
     auto& h = remote_access_detail::held();
     std::unique_lock lock(h.mutex);
     h.states.erase(remote.id);
+    h.ahead.erase(remote.id);
     h.holds[remote.id] = {.vault_id = remote.vault_id, .mode = Mode::None, .why = "removed"};
 }
 
@@ -124,6 +146,7 @@ void forgetVault(const uint32_t vaultId) noexcept {
     std::unique_lock lock(h.mutex);
     std::erase_if(h.states, [vaultId](const auto& entry) { return entry.second.vault_id == vaultId; });
     std::erase_if(h.holds, [vaultId](const auto& entry) { return entry.second.vault_id == vaultId; });
+    std::erase_if(h.ahead, [vaultId](const auto& entry) { return entry.second == vaultId; });
 }
 
 void clear() noexcept {
@@ -131,6 +154,7 @@ void clear() noexcept {
     std::unique_lock lock(h.mutex);
     h.states.clear();
     h.holds.clear();
+    h.ahead.clear();
 }
 
 State set(const vault::model::RemoteRef remote, const Mode newMode, const std::optional<std::string>& reason,

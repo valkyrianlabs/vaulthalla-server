@@ -431,6 +431,7 @@ nlohmann::json ManifestApply::status(const RemoteRef remote) {
         nlohmann::json out{{"epoch", nullptr}, {"own_epoch", nullptr}, {"applying_epoch", nullptr},
                            {"writers", nlohmann::json::array()}, {"deferred", 0}, {"last_apply", nullptr},
                            {"replicas", nlohmann::json::array()}, {"writers_change", nullptr}, {"behind", false},
+                           {"ahead", nullptr},
                            {"cloud_only", nlohmann::json::array()}};   // the cloud's side: ops::cloud_storage::describeReplicas
         const auto s = txn.exec("SELECT epoch, own_epoch, applying_epoch, array_to_json(writers)::text, "
                                 "  writers_change::text FROM remote_manifest_state WHERE remote_id = $1 AND "
@@ -483,10 +484,22 @@ nlohmann::json ManifestApply::status(const RemoteRef remote) {
                                  {"stopped", row[12].is_null() ? nlohmann::json(nullptr)
                                                                : nlohmann::json(row[12].as<std::string>())}};
         }
+        // The bucket holds a root of this server's own name that it doesn't know (storage/BucketAhead.hpp).
+        if (const auto w = txn.exec("SELECT epoch, to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), "
+                                    "  extract(epoch from found_at)::bigint, moved_at IS NOT NULL, accepted_at IS NOT NULL "
+                                    "FROM remote_ahead WHERE remote_id = $1 AND taken_at IS NULL",
+                                    pqxx::params{remote.id});
+            !w.empty())
+            out["ahead"] = {{"epoch", w[0][0].as<uint64_t>()},
+                            {"published_at", w[0][1].is_null() ? nlohmann::json(nullptr)
+                                                               : nlohmann::json(w[0][1].as<std::string>())},
+                            {"found_at", w[0][2].as<int64_t>()},
+                            {"moved", w[0][3].as<bool>()},
+                            {"accepted", w[0][4].as<bool>()}};
         // Behind: this server has not taken in everything the bucket's head says (an apply in progress, skipped or
-        // stopped, or entries waiting for an open file), or a writers change is not published yet.
+        // stopped, entries waiting for an open file, or a decision to take), or a writers change is not published yet.
         const auto& a = out["last_apply"];
-        out["behind"] = !out["applying_epoch"].is_null() || out["deferred"].get<int64_t>() > 0 ||
+        out["behind"] = !out["ahead"].is_null() || !out["applying_epoch"].is_null() || out["deferred"].get<int64_t>() > 0 ||
                         (a.is_object() && (!a["recorded"].get<bool>() || !a["stopped"].is_null())) ||
                         !out["writers_change"].is_null();
         return out;

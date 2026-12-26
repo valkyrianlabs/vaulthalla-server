@@ -315,6 +315,13 @@ json VaultKeys::remoteRemove(const json& payload, const std::shared_ptr<Session>
                            .confirm = optionalText(payload, "confirm")}));
 }
 
+json VaultKeys::remoteCatchUp(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::vault_remote::toJson(ops::vault_remote::catchUp(
+        actorOf(session), {.vault_id = requiredVaultId(payload), .remote = remoteFromPayload(payload),
+                           .other_server_off = optionalFlag(payload, "other_server_off"),
+                           .confirm = optionalText(payload, "confirm")}));
+}
+
 json VaultKeys::remoteStatus(const json& payload, const std::shared_ptr<Session>& session) {
     std::optional<unsigned int> vaultId;
     if (payload.is_object() && payload.contains("vault_id") && !payload.at("vault_id").is_null())

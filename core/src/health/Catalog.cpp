@@ -63,6 +63,9 @@ std::vector<FindingClass> build() {
             {open("Open storage", kStorage)}),
         cls("system.storage.sync_failing", "system.storage", "A vault keeps failing to sync", "error", true,
             {open("Open storage", kStorage)}),
+        // storage/BucketAhead.hpp: a server restored from an older backup, or a second one with a copy of its database.
+        cls("system.storage.bucket_ahead", "system.storage", "A bucket is newer than this server", "error", true,
+            {open("Open storage", kStorage)}),
         // vault/LocalSpace.hpp: the vault keeps more on this disk than its limit, since what stays may not go.
         cls("system.storage.local_limit_unmet", "system.storage", "A vault's local limit can't be met", "warning", false,
             {open("Open storage", kStorage)}),

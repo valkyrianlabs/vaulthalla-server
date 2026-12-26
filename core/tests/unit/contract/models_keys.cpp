@@ -648,6 +648,23 @@ void checkVaultKeyModels(Checker& c) {
     report.blockers.clear();
     report.started = true;
     c.check(vr::toJson(report), "VaultRemoteRemoval", "vault.remote.remove (started)");
+    vr::CatchUpResult ahead{.vault_id = 4, .vault_name = "photos", .buckets = {}};
+    c.check(vr::toJson(ahead), "VaultRemoteCatchUp", "vault.remote.catch_up (no bucket is ahead)");
+    vr::CatchUpResult::Bucket bucket{.remote = aws.remote, .found = {}, .plan = {}};
+    bucket.found = {.vault_id = 4, .remote_id = 7, .seen = std::string(64, 'a'), .etag = "etag", .epoch = 9,
+                    .published_at = "2026-11-15T00:00:00Z", .known_epoch = 7, .known_at = "2026-11-01T00:00:00Z",
+                    .found_at = 1'766'000'000};
+    bucket.plan = {.files_new = 3, .bytes_new = 300, .files_changed = 2, .files_deleted = 1, .moved = 1, .folders_new = 1,
+                   .folders_deleted = 1, .conflicts = 1};
+    ahead.buckets = {bucket};
+    c.check(vr::toJson(ahead), "VaultRemoteCatchUp", "vault.remote.catch_up (report)");
+    ahead.buckets.front().found.published_at.reset();
+    ahead.buckets.front().found.known_epoch.reset();
+    ahead.buckets.front().found.known_at.reset();
+    ahead.buckets.front().found.moved_at = 1'766'000'100;
+    ahead.buckets.front().plan.stop = {.code = "manifest_key_missing", .why = "a key this server lacks"};
+    ahead.buckets.front().blockers = {{.code = "bucket_still_changing", .text = "another server writes to it"}};
+    c.check(vr::toJson(ahead), "VaultRemoteCatchUp", "vault.remote.catch_up (another server, a key is missing)");
     vr::Status two = untouched;
     two.type = "s3";
     two.remote = "attached";

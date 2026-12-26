@@ -202,6 +202,10 @@ Restore the configuration and state directories listed in the [Recovery Set](#re
 
 Restore PostgreSQL from the dump. Reseed or verify the database password secret if the database connection changed.
 
+### Pause the buckets
+
+If the server has S3/R2 vaults and files were changed after the backup was made, the buckets are newer than the database you just restored. Set them to read-only **before you start the services**, or the first sync can delete or overwrite the newer files: see [Buckets That Have Moved On](#buckets-that-have-moved-on).
+
 ### Start and check
 
 Start services, then run `vh status` and `vh vault keys status all`. A vault whose key shows as unavailable (the TPM or master key wasn't restored with it, or the database predates a key rotation) doesn't start, and `vh status` lists it; it needs its keys back: `vh vault keys import <vault> --file <export>`. Run `vh vault sync info <vault>` for S3/R2 vaults.
@@ -244,6 +248,70 @@ sudo /usr/local/lib/vaulthalla/vaulthalla-provision --apply
 `vaulthalla-provision --apply` loads the daemons again and checks ownership and modes of the restored directories.
 :::
 
+:::
+
+## Buckets That Have Moved On
+
+A backup brings back the database, not the buckets. Whatever reached an S3/R2 bucket after the backup was made is still there, and the restored server doesn't know about it.
+
+:::callout[A restored server can delete newer files from a clear bucket]{variant="danger"}
+In a vault that stores its files under their own names (`path_v0`: every vault without upstream encryption, and encrypted ones that were never migrated to opaque storage), the first sync after a restore applies the vault's settings to files it has never heard of. With `mirror` and `keep_local` it deletes files that were added after the backup, and with `keep_local` under any strategy it overwrites files that were changed after it. Only provider versioning can bring those back. Pause the buckets before you start the server.
+:::
+
+:::steps
+
+### Set every bucket to read-only before the start
+
+With PostgreSQL running and the Vaulthalla services still stopped:
+
+```bash
+sudo -u postgres psql vaulthalla -c "INSERT INTO vault_remote_access (vault_id, remote_id, access, reason, set_by) SELECT vault_id, id, 'read_only', 'restored from a backup', 'system:restore' FROM vault_remote ON CONFLICT (remote_id) DO UPDATE SET access = excluded.access, reason = excluded.reason, set_by = excluded.set_by, set_at = now()"
+```
+
+Then start the services. Files open as usual, nothing is written to a bucket, and local changes wait.
+
+### Clear vaults: let the newer files in first
+
+Note the vault's strategy and conflict policy (`vh vault sync info <vault>`), then change both for one sync, so that nothing is deleted from the bucket and a file changed on both sides waits for you:
+
+```bash
+vh vault sync set <vault> --sync-strategy cache --on-sync-conflict ask
+```
+
+```bash
+vh vault remote access <vault> --set full
+```
+
+```bash
+vh vault sync <vault>
+```
+
+New and changed files come in. A file that was deleted after the backup comes back, because the restored server still has it. Settle open conflicts (`vh sync resolve --list`, `vh sync resolve`), check the vault, and set its strategy and conflict policy back.
+
+### Encrypted vaults: decide once
+
+Vaults with [opaque storage](/vaults/encryption) notice by themselves that their bucket is newer, and write nothing to it until you decide. Give the bucket back to the vault, and look at what taking its state in would change:
+
+```bash
+vh vault remote access <vault> --set full
+```
+
+```bash
+vh vault remote catch-up <vault>
+```
+
+If it fits, take it in:
+
+```bash
+vh vault remote catch-up <vault> --confirm <vault name>
+```
+
+Files added or changed after the backup come in, and files deleted after it go to the trash here. What you changed on the server since the restore is kept and uploaded; a file changed on both sides waits as a conflict. If the backup lacks a key that was made later, the command says so: import it first (`vh vault keys import`).
+
+:::
+
+:::callout[Never run two servers from one backup]{variant="warning"}
+A second server with a copy of the database looks exactly like a restored one at first. Encrypted vaults notice it once their bucket changes although this server wrote nothing: they stay paused, say that another server is writing, and take the bucket's state in only after you switched the other one off and said so with `--other-server-off`. Clear vaults have no such check.
 :::
 
 ## Preserved Database Reinstall

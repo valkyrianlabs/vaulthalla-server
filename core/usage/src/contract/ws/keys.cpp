@@ -462,6 +462,30 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
         });
 
         out.push_back({
+            .command = "vault.remote.catch_up",
+            .description = "Buckets that hold a newer state of the vault than this server remembers, written under its own name "
+                           "(design/sync/restored-server.md): the server was restored from an older backup, or another one "
+                           "runs with a copy of its database. Nothing is written to such a bucket until someone decides. Asks "
+                           "the buckets now. Without confirm it only reports what was found and what taking it in would change "
+                           "here. With confirm (the vault's name) exactly the reported state is taken in by the vault's next "
+                           "sync pass, which is started: what changed there comes in, what is gone there goes to the trash "
+                           "here, and what changed here since is kept and sent. Refused (bucket_still_changing) once the "
+                           "bucket changed while this server only watched, unless other_server_off says that the other "
+                           "server is switched off. With a keys step-up bound to the vault (#359) to start. The permissions "
+                           "of vault.remote.detach.",
+            .payload = {vaultId(), remoteId().desc("Only this bucket; without it every one that is ahead."),
+                        str("confirm").opt().nullable().gen(gen::ref("vault", {"name"}))
+                            .desc("The vault's name: takes the state in. Absent: only the report."),
+                        boolean("other_server_off").opt().desc("The other server that wrote to the bucket is switched off.")},
+            .response = modelFields("VaultRemoteCatchUp"),
+            .refusal_codes = remoteRefusals({"bucket_not_ahead", "bucket_still_changing", "manifest_key_missing",
+                                             "manifest_key_mismatch", "manifest_head_incomplete", "manifest_writer_floor",
+                                             "remote_not_found"}),
+            .response_model = "VaultRemoteCatchUp",
+            .client_timeout = std::chrono::milliseconds(60'000),
+        });
+
+        out.push_back({
             .command = "vault.remote.abort",
             .description = "Abort an attach, a detach or a bucket's removal before its cutover. An attach's abort deletes everything it "
                            "uploaded from the bucket, each object by the version the attach recorded, in the "

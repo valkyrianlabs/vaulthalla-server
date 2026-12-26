@@ -76,6 +76,7 @@ const std::vector<Exclusion>& exclusions() {
         {{"vault", "remote", "remove"}, "where a vault's data is stored is decided by a human"},
         {{"vault", "remote", "set"}, "whether and how a vault uses its buckets is decided by a human"},
         {{"vault", "remote", "access"}, "whether a vault may use its bucket is decided by a human"},
+        {{"vault", "remote", "catch-up"}, "which server goes on with a bucket is decided by a human"},
         {{"pricing", "source", "set"},
          "where the server may get storage prices from (its trust boundary for pricing) is decided by a human"},
         {{"health", "ack"}, kHealthReason},
