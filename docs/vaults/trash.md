@@ -102,6 +102,15 @@ their time and the trash within its size:
 
 The question before a delete says when that is so, because the file may not stay in the trash for its whole time.
 
+You are warned, for example: "This server is low on disk space: 38 GB free. 12 GB of trash was emptied early." The warning is
+the [health finding](/admin/health) `system.storage.low_disk`. It shows up in the console, in Vaulthalla Desktop's notifications,
+in `vh status` and `vh trash server`, also when nothing is left in the trash. It goes by itself once enough is free, at the
+latest a day after the last file went early.
+
+When even less is free, 5 GB on most servers (`disk.keep_free`), the server takes no new files: uploads are refused with the
+reason, and downloads from buckets and copies of linked servers' vaults wait. Reading and deleting go on, and deleting for
+good or emptying the trash makes room at once.
+
 ## What Sync Takes Away
 
 Nobody is asked before sync replaces or removes a file, so what it took away in a `cache` or `sync` vault always stays for

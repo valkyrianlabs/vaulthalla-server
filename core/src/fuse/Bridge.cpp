@@ -1,4 +1,5 @@
 #include "fuse/Bridge.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "storage/Engine.hpp"
 #include "rbac/identities/User.hpp"
@@ -643,6 +644,8 @@ void write(const fuse_req_t req, const fuse_ino_t ino, const char* buf,
     ssize_t res = 0;
     for (bool again = false;; again = true) {
         try {
+            // Refused here, while the program can still say so: what it was told is written is sealed whatever the disk has left.
+            if (!storage::disk::fitsNow(size)) throw std::system_error(ENOSPC, std::generic_category(), "the mounted drive");
             res = WorkingCopies::instance().write(workingHandle(*fh), buf, size, off, userIdOf(resolved.user));
             break;
         } catch (const std::exception& e) {

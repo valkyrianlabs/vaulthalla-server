@@ -603,6 +603,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
     addAwsFindings(card, vh::aws::overview());
     addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
+    addLowDiskFinding(card, vh::trash::diskState());
 
     return card;
 }
@@ -1385,6 +1386,14 @@ void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::sto
                                         "catch-up all.",
                               "vaults");
     card.severity = "error";
+}
+
+void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash::DiskState>& state) {
+    if (!state || !state->warns()) return;
+    dashboardOverviewAddIssue(card, "system.storage.low_disk", state->disk.full() ? "error" : "warning", vh::trash::describe(*state),
+                              "disk");
+    if (state->disk.full()) card.severity = "error";
+    else if (state->disk.low() && card.severity == "healthy") card.severity = "warning";
 }
 
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::Unmet>& vaults) {

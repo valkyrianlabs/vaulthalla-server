@@ -602,7 +602,7 @@ TEST_F(ResumableUploadDbTest, QuotaAndSizeLimitsAreCheckedAtCreate) {
     EXPECT_EQ(statusOf(send(verb::delete_, "/upload/sessions/" + id)), status::no_content);
 
     // Over the vault's space: 507, and promised bytes of open sessions count.
-    const auto used = (1ull << 40) - engine->freeSpace();  // what the vault holds plus the reserve
+    const auto used = (1ull << 40) - engine->quotaLeft();  // what the vault holds plus the reserve
     engine->vault->quota = used + (8ull << 20);
     auto over = createSession(json::array({{{"file_id", "q"}, {"path", "/q.bin"}, {"size", 64ull << 20}}}));
     EXPECT_EQ(statusOf(over), status::insufficient_storage);

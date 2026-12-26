@@ -8,6 +8,7 @@
 #include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Manager.hpp"
 #include "sync/model/Event.hpp"
 #include "trash/Hold.hpp"
@@ -37,11 +38,6 @@ using Q = db::query::fs::Trash;
 std::mutex& oneAtATime() {
     static std::mutex m;
     return m;
-}
-
-std::function<std::filesystem::space_info()>& spaceForTesting() {
-    static std::function<std::filesystem::space_info()> f;
-    return f;
 }
 
 // What the trash of a vault (0: of all) takes, without asking the database for each file of a deleted folder: what it was a
@@ -194,10 +190,8 @@ uintmax_t release(const storage::Engine& engine, const std::optional<uint32_t> v
 
 // What may be written to the disk of the engine's files.
 uintmax_t diskFree(const storage::Engine& engine) {
-    std::error_code ec;
-    const auto info = std::filesystem::space(engine.paths->backingRoot, ec);
-    if (ec) return std::numeric_limits<uintmax_t>::max();   // not known: no reason to delete anything
-    return info.available > storage::Engine::MIN_FREE_SPACE ? info.available - storage::Engine::MIN_FREE_SPACE : 0;
+    const auto space = storage::disk::space(engine.paths->backingRoot);
+    return space ? space->writable() : std::numeric_limits<uintmax_t>::max();   // not known: no reason to delete anything
 }
 
 // What the trash of the scope takes, and what of it can go.
@@ -218,21 +212,40 @@ Weighed weigh(const storage::Engine& engine, const Scope& scope, const uintmax_t
 }
 
 std::optional<Disk> disk() {
-    std::filesystem::space_info info;
-    if (const auto& test = room_detail::spaceForTesting()) info = test();
-    else {
-        std::error_code ec;
-        info = std::filesystem::space(paths::getBackingPath(), ec);
-        if (ec) return std::nullopt;
-    }
-    if (info.capacity == 0 || info.capacity == static_cast<uintmax_t>(-1)) return std::nullopt;
-    const auto low = config::Registry::trash().low_space.of(info.capacity);
-    return Disk{.capacity = info.capacity, .free = info.available, .low_below = std::min<uintmax_t>(low, info.capacity / 2)};
+    const auto s = storage::disk::space();
+    if (!s) return std::nullopt;
+    const auto low = config::Registry::trash().low_space.of(s->capacity);
+    return Disk{.capacity = s->capacity, .free = s->free,
+                .low_below = std::max(std::min<uintmax_t>(low, s->capacity / 2), s->kept), .kept_free = s->kept};
+}
+
+std::optional<DiskState> diskState() {
+    const auto d = disk();
+    if (!d) return std::nullopt;
+    const auto emptied = room_detail::Q::emptiedForDisk(kTellFor);
+    return DiskState{.disk = *d, .emptied_files = emptied.files, .emptied_bytes = emptied.bytes,
+                     .waiting_bytes = room_detail::Q::hereBytes(std::nullopt)};
+}
+
+std::string describe(const DiskState& state) {
+    if (!state.warns()) return {};
+    using vh::fs::ops::bytesToSize;
+    const auto emptied = state.emptied_files
+        ? fmt::format(" {} of trash was emptied early.", bytesToSize(state.emptied_bytes)) : std::string{};
+    if (!state.disk.low())
+        return fmt::format("This server was low on disk space within the last day.{} {} is free now.", emptied,
+                           bytesToSize(state.disk.free));
+    auto text = fmt::format("This server is low on disk space: {} free.{}", bytesToSize(state.disk.free), emptied);
+    if (state.waiting_bytes == 0) text += " Nothing is left in the trash that could go.";
+    if (state.disk.full())
+        text += fmt::format(" New files, downloads from buckets and copies from linked servers wait until more than {} is free "
+                            "(disk.keep_free).", bytesToSize(state.disk.kept_free));
+    return text;
 }
 
 void setDiskForTesting(std::function<std::filesystem::space_info()> space) {
     std::scoped_lock lock(room_detail::oneAtATime());
-    room_detail::spaceForTesting() = std::move(space);
+    storage::disk::setSpaceForTesting(std::move(space));
     room_detail::meters().clear();
     room_detail::comings() = {};
 }
@@ -338,9 +351,13 @@ void keepWithinLimits(const storage::Engine& engine) noexcept {
 }
 
 void requireRoomForSync(const storage::Engine& engine) {
-    if (!engine.vault || !syncReplaces(engine)) return;
+    if (!engine.vault) return;
     const auto d = disk();
     if (!d || !d->low()) return;
+    if (d->full())
+        throw sync::model::SyncStalled("waiting for disk space: " + storage::disk::whyFull({.capacity = d->capacity,
+                                                                                            .free = d->free, .kept = d->kept_free}));
+    if (!syncReplaces(engine)) return;
     const auto reserve = room_detail::reserveOf(engine, std::nullopt);
     if (!reserve.parts.empty() || !reserve.recent) return;
     throw sync::model::SyncStalled(fmt::format(
@@ -352,15 +369,21 @@ void requireRoomForSync(const storage::Engine& engine) {
 uintmax_t makeRoom(const storage::Engine& engine, const uintmax_t needed) {
     const auto free = engine.freeSpace();
     if (free >= needed || !engine.vault || !engine.paths) return free;
-    // A quota is the vault's own; without one its disk is every vault's.
-    return room_detail::release(engine, engine.vault->quota ? std::make_optional(engine.vault->id) : std::nullopt, needed,
-                                [&] { return engine.freeSpace(); });
+    if (roomFor(engine, needed) < needed) return free;
+    // A quota is the vault's own, the disk is every vault's.
+    if (engine.quotaLeft() < needed)
+        room_detail::release(engine, engine.vault->id, needed, [&] { return engine.quotaLeft(); });
+    if (engine.diskLeft() < needed) room_detail::release(engine, std::nullopt, needed, [&] { return engine.diskLeft(); });
+    return engine.freeSpace();
 }
 
 uintmax_t roomFor(const storage::Engine& engine, const uintmax_t needed) {
     const auto free = engine.freeSpace();
     if (free >= needed || !engine.vault || !engine.paths) return free;
-    return free + room_detail::reserveOf(engine, engine.vault->quota ? std::make_optional(engine.vault->id) : std::nullopt).bytes;
+    const auto with = [&](const uintmax_t left, const std::optional<uint32_t> vaultId) {
+        return left >= needed ? left : left + room_detail::reserveOf(engine, vaultId).bytes;
+    };
+    return std::min(with(engine.quotaLeft(), engine.vault->id), with(engine.diskLeft(), std::nullopt));
 }
 
 void makeRoomOnDisk(const storage::Engine& engine, const uintmax_t needed) noexcept {
@@ -369,6 +392,17 @@ void makeRoomOnDisk(const storage::Engine& engine, const uintmax_t needed) noexc
         room_detail::release(engine, std::nullopt, needed, [&] { return room_detail::diskFree(engine); });
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[Trash] Vault {}: could not make room on the disk: {}", engine.vault->id, e.what());
+    }
+}
+
+void makeRoomOnDisk(const uintmax_t needed) noexcept {
+    try {
+        const auto& manager = runtime::Deps::get().storageManager;
+        if (!manager || storage::disk::fits(needed)) return;
+        for (const auto& engine : manager->getEngines())
+            if (engine && engine->vault && engine->paths) return makeRoomOnDisk(*engine, needed);   // the disk is every vault's
+    } catch (const std::exception& e) {
+        log::Registry::storage()->warn("[Trash] Could not make room on the disk: {}", e.what());
     }
 }
 

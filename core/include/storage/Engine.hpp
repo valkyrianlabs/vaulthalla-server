@@ -46,7 +46,7 @@ namespace vh::storage {
         std::shared_ptr<vault::EncryptionManager> encryptionManager;
         std::shared_mutex mutex;
 
-        static constexpr uintmax_t MIN_FREE_SPACE = 10 * 1024 * 1024; // 10 MB
+        static constexpr uintmax_t MIN_FREE_SPACE = 10 * 1024 * 1024; // 10 MB of a quota; the disk's: storage/DiskSpace.hpp
 
         Engine() = default;
 
@@ -116,7 +116,15 @@ namespace vh::storage {
         // Physical bytes of the vault's recovery blobs (recovery::store), charged to the quota by freeSpace().
         [[nodiscard]] uintmax_t getRecoverySize() const;
 
+        // What may still be written: what the quota and the disk both have left.
         [[nodiscard]] uintmax_t freeSpace() const;
+        [[nodiscard]] uintmax_t quotaLeft() const;   // without a quota: any amount
+        [[nodiscard]] uintmax_t diskLeft() const;    // when it doesn't say: any amount with a quota, else 0
+        // Why `needed` bytes don't fit, in a sentence for a person with an account: it names figures of the server.
+        [[nodiscard]] std::string whyNoRoom(uintmax_t needed) const;
+        // Whether an upload of `needed` bytes is taken, the trash asked to make room first. `beside`: what it takes on the
+        // disk on top until it is stored, as a staged copy does. Its commit is then `accepted` (fs::NewFileContext).
+        [[nodiscard]] bool takes(uintmax_t needed, uintmax_t beside) const;
         // For whoever is about to store `needed` bytes: the same, after the trash made room where that is needed and
         // enough (trash::makeRoom).
         [[nodiscard]] uintmax_t freeSpaceFor(uintmax_t needed) const;

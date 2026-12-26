@@ -353,6 +353,18 @@ struct LockboxConfig {
 // Throws std::invalid_argument naming the first range a LockboxConfig breaks.
 void validateLockbox(const LockboxConfig& c);
 
+// disk.* (storage/DiskSpace.hpp): the disk that holds the vaults' files.
+struct DiskConfig {
+    // What always stays free. None ("auto"): 5 GB, or 5% of a disk smaller than 100 GB.
+    std::optional<DiskShare> keep_free;  // @fact config:disk.keep_free default=auto
+    [[nodiscard]] uint64_t keptOf(uint64_t capacity) const;
+
+    bool operator==(const DiskConfig&) const = default;
+};
+
+// Throws std::invalid_argument.
+void validateDisk(const DiskConfig& c);
+
 // trash.* (trash/Hold.hpp, trash/Purge.hpp), of the whole server. Read through Registry::trash(): a change counts at once.
 struct TrashConfig {
     // How long a deleted or replaced file stays, with its content, in a vault without a time of its own. 0: no trash.
@@ -667,6 +679,7 @@ struct Config {
     StatsSnapshotsConfig stats_snapshots;
     SharingConfig sharing;
     LockboxConfig lockbox;
+    DiskConfig disk;
     TrashConfig trash;
     VaultsConfig vaults;
     EmailConfig email;

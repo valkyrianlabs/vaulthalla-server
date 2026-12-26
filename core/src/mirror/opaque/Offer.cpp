@@ -23,6 +23,7 @@
 #include "peer/Links.hpp"
 #include "vault/KeyAttestation.hpp"
 #include "vault/opaque/Store.hpp"
+#include "storage/DiskSpace.hpp"
 
 #include <vl/keykit/uid.hpp>
 
@@ -30,7 +31,6 @@
 #include <paths.h>
 #include <sodium.h>
 
-#include <sys/statvfs.h>
 
 #include <algorithm>
 #include <set>
@@ -278,15 +278,13 @@ std::optional<std::pair<std::string, std::string>> hostRefusal(const OpaqueLink&
             return std::make_pair(std::string("opaque_vault_exists"),
                                   "another linked server offered this server the same vault (offer " +
                                       std::to_string(other.id) + ")");
-    struct statvfs st{};
-    const auto where = vh::paths::getBackingPath();
-    if (::statvfs(where.c_str(), &st) == 0) {
-        const auto free = static_cast<uint64_t>(st.f_bavail) * static_cast<uint64_t>(st.f_frsize);
+    if (const auto space = vh::storage::disk::space()) {
+        const uint64_t free = space->writable();
         const auto need = o.size_bytes + std::max<uint64_t>(kSpaceMarginFloor, o.size_bytes / 10);
         if (free < need)
             return std::make_pair(std::string("opaque_no_space"),
                                   fmt::format("the copy needs about {} bytes (its {} bytes and a margin) and the volume "
-                                              "this server keeps vaults on has {} free",
+                                              "this server keeps vaults on has {} for it",
                                               need, o.size_bytes, free));
     }
     return std::nullopt;

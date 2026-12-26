@@ -22737,6 +22737,31 @@
               ]
             },
             {
+              "description": "disk.keep_free: with no more than this free, nothing new is written.",
+              "minimum": 0,
+              "name": "kept_free_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "That is so now.",
+              "name": "full",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "description": "What the health finding system.storage.low_disk says, or empty.",
+              "name": "warning",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
               "description": "Less is free than low_below_bytes: the oldest files leave the trash early.",
               "name": "low",
               "required": true,
@@ -33137,7 +33162,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "3b8b3df8efde3c55d58cd5010ce56a45b510cc414016f13d8e63e32611297b76",
+  "models_hash": "dc2b0c70347c00d9c7157430f4deab9c43c0c3ebdbfd878dd964137a9f03e87c",
   "protocol": {
     "min": 1,
     "version": 1
