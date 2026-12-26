@@ -2,7 +2,7 @@
 
 What a person can see of a cloud vault's sync while it runs, and how complete each bucket's copy is. Built 2026-12-25 for
 1.44.0 (capability `sync.progress`). Its Desktop half is the Sync page of a server in valkyrianlabs/vaulthalla-desktop; the
-console shows the same on a vault's **Sync & cost** tab.
+console shows the same over all vaults on its **Sync** page, and of one vault on that vault's **Sync & cost** tab.
 
 Why: a first upload of several hundred gigabytes runs for most of a day. Before this there was one status per round
 (`running`, then `success` or `error`), a file counted only when all of it was up, a file that failed early was reported
@@ -104,6 +104,19 @@ somebody's (`ChangeLog::accessEpoch`), twice, since the journal is ahead of what
 others nothing. An answer that takes long to make, for a round over very many files, comes less often, but every ten
 seconds at least. Nobody subscribed
 means nothing computed.
+
+## The sign
+
+Both clients carry a small sign on their Sync entry (Desktop also on its menu bar icon) while there is something to know:
+
+- **moving**: a round has files or deletions on their way;
+- **trouble**: a file failed, in the running round or in the last one while no later round took it up, or a running round is
+  stuck: every file in flight began more than a minute ago and nothing arrived for half a minute.
+
+A round that only compares has none, since one comes every few minutes. The two differ in shape and in words, not only in
+colour. The clients work it out from the same answer (`syncSign` in the console's `progress/model.ts`, `SyncSign` in
+Desktop's `SyncWords.swift`), so the server sends nothing for it. An open console therefore holds one subscription over all
+vaults, shared by the sidebar, the Sync page and the vaults' tabs.
 
 ## Compatibility
 

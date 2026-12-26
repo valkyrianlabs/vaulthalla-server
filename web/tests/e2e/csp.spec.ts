@@ -38,6 +38,7 @@ const ROUTES = [
   '/notifications',
   '/settings',
   '/account',
+  '/sync',
   '/sync-conflicts',
   '/no-such-page',
 ]

@@ -1,124 +1,128 @@
 'use client'
 
-// sync.progress.changed by push (design/sync/progress.md), the pattern of health/findings/push.ts, for one vault: while a
-// view of it is mounted this session follows it, and each event carries all there is to show, so it goes into the cached
-// sync.progress.get answer and nothing asks again. When the server ends the subscription or the socket drops, the read
-// polls until a new one stands.
+// sync.progress.changed by push (design/sync/progress.md), the pattern of health/findings/push.ts: one subscription for
+// every vault this account may follow, held by the sidebar's Sync entry for as long as the console is open and shared by
+// the Sync page and the vaults' own tabs. Each event carries all there is to show of its vault, so it goes into the
+// cached sync.progress.get answer and nothing asks again. Only when the server refuses the subscription is it asked.
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react'
 import { api } from '@/lib/session'
 import { queryClient, useWs, wsKey } from '@/lib/query'
 import { useHelloCapability } from '@/lib/hello'
-import type { ConnectionStatus } from '@/lib/ws/client'
-import type { Response } from '@/lib/ws/client'
-import { answerFrom, PROGRESS_CAPABILITY, type ProgressAnswer } from '@/features/vaults/progress/model'
+import type { ConnectionStatus, Response } from '@/lib/ws/client'
+import { PROGRESS_CAPABILITY, withEvent, type ProgressAnswer } from '@/features/vaults/progress/model'
 
-const POLL_MS = 5_000
+// How often a page asks while the server doesn't push.
+const PAGE_POLL_MS = 5_000
+const KEY = wsKey('sync.progress.get', {})
 
-class Follower {
-  private holders = 0
-  private subscribed = false
-  // Bumped on every release and socket change, so a late answer for an older subscription is ignored.
-  private generation = 0
-  private detach: (() => void) | null = null
-  private readonly listeners = new Set<() => void>()
+// `waiting`: no answer to the subscription yet, or no connection.
+type State = 'waiting' | 'pushed' | 'refused'
 
-  constructor(private readonly vaultId: number) {}
+let holders = 0
+let state: State = 'waiting'
+// Bumped on every release and socket change, so a late answer for an older subscription is ignored.
+let generation = 0
+// Events that overtook the subscription's answer: they are newer than it.
+let early: Record<string, unknown>[] = []
+let detach: (() => void) | null = null
+const listeners = new Set<() => void>()
 
-  readonly listen = (listener: () => void) => {
-    this.listeners.add(listener)
-    return () => {
-      this.listeners.delete(listener)
-    }
+const listen = (listener: () => void) => {
+  listeners.add(listener)
+  return () => {
+    listeners.delete(listener)
   }
-  readonly isSubscribed = () => this.subscribed
+}
+const current = () => state
+const onServer = (): State => 'waiting'
 
-  private set(next: boolean) {
-    if (this.subscribed === next) return
-    this.subscribed = next
-    for (const listener of this.listeners) listener()
+const set = (next: State) => {
+  if (state === next) return
+  state = next
+  for (const listener of listeners) listener()
+}
+
+const write = (answer: ProgressAnswer) => queryClient.setQueryData(KEY, answer as Response<'sync.progress.get'>)
+
+const apply = (data: Record<string, unknown>) => {
+  const answer = withEvent(queryClient.getQueryData<ProgressAnswer>(KEY), data)
+  if (answer) write(answer)
+}
+
+const start = async () => {
+  const mine = ++generation
+  early = []
+  try {
+    const answer = await api.send('sync.progress.subscribe', {})
+    if (mine !== generation) return
+    write(answer)
+    early.forEach(apply)
+    set('pushed')
+  } catch {
+    if (mine === generation) set('refused')
   }
+  early = []
+}
 
-  private write(answer: ProgressAnswer) {
-    queryClient.setQueryData(wsKey('sync.progress.get', { vault_id: this.vaultId }), answer as Response<'sync.progress.get'>)
+const onMessage = (message: Record<string, unknown>) => {
+  if (message.command !== 'sync.progress.changed' || !message.data || typeof message.data !== 'object') return
+  const data = message.data as Record<string, unknown>
+  if (state === 'pushed') apply(data)
+  else early.push(data)
+}
+
+// A subscription ends with its socket; a new socket subscribes again.
+const onStatus = (status: ConnectionStatus) => {
+  if (status === 'open') {
+    void start()
+    return
   }
+  generation++
+  set('waiting')
+}
 
-  private async start() {
-    const mine = ++this.generation
-    try {
-      const answer = await api.send('sync.progress.subscribe', { vault_id: this.vaultId })
-      if (mine !== this.generation || this.holders === 0) return
-      this.write(answer)
-      this.set(true)
-    } catch {
-      if (mine === this.generation) this.set(false)
+const acquire = () => {
+  if (++holders === 1) {
+    const offMessage = api.onMessage(onMessage)
+    const offStatus = api.subscribe(onStatus)
+    detach = () => {
+      offMessage()
+      offStatus()
     }
+    void start()
   }
-
-  private readonly onMessage = (message: Record<string, unknown>) => {
-    if (message.command !== 'sync.progress.changed' || !message.data || typeof message.data !== 'object') return
-    const data = message.data as Record<string, unknown>
-    if (data.subscribed === false && data.vault_id === this.vaultId) {
-      // The account may no longer follow the vault: ask again, and be refused.
-      this.generation++
-      this.set(false)
-      void queryClient.invalidateQueries({ queryKey: wsKey('sync.progress.get', { vault_id: this.vaultId }) })
-      return
-    }
-    const answer = answerFrom(data, this.vaultId)
-    if (answer) this.write(answer)
-  }
-
-  // A subscription ends with its socket; a new socket subscribes again.
-  private readonly onStatus = (status: ConnectionStatus) => {
-    if (status === 'open') {
-      if (this.holders > 0) void this.start()
-      return
-    }
-    this.generation++
-    this.set(false)
-  }
-
-  readonly acquire = () => {
-    if (++this.holders === 1) {
-      const offMessage = api.onMessage(this.onMessage)
-      const offStatus = api.subscribe(this.onStatus)
-      this.detach = () => {
-        offMessage()
-        offStatus()
-      }
-      void this.start()
-    }
-    return () => {
-      if (--this.holders > 0) return
-      this.detach?.()
-      this.detach = null
-      this.generation++
-      this.set(false)
-      api.send('sync.progress.unsubscribe', { vault_id: this.vaultId }).catch(() => undefined)
-    }
+  return () => {
+    if (--holders > 0) return
+    detach?.()
+    detach = null
+    generation++
+    set('waiting')
+    api.send('sync.progress.unsubscribe', {}).catch(() => undefined)
   }
 }
 
-const followers = new Map<number, Follower>()
-const followerOf = (vaultId: number) => {
-  let follower = followers.get(vaultId)
-  if (!follower) followers.set(vaultId, (follower = new Follower(vaultId)))
-  return follower
-}
-
-// What the sync of the vault's buckets is doing, live. `capable` false: an older server, nothing is asked.
-export const useVaultProgress = (vaultId: number) => {
+export const useProgress = <T>(pollMs: number, select: (data: ProgressAnswer) => T) => {
   const capable = useHelloCapability(PROGRESS_CAPABILITY)
-  const follower = followerOf(vaultId)
-  useEffect(() => (capable ? follower.acquire() : undefined), [capable, follower])
-  const subscribed = useSyncExternalStore(follower.listen, follower.isSubscribed, () => false)
-  const query = useWs('sync.progress.get', { vault_id: vaultId }, {
-    enabled: capable,
+  useEffect(() => (capable ? acquire() : undefined), [capable])
+  const now = useSyncExternalStore(listen, current, onServer)
+  const query = useWs('sync.progress.get', {}, {
+    enabled: capable && now === 'refused',
     retry: false,
-    staleTime: subscribed ? Infinity : 0,
-    refetchInterval: subscribed ? false : POLL_MS,
-    select: useCallback((data: Response<'sync.progress.get'>) => ({ now: data.now, vault: data.vaults[0] }), []),
+    refetchInterval: pollMs,
+    select,
   })
-  return { capable, query }
+  return { capable, query, live: now !== 'waiting' && !query.error }
 }
+
+const whole = (data: ProgressAnswer) => data
+
+// What the sync of every vault this account may follow is doing, live.
+export const useSyncProgress = () => useProgress(PAGE_POLL_MS, whole)
+
+// The same of one vault. `capable` false: an older server, nothing is asked.
+export const useVaultProgress = (vaultId: number) =>
+  useProgress(
+    PAGE_POLL_MS,
+    useCallback((data: ProgressAnswer) => ({ now: data.now, vault: data.vaults.find(v => v.vault_id === vaultId) }), [vaultId]),
+  )

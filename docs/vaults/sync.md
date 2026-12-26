@@ -53,7 +53,7 @@ vh vault sync set archive --max-remote-index-age 24h
 
 ## Watch A Sync
 
-A vault with a bucket shows its sync live on its **Sync & cost** tab in the web console, and on the **Sync** page of the server in Vaulthalla Desktop:
+The **Sync** page shows every vault with a bucket that you may see, live: in the sidebar of the web console, and under the server in Vaulthalla Desktop. A vault's own **Sync & cost** tab in the web console shows the same for that vault:
 
 - how much is done, in files and bytes, and the current speed
 - each file on its way with its own progress, also inside one large upload
@@ -61,6 +61,8 @@ A vault with a bucket shows its sync live on its **Sync & cost** tab in the web 
 - when the next round is due
 
 The time left is a range. Several files at once are often much faster together than the last large file alone, so the estimate follows what is still in the queue and says when the end will be slower.
+
+While files are on their way, **Sync** in the sidebar carries a dot and says how far along it is. An exclamation mark means that a file could not be sent, or that nothing has arrived for half a minute. The short check every few minutes that finds nothing to send shows neither.
 
 Progress is kept in memory: after a restart it is empty until the next round starts.
 

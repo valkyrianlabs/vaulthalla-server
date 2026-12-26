@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
+import Link from 'next/link'
 import { cn } from '@/util/cn'
 import { tierLabel } from '@/features/vaults/buckets/parts'
 
@@ -22,6 +23,13 @@ export const copyTitle = (remote: { name: string; provider: string | null; stora
   [remote.provider ?? remote.name, remote.storage_tier ? tierLabel(remote.provider ?? undefined, remote.storage_tier) : null]
     .filter(Boolean)
     .join(', ')
+
+// The vault's own Sync & cost tab.
+export const VaultLink = ({ id, name }: { id: number; name: string }) => (
+  <Link href={`/vaults/${id}/sync`} className="hover:text-accent-text">
+    {name}
+  </Link>
+)
 
 const FILL = {
   accent: 'bg-accent',

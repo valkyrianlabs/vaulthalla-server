@@ -14,12 +14,42 @@ export type VaultParity = WsModels['SyncVaultParity']
 export type RemoteParity = WsModels['SyncRemoteParity']
 export type MissingFile = WsModels['SyncMissingPage']['files'][number]
 
-// meta.hello capability for all of it. Without it the vault page shows what it showed before.
+// meta.hello capability for all of it. An older server is asked nothing, and nothing of it is shown.
 export const PROGRESS_CAPABILITY = 'sync.progress'
 
 const plural = (n: number, one: string, many = `${one}s`) => `${formatInt(n)} ${n === 1 ? one : many}`
 export const files = (n: number) => plural(n, 'file')
 export const fileName = (path: string) => path.split('/').filter(Boolean).pop() ?? path
+
+// ---- several vaults ------------------------------------------------------------------------------------------------------
+
+export const byName = (vaults: VaultProgress[]) => [...vaults].sort((a, b) => a.vault_name.localeCompare(b.vault_name) || a.vault_id - b.vault_id)
+
+export interface VaultRound {
+  vault: VaultProgress
+  remote: RemoteProgress
+  pass: SyncPass
+}
+
+// The rounds that have something to say: those that run, then the last ones that left files behind until a later one
+// takes them up.
+export const vaultRounds = (vaults: VaultProgress[]): VaultRound[] => {
+  const running: VaultRound[] = []
+  const ended: VaultRound[] = []
+  for (const vault of vaults)
+    for (const remote of vault.remotes) {
+      if (showsRound(remote.running)) running.push({ vault, remote, pass: remote.running })
+      else if (remote.last?.failed.files) ended.push({ vault, remote, pass: remote.last })
+    }
+  return [...running, ...ended]
+}
+
+export const overviewText = (vaults: VaultProgress[]): string => {
+  const rounds = vaultRounds(vaults)
+  const running = new Set(rounds.filter(r => r.pass === r.remote.running).map(r => r.vault.vault_id)).size
+  if (running) return running === 1 ? 'One vault is syncing.' : `${formatInt(running)} vaults are syncing.`
+  return rounds.length ? 'Some files could not be sent. They go again in the next round.' : 'Nothing is being sent right now.'
+}
 
 // ---- a running round -----------------------------------------------------------------------------------------------------
 
@@ -53,7 +83,16 @@ export const filePercent = (file: SyncFile) =>
     share(file.bytes_done, file.bytes)
   : (share(file.bytes_fetched, file.bytes) + share(file.bytes_done, file.bytes)) / 2
 
-export const roundState = (pass: SyncPass): { label: string; tone: Tone; pulse: boolean } => {
+// Files are on their way for more than a minute and nothing of them arrived in the last half: a connection that is gone,
+// or a provider that doesn't answer. `now`: the server's clock, as every time in the answer.
+export const isStuck = (pass: SyncPass, now: number) =>
+  pass.status === 'running' &&
+  pass.bytes_per_second === null &&
+  pass.active.length > 0 &&
+  pass.active.every(f => f.started_at !== null && now - f.started_at > 60)
+
+export const roundState = (pass: SyncPass, now: number): { label: string; tone: Tone; pulse: boolean } => {
+  if (isStuck(pass, now)) return { label: 'Nothing is moving', tone: 'warn', pulse: false }
   if (pass.active.some(f => f.state === 'retrying')) return { label: 'Retrying a part', tone: 'warn', pulse: true }
   if (pass.phase === 'finishing') return { label: 'Finishing', tone: 'accent', pulse: true }
   if (pass.phase === 'preparing' || pass.phase === 'comparing') return { label: 'Comparing', tone: 'accent', pulse: true }
@@ -179,6 +218,30 @@ export const reasonLabel = (reason: string) => REASONS[reason as MissingReason]?
 export const reasonTone = (reason: string): Tone =>
   reason === 'failed' || reason === 'lost' ? 'danger' : REASONS[reason as MissingReason]?.needs ? 'warn' : 'neutral'
 
+// ---- the sidebar's sign ---------------------------------------------------------------------------------------------------
+
+export interface SyncSign {
+  // `trouble`: a file failed and waits for the next round, or a running round is stuck.
+  kind: 'moving' | 'trouble'
+  // How far all running rounds are together; null when none runs.
+  percent: number | null
+}
+
+// The sign for all of it; null while nothing moves and nothing is left behind.
+export const syncSign = (answer: ProgressAnswer): SyncSign | null => {
+  const remotes = answer.vaults.flatMap(v => v.remotes)
+  const rounds = remotes.map(r => r.running).filter(showsRound)
+  const left = remotes.some(r => !showsRound(r.running) && !!r.last?.failed.files)
+  if (!rounds.length) return left ? { kind: 'trouble', percent: null } : null
+  const total = rounds.reduce((sum, r) => sum + r.total.bytes, 0)
+  const at = total > 0 ? share(rounds.reduce((sum, r) => sum + r.bytes_moved, 0), total) : roundPercent(rounds[0])
+  const trouble = left || rounds.some(r => r.failed.files > 0 || isStuck(r, answer.now))
+  return { kind: trouble ? 'trouble' : 'moving', percent: Math.min(99, Math.floor(at)) }
+}
+
+export const signText = (sign: SyncSign) =>
+  [sign.kind === 'trouble' ? 'a sync needs a look' : 'syncing', sign.percent === null ? null : `${sign.percent}%`].filter(Boolean).join(', ')
+
 // ---- the push ------------------------------------------------------------------------------------------------------------
 
 export interface ProgressAnswer {
@@ -186,11 +249,14 @@ export interface ProgressAnswer {
   vaults: VaultProgress[]
 }
 
-// The event's vault as a sync.progress.get answer for that vault; null when it isn't about `vaultId` or ends the
-// subscription.
-export const answerFrom = (data: Record<string, unknown>, vaultId: number): ProgressAnswer | null => {
+// The answer after a sync.progress.changed event, which carries all there is to show of its vault, or ends it for this
+// account. null: not such an event.
+export const withEvent = (answer: ProgressAnswer | undefined, data: Record<string, unknown>): ProgressAnswer | null => {
+  const vaults = answer?.vaults ?? []
+  if (data.subscribed === false && typeof data.vault_id === 'number')
+    return { now: answer?.now ?? 0, vaults: vaults.filter(v => v.vault_id !== data.vault_id) }
   const vault = data.vault as VaultProgress | undefined
-  return vault && typeof vault === 'object' && vault.vault_id === vaultId && typeof data.now === 'number' ?
-      { now: data.now, vaults: [vault] }
-    : null
+  if (!vault || typeof vault !== 'object' || typeof vault.vault_id !== 'number' || typeof data.now !== 'number') return null
+  const known = vaults.some(v => v.vault_id === vault.vault_id)
+  return { now: data.now, vaults: known ? vaults.map(v => (v.vault_id === vault.vault_id ? vault : v)) : [...vaults, vault] }
 }

@@ -5,6 +5,7 @@ import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame } from './helper
 // A vault's sync, live, and how complete its copies are (/vaults/<id>/sync; design/sync/progress.md): the running round
 // by push and by asking when the server doesn't push, a dropped part, a failure while the round still runs and after it,
 // what the provider confirms against what only this server's records say, the list of missing files, and an older server.
+// Then the same over all vaults (/sync), and the sign on the sidebar's Sync entry.
 // sync.* and the vault are scripted on the console socket (helpers/scriptedWs.ts); every name is made up. The real thing
 // is `vhh drill sync`. Screenshots land in test-results/.
 //
@@ -134,6 +135,14 @@ const PARITY = {
   ],
 }
 
+// A second vault, one bucket, all there.
+const R2 = { ...AWS, remote_id: 5, name: 'r2', provider: 'Cloudflare R2', storage_tier: null, bucket: 'studio-documents' }
+const DOCUMENTS = { vault_id: 4, vault_name: 'documents', whole_vault: true, names_hidden: false, remotes: [{ ...R2, running: null, last: null, next: DUE }] }
+const DOCUMENTS_PARITY = {
+  ...DOCUMENTS,
+  remotes: [{ ...PARITY.remotes[1], ...R2, all: tally(1204, 8.4 * GB), held: tally(1204, 8.4 * GB), proof: { listed: tally(1204, 8.4 * GB), checksum: NONE, records: NONE } }],
+}
+
 const MISSING = [
   { file_id: 21, path: '/2026/Harbour, take 2.mov', bytes: 9.4 * GB, reason: 'failed', error: FAILED.error },
   { file_id: 11, path: '/2026/Summer reel, master.mov', bytes: 47 * GB, reason: 'sending', error: null },
@@ -164,6 +173,7 @@ const owns = (command: string) => /^(meta\.hello$|vault\.|storage\.|sync\.|stats
 
 interface World {
   progress: object
+  others?: object[]
   capabilities?: string[]
   pushes?: boolean
 }
@@ -171,7 +181,7 @@ interface World {
 const script = async (page: Page, world: World) => {
   const pushes: ((command: string, data: unknown) => void)[] = []
   const answers = (frame: Frame): Answer | undefined => {
-    const progress = { now: Math.floor(Date.now() / 1000), vaults: [world.progress] }
+    const progress = { now: Math.floor(Date.now() / 1000), vaults: [world.progress, ...(world.others ?? [])] }
     switch (frame.command) {
       case 'meta.hello':
         return {
@@ -194,7 +204,7 @@ const script = async (page: Page, world: World) => {
       case 'sync.progress.unsubscribe':
         return { data: {} }
       case 'sync.parity.get':
-        return { data: PARITY }
+        return { data: frame.payload?.vault_id === 4 ? DOCUMENTS_PARITY : PARITY }
       case 'sync.parity.missing':
         return { data: { vault_id: ID, remote_id: 1, total: MISSING.length, offset: 0, files: MISSING } }
     }
@@ -259,7 +269,7 @@ test('a round is followed by push, and nothing asks again', async ({ page }) => 
   push(progressOf({ running: null, last: null, next: DUE }))
   await expect(round).toHaveCount(0)
   expect(count(sent, 'sync.progress.subscribe')).toBeGreaterThan(0)
-  expect(count(sent, 'sync.progress.get'), 'asked although the server pushes').toBeLessThanOrEqual(1)
+  expect(count(sent, 'sync.progress.get'), 'asked although the server pushes').toBe(0)
 })
 
 test('the copies say who vouches for them, and what is missing by name', async ({ page }) => {
@@ -293,5 +303,69 @@ test('an older server is asked nothing and shows nothing', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Sync status' })).toBeVisible()
   await expect(page.getByTestId('sync-progress')).toHaveCount(0)
   await expect(page.getByTestId('sync-copies')).toHaveCount(0)
+  expect(sent.filter(f => f.command.startsWith('sync.progress') || f.command.startsWith('sync.parity'))).toEqual([])
+})
+
+test('the Sync page shows every vault, and the sidebar carries a sign while one moves', async ({ page }) => {
+  const { sent, push } = await script(page, { progress: progressOf({ running: ROUND, next: AFTER }), others: [DOCUMENTS] })
+  await page.setViewportSize({ width: 1440, height: 1400 })
+  await page.goto('/sync')
+  const entry = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Sync(?! Conflicts)/ })
+  await expect(entry).toHaveAccessibleName(/syncing, 65%/)
+  await expect(entry.getByTestId('nav-sign')).toBeVisible()
+  await expect(page.getByText('One vault is syncing.')).toBeVisible()
+  const rounds = page.getByTestId('sync-progress')
+  await expect(rounds).toContainText('reels to AWS')
+  const copies = page.getByTestId('sync-copies')
+  await expect(copies).toContainText('documents to Cloudflare R2')
+  await expect(copies).toContainText('All 1,204 files')
+  await expect(copies).toContainText('808 of 840 files')
+  await page.screenshot({ path: test.info().outputPath('sync-page.png') })
+  await shoot(page, 'overview')
+
+  // One failed: another shape, and the words say so.
+  push(progressOf({ running: { ...ROUND, failed: tally(1, 9.4 * GB), failures: [FAILED] }, next: AFTER }))
+  await expect(entry).toHaveAccessibleName(/a sync needs a look, 65%/)
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.screenshot({ path: test.info().outputPath('sync-page-failed.png') })
+  await page.getByRole('button', { name: 'Collapse sidebar' }).click()
+  await expect(entry).toHaveAccessibleName(/a sync needs a look/)
+  await page.screenshot({ path: test.info().outputPath('sync-page-collapsed.png'), clip: { x: 0, y: 0, width: 300, height: 500 } })
+  await page.getByRole('button', { name: 'Expand sidebar' }).click()
+
+  // The next round only compares: no sign. The other vault may no longer be followed: it goes.
+  push(progressOf({ running: { ...ROUND, total: NONE, done: NONE, waiting: NONE, bytes_moved: 0, active: [], phase: 'comparing' }, next: AFTER }))
+  await expect(entry.getByTestId('nav-sign')).toHaveCount(0)
+  await expect(page.getByText('Nothing is being sent right now.')).toBeVisible()
+
+  // The vault's own tab lives on the same subscription.
+  await copies.getByRole('link', { name: 'reels' }).first().click()
+  await expect(page).toHaveURL(new RegExp(`/vaults/${ID}/sync$`))
+  await expect(page.getByTestId('sync-copies')).toContainText('808 of 840 files')
+  expect(count(sent, 'sync.progress.subscribe')).toBe(count(sent, 'sync.progress.unsubscribe') + 1)
+  expect(count(sent, 'sync.progress.get')).toBe(0)
+})
+
+test('on a phone the sign is in the navigation sheet', async ({ page }) => {
+  await script(page, { progress: progressOf({ running: ROUND, next: AFTER }) })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/sync')
+  const sheet = page.getByRole('dialog')
+  // The first tap only loads the sheet.
+  await expect(async () => {
+    if (!(await sheet.isVisible())) await page.getByRole('button', { name: 'Open navigation' }).click()
+    await expect(sheet).toBeVisible({ timeout: 1000 })
+  }).toPass()
+  await expect(sheet.getByRole('link', { name: /^Sync/ })).toHaveAccessibleName(/syncing, 65%/)
+  await page.waitForTimeout(300)
+  await page.screenshot({ path: test.info().outputPath('sync-sheet.png') })
+})
+
+test('an older server has no Sync entry, and the page says why', async ({ page }) => {
+  const { sent } = await script(page, { progress: progressOf({ running: ROUND, next: AFTER }), capabilities: [] })
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await page.goto('/sync')
+  await expect(page.getByText('This server does not report its sync yet')).toBeVisible()
+  await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Sync/ })).toHaveCount(0)
   expect(sent.filter(f => f.command.startsWith('sync.progress') || f.command.startsWith('sync.parity'))).toEqual([])
 })

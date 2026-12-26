@@ -1,5 +1,7 @@
 import type React from 'react'
+import dynamic from 'next/dynamic'
 import type { Requirement } from '@/lib/permissions'
+import type { NavSign } from '@/components/shell/syncSignal'
 import { NAME } from '@/features/packages/name'
 import {
   CloudIcon,
@@ -22,6 +24,9 @@ import {
   VaultIcon,
 } from '@/components/ui/icons'
 
+// With the sign it carries while files are on their way. Loaded with NavSync, not with every route.
+const SyncIcon = dynamic(() => import('@/features/vaults/progress/NavSync').then(m => m.SyncIcon), { ssr: false })
+
 export interface NavItem {
   label: string
   href: string
@@ -30,9 +35,11 @@ export interface NavItem {
   keywords?: string
   // Shown only while this live signal is on (e.g. there are open sync conflicts the account can resolve).
   shownWhen?: NavSignal
+  // What the entry says now (useVisibleNav fills it in): the Sync entry while files are on their way.
+  sign?: NavSign | null
 }
 
-export type NavSignal = 'syncConflicts' | 'cloudStorage' | 'lockbox'
+export type NavSignal = 'syncConflicts' | 'cloudStorage' | 'lockbox' | 'sync'
 
 export interface NavSection {
   label?: string
@@ -62,6 +69,8 @@ export const NAV: NavSection[] = [
         requires: { anyOf: ['admin.vaults.self.view', 'admin.vaults.user.view', 'admin.vaults.admin.view'] },
         keywords: 'storage buckets local s3',
       },
+      // Shown with the server's sync.progress capability to whoever sees a vault with a bucket.
+      { label: 'Sync', href: '/sync', icon: SyncIcon, shownWhen: 'sync', keywords: 'upload progress copies buckets providers s3 parity' },
       // Everyone pairs Vaulthalla Desktop to their own account; super admins also see /devices/all.
       { label: 'Devices', href: '/devices', icon: LinkIcon, keywords: 'pair paired desktop mac revoke remote' },
     ],

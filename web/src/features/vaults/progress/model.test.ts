@@ -2,22 +2,29 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   aloneText,
-  answerFrom,
+  byName,
   evidence,
   filePercent,
   heldBar,
   heldPercent,
   nextText,
+  overviewText,
   retryText,
   roughly,
   roundBar,
   roundPercent,
   roundState,
   showsRound,
+  signText,
+  syncSign,
   timeLeft,
+  vaultRounds,
+  withEvent,
   type RemoteParity,
+  type RemoteProgress,
   type SyncFile,
   type SyncPass,
+  type VaultProgress,
 } from './model.ts'
 
 const NOW = 1_800_000_000
@@ -143,7 +150,7 @@ test('a dropped connection says which part and when it goes again, by the server
   assert.equal(text, 'The connection dropped at part 374 of 752. That part goes again in 6 s (retry 2 of 6); the parts before it are kept.')
   assert.match(retryText(file({ retry }), 0, at + 60_000) ?? '', /goes again now/)
   assert.equal(retryText(file(), 0, at), null)
-  assert.equal(roundState(pass({ active: [file({ state: 'retrying', retry })] })).label, 'Retrying a part')
+  assert.equal(roundState(pass({ active: [file({ state: 'retrying', retry })] }), NOW).label, 'Retrying a part')
 })
 
 test('when the next round is due', () => {
@@ -174,9 +181,68 @@ test('what only this server says is shown apart from what the provider confirms'
   assert.deepEqual(evidence(copy(), at), ['Upload confirmed by the provider’s checksum: all 10.'])
 })
 
-test('an event for another vault, or without one, changes nothing', () => {
-  const vault = { vault_id: 3, vault_name: 'films', whole_vault: true, names_hidden: false, remotes: [] }
-  assert.deepEqual(answerFrom({ now: NOW, vault }, 3), { now: NOW, vaults: [vault] })
-  assert.equal(answerFrom({ now: NOW, vault }, 4), null)
-  assert.equal(answerFrom({ vault_id: 3, subscribed: false }, 3), null)
+const remote = (over: Partial<RemoteProgress> = {}): RemoteProgress => ({
+  remote_id: 1,
+  name: 'aws',
+  provider: 'AWS',
+  storage_tier: null,
+  bucket: 'films',
+  state: 'active',
+  access: 'full',
+  running: null,
+  last: null,
+  next: { state: 'scheduled', due_at: NOW + 300, after_seconds: null },
+  ...over,
+})
+const vault = (vault_id: number, vault_name: string, ...remotes: RemoteProgress[]): VaultProgress => ({
+  vault_id,
+  vault_name,
+  whole_vault: true,
+  names_hidden: false,
+  remotes,
+})
+
+test('an event replaces its vault, adds a new one, and takes away one that ended for this account', () => {
+  const [films, music] = [vault(3, 'films'), vault(4, 'music')]
+  const both = { now: NOW, vaults: [films, music] }
+  const newer = vault(3, 'films', remote())
+  assert.deepEqual(withEvent(both, { now: NOW + 1, vault: newer }), { now: NOW + 1, vaults: [newer, music] })
+  assert.deepEqual(withEvent(undefined, { now: NOW, vault: films }), { now: NOW, vaults: [films] })
+  assert.deepEqual(withEvent(both, { vault_id: 3, subscribed: false }), { now: NOW, vaults: [music] })
+  assert.equal(withEvent(both, { now: NOW }), null)
+})
+
+test('the sign: files on their way, trouble, or nothing', () => {
+  const sign = (...remotes: RemoteProgress[]) => syncSign({ now: NOW, vaults: [vault(3, 'films', ...remotes)] })
+  const moving = pass({ total: tally(4, 4 * GB), bytes_moved: GB, bytes_per_second: MB })
+  assert.equal(sign(remote()), null)
+  assert.equal(sign(remote({ running: pass({ total: tally(0, 0) }) })), null, 'a round that only compares')
+  assert.deepEqual(sign(remote({ running: moving })), { kind: 'moving', percent: 25 })
+  assert.equal(signText({ kind: 'moving', percent: 25 }), 'syncing, 25%')
+  // Two rounds are one figure, by bytes.
+  assert.equal(sign(remote({ running: moving }), remote({ remote_id: 2, running: pass({ total: tally(1, 6 * GB), bytes_moved: 3 * GB, bytes_per_second: MB }) }))?.percent, 40)
+  assert.equal(sign(remote({ running: { ...moving, failed: tally(1, GB) } }))?.kind, 'trouble')
+
+  // A round left a file behind: until the next one takes it up.
+  const ended = pass({ status: 'error', failed: tally(1, GB), ended_at: NOW })
+  assert.deepEqual(sign(remote({ last: ended })), { kind: 'trouble', percent: null })
+  assert.equal(signText({ kind: 'trouble', percent: null }), 'a sync needs a look')
+  assert.equal(sign(remote({ last: ended, running: moving }))?.kind, 'moving')
+
+  // Nothing arrived in the last half minute: trouble once the files had a minute to begin.
+  const silent = (started: number) => pass({ total: tally(1, GB), bytes_per_second: null, active: [file({ started_at: started })] })
+  assert.equal(sign(remote({ running: silent(NOW - 40) }))?.kind, 'moving')
+  assert.equal(sign(remote({ running: silent(NOW - 90) }))?.kind, 'trouble')
+  assert.equal(roundState(silent(NOW - 90), NOW).label, 'Nothing is moving')
+})
+
+test('rounds of several vaults: running first, then what a last round left behind', () => {
+  const running = pass({ total: tally(1, GB) })
+  const ended = pass({ status: 'error', failed: tally(2, GB) })
+  const vaults = byName([vault(4, 'music', remote({ running })), vault(3, 'films', remote({ last: ended }), remote({ remote_id: 2 }))])
+  assert.deepEqual(vaults.map(v => v.vault_name), ['films', 'music'])
+  assert.deepEqual(vaultRounds(vaults).map(r => r.vault.vault_name), ['music', 'films'])
+  assert.equal(overviewText(vaults), 'One vault is syncing.')
+  assert.equal(overviewText([vaults[0]]), 'Some files could not be sent. They go again in the next round.')
+  assert.equal(overviewText([vault(3, 'films', remote())]), 'Nothing is being sent right now.')
 })

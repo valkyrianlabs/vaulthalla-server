@@ -4,7 +4,6 @@ import React, { useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { api } from '@/lib/session'
 import { useWs, wsKey } from '@/lib/query'
-import { useHelloCapability } from '@/lib/hello'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { Panel } from '@/components/ui/Panel'
@@ -13,7 +12,7 @@ import { formatBytes, formatInt } from '@/lib/format'
 import { toneClasses } from '@/lib/tone'
 import { cn } from '@/util/cn'
 import { useVaultProgress } from '@/features/vaults/progress/push'
-import { Bar, copyTitle, Swatch, useNow } from '@/features/vaults/progress/parts'
+import { Bar, copyTitle, Swatch, useNow, VaultLink } from '@/features/vaults/progress/parts'
 import {
   evidence,
   files,
@@ -22,7 +21,6 @@ import {
   lacking,
   lastFullSync,
   nextText,
-  PROGRESS_CAPABILITY,
   reasonLabel,
   reasonTone,
   showsRound,
@@ -34,9 +32,8 @@ const PAGE = 50
 
 // How complete each bucket's copy of the vault is, what says so, and what is missing. Asking costs no request to any
 // provider: the server answers from its records.
-const Copies = ({ vaultId }: { vaultId: number }) => {
-  const capable = useHelloCapability(PROGRESS_CAPABILITY)
-  const { query: progress } = useVaultProgress(vaultId)
+const useCopies = (vaultId: number) => {
+  const { capable, query: progress } = useVaultProgress(vaultId)
   const remotes = progress.data?.vault?.remotes
   const moving = remotes?.some(r => showsRound(r.running)) ?? false
   const parity = useWs('sync.parity.get', { vault_id: vaultId }, {
@@ -44,59 +41,86 @@ const Copies = ({ vaultId }: { vaultId: number }) => {
     retry: false,
     refetchInterval: moving ? 10_000 : 60_000,
   })
-  const now = useNow(true)
+  return { capable, parity, remotes, skew: progress.data ? progress.data.now - progress.dataUpdatedAt / 1000 : 0 }
+}
+
+// The panel on the vault's own tab.
+const Copies = ({ vaultId }: { vaultId: number }) => {
+  const { capable, parity } = useCopies(vaultId)
   if (!capable) return null
-  const skew = progress.data ? progress.data.now - progress.dataUpdatedAt / 1000 : 0
   const several = (parity.data?.remotes.length ?? 0) > 1
   return (
     <Panel
       title={several ? 'Copies of this vault' : 'The copy of this vault'}
       description={parity.data && !parity.data.whole_vault ? 'Counts the files you can see.' : undefined}>
-      {parity.isPending ?
-        <div className="skeleton h-20" />
-      : parity.error || !parity.data ?
-        <InlineError error={parity.error} />
-      : <>
-          <ul className="-mt-1 divide-y divide-line/60" data-testid="sync-copies">
-            {parity.data.remotes.map(copy => (
-              <Copy
-                key={copy.remote_id}
-                vaultId={vaultId}
-                copy={copy}
-                live={remotes?.find(r => r.remote_id === copy.remote_id)}
-                namesHidden={parity.data.names_hidden}
-                skew={skew}
-                now={now}
-              />
-            ))}
-          </ul>
-          <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-fg-subtle">
-            <span>
-              <Swatch fill="ok" />
-              The provider confirms it
-            </span>
-            <span>
-              <Swatch fill="records" />
-              Only this server’s records say so
-            </span>
-          </p>
-        </>
-      }
+      <div data-testid="sync-copies">
+        <VaultCopies vaultId={vaultId} />
+      </div>
+      {parity.data ? <CopiesKey /> : null}
     </Panel>
   )
 }
 
+// `vaultName`: in a list of several vaults, each copy says whose it is.
+export const VaultCopies = ({ vaultId, vaultName }: { vaultId: number; vaultName?: string }) => {
+  const { parity, remotes, skew } = useCopies(vaultId)
+  const now = useNow(true)
+  const whose = vaultName === undefined ? undefined : <VaultLink id={vaultId} name={vaultName} />
+  if (parity.isPending) return <div className="skeleton my-3 h-20" />
+  if (parity.error || !parity.data)
+    return (
+      <div className="space-y-2 py-3.5 text-sm">
+        {whose ? <p className="font-medium text-fg">{whose}</p> : null}
+        <InlineError error={parity.error} />
+      </div>
+    )
+  return (
+    <ul className="divide-y divide-line/60">
+      {parity.data.remotes.map(copy => (
+        <Copy
+          key={copy.remote_id}
+          vaultId={vaultId}
+          whose={whose}
+          copy={copy}
+          live={remotes?.find(r => r.remote_id === copy.remote_id)}
+          partial={!!whose && !parity.data.whole_vault}
+          namesHidden={parity.data.names_hidden}
+          skew={skew}
+          now={now}
+        />
+      ))}
+    </ul>
+  )
+}
+
+export const CopiesKey = () => (
+  <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1 text-xs text-fg-subtle">
+    <span>
+      <Swatch fill="ok" />
+      The provider confirms it
+    </span>
+    <span>
+      <Swatch fill="records" />
+      Only this server’s records say so
+    </span>
+  </p>
+)
+
 const Copy = ({
   vaultId,
+  whose,
   copy,
   live,
+  partial,
   namesHidden,
   skew,
   now,
 }: {
   vaultId: number
+  whose?: React.ReactNode
   copy: RemoteParity
   live: RemoteProgress | undefined
+  partial: boolean
   namesHidden: boolean
   skew: number
   now: number
@@ -109,9 +133,19 @@ const Copy = ({
     <li className="py-3.5">
       <div className="grid items-start gap-x-6 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_9rem]">
         <div className="min-w-0">
-          <p className="truncate text-sm font-medium text-fg">{copyTitle(copy)}</p>
+          <p className={cn('text-sm font-medium text-fg', !whose && 'truncate')}>
+            {whose ? (
+              <>
+                {whose} <span className="font-normal text-fg-muted">to {copyTitle(copy)}</span>
+              </>
+            ) : (
+              copyTitle(copy)
+            )}
+          </p>
           {copy.bucket ? <p className="truncate font-mono text-xs text-fg-subtle">{copy.bucket}</p> : null}
           <p className="mt-0.5 text-xs text-fg-subtle">{lastFullSync(copy, now)}</p>
+          {live && !showsRound(live.running) ? <p className="text-xs text-fg-subtle">{live.running ? 'Comparing with the bucket now' : nextText(live.next, live.state, skew, now)}</p> : null}
+          {partial ? <p className="text-xs text-fg-subtle">Counts the files you can see.</p> : null}
         </div>
         <div className="min-w-0 md:pt-1.5">
           <Bar
@@ -149,7 +183,6 @@ const Copy = ({
           )}
         </div>
       : null}
-      {live && !showsRound(live.running) ? <p className="mt-2 text-xs text-fg-subtle">{live.running ? 'Comparing with the bucket now' : nextText(live.next, live.state, skew, now)}</p> : null}
       {open && copy.missing.length ? <MissingFiles vaultId={vaultId} remoteId={copy.remote_id} /> : null}
     </li>
   )

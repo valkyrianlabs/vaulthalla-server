@@ -32,6 +32,7 @@ Find the page for a task, or the `vh` command that does the same.
 | Manage roles | Roles (admin and vault roles in one list) | `vh role ...`, `vh vault role ...` |
 | Manage shares | Shares, and Share link… on a file or folder in Files | Web-first workflow |
 | Manage price budgets | Cost control | `vh pricing budget ...` |
+| Watch syncs, and how complete each copy is | Sync | `vh vault sync info` |
 | Resolve sync conflicts | Sync Conflicts (top bar and System) | `vh sync resolve` |
 | Manage S3 Gateway | S3 gateway | `vh s3-gateway ...` |
 | Configure operator email | Notifications | `vh email ...` |

@@ -5,7 +5,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Panel } from '@/components/ui/Panel'
 import { formatBytes, formatInt, formatTime } from '@/lib/format'
 import { useVaultProgress } from '@/features/vaults/progress/push'
-import { Bar, copyTitle, useNow } from '@/features/vaults/progress/parts'
+import { Bar, copyTitle, useNow, VaultLink } from '@/features/vaults/progress/parts'
 import {
   aloneText,
   fileName,
@@ -16,37 +16,49 @@ import {
   roundBar,
   roundPercent,
   roundState,
-  showsRound,
   timeLeft,
+  vaultRounds,
   wholePercent,
   type RemoteProgress,
   type SyncFile,
   type SyncPass,
+  type VaultRound,
 } from '@/features/vaults/progress/model'
 
 // The rounds that run now, one card for each bucket, and the last round's failures until a later one settles them.
 const SyncProgress = ({ vaultId }: { vaultId: number }) => {
   const { query } = useVaultProgress(vaultId)
   const data = query.data
-  const shown = (data?.vault?.remotes ?? []).filter(r => showsRound(r.running) || r.last?.failed.files)
-  const now = useNow(shown.length > 0)
-  if (!data || !shown.length) return null
+  return data?.vault ? <Rounds rounds={vaultRounds([data.vault])} serverNow={data.now} at={query.dataUpdatedAt} /> : null
+}
+
+// `named`: rounds of several vaults, so each says whose it is. `serverNow`: the server's clock when the answer came, `at`.
+export const Rounds = ({ rounds, serverNow, at, named = false }: { rounds: VaultRound[]; serverNow: number; at: number; named?: boolean }) => {
+  const now = useNow(rounds.length > 0)
+  if (!rounds.length) return null
   // The server's clock against this one: every time in the answer is the server's.
-  const skew = data.now - query.dataUpdatedAt / 1000
+  const skew = serverNow - at / 1000
   return (
     <div className="space-y-4" data-testid="sync-progress">
-      {shown.map(remote =>
-        showsRound(remote.running) ?
-          <RunningRound key={remote.remote_id} remote={remote} pass={remote.running} skew={skew} now={now} />
-        : remote.last ? <EndedRound key={remote.remote_id} remote={remote} pass={remote.last} skew={skew} now={now} />
-        : null,
-      )}
+      {rounds.map(({ vault, remote, pass }) => {
+        const props = { remote, pass, skew, now, whose: named ? <VaultLink id={vault.vault_id} name={vault.vault_name} /> : undefined }
+        const key = `${vault.vault_id}-${remote.remote_id}`
+        return pass === remote.running ? <RunningRound key={key} {...props} /> : <EndedRound key={key} {...props} />
+      })}
     </div>
   )
 }
 
-const RunningRound = ({ remote, pass, skew, now }: { remote: RemoteProgress; pass: SyncPass; skew: number; now: number }) => {
-  const state = roundState(pass)
+interface RoundProps {
+  remote: RemoteProgress
+  pass: SyncPass
+  skew: number
+  now: number
+  whose?: React.ReactNode
+}
+
+const RunningRound = ({ remote, pass, skew, now, whose }: RoundProps) => {
+  const state = roundState(pass, now / 1000 + skew)
   const percent = roundPercent(pass)
   const bar = roundBar(pass)
   const left = timeLeft(pass.time_left)
@@ -56,7 +68,7 @@ const RunningRound = ({ remote, pass, skew, now }: { remote: RemoteProgress; pas
     <Panel
       title={
         <>
-          Syncing <span className="font-normal text-fg-subtle">with {copyTitle(remote)}</span>
+          {whose ?? 'Syncing'} <span className="font-normal text-fg-subtle">{whose ? 'to' : 'with'} {copyTitle(remote)}</span>
         </>
       }
       actions={
@@ -136,13 +148,14 @@ const RunningRound = ({ remote, pass, skew, now }: { remote: RemoteProgress; pas
   )
 }
 
-const EndedRound = ({ remote, pass, skew, now }: { remote: RemoteProgress; pass: SyncPass; skew: number; now: number }) => (
+const EndedRound = ({ remote, pass, skew, now, whose }: RoundProps) => (
   <Panel
     title={
       <>
-        Last round <span className="font-normal text-fg-subtle">with {copyTitle(remote)}</span>
+        {whose ?? 'Last round'} <span className="font-normal text-fg-subtle">{whose ? 'to' : 'with'} {copyTitle(remote)}</span>
       </>
     }
+    description={whose ? 'Not everything went in the last round.' : undefined}
     actions={
       <Badge tone="danger" dot>
         {formatInt(pass.failed.files)} failed
