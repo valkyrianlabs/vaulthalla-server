@@ -69,7 +69,7 @@ To let somebody send gifts of one vault through a linked server, make a role for
 ```bash
 vh role vault create gift-sender --from power_user \
   --allow-files-share-through_server --allow-dirs-share-through_server
-vh vault role assign films gift-sender --user maria
+vh vault role assign films gift-sender --user maria --owner <owner>
 ```
 
 In the web console, the permission is called **Send gifts through a linked server**. A role needs it for files and for folders. It

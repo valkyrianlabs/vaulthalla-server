@@ -58,7 +58,7 @@ permission of its own on top: `vault.fs.files.share.through_server` and `vault.f
   (`role::vault::Base::Full`, `VaultGlobals::Full`).
 - **Home asks for it** when a package is given to front or its files, its recipients or its time are changed there
   (`package_server_denied`), and again on every question and download that comes from front, of the package's sender. A download
-  that is running ends within a second of the change (`share::packages::frontGuard`).
+  that is running ends too, within seconds (`share::packages::frontGuard`).
 - **Losing it** stops the sender's links at front at once. Home's own address keeps working, and the sender may move the package
   there (`via: null`), which takes nothing but the ordinary right. The console says so (`via_denied`), and gives out no link that
   leads nowhere. With the right back, the old link works again.

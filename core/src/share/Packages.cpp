@@ -643,21 +643,22 @@ std::vector<uint32_t> vaultsThroughFronts(const UserPtr& user) {
 std::function<bool()> frontGuard(const std::string& id, const std::string& front) {
     using Clock = std::chrono::steady_clock;
     struct State {
-        std::optional<uint64_t> epoch{};
-        Clock::time_point retryAt{};
+        uint64_t epoch{};
+        Clock::time_point askAgain{};
     };
-    // Everything that could end it moves the policy epoch, so nothing is asked in between.
+    // A change of a role, a group or the package moves the policy epoch and is seen at once. An account that is switched off or
+    // gets another admin role doesn't, so it is asked now and then as well.
     return [id, front, state = std::make_shared<State>()] {
+        constexpr std::chrono::seconds kEvery{2};
         const auto now = Clock::now();
         const auto epoch = rbac::policyEpoch();
-        if (epoch == state->epoch || now < state->retryAt) return true;
+        if (epoch == state->epoch && now < state->askAgain) return true;
+        *state = {.epoch = epoch, .askAgain = now + kEvery};
         try {
             const auto package = Query::get(id);
             if (!package || package->front != front || !packages_detail::stillGoesThrough(*package, true)) return false;
-            state->epoch = epoch;
         } catch (const std::exception& e) {
-            // It was allowed when it started, and a database that doesn't answer has not taken that back: ask again soon.
-            state->retryAt = now + std::chrono::seconds(5);
+            // It was allowed when it started, and a database that doesn't answer has not taken that back.
             log::Registry::http()->warn("[share::packages] Could not check a running download through a linked server: {}", e.what());
         }
         return true;

@@ -694,6 +694,8 @@ TEST_F(PackageDeliveryTest, SwitchingOffAndLeavingEndItOnBothSides) {
     }, [&] { (void)packages::update(sender, sent.id, {.front = frontRow.node_id}); });
     ends("its sender may not send that way any more", [&] { giveRole(sender, "power_user"); std::this_thread::sleep_for(1100ms); },
          [&] { giveRole(sender, kThrough); });
+    const auto account = [&](const bool active) { sender = ops::users::update(superUser, {.id = sender->id, .is_active = active}); };
+    ends("its sender's account is switched off", [&] { account(false); std::this_thread::sleep_for(3100ms); }, [&] { account(true); });
     ends("paused", [&] { packages::setPaused(sender, sent.id, true); std::this_thread::sleep_for(1100ms); }, [&] { packages::setPaused(sender, sent.id, false); });
 }
 
@@ -795,32 +797,34 @@ TEST_F(PackageDeliveryTest, ItTakesTheRightToSendThroughAServer) {
             return protocols::ws::core::describeCurrentError().data.value("code", "none");
         }
     };
-    const auto vaults = [&](const UserPtr& user) {
+    // Whether the console offers it for this vault (the earlier tests' are in the list too).
+    const auto id = engine->vault->id;
+    const auto offered = [&](const UserPtr& user) {
         const auto options = Commands::options({}, sessionOf(user));
         EXPECT_EQ(problemsOf("package.options", options), "");
         EXPECT_FALSE(options["servers"].empty());
-        return options["server_vaults"].get<std::vector<uint32_t>>();
+        const auto vaults = options["server_vaults"].get<std::vector<uint32_t>>();
+        return std::ranges::find(vaults, id) != vaults.end();
     };
-    const auto id = engine->vault->id;
     const auto through = [&](const bool draft) {
         return refusal([&] {
             (void)packages::create(sender, id, {.name = "x", .picks = picks({"+/films/a.mkv"}), .front = frontRow.node_id, .draft = draft});
         });
     };
-    EXPECT_EQ(vaults(sender), std::vector{id});
-    EXPECT_TRUE(vaults(other).empty());
+    EXPECT_TRUE(offered(sender));
+    EXPECT_FALSE(offered(other));
 
     // No built-in role has it, whatever else it shares, and half of it is not enough.
     for (const std::string role : {"power_user", "manager", "editor", "contributor"}) {
         giveRole(sender, role);
-        EXPECT_TRUE(vaults(sender).empty()) << role;
+        EXPECT_FALSE(offered(sender)) << role;
         EXPECT_EQ(through(true), "package_server_denied") << role;
     }
     for (const auto* half : {kFilesRight, kFoldersRight}) {
         const auto name = vh::test::uniqueTag('r');
         (void)ops::roles::createVaultRole(superUser, {.name = name, .from = ops::roles::Ref("power_user"), .permissions = {.changes = {{half, true}}}});
         giveRole(sender, name);
-        EXPECT_TRUE(vaults(sender).empty()) << half;
+        EXPECT_FALSE(offered(sender)) << half;
         EXPECT_EQ(through(false), "package_server_denied") << half;
     }
     // Neither does it stand in for the right to share.
@@ -834,10 +838,7 @@ TEST_F(PackageDeliveryTest, ItTakesTheRightToSendThroughAServer) {
     EXPECT_EQ(codeOf(send({"+/films"}).token), status::ok);
     // Admins have it as every other right over anybody's vault.
     const auto admin = ops::users::create(superUser, {.name = vh::test::uniqueTag('a'), .role = "admin", .password = std::string("Package-Test-Pass-123")}).user;
-    for (const auto& user : {superUser, vh::identities::manager().user(admin->id)}) {
-        const auto all = vaults(user);
-        EXPECT_NE(std::ranges::find(all, id), all.end()) << user->name();
-    }
+    for (const auto& user : {superUser, vh::identities::manager().user(admin->id)}) EXPECT_TRUE(offered(user)) << user->name();
 }
 
 TEST_F(PackageDeliveryTest, WhoeverLosesTheRightLosesTheLinksThroughTheServer) {
@@ -854,7 +855,7 @@ TEST_F(PackageDeliveryTest, WhoeverLosesTheRightLosesTheLinksThroughTheServer) {
         const auto one = Commands::get({{"id", id}}, session());
         EXPECT_EQ(problemsOf("package.get", one), "");
         for (const auto& listed : Commands::list({}, session())["packages"])
-            if (listed["id"] == id) EXPECT_EQ(listed["via_denied"], one["package"]["via_denied"]);
+            if (listed["id"] == id) { EXPECT_EQ(listed["via_denied"], one["package"]["via_denied"]); }
         return one["package"]["via_denied"].get<bool>();
     };
     const auto sent = sendThroughFront({"+/films"}, {.name = "For Oma"});
@@ -898,7 +899,7 @@ TEST_F(PackageDeliveryTest, WhoeverLosesTheRightLosesTheLinksThroughTheServer) {
     (void)ops::roles::unassignVaultRole(superUser, subject(sender));
     EXPECT_EQ(open(via(sent.token)).code, status::not_found);
     for (const auto& listed : Commands::list({}, sessionOf(superUser))["packages"])
-        if (listed["id"] == sent.id) EXPECT_EQ(listed["via_denied"], true);
+        if (listed["id"] == sent.id) { EXPECT_EQ(listed["via_denied"], true); }
 }
 
 TEST_F(PackageDeliveryTest, OnlyASuperAdminSwitchesItOn) {

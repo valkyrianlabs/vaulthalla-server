@@ -203,7 +203,9 @@ class World:
         self.nodes: list[Node] = []
 
     def _node(self, tag: str, config: str = "") -> Node:
-        inst = Instance(self.build, run_id=f"pack{tag}_{self.run_id}", own_tpm=True, device_server=True, config_extra=config)
+        # Two daemons on a PostgreSQL that other runs share: a small pool each, which a handful of visitors never fills.
+        inst = Instance(self.build, run_id=f"pack{tag}_{self.run_id}", own_tpm=True, device_server=True,
+                        config_extra="database: {pool_size: 10}\n" + config)
         inst.start()
         self.nodes.append(Node(inst, self.admin, self.private))
         return self.nodes[-1]
@@ -530,7 +532,7 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             home.vh("role", "vault", "create", "gift_sender", "--from", "power_user", *flags)
 
             def role(name: str) -> None:
-                home.vh("vault", "role", "assign", "films", name, "-u", account[0])
+                home.vh("vault", "role", "assign", str(vault), name, "--user", account[0])
 
             def as_sender(command: str, payload: dict) -> dict:
                 return world.as_console(lambda session: session.send(command, payload), account)["data"]
