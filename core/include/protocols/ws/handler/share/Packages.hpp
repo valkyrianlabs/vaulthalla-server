@@ -39,6 +39,7 @@ struct Packages {
 struct PackageVisitor {
     struct Client {
         std::optional<std::string> address, userAgent;
+        std::optional<std::string> front{};  // the linked server they came to, by node id; none: this one
     };
 
     // `command` is one of Router::isPackageVisitorCommand's.

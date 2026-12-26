@@ -63,6 +63,8 @@ struct FetchOptions {
     std::optional<uint64_t> expectedSize{};  // the sealed length expected; another answer is refused before the body
     std::chrono::steady_clock::time_point deadline{};   // the whole call
     std::chrono::milliseconds ioTimeout{std::chrono::seconds(30)};  // any one step without progress
+    // Connecting to one endpoint, and its TLS handshake, each; unset: ioTimeout. For a caller that somebody waits for.
+    std::optional<std::chrono::milliseconds> connectTimeout{};
     // Polled every kCancelSlice; true stops the transfer (the socket is closed).
     std::function<bool()> cancelled{};
 };

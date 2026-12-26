@@ -124,6 +124,10 @@ in the product's order: close the listener and its sessions, wait for its HTTP c
 `Deps::releaseSessions()`, then destroy the io_context. Exit-time crashes after "PASSED" (SIGSEGV in a websocket
 stream destructor, macOS "mutex lock failed", "terminate called without an active exception") are this class.
 
+The listener clients (`tests/helpers/device_client.hpp`, `relay_browser.hpp`) wait up to 60 s per step
+(`client_deadline.hpp`): the first `meta.hello` or `meta.contract.get` of a process builds the whole command contract,
+about 9 s with sanitizers on a busy dev host. Don't write a test that waits for a step to time out.
+
 **Never print or commit secret values.** DB auth problems mean the harness role's settings and the role disagree:
 re-run `sudo tools/harness/bootstrap.sh` (it never rotates an existing role's password; remove the settings file first
 to re-key).
@@ -325,6 +329,7 @@ sudo tools/harness/vhh.sh drill migrate --build build --files 300    # layout mi
 sudo tools/harness/vhh.sh drill mirror --build build                 # two writers on one bucket (design/sync/manifest-applier.md)
 sudo tools/harness/vhh.sh drill peers --build build                  # two linked servers (design/peers/link.md)
 sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque copies between two linked daemons (#554)
+sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
 sudo tools/harness/vhh.sh drill sync --build build [--mb 500]        # live sync progress over a slow line that fails once
 sudo tools/harness/drill_recover_r2.sh --drill sync --build build   # the same on live R2 (vh-test-sync-drill)
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations

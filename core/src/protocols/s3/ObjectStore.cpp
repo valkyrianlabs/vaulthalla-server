@@ -186,6 +186,7 @@ S3Action s3ActionForFilesystemAction(const Action action) {
     case Action::ShareInternal:
     case Action::SharePublic:
     case Action::SharePublicValidated:
+    case Action::ShareThroughServer:
         return S3Action::GetObject;
     }
     return S3Action::GetObject;

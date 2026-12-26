@@ -13,8 +13,11 @@
 #include "ops/PeerPolicy.hpp"
 #include "peer/Crypto.hpp"
 #include "peer/Keys.hpp"
+#include "peer/PackageLane.hpp"
 #include "peer/PriceArtifact.hpp"
 #include "storage/s3/pricing/NodePublisherKey.hpp"
+#include "protocols/packages/Front.hpp"
+#include "protocols/packages/Home.hpp"
 #include "protocols/ws/Session.hpp"
 
 #include <fmt/format.h>
@@ -336,6 +339,39 @@ Record introduce(const Actor& actor, const std::string& ref, const std::string& 
     return row;
 }
 
+Record setPackages(const Actor& actor, const std::string& ref, const PackageChanges& changes) {
+    requireLinker(actor, "decide who hands out packages");
+    auto row = resolveRef(ref);
+    if (row.revoked()) throw Conflict("that server is no longer linked");
+    const auto before = row.packages;
+    if (changes.serve_url) {
+        row.packages.serve_url.reset();
+        if (*changes.serve_url) {
+            row.packages.serve_url = vh::peer::package_lane::publicAddress(**changes.serve_url);
+            if (!row.packages.serve_url)
+                throw Invalid("enter the https address of this server's web console, such as https://files.example.com");
+        }
+    }
+    if (changes.send) row.packages.send = *changes.send;
+    const auto wanted = row.packages;
+    if (wanted.serve_url == before.serve_url && wanted.send == before.send) return row;
+    if ((wanted.serve_url && wanted.serve_url != before.serve_url) || (wanted.send && !before.send))
+        auth::stepup::requireForServerLink("peer.packages.set:" + std::to_string(row.id) + ":" + wanted.serve_url.value_or("-") + ":" +
+                                           (wanted.send ? "send" : "keep"));
+    // Only what was asked for: somebody else may have switched the other one off meanwhile.
+    row = Peers::setPackages(row.id, changes.serve_url ? std::make_optional(wanted.serve_url) : std::nullopt, changes.send);
+    const auto& now = row.packages;
+    if (!now.serve_url) protocols::packages::front::cancel(row.id);
+    if (!now.send) protocols::packages::home::cancel(row.id);
+    if (const auto service = vh::peer::linkService(); service && now.serve_url != before.serve_url) service->offerPackages(row.id);
+    audit::record({.action = "peer.packages.set", .actor_id = actor->id, .actor = actor->name(),
+                   .details = {{"peer", row.id}, {"serve_url", now.serve_url ? json(*now.serve_url) : json(nullptr)}, {"send", now.send}}},
+                  fmt::format("[peer] {}: packages of linked server {} are {} here; packages of this server {} there", actor->name(),
+                              row.id, now.serve_url ? "handed out at " + *now.serve_url : "not handed out",
+                              now.send ? "may be handed out" : "stay out of reach"));
+    return row;
+}
+
 Record rename(const Actor& actor, const std::string& ref, const std::string& name) {
     requireLinker(actor, "rename linked servers");
     const auto row = resolve(ref);
@@ -492,6 +528,18 @@ void identityRotateReceived(const std::shared_ptr<protocols::ws::Session>& sessi
                                {"side", "received"}}},
                   fmt::format("[peer] linked server {} announced its next key {} (counter {})", row->node_id,
                               nextHex.substr(0, 16), counter));
+}
+
+void packageOfferReceived(const std::shared_ptr<protocols::ws::Session>& session, const json& payload) {
+    const auto& principal = linkedOf(session);
+    if (!payload.is_object() || !payload.contains("url") || !(payload.at("url").is_null() || payload.at("url").is_string()))
+        throw Invalid("url is required (an address or null)");
+    std::optional<std::string> url;
+    if (payload.at("url").is_string()) {
+        url = vh::peer::package_lane::publicAddress(payload.at("url").get<std::string>());
+        if (!url) throw Invalid("url is not an https address");
+    }
+    Peers::setPackageOffer(principal.peer_id, url);
 }
 
 void unlinkedReceived(const std::shared_ptr<protocols::ws::Session>& session) {

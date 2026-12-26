@@ -68,6 +68,17 @@ inline bool apiCommand(std::string_view command) {
            command == "peer.identity.rotate" || command == "peer.unlinked" || command == "peer.prices.artifact";
 }
 
+// What this server and a linked one do for each other's packages (design/sharing/linked-delivery.md). Both sides switch it
+// on, each for itself.
+struct PackageDelivery {
+    std::optional<std::string> serve_url{};  // this server hands out that one's, at this address of its own
+    bool send{false};                        // that one may hand out this server's
+    std::optional<std::string> offer_url{};  // where it said it would; none: it doesn't
+
+    // Whether a package of this server can be given an address there.
+    [[nodiscard]] bool usable() const noexcept { return send && offer_url.has_value(); }
+};
+
 // One `peer` row.
 struct Record {
     uint32_t id{};
@@ -91,6 +102,7 @@ struct Record {
     std::optional<std::string> introduction_address{};
     uint32_t price_pair_permissions{};
     uint32_t price_pair_radius{3};
+    PackageDelivery packages{};
 
     [[nodiscard]] bool revoked() const noexcept { return revoked_at.has_value(); }
     [[nodiscard]] std::string shortId() const { return spki_sha256.substr(0, 16); }

@@ -75,6 +75,13 @@ std::vector<WsField> pcPeerFields(const bool withHealth) {
                            objectArray("endpoints", "", pcEndpointFields()).desc("Last good first."),
                            boolean("api_only").opt(), str("introduction_address").opt().nullable(),
                            uinteger("price_pair_permissions").max(7).opt(), uinteger("price_pair_radius").max(16).opt(),
+                           object("packages", "",
+                                  {str("serve_url").nullable().desc("This server hands out that one's packages at this address of "
+                                                                    "its own; null: it doesn't."),
+                                   boolean("send").desc("That server may hand out this one's packages."),
+                                   str("offer_url").nullable().desc("Where that server says it hands them out; null: it doesn't.")})
+                               .opt()
+                               .desc("Handing out each other's packages. Both servers switch it on, each for itself."),
                            str("sharing").oneOf({"identities", "full"}), integer("approved_by").nullable(),
                            str("compared_by").oneOf({"person", "desktop", "price_policy"}), uinteger("peer_protocol"),
                            str("product_version"), uinteger("linked_at"), integer("last_seen_at").nullable(),
@@ -250,6 +257,20 @@ std::vector<WsCommandUsage> peerCommands() {
         .payload = {pcPeerRef(), str("address").gen(gen::constant("prices.example.org:36972")),
                     uinteger("price_pair_permissions").max(7).opt().desc("Request 1, accept 2, relay 4. Omitted clears all."),
                     uinteger("price_pair_radius").max(16).opt().desc("Maximum automatic introduction distance via this peer. Defaults to 3.")},
+        .response = {pcPeerObject(false)},
+        .refusal_codes = pcPeerRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.packages.set",
+        .description = "Who hands out whose packages (package.*): one server has the files, the other a public address. Absent "
+                       "members are left alone. Switching one off ends the downloads that run through it. Not for an API-only link.",
+        .payload = {pcPeerRef(),
+                    str("serve_url").opt().nullable().desc(
+                        "Hand out that server's packages at this https address, the one this server's web console has for visitors; "
+                        "null: stop. This server sees what passes, and stores none of it."),
+                    boolean("send").opt().desc("Whether that server may hand out packages of this one, where their senders choose it.")},
         .response = {pcPeerObject(false)},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -469,6 +490,54 @@ std::vector<WsCommandUsage> peerCommands() {
         .response = {boolean("stored")},
         .refusal_codes = pcWireRefusals(),
         .client_timeout = kDefaultTimeout,
+    });
+
+    const auto pcVisitor = [] {
+        return object("visitor", "", {str("address"), str("user_agent")}).gen(gen::constant("{\"address\":\"203.0.113.7\",\"user_agent\":\"\"}"))
+            .desc("Who came to the sender, in its words: for limits and the audit trail.");
+    };
+    out.push_back({
+        .command = "peer.package.offer",
+        .description = "The address the sender hands the receiver's packages out at, or null. Said on every new link to a server "
+                       "whose peer.hello names the feature packages, and when it changes.",
+        .auth = "peer",
+        .payload = {str("url").nullable().gen(gen::constant("https://files.example.com"))},
+        .response = {boolean("noted")},
+        .refusal_codes = pcWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.package.visit",
+        .description = "What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with the "
+                       "visitor named. Answered only where a super admin of the receiver let the sender hand out its packages, "
+                       "and for packages given to it; anything else is package_unavailable.",
+        .auth = "peer",
+        .payload = {str("step").oneOf({"open", "code", "confirm"}).gen(gen::constant("open")),
+                    str("token").gen(gen::ref("package", {"public_token"})), str("session_token").opt(), str("email").opt(),
+                    str("challenge_id").opt(), str("code").opt(), pcVisitor()},
+        .response = {str("status").oneOf({"ready", "email_required"}).opt(), str("challenge_id").opt(), str("session_token").opt(),
+                     object("package", "").opt().desc("PackageForRecipient without its download_path."),
+                     str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request.")},
+        .refusal_codes = {"invalid", "conflict", "package_busy", "package_code_refused", "package_unavailable", "share_email_unavailable"},
+        .client_timeout = std::chrono::seconds(30),
+    });
+
+    out.push_back({
+        .command = "peer.package.fetch",
+        .description = "A visitor of the sender wants the download of a package of the receiver. The answer says what they get. When "
+                       "bytes belong to it, the receiver sends exactly those as PUT /peer/package/<request> on the sender's "
+                       "device listener, over a connection it opens, and lets it break where it can't go on.",
+        .auth = "peer",
+        .payload = {str("request").gen(gen::constant("00112233445566778899aabbccddeeff")).desc("32 hex digits, random, for one body."),
+                    str("method").oneOf({"GET", "HEAD"}).gen(gen::constant("HEAD")), str("token").gen(gen::ref("package", {"public_token"})),
+                    str("range").opt(), str("if_range").opt(), str("if_match").opt(), str("if_none_match").opt(), pcVisitor()},
+        .response = {object("head", "",
+                            {uinteger("status").desc("200, 206, 304, 404, 409 (archived), 412, 416, 429 or 503."),
+                             str("filename").opt(), str("content_type").opt(), str("etag").opt(),
+                             uinteger("size").opt().desc("Of the whole download."), uinteger("first").opt(), uinteger("length").opt()})},
+        .refusal_codes = {"invalid", "package_busy", "package_unavailable"},
+        .client_timeout = std::chrono::minutes(10),
     });
 
     out.push_back({

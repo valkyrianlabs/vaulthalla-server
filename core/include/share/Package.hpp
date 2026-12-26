@@ -64,6 +64,8 @@ struct Package {
     std::shared_ptr<Link> link;  // the key; its id is the package's, its name the package's
     std::string recipient, sender, message;
     std::vector<std::string> emails;
+    // The linked server whose address its link has, by node id; none: this server's own.
+    std::optional<std::string> front{};
     std::optional<uint32_t> packed_by;
     std::time_t packed_at{};
     std::optional<std::time_t> published_at, last_download_at;

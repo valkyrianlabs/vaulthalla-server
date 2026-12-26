@@ -2,6 +2,9 @@
 
 #include "protocols/http/Router.hpp"
 
+#include <optional>
+#include <string>
+
 namespace vh::protocols::http::handler {
 
 // GET|HEAD /download            files: streamed original bytes (attachment, Range-capable); dirs: streamed STORE ZIP
@@ -13,8 +16,10 @@ namespace vh::protocols::http::handler {
 [[nodiscard]] model::preview::Response directLink(request&& req);
 
 // GET|HEAD /download/package    ?t=<token>: a package (share/Packages.hpp) as one ZIP, or the one file it is. The token is
-//                               the package's public one, or the session of a visitor who confirmed their address.
-[[nodiscard]] model::preview::Response package(request&& req);
+//                               the package's public one, or the session of a visitor who confirmed their address. With
+//                               &via=<node id> it is a linked server's, which is asked for it (protocols/packages/Front.hpp).
+// `front`: asked for by the linked server with that node id, for a visitor who came to it.
+[[nodiscard]] model::preview::Response package(request&& req, const std::optional<std::string>& front = std::nullopt);
 
 // GET|HEAD /preview             lossy JPEG render of RenderedImage files (image, PDF page); never original bytes
 [[nodiscard]] model::preview::Response preview(request&& req);

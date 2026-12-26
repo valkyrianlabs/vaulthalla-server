@@ -23,7 +23,10 @@ const subscribeHash = (onChange: () => void) => {
   return () => window.removeEventListener('hashchange', onChange)
 }
 
+const AWAY = 'It can’t be reached at the moment. Your link still works: try again in a little while.'
+
 const isOver = (error: unknown) => isWsError(error) && error.code === 'package_unavailable'
+const isAway = (error: unknown) => isWsError(error, 'disconnected', 'timeout') || (isWsError(error) && error.code === 'package_server_away')
 
 // Who confirmed their address stays let in for as long as the tab is open.
 const remembered = (token: string) => `vh.package.${token}`
@@ -33,11 +36,12 @@ const remembered = (token: string) => `vh.package.${token}`
 export const RecipientPage = () => {
   const hash = useSyncExternalStore(subscribeHash, () => window.location.hash, () => null)
   if (hash === null) return <RecipientFrame className="min-h-dvh">{null}</RecipientFrame>
-  const token = hash.slice(1)
-  return <RecipientFrame className="min-h-dvh">{token ? <Opened key={token} token={token} /> : <Over />}</RecipientFrame>
+  // "#<token>", or "#<token>.<node id>" when the files are on a linked server of this one.
+  const [token, via] = hash.slice(1).split('.', 2)
+  return <RecipientFrame className="min-h-dvh">{token ? <Opened key={hash} token={token} via={via} /> : <Over />}</RecipientFrame>
 }
 
-const Opened = ({ token }: { token: string }) => {
+const Opened = ({ token, via }: { token: string; via?: string }) => {
   const [ws] = useState(() => new WsClient({ path: '/ws/share' }))
   const [view, setView] = useState<View>({ step: 'opening' })
   const [started, setStarted] = useState(false)
@@ -47,12 +51,12 @@ const Opened = ({ token }: { token: string }) => {
   const open = useCallback(async () => {
     try {
       const session = sessionStorage.getItem(remembered(token)) ?? undefined
-      const answer = await ws.send('package.public.open', { token, ...(session ? { session_token: session } : {}) })
+      const answer = await ws.send('package.public.open', { token, via, ...(session ? { session_token: session } : {}) })
       setView(answer.package ? { step: 'ready', pack: answer.package } : { step: 'gate', gate: { step: 'email' } })
     } catch (err) {
-      setView(isOver(err) ? { step: 'over' } : { step: 'failed', text: isWsError(err, 'disconnected', 'timeout') ? 'It can’t be reached at the moment. Your link still works: try again in a little while.' : errorMessage(err) })
+      setView(isOver(err) ? { step: 'over' } : { step: 'failed', text: isAway(err) ? AWAY : errorMessage(err) })
     }
-  }, [token, ws])
+  }, [token, via, ws])
 
   useEffect(() => {
     ws.connect()
@@ -75,13 +79,13 @@ const Opened = ({ token }: { token: string }) => {
 
   const sendCode = (email: string) =>
     attempt(async () => {
-      const sent = await ws.send('package.public.code', { token, email })
+      const sent = await ws.send('package.public.code', { token, via, email })
       setView({ step: 'gate', gate: { step: 'code', email }, challenge: { id: sent.challenge_id, session: sent.session_token } })
     })
 
   const confirm = (code: string, challenge: { id: string; session: string }) =>
     attempt(async () => {
-      const answer = await ws.send('package.public.confirm', { token, session_token: challenge.session, challenge_id: challenge.id, code: code.replace(/\D/g, '') })
+      const answer = await ws.send('package.public.confirm', { token, via, session_token: challenge.session, challenge_id: challenge.id, code: code.replace(/\D/g, '') })
       sessionStorage.setItem(remembered(token), challenge.session)
       if (answer.package) setView({ step: 'ready', pack: answer.package })
     })

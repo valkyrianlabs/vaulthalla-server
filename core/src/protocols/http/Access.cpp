@@ -232,6 +232,7 @@ struct DirectSession {
     std::string token;
     Clock::time_point at;
     std::string client;
+    uint64_t epoch{};    // rbac::policyEpoch() it was opened in
 };
 
 constexpr std::size_t kMaxDirectSessions = 4096;
@@ -273,7 +274,9 @@ share::RateLimiter& directOpens() {
     const auto now = Clock::now();
     std::scoped_lock lock(directMutex());
     auto& sessions = directSessions();
-    if (const auto it = sessions.find(key); it != sessions.end() && now - it->second.at < kAuditWindow)
+    // Sessions can be revoked while their link goes on (a package that is given to another server): not used again then.
+    const auto epoch = rbac::policyEpoch();
+    if (const auto it = sessions.find(key); it != sessions.end() && it->second.epoch == epoch && now - it->second.at < kAuditWindow)
         return it->second;
     if (!directOpens().check(digest(publicToken), kDirectOpens, now).allowed)
         throw TooManyRequests("This link is being opened too often; try again in a minute");
@@ -286,7 +289,7 @@ share::RateLimiter& directOpens() {
         publicToken, address.empty() ? std::nullopt : std::make_optional(address),
         userAgent.empty() ? std::nullopt : std::make_optional(userAgent), kind);
     if (!opened.ready() || !opened.session) throw LinkUnavailable("link needs a verified email");
-    return sessions[key] = DirectSession{opened.session->id, opened.session_token, now, key};
+    return sessions[key] = DirectSession{opened.session->id, opened.session_token, now, key, epoch};
 }
 
 [[nodiscard]] share::Operation shareOperationFor(const Need need) {
@@ -437,6 +440,11 @@ Caller authenticate(const Request& req, const Params& params) {
     return caller;
 }
 
+std::string visitorAddress(const Request& req) {
+    // This listener sits behind the node's own proxy on loopback, which names the client.
+    return ws::cookie_policy::clientAddress("127.0.0.1", headerText(req, "X-Real-IP"), headerText(req, "X-Forwarded-For"));
+}
+
 namespace {
 
 // A visitor who comes with nothing but a token in the address: no cookie, no page.
@@ -448,10 +456,8 @@ struct Visitor {
 
 [[nodiscard]] Visitor visitorOf(const Request& req) {
     if (DevicePrincipalScope::current()) throw LinkUnavailable("share links are not served on the device listener");
-    // This listener sits behind the node's own proxy on loopback, which names the client.
     Visitor visitor{.manager = hooks::shareManager()(),
-                    .address = ws::cookie_policy::clientAddress("127.0.0.1", headerText(req, "X-Real-IP"),
-                                                                headerText(req, "X-Forwarded-For")),
+                    .address = visitorAddress(req),
                     .userAgent = headerText(req, "User-Agent").substr(0, 512)};
     if (!visitor.manager) throw std::runtime_error("Share services are unavailable");
     return visitor;

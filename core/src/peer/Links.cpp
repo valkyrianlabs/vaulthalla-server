@@ -16,12 +16,15 @@
 #include "peer/Discovery.hpp"
 #include "peer/Keys.hpp"
 #include "peer/ObjectClient.hpp"
+#include "peer/PackageLane.hpp"
 #include "peer/PriceArtifact.hpp"
 #include "protocols/SessionLifetimes.hpp"
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/device/Listener.hpp"
 #include "protocols/device/PeerObject.hpp"
 #include "protocols/device/Tls.hpp"
+#include "protocols/packages/Front.hpp"
+#include "protocols/packages/Home.hpp"
 #include "protocols/ws/Client.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Handler.hpp"
@@ -306,7 +309,10 @@ LinkService::~LinkService() {
 void LinkService::shutdown() noexcept {
     try {
         // Transfers first: each stops within its client's cancellation slice, and holds no lock of this service.
-        transfers_.shutdown();
+        transfers_.shutdown([] {
+            protocols::packages::front::cancelAll();
+            protocols::packages::home::cancelAll();
+        });
         {
             std::scoped_lock lock(attemptsMutex_);
             stopping_ = true;
@@ -820,6 +826,7 @@ bool LinkService::adopt(const std::shared_ptr<Connection>& conn) {
             } catch (const std::exception& e) {
                 log::Registry::runtime()->warn("[PeerLinks] A link-up observer failed: {}", e.what());
             }
+        offerPackages(conn->principal->peer_id);
     }
     return kept;
 }
@@ -939,7 +946,7 @@ std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
             std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention),
             std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact),
-            std::string(kFeaturePriceStandby), std::string(kFeatureIntroductions), std::string(kFeaturePublishers)};
+            std::string(kFeaturePriceStandby), std::string(kFeatureIntroductions), std::string(kFeaturePublishers), std::string(kFeaturePackages)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {
@@ -1475,7 +1482,7 @@ std::optional<LinkService::Answer> LinkService::request(const uint32_t peerId, c
         conn = it->second.active;
     }
     if (conn->principal->api_only && !apiCommand(command)) return std::nullopt;
-    const auto answer = callAndWait(*conn->rpc, *conn->session, command, std::move(payload), timeout);
+    const auto answer = callAndWait(*conn->rpc, *conn->session, command, std::move(payload), timeout, &transfers_);
     if (!answer) return std::nullopt;
     Answer out;
     out.ok = answeredOk(answer);
@@ -1485,6 +1492,27 @@ std::optional<LinkService::Answer> LinkService::request(const uint32_t peerId, c
         out.error = errorText(*answer);
     }
     return out;
+}
+
+void LinkService::offerPackages(const uint32_t peerId) {
+    std::shared_ptr<Connection> conn;
+    {
+        std::scoped_lock lock(mutex_);
+        const auto it = peers_.find(peerId);
+        if (it == peers_.end() || !it->second.active || it->second.active->closed || !it->second.active->hello) return;
+        conn = it->second.active;
+        if (std::ranges::find(conn->peer_features, kFeaturePackages) == conn->peer_features.end()) return;
+    }
+    try {
+        const auto row = db::query::peer::Peers::byId(peerId);
+        if (!row || row->revoked() || row->api_only) return;
+        const auto& url = row->packages.serve_url;
+        (void)conn->rpc->call(*conn->session, std::string(package_lane::kOffer), {{"url", url ? json(*url) : json(nullptr)}},
+                              kRequestTimeout, [](std::optional<json>) {});
+    } catch (const std::exception& e) {
+        log::Registry::runtime()->warn("[PeerLinks] Could not tell linked server {} where its packages are handed out: {}", peerId,
+                                       e.what());
+    }
 }
 
 bool LinkService::notify(const uint32_t peerId, const std::string& command, json payload) {
@@ -1514,6 +1542,8 @@ std::size_t LinkService::disconnect(const uint32_t peerId, const bool notifyUnli
     }
     // The sealed lane's connections of this peer go too (link.md invariant 7).
     (void)protocols::device::peer_object::closeConnections(peerId);
+    protocols::packages::front::cancel(peerId);
+    protocols::packages::home::cancel(peerId);
     for (const auto& c : mine) {
         if (c->session.get() == spare) {
             c->session->closeAfterReply();
@@ -1552,6 +1582,8 @@ std::size_t LinkService::disconnectAll() {
     }
     for (const auto& c : all) c->session->close();
     (void)protocols::device::peer_object::closeAllConnections();
+    protocols::packages::front::cancelAll();
+    protocols::packages::home::cancelAll();
     return all.size();
 }
 
