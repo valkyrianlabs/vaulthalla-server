@@ -1,0 +1,28 @@
+# The operating system of a rehearsal server (vhh drill upgrade): Ubuntu 24.04 with systemd, PostgreSQL, nginx, swtpm and
+# everything the Vaulthalla packages depend on, but not Vaulthalla itself. The drill exports this image onto each server's
+# own disk image and installs the packages there with apt, as an operator does. At run time a server has no way out of its
+# private network, so whatever it needs has to be here.
+FROM docker.io/library/ubuntu:24.04@sha256:534baea6a22c03a63003dbc8dbe78fe34bc0d7e595d9a9dc9834884ff530eb55
+
+# Set by the drill from the packages' own Depends, so a new dependency needs no edit here.
+ARG VH_DEPENDS=""
+ENV DEBIAN_FRONTEND=noninteractive
+
+RUN printf '%s\n' 'Acquire::Retries "8";' 'APT::Update::Error-Mode "any";' > /etc/apt/apt.conf.d/80-retries \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends locales \
+ && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen && locale-gen && update-locale LANG=en_US.UTF-8 \
+ && LANG=en_US.UTF-8 apt-get install -y --no-install-recommends \
+      systemd systemd-sysv dbus udev kmod sudo adduser ca-certificates openssl gpg python3 attr \
+      postgresql nginx swtpm swtpm-tools fuse3 nodejs $VH_DEPENDS \
+ && rm -f /etc/dpkg/dpkg.cfg.d/excludes /etc/apt/apt.conf.d/docker-* /usr/sbin/policy-rc.d \
+ && rm -f /etc/apt/sources.list /etc/apt/sources.list.d/* \
+ && echo user_allow_other >> /etc/fuse.conf \
+ && { userdel -r ubuntu 2>/dev/null || true; } \
+ && systemctl mask getty.target console-getty.service systemd-logind.service systemd-udevd.service \
+      systemd-resolved.service systemd-timesyncd.service apt-daily.timer apt-daily-upgrade.timer \
+      e2scrub_all.timer fstrim.timer systemd-firstboot.service tpm-udev.path tpm-udev.service \
+ && rm -f /etc/machine-id && touch /etc/machine-id
+# udevadm is there for the package's postinst; the daemon itself is masked (a container has no devices of its own).
+STOPSIGNAL SIGRTMIN+3
+CMD ["/sbin/init"]
