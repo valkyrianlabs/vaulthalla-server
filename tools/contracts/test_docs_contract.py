@@ -10,7 +10,9 @@ from pathlib import Path
 import re
 import unittest
 
-DOCS = Path(__file__).resolve().parents[2] / "docs"
+ROOT = Path(__file__).resolve().parents[2]
+DOCS = ROOT / "docs"
+LINK = re.compile(r"https://vaulthalla\.io/docs/server/([\w/-]+)")
 FENCE = re.compile(r"^ *(```|~~~).*?^ *\1 *$", re.M | re.S)
 WRAPPED_LINK = re.compile(r"\[[^\[\]\n]*\n[^\[\]]*\]\(/[^)]*\)")   # its path is not mapped to the docs set
 TABLE = re.compile(r"^:::+docs-table.*", re.M)   # three colons open a block that nothing closes; two mark the table below
@@ -27,6 +29,12 @@ class DocsContractTests(unittest.TestCase):
         pages = sorted(DOCS.rglob("*.md"))
         self.assertGreater(len(pages), 50)
         self.assertEqual({}, {str(p.relative_to(DOCS)): found for p in pages if (found := problems(p.read_text(encoding="utf-8")))})
+
+    def test_the_product_links_only_to_pages_that_exist(self) -> None:
+        links = {(str(p.relative_to(ROOT)), link) for folder in ("core/src", "core/usage/src", "web/src") for p in (ROOT / folder).rglob("*")
+                 if p.suffix in (".cpp", ".ts", ".tsx") for link in LINK.findall(p.read_text(encoding="utf-8"))}
+        self.assertTrue(links)
+        self.assertEqual([], sorted(x for x in links if not (DOCS / f"{x[1]}.md").exists() and not (DOCS / x[1] / "index.md").exists()))
 
     def test_what_it_finds(self) -> None:
         self.assertEqual(1, len(problems("See [the\npage](/vaults/sync#a).\n")))

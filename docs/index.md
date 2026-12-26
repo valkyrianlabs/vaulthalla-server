@@ -20,7 +20,7 @@ These pages are for the people who install and run it, and the people who use it
 
 ## Start Here
 
-:::cards{columns="3" cardTheme="muted"}
+:::cards{columns="2" cardTheme="muted"}
 
 :::card[Install Vaulthalla]{href="/getting-started/installation" linkScope="title" eyebrow="Linux or macOS"}
 Choose a platform and install from APT, the macOS installer package, or Homebrew.
@@ -28,6 +28,10 @@ Choose a platform and install from APT, the macOS installer package, or Homebrew
 
 :::card[First Run]{href="/getting-started/first-run" linkScope="title"}
 Sign in, secure the generated admin password, confirm CLI access, and create a vault.
+:::
+
+:::card[How To Use Vaulthalla Well]{href="/getting-started/use-vaulthalla-well" linkScope="title" eyebrow="Five minutes"}
+Seven things Vaulthalla assumes about how you use it, with one example each.
 :::
 
 :::card[HTTPS]{href="/https" linkScope="title"}
