@@ -460,9 +460,16 @@ TEST_F(OpaqueLayoutTest, OpaqueRequestAudit) {
     EXPECT_EQ(restored.outcome, "restored") << restored.error.value_or("");
     (void)pass(v);
 
-    // delete: trashed, then purged by the next pass.
+    // delete: trashed, and purged by the first pass after the trash's time.
+    const auto deleted = v.engine->objectKeyOf(*row(v, "/big-quarterly-archive.bin"));
     fs::Filesystem::remove(v.engine->vaultPathToFusePath("/big-quarterly-archive.bin"), superUser->id);
     (void)pass(v);
+    EXPECT_TRUE(v.bucket->current(deleted));
+    db::Transactions::exec("test_opaque_layout::age", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed SET held_since = held_since - interval '25 hours' WHERE vault_id = $1", pqxx::params{v.id()});
+    });
+    (void)pass(v);
+    EXPECT_FALSE(v.bucket->current(deleted));
     (void)pass(v);
 
     // Requests are short: any name fragment, any case. Stored bytes are mostly ciphertext: whole names, exact case
@@ -525,6 +532,10 @@ TEST_F(OpaqueLayoutTest, OpaqueRequestAudit) {
     EXPECT_EQ(readLocal(v, "/Archive Quarterly/Copy Quarterly.pdf"), "quarterly board pack v4");
     EXPECT_EQ(remotePlaintext(v, row(v, "/Archive Quarterly/Copy Quarterly.pdf")), "quarterly board pack v4");
     EXPECT_FALSE(row(v, "/big-quarterly-archive.bin"));
+    // The deleted file's last content was in the bucket: the maintenance that settles it sends nothing.
+    const auto sent = v.bucket->history(deleted).size();
+    (void)recovery::local::backlog::settleOrphaned(*v.engine, 10, std::time(nullptr));
+    EXPECT_EQ(v.bucket->history(deleted).size(), sent);
     EXPECT_EQ(recovery::local::backlog::summary(v.id()).pending_versions, 0u);
 }
 
