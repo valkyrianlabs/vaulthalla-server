@@ -13,6 +13,8 @@
 --   remote_etag     path-named buckets: the object the bucket had under the file's name when it was deleted; null: none. Its
 --                   ETag, or before a listing gave one: iv:<its generation>, hash:<its content hash> or nothing known ('').
 --                   The name can be in use again, and then the object may be another file's.
+--   trashed_by_name who deleted it, where another server that writes to the same bucket did: its account's name. The two
+--                   describe the bucket's state in the same words then (trashed_by is null, or this server's own account).
 --   the rest        what the file's rows said of it, so that a restore brings all of it back. Null on older rows, except
 --                   what the bucket index knows.
 --
@@ -30,6 +32,7 @@ ALTER TABLE files_trashed
     ADD COLUMN emptied_why                TEXT
         CONSTRAINT files_trashed_emptied_why_check CHECK (emptied_why IN ('time', 'person', 'room', 'superseded')),
     ADD COLUMN remote_etag                TEXT,
+    ADD COLUMN trashed_by_name            TEXT,
     ADD COLUMN encryption_iv              TEXT,
     ADD COLUMN encrypted_with_key_version INTEGER,
     ADD COLUMN content_hash               TEXT,

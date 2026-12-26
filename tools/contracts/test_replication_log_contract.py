@@ -66,8 +66,8 @@ TRASH_WRITERS: dict[str, dict[str, int]] = {
     "core/src/db/query/sync/TrashPurge.cpp": {"UPDATE": 1},
     # markRemoteFileAsTrashed (the S3 gateway's delete of an object it never held as a file): `trash`.
     "core/src/db/query/fs/File.cpp": {"INSERT INTO": 1},
-    # createTrashed (another writer's trashed file): `trash`.
-    "core/src/db/query/sync/ManifestApply.cpp": {"INSERT INTO": 1},
+    # createTrashed (another writer's trashed file), adoptTrashRecord (when and by whom, in that writer's words): `trash`.
+    "core/src/db/query/sync/ManifestApply.cpp": {"INSERT INTO": 1, "UPDATE": 1},
     # The applier's restore (the trash row ends with the live file back under its uid): `restore`.
     "core/src/sync/vault_manifest/Applier.cpp": {"UPDATE": 1},
     # The mirror's log applier (db::query::mirror::ApplyRows): the core's trash rows (insert), their changes (update)

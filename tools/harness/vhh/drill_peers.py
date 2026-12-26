@@ -462,8 +462,10 @@ def _whole_mirror(a: Node, b: Node, faults_b: Path, node_a: str, node_b: str, re
                  and _plain(b, "whole/docs/renamed.txt") == _plain(a, "whole/docs/renamed.txt"))
     a.sh("rm MNT/whole/docs/renamed.txt")
     a.vh("trash", "empty", str(va), waits(a, va), "--yes")
+    a.vh("vault", "sync", str(va))   # what is deleted for good goes with A's next pass, and then the log says so
     report.check("7e: deleted for good on A, it is out of B's trash too",
-                 bool(_wait_synced(a, va, b, vb, "B following: a delete for good")) and waits(b, vb) == "")
+                 _wait("the file out of B's trash", lambda: waits(b, vb) == "" or None, timeout=60) is not None
+                 and bool(_wait_synced(a, va, b, vb, "B following: a delete for good")))
 
     # ---- 7f. Access on B: exactly the grant
     report.check("7f: B's super admin reads within the grant (reader)", _plain(b, "whole/other/y.txt") ==

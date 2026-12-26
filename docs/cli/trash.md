@@ -29,7 +29,7 @@ What goes into the trash, what a full disk changes, and what buckets charge: [Th
 
 ## Commands
 
-::docs-table[vh trash]{#vh-trash-commands kind="commands" from="cli:trash" complete}
+::docs-table[vh trash]{#vh-trash-commands kind="commands" from="cli:trash" keep="list:args,empty:args,keep:args" complete}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
 | `list` | `<vault> [path]` | `ls` | read | What is in a vault's trash, the newest first: who deleted it, how much time it has left, and where its content is. |

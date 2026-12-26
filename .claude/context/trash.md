@@ -53,6 +53,9 @@ least `trash::kFloor` (1 h) whatever the setting says, since sync itself replace
   read stops the migration before the cutover.
 - What sync takes away (`cause` sync) sends no DELETE when the index has no object, and stays out of the manifest: another
   writer's root had it gone already. A Purge by another writer turns our row into such a one (`Trash::keepHere`).
+- Two writers of one bucket describe a trashed file in the same words, the head's: when, by whom, from where
+  (`ManifestApply::adoptTrashRecord`; `trashed_by_name` holds the other server's account). Otherwise each would publish its own
+  words over the other's in turn while the file waits. The wait itself (`held_since`) stays each server's own.
 
 ## Repeated saves
 

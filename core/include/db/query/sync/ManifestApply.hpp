@@ -60,8 +60,11 @@ public:
                                                                 unsigned int parentId, const std::string& path,
                                                                 std::optional<uint64_t> inode);
     // A trash row for a file this server never had live (theirs trashed it), as a restore writes it.
-    static void createTrashed(pqxx::work& txn, uint32_t vaultId, unsigned int ownerId,
-                              const vl::vaultfmt::manifest::Entry& e, const std::string& path);
+    static void createTrashed(pqxx::work& txn, uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e,
+                              const std::string& path);
+    // A file in this server's trash too says of its delete what the head says (when, who, where from): else both writers
+    // would publish their own word for it in turn, for as long as it waits. Its time here runs on (held_since).
+    static void adoptTrashRecord(pqxx::work& txn, uint32_t vaultId, const vl::vaultfmt::manifest::Entry& e);
 
     // The o/<uid> index row (source 'manifest') as the entry's object says; deleteIndex drops it.
     static void upsertIndex(pqxx::work& txn, RemoteRef remote, const vl::vaultfmt::manifest::Entry& e);

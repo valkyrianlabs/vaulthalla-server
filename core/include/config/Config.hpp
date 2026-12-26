@@ -519,7 +519,7 @@ struct EncryptionWaiverConfig {
 
 // The records of files that have left the trash. How long a file stays in it is trash.keep_hours.
 struct FilesTrashedConfig {
-    std::chrono::days retention_days = std::chrono::days(60);
+    std::chrono::days retention_days = std::chrono::days(60);  // @fact config:auditing.files_trashed.retention_days default=60
 };
 
 // The tamper-evident audit trail in the database (#323, audit/Trail.hpp): retention, how often the chain head is
