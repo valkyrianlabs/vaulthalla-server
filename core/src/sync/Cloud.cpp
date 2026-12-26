@@ -587,6 +587,7 @@ void Cloud::hideTrashed() {
     const auto cloud = cloudEngine();
     std::size_t hidden = 0;
     for (const auto& t : db::query::fs::File::listTrashedFiles(engine->vault->id)) {
+        if (t->content_of) continue;   // the file goes on, and the object is its
         const auto it = s3Map.find(vh::fs::model::makeAbsolute(t->path).u8string());
         if (it == s3Map.end() || !it->second || !vh::trash::isObjectOf(*cloud, *t, *it->second)) continue;
         // The file that has the name now was synced with this very object: the same content, stored under the same ETag.

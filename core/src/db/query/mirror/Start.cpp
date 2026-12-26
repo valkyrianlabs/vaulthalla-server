@@ -442,7 +442,7 @@ std::optional<VaultFacts> MirrorStart::facts(const uint32_t vaultId) {
         f.gcm0_files = live[0][2].as<uint64_t>();
         f.plain_files = live[0][3].as<uint64_t>();
         const auto trash = txn.exec("SELECT count(*), COALESCE(sum(size_bytes), 0), count(*) FILTER (WHERE object_uid "
-                                    "IS NULL) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL",
+                                    "IS NULL AND content_of IS NULL) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL",
                                     pqxx::params{vaultId});
         f.trashed_files = trash[0][0].as<uint64_t>();
         f.trashed_bytes = trash[0][1].as<uint64_t>();

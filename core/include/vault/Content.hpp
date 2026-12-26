@@ -5,6 +5,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "fs/Fwd.hpp"
+#include "vault/Fwd.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -116,12 +117,14 @@ struct Sealed {
 [[nodiscard]] Sealed sealBuffer(std::span<const uint8_t> plaintext, const crypto::SecretKey& key, uint32_t keyVersion,
                                 const crypto::id::ObjectUid& vaultUid, const crypto::id::ObjectUid& objectUid);
 
+// With `hash`, sealSourceToFile and resealFile feed it the plaintext too.
+//
 // Streams `source` into a new Vhf1 file at `path` (parents created, 0600, truncated; removed again on any failure)
 // and returns its generation. Plaintext exists only in wiped 64 KiB buffers.
 [[nodiscard]] std::string sealSourceToFile(const fs::PlaintextSource& source, const std::filesystem::path& path,
                                            const crypto::SecretKey& key, uint32_t keyVersion,
                                            const crypto::id::ObjectUid& vaultUid,
-                                           const crypto::id::ObjectUid& objectUid);
+                                           const crypto::id::ObjectUid& objectUid, facts::Hash* hash = nullptr);
 
 // ---- reading (every format) -----------------------------------------------------------------------------------------
 
@@ -177,6 +180,6 @@ private:
 [[nodiscard]] std::string resealFile(const std::filesystem::path& src, const Binding& from,
                                      const crypto::SecretKey& fromKey, const std::filesystem::path& dst,
                                      const crypto::SecretKey& toKey, uint32_t toKeyVersion,
-                                     const crypto::id::ObjectUid& objectUid);
+                                     const crypto::id::ObjectUid& objectUid, facts::Hash* hash = nullptr);
 
 }

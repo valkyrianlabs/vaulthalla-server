@@ -438,7 +438,8 @@ ItemOutcome restore(const std::shared_ptr<storage::Engine>& engine,
             const auto sealed = std::make_shared<fs::model::File>();
             em->resealFileToCurrent(blobPath, blob.encryption_iv, blob.key_version, dst, sealed);
             return {.encryption_iv = sealed->encryption_iv, .key_version = sealed->encrypted_with_key_version,
-                    .plaintext_size = blob.plaintext_bytes, .mime_type = mime};
+                    .plaintext_size = blob.plaintext_bytes, .mime_type = mime, .content_hash = std::nullopt,
+                    .facts = sealed->facts};
         };
 
         fs::NewFileContext ctx{

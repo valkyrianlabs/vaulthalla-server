@@ -3,6 +3,7 @@
 #include "Entry.hpp"
 #include "db/Fwd.hpp"
 #include "crypto/id/ObjectUid.hpp"
+#include "vault/Fwd.hpp"
 
 namespace vh::fs::model {
     struct File final : Entry {
@@ -18,6 +19,10 @@ namespace vh::fs::model {
         // copy is a new file: clear it before storing the copy's row. Empty on a file not yet stored, or loaded by a
         // query that doesn't select it.
         std::optional<vh::crypto::id::ObjectUid> object_uid;
+
+        // What is known of the content that was just sealed: whoever writes the row stores it (db::query::fs::ContentFacts).
+        // Not loaded with a row.
+        std::shared_ptr<const vh::vault::facts::Facts> facts;
 
         File() = default;
 

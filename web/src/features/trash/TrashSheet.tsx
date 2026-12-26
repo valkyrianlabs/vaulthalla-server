@@ -16,7 +16,7 @@ import { notify } from '@/components/ui/Toast'
 import { RotateLeftIcon, TrashIcon } from '@/components/ui/icons'
 import { parentOf } from '@/features/files/paths'
 import { confirmed } from '@/features/trash/confirmed'
-import { causeText, contentText, keepText, leftText, type TrashItem } from '@/models/trash'
+import { causeText, contentNote, contentText, keepText, leftText, type TrashItem } from '@/models/trash'
 
 const MOST = 1000
 
@@ -55,26 +55,29 @@ export default function TrashSheet({ vault, onClose }: { vault: { id: number; na
     ])
   }
 
-  const restore = async (ids: number[]) => {
+  const restore = async (ids: number[], inPlace = false) => {
     setBusy('restore')
     let restored = 0
+    let put: string | null = null
     const archived: string[] = []
     try {
       let left = ids
       while (left.length) {
-        const { result } = await api.send('trash.restore', { vault_id: vault.id, ids: left.slice(0, MOST) })
+        const { result } = await api.send('trash.restore', { vault_id: vault.id, ids: left.slice(0, MOST), ...(inPlace ? { in_place: true } : {}) })
         restored += result.restored
         for (const f of result.files) {
           if (f.error) notify.error(`${f.path}: ${f.error}`)
           if (f.archived) archived.push(f.path)
-          if (f.restored_to && f.restored_to !== f.path)
+          if (f.in_place) put = f.restored_to
+          else if (f.restored_to && f.restored_to !== f.path)
             notify.info(`${f.path} came back as ${f.restored_to}`, 'Another file has its name now.')
         }
         const next = [...result.left, ...left.slice(MOST)]
         if (next.length >= left.length) break
         left = next
       }
-      if (restored) notify.success(restored === 1 ? 'Restored 1 file' : `Restored ${formatInt(restored)} files`)
+      if (put) notify.success(`${put} has its earlier content again`, 'What it held until now is in the trash.')
+      else if (restored) notify.success(restored === 1 ? 'Restored 1 file' : `Restored ${formatInt(restored)} files`)
       if (archived.length)
         notify.info(
           archived.length === 1 ? `${archived[0]} is archived` : `${formatInt(archived.length)} files are archived`,
@@ -191,7 +194,7 @@ export default function TrashSheet({ vault, onClose }: { vault: { id: number; na
                   item={item}
                   selected={selected.has(item.id)}
                   onSelect={managed ? undefined : on => toggle(item.id, on)}
-                  onRestore={managed ? undefined : () => void restore([item.id])}
+                  onRestore={managed ? undefined : inPlace => void restore([item.id], inPlace)}
                   busy={busy !== null}
                 />
               ))}
@@ -225,11 +228,12 @@ const Row = ({
   item: TrashItem
   selected: boolean
   onSelect?: (on: boolean) => void
-  onRestore?: () => void
+  onRestore?: (inPlace: boolean) => void
   busy: boolean
 }) => {
   const left = leftText(item.seconds_left)
   const content = contentText(item)
+  const earlier = contentNote(item)
   return (
     <li className="rounded-control border-line flex items-start gap-3 border px-3 py-2.5" data-testid="trash-item">
       {onSelect ?
@@ -246,6 +250,9 @@ const Row = ({
           {causeText(item)} <span title={formatDateTime(item.trashed_at)}>{formatRelative(item.trashed_at)}</span> ·{' '}
           {formatBytes(item.size_bytes)}
         </p>
+        {earlier ?
+          <p className="text-fg-muted mt-1 text-xs">{earlier}</p>
+        : null}
         {content ?
           <p className="text-fg-muted mt-1 text-xs">{content}</p>
         : null}
@@ -254,7 +261,7 @@ const Row = ({
             {c}
           </p>
         ))}
-        {item.name_in_use ?
+        {item.name_in_use && !item.earlier_content ?
           <p className="text-fg-muted mt-1 text-xs">Another file has its name now: it comes back beside it.</p>
         : null}
       </div>
@@ -263,9 +270,18 @@ const Row = ({
           <Badge tone={(item.seconds_left ?? 0) < 3600 ? 'warn' : 'neutral'}>{left}</Badge>
         : null}
         {onRestore ?
-          <Button size="sm" variant="secondary" disabled={busy || item.content === 'gone'} onClick={onRestore}>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={busy || item.content === 'gone'}
+            onClick={() => onRestore(Boolean(item.earlier_content && item.file))}>
             <RotateLeftIcon aria-hidden />
-            Restore
+            {item.earlier_content && item.file ? 'Put back' : 'Restore'}
+          </Button>
+        : null}
+        {onRestore && item.earlier_content && item.file ?
+          <Button size="sm" variant="ghost" disabled={busy || item.content === 'gone'} onClick={() => onRestore(false)}>
+            Restore beside it
           </Button>
         : null}
       </div>

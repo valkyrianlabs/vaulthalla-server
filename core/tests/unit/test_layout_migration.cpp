@@ -347,6 +347,26 @@ TEST_F(LayoutMigrationTest, LayoutMigrationKeepsWhatWaitsInTheTrash) {
     EXPECT_EQ(readLocal(v, "/b.txt"), "second");
 }
 
+// What a file held until it was replaced: its object moves on with the file, so the content comes here first.
+TEST_F(LayoutMigrationTest, LayoutMigrationFetchesReplacedContentThatOnlyTheBucketHas) {
+    auto v = legacyVault(Versioning::Unversioned);
+    v.engine->setS3ProviderProfileForTesting(storage::s3::provider::resolve(vault::model::S3Provider::CloudflareR2));
+    v.bucket->md5Etags = true;
+    write(v, "/a.txt", "first");
+    (void)pass(v);
+    evict(v, "/a.txt");
+    write(v, "/a.txt", "second");
+    ASSERT_EQ(ops::trash::list(superUser, v.id()).items.at(0).content, "bucket");
+    const auto done = migrate(v);
+    ASSERT_EQ(done.state, lm::State::CutOver) << done.error.value_or("");
+    const auto item = ops::trash::list(superUser, v.id()).items.at(0);
+    EXPECT_EQ(item.content, "here");
+    const auto back = ops::trash::restore(superUser, v.id(), {item.id}).files.at(0);
+    ASSERT_FALSE(back.error) << *back.error;
+    EXPECT_EQ(readLocal(v, *back.restored_to), "first");
+    EXPECT_EQ(readLocal(v, "/a.txt"), "second");
+}
+
 TEST_F(LayoutMigrationTest, LayoutMigrationCostMatchesThePreflight) {
     auto v = legacyVault();
     write(v, "/x.bin", std::string(200'000, 'x'));

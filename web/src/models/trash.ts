@@ -34,8 +34,8 @@ export const deletedText = (keep: Pick<TrashKeep, 'seconds' | 'managed_by'>) =>
   : keep.seconds <= 0 ? 'This vault has no trash, so this can’t be undone.'
   : `Deleted files can be restored from the trash for ${keepText(keep.seconds)}.`
 
-export const causeText = (item: Pick<TrashItem, 'cause' | 'trashed_by'>) =>
-  item.cause === 'sync' ? 'Removed by sync'
+export const causeText = (item: Pick<TrashItem, 'cause' | 'trashed_by'> & { earlier_content?: boolean }) =>
+  item.cause === 'sync' ? `${item.earlier_content ? 'Replaced' : 'Removed'} by sync`
   : `${item.cause === 'replaced' ? 'Replaced' : 'Deleted'}${item.trashed_by ? ` by ${item.trashed_by}` : ''}`
 
 // What a restore takes, when the content isn't simply here. `cost` is a list price the daemon worked out.
@@ -52,6 +52,12 @@ export const contentText = (item: Pick<TrashItem, 'content' | 'bucket' | 'cost'>
       return 'Its content is gone'
   }
 }
+
+// What a file held until it was replaced can go back into it, or come back beside it.
+export const contentNote = (item: Pick<TrashItem, 'earlier_content' | 'file' | 'path'>) =>
+  !item.earlier_content ? null
+  : !item.file ? 'What this file held before it was replaced. The file itself is gone, so it comes back as a file of its own.'
+  : `What this file held before it was replaced.${item.file === item.path ? '' : ` The file is now ${item.file}.`}`
 
 export const KEEP_CHOICES: readonly { seconds: number; label: string }[] = [
   { seconds: 0, label: 'No trash' },

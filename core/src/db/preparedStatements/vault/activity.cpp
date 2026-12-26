@@ -33,7 +33,7 @@ void vh::db::Connection::initPreparedVaultActivity() const {
                     'success'::text AS status,
                     NULL::text AS error
                 FROM files_trashed ft
-                WHERE ft.vault_id = $1
+                WHERE ft.vault_id = $1 AND ft.content_of IS NULL
 
                 UNION ALL
 
@@ -84,7 +84,7 @@ void vh::db::Connection::initPreparedVaultActivity() const {
 
                 SELECT ft.trashed_by AS user_id, ft.trashed_at AS occurred_at
                 FROM files_trashed ft
-                WHERE ft.vault_id = $1
+                WHERE ft.vault_id = $1 AND ft.content_of IS NULL
 
                 UNION ALL
 
@@ -123,7 +123,7 @@ void vh::db::Connection::initPreparedVaultActivity() const {
 
                 SELECT 'delete'::text AS action, ft.path, COALESCE(ft.size_bytes, 0)::bigint AS bytes, ft.trashed_at AS occurred_at
                 FROM files_trashed ft
-                WHERE ft.vault_id = $1
+                WHERE ft.vault_id = $1 AND ft.content_of IS NULL
 
                 UNION ALL
 
@@ -178,7 +178,7 @@ void vh::db::Connection::initPreparedVaultActivity() const {
                     NULL::text AS error
                 FROM files_trashed ft
                 LEFT JOIN users u ON u.id = ft.trashed_by
-                WHERE ft.vault_id = $1
+                WHERE ft.vault_id = $1 AND ft.content_of IS NULL
 
                 UNION ALL
 

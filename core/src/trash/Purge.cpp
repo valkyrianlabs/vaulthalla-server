@@ -1,5 +1,6 @@
 #include "trash/Purge.hpp"
 
+#include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/File.hpp"
@@ -43,7 +44,7 @@ std::vector<uint32_t> idsOf(const std::vector<Q::Row>& rows) {
 
 // A bucket holds this very content, checked against its checksum when it was sent, and gives it back at once.
 bool provenInBucket(const storage::CloudEngine& engine, const fs::model::file::Trashed& file) {
-    if (!file.encryption_iv || file.encryption_iv->empty()) return false;
+    if (file.content_of || !file.encryption_iv || file.encryption_iv->empty()) return false;   // (replaced: not for long)
     const auto key = engine.objectKeyOf(file);
     return std::ranges::any_of(engine.remotes(), [&](const auto& remote) {
         if (!remote->allowsReads()) return false;
@@ -85,6 +86,7 @@ void expire(const storage::Engine& engine) {
     for (const auto& row : Q::emptied(id))
         if (row->blob_id) held.push_back(row->id);
     if (!held.empty()) freeContent(recovery::store::vaultRef(*engine.vault), held);
+    Q::finishContent(id);
 
     // A disk that is nearly full: the database and every other write need it too.
     std::error_code ec;
@@ -119,7 +121,9 @@ std::optional<bool> isNoted(const NotedObject& noted, const std::string& etag, c
 
 bool isObjectOf(const storage::CloudEngine& engine, const fs::model::file::Trashed& file, const fs::model::File& indexed) {
     using namespace purge_detail;
-    if (engine.opaqueLayout()) return true;
+    // What a file held before is there only until the file is sent again, under the same key.
+    if (engine.opaqueLayout())
+        return !file.content_of || indexed.encryption_iv.empty() || indexed.encryption_iv == file.encryption_iv.value_or("");
     // Its content is sealed under a generation of its own: the same one is the same object, whatever its ETag.
     if (file.encryption_iv && !file.encryption_iv->empty() && indexed.encryption_iv == *file.encryption_iv) return true;
     if (!file.remote_etag) return false;   // nothing was there when it was deleted: somebody else put it there since
@@ -164,6 +168,7 @@ bool isObjectInBucket(const storage::CloudEngine& engine, const storage::Remote&
 bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote& remote,
                        const fs::model::file::Trashed& file, const std::string& key) {
     using namespace purge_detail;
+    if (file.content_of) return false;   // the object is the file's, which goes on
     const auto indexed = Index::getFile(remote.ref(), key);
     if (engine.opaqueLayout()) {
         if (file.object_uid && Q::isLive(file.vault_id, *file.object_uid)) return false;   // another writer has it again
@@ -178,25 +183,32 @@ bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote
     return isObjectInBucket(engine, remote, file, key);
 }
 
-void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const std::string& path) {
+void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const fs::model::File& sent) {
     using namespace purge_detail;
-    if (engine.opaqueLayout() || !engine.vault) return;
-    const auto waiting = Q::waitingAt(engine.vault->id, path);
-    if (waiting.empty()) return;
-    std::shared_ptr<fs::model::File> indexed;
-    for (const auto& file : waiting) {
-        if (file->blob_id || file->size_bytes == 0) continue;
-        if (!indexed) indexed = Index::getFile(remote.ref(), path);
-        if (!indexed) return;
-        if (!isObjectOf(engine, *file, *indexed)) continue;
+    if (!engine.vault || !db::Transactions::dbPool_) return;   // (no database: a unit test)
+    const auto id = engine.vault->id;
+    std::vector<Q::Row> only;
+    if (sent.object_uid) only = Q::contentInBucketOnly(id, *sent.object_uid);
+    const auto path = fs::model::makeAbsolute(sent.path).generic_string();
+    if (!engine.opaqueLayout())
+        for (auto& file : Q::waitingAt(id, path))
+            if (!file->blob_id && file->size_bytes > 0 && std::ranges::none_of(only, [&](const auto& o) { return o->id == file->id; }))
+                only.push_back(std::move(file));
+    if (only.empty()) return;
+
+    // Where the object is now: a file that was renamed since is still under its old name there.
+    for (const auto& file : only) {
+        const auto indexed = Index::getFile(remote.ref(), engine.objectKeyOf(*file));
+        if (!indexed || !isObjectOf(engine, *file, *indexed)) continue;
         if (storage::s3::archive::fromIndex(indexed->remote_storage_class, indexed->remote_restore_status).blocksRead())
             throw std::runtime_error(fmt::format(
-                "{} is not uploaded yet: in remote {} it would take the place of a file in the trash whose only copy is archived "
-                "there. It is uploaded once that file has left the trash. To go on now, delete that one for good (vh trash empty "
-                "{} {}), or rename this one", path, remote.row().name, engine.vault->id, file->id));
+                "{} is not uploaded yet: in remote {} it would take the place of {} whose only copy is archived there. It is "
+                "uploaded once that has left the trash. To go on now, delete that for good (vh trash empty {} {}){}", path,
+                remote.row().name, file->content_of ? "its own earlier content, which is in the trash and" : "a file in the trash",
+                id, file->id, file->content_of ? "" : ", or rename this one"));
         engine.fetchTrashed(remote, *file);
-        log::Registry::storage()->info("[Trash] Vault {}: the content of trash entry {} came to this server: another file takes "
-                                       "its name in the bucket", engine.vault->id, file->id);
+        log::Registry::storage()->info("[Trash] Vault {}: the content of trash entry {} came to this server: another content takes "
+                                       "its place in the bucket", id, file->id);
     }
 }
 

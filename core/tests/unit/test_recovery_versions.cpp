@@ -25,6 +25,7 @@
 #include "fs/model/file/Trashed.hpp"
 #include "fs/ops/file.hpp"
 #include "fuse/WorkingCopies.hpp"
+#include "ops/Trash.hpp"
 #include "recovery/Store.hpp"
 #include "recovery/local/Backlog.hpp"
 #include "recovery/local/Versions.hpp"
@@ -343,6 +344,7 @@ TEST_F(RecoveryVersionsTest, RenameCopyAndKeyRotationKeepNoVersion) {
 
 TEST_F(RecoveryVersionsTest, VersioningOffKeepsNothingAndCostsNoQueryPerWrite) {
     const auto engine = localVault(std::nullopt);
+    (void)ops::trash::setKeep(superUser, engine->vault->id, 0, true);   // (what is replaced goes there else)
     write(engine, "/off.txt", "one");
     write(engine, "/off.txt", "two");   // the first overwrite loads (and caches) the policy
     const auto loads = versions::counters().policy_loads;

@@ -3,6 +3,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "db/Rows.hpp"
 #include "db/Transactions.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include "db/query/fs/Directory.hpp"
 #include "db/query/mirror/Log.hpp"
 #include "fs/model/File.hpp"
@@ -47,7 +48,8 @@ std::vector<Trash::Row> Trash::waitingAt(const uint32_t vaultId, const std::stri
 std::vector<Trash::Row> Trash::unfinishedAt(const uint32_t vaultId, const std::string& path) {
     return Transactions::read("Trash::unfinishedAt", [&](pqxx::transaction_base& txn) {
         return sharedRows<trash_detail::Trashed>(txn.exec("SELECT t.* FROM files_trashed t WHERE t.vault_id = $1 AND t.path = $2 "
-                                            "AND t.deleted_at IS NULL ORDER BY t.id DESC", pqxx::params{vaultId, path}));
+                                            "AND t.deleted_at IS NULL AND t.content_of IS NULL ORDER BY t.id DESC",
+                                            pqxx::params{vaultId, path}));
     });
 }
 
@@ -137,6 +139,29 @@ std::vector<uint32_t> Trash::empty(pqxx::work& txn, const std::vector<uint32_t>&
                    [](const pqxx::row_ref r) { return r[0].as<uint32_t>(); });
 }
 
+void Trash::addContent(pqxx::work& txn, const Content& c) {
+    const auto iv = c.sealed ? std::make_optional(c.sealed->first) : std::nullopt;
+    const auto version = c.sealed ? std::make_optional(c.sealed->second) : std::nullopt;
+    txn.exec(pqxx::prepped{"add_replaced_content"},
+             pqxx::params{c.file_id, c.user, c.blob_id, std::string(c.cause), c.by_program, iv, version});
+}
+
+std::vector<Trash::Row> Trash::contentInBucketOnly(const uint32_t vaultId, const vh::crypto::id::ObjectUid& fileUid) {
+    return Transactions::read("Trash::contentInBucketOnly", [&](pqxx::transaction_base& txn) {
+        return sharedRows<trash_detail::Trashed>(
+            txn.exec(fmt::format("SELECT t.* FROM files_trashed t WHERE t.vault_id = $1 AND t.content_of = $2::uuid "
+                                 "AND t.blob_id IS NULL AND t.size_bytes > 0 AND {} ORDER BY t.id DESC", trash_detail::kWaits),
+                     pqxx::params{vaultId, vh::crypto::id::toUuid(fileUid)}));
+    });
+}
+
+void Trash::finishContent(const uint32_t vaultId) {
+    Transactions::exec("Trash::finishContent", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed SET deleted_at = NOW() WHERE vault_id = $1 AND content_of IS NOT NULL "
+                 "AND emptied_at IS NOT NULL AND deleted_at IS NULL AND blob_id IS NULL", pqxx::params{vaultId});
+    });
+}
+
 std::vector<int64_t> Trash::releaseBlobs(const std::vector<uint32_t>& ids) {
     if (ids.empty()) return {};
     return Transactions::exec("Trash::releaseBlobs", [&](pqxx::work& txn) {
@@ -213,7 +238,15 @@ std::optional<unsigned int> Trash::bringBack(pqxx::work& txn, const trash_detail
     Directory::addToAncestorStats(txn, place.parent_id, static_cast<int64_t>(row.size_bytes), 1, 0);
     // After the live row is there: that makes it a restore in the replication log (migration 160), not a purge.
     txn.exec("UPDATE files_trashed SET deleted_at = NOW() WHERE id = $1", pqxx::params{row.id});
+    if (place.facts) ContentFacts::put(txn, row.vault_id, *place.facts);
     return id;
+}
+
+bool Trash::finishRestored(const uint32_t id) {
+    return Transactions::exec("Trash::finishRestored", [&](pqxx::work& txn) {
+        return txn.exec(fmt::format("UPDATE files_trashed t SET deleted_at = NOW() WHERE t.id = $1 AND {}", trash_detail::kWaits),
+                        pqxx::params{id}).affected_rows() > 0;
+    });
 }
 
 std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) {

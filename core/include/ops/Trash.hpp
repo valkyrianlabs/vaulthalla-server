@@ -52,6 +52,9 @@ struct Item {
     std::string cause{};                            // deleted | replaced | sync
     std::optional<int64_t> seconds_left{};          // none: this server doesn't end it (another one's vault)
     bool name_in_use{false};                        // it comes back beside the file that has its name now
+    // Not a file, but what a file held until it was replaced: where that file is now, which can have it back.
+    bool earlier_content{false};
+    std::optional<std::string> file{};
     // Where its content is: here (free) | bucket | archived | gone.
     std::string content{};
     std::optional<std::string> bucket{};
@@ -80,6 +83,7 @@ struct RestoreReport {
         uint32_t id{};
         std::string path{};                         // where it was
         std::optional<std::string> restored_to{};
+        bool in_place{false};
         std::optional<std::string> archived{};      // its content is back only after a restore in the bucket: the class
         std::optional<std::string> error{};
     };
@@ -89,7 +93,10 @@ struct RestoreReport {
 };
 // Throws NotFound when an id isn't in the trash or the caller may not see it. Whatever goes wrong with one file is in its
 // line, and the others go on.
-RestoreReport restore(const Actor& actor, uint32_t vaultId, const std::vector<uint32_t>& ids);
+//
+// `inPlace`: replaced content goes back into its file (Overwrite there), and what the file holds now goes to the trash. Else,
+// and when that file is gone, it comes back as a file beside it.
+RestoreReport restore(const Actor& actor, uint32_t vaultId, const std::vector<uint32_t>& ids, bool inPlace = false);
 
 struct EmptyAsk {
     std::vector<uint32_t> ids{};                    // empty with `all`: everything the caller may delete

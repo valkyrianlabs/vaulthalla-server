@@ -405,6 +405,7 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.entry.rename", &handler::fs::Storage::rename);
     r->registerPayload("fs.entry.copy", &handler::fs::Storage::copy);
     r->registerPayload("fs.entry.duplicate.check", &handler::fs::Storage::checkDuplicate);
+    r->registerPayload("fs.replace.check", &handler::fs::Storage::checkReplace);
     r->registerPayload("fs.keep.set", &handler::fs::Local::keepSet);
     r->registerPayload("fs.keep.clear", &handler::fs::Local::keepClear);
     r->registerPayload("fs.keep.show", &handler::fs::Local::keepShow);

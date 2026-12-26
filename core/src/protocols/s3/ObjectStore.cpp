@@ -492,7 +492,7 @@ BucketEmptyResult ObjectStore::bucketIsEmpty(const ResolvedBucket& bucket) const
             "       (SELECT COUNT(*) FROM fs_entry e JOIN files f ON f.fs_entry_id = e.id "
             "         WHERE e.vault_id = $1 AND e.path <> '/'), "
             "       (SELECT COUNT(DISTINCT object_key) FROM remote_object_index WHERE vault_id = $1), "
-            "       (SELECT COUNT(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL)",
+            "       (SELECT COUNT(*) FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL AND content_of IS NULL)",
             pqxx::params{bucket.vault_id}).one_row();
         BucketEmptyResult out;
         out.gateway_objects = row[0].as<uint64_t>();

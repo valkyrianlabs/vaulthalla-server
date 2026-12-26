@@ -45,13 +45,15 @@ std::shared_ptr<CommandUsage> restore(const std::weak_ptr<CommandUsage>& parent)
     cmd->aliases = {"restore", "undelete"};
     cmd->effect = CommandEffect::Write;
     cmd->description = "Put files back where they were. Folders that are gone are made again. When another file has the name "
-                       "by now, the restored one comes back beside it as \"name (restored)\". Nothing is ever replaced. "
+                       "by now, the restored one comes back beside it as \"name (restored)\". So does the earlier content of a "
+                       "file that was replaced; with --in-place the file gets it back, and what it holds now goes to the trash. "
                        "Exit status 1 when a file could not be restored.";
     cmd->positionals = {vaultPos, idPos};
     cmd->optional = {owner};
-    cmd->optional_flags = {jsonOut};
+    cmd->optional_flags = {Flag::Alias("in_place", "Put replaced content back into its file", "in-place"), jsonOut};
     cmd->examples = {{"vh trash restore photos 118", "Bring back the file with id 118."},
-                     {"vh trash restore 42 118 119 124", "Bring back three files of vault 42."}};
+                     {"vh trash restore 42 118 119 124", "Bring back three files of vault 42."},
+                     {"vh trash restore photos 131 --in-place", "Undo a replacement: the file has its earlier content again."}};
     return cmd;
 }
 

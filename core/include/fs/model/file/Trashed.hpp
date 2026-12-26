@@ -26,6 +26,10 @@ struct Trashed {
     uint64_t size_bytes{};
     // files_trashed.object_uid: the file's uid, kept while it is in the trash (its o/<uid> object under opaque_v1).
     std::optional<crypto::id::ObjectUid> object_uid{};
+    // Not a file, but what the file with this uid held until it was replaced (migration 210). It has no object_uid.
+    std::optional<crypto::id::ObjectUid> content_of{};
+    // The uid its content is stored under in an opaque_v1 bucket.
+    [[nodiscard]] const std::optional<crypto::id::ObjectUid>& storedUid() const { return content_of ? content_of : object_uid; }
 
     // Its wait (migration 209).
     std::time_t held_since{};                  // its time runs from here

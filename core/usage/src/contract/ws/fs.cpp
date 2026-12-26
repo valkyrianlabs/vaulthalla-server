@@ -156,6 +156,30 @@ std::vector<WsCommandUsage> fsCommands() {
         .client_timeout = 30s,
     });
 
+    out.push_back({
+        .command = "fs.replace.check",
+        .description = "Before files are uploaded into a folder: which names are taken, whether the caller may replace what is "
+                       "there, and what is known of both contents, so that a person can be asked once whether to replace it, keep "
+                       "both or leave it. Nothing changes. Where `comparable` is true, ask again with the file's digest: `same` "
+                       "then says that its content is what is there now, or was there earlier. Replace with if_match: "
+                       "content_version (and confirmed: true, when a person was asked) in POST /upload/sessions; keep both with "
+                       "free_name.",
+        .payload = {vaultId(), vaultPath("path").desc("The folder."),
+                    objectArray("files", "",
+                                {str("name").desc("Below the folder, with \"/\" for a folder of a dropped folder."),
+                                 uinteger("size_bytes"),
+                                 uinteger("modified_at").opt().nullable().desc("The file's own modification date, in seconds since 1970."),
+                                 str("digest").opt().nullable().desc("BLAKE2b-256 of its content, 64 lower-case hex digits.")})
+                        .gen(gen::constant(R"([{"name":"report.pdf","size_bytes":1024}])"))
+                        .desc("At most 1000.")},
+        .response = {objectArray("files", "ReplaceCheck"),
+                     str("kept").oneOf({"version", "trash", "nothing"})
+                         .desc("What becomes of content that is replaced: kept as a version, in the trash, or gone."),
+                     uinteger("kept_seconds").desc("trash: for how long.")},
+        .refusal_codes = {"unauthorized", "denied", "not_found", "invalid"},
+        .client_timeout = 60s,
+    });
+
     const auto localRefusals = [](std::vector<std::string> more) {
         std::vector<std::string> out{"unauthorized", "denied", "not_found", "invalid"};
         out.insert(out.end(), more.begin(), more.end());

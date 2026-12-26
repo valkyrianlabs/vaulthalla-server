@@ -673,7 +673,8 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
 void Local::removeTrashedFiles() {
     // A file waits in the trash for the vault's time, here and in every bucket: only what has ended goes.
     vh::trash::expire(*engine);
-    const auto files = db::query::fs::Trash::emptied(engine->vault->id);
+    auto files = db::query::fs::Trash::emptied(engine->vault->id);
+    std::erase_if(files, [](const auto& f) { return f->content_of.has_value(); });   // nothing of it is anywhere else
     if (files.empty()) return;
 
     if (engine->type() == StorageType::Cloud) {

@@ -39,7 +39,8 @@ json Trash::list(const json& payload, const std::shared_ptr<Session>& session) t
 json Trash::restore(const json& payload, const std::shared_ptr<Session>& session) try {
     namespace d = trash_payload;
     return {{"result", vh::ops::trash::toJson(vh::ops::trash::restore(session->user, d::vault(payload),
-                                                                      payload.at("ids").get<std::vector<uint32_t>>()))}};
+                                                                      payload.at("ids").get<std::vector<uint32_t>>(),
+                                                                      d::field<bool>(payload, "in_place").value_or(false)))}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

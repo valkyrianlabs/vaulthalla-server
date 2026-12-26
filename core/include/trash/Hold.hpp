@@ -3,6 +3,7 @@
 #include "fs/Fwd.hpp"
 #include "recovery/Store.hpp"
 #include "storage/Fwd.hpp"
+#include "vault/Fwd.hpp"
 
 #include <pqxx/transaction>
 
@@ -11,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The trash (design: .claude/context/trash.md): what a delete or a replacement takes away stays for a set time, with its
@@ -70,6 +72,42 @@ private:
     bool resealed_{false};                   // it lay on this disk unsealed (older builds): sealed for the store
     bool ends_{false};                       // a staging file
     bool copy_{false};                       // of another server's vault: that one's log says what ends
+    std::vector<uint32_t> superseded_;
+};
+
+// What a file holds, before another content takes its place. The file goes on; what it held waits as a row of its own.
+// recovery::local::versions::retain, which every writer calls, uses it where local versioning doesn't keep the content.
+class Replaced {
+public:
+    struct Why {
+        std::optional<uint32_t> user{};
+        bool sync{false};                    // sync brought the new content, not anybody here
+        bool asked{false};                   // a person was asked, or restored something: never thinned (Trash::thin)
+        const vault::facts::Facts* next{};   // of the new content, if known: nothing is kept when it is the same
+    };
+    // Nothing (active() false): the vault has no trash or is another server's, or there is no content that would be lost.
+    // Throws when it can't be kept: the write must not go on.
+    [[nodiscard]] static Replaced stage(const storage::Engine& engine, const fs::model::File& prior, const Why& why);
+    Replaced(Replaced&&) noexcept = default;
+    Replaced& operator=(Replaced&&) = delete;
+    Replaced(const Replaced&) = delete;
+    Replaced& operator=(const Replaced&) = delete;
+    ~Replaced() = default;                   // unfinished: the staged bytes go, the file stays as it is
+
+    [[nodiscard]] bool active() const { return file_ != 0; }
+    void attach(pqxx::work& txn);            // before the file's rows change
+    void committed() noexcept;
+    void abort() noexcept;
+
+private:
+    Replaced() = default;
+    uint32_t file_{};
+    std::string path_;
+    recovery::store::VaultRef vault_{};
+    std::optional<recovery::store::Capture> capture_;
+    std::optional<std::pair<std::string, unsigned int>> resealed_;
+    std::optional<uint32_t> user_;
+    bool sync_{false}, thin_{true};
     std::vector<uint32_t> superseded_;
 };
 

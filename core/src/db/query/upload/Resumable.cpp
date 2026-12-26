@@ -42,6 +42,8 @@ FileRow fileFromRow(const pqxx::row_ref row) {
     f.mime_type = nullableField<std::string>(row["mime_type"]);
     f.precondition = row["precondition"].as<std::string>();
     f.expected_source_id = nullableField<std::string>(row["expected_source_id"]);
+    if (const auto at = nullableField<int64_t>(row["source_modified_at"])) f.source_modified_at = static_cast<std::time_t>(*at);
+    f.confirmed = row["confirmed"].as<bool>();
     f.encryption_iv = row["encryption_iv"].as<std::string>();
     f.key_version = row["key_version"].as<uint32_t>();
     f.state = row["state"].as<std::string>();
@@ -66,11 +68,13 @@ void Resumable::create(const SessionRow& s, const std::vector<FileRow>& files) {
         for (const auto& f : files)
             txn.exec("INSERT INTO upload_session_file (upload_id, file_id, ordinal, path, display_path, size_bytes, "
                      "mime_type, precondition, expected_source_id, encryption_iv, key_version, state, sealed_bytes, "
-                     "share_upload_id, share_parent_path) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, "
-                     "$13, $14::uuid, $15)",
+                     "share_upload_id, share_parent_path, source_modified_at, confirmed) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, "
+                     "$9, $10, $11, $12, $13, $14::uuid, $15, to_timestamp($16::double precision), $17)",
                      pqxx::params{f.upload_id, f.file_id, f.ordinal, f.path, f.display_path, signedBytes(f.size_bytes),
                                   f.mime_type, f.precondition, f.expected_source_id, f.encryption_iv, f.key_version,
-                                  f.state, signedBytes(f.sealed_bytes), f.share_upload_id, f.share_parent_path});
+                                  f.state, signedBytes(f.sealed_bytes), f.share_upload_id, f.share_parent_path,
+                                  f.source_modified_at ? std::optional(static_cast<double>(*f.source_modified_at)) : std::nullopt,
+                                  f.confirmed});
     });
 }
 
@@ -169,7 +173,8 @@ std::vector<LoadedSession> Resumable::loadAll() {
         for (const auto row : txn.exec(
                  "SELECT upload_id, file_id, ordinal, path, display_path, size_bytes, mime_type, precondition, "
                  "expected_source_id, encryption_iv, key_version, state, sealed_bytes, error_code, error_message, "
-                 "error_etag, entry_id, share_upload_id::text AS share_upload_id, share_parent_path "
+                 "error_etag, entry_id, share_upload_id::text AS share_upload_id, share_parent_path, "
+                 "extract(epoch FROM source_modified_at)::bigint AS source_modified_at, confirmed "
                  "FROM upload_session_file ORDER BY upload_id, ordinal")) {
             if (const auto it = index.find(row["upload_id"].as<std::string>()); it != index.end())
                 out[it->second].files.push_back(fileFromRow(row));

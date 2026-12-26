@@ -2,6 +2,7 @@
 
 #include "crypto/id/ObjectUid.hpp"
 #include "fs/Fwd.hpp"
+#include "vault/Fwd.hpp"
 
 #include <pqxx/transaction>
 
@@ -11,6 +12,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace vh::db::query::fs {
@@ -24,7 +26,7 @@ public:
 
     [[nodiscard]] static std::vector<Row> waiting(uint32_t vaultId);            // the newest first
     [[nodiscard]] static std::vector<Row> waitingAt(uint32_t vaultId, const std::string& path);   // the newest first
-    [[nodiscard]] static std::vector<Row> unfinishedAt(uint32_t vaultId, const std::string& path);   // waiting or emptied
+    [[nodiscard]] static std::vector<Row> unfinishedAt(uint32_t vaultId, const std::string& path);   // files, waiting or emptied
     [[nodiscard]] static std::vector<Row> emptied(uint32_t vaultId);            // and not gone yet
     [[nodiscard]] static Row get(uint32_t id);                                  // as it is, gone rows too
 
@@ -44,6 +46,22 @@ public:
     // Ends the wait of these; the ones that still waited.
     static std::vector<uint32_t> empty(const std::vector<uint32_t>& ids, Why why);
     static std::vector<uint32_t> empty(pqxx::work& txn, const std::vector<uint32_t>& ids, Why why);
+
+    // What the file `fileId` holds now, as a row of its own (content_of), before its rows say what it holds next. `sealed`:
+    // how the held content is sealed, when that isn't what the file's row says.
+    struct Content {
+        uint32_t file_id{};
+        std::optional<uint32_t> user{};
+        std::optional<int64_t> blob_id{};       // nullopt: only the bucket has it
+        std::string_view cause{"replaced"};     // replaced | sync
+        bool by_program{};
+        std::optional<std::pair<std::string, unsigned int>> sealed{};
+    };
+    static void addContent(pqxx::work& txn, const Content& content);
+    // What the object of this file in a bucket is the only copy of, as nothing has fetched it yet.
+    [[nodiscard]] static std::vector<Row> contentInBucketOnly(uint32_t vaultId, const vh::crypto::id::ObjectUid& fileUid);
+    // Replaced content whose time is over and that is off this disk is gone: no bucket has anything to delete for it.
+    static void finishContent(uint32_t vaultId);
 
     // The content this server holds of rows: taken off them, and returned for recovery::store::removeBlobs.
     static std::vector<int64_t> releaseBlobs(const std::vector<uint32_t>& ids);
@@ -67,9 +85,12 @@ public:
         unsigned int key_version{};
         std::optional<std::string> content_hash;
         unsigned int user_id{};             // who restores it
+        std::shared_ptr<const vh::vault::facts::Facts> facts{};   // when it is sealed again
     };
     [[nodiscard]] static std::optional<unsigned int> bringBack(pqxx::work& txn, const vh::fs::model::file::Trashed& row,
                                                                const Place& place);
+    // Replaced content that is the file's again: its row ends. False: it had ended already.
+    static bool finishRestored(uint32_t id);
 
     // What waits with content here, of one vault or of all that are this server's own, the longest waiting first.
     struct Held {

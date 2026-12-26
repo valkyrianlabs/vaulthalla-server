@@ -178,7 +178,8 @@ WorkingCopyHooks runtimeHooks() {
                                                                           : recovery::local::Reason::Overwrite;
             const auto actor = c.staged->last_modified_by
                 ? std::make_optional(static_cast<uint32_t>(*c.staged->last_modified_by)) : std::nullopt;
-            auto kept = recovery::local::versions::retain(*engineFor(c.prior), c.prior, reason, {.actor = actor});
+            auto kept = recovery::local::versions::retain(*engineFor(c.prior), c.prior, reason,
+                                                          {.actor = actor, .next = c.staged->facts});
             db::Transactions::exec("WorkingCopies::seal", [&](pqxx::work& txn) {
                 kept.attach(txn);
                 db::query::fs::File::updateFile(txn, c.staged);

@@ -52,15 +52,16 @@ void vh::db::Connection::initPreparedFiles() const {
 
     // A file goes to the trash: its row there says all its rows said (migration 209), so a restore brings all of it back.
     // Each: $1 user, $2 backing path, $3 the content this server holds (recovery_blob), $4 cause, $5 a program's work.
-    const auto trashed = [](const std::string& which) {
+    // Where objects lie under their files' names: the one that is there now. The name can be used again.
+    const std::string objectThere =
+        "(SELECT COALESCE(i.etag, 'iv:' || NULLIF(i.encryption_iv, ''), 'hash:' || i.content_hash, '') "
+        " FROM remote_object_index i JOIN s3 ON s3.vault_id = i.vault_id "
+        " WHERE i.vault_id = fs.vault_id AND s3.storage_layout <> 'opaque_v1' "
+        "   AND i.object_key = ltrim(fs.path, '/') ORDER BY i.id LIMIT 1)";
+    const auto trashed = [&](const std::string& which) {
         return "WITH target AS ("
                "  SELECT fs.*, f.size_bytes AS bytes, f.object_uid, f.mime_type, f.content_hash, f.encryption_iv, "
-               "         f.encrypted_with_key_version, "
-               // Where objects lie under their files' names: the one that is there now. The name can be used again.
-               "         (SELECT COALESCE(i.etag, 'iv:' || NULLIF(i.encryption_iv, ''), 'hash:' || i.content_hash, '') "
-               "          FROM remote_object_index i JOIN s3 ON s3.vault_id = i.vault_id "
-               "          WHERE i.vault_id = fs.vault_id AND s3.storage_layout <> 'opaque_v1' "
-               "            AND i.object_key = ltrim(fs.path, '/') ORDER BY i.id LIMIT 1) AS remote_etag "
+               "         f.encrypted_with_key_version, " + objectThere + " AS remote_etag "
                "  FROM fs_entry fs JOIN files f ON f.fs_entry_id = fs.id "
                "  WHERE " + which +
                "), moved AS ("
@@ -79,6 +80,19 @@ void vh::db::Connection::initPreparedFiles() const {
     };
     conn_->prepare("mark_file_trashed", trashed("fs.vault_id = $6 AND fs.path = $7"));
     conn_->prepare("mark_file_trashed_by_id", trashed("fs.id = $6"));
+
+    // What a file holds now, for the trash, as another content is about to take its place (migration 210). No backing path
+    // and no alias: those are the file's, which goes on. $1 file, $2 user, $3 blob, $4 cause, $5 a program's work, $6 and
+    // $7 what the blob is sealed with, when it isn't as the file's row says.
+    conn_->prepare("add_replaced_content",
+                   "INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, trashed_by, "
+                   "    content_of, blob_id, cause, by_program, remote_etag, encryption_iv, encrypted_with_key_version, "
+                   "    content_hash, mime_type, mode, owner_uid, group_gid, created_at, modified_at, created_by, last_modified_by) "
+                   "SELECT fs.vault_id, fs.path, '', '', f.size_bytes, NOW(), $2, f.object_uid, $3, $4, $5, " + objectThere + ", "
+                   "    COALESCE($6, f.encryption_iv), COALESCE($7, f.encrypted_with_key_version), "
+                   "    CASE WHEN $6 IS NULL THEN f.content_hash END, f.mime_type, fs.mode, fs.owner_uid, fs.group_gid, "
+                   "    fs.created_at, fs.updated_at, fs.created_by, fs.last_modified_by "
+                   "FROM fs_entry fs JOIN files f ON f.fs_entry_id = fs.id WHERE fs.id = $1");
 
     // A program saves one file again and again: of the ones it put in the trash under one name, those that waited less than
     // an hour after the one before them go when the next one comes. The first and the last of an hour stay.

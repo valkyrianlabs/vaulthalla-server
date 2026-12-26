@@ -31,13 +31,23 @@ struct Restored {
     bool renamed{false};
     bool only_in_bucket{false};
     std::string archived{};               // and archived there, in this storage class
+    bool in_place{false};                 // the file it was the content of has it again
 };
 
 // Puts the file back where it was, in its folders (made again if they are gone), as the file it was: its object in the
 // buckets is named again and nothing is sent. Content that has to come from a bucket is fetched first (metered; it throws
 // what a read throws). The name is in use: "name (restored).ext". Throws ops::Conflict when the file doesn't wait any more or
 // something that isn't a folder is in the way, ops::Refused "trash_content_gone" when nobody holds its content.
+//
+// Content that was replaced (content_of) comes back as a file of its own, beside the one that has its name.
 [[nodiscard]] Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& file,
                                const std::shared_ptr<rbac::identities::User>& user);
+
+// The file whose content this was, where it is now; null when it is gone, or for a trashed file.
+[[nodiscard]] std::shared_ptr<fs::model::File> fileOf(const fs::model::file::Trashed& content);
+// Replaced content back into that file. What the file holds now goes to the trash instead. Throws like restore, and
+// ops::Conflict when somebody has changed the file meanwhile or it is open.
+[[nodiscard]] Restored putBack(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& content,
+                               const fs::model::File& into, const std::shared_ptr<rbac::identities::User>& user);
 
 }

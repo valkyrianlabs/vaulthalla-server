@@ -1,0 +1,60 @@
+#pragma once
+
+#include "ops/Actor.hpp"
+
+#include <nlohmann/json_fwd.hpp>
+
+#include <cstddef>
+#include <cstdint>
+#include <ctime>
+#include <optional>
+#include <string>
+#include <vector>
+
+// Before files are uploaded: which names are taken, and what is known of what is there, so that a person can be asked once
+// whether to replace it, keep both, or leave it. ws fs.replace.check; the console and Desktop ask with it.
+//
+// Read only. Who: Lookup says what is there, Overwrite whether the caller may replace it, and only Read lets a content be
+// compared (whoever may not read a file must not be able to test guesses at it).
+namespace vh::ops::replace {
+
+inline constexpr std::size_t kMaxFiles = 1000;
+
+struct Asked {
+    std::string name;                             // below the folder; it may have folders of its own (a dropped folder)
+    uint64_t size_bytes{};
+    std::optional<std::time_t> modified_at{};     // the file's own date where it comes from
+    std::optional<std::string> digest{};          // BLAKE2b-256 of its content, hex. Only asked for when `comparable`
+};
+
+struct Answer {
+    std::string name;
+    std::string there{};                          // nothing | file | folder | other
+    // Of a file that is there:
+    std::string content_version{};                // what the upload has to replace (if_match)
+    uint64_t size_bytes{};
+    std::time_t stored_at{};                      // when it was stored or changed here
+    std::optional<std::time_t> modified_at{};     // its own date, if the client that sent it said
+    bool may_replace{false};
+    std::optional<std::string> refusal{};         // why not
+    bool comparable{false};                       // a digest can tell more: a content of this size was or is there
+    std::string same{};                           // "" (not known to be) | now | earlier
+    std::optional<std::time_t> same_since{};      // earlier: when that content was stored
+    bool older{false};                            // its own date is before the own date of what is there
+    std::string free_name{};                      // to keep both: not taken, nor given to another file of this call
+};
+
+struct Report {
+    std::vector<Answer> files;
+    // What becomes of a content that is replaced now: "version" (local versioning keeps it), "trash" (for kept_seconds), or
+    // "nothing" (the vault's trash is off).
+    std::string kept{};
+    int64_t kept_seconds{};
+};
+
+[[nodiscard]] Report check(const Actor& actor, uint32_t vaultId, const std::string& folder,
+                           const std::vector<Asked>& files);
+
+[[nodiscard]] nlohmann::json toJson(const Report& report);
+
+}

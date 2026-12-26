@@ -47,6 +47,7 @@ Trashed::Trashed(pqxx::row_ref row)
       created_by(try_get<unsigned int>(row, "created_by")),
       last_modified_by(try_get<unsigned int>(row, "last_modified_by")) {
     if (const auto uid = try_get<std::string>(row, "object_uid")) object_uid = vh::crypto::id::fromUuid(*uid);
+    if (const auto uid = try_get<std::string>(row, "content_of")) content_of = vh::crypto::id::fromUuid(*uid);
 }
 
 std::shared_ptr<vh::fs::model::File> Trashed::asFile() const {
@@ -55,7 +56,7 @@ std::shared_ptr<vh::fs::model::File> Trashed::asFile() const {
     f->path = path;
     f->name = path.filename().string();
     f->size_bytes = size_bytes;
-    f->object_uid = object_uid;
+    f->object_uid = storedUid();
     f->encryption_iv = encryption_iv.value_or("");
     f->encrypted_with_key_version = encrypted_with_key_version;
     f->content_hash = content_hash;

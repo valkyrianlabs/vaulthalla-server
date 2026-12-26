@@ -39,6 +39,7 @@
 #include "trash/Hold.hpp"
 #include "trash/Purge.hpp"
 #include "vault/Content.hpp"
+#include "vault/Facts.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "db/query/fs/AssignedUid.hpp"
 #include "db/query/mirror/Contents.hpp"
@@ -712,12 +713,14 @@ int Filesystem::copyImpl(const CopyContext& ctx, const bool checkOnly) {
                 auto copy = std::make_shared<File>(*current);
                 copy->object_uid = crypto::id::newObjectUid();
                 const auto key = em->currentKey();
+                vault::facts::Hash hash;
                 copy->encryption_iv = vault::content::resealFile(
                     current->backing_path,
                     {.vaultUid = em->vaultUid(), .generation = current->encryption_iv,
                      .keyVersion = current->encrypted_with_key_version, .objectUid = current->object_uid},
                     *em->historicalKeySnapshot(current->encrypted_with_key_version), item.backing, *key.key,
-                    key.version, *copy->object_uid);
+                    key.version, *copy->object_uid, &hash);
+                copy->facts = vault::facts::known(*key.key, copy->encryption_iv, hash.digest(), current->encryption_iv);
                 copy->encrypted_with_key_version = key.version;
                 copy->content_hash = crypto::hash::blake2b(item.backing);
                 item.content = copy;
@@ -1000,6 +1003,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
                 staged->encryption_iv = sealed.encryption_iv;
                 staged->encrypted_with_key_version = sealed.key_version;
                 staged->size_bytes = sealed.plaintext_size;
+                staged->facts = sealed.facts;
                 staged->mime_type = sealed.mime_type ? *sealed.mime_type : inferMimeTypeFromPath(ctx.path);
             } else if (ctx.source) {
                 const auto plaintextSize = ctx.source->size;
@@ -1030,6 +1034,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
             fsyncDirectory(entry->backing_path.parent_path());
 
             staged->content_hash = sealedHash ? *sealedHash : hash::blake2b(sidecar);
+            staged->facts = vault::facts::dated(staged->facts, staged->encryption_iv, ctx.source_modified_at);
             staged->last_modified_by = userIdFor(ctx.user);
             staged->updated_at = std::time(nullptr);
 
@@ -1037,7 +1042,8 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
             // changes; the rename below never writes that inode again), recorded in the row's transaction.
             auto kept = recovery::local::versions::retain(
                 *engine, *f, ctx.version_reason.value_or(recovery::local::Reason::Overwrite),
-                {.actor = ctx.user ? std::make_optional(ctx.user->id) : std::nullopt});
+                {.actor = ctx.user ? std::make_optional(ctx.user->id) : std::nullopt, .asked = ctx.asked,
+                 .next = staged->facts});
             db::Transactions::exec("Filesystem::createFile overwrite", [&](pqxx::work& txn) {
                 kept.attach(txn);
                 db::query::fs::File::updateFile(txn, staged, ctx.mtime);
@@ -1117,6 +1123,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
             f->encryption_iv = sealed.encryption_iv;
             f->encrypted_with_key_version = sealed.key_version;
             f->size_bytes = sealed.plaintext_size;
+            f->facts = sealed.facts;
             if (sealed.mime_type) f->mime_type = sealed.mime_type;
         });
     } else if (ctx.source && f->size_bytes > 0) {
@@ -1130,6 +1137,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
     }
 
     f->content_hash = sealedHash ? *sealedHash : hash::blake2b(f->backing_path);
+    f->facts = vault::facts::dated(f->facts, f->encryption_iv, ctx.source_modified_at);
 
     if (!std::filesystem::exists(f->backing_path))
         throw std::runtime_error("[Filesystem] Failed to create real file at: " + f->backing_path.string());
@@ -1592,7 +1600,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
             replacedLock = std::unique_lock(contentWriteMutex(replaced->id));
             const auto current = db::query::fs::File::getFileById(replaced->id);
             if (!current) throw RenameAborted(-ENOENT, "the destination is gone: " + newPath.string());
-            keptReplaced.emplace(recovery::local::versions::retain(
+            keptReplaced.emplace(recovery::local::versions::asVersion(
                 *engine, *current, recovery::local::Reason::Overwrite,
                 {.actor = user ? std::make_optional(user->id) : std::nullopt}));
             heldReplaced.emplace(vh::trash::Hold::stage(*engine, *current));

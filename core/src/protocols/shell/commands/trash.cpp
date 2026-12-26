@@ -76,12 +76,13 @@ std::string contentText(const tr::Item& i, const std::string& currency) {
 std::string format(const tr::Listing& l) {
     if (l.items.empty()) return "The trash is empty.\n" + format(l.keep);
     Table table({{"ID", Align::Right}, {"SIZE", Align::Right}, {"DELETED", Align::Left}, {"TIME LEFT", Align::Left},
-                 {"BY", Align::Left}, {"CONTENT", Align::Left}, {"PATH", Align::Left}}, term_width());
+                 {"BY", Align::Left}, {"CONTENT", Align::Left}, {"WHAT", Align::Left}, {"PATH", Align::Left}}, term_width());
     std::vector<std::string> notes;
     for (const auto& i : l.items) {
         table.add_row({std::to_string(i.id), vh::fs::ops::bytesToSize(i.size_bytes), vh::db::encoding::timestampToString(i.trashed_at),
                        i.seconds_left ? timeText(*i.seconds_left) : "-",
-                       i.trashed_by.value_or(i.cause == "sync" ? "sync" : "-"), contentText(i, l.currency), i.path});
+                       i.trashed_by.value_or(i.cause == "sync" ? "sync" : "-"), contentText(i, l.currency),
+                       i.earlier_content ? "old content" : "file", i.path});
         for (const auto& c : i.conditions)
             if (std::ranges::find(notes, c) == notes.end()) notes.push_back(c);
     }
@@ -101,6 +102,7 @@ std::string format(const tr::RestoreReport& r) {
     std::string out;
     for (const auto& f : r.files) {
         if (f.error) out += "Not restored: " + f.path + ": " + *f.error + "\n";
+        else if (f.in_place) out += *f.restored_to + " has its earlier content again. What it held until now is in the trash.\n";
         else if (*f.restored_to != f.path) out += "Restored " + f.path + " as " + *f.restored_to + ", as another file has its name.\n";
         else out += "Restored " + f.path + "\n";
         if (f.archived)
@@ -142,13 +144,13 @@ CommandResult list(const CommandCall& call) {
 CommandResult restore(const CommandCall& call) {
     const auto usage = resolveUsage({"trash", "restore"});
     if (call.positionals.size() < 2) return invalid("trash restore: expected <vault> <id>…");
-    const bool json = hasFlag(call, "json");
+    const bool json = hasFlag(call, "json"), inPlace = hasFlag(call, "in-place");
     try {
         const auto vaultId = recovery_cli::vaultIdFrom(call, usage, "trash restore");
         auto left = idsFrom(call, 1);
         tr::RestoreReport all;
         while (!left.empty()) {
-            auto part = tr::restore(call.user, vaultId, left);
+            auto part = tr::restore(call.user, vaultId, left, inPlace);
             left = std::move(part.left);
             all.restored += part.restored;
             all.failed += part.failed;

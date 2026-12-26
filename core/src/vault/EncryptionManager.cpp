@@ -4,6 +4,7 @@
 #include "mirror/rotate/Rotate.hpp"
 #include "mirror/start/Guard.hpp"
 #include "vault/Content.hpp"
+#include "vault/Facts.hpp"
 #include "crypto/SecretBytes.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "vault/model/Vault.hpp"
@@ -393,8 +394,10 @@ std::vector<uint8_t> EncryptionManager::rotateDecryptEncrypt(const std::vector<u
             throw std::runtime_error("Encrypted data size mismatch after key rotation");
         }
 
+        const auto before = f->encryption_iv;
         f->encryption_iv = std::move(sealed.generation);
         f->encrypted_with_key_version = version;
+        f->facts = facts::known(*newKey, f->encryption_iv, facts::digestOf(decrypted.bytes), before);
         auto encrypted = std::move(sealed.bytes);
 
         return encrypted;
@@ -410,6 +413,7 @@ std::vector<uint8_t> EncryptionManager::encrypt(const std::vector<uint8_t>& plai
     auto sealed = content::sealBuffer(plaintext, *key, version, vaultUid_, objectUidFor(f));
     f->encryption_iv = std::move(sealed.generation);
     f->encrypted_with_key_version = version;
+    f->facts = facts::known(*key, f->encryption_iv, facts::digestOf(plaintext));
     return std::move(sealed.bytes);
 }
 
@@ -419,8 +423,10 @@ void EncryptionManager::encryptToFile(
     const std::shared_ptr<File>& f) const {
     if (!f) throw std::invalid_argument("Cannot encrypt file without file metadata");
     const auto [key, version] = currentKey();
-    f->encryption_iv = content::sealSourceToFile(source, ciphertextPath, *key, version, vaultUid_, objectUidFor(f));
+    facts::Hash hash;
+    f->encryption_iv = content::sealSourceToFile(source, ciphertextPath, *key, version, vaultUid_, objectUidFor(f), &hash);
     f->encrypted_with_key_version = version;
+    f->facts = facts::known(*key, f->encryption_iv, hash.digest());
 }
 
 void EncryptionManager::encryptFileToFile(
@@ -592,10 +598,12 @@ void EncryptionManager::resealFileToCurrent(const std::filesystem::path& src, co
 
     const auto oldKey = historicalKeySnapshot(srcKeyVersion);
     const auto [newKey, version] = currentKey();
+    facts::Hash hash;
     f->encryption_iv = content::resealFile(
         src, {.vaultUid = vaultUid_, .generation = srcGeneration, .keyVersion = srcKeyVersion}, *oldKey, dst, *newKey,
-        version, objectUidFor(f));
+        version, objectUidFor(f), &hash);
     f->encrypted_with_key_version = version;
+    f->facts = facts::known(*newKey, f->encryption_iv, hash.digest(), srcGeneration);
 }
 
 std::vector<uint8_t> EncryptionManager::resealToCurrent(const std::vector<uint8_t>& ciphertext,
@@ -617,6 +625,7 @@ std::vector<uint8_t> EncryptionManager::resealToCurrent(const std::vector<uint8_
     auto sealed = content::sealBuffer(plain.bytes, *newKey, version, vaultUid_, objectUidFor(f));
     f->encryption_iv = std::move(sealed.generation);
     f->encrypted_with_key_version = version;
+    f->facts = facts::known(*newKey, f->encryption_iv, facts::digestOf(plain.bytes), srcGeneration);
     return std::move(sealed.bytes);
 }
 

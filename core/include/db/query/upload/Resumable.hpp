@@ -31,6 +31,8 @@ struct FileRow {
     std::optional<std::string> mime_type;
     std::string precondition;               // reject | create_only | if_match
     std::optional<std::string> expected_source_id;
+    std::optional<std::time_t> source_modified_at{};   // the client's date of the file
+    bool confirmed{false};                  // if_match: a person was asked before it replaces the file
     std::string encryption_iv;              // base64; "" for an empty file
     uint32_t key_version{};
     std::string state{"receiving"};         // receiving | sealing | committing | committed | failed

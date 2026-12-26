@@ -29,8 +29,9 @@ std::vector<WsCommandUsage> trashCommands() {
                        "file whose name is in use comes back beside it. Needs Write at each old path (Touch for the folders). "
                        "Content that only a bucket has is downloaded first, except where files may stay in the bucket. What "
                        "goes wrong with one file is in its line. After 20 seconds no further file is begun: ask again with "
-                       "the ids in `left`. Refused (read_only) on a vault held here as another server's copy.",
-        .payload = {vaultId(), ids()},
+                       "the ids in `left`. Refused (read_only) on a vault held here as another server's copy. in_place puts "
+                       "replaced content back into its file instead (Overwrite there); what the file holds now goes to the trash.",
+        .payload = {vaultId(), ids(), boolean("in_place").opt()},
         .response = {object("result", "TrashRestoreResult")},
         .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized", "read_only"},
         .client_timeout = 1800s,

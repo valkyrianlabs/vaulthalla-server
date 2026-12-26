@@ -165,7 +165,7 @@ std::string earlyDeletion(const vh::storage::Engine& engine, const std::vector<Q
     if (!cloud) return {};
     std::map<std::string, std::pair<unsigned int, uint64_t>> classes;   // days, files
     for (const auto& row : rows) {
-        if (cloud->opaqueLayout() && !row->object_uid) continue;
+        if (row->content_of || (cloud->opaqueLayout() && !row->object_uid)) continue;
         const auto key = cloud->objectKeyOf(*row);
         for (const auto& remote : cloud->remotes()) {
             const auto indexed = vh::db::query::sync::RemoteObjectIndex::getFile(remote->ref(), key);
@@ -258,18 +258,21 @@ Listing list(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
     for (const auto& row : page) {
         Item item{.id = row->id, .path = row->path.generic_string(), .name = row->path.filename().string(),
                   .size_bytes = row->size_bytes, .trashed_at = row->trashed_at, .trashed_by = std::nullopt, .cause = row->cause,
-                  .seconds_left = std::nullopt, .name_in_use = gate.exists(row->path.generic_string()), .content = {},
-                  .bucket = {}, .cost = {}, .conditions = {}};
+                  .seconds_left = std::nullopt, .name_in_use = gate.exists(row->path.generic_string()), .earlier_content = row->content_of.has_value(),
+                  .file = {}, .content = {}, .bucket = {}, .cost = {}, .conditions = {}};
         if (const auto it = names.find(static_cast<uint32_t>(row->trashed_by)); it != names.end() && row->cause != "sync") item.trashed_by = it->second;
         if (!out.keep.managed_by)
             item.seconds_left = std::max<int64_t>(0, out.keep.seconds - std::max<int64_t>(0, now - row->held_since));
+        if (const auto file = vh::trash::fileOf(*row); file && gate.allows(file->path.generic_string(), d::Action::Lookup))
+            item.file = file->path.generic_string();
         d::describeSource(item, *engine, *row, out);
         out.items.push_back(std::move(item));
     }
     return out;
 }
 
-RestoreReport restore(const Actor& actor, const uint32_t vaultId, const std::vector<uint32_t>& ids) {
+RestoreReport restore(const Actor& actor, const uint32_t vaultId, const std::vector<uint32_t>& ids,
+                      const bool inPlace) {
     namespace d = trash_detail;
     const auto engine = d::engineFor(actor, vaultId);
     d::Gate gate(actor, engine);
@@ -283,19 +286,25 @@ RestoreReport restore(const Actor& actor, const uint32_t vaultId, const std::vec
             out.left.push_back(row->id);
             continue;
         }
-        RestoreReport::One one{.id = row->id, .path = row->path.generic_string(), .restored_to = {}, .archived = {}, .error = {}};
+        RestoreReport::One one{.id = row->id, .path = row->path.generic_string(), .restored_to = {}, .in_place = false, .archived = {}, .error = {}};
         try {
-            if (!gate.allows(one.path, d::Action::Write)) throw Denied("you may not create " + one.path);
-            for (auto folder = row->path.parent_path(); folder != "/" && !folder.empty() && !gate.exists(folder.generic_string());
+            const auto into = inPlace ? vh::trash::fileOf(*row) : nullptr;
+            if (into) {
+                const auto at = into->path.generic_string();
+                if (!gate.allows(at, d::Action::Lookup) || !gate.allows(at, d::Action::Overwrite))
+                    throw Denied("you may not replace what " + one.path + " holds now");
+            } else if (!gate.allows(one.path, d::Action::Write)) throw Denied("you may not create " + one.path);
+            for (auto folder = row->path.parent_path(); !into && folder != "/" && !folder.empty() && !gate.exists(folder.generic_string());
                  folder = folder.parent_path())
                 if (!gate.allows(folder.generic_string(), d::Action::Touch, true))
                     throw Denied("you may not create the folder " + folder.generic_string());
-            const auto back = vh::trash::restore(engine, *row, actor);
+            const auto back = into ? vh::trash::putBack(engine, *row, *into, actor) : vh::trash::restore(engine, *row, actor);
             one.restored_to = back.path.generic_string();
+            one.in_place = back.in_place;
             if (!back.archived.empty()) one.archived = back.archived;
             ++out.restored;
             vh::audit::record({.action = "trash.restore", .actor_id = actor->id, .actor = actor->name(), .vault_id = vaultId,
-                               .entry_id = back.id, .details = {{"trash_id", row->id}, {"renamed", back.renamed}}},
+                               .entry_id = back.id, .details = {{"trash_id", row->id}, {"renamed", back.renamed}, {"in_place", back.in_place}}},
                               fmt::format("[trash] {} restored trash entry {} of vault {} as entry {}", actor->name(), row->id,
                                           vaultId, back.id));
         } catch (const std::exception& e) {
@@ -371,7 +380,7 @@ nlohmann::json toJson(const Listing& l) {
         items.push_back({{"id", i.id}, {"path", i.path}, {"name", i.name}, {"size_bytes", i.size_bytes},
                          {"trashed_at", vh::db::encoding::timestampToString(i.trashed_at)}, {"trashed_by", d::orNull(i.trashed_by)},
                          {"cause", i.cause}, {"seconds_left", d::orNull(i.seconds_left)}, {"name_in_use", i.name_in_use},
-                         {"content", i.content}, {"bucket", d::orNull(i.bucket)}, {"cost", d::orNull(i.cost)},
+                         {"earlier_content", i.earlier_content}, {"file", d::orNull(i.file)}, {"content", i.content}, {"bucket", d::orNull(i.bucket)}, {"cost", d::orNull(i.cost)},
                          {"conditions", i.conditions}});
     return {{"keep", toJson(l.keep)}, {"files", l.files}, {"bytes", l.bytes}, {"here_bytes", l.here_bytes},
             {"items", std::move(items)}, {"next", d::orNull(l.next)},
@@ -383,7 +392,7 @@ nlohmann::json toJson(const RestoreReport& r) {
     namespace d = trash_detail;
     auto files = nlohmann::json::array();
     for (const auto& f : r.files)
-        files.push_back({{"id", f.id}, {"path", f.path}, {"restored_to", d::orNull(f.restored_to)},
+        files.push_back({{"id", f.id}, {"path", f.path}, {"restored_to", d::orNull(f.restored_to)}, {"in_place", f.in_place},
                          {"archived", d::orNull(f.archived)}, {"error", d::orNull(f.error)}});
     return {{"files", std::move(files)}, {"restored", r.restored}, {"failed", r.failed}, {"left", r.left}};
 }

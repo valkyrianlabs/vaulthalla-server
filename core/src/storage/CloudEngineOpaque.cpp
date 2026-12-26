@@ -68,9 +68,9 @@ std::string CloudEngine::objectKeyOf(const vh::fs::model::File& f) const {
 
 std::string CloudEngine::objectKeyOf(const vh::fs::model::file::Trashed& f) const {
     if (!opaqueLayout()) return vh::fs::model::stripLeadingSlash(vh::fs::model::makeAbsolute(f.path)).string();
-    if (!f.object_uid)
+    if (!f.storedUid())
         throw std::runtime_error(fmt::format("[CloudStorageEngine] trashed file {} has no object uid", f.id));
-    return vl::vaultfmt::keys::contentKey(*f.object_uid);
+    return vl::vaultfmt::keys::contentKey(*f.storedUid());
 }
 
 std::string CloudEngine::objectKeyForPath(const std::filesystem::path& rel_path) const {

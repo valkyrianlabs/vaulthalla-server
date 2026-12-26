@@ -40,10 +40,11 @@ void freeContent(const recovery::store::VaultRef& vault, const std::vector<uint3
 [[nodiscard]] bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote& remote,
                                      const fs::model::file::Trashed& file, const std::string& key);
 
-// Before the file at `path` is written over in a bucket that names objects after files: the content of trashed files that
-// is only in that object comes to this server first. Throws what a read throws (archived, over the budget, no room): the
+// Before the file is sent to a bucket: content in the trash that is only in the object it takes the place of comes to this
+// server first. That is what the file itself held before (its object was never fetched), and where objects lie under their
+// files' names, what another file of its name left there. Throws what a read throws (archived, over the budget, no room): the
 // upload waits then, and says why.
-void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const std::string& path);
+void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const fs::model::File& file);
 
 // Room on the engine's disk, or in its quota: frees what the trash keeps until `needed` bytes are free, but only when that
 // is enough for them. First the copies here of what a bucket holds readable and proven (those files still wait), then the

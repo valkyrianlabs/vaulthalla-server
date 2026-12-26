@@ -25,7 +25,7 @@ const shot = async (page: Page, name: string) => {
 
 const item = (id: number, path: string, over: Record<string, unknown> = {}) => ({
   id, path, name: path.split('/').at(-1), size_bytes: 2_400_000, trashed_at: iso(2 * HOUR), trashed_by: 'ann', cause: 'deleted',
-  seconds_left: 22 * HOUR, name_in_use: false, content: 'here', bucket: null, cost: null, conditions: [], ...over,
+  seconds_left: 22 * HOUR, name_in_use: false, earlier_content: false, file: null as string | null, content: 'here', bucket: null, cost: null, conditions: [], ...over,
 })
 type Item = ReturnType<typeof item>
 
@@ -78,7 +78,8 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
           data: {
             result: {
               files: back.map(i => ({
-                id: i.id, path: i.path, restored_to: i.name_in_use ? i.path.replace(/(\.\w+)$/, ' (restored)$1') : i.path,
+                id: i.id, path: i.path, in_place: Boolean(p.in_place && i.file),
+                restored_to: p.in_place && i.file ? i.file : i.name_in_use ? i.path.replace(/(\.\w+)$/, ' (restored)$1') : i.path,
                 archived: i.content === 'archived' ? 'DEEP_ARCHIVE' : null, error: null,
               })),
               restored: back.length, failed: 0, left: [],
@@ -150,6 +151,26 @@ test('one file is restored, and says so when it came back under another name', a
   await expect(page.getByText('/Taxes/2025.xlsx came back as /Taxes/2025 (restored).xlsx')).toBeVisible()
   await expect(row(page, '2025.xlsx')).toHaveCount(0)
   expect(sent.find(f => f.command === 'trash.restore')?.payload).toEqual({ vault_id: 5, ids: [30] })
+})
+
+test('what a file held before goes back into it, or beside it', async ({ page }) => {
+  const s = server([
+    item(41, '/Taxes/2025.xlsx', { cause: 'replaced', earlier_content: true, file: '/Taxes/2025.xlsx', name_in_use: true }),
+    item(40, '/Taxes/2024.xlsx', { cause: 'sync', trashed_by: null, earlier_content: true, file: '/Taxes/Done/2024.xlsx' }),
+  ])
+  const { sent } = await openTrash(page, s)
+  await expect(row(page, '2025.xlsx')).toContainText('What this file held before it was replaced.')
+  await expect(row(page, '2025.xlsx')).toContainText('Replaced by ann')
+  await expect(row(page, '2024.xlsx')).toContainText('The file is now /Taxes/Done/2024.xlsx.')
+  await shot(page, '06-earlier')
+  await row(page, '2024.xlsx').getByRole('button', { name: 'Put back' }).click()
+  await expect(page.getByText('/Taxes/Done/2024.xlsx has its earlier content again')).toBeVisible()
+  await row(page, '2025.xlsx').getByRole('button', { name: 'Restore beside it' }).click()
+  await expect(page.getByText('came back as /Taxes/2025 (restored).xlsx')).toBeVisible()
+  expect(sent.filter(f => f.command === 'trash.restore').map(f => f.payload)).toEqual([
+    { vault_id: 5, ids: [40], in_place: true },
+    { vault_id: 5, ids: [41] },
+  ])
 })
 
 test('several are deleted for good only after the daemon’s own question', async ({ page }) => {
