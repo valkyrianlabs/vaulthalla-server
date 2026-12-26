@@ -3,6 +3,7 @@
 // still renders (grouped by its first segments, labelled from its name), so new core permissions never disappear.
 
 import type { PermissionRecord } from '@/features/access/types'
+import { THROUGH_SERVER } from '@/features/packages/name'
 
 export interface PermissionGroupDef {
   prefix: string
@@ -90,6 +91,7 @@ const LEAF_LABELS: Record<string, string> = {
   'share.internal': 'Share with vault members',
   'share.public': 'Share by public link',
   'share.public_with_val': 'Share by verified link',
+  'share.through_server': THROUGH_SERVER,
   'config.view': 'View sync settings',
   'config.edit': 'Edit sync settings',
   'action.trigger': 'Run a sync',

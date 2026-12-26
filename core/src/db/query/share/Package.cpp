@@ -99,7 +99,7 @@ Package::Ptr Package::create(const vh::share::Package& package, const std::vecto
                             .as<std::string>();
         txn.exec(pqxx::prepped{"share_package_insert"},
                  pqxx::params{id, package.recipient, package.sender, package.message, package_detail::lines(package.emails),
-                              package.packed_by, package.published_at.has_value()});
+                              package.packed_by, package.published_at.has_value(), package.front});
         package_detail::writeContents(txn, id, package.packed_by, picks, members);
         return package_detail::load(txn, id);
     });
@@ -121,7 +121,7 @@ Package::Ptr Package::update(const std::string& id, const std::function<void(vh:
                               package_detail::timeText(link.expires_at), package_detail::timeText(link.disabled_at)});
         txn.exec(pqxx::prepped{"share_package_update"},
                  pqxx::params{link.id, package.recipient, package.sender, package.message, package_detail::lines(package.emails),
-                              package.published_at.has_value()});
+                              package.published_at.has_value(), package.front});
         if (picks && members) package_detail::writeContents(txn, link.id, package.packed_by, *picks, *members);
         return package_detail::load(txn, link.id);
     });

@@ -14,7 +14,7 @@ import re
 
 FILE_PERMS = ("preview", "upload", "download", "overwrite", "rename", "delete", "move", "copy")
 DIR_PERMS = ("list", "upload", "download", "touch", "delete", "rename", "move", "copy")
-SHARE_PERMS = ("internal", "public", "public_with_val")
+SHARE_PERMS = ("internal", "public", "public_with_val", "through_server")
 
 
 def _s(prefix: str, *names: str) -> frozenset[str]:
@@ -23,7 +23,7 @@ def _s(prefix: str, *names: str) -> frozenset[str]:
 
 _SH_INT = ("share.internal",)
 _SH_INT_VAL = ("share.internal", "share.public_with_val")
-_SH_ALL = tuple(f"share.{n}" for n in SHARE_PERMS)
+_SH_ALL = ("share.internal", "share.public", "share.public_with_val")
 
 _FILES = {
     "none": _s("files"),
@@ -57,6 +57,9 @@ FS_PRESETS = {
     "editor": _FILES["editor"] | _DIRS["editor"],
     "manager": _FILES["manager"] | _DIRS["manager"],
     "full": _FILES["full"] | _DIRS["full"],
+    # Filesystem::Full with SharePermissions::ThroughServer, which only every right over a vault includes
+    # (role::vault::Base::Full, VaultGlobals::Full).
+    "everything": _FILES["full"] | _DIRS["full"] | {"files.share.through_server", "dirs.share.through_server"},
 }
 
 # Vault role templates (role::Vault::*) -> filesystem preset of their vault::Base.
@@ -68,7 +71,7 @@ VAULT_ROLE_TEMPLATES = {
     "editor": "editor",
     "manager": "manager",
     "power_user": "full",
-    "full": "full",
+    "full": "everything",
     "role_manager": "read_only",
     "sync_operator": "read_only",
 }
@@ -83,8 +86,8 @@ ADMIN_ROLE_GLOBALS = {
     "security_admin": "manager",
     "platform_operator": "full",
     "vault_admin": "full",
-    "admin": "full",
-    "super_admin": "full",
+    "admin": "everything",
+    "super_admin": "everything",
     "key_custodian": "read_only",
 }
 ADMIN_ROLES = tuple(ADMIN_ROLE_GLOBALS)

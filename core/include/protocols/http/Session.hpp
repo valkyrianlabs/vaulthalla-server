@@ -17,6 +17,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace vh::protocols::http {
@@ -86,6 +87,13 @@ private:
     // A linked server's encrypted-mirror object lane (protocols/device/PeerOpaque.hpp).
     bool handle_peer_opaque(HeaderParser& parser);
     bool handle_peer_opaque_put(HeaderParser& parser);
+    // The body of a package a visitor of this server waits for, sent by the linked server that has it.
+    bool handle_peer_package(HeaderParser& parser);
+    // A lane request's body in pieces, straight from the socket: 0 at its end, throwing when the connection fails. The
+    // first piece sends the 100 Continue the client waits for. `silence`: how long the client may send nothing, when that
+    // isn't the listener's own read timeout.
+    [[nodiscard]] std::function<std::size_t(std::span<char>)> pullBody(HeaderParser& parser, const request& req,
+                                                                       std::optional<std::chrono::milliseconds> silence = {});
     bool handle_resumable_part(boost::beast::http::request_parser<boost::beast::http::buffer_body>& parser);
     bool write_response(model::preview::Response&& response, bool headRequest = false);
     bool write_stream(model::preview::StreamResponse&& response);

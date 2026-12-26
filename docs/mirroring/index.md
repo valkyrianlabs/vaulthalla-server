@@ -152,6 +152,10 @@ Mirror a vault again with a server that still holds it, and resolve how the two 
 Keep an encrypted copy of a vault on a linked server that holds no usable keys, and recover from it.
 :::
 
+:::card[Gifts Through A Linked Server]{href="/mirroring/gifts-through-a-server" linkScope="title"}
+Let a linked server with a public address hand out the gifts of a server that nobody can reach from outside.
+:::
+
 :::
 
 Command reference: [vh peer](/cli/peer) and [vh mirror](/cli/mirror).

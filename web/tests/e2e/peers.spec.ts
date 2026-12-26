@@ -144,9 +144,9 @@ const scriptPeers = (page: Page, answer: (frame: Frame) => Answer | undefined, {
     { superAdmin: role },
   )
 
-const confirmStepUp = async (page: Page) => {
+const confirmStepUp = async (page: Page, what = 'Link this server with another server') => {
   const stepUp = page.getByTestId('stepup-dialog')
-  await expect(stepUp).toContainText('Link this server with another server')
+  await expect(stepUp).toContainText(what)
   // Online, armStepUp answers it with the e2e account; offline it is filled here.
   if (OFFLINE) {
     await stepUp.getByTestId('stepup-password').fill('scripted-password')
@@ -244,6 +244,40 @@ test.describe.serial('linked servers', () => {
     await expect(page.getByRole('row', { name: /vps-frankfurt/ })).toHaveCount(0)
     expect(sent.find(f => f.command === 'peer.unlink')?.payload).toEqual({ peer: '3' })
     await expect(page.getByText('Show unlinked (2)')).toBeVisible()
+  })
+
+  test('who hands out whose packages is switched on for a fully trusted server, with a step-up', async ({ page }) => {
+    let packages = { serve_url: null as string | null, send: false, offer_url: null as string | null }
+    let stepped = false
+    const sent = await scriptPeers(page, frame => {
+      if (frame.command === 'peer.list') return { data: { peers: [peer({ packages }), peer({ id: 5, node_id: 'node-p', name: 'prices', api_only: true, spki_sha256: hex('77aa') })] } }
+      if (frame.command === 'auth.stepup.finish') stepped = true
+      if (frame.command === 'peer.packages.set') {
+        if (!stepped) return stepUpFor('peer.packages.set:3:-:send')
+        packages = { serve_url: frame.payload?.serve_url as string | null, send: Boolean(frame.payload?.send), offer_url: 'https://files.example.com' }
+        return { data: { peer: peer({ packages }) } }
+      }
+      return undefined
+    })
+    await page.goto('/linked-servers')
+    await expect(page.getByRole('row', { name: /prices/ }).getByRole('button', { name: 'Gifts' })).toHaveCount(0)
+    const vps = page.getByRole('row', { name: /vps/ })
+    await vps.getByRole('button', { name: 'Gifts' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Gifts through vps' })
+    await dialog.getByRole('switch', { name: 'Let vps hand out gifts of this server' }).click()
+    await expect(dialog.getByText('It has to be switched on there too.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await confirmStepUp(page, 'Change who hands out whose packages with this linked server')
+    await expect(vps.getByRole('button', { name: 'Gifts on' })).toBeVisible()
+    expect(sent.filter(f => f.command === 'peer.packages.set').at(-1)?.payload).toEqual({ peer: '3', serve_url: null, send: true })
+
+    await vps.getByRole('button', { name: 'Gifts on' }).click()
+    await expect(dialog.getByText('It hands them out at https://files.example.com.')).toBeVisible()
+    await dialog.getByRole('switch', { name: 'Hand out gifts of vps here' }).click()
+    await dialog.getByLabel('Public address of this server').fill('https://here.example.com')
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(sent.filter(f => f.command === 'peer.packages.set').at(-1)?.payload).toEqual({ peer: '3', serve_url: 'https://here.example.com', send: true })
   })
 
   test('a refusal shows the server’s words and its code', async ({ page }) => {

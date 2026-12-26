@@ -97,6 +97,9 @@ inline constexpr std::string_view kFeaturePriceArtifact = "price_artifact";
 inline constexpr std::string_view kFeatureIntroductions = "price_introductions";
 inline constexpr std::string_view kFeaturePublishers = "price_publishers";
 inline constexpr std::string_view kFeaturePriceStandby = "price_standby";
+// Asks for the packages it may hand out and takes the bytes on the package lane; and answers when it is the one asked
+// (peer.package.*, peer/PackageLane.hpp).
+inline constexpr std::string_view kFeaturePackages = "packages";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the
@@ -255,6 +258,10 @@ public:
                                                 std::chrono::milliseconds timeout = kRequestTimeout);
     // Sends a notice on the peer's link and does not wait for (or read) its answer. False without a link.
     bool notify(uint32_t peerId, const std::string& command, nlohmann::json payload);
+
+    // Tells a linked server at which address this one hands out its packages, or that it doesn't (peer.package.offer).
+    // Nothing without a link, or to a server that doesn't know packages; each new link says it again.
+    void offerPackages(uint32_t peerId);
 
     // Tests: dials started since construction (invariant 6: none without peer rows).
     [[nodiscard]] std::size_t dialsStarted() const noexcept { return dials_.load(std::memory_order_relaxed); }

@@ -14,8 +14,8 @@ import { ArrowLeftIcon, ChevronRightIcon, GiftIcon } from '@/components/ui/icons
 import { authSource } from '@/features/files/source'
 import { ContentsPanel } from '@/features/packages/Contents'
 import { CopyUrl } from '@/features/packages/CopyUrl'
-import { NAME } from '@/features/packages/name'
-import type { PackageInfo } from '@/features/packages/model'
+import { NAME, THROUGH_SERVER } from '@/features/packages/name'
+import type { PackageInfo, Server } from '@/features/packages/model'
 import { countFiles, groupTotals, groupsOf, totals, type Selection } from '@/features/packages/selection'
 import { RecipientCard, RecipientFrame } from '@/features/packages/RecipientView'
 import { VaultTree } from '@/features/packages/VaultTree'
@@ -51,6 +51,13 @@ const isOver = (until: string | null) => Boolean(until && Date.parse(until) <= D
 
 const NOTHING: Selection = []
 
+const LAST_SERVER = 'vh.package.via'
+
+// Those that hand out packages now, and the one it has when that one doesn't.
+const serversFor = (now: Server[], current?: Server | null) => (current && !now.some(s => s.node_id === current.node_id) ? [...now, current] : now)
+
+const hostOf = (url: string) => new URL(url).host
+
 export const PackageEditor = ({
   vaults,
   pack,
@@ -71,7 +78,8 @@ export const PackageEditor = ({
 }) => {
   const router = useRouter()
   const me = useSession(s => s.user?.name ?? '')
-  const email = usePackageOptions().data?.email
+  const options = usePackageOptions().data
+  const email = options?.email
   const [step, setStep] = useState<Step>(startStep)
   const [vaultId, setVaultId] = useState(pack?.vaultId ?? vaults.find(v => v.id === startVault)?.id ?? vaults[0]?.id)
   const vault = vaults.find(v => v.id === vaultId) ?? vaults[0]
@@ -88,6 +96,12 @@ export const PackageEditor = ({
     byEmail: Boolean(pack?.emails.length),
     emails: pack?.emails.join('\n') ?? '',
   })
+  // The server whose address the link has, by node id; '' is this one. A new one starts with what its sender chose last.
+  // Offered only to who may send files of this vault that way; the one it has stays in the list, to choose this server instead.
+  const servers = serversFor(options?.server_vaults.includes(vault.id) ? options.servers : [], pack?.via)
+  const [chosen, setChosen] = useState<string | null>(pack ? (pack.via?.node_id ?? '') : null)
+  const via = servers.find(s => s.node_id === (chosen ?? localStorage.getItem(LAST_SERVER)))?.node_id ?? ''
+  const denied = (id?: string) => Boolean(id && pack?.viaDenied && id === pack.via?.node_id)
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm(f => ({ ...f, [key]: value }))
   const [busy, setBusy] = useState<'draft' | 'send' | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -132,12 +146,14 @@ export const PackageEditor = ({
         sender,
         message,
         emails,
+        via: via || null,
         // An end that was passed already is left alone: only a new one is checked.
         ...(form.lifetime === KEEP ? {} : { until }),
         ...(sent ? {} : { draft }),
         // A draft is packed again each time, so what is sent is what the folders hold then.
         ...(repicked || !sent ? { selection } : {}),
       })
+      localStorage.setItem(LAST_SERVER, via)
       if (sent || !saved.url) router.push(NAME.href)
       else setUrl(saved.url)
     } catch (err) {
@@ -247,6 +263,25 @@ export const PackageEditor = ({
                   </Field>
                 ) : null}
               </div>
+              {servers.length ? (
+                <Field
+                  label="Link opens at"
+                  htmlFor="package-via"
+                  hint={
+                    denied(via) ? `You may not send files of this vault that way any more. Choose this server, or ask an admin for the permission “${THROUGH_SERVER}”.`
+                    : via ? 'The files are sent from here while they are downloaded, so this server has to be on. The other one passes them on and keeps nothing, but whoever runs it could read them.'
+                    : 'Whoever gets it has to be able to reach this server.'
+                  }>
+                  <Select id="package-via" value={via} onChange={e => setChosen(e.target.value)}>
+                    <option value="">This server ({window.location.host})</option>
+                    {servers.map(s => (
+                      <option key={s.node_id} value={s.node_id}>
+                        {s.name} ({denied(s.node_id) ? 'not allowed any more' : s.url ? hostOf(s.url) : 'not available at the moment'})
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
               <div className="space-y-3">
                 <SwitchRow
                   id="package-email"

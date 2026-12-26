@@ -142,6 +142,7 @@ Package::Package(const pqxx::row_ref row)
       recipient(row["recipient"].as<std::string>()),
       sender(row["sender"].as<std::string>()),
       message(row["message"].as<std::string>()),
+      front(row["front_node_id"].is_null() ? std::nullopt : std::make_optional(row["front_node_id"].as<std::string>())),
       packed_by(row["packed_by"].is_null() ? std::nullopt : std::make_optional(row["packed_by"].as<uint32_t>())),
       packed_at(db::encoding::parsePostgresTimestamp(row["packed_at"].as<std::string>())),
       published_at(package_detail::timeOf(row, "published_at")),
