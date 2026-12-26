@@ -19,7 +19,9 @@
   timeout | disconnected | aborted`) from the envelope `status` + `data.code`.
 - **Session:** `src/lib/session.ts`. The access token lives **in memory only**; the HttpOnly `refresh` cookie set at
   the ws handshake re-issues it (`auth.refresh`) on every page load. Single-flight refresh; an `UNAUTHORIZED`
-  response refreshes and retries once (the router never ran it). Logout sends `auth.logout`, runs every
+  response refreshes and retries once (the router never ran it). Logout sends `auth.logout` (the server
+  ends the sign-in in every tab of the browser: their sockets close, and `SessionGate`'s re-check on reconnect sends them
+  to `/login`; `tests/e2e/sign-out.spec.ts`), runs every
   `onSessionReset` handler, clears legacy `vaulthalla-*` keys and hard-navigates to `/login`. `login()` reconnects the
   socket first (`WsClient.reconnect`) so the signing-in socket owns the browser's current cookie (#354: the server
   never lets a socket adopt another socket's cookie), and treats `already_signed_in` as "another tab won": it

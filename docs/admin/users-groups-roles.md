@@ -83,6 +83,7 @@ The built-in super admin user and role are protected from ordinary mutation path
 - Nobody can change their own role, Linux UID binding or active state, or delete their own account. Ask another administrator.
 - An account's global vault policy (what it may do in vaults through no specific vault role) is seeded from its role when the role is assigned (the built-in role's preset), then belongs to the account. `unprivileged` grants none, and custom roles seed `unprivileged`: such accounts reach a vault, their own default vault included, through a vault role assignment.
 - Deleting, deactivating, re-roling or resetting the password of an account ends all of its sessions immediately. A deactivated account can't log in.
+- Signing out of the web console signs out every open tab of that browser. The account's other browsers and paired devices stay signed in; end those under **Account › Security**.
 - `vh user create` creates the account's default vault, as the web console does, and prints a generated password once.
 
 ### Multi-factor sign-in for another account
