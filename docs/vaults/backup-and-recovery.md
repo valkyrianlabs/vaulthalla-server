@@ -204,7 +204,7 @@ Restore PostgreSQL from the dump. Reseed or verify the database password secret 
 
 ### Pause the buckets
 
-If the server has S3/R2 vaults and files were changed after the backup was made, the buckets are newer than the database you just restored. Set them to read-only **before you start the services**, or the first sync can delete or overwrite the newer files: see [Buckets That Have Moved On](#buckets-that-have-moved-on).
+If the server has S3/R2 vaults and files were changed after the backup was made, the buckets are newer than the database you just restored. The server notices and takes the newer files in. If you go back to release 1.43 or older, set the buckets to read-only **before you start the services**, or its first sync can delete or overwrite them: see [Buckets That Have Moved On](#buckets-that-have-moved-on).
 
 ### Start and check
 
@@ -252,10 +252,10 @@ sudo /usr/local/lib/vaulthalla/vaulthalla-provision --apply
 
 ## Buckets That Have Moved On
 
-A backup brings back the database, not the buckets. Whatever reached an S3/R2 bucket after the backup was made is still there, and the restored server doesn't know about it.
+A backup brings back the database, not the buckets. Whatever reached an S3/R2 bucket after the backup was made is still there, and the restored server doesn't know about it. It notices at the first sync: files it had uploaded since the backup come in, and files it had deleted since go to the [trash](/vaults/trash) here. In vaults with [opaque storage](/vaults/encryption) it may ask one question first.
 
-:::callout[A restored server can delete newer files from a clear bucket]{variant="danger"}
-In a vault that stores its files under their own names (`path_v0`: every vault without upstream encryption, and encrypted ones that were never migrated to opaque storage), the first sync after a restore applies the vault's settings to files it has never heard of. With `mirror` and `keep_local` it deletes files that were added after the backup, and with `keep_local` under any strategy it overwrites files that were changed after it. Only provider versioning can bring those back. Pause the buckets before you start the server.
+:::callout[Release 1.43 and older don't notice]{variant="danger"}
+If you go back to such a release with a backup, its first sync works against vaults whose files keep their own names in the bucket. With `mirror` and `keep_local` it deletes files that were added after the backup, and with `keep_local` under any type it overwrites files that were changed after it. Only provider versioning can bring those back. Set every bucket to read-only before you start the server.
 :::
 
 :::steps
@@ -274,15 +274,9 @@ If this ends with `relation "vault_remote" does not exist`, the backup was made 
 sudo -u postgres psql vaulthalla -c "INSERT INTO vault_remote_access (vault_id, access, reason, set_by) SELECT vault_id, 'read_only', 'restored from a backup', 'system:restore' FROM s3 ON CONFLICT (vault_id) DO UPDATE SET access = excluded.access, reason = excluded.reason, set_by = excluded.set_by, set_at = now()"
 ```
 
-Then start the services. Files open as usual, nothing is written to a bucket, and local changes wait.
+Then start the services. Files open as usual, nothing is written to a bucket, and local changes wait. The current release doesn't need this step, but it lets you look around before anything syncs.
 
-### Clear vaults: let the newer files in first
-
-Note the vault's strategy and conflict policy (`vh vault sync info <vault>`), then change both for one sync, so that nothing is deleted from the bucket and a file changed on both sides waits for you:
-
-```bash
-vh vault sync set <vault> --sync-strategy cache --on-sync-conflict ask
-```
+### Files with readable names: give the buckets back
 
 ```bash
 vh vault remote access <vault> --set full
@@ -292,7 +286,15 @@ vh vault remote access <vault> --set full
 vh vault sync <vault>
 ```
 
-New and changed files come in. A file that was deleted after the backup comes back, because the restored server still has it. Settle open conflicts (`vh sync resolve --list`, `vh sync resolve`), check the vault, and set its strategy and conflict policy back.
+The newer files come in, also with `keep_local`. A file that you changed here since the restore and that is newer in the bucket too goes by the vault's [conflict setting](/vaults/sync#conflict-setting).
+
+On release 1.43 and older, change type and conflict setting for this one sync, so that nothing is deleted from the bucket and a file changed on both sides waits for you. Note the old values first (`vh vault sync info <vault>`), and set them back afterwards:
+
+```bash
+vh vault sync set <vault> --sync-strategy cache --on-sync-conflict ask
+```
+
+There, a file that was deleted after the backup comes back, because the restored server still has it. Settle open conflicts with `vh sync resolve --list` and `vh sync resolve`.
 
 ### Encrypted vaults: one answer at most
 
@@ -321,7 +323,7 @@ Either way, files added or changed after the backup come in, and files deleted a
 :::
 
 :::callout[Never run two servers from one backup]{variant="warning"}
-A second server with a copy of the database looks exactly like a restored one at first. Encrypted vaults notice it once their bucket changes although this server wrote nothing: they stay paused, say that another server is writing, and take the bucket's state in only after you have switched the other one off and said so with `--other-server-off`. Clear vaults have no such check.
+A second server with a copy of the database looks exactly like a restored one at first. Encrypted vaults notice it once their bucket changes although this server wrote nothing: they stay paused, say that another server is writing, and take the bucket's state in only after you have switched the other one off and said so with `--other-server-off`. Vaults whose files have readable names in the bucket have no such check.
 :::
 
 ## Preserved Database Reinstall

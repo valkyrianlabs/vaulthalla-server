@@ -99,6 +99,8 @@ with its reason; a second server that shows itself on one bucket stops the answe
 The next pass, which starts at once, applies the bucket's root as it applies another server's (`vault_manifest::apply`,
 manifest-applier.md): a three-way merge with the root this server remembers as the base. So:
 
+- until nothing is open any more, no pass treats a different object as damage and overwrites it, as it does in a bucket only
+  this server writes to (`Planner`, `Cloud::mergingAhead`);
 - what changed only in the bucket is taken in, deletions included (the restored backup still has those files). What sync
   takes away waits in the trash with its content (`.claude/context/trash.md`), as does a file that is in the trash here and
   gone in the bucket;
@@ -153,13 +155,11 @@ here since the restored database's last sync:
 - A repeated or slow sync and a crash while publishing don't look like this: the database is written before the index is sent.
 - Index and database rows are kept per bucket, so a second bucket changes nothing.
 
-The comparison needs the restored `remote_object_index` rows as they were. Today
-`Remote::refreshRemoteIndexFromManifestIfChanged` replaces them with the bucket's index before the pass is planned, which is
-how 1.43.0 comes to delete files it has never heard of. It has to compare first.
-
-This isn't built here: it is part of the general rule. `vhh drill upgrade` proves it, stage `late-restore`, for every type
-of vault and all four conflict settings. **Until it is released**, `docs/vaults/backup-and-recovery.md` describes how to
-restore without that loss.
+The comparison needs the restored rows as they were: 1.43.0 replaced the object index with the bucket's before the pass was
+planned, which is how it comes to delete files it has never heard of. `Remote::notePublishedSince` compares first, and keeps
+what it found in `sync_sent` (migration 211, `.claude/context/bucket-rule.md`). `vhh drill upgrade` proves it on real packages,
+stage `restored`, for every type of vault and all four conflict settings. Going back to 1.43.0 itself needs the read-only step in
+`docs/vaults/backup-and-recovery.md` (stage `late-restore`).
 
 ## Rejected
 

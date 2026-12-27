@@ -17,5 +17,7 @@
 - **The trash waits too.** A restored server used to empty its trash before it looked at the bucket, which could delete a file
   that had been taken out of the trash after the backup was made.
 
-**Restoring a server with clear (unencrypted) vaults still needs care**: its first sync can delete or overwrite files in the
-bucket that are newer than the backup. The backup guide now describes how to pause the buckets first.
+Vaults whose files have readable names in the bucket need no question: the server takes in what it had sent there itself.
+
+**Going back to release 1.43 or older with a backup needs care**: its first sync can delete or overwrite files in such a bucket
+that are newer than the backup. Set the buckets to read-only before you start the server, as the backup guide describes.

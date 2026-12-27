@@ -18,6 +18,7 @@
 #include "db/Transactions.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/ManifestApply.hpp"
@@ -48,6 +49,7 @@
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/vault_manifest/Service.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/LocalSpace.hpp"
 
 #include <vl/vaultfmt/manifest/Publisher.hpp>
 #include <vl/vaultfmt/manifest/Reader.hpp>
@@ -122,6 +124,7 @@ protected:
         tearDownDbSuite();
     }
 
+    using Strategy = sync::model::RemotePolicy::Strategy;
     test_support::versioned::CloudVault v;
     bool versionLog = false;
 
@@ -132,13 +135,13 @@ protected:
 
     // A new vault whose files are in its bucket: the state the backup was made of.
     //   /Docs/report.pdf, /Docs/notes.txt, /gone.txt, /top.txt, and /old.txt, which lies in the trash.
-    void fresh(const bool backblaze = false) {
+    void fresh(const bool backblaze = false, const Strategy strategy = Strategy::Cache) {
         // Every test is about a server whose other vaults wait for nothing.
         db::Transactions::exec("RestoredServerDb::fresh", [&](pqxx::work& txn) { txn.exec("DELETE FROM remote_ahead"); });
         versionLog = backblaze;
-        v = test_support::versioned::makeCloudVault(superUser, "rst", Versioning::Enabled, true,
-                                                    sync::model::RemotePolicy::Strategy::Cache);
+        v = test_support::versioned::makeCloudVault(superUser, "rst", Versioning::Enabled, true, strategy);
         v.engine->remote_policy()->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::KeepLocal;
+        if (strategy == Strategy::Hybrid) v.bucket->md5Etags = true;   // a file leaves the disk only once its object is proven
         if (backblaze) {
             v.bucket->backblaze();
             v.bucket->md5Etags = true;
@@ -703,7 +706,7 @@ TEST_F(RestoredServerDb, ARecordOfAnEarlierDecisionIsNoSecondServer) {
 TEST_F(RestoredServerDb, WhatThisServerPublishedItselfIsTakenInWithoutAQuestion) {
     using Policy = sync::model::RemotePolicy::ConflictPolicy;
     for (const auto& [backblaze, policy] : {std::pair{false, Policy::KeepLocal}, std::pair{false, Policy::KeepRemote},
-                                            std::pair{false, Policy::KeepNewest}, std::pair{true, Policy::Ask}}) {
+                                            std::pair{false, Policy::Auto}, std::pair{true, Policy::Ask}}) {
         SCOPED_TRACE(static_cast<int>(policy));
         fresh(backblaze);
         v.engine->remote_policy()->conflict_policy = policy;
@@ -728,6 +731,60 @@ TEST_F(RestoredServerDb, WhatThisServerPublishedItselfIsTakenInWithoutAQuestion)
         EXPECT_EQ(now.root.prev, theirs.acceptance.root_sha256);
         EXPECT_TRUE(byName(now.content, "since.txt"));
         EXPECT_EQ(pass().status, "success");
+    }
+}
+
+// The same for the vault types that decide what is on this disk. In the hybrid vault /Docs is stored in the cloud only, so
+// neither the restored file nor its newer content is here; what is in the bucket is still the newer state, and no damage.
+TEST_F(RestoredServerDb, EveryVaultTypeTakesTheNewerStateIn) {
+    for (const auto strategy : {Strategy::Mirror, Strategy::Sync, Strategy::Hybrid}) {
+        for (const bool edited : {false, true}) {
+            SCOPED_TRACE(to_string(strategy) + (edited ? ", edited here since" : ""));
+            fresh(false, strategy);
+            const auto on = [&](const std::string& path) { return v.engine->onDisk(row(path)); };
+            if (strategy == Strategy::Hybrid) {
+                db::Transactions::exec("RestoredServerDb::hybrid", [&](pqxx::work& txn) {   // so far only the engine knows it
+                    txn.exec("UPDATE rsync SET strategy = 'hybrid' WHERE sync_id IN (SELECT id FROM sync WHERE vault_id = $1)",
+                             pqxx::params{id()});
+                });
+                ASSERT_TRUE(db::query::fs::LocalSpace::setPin(id(), row("/Docs/notes.txt")->parent_id.value(),
+                                                              db::query::fs::LocalSpace::Setting::Cloud, superUser->id));
+                namespace space = vault::local_space;   // days later: what was written or opened just now stays for a while
+                const auto freed = space::moveOut(v.engine, 60, {}, std::time(nullptr) + 3 * space::kOpenedStays);
+                ASSERT_TRUE(freed);
+                for (const auto& [why, count] : freed->stays) ADD_FAILURE() << space::code(why) << ": " << count.files;
+                ASSERT_EQ(freed->freed.files, 2u);
+                ASSERT_FALSE(on("/Docs/report.pdf"));
+            }
+            aDayLater();
+            onTheSameMachine();
+            if (edited) write("/Docs/report.pdf", "report, edited after the restore");
+            const auto uidOf = byName(head().content, "report.pdf")->uid;
+            const auto theirs = v.bucket->current("o/" + uidOf)->etag;
+
+            for (int i = 0; i < 2; ++i) {
+                const auto done = pass();
+                EXPECT_EQ(done.status, "success") << done.reason;
+                EXPECT_EQ(v.bucket->current("o/" + uidOf)->etag, theirs) << "not overwritten";
+                EXPECT_EQ(read("/Docs/report.pdf"), edited ? "report, edited after the restore" : "report v2");
+                EXPECT_EQ(read("/Docs/new.txt"), "written after the backup");
+                EXPECT_EQ(read("/old.txt"), "in the trash when the backup was made");
+                EXPECT_FALSE(row("/gone.txt"));
+                EXPECT_TRUE(row("/Docs/renamed.txt"));
+                EXPECT_EQ(db::query::sync::Conflict::listOpen(std::vector<uint32_t>{id()}).size(), edited ? 1u : 0u);
+                EXPECT_EQ(Ahead::get(remote()).has_value(), edited) << "merged once nothing is open";
+                EXPECT_TRUE(db::query::fs::LocalSpace::lost(id()).empty()) << "nothing is reported as lost";
+            }
+            if (!edited) continue;
+            const auto open = db::query::sync::Conflict::listOpen(std::vector<uint32_t>{id()});
+            ASSERT_EQ(open.size(), 1u);
+            EXPECT_EQ(ops::conflicts::resolve(superUser, ops::conflicts::Decision::KeepLocal, {open.front().id}).resolved, 1u);
+            EXPECT_EQ(pass().status, "success");
+            EXPECT_NE(v.bucket->current("o/" + uidOf)->etag, theirs) << "now it is sent";
+            EXPECT_EQ(read("/Docs/report.pdf"), "report, edited after the restore");
+            EXPECT_EQ(pass().status, "success");
+            EXPECT_FALSE(Ahead::get(remote()));
+        }
     }
 }
 
