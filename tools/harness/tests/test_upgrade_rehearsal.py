@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from vhh.upgrade import agent, judge, plan, trouble
+from vhh.upgrade import agent, judge, plan, trash, trouble
 from vhh.upgrade.bucket import Provider, operation
 
 
@@ -101,6 +101,54 @@ class CompareObjects(unittest.TestCase):
         b["sealed"].pop("o/8")
         b["clear"]["x"] = [held("v2", "other")]
         self.assertEqual(judge.compare_outcome(a, b), ["clear/x: other content", "sealed: 2 encrypted objects, now 1"])
+
+
+class TheTrash(unittest.TestCase):
+    want = {("Home", "/kept.txt"): "waits", ("Home", "/late.txt"): "gone: time", ("Home", "/back.txt"): "over"}
+    rows = [{"vault": "Home", "path": "/kept.txt", "over": False, "why": None},
+            {"vault": "Home", "path": "/late.txt", "over": True, "why": "time"},
+            {"vault": "Home", "path": "/back.txt", "over": True, "why": None}]
+
+    def test_every_row_stands_as_it_should(self):
+        self.assertEqual(judge.trash_rows(self.want, self.rows), [])
+
+    def test_a_row_that_stands_otherwise_is_named(self):
+        kept, late, back = self.rows
+        ended = [{**kept, "over": True, "why": "disk"}, late, back]
+        self.assertEqual(judge.trash_rows(self.want, ended), ["Home/kept.txt: should be 'waits', is 'gone: disk'"])
+        halfway = [kept, {**late, "over": False}, back]
+        self.assertEqual(judge.trash_rows(self.want, halfway), ["Home/late.txt: should be 'gone: time', is 'leaving: time'"])
+        self.assertEqual(judge.trash_rows(self.want, [late, back]), ["Home/kept.txt: should be 'waits', has no row"])
+        more = [*self.rows, {**kept, "path": "/other.txt"}]
+        self.assertEqual(judge.trash_rows(self.want, more), ["Home/other.txt: in the trash ('waits'), and nobody deleted it"])
+
+    def test_only_what_is_due_leaves_the_buckets(self):
+        before = {"b": {"due": [held()], "stays": [held("v2", "d2")]}}
+        marked = {"b": {"due": [held("v9", "", deleted=True), held()], "stays": [held("v2", "d2")]}}
+        for after in (marked, {"b": {"stays": [held("v2", "d2")]}}):      # a bucket with versions, and one without
+            self.assertEqual(judge.left_the_buckets(before, after, {"b": {"due"}}), [])
+        self.assertEqual(judge.left_the_buckets(before, before, {"b": {"due"}}), ["b/due: still there after its time"])
+        self.assertEqual(judge.left_the_buckets(before, {"b": {}}, {"b": {"due"}}), ["b/stays: gone, all 1 version(s)"])
+        self.assertEqual(judge.left_the_buckets(before, marked, {"b": {"due", "never"}}),
+                         ["b/never: was not there while its file waited"])
+
+    def test_deletions(self):
+        asked = [request("DeleteObject", key="a"), request("DeleteObjects", key="", keys=["c", "d"]), request("GetObject"),
+                 request("DeleteObject", key=".vaulthalla/index/1")]
+        self.assertEqual(judge.deletions(asked), ["DeleteObject b/a by home", "DeleteObjects b/c,d by home"])
+
+    def test_the_name_of_an_encrypted_object(self):
+        sealed, clear = plan.Vault("s", "V", strategy="mirror"), plan.Vault("s", "V", strategy="mirror", encrypt=False)
+        self.assertEqual(trash.object_key(clear, "/a b/c.txt", None), "a b/c.txt")
+        self.assertEqual(trash.object_key(sealed, "/x", "00000000-0000-0000-0000-000000000001"), "o/" + "0" * 25 + "4")
+        self.assertEqual(trash.object_key(sealed, "/x", "ffffffff-ffff-ffff-ffff-ffffffffffff"), "o/" + "z" * 25 + "w")
+
+    def test_what_the_stage_deletes_is_in_every_vault(self):
+        for v in plan.others(0.02):
+            if "/drift" in v.dirs or v.name in ("Tiers", "Two buckets", "Freed", "Rules"):
+                chosen = list(trash.picks(v).values())
+                self.assertEqual(len(chosen), len(set(chosen)))
+                self.assertLessEqual(set(chosen), {f.path for f in v.files if f.size})
 
 
 def request(op, bucket="b", key="f", **more) -> dict:
@@ -203,6 +251,7 @@ class TheRest(unittest.TestCase):
     def test_only_the_drills_own_file_is_the_drills_doing(self):
         self.assertTrue(trouble.own_file("DeleteObject b/written offline.txt by others -> 204 (0 in, 0 out)"))
         self.assertTrue(trouble.own_file("table files_trashed: 3 rows, now 4"))
+        self.assertTrue(trouble.own_file("table recovery_blob: 9 rows, now 10"))
         for finding in ("table files_trashed: 3 rows, now 5", "table files_trashed: 3 rows, now 2", "table files: 3 rows, now 4",
                         "DeleteObject b/other.txt by others -> 204 (0 in, 0 out)"):
             self.assertIsNone(trouble.own_file(finding))

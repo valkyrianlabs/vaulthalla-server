@@ -9,6 +9,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -28,6 +29,15 @@ Clock::duration timed(Fn&& fn) {
     const auto start = Clock::now();
     fn();
     return Clock::now() - start;
+}
+
+// The fastest of a few tries. What has to happen at once does so at least once; what waits for a tick or a deadline never
+// does. One try alone also measures how busy the machine is, and a CI runner between two compiles missed 50 ms by 4 ms.
+template <class Fn>
+Clock::duration fastest(Fn&& once) {
+    auto best = Clock::duration::max();
+    for (int i = 0; i < 5; ++i) best = std::min(best, once());
+    return best;
 }
 
 struct FnTask final : Task {
@@ -54,12 +64,15 @@ protected:
 }
 
 TEST(ShutdownBounds, IdlePoolsStopAtOnce) {
-    ThreadPool pool(8);
-    EXPECT_EQ(pool.workerCount(), 8u);
-    unsigned int detached = 99;
-    EXPECT_LT(timed([&] { detached = pool.stop(5s); }), 50ms);
-    EXPECT_EQ(detached, 0u);
-    EXPECT_EQ(pool.workerCount(), 0u);
+    EXPECT_LT(fastest([] {
+        ThreadPool pool(8);
+        EXPECT_EQ(pool.workerCount(), 8u);
+        unsigned int detached = 99;
+        const auto took = timed([&] { detached = pool.stop(5s); });
+        EXPECT_EQ(detached, 0u);
+        EXPECT_EQ(pool.workerCount(), 0u);
+        return took;
+    }), 50ms);
 }
 
 // The old deadlock: stopping one pool while another pool's worker is parked. Pools no longer share workers, and a
@@ -125,28 +138,34 @@ TEST(ShutdownBounds, WaitIdleReturnsWhenInFlightWorkFinishes) {
 }
 
 TEST(ShutdownBounds, AServiceSleepingForAnHourStopsAtOnce) {
-    SleepyService service;
-    service.start();
-    std::this_thread::sleep_for(20ms);  // inside lazySleep(1h)
-    EXPECT_LT(timed([&] { service.stop(); }), 100ms);
-    EXPECT_FALSE(service.isRunning());
-    EXPECT_FALSE(service.fullSleep.load()) << "lazySleep reports the interrupted sleep";
+    EXPECT_LT(fastest([] {
+        SleepyService service;
+        service.start();
+        std::this_thread::sleep_for(20ms);  // inside lazySleep(1h)
+        const auto took = timed([&] { service.stop(); });
+        EXPECT_FALSE(service.isRunning());
+        EXPECT_FALSE(service.fullSleep.load()) << "lazySleep reports the interrupted sleep";
+        return took;
+    }), 100ms);
 }
 
 TEST(ShutdownBounds, RequestStopIsNonBlockingAndIdempotent) {
-    SleepyService a, b;
-    a.start();
-    b.start();
-    std::this_thread::sleep_for(20ms);
-    EXPECT_LT(timed([&] {
-        a.requestStop();
-        b.requestStop();
-        a.requestStop();
+    EXPECT_LT(fastest([] {
+        SleepyService a, b;
+        a.start();
+        b.start();
+        std::this_thread::sleep_for(20ms);
+        const auto took = timed([&] {
+            a.requestStop();
+            b.requestStop();
+            a.requestStop();
+        });
+        a.join();
+        b.join();
+        EXPECT_FALSE(a.isRunning());
+        EXPECT_FALSE(b.isRunning());
+        return took;
     }), 20ms);
-    a.join();
-    b.join();
-    EXPECT_FALSE(a.isRunning());
-    EXPECT_FALSE(b.isRunning());
 }
 
 }

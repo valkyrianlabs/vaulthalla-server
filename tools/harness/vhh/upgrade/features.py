@@ -26,8 +26,8 @@ from vhh.upgrade import judge, plan, record
 from vhh.upgrade.agent import blob
 from vhh.upgrade.machines import OWNER, MachineError, Server
 from vhh.upgrade.plan import Vault
-from vhh.upgrade.world import (GATEWAY_PORT, PASSWORD, PEOPLE, STATE, World, add_provider_key, adopt_id, install, settle,
-                               sync_all, wait)
+from vhh.upgrade.world import (GATEWAY_PORT, PASSWORD, PEOPLE, STATE, World, add_provider_key, adopt_id, empty_trash,
+                               install, keeps_trash, settle, sync_all, wait)
 
 
 def body(seed: str, size: int) -> bytes:
@@ -570,22 +570,31 @@ def after_use(w: World, r, server: str = "others") -> None:
 
     # A day's work everywhere, then the buckets and the files against the plan.
     works = [v for v in w.of(server) if "/drift" not in v.dirs or v.publishes]
-    for v in works:
-        a_day(w, v, "after")
+    did = {v.key(): a_day(w, v, "after") for v in works}
     mark = w.provider.mark()
     settle(w, server, works)
     r.fact("requests of a day's work", judge.tally(w.provider.since(mark)))
     r.same("adding, changing, moving and deleting works in every vault",
            judge.against_plan(plan.expected(works), record.files(w, server, keys=[v.key() for v in works])))
-    r.same("and the clear bucket of a published vault holds exactly its files",
-           r.published(w, [named["mirror keep local plain"]]))
-    twins = named["Two buckets"]
-    held = w.provider.inventory()
-    names = [{k for k, x in held[b].items() if k.startswith("o/") and not x[0]["deleted"]}
-             for b in (twins.bucket, w.things["second_buckets"][twins.key()])]
-    r.check("both buckets of one vault hold as many objects as it has files",
-            len(names[0]) == len(names[1]) == sum(f.link is None for f in twins.files),
-            f"{len(names[0])} and {len(names[1])} for {sum(f.link is None for f in twins.files)} files")
+    site, twins = named["mirror keep local plain"], named["Two buckets"]
+    if keeps_trash(s):
+        extra, waits = r.published(w, [site]), f"{site.bucket}{did[site.key()]['deleted']}: not a file of the vault"
+        r.same("what was deleted today waits in the clear bucket of a published vault, and nothing else is there",
+               [f for f in extra if f != waits] + ([] if waits in extra else [f"{did[site.key()]['deleted']}: not in the bucket"]))
+        empty_trash(w, [site, twins])   # the encrypted one keeps its own: it is rebuilt from its bucket below
+    r.same("and the clear bucket of a published vault holds exactly its files", r.published(w, [site]))
+    live = sum(f.link is None for f in twins.files)
+
+    def in_both() -> list[int]:
+        held = w.provider.inventory()
+        return [sum(k.startswith("o/") and not x[0]["deleted"] for k, x in held[b].items())
+                for b in (twins.bucket, w.things["second_buckets"][twins.key()])]
+    try:   # each bucket has rounds of its own: the second may still be sending when the first has settled
+        wait("both buckets", lambda: in_both() == [live, live], 300)
+    except MachineError:
+        pass
+    r.check("both buckets of one vault hold as many objects as it has files", in_both() == [live, live],
+            f"{in_both()} for {live} files")
     recover(w, named["mirror keep local sealed"], r.new_packages, r, " (listed with `vh vault sync reconcile` before)")
 
 

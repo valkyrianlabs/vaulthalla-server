@@ -803,14 +803,23 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
 - **Stages** (`--stages`): `home-first` and `public-first` (both orders, a spell with mixed versions, a day's use, the
   archive rebuilt from its bucket and kit on an empty server); `home-back` (only the home server restored from its backup
   on the old release, beside a public one that moved on); `others` (beside a **control** that stays on the old release
-  and gets the same changes and rounds: a request only the upgraded server makes is a finding); `interrupted` (killed inside
+  and gets the same changes and rounds: a request only the upgraded server makes is a finding); `trash` (files deleted right
+  before the upgrade, while no bucket answers, and after it, in every strategy × policy × layout, an archive tier, two
+  buckets and a local vault: each waits its time here and in the bucket, comes back with its content, then goes from
+  everywhere, and the object of a name in use again stays); `interrupted` (killed inside
   each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
   answer); `way-back` (the old package over the upgraded server; the documented backup restored, with time and size);
   `late-restore` (that backup restored after a day's work has reached the buckets, which no restore takes back);
+  `restored` (the same with a backup made on the *new* release and the documented way on: every bucket read-only before the
+  start; encrypted vaults first as on new hardware, with the one question and `vh vault remote catch-up all`, then on the same
+  machine without a question; clear ones through `cache` and `ask`; nothing may be lost);
   `faults` (damage planted on purpose, each of which has to be found).
 - **A difference that is right** is not silenced: `Rehearsal.same(..., allow=)` takes a function that returns *why* a finding
   is expected, and the report counts it under "explained". What a migration changes on purpose goes into `judge.BY_DESIGN`
   under its file name, and counts only while that migration is among the new ones.
+- **A deletion waits since migration 209**, so an object is not gone after a pass. A check that expects it gone empties the
+  trash (`world.empty_trash`) or lets its time pass (`world.trash_waited`, which moves `held_since`, not the clock), and asks
+  `world.keeps_trash(server)` first: the control and one side of a mixed pair run the old release.
 - **When the next release changes behaviour** (hybrid vaults, `mirror` without a conflict policy, …): add its vaults to
   `plan.py` (raise `SHAPE`), its setup to `features.py`, its settings to `record.settings`, and what may differ from the old
   release as `allow` in the stage that sees it. New steps after the upgrade go into `Rehearsal.use_pair` and

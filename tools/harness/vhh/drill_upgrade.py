@@ -30,14 +30,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from vhh.drill import Report
-from vhh.upgrade import features, judge, plan, record, trouble, world
+from vhh.upgrade import features, judge, plan, record, trash, trouble, world
 from vhh.upgrade.bucket import Provider
 from vhh.upgrade.machines import Lab, MachineError, Server, base_image, deb_field
 from vhh.upgrade.world import World
 
 PACKAGES = Path("/var/cache/vhh-upgrade/packages")   # <version>/*.deb and common/*.deb (what vaulthalla depends on)
 PAIR_STAGES = ("home-first", "public-first", "home-back")
-OTHERS_STAGES = ("others", "interrupted", "way-back", "late-restore", "faults")
+OTHERS_STAGES = ("others", "trash", "interrupted", "way-back", "late-restore", "restored", "faults")
 STAGES = PAIR_STAGES + OTHERS_STAGES
 
 
@@ -291,6 +291,7 @@ class Rehearsal:
                       judge.against_plan(self.expected(w, n), before[n]["files"]))
         world.wait("the link", lambda: world.linked(w), 180)
         trouble.back_up(self, w.servers[first])   # as an administrator would; how long it takes and how large it is
+        world.sync_all(w, first)   # the backup restarted it, and each start writes the index objects once: not the upgrade's
         world.wait("the link", lambda: world.linked(w), 180)
         self.fact("requests of a restart and two sync rounds on the old release",
                   {n: judge.tally(r) for n, r in usual.items()})
@@ -340,13 +341,14 @@ class Rehearsal:
         news = next(v for v in w.of("public") if v.mirrored and v is not site)
         local, archive = next(v for v in w.of("home") if v.strategy is None), next(v for v in w.of("home") if v.strategy)
         conflicts = {n: features.conflicts(w, n) for n in w.servers}
-        mark = self.provider.mark()
+        mark, gone = self.provider.mark(), {}
         for n, path in enumerate(site.daily):
             features.write(w, site, path, 950 + n * 37 + day, f"feed-{n}:day-{day}")
         for v in (news, local, archive):
             features.write(w, v, f"/new on day {day}.txt", 1234 + day, f"{v.name}:new:{day}")
             victim, moved, changed = [f.path for f in v.files if f.link is None and f.size and "odd names" not in f.path][
                 day * 3:day * 3 + 3]
+            gone[v.key()] = v.file(victim)
             features.forget(w, v, victim)
             features.change(w, v, {"do": "move", "path": moved, "to": moved + ".moved"})
             v.move(moved, moved + ".moved")
@@ -357,6 +359,7 @@ class Rehearsal:
         requests = self.provider.since(mark)
         self.fact(f"requests of a day's changes {when}", judge.tally(requests))
         self.fact(f"new conflict records {when}", {n: features.conflicts(w, n) - conflicts[n] for n in w.servers})
+        trash.deleted_on_the_public_server(self, w, news, gone[news.key()], when)
         self.same(f"{when}: the buckets hold exactly the files of the public server's vaults",
                   self.published(w, [site, news]))
         home = record.files(w, "home", keys=[f"home/{v.name}" for v in (site, news)] + [local.key(), archive.key()])
@@ -428,6 +431,14 @@ class Rehearsal:
             world.relist(w, "others", combos)
             for _ in range(3):
                 world.sync_all(w, "others")
+            if world.keeps_trash(s):   # an older release deletes at once what now waits: let its time pass
+                held, gone = self.provider.inventory(), [f"drift/gone here {n}.txt" for n in range(2)]
+                self.same(f"what was deleted waits in its clear bucket ({branch})", [
+                    f"{v.bucket}/{k}: gone" for v in combos if v.layout == "transparent" for k in gone
+                    if held[v.bucket].get(k, [{"deleted": True}])[0]["deleted"]])
+                world.trash_waited(s, 2 * trash.DAY)
+                world.sync_all(w, "others")
+                world.sync_all(w, "others")
             requests = self.provider.since(mark)
             self.fact(f"requests after changes on both sides ({branch})", judge.tally(requests))
             runs[branch] = {"quiet": quiet, "requests": requests, "conflicts": features.conflict_list(w, "others"),
@@ -458,6 +469,9 @@ class Rehearsal:
         features.after_use(w, self)
 
     # ------------------------------------------------------------------------------------------ interruptions, way back
+    def trash(self) -> None:
+        trash.over_an_upgrade(self)
+
     def interrupted(self) -> None:
         trouble.interruptions(self)
 
@@ -466,6 +480,9 @@ class Rehearsal:
 
     def late_restore(self) -> None:
         trouble.late_restore(self)
+
+    def restored(self) -> None:
+        trouble.restored(self)
 
     def home_back(self) -> None:
         trouble.home_back(self)
@@ -483,8 +500,9 @@ class Rehearsal:
                 first = name.removesuffix("-first")
                 self.pair(first, "public" if first == "home" else "home")
             else:
-                {"others": self.others, "interrupted": self.interrupted, "way-back": self.way_back,
-                 "late-restore": self.late_restore, "home-back": self.home_back, "faults": self.faults}[name]()
+                {"others": self.others, "trash": self.trash, "interrupted": self.interrupted, "way-back": self.way_back,
+                 "late-restore": self.late_restore, "restored": self.restored,
+                 "home-back": self.home_back, "faults": self.faults}[name]()
         except Exception as e:  # noqa: BLE001 - one stage that breaks must not hide the others
             traceback.print_exc()
             self.check("the stage ran to its end", False, f"{type(e).__name__}: {e}")

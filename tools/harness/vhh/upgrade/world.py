@@ -21,6 +21,7 @@ from vhh.upgrade.plan import Vault
 
 MOUNT = "/mnt/vaulthalla"
 STATE = "/var/lib/vaulthalla"
+MIGRATIONS = "/usr/share/vaulthalla/psql"
 GATEWAY_PORT = 39000
 PEOPLE = {"reader": 2001, "editor": 2002, "stranger": 2003}   # accounts beside the owner, each with a Linux account
 PASSWORD = re.compile(r"^Password:\s*(\S+)\s*$", re.M)
@@ -243,10 +244,12 @@ def rounds(s: Server, ids: list[int]) -> dict[int, tuple[int, int]]:
     return out
 
 
-def sync_all(w: World, server: str, vaults: list[Vault] | None = None, *, timeout: float = 900) -> list[dict]:
-    """One sync round for each bucket vault, waited for. What each round recorded: status, transfers, conflicts, errors."""
+def sync_all(w: World, server: str, vaults: list[Vault] | None = None, *, timeout: float = 900,
+             local: bool = False) -> list[dict]:
+    """One sync round for each bucket vault (`local`: for the others too), waited for. What each round recorded: status,
+    transfers, conflicts, errors."""
     s = w.servers[server]
-    mine = [v for v in (vaults if vaults is not None else w.of(server)) if v.strategy]
+    mine = [v for v in (vaults if vaults is not None else w.of(server)) if v.strategy or local]
     ids = [w.id(v) for v in mine]
     if not ids:
         return []
@@ -294,6 +297,28 @@ def settle(w: World, server: str, vaults: list[Vault] | None = None, *, limit: i
 def is_bookkeeping(r: dict) -> bool:
     """A request for Vaulthalla's own index, manifest or key envelopes, not for a file."""
     return bool(r.get("key")) and r["key"].startswith(".vaulthalla/")
+
+
+# ---------------------------------------------------------------------------------------------------- the trash
+
+def keeps_trash(s: Server) -> bool:
+    """Whether the release this server runs keeps a deleted file for a time (migration 209). Before, the next sync purged it."""
+    return (s.path(MIGRATIONS) / "209_trash_keeps.sql").exists()
+
+
+def trash_waited(s: Server, seconds: int) -> None:
+    """Everything in the trash has waited this long now. Only those times move, in the server's own database: its clock
+    stays right, as certificates, sessions and archive restores need it."""
+    s.sql(f"UPDATE files_trashed SET held_since = CURRENT_TIMESTAMP - make_interval(secs => {seconds}) "
+          "WHERE deleted_at IS NULL AND emptied_at IS NULL")
+
+
+def empty_trash(w: World, vaults: list[Vault]) -> None:
+    """`vh trash empty`, and the sync round that takes the files out of the buckets."""
+    for v in vaults:
+        w.servers[v.server].vh("trash", "empty", str(w.id(v)), "--all", "--yes")
+    for name in {v.server for v in vaults}:
+        sync_all(w, name, [v for v in vaults if v.server == name])
 
 
 # ---------------------------------------------------------------------------------------------------- two servers

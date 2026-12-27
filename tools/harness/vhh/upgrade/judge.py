@@ -213,6 +213,39 @@ def compare_outcome(a: dict, b: dict) -> list[str]:
     return out
 
 
+def trash_rows(want: dict[tuple[str, str], str], rows: list[dict]) -> list[str]:
+    """How each trashed file stands against how it should, by vault and path. `waits`: it can be restored. `leaving: why`: it
+    can't, and its objects are still to be deleted. `gone: why`: that is done. `over`: it ended without a reason, as a file
+    that is back in its folder does, or one that an older release deleted. A row nobody expects is a finding too."""
+    seen = {}
+    for x in rows:
+        state = ("gone: " if x["over"] else "leaving: ") + x["why"] if x.get("why") else "over" if x["over"] else "waits"
+        seen.setdefault((x["vault"], x["path"]), []).append(state)
+    out = [f"{vault}{path}: should be {state!r}, {'has no row' if (vault, path) not in seen else f'is {seen[vault, path][-1]!r}'}"
+           for (vault, path), state in want.items() if seen.get((vault, path), [None])[-1] != state]
+    return sorted(out + [f"{vault}{path}: in the trash ({states[-1]!r}), and nobody deleted it"
+                         for (vault, path), states in seen.items() if (vault, path) not in want])
+
+
+def left_the_buckets(before: dict, after: dict, due: dict[str, set[str]]) -> list[str]:
+    """What emptying a trash did: the objects of `due` are no longer current, and every other one is the version it was."""
+    out = []
+    for bucket, keys in due.items():
+        for key in sorted(keys):
+            if not (was := before.get(bucket, {}).get(key)) or was[0]["deleted"]:
+                out.append(f"{bucket}/{key}: was not there while its file waited")
+            if (now := after.get(bucket, {}).get(key)) and not now[0]["deleted"]:
+                out.append(f"{bucket}/{key}: still there after its time")
+    rest = [{b: {k: x for k, x in held.items() if k not in due.get(b, ())} for b, held in side.items()} for side in (before, after)]
+    return out + compare_objects(*rest, bookkeeping=False)
+
+
+def deletions(requests: list[dict]) -> list[str]:
+    """Every request that deletes a file's object."""
+    return [f"{r['op']} {r['bucket']}/{r.get('key') or ','.join(r.get('keys', [])[:3])} by {r.get('who')}"
+            for r in requests if r.get("op") in DELETES and not _index(r)]
+
+
 def tally(requests: list[dict]) -> dict[str, dict[str, int]]:
     """bucket → S3 operation (index objects marked) → how many: every request, none left out."""
     out: dict = {}

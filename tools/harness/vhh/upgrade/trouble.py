@@ -17,10 +17,9 @@ from pathlib import Path
 
 from vhh.upgrade import features, judge, record, world
 from vhh.upgrade.machines import OWNER, MachineError, Server
-from vhh.upgrade.world import STATE, World
+from vhh.upgrade.world import MIGRATIONS, STATE, World
 
 SERVER = "others"
-MIGRATIONS = "/usr/share/vaulthalla/psql"
 
 
 # ---------------------------------------------------------------------------------------------------- interruptions
@@ -49,8 +48,10 @@ OWN_FILE = "/written offline.txt"
 
 def own_file(finding: str) -> str | None:
     """`unreachable` writes a file while the buckets are away and deletes it again: that much is the drill's doing."""
-    if OWN_FILE.lstrip("/") in finding or re.fullmatch(r"table files_trashed: (\d+) rows, now (\d+)", finding) and (
-            int(finding.rsplit(" ", 1)[1]) - int(finding.split()[2]) == 1):
+    # A row in the trash, and since that keeps what is deleted, its content.
+    if OWN_FILE.lstrip("/") in finding or (
+            re.fullmatch(r"table (files_trashed|recovery_blob): (\d+) rows, now (\d+)", finding)
+            and int(finding.rsplit(" ", 1)[1]) - int(finding.split()[2]) == 1):
         return "the drill's own file, written and deleted while the buckets were away"
     return None
 
@@ -287,6 +288,120 @@ def late_restore(r) -> None:
     r.same("late restore: what reached a bucket after the backup is still current there or on the server", lost)
 
 
+PAUSE = ("INSERT INTO vault_remote_access (vault_id, remote_id, access, reason, set_by) SELECT vault_id, id, 'read_only', "
+         "'restored from a backup', 'system:restore' FROM vault_remote ON CONFLICT (remote_id) DO UPDATE SET access = "
+         "excluded.access, reason = excluded.reason, set_by = excluded.set_by, set_at = now()")
+
+
+OWN_LIST = "/var/log/vaulthalla/published-roots"   # what a server published, beside its database (design/sync/restored-server.md)
+
+
+def restored(r) -> None:
+    """The new release restored from its own backup after a day's work has reached the buckets, step by step as
+    docs/vaults/backup-and-recovery.md says ("Buckets That Have Moved On"): every bucket read-only before the start, clear
+    vaults let the newer files in under cache + ask. Encrypted ones, first as on new hardware, where nothing proves that no
+    second server is running: one question for all of them. Then the same backup once more on the machine it was made on,
+    whose own list settles it: no question. Nothing of the day may be lost, and nothing written to a bucket before its vault
+    was dealt with."""
+    w = r.thaw(SERVER)
+    s = w.servers[SERVER]
+    combos = [v for v in w.of(SERVER) if "/drift" in v.dirs]
+    clear, sealed = ([v for v in combos if (v.layout == "transparent") == yes] for yes in (True, False))
+    buckets, sealed_buckets = {v.bucket for v in combos}, {v.bucket for v in sealed}
+    r.upgrade(w, SERVER)
+    for _ in range(2):
+        world.sync_all(w, SERVER, combos)
+    kept = back_up(r, s)
+    did = {v.key(): features.a_day(w, v, "late") for v in combos}
+    for _ in range(3):
+        world.sync_all(w, SERVER, combos)
+    day, held = r.expected(w, SERVER), r.provider.inventory()
+    r.check("the server keeps its own list of what it published", bool(list(s.path(OWN_LIST).glob("*"))))
+    restore(r, s, kept, before_start=PAUSE, new_hardware=True)
+
+    def writes(mark, which: set[str]) -> list[str]:
+        return [f"{x['bucket']}/{x.get('key') or '-'}: {x.get('op') or x['method']}" for x in r.provider.since(mark)
+                if x["bucket"] in which and x["method"] not in ("GET", "HEAD")]
+
+    def ends(ended: list[dict], status: str) -> list[str]:
+        return [f"{e['vault']}: {e['status']} {e.get('stall') or e.get('error')}" for e in ended if e["status"] != status]
+
+    def waits() -> int:
+        return int(s.sql("SELECT count(*) FROM remote_ahead WHERE accepted_at IS NULL AND taken_at IS NULL").strip())
+    mark = r.provider.mark()
+    ended = world.sync_all(w, SERVER, combos)
+    r.same("read-only before the start: nothing is written to any bucket", writes(mark, buckets))
+    r.same("read-only before the start: every round says that it is skipped", ends(ended, "stalled"))
+
+    # New hardware: the question, and one answer.
+    for v in sealed:
+        s.vh("vault", "remote", "access", str(w.id(v)), "--set", "full")
+    ended = world.sync_all(w, SERVER, sealed)
+    r.fact("what an encrypted vault says", sorted({e.get("stall") or e.get("error") or e["status"] for e in ended})[:2])
+    r.same("on new hardware an encrypted vault stops before it writes, and says why", [
+        *writes(mark, sealed_buckets), *ends(ended, "stalled"),
+        *(f"{e['vault']}: {e['stall']}" for e in ended if "bucket_ahead" not in (e.get("stall") or ""))])
+    report = s.vh_json("vault", "remote", "catch-up", "all")
+    found = {x["vault_id"]: x["buckets"][0]["plan"] or {} for x in report["vaults"]}
+    plans = {v.name: found.get(w.id(v), {}) for v in sealed}
+    r.fact("what taking the buckets' state in would do", plans)
+    told = s.sql("SELECT count(*) FROM operator_notification_delivery WHERE event_key = 'bucket_ahead'")
+    r.check("the operators are told once, not once per vault", told == "1", f"{told} notifications for {len(sealed)} vaults")
+    r.check("one report covers every vault that waits, and names no second server",
+            set(plans) == {v.name for v in sealed} and all(plans.values()) and not report["started"]
+            and not report["second_server"] and not report["unasked"], str(report)[:600])
+    r.same("it counts the day's work: one file new, one changed, one deleted, one moved", [
+        f"{name}: {p}" for name, p in plans.items()
+        if [p.get(k) for k in ("files_new", "files_changed", "files_deleted", "moved")] != [1, 1, 1, 1]])
+    r.same("the report writes nothing", writes(mark, sealed_buckets))
+    s.vh("vault", "remote", "catch-up", "all", "--confirm", "all")
+    for _ in range(2):
+        ended = world.sync_all(w, SERVER, sealed)
+    r.same("after the one answer the encrypted vaults sync again", ends(ended, "success"))
+    r.check("and nothing waits any more", waits() == 0, f"{waits()} bucket(s)")
+    keys = [v.key() for v in sealed]
+    r.same("and hold exactly what they held at the end of the day", judge.against_plan(
+        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)))
+
+    # Clear vaults: the documented detour over cache + ask, then their own settings again.
+    for v in clear:
+        s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", "cache", "--on-sync-conflict", "ask")
+        s.vh("vault", "remote", "access", str(w.id(v)), "--set", "full")
+    world.sync_all(w, SERVER, clear)
+    for v in clear:
+        s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", v.strategy, "--on-sync-conflict", v.policy)
+    for _ in range(3):
+        ended = world.sync_all(w, SERVER, clear)
+    r.fact("how the last round of the clear vaults ended", {e["vault"]: f"{e['status']} {e.get('error') or ''}".strip()
+                                                            for e in ended})
+    now, files = r.provider.inventory(), record.files(w, SERVER, keys=[v.key() for v in combos])
+    lost, told = [], {}
+    for v in combos:
+        told[v.name], gone = judge.after_a_late_restore(v.layout, did[v.key()], day[v.key()], files[v.key()], held[v.bucket],
+                                                        now[v.bucket])
+        lost += [f"{v.name}{x}" for x in gone]
+    r.fact("what became of the day's work", told)
+    r.same("no version of any object is destroyed", [f for f in judge.compare_objects(
+        held, now, only={v.bucket for v in combos}, bookkeeping=False) if "gone" in f])
+    r.same("what reached a bucket after the backup is still current there or on the server", lost)
+    r.same("a clear vault holds the day's files, and what was deleted since is back", [
+        f for f in judge.against_plan({v.key(): day[v.key()] for v in clear}, {v.key(): files[v.key()] for v in clear})
+        if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))])
+
+    # The same backup again, on the machine that published the newer state: its list outlived the database.
+    restore(r, s, kept, before_start=PAUSE)
+    for v in sealed:
+        s.vh("vault", "remote", "access", str(w.id(v)), "--set", "full")
+    ended = world.sync_all(w, SERVER, sealed)
+    r.same("on the same machine an encrypted vault takes its own newer state in without a question", ends(ended, "success"))
+    r.check("nobody is asked anything", waits() == 0, f"{waits()} bucket(s)")
+    world.sync_all(w, SERVER, sealed)
+    r.same("and holds the day's work again", judge.against_plan(
+        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)))
+    r.same("still no version of any object is destroyed", [f for f in judge.compare_objects(
+        held, r.provider.inventory(), only=sealed_buckets, bookkeeping=False) if "gone" in f])
+
+
 def home_back(r) -> None:
     """The home server alone goes back: both servers upgraded, a day's work on them, then home restored from the backup it
     made before, on the old release, beside a public server that has moved on."""
@@ -358,8 +473,9 @@ def back_up(r, s: Server) -> dict:
     return kept
 
 
-def restore(r, s: Server, kept: dict) -> None:
-    """The documentation's "Restore Outline": the old version, services stopped, files, database, start."""
+def restore(r, s: Server, kept: dict, *, before_start: str | None = None, new_hardware: bool = False) -> None:
+    """The documentation's "Restore Outline": the old version, services stopped, files, database (then `before_start`, a
+    statement for it), start. The logs are not part of a backup: they stay, unless it is `new_hardware`."""
     begin = time.monotonic()
     s.run("systemctl", "stop", *SERVICES, timeout=180)
     for gone in ("/etc/vaulthalla", STATE, "/var/lib/swtpm/vaulthalla"):
@@ -371,6 +487,10 @@ def restore(r, s: Server, kept: dict) -> None:
     s.run("dropdb", "--force", "vaulthalla", user="postgres")
     s.run("createdb", "-O", owner, "vaulthalla", user="postgres")
     s.run("bash", "-c", f"runuser -u postgres -- pg_restore -d vaulthalla < {BACKUP}/db.dump", timeout=1800)
+    if before_start:
+        s.sql(before_start)
+    if new_hardware:
+        s.run("bash", "-c", "find /var/log/vaulthalla -mindepth 1 -delete")
     s.run("systemctl", "start", *SERVICES, timeout=180)
     s.wait_ready()
     r.fact("restore", {"seconds": round(time.monotonic() - begin, 1), "bytes": kept["bytes"]})
