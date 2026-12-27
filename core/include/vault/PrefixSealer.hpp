@@ -4,6 +4,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "vault/Content.hpp"
+#include "vault/Facts.hpp"
 
 #include <cstdint>
 #include <memory>
@@ -90,6 +91,8 @@ public:
     [[nodiscard]] const crypto::id::ObjectUid& objectUid() const;
     // complete() only: BLAKE2b of the whole object, hex (what files.content_hash holds).
     [[nodiscard]] std::string contentHash() const;
+    // complete() only: what is known of the plaintext now (vault/Facts.hpp).
+    [[nodiscard]] std::shared_ptr<const facts::Facts> knownFacts() const;
 
 private:
     PrefixSealer() = default;
@@ -111,6 +114,7 @@ private:
     vl::vaultfmt::vhf1::SecureBytes pending_;       // plaintext of the chunk being filled
     std::vector<uint8_t> out_;                // one sealed chunk (ciphertext)
     crypto_generichash_state hash_{};
+    facts::Hash plain_;                       // of the plaintext up to fed_
 };
 
 }

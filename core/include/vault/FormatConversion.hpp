@@ -36,6 +36,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "sync/rotation/Rotation.hpp"
 #include "vault/Content.hpp"
+#include "vault/Facts.hpp"
 
 #include <array>
 #include <chrono>
@@ -43,6 +44,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -59,6 +61,7 @@ struct Converted {
     uint64_t plaintextBytes{};
     uint64_t sealedBytes{};
     Digest digest{};
+    std::shared_ptr<const facts::Facts> facts{};  // of the same content, for the new generation
 };
 
 // Re-seals the legacy generation at src (bound by `from`, a gcm0 generation, opened with key) as a new VHF1 file at dst
@@ -90,6 +93,7 @@ struct BlobSwap {
     std::string fromGeneration{}, fromStorageName{};
     std::string toGeneration{}, toStorageName{};
     uint64_t cipherBytes{};
+    std::shared_ptr<const facts::Facts> facts{};
 };
 
 struct FileCommit {

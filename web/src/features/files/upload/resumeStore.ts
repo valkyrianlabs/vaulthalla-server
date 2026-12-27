@@ -1,6 +1,7 @@
 // Which server session holds an unfinished upload of a file, so choosing the same file again after a reload (a File
 // handle can't survive one) resumes instead of starting over. One sessionStorage entry per tab, keyed by where the
-// file goes and what it is: (source, target path, size, lastModified). Pure over a Storage-like; see resumeStore.test.ts.
+// file goes and what it is: (source, target path, size, lastModified, and the content it was said to replace: a session
+// begun for another one, or for none, would be refused at its end). Pure over a Storage-like; see resumeStore.test.ts.
 
 export interface ResumeRecord {
   upload_id: string
@@ -18,7 +19,8 @@ export interface KeyValueStorage {
 export const RESUME_STORAGE_KEY = 'vaulthalla-upload-resume'
 const MAX_RECORDS = 4096
 
-export const resumeKey = (sourceKey: string, path: string, size: number, lastModified: number) => JSON.stringify([sourceKey, path, size, lastModified])
+export const resumeKey = (sourceKey: string, path: string, size: number, lastModified: number, replaces?: string) =>
+  JSON.stringify([sourceKey, path, size, lastModified, ...(replaces ? [replaces] : [])])
 
 export interface ResumeStore {
   get(key: string): ResumeRecord | null

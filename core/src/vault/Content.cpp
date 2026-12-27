@@ -1,4 +1,5 @@
 #include "vault/Content.hpp"
+#include "vault/Facts.hpp"
 
 #include "crypto/util/Gcm.hpp"
 #include "crypto/util/encrypt.hpp"
@@ -230,7 +231,8 @@ Sealed sealBuffer(const std::span<const uint8_t> plaintext, const crypto::Secret
 
 std::string sealSourceToFile(const fs::PlaintextSource& source, const std::filesystem::path& path,
                              const crypto::SecretKey& key, const uint32_t keyVersion,
-                             const crypto::id::ObjectUid& vaultUid, const crypto::id::ObjectUid& objectUid) {
+                             const crypto::id::ObjectUid& vaultUid, const crypto::id::ObjectUid& objectUid,
+                             facts::Hash* const hash) {
     if (path.has_parent_path()) std::filesystem::create_directories(path.parent_path());
     content_detail::Fd out(::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600));
     if (out.fd < 0) throw std::system_error(errno, std::generic_category(), "open " + path.string());
@@ -238,7 +240,10 @@ std::string sealSourceToFile(const fs::PlaintextSource& source, const std::files
         Sealer sealer(key, keyVersion, vaultUid, objectUid, [&](const std::span<const uint8_t> bytes) {
             content_detail::writeAllFd(out.fd, bytes, path);
         });
-        fs::forEachChunk(source, [&](const std::span<const uint8_t> chunk) { sealer.write(chunk); });
+        fs::forEachChunk(source, [&](const std::span<const uint8_t> chunk) {
+            sealer.write(chunk);
+            if (hash) hash->update(chunk);
+        });
         sealer.finish();
         return sealer.generation();
     } catch (...) {
@@ -460,7 +465,7 @@ void StreamOpener::finish(const Sink&) {
 
 std::string resealFile(const std::filesystem::path& src, const Binding& from, const crypto::SecretKey& fromKey,
                        const std::filesystem::path& dst, const crypto::SecretKey& toKey, const uint32_t toKeyVersion,
-                       const crypto::id::ObjectUid& objectUid) {
+                       const crypto::id::ObjectUid& objectUid, facts::Hash* const hash) {
     if (dst.has_parent_path()) std::filesystem::create_directories(dst.parent_path());
     if (formatOf(from.generation) == Format::Plain) {
         if (std::filesystem::file_size(src) != 0)
@@ -475,7 +480,10 @@ std::string resealFile(const std::filesystem::path& src, const Binding& from, co
         Sealer sealer(toKey, toKeyVersion, from.vaultUid, objectUid, [&](const std::span<const uint8_t> bytes) {
             content_detail::writeAllFd(out.fd, bytes, dst);
         });
-        openFileTo(src, from, fromKey, [&](const std::span<const uint8_t> plain) { sealer.write(plain); });
+        openFileTo(src, from, fromKey, [&](const std::span<const uint8_t> plain) {
+            sealer.write(plain);
+            if (hash) hash->update(plain);
+        });
         sealer.finish();
         return sealer.generation();
     } catch (...) {

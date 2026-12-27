@@ -240,6 +240,23 @@ test('share links add ?share=1 to every URL and send no vault_id', async () => {
   assert.equal((seen[0] as { vault_id?: number }).vault_id, undefined)
 })
 
+test('a confirmed replacement names the content it replaces, and the file’s own date goes along', async () => {
+  const server = fakeServer()
+  const seen: { files: Record<string, unknown>[] }[] = []
+  const http: UploadHttp = {
+    request: (method, url, body, signal) => {
+      if (method === 'POST' && url === '/upload/sessions') seen.push(body as { files: Record<string, unknown>[] })
+      return server.http.request(method, url, body, signal)
+    },
+    putPart: server.http.putPart,
+  }
+  const { opts } = options(http)
+  await uploadBatch([{ ...item('/a', 10), ifMatch: '"g"', modifiedAt: 1700000000 }, item('/b', 10)], opts)
+  const [a, b] = seen[0].files
+  assert.deepEqual([a.if_match, a.confirmed, a.modified_at, a.duplicate_policy], ['"g"', true, 1700000000, undefined])
+  assert.deepEqual([b.if_match, b.confirmed, b.modified_at, b.duplicate_policy], [undefined, undefined, undefined, 'reject'])
+})
+
 test('an older daemon (plain 404 on create) means unsupported, with nothing sent', async () => {
   const server = fakeServer({ legacy: true })
   const { opts } = options(server.http)

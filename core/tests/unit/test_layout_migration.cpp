@@ -16,6 +16,8 @@
 
 #include "crypto/id/ObjectUid.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "crypto/util/hash.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/DirectoryTier.hpp"
@@ -31,6 +33,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "fs/ops/file.hpp"
 #include "fs/model/File.hpp"
+#include "ops/Replace.hpp"
 #include "ops/Trash.hpp"
 #include "ops/VaultLayout.hpp"
 #include "protocols/shell/Router.hpp"
@@ -345,6 +348,48 @@ TEST_F(LayoutMigrationTest, LayoutMigrationKeepsWhatWaitsInTheTrash) {
         EXPECT_EQ(str(storage::readAll(*reader, 1 << 20)), "first " + item.path);
     }
     EXPECT_EQ(readLocal(v, "/b.txt"), "second");
+}
+
+// What a file held until it was replaced: its object moves on with the file, so the content comes here first.
+TEST_F(LayoutMigrationTest, LayoutMigrationFetchesReplacedContentThatOnlyTheBucketHas) {
+    auto v = legacyVault(Versioning::Unversioned);
+    v.engine->setS3ProviderProfileForTesting(storage::s3::provider::resolve(vault::model::S3Provider::CloudflareR2));
+    v.bucket->md5Etags = true;
+    write(v, "/a.txt", "first");
+    (void)pass(v);
+    evict(v, "/a.txt");
+    write(v, "/a.txt", "second");
+    ASSERT_EQ(ops::trash::list(superUser, v.id()).items.at(0).content, "bucket");
+    const auto done = migrate(v);
+    ASSERT_EQ(done.state, lm::State::CutOver) << done.error.value_or("");
+    const auto item = ops::trash::list(superUser, v.id()).items.at(0);
+    EXPECT_EQ(item.content, "here");
+    const auto back = ops::trash::restore(superUser, v.id(), {item.id}).files.at(0);
+    ASSERT_FALSE(back.error) << *back.error;
+    EXPECT_EQ(readLocal(v, *back.restored_to), "first");
+    EXPECT_EQ(readLocal(v, "/a.txt"), "second");
+}
+
+// What an upload's question says of the two contents (vault/Facts.hpp) is known after the migration as before it.
+TEST_F(LayoutMigrationTest, LayoutMigrationKeepsWhatIsKnownOfTheContents) {
+    const auto v = legacyVault();
+    for (const auto* p : {"/here.txt", "/there.txt"})
+        (void)fs::Filesystem::createFile({.path = p, .fuse_path = v.engine->vaultPathToFusePath(p), .buffer = {'x', 'y'},
+                                          .engine = v.engine, .user = superUser, .overwrite = true, .source_modified_at = 1'000'000});
+    (void)pass(v);
+    evict(v, "/there.txt");
+    const auto done = migrate(v);
+    ASSERT_EQ(done.state, lm::State::CutOver) << done.error.value_or("");
+    (void)db::query::fs::ContentFacts::sweep();
+    crypto::hash::Blake2bStream hash;
+    hash.update(std::vector<uint8_t>{'x', 'y'});
+    const auto digest = hash.hexDigest();
+    for (const auto* name : {"here.txt", "there.txt"}) {
+        const auto a = ops::replace::check(superUser, v.id(), "/", {{.name = name, .size_bytes = 2, .modified_at = 500, .digest = digest}}).files.at(0);
+        EXPECT_EQ(a.same, "now") << name;
+        EXPECT_EQ(a.modified_at, 1'000'000) << name;
+        EXPECT_TRUE(a.older) << name;
+    }
 }
 
 TEST_F(LayoutMigrationTest, LayoutMigrationCostMatchesThePreflight) {

@@ -175,7 +175,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f) c
     const auto backingPath = resolvedBackingPath(*this, f);
     if (!fs::exists(backingPath) || !fs::is_regular_file(backingPath))
         throw std::runtime_error("[CloudStorageEngine] Invalid file: " + f->path.string());
-    vh::trash::keepBeforeOverwrite(*this, remote, makeAbsolute(f->path).generic_string());
+    vh::trash::keepBeforeOverwrite(*this, remote, *f);
 
     const fs::path s3Key = objectKeyOf(*f);
     const auto backingSize = fs::file_size(backingPath);
@@ -219,7 +219,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, c
     remote.requireWrite("upload");
     if (buffer.empty()) throw std::invalid_argument("[CloudStorageEngine] Buffer for upload cannot be empty");
     if (!f) throw std::invalid_argument("[CloudStorageEngine] Invalid file or buffer for upload");
-    vh::trash::keepBeforeOverwrite(*this, remote, makeAbsolute(f->path).generic_string());
+    vh::trash::keepBeforeOverwrite(*this, remote, *f);
 
     if (!s3Vault()->encrypt_upstream) {
         const auto key = objectKeyOf(*f);
@@ -460,6 +460,7 @@ std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
             .engine = shared_from_this(),
             .user = owner,
             .overwrite = true,
+            .version_reason = recovery::local::Reason::Download,
             .mtime = mtime
         });
 
@@ -871,7 +872,8 @@ std::shared_ptr<File> CloudEngine::replaceLocalContent(const fs::path& rel_path,
         .engine = shared_from_this(),
         .user = owner,
         .overwrite = true,
-        .expected_source_id = expectedSourceId
+        .expected_source_id = expectedSourceId,
+        .version_reason = recovery::local::Reason::Conflict
     });
     preview::render::enqueueThumbnails(shared_from_this(), f, plaintext);
     return f;
