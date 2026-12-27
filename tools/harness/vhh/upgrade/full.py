@@ -14,6 +14,8 @@ from vhh.upgrade.world import World
 SERVER = "others"
 BEFORE, AFTER = 1700, 700       # MiB free: enough for the package, and then less than 5 % of a 24 GB disk
 TARGETS = ("cache keep local plain", "sync keep local sealed", "mirror keep local plain", "sync ask plain", "Rules")
+KEPT = 0.05                     # disk.keep_free: auto, on a disk under 100 GB
+GROWS = "/drift/local 1.txt"
 NEW, OVER, THERE, GONE = "/full/new.bin", "/drift/local 0.txt", "/drift/came while full.bin", "/drift/gone here 0.txt"
 
 
@@ -101,6 +103,15 @@ def nearly_full(r) -> None:
         f for f in judge.compare_files({k: {p: x for p, x in was[k].items() if p not in (OVER, GONE)} for k in keys},
                                        {k: {p: x for p, x in rows.items() if p not in (OVER, GONE, THERE)}
                                         for k, rows in seen().items()}, fields=("kind", "size", "sha256", "target"))])
+
+    # The disk gets too full in the middle of a save: there is room for what the file held, and not for what it is to hold.
+    leave(s, round(s.disk.size_bytes() * KEPT / plan.MIB) + 16)
+    grows = {v.key(): try_to_write(w, v, GROWS, 64 * plan.MIB, f"{v.name}:grows") for v in drifted}
+    now = seen()
+    r.fact("a file that grew too much for the disk", grows)
+    r.same("a save that fails on the way leaves the file as it was", [
+        f"{v.key()}{GROWS}: {grows[v.key()] or 'was not refused'}, {now[v.key()].get(GROWS)}" for v in drifted
+        if not grows[v.key()] or now[v.key()].get(GROWS, {}).get("sha256") != v.file(GROWS).sha256])
 
     # Room again.
     s.path("/ballast").unlink()
