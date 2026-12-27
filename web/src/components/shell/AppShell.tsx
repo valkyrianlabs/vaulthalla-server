@@ -13,20 +13,20 @@ import { BarsIcon, ChevronLeftIcon, MagnifyingGlassIcon } from '@/components/ui/
 import { Kbd } from '@/components/ui/Badge'
 import dynamic from 'next/dynamic'
 import { useCommandPalette } from '@/components/shell/commandPaletteStore'
-import { useStepUp } from '@/lib/stepUp'
 import { useHelloCapability } from '@/lib/hello'
 import { useVisibleNav } from '@/components/shell/useVisibleNav'
 import { UserMenu } from '@/components/shell/UserMenu'
 import { ConnectionIndicator } from '@/components/shell/ConnectionIndicator'
 import { TopBarExtras } from '@/components/shell/TopBarExtras'
 import { InitialPasswordWarning } from '@/components/shell/InitialPasswordWarning'
+import { StepUpMount } from '@/components/shell/StepUpMount'
 import Logo from '@/public/vaulthalla-logo.png'
+
+// Its own chunk: every page would carry it, and most people never see it.
+const SetupGuideNotice = dynamic(() => import('@/components/shell/SetupGuideNotice').then(m => m.SetupGuideNotice), { ssr: false })
 
 // cmdk loads the first time the palette opens.
 const CommandPalette = dynamic(() => import('@/components/shell/CommandPalette').then(m => m.CommandPalette), { ssr: false })
-
-// The Step-up dialog (#359) loads the first time a command asks for a step-up.
-const StepUpDialog = dynamic(() => import('@/features/auth/stepup/StepUpDialog').then(m => m.StepUpDialog), { ssr: false })
 
 // Follows the syncs for the sidebar's Sync entry: loaded once the server says it reports them.
 const NavSync = dynamic(() => import('@/features/vaults/progress/NavSync').then(m => m.NavSync), { ssr: false })
@@ -205,12 +205,6 @@ const PaletteMount = () => {
   return mounted ? <CommandPalette /> : null
 }
 
-const StepUpMount = () => {
-  const prompt = useStepUp(state => state.prompt)
-  // Keyed by the prompt: each one starts its own ceremony.
-  return prompt ? <StepUpDialog key={prompt.id} /> : null
-}
-
 const SyncMount = () => (useHelloCapability('sync.progress') ? <NavSync /> : null)
 
 const OutsideMount = () => (useHelloCapability('sync.outside') ? <OutsideWatch /> : null)
@@ -224,6 +218,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => (
         <div className="mx-auto w-full max-w-[1400px]">
           <InitialPasswordWarning />
           <OutsideMount />
+          <SetupGuideNotice />
           {children}
         </div>
       </main>
