@@ -818,7 +818,7 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   before the start, as documented, it writes nothing; what it does without that step is a fact in the report, not a check);
   `restored` (the same with a backup made on the *new* release and the documented way on: every bucket read-only before the
   start; encrypted vaults first as on new hardware, with the one question and `vh vault remote catch-up all`, then on the same
-  machine without a question; clear ones through `cache` and `ask`; nothing may be lost);
+  machine without a question; clear ones by themselves from 211 on, before it through `cache` and `ask`; nothing may be lost);
   `faults` (damage planted on purpose, each of which has to be found).
 - **A difference that is right** is not silenced: `Rehearsal.same(..., allow=)` takes a function that returns *why* a finding
   is expected, and the report counts it under "explained". What a migration changes on purpose goes into `judge.BY_DESIGN`

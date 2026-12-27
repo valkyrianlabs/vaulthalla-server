@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from vhh.upgrade import features, full, judge, plan, record, world
+from vhh.upgrade import features, full, judge, plan, record, trash, world
 from vhh.upgrade.machines import OWNER, MachineError, Server
 from vhh.upgrade.world import MIGRATIONS, STATE, World
 
@@ -308,8 +308,8 @@ OWN_LIST = "/var/log/vaulthalla/published-roots"   # what a server published, be
 
 def restored(r) -> None:
     """The new release restored from its own backup after a day's work has reached the buckets, step by step as
-    docs/vaults/backup-and-recovery.md says ("Buckets That Have Moved On"): every bucket read-only before the start, clear
-    vaults let the newer files in under cache + ask. Encrypted ones, first as on new hardware, where nothing proves that no
+    docs/vaults/backup-and-recovery.md says ("Buckets That Have Moved On"): every bucket read-only before the start, then
+    clear vaults get theirs back and let the newer files in. Encrypted ones, first as on new hardware, where nothing proves that no
     second server is running: one question for all of them. Then the same backup once more on the machine it was made on,
     whose own list settles it: no question. Nothing of the day may be lost, and nothing written to a bucket before its vault
     was dealt with."""
@@ -386,13 +386,17 @@ def restored(r) -> None:
     r.same("and hold exactly what they held at the end of the day", judge.against_plan(
         {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)), allow=never_sent)
 
-    # Clear vaults: the documented detour over cache + ask, then their own settings again.
+    # Clear vaults: since migration 211 they take in by themselves what this server had sent there. Before, the documented
+    # detour over cache + ask, then their own settings again.
+    knows = any(m.startswith("211_") for m in pending)
     for v in clear:
-        s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", "cache", "--on-sync-conflict", "ask")
+        if not knows:
+            s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", "cache", "--on-sync-conflict", "ask")
         s.vh("vault", "remote", "access", str(w.id(v)), "--set", "full")
-    world.sync_all(w, SERVER, clear)
-    for v in clear:
-        s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", v.strategy, "--on-sync-conflict", v.policy)
+    if not knows:
+        world.sync_all(w, SERVER, clear)
+        for v in clear:
+            s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", v.strategy, "--on-sync-conflict", v.policy)
     for _ in range(3):
         ended = world.sync_all(w, SERVER, clear)
     r.fact("how the last round of the clear vaults ended", {e["vault"]: f"{e['status']} {e.get('error') or ''}".strip()
@@ -407,9 +411,15 @@ def restored(r) -> None:
     r.same("no version of any object is destroyed", [f for f in judge.compare_objects(
         held, now, only={v.bucket for v in combos}, bookkeeping=False) if "gone" in f])
     r.same("what reached a bucket after the backup is still current there or on the server", lost)
-    r.same("a clear vault holds the day's files, and what was deleted since is back", [
-        f for f in judge.against_plan({v.key(): day[v.key()] for v in clear}, {v.key(): files[v.key()] for v in clear})
-        if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))], allow=never_sent)
+    found = judge.against_plan({v.key(): day[v.key()] for v in clear}, {v.key(): files[v.key()] for v in clear})
+    if knows:
+        r.same("a clear vault holds exactly the day's files, without a question", found, allow=never_sent)
+        r.same("and what was deleted since is in its trash", [
+            v.key() for v in clear if did[v.key()]["deleted"] not in trash.listed(w, v)])
+    else:
+        r.same("a clear vault holds the day's files, and what was deleted since is back", [
+            f for f in found if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))],
+            allow=never_sent)
 
     # The same backup again, on the machine that published the newer state: its list outlived the database.
     restore(r, s, kept, before_start=PAUSE)
