@@ -2528,6 +2528,7 @@ TEST_F(SqlDeployerHistoryDb, VaultKeyOriginMigrationIsAdditiveAndIdempotent) {
 TEST_F(SqlDeployerHistoryDb, PermanentIdsMigration158BackfillsEveryRowKeepsEveryUidAndIsIdempotent) {
     inRolledBackTxn([](pqxx::work& txn) {
         // ---- back to the 157 schema (remote accounts an earlier suite left here first: 157 had none)
+        txn.exec("DELETE FROM files_trashed WHERE content_of IS NOT NULL");   // nor replaced content (210)
         txn.exec("DELETE FROM users WHERE remote");
         txn.exec("DELETE FROM groups WHERE remote");
         for (const auto* t : {"users", "groups"})
