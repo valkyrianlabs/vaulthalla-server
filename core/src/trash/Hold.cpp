@@ -11,6 +11,7 @@
 #include "log/Redact.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
+#include "ops/Error.hpp"
 #include "recovery/local/Versions.hpp"
 #include "recovery/provider/State.hpp"
 #include "storage/CloudEngine.hpp"
@@ -20,6 +21,7 @@
 #include "trash/Purge.hpp"
 #include "trash/Restore.hpp"
 #include "trash/Room.hpp"
+#include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/Facts.hpp"
 #include "vault/model/Vault.hpp"
@@ -91,6 +93,12 @@ std::optional<Staged> stageBytes(const storage::Engine& engine, const recovery::
         std::filesystem::remove(sealed, ec);
         throw;
     }
+}
+
+// The file's content is only in a bucket that keeps its objects' earlier versions.
+bool bucketKeepsVersions(const storage::Engine& engine) {
+    return engine.type() == storage::StorageType::Cloud &&
+           recovery::provider::bucketVersioningForVault(engine.vault->id).status == "enabled";
 }
 
 // Whether the new content is what the file holds already.
@@ -213,16 +221,45 @@ void Hold::endIfNowhere() const noexcept {
     }
 }
 
+WhenReplaced::WhenReplaced(const storage::Engine& engine) : engine_(engine), time_(keepOf(engine).time) {
+    if (!engine.vault) return;
+    versions_ = !mirror::access::held(engine.vault->id) && recovery::local::versioningPolicy(engine.vault->id).enabled;
+    bucketVersions_ = hold_detail::bucketKeepsVersions(engine);
+    if (time_.count() > 0) largest_ = largestThatFits(engine);
+}
+
+std::optional<WhenReplaced::Fate> WhenReplaced::fateOf(const fs::model::File& file) const {
+    if (file.size_bytes == 0) return std::nullopt;
+    const auto here = hold_detail::bytesHere(file);
+    if (here ? versions_ && !file.encryption_iv.empty() : bucketVersions_) return Fate::Version;
+    if (time_.count() == 0) return Fate::Lost;
+    if (largest_ && (here ? here : vault::content::newSealedSize(file.size_bytes)) > *largest_ &&
+        !(here && needsNoRoom(engine_, file)))
+        return Fate::TooLarge;
+    return Fate::Trash;
+}
+
 Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& prior, const Why& why) {
     using namespace hold_detail;
     Replaced r;
     if (!engine.vault || prior.id == 0 || prior.size_bytes == 0 || fs::isUploadStagingName(prior.name)) return r;
-    if (mirror::access::held(engine.vault->id) || (!why.sync && keepOf(engine).time.count() == 0)) return r;
     if (why.next && same(engine, prior, *why.next)) return r;
-    if (const auto bytes = bytesHere(prior); bytes && !why.sync && !needsNoRoom(engine, prior) && !makeRoomInTrash(engine, bytes)) {
-        // Whoever was asked was told (ops::replace::check).
+    const auto notKept = [&](const std::string& reason) {
+        if (why.must_keep)
+            throw ops::Refused("not_kept", "What " + prior.path.string() + " holds now " + reason + ", so it would be gone for good. "
+                                           "Nothing was changed. Restore the earlier content beside the file instead");
+    };
+    if (mirror::access::held(engine.vault->id) || (!why.sync && keepOf(engine).time.count() == 0)) {
+        notKept("can't go to the trash, as this vault has none");
+        return r;
+    }
+    const auto tooLarge = [&] {   // whoever was asked was told (ops::replace::check)
+        notKept("is larger than the trash may be");
         log::Registry::audit()->info("[trash] vault {}: what {} held before is larger than the trash may be, and is not kept",
                                      engine.vault->id, log::file(prior.id, prior.path));
+    };
+    if (const auto bytes = bytesHere(prior); bytes && !why.sync && !needsNoRoom(engine, prior) && !makeRoomInTrash(engine, bytes)) {
+        tooLarge();
         return r;
     }
 
@@ -239,10 +276,16 @@ Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& p
         } else {
             // Only a bucket has it. What sync brings has taken its place there already; a bucket that keeps its objects'
             // earlier versions keeps this one too. Else the file's next upload fetches it first (keepBeforeOverwrite).
-            if (why.sync || engine.type() != storage::StorageType::Cloud || prior.encryption_iv.empty() ||
-                recovery::provider::bucketVersioningForVault(engine.vault->id).status == "enabled")
+            if (why.sync || engine.type() != storage::StorageType::Cloud || prior.encryption_iv.empty() || bucketKeepsVersions(engine))
                 return r;
+            // It would have to come here, only to be let go again at once.
+            if (const auto limit = limitsOf(engine).least(); limit && vault::content::newSealedSize(prior.size_bytes) > *limit) {
+                tooLarge();
+                return r;
+            }
         }
+    } catch (const ops::Refused&) {
+        throw;
     } catch (const std::exception& e) {
         log::Registry::storage()->error("[Trash] Vault {}: {} was not replaced: what it holds could not be kept: {}", engine.vault->id,
                                         log::file(prior.id, prior.path), e.what());

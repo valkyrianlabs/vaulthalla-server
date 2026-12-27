@@ -69,7 +69,8 @@ When the content is no longer on this server, the listing says what a restore ta
 When the content of a file was replaced, the trash shows the old one as "old content" with the same time left. You can:
 
 - **Put it back** into the file (`vh trash restore <vault> <id> --in-place`). What the file holds now goes into the trash in
-  turn. This needs the permission to overwrite the file.
+  turn. This needs the permission to overwrite the file. When the trash can't take what the file holds now, because it is too
+  large, nothing is changed and you are told so.
 - **Restore it beside** the file, as `name (restored).ext`.
 
 ## Uploading Over A File
@@ -93,7 +94,9 @@ Two smaller choices are in the same window:
   old content. To be asked again, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
 - **Keep earlier versions in this vault** switches [local versioning](/vaults/recovery) on, if you may change the vault.
 
-A vault with local versioning never asks: the old content stays as an earlier version.
+A vault with local versioning doesn't ask: the old content stays as an earlier version. Versions keep what is on this
+server's disk, though. When the content of a file is only in the bucket, as in a vault with the strategy `cache`, the old content
+goes into the trash, and you are asked.
 
 Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
 

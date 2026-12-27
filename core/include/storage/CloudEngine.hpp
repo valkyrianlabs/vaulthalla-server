@@ -301,7 +301,7 @@ namespace vh::storage {
                                                                 std::optional<uint64_t> maxBytes) const;
         // Writes a downloaded object's plaintext as the file's content, as a sync download does, but only while the
         // local copy is still generation `expectedSourceId` (fs::ContentConflict otherwise). `reason`: what the content it
-        // replaces is kept as (recovery::local::versions::retain).
+        // replaces is kept as (recovery::local::versions::retain): Conflict where it had changed here too.
         std::shared_ptr<vh::fs::model::File> replaceLocalContent(const std::filesystem::path &rel_path,
                                                                  const std::vector<uint8_t> &plaintext,
                                                                  const std::string &expectedSourceId,

@@ -169,23 +169,64 @@ bool hasObjectToDelete(const storage::CloudEngine& engine, const storage::Remote
     return isObjectInBucket(engine, remote, file, key);
 }
 
-void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const fs::model::File& sent) {
-    using namespace purge_detail;
-    if (!engine.vault || !db::Transactions::dbPool_) return;   // (no database: a unit test)
+namespace purge_detail {
+
+// What waits in the trash and is only in the bucket, where an object of this file or name may be all there is of it: what the
+// file held before, and where objects lie under their files' names, what others of its name left there. With the index's row.
+struct OnlyThere {
+    Q::Row file;
+    std::shared_ptr<fs::model::File> object;
+};
+std::vector<OnlyThere> onlyThere(const storage::CloudEngine& engine, const storage::Remote& remote,
+                                 const std::optional<crypto::id::ObjectUid>& uid, const std::string& path) {
     const auto id = engine.vault->id;
     std::vector<Q::Row> only;
-    if (sent.object_uid) only = Q::contentInBucketOnly(id, *sent.object_uid);
-    const auto path = fs::model::makeAbsolute(sent.path).generic_string();
+    if (uid) only = Q::contentInBucketOnly(id, *uid);
     if (!engine.opaqueLayout())
         for (auto& file : Q::waitingAt(id, path))
             if (!file->blob_id && file->size_bytes > 0 && std::ranges::none_of(only, [&](const auto& o) { return o->id == file->id; }))
                 only.push_back(std::move(file));
-    if (only.empty()) return;
-
     // Where the object is now: a file that was renamed since is still under its old name there.
-    for (const auto& file : only) {
-        const auto indexed = Index::getFile(remote.ref(), engine.objectKeyOf(*file));
-        if (!indexed || !isObjectOf(engine, *file, *indexed)) continue;
+    std::vector<OnlyThere> out;
+    for (auto& file : only) {
+        auto indexed = Index::getFile(remote.ref(), engine.objectKeyOf(*file));
+        if (indexed && isObjectOf(engine, *file, *indexed)) out.push_back({std::move(file), std::move(indexed)});
+    }
+    return out;
+}
+
+}
+
+bool keepBeforeDelete(const storage::CloudEngine& engine, const storage::Remote& remote, const fs::model::file::Trashed& file,
+                      const std::string& key) {
+    using namespace purge_detail;
+    for (const auto& [content, object] : onlyThere(engine, remote, file.object_uid, file.path.generic_string())) {
+        if (engine.objectKeyOf(*content) != key) continue;
+        const auto stays = [&](const std::string& why) {
+            log::Registry::storage()->info("[Trash] Vault {}: the object of trash entry {} stays in remote {} until entry {}, whose "
+                                           "content is only there, has left the trash too: {}", engine.vault->id, file.id,
+                                           remote.row().name, content->id, why);
+            return false;
+        };
+        if (storage::s3::archive::fromIndex(object->remote_storage_class, object->remote_restore_status).blocksRead())
+            return stays("it is archived");
+        try {
+            engine.fetchTrashed(remote, *content);
+        } catch (const storage::s3::ObjectNotFound&) {
+            continue;   // nothing is there to be kept
+        } catch (const std::exception& e) {
+            return stays(e.what());
+        }
+    }
+    return true;
+}
+
+void keepBeforeOverwrite(const storage::CloudEngine& engine, const storage::Remote& remote, const fs::model::File& sent) {
+    using namespace purge_detail;
+    if (!engine.vault || !db::Transactions::dbPool_) return;   // (no database: a unit test)
+    const auto id = engine.vault->id;
+    const auto path = fs::model::makeAbsolute(sent.path).generic_string();
+    for (const auto& [file, indexed] : onlyThere(engine, remote, sent.object_uid, path)) {
         if (storage::s3::archive::fromIndex(indexed->remote_storage_class, indexed->remote_restore_status).blocksRead())
             throw std::runtime_error(fmt::format(
                 "{} is not uploaded yet: in remote {} it would take the place of {} whose only copy is archived there. It is "

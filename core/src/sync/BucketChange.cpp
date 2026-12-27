@@ -107,7 +107,7 @@ Result replace(storage::CloudEngine& engine, const Change& c) {
         }
         try {
             now = engine.replaceLocalContent(c.previous->path, plaintext, storage::generationOf(*c.previous).sourceId(),
-                                             recovery::local::Reason::Download);
+                                             c.changed_here ? recovery::local::Reason::Conflict : recovery::local::Reason::Download);
         } catch (const fs::ContentConflict&) {
             return later(c, "it changed here meanwhile");
         }

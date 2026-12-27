@@ -91,6 +91,28 @@ private:
     std::vector<uint32_t> superseded_;
 };
 
+// What would become of what a file holds, were another content to take its place now. Asked once for many files.
+class WhenReplaced {
+public:
+    explicit WhenReplaced(const storage::Engine& engine);
+    enum class Fate {
+        Version,                             // an earlier version keeps it, here or in its bucket
+        Trash,                               // it waits in the trash
+        TooLarge,                            // it is larger than the trash may be, and lost
+        Lost,                                // the vault has no trash
+    };
+    // nullopt: it holds nothing.
+    [[nodiscard]] std::optional<Fate> fateOf(const fs::model::File& file) const;
+    [[nodiscard]] bool versions() const { return versions_; }        // local versioning is on
+    [[nodiscard]] std::chrono::seconds time() const { return time_; }
+
+private:
+    const storage::Engine& engine_;
+    bool versions_{false}, bucketVersions_{false};
+    std::chrono::seconds time_{};
+    std::optional<uintmax_t> largest_;
+};
+
 // What a file holds, before another content takes its place. The file goes on; what it held waits as a row of its own.
 // recovery::local::versions::retain, which every writer calls, uses it where local versioning doesn't keep the content.
 class Replaced {
@@ -100,6 +122,7 @@ public:
         bool sync{false};                    // sync brought the new content, not anybody here: never thinned either
         bool asked{false};                   // a person was asked, or restored something: never thinned (Trash::thin)
         const vault::facts::Facts* next{};   // of the new content, if known: nothing is kept when it is the same
+        bool must_keep{false};               // throws ops::Refused "not_kept" rather than let it go
     };
     // Nothing (active() false): the vault has no trash or is another server's, or there is no content that would be lost.
     // Throws when it can't be kept: the write must not go on.

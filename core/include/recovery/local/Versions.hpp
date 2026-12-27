@@ -84,6 +84,7 @@ struct RetainOptions {
     // new content.
     bool asked{false};
     std::shared_ptr<const vault::facts::Facts> next{};
+    bool must_keep{false};                // what neither a version nor the trash would keep isn't replaced: ops::Refused
 };
 
 // `prior` is the files row as it is before the change (IV, key version, sizes, hash, path, id); its sealed bytes are

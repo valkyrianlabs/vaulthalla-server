@@ -47,8 +47,8 @@ struct Answer {
 
 struct Report {
     std::vector<Answer> files;
-    // What becomes of a content that is replaced now: "version" (local versioning keeps it), "trash" (for kept_seconds), or
-    // "nothing" (the vault's trash is off).
+    // What becomes of the contents that would be replaced now: "version" (earlier versions keep all of them), "trash" (for
+    // kept_seconds, at least one of them), or "nothing" (one would have to go there, and the vault has none).
     std::string kept{};
     int64_t kept_seconds{};
     bool low_space{false};                        // trash: this server is low on disk space, so it may go earlier

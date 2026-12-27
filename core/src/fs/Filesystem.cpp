@@ -1048,7 +1048,7 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
             auto kept = recovery::local::versions::retain(
                 *engine, *f, ctx.version_reason.value_or(recovery::local::Reason::Overwrite),
                 {.actor = ctx.user ? std::make_optional(ctx.user->id) : std::nullopt, .asked = ctx.asked,
-                 .next = staged->facts});
+                 .next = staged->facts, .must_keep = ctx.must_keep});
             db::Transactions::exec("Filesystem::createFile overwrite", [&](pqxx::work& txn) {
                 kept.attach(txn);
                 db::query::fs::File::updateFile(txn, staged, ctx.mtime);

@@ -307,7 +307,8 @@ Pending retain(const storage::Engine& engine, const fs::model::File& prior, cons
     if (p.active() || reason == Reason::Delete || !engine.vault) return p;
     auto held = trash::Replaced::stage(engine, prior,
                                        {.user = options.actor, .sync = reason == Reason::Download || reason == Reason::Conflict,
-                                        .asked = options.asked || reason == Reason::Restore, .next = options.next.get()});
+                                        .asked = options.asked || reason == Reason::Restore, .next = options.next.get(),
+                                        .must_keep = options.must_keep});
     if (held.active()) p.trash_.emplace(std::move(held));
     return p;
 }

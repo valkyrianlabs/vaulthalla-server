@@ -21,6 +21,7 @@
 #include "recovery/local/Versions.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/Remote.hpp"
 #include "storage/s3/Archive.hpp"
@@ -71,24 +72,33 @@ std::optional<Generation> generationOf(const storage::CloudEngine& engine, const
     return Generation{*file.encryption_iv, file.encrypted_with_key_version};
 }
 
+// The blob's sealed bytes at `to` as well: they take no room of their own, but where the file system can't link them.
+void linkOrCopy(const store::BlobHandle& blob, const sfs::path& to) {
+    std::error_code ec;
+    sfs::create_hard_link(blob.path, to, ec);   // sealed files are replaced, never written in place
+    if (!ec) return;
+    storage::disk::require(sfs::file_size(blob.path));
+    sfs::copy_file(blob.path, to);
+}
+
 // The sealed bytes at their new place. The generation stays what it was, unless its key has retired since, or the content
 // becomes a file of its own: then it is sealed for that one.
 void place(const storage::Engine& engine, const store::BlobHandle& blob, const Trashed& file, const sfs::path& to, Q::Place& at) {
     fs::tree_apply::ensureBackingDirectory(to.parent_path());
     if (blob.row.key_version == engine.encryptionManager->currentKey().version && !file.content_of) {
-        std::error_code ec;
-        sfs::create_hard_link(blob.path, to, ec);   // sealed files are replaced, never written in place
-        if (ec) sfs::copy_file(blob.path, to);
+        linkOrCopy(blob, to);
         at.encryption_iv = blob.row.encryption_iv;
         at.key_version = blob.row.key_version;
         at.content_hash = blob.row.content_hash;
     } else {
         const auto sealed = std::make_shared<fs::model::File>();
         sealed->object_uid = file.object_uid;
+        storage::disk::require(vault::content::newSealedSize(blob.row.plaintext_bytes));
         engine.encryptionManager->resealFileToCurrent(blob.path, blob.row.encryption_iv, blob.row.key_version, to, sealed);
         at.encryption_iv = sealed->encryption_iv;
         at.key_version = sealed->encrypted_with_key_version;
         at.facts = sealed->facts;
+        at.content_hash.reset();   // that was of the bytes as they were sealed before
     }
     if (!at.content_hash) at.content_hash = crypto::hash::blake2b(to);
     fs::ops::fsyncFile(to);
@@ -268,16 +278,17 @@ Restored putBack(const std::shared_ptr<storage::Engine>& engine, const fs::model
 
     fs::NewFileContext ctx{.path = into.path, .fuse_path = engine->vaultPathToFusePath(into.path), .engine = engine, .user = user,
                            .overwrite = true, .expected_source_id = storage::generationOf(into).sourceId(),
-                           .version_reason = recovery::local::Reason::Restore, .asked = true};
+                           .version_reason = recovery::local::Reason::Restore, .asked = true, .must_keep = true};
     ctx.sealed = [&](const sfs::path& dst) -> fs::SealedContent {
         const auto& b = blob->row;
         if (b.key_version == engine->encryptionManager->currentKey().version) {
-            sfs::copy_file(blob->path, dst);
+            linkOrCopy(*blob, dst);
             return {.encryption_iv = b.encryption_iv, .key_version = b.key_version, .plaintext_size = b.plaintext_bytes,
                     .mime_type = row->mime_type, .content_hash = b.content_hash, .facts = {}};
         }
         const auto sealed = std::make_shared<fs::model::File>();
         sealed->object_uid = into.object_uid;
+        storage::disk::require(vault::content::newSealedSize(b.plaintext_bytes));
         engine->encryptionManager->resealFileToCurrent(blob->path, b.encryption_iv, b.key_version, dst, sealed);
         return {.encryption_iv = sealed->encryption_iv, .key_version = sealed->encrypted_with_key_version,
                 .plaintext_size = b.plaintext_bytes, .mime_type = row->mime_type, .content_hash = std::nullopt,

@@ -93,6 +93,8 @@ struct NewFileContext {
     // A person was asked before this replaces what is there: what it replaces stays in the trash whatever comes after it,
     // while of what nobody was asked about, one an hour and the newest stay (trash::Replaced).
     bool asked = false;
+    // What it replaces has to stay somewhere, as an earlier version or in the trash: else ops::Refused, and nothing changes.
+    bool must_keep = false;
     // The content's own modification date, as the client that sends it says (not the time of the upload).
     std::optional<std::time_t> source_modified_at{};
     // The modification time an overwritten row keeps (a sync download of content the row already dates: opaque_v1's

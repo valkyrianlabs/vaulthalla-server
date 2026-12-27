@@ -613,13 +613,16 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
     std::vector<std::shared_ptr<ScopedOp>> purged;
     std::size_t failed = 0;
     for (const auto& file : todo) {
-        const auto scoped = own ? op(Throughput::Metric::DELETE) : nullptr;
+        std::shared_ptr<ScopedOp> scoped;
         std::string error;
         try {
             if (!file) throw std::runtime_error("null trashed file");
-            if (scoped) scoped->start(file->size_bytes);
             const auto key = cloud->objectKeyOf(*file);   // o/<uid> under opaque_v1, else the path
-            if (!vh::trash::hasObjectToDelete(*cloud, remote, *file, key)) {
+            const bool there = vh::trash::hasObjectToDelete(*cloud, remote, *file, key);
+            if (there && !vh::trash::keepBeforeDelete(*cloud, remote, *file, key)) continue;
+            if (own) scoped = op(Throughput::Metric::DELETE);
+            if (scoped) scoped->start(file->size_bytes);
+            if (!there) {
                 // Sync took the file away because the bucket had lost it, or the name is another file's by now.
                 cloud->removeLocally(file);
                 Purge::noteDeleted(remote.ref(), file->id);

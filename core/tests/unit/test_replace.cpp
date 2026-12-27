@@ -16,6 +16,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <sys/stat.h>
+
 namespace vh::test_trash {
 
 class ReplaceTest : public TrashTest {
@@ -203,6 +205,42 @@ TEST_F(ReplaceTest, WithLocalVersioningTheVersionKeepsItInstead) {
     EXPECT_FALSE(report.may_keep_versions) << "they are kept already";
 }
 
+// A version keeps what is on this disk. What is only in the bucket goes the trash's way, and is asked about.
+TEST_F(ReplaceTest, WhatIsOnlyInTheBucketIsToldAsItIs) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "replace", Versioning::Suspended, true);
+    put(v.engine, "/here.txt", "here");
+    put(v.engine, "/there.txt", megabyte() + megabyte());
+    run<sync::Cloud>(v.engine);
+    ASSERT_TRUE(sfs::remove(db::query::fs::File::getFileByPath(v.id(), "/there.txt")->backing_path));
+    const auto asked = [&](const std::vector<std::string>& names) {
+        std::vector<ops::replace::Asked> files;
+        for (const auto& n : names) files.push_back({.name = n, .size_bytes = 1});
+        return ops::replace::check(superUser, v.id(), "/", files);
+    };
+    EXPECT_FALSE(asked({"there.txt"}).files.at(0).too_large);
+    server("24h", "1MB");
+    EXPECT_TRUE(asked({"there.txt"}).files.at(0).too_large);
+    EXPECT_FALSE(asked({"here.txt"}).files.at(0).too_large);
+    server("24h", "5MB");
+
+    db::query::recovery::PolicyRow policy;
+    policy.vault_id = v.id();
+    policy.local_versioning = {.enabled = true, .keep_last = std::nullopt, .max_age_days = std::nullopt, .quota_bytes = std::nullopt};
+    db::query::recovery::Policy::upsert(policy);
+    recovery::local::invalidatePolicy(v.id());
+    EXPECT_EQ(asked({"here.txt"}).kept, "version");
+    EXPECT_FALSE(asked({"here.txt"}).ask);
+    const auto both = asked({"here.txt", "there.txt"});
+    EXPECT_EQ(both.kept, "trash");
+    EXPECT_TRUE(both.ask);
+    EXPECT_FALSE(both.may_keep_versions) << "they are on";
+    replaceAsked(v.engine, "/there.txt", "new");
+    EXPECT_EQ(contents(v.id()).size(), 1u);
+    // One the trash can't take isn't fetched for it either.
+    server("24h", "1MB");
+    run<sync::Cloud>(v.engine);
+}
+
 TEST_F(ReplaceTest, WhoAskedNotToBeAskedIsOnlyAskedWhenTheTrashCantGiveItBack) {
     server("24h", "2MB");
     const auto engine = localVault();
@@ -253,6 +291,149 @@ TEST_F(ReplaceTest, NothingIsKeptWhenNothingChangesOrThereIsNoTrash) {
     EXPECT_EQ(waiting(id), 0u);
     EXPECT_EQ(ops::replace::check(superUser, id, "/", {{.name = "a.txt", .size_bytes = 1}}).kept, "nothing");
     EXPECT_EQ(held(engine), 2u);
+}
+
+// The deleted file's object holds what the file held before: it goes only once that is safe here.
+TEST_F(ReplaceTest, TheEndOfADeletedFileLeavesItsEarlierContent) {
+    for (const bool opaque : {true, false}) {
+        SCOPED_TRACE(opaque ? "opaque" : "path-named");
+        const auto v = test_support::versioned::makeCloudVault(superUser, "replace", Versioning::Suspended, opaque);
+        put(v.engine, "/a.txt", "one");
+        run<sync::Cloud>(v.engine);
+        ASSERT_TRUE(sfs::remove(db::query::fs::File::getFileByPath(v.id(), "/a.txt")->backing_path));
+        put(v.engine, "/a.txt", "two");
+        const auto earlier = contents(v.id()).at(0)->id;
+        del(v.engine, "/a.txt");
+        for (const auto& r : db::query::fs::Trash::waiting(v.id()))
+            if (!r->content_of) (void)ops::trash::empty(superUser, v.id(), {.ids = {r->id}, .all = false, .confirm = true});
+        run<sync::Cloud>(v.engine);
+        EXPECT_EQ(waiting(v.id()), 1u) << "the file has left the trash";
+        EXPECT_EQ(ops::trash::list(superUser, v.id()).items.at(0).content, "here");
+        const auto back = ops::trash::restore(superUser, v.id(), {earlier}).files.at(0);
+        EXPECT_EQ(back.error.value_or(""), "");
+        EXPECT_EQ(body(v.engine, back.restored_to.value_or("")), "one");
+    }
+}
+
+// What can't come here now (its object is archived) keeps the object, without failing the pass, until it is over itself.
+TEST_F(ReplaceTest, AnArchivedEarlierContentKeepsItsObject) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "replace", Versioning::Suspended, true);
+    put(v.engine, "/a.txt", "one");
+    const auto key = v.engine->objectKeyOf(*db::query::fs::File::getFileByPath(v.id(), "/a.txt"));
+    run<sync::Cloud>(v.engine);
+    ASSERT_TRUE(sfs::remove(db::query::fs::File::getFileByPath(v.id(), "/a.txt")->backing_path));
+    put(v.engine, "/a.txt", "two");
+    del(v.engine, "/a.txt");
+    const auto archived = [&](const std::string& tier) {
+        db::Transactions::exec("test", [&](pqxx::work& txn) {
+            txn.exec("UPDATE remote_object_index SET storage_class = $2 WHERE vault_id = $1", pqxx::params{v.id(), tier});
+        });
+    };
+    const auto remote = [&]() -> const storage::Remote& { return v.engine->onlyRemote(); };
+    const auto file = [&] {
+        for (const auto& r : db::query::fs::Trash::waiting(v.id()))
+            if (!r->content_of) return r;
+        return db::query::fs::Trash::Row{};
+    }();
+    ASSERT_TRUE(file);
+    archived("DEEP_ARCHIVE");
+    EXPECT_FALSE(trash::keepBeforeDelete(*v.engine, remote(), *file, key));
+    EXPECT_FALSE(contents(v.id()).at(0)->blob_id);
+    archived("STANDARD");
+    EXPECT_TRUE(trash::keepBeforeDelete(*v.engine, remote(), *file, key));
+    EXPECT_TRUE(contents(v.id()).at(0)->blob_id);
+}
+
+// Nothing is put back at the price of what the file holds now.
+TEST_F(ReplaceTest, PuttingBackIsRefusedWhenTheFilesContentWouldBeLost) {
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    put(engine, "/a.txt", "one");
+    const auto large = std::string(2 * kMegabyte, 'n');
+    replaceAsked(engine, "/a.txt", large);
+    server("24h", "1MB");
+    const auto undo = [&] { return ops::trash::restore(superUser, id, {contents(id).at(0)->id}, true).files.at(0); };
+    EXPECT_NE(undo().error.value_or("").find("larger than the trash may be"), std::string::npos) << undo().error.value_or("");
+    EXPECT_EQ(body(engine, "/a.txt"), large);
+    ASSERT_EQ(contents(id).size(), 1u) << "the earlier content still waits";
+    server("24h", "5MB");
+    EXPECT_EQ(undo().error.value_or(""), "");
+    EXPECT_EQ(body(engine, "/a.txt"), "one");
+    EXPECT_EQ(contents(id).at(0)->size_bytes, large.size());
+
+    // Without a trash the same, as long as something still waits in it.
+    (void)ops::trash::setKeep(superUser, id, 0, true);
+    EXPECT_NE(undo().error.value_or("").find("has none"), std::string::npos) << undo().error.value_or("");
+    EXPECT_EQ(body(engine, "/a.txt"), "one");
+}
+
+// It is on the disk already, so it needs no room to be put back.
+TEST_F(ReplaceTest, PuttingBackNeedsNoRoom) {
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    put(engine, "/a.txt", megabyte());
+    replaceAsked(engine, "/a.txt", "two");
+    const auto blob = [&] {
+        const auto handle = recovery::store::open(recovery::store::vaultRef(*engine->vault), *contents(id).at(0)->blob_id);
+        struct stat st{};
+        EXPECT_EQ(::stat(handle->path.c_str(), &st), 0);
+        return st.st_ino;
+    }();
+    disk([] { return 0ULL; });
+    const auto back = ops::trash::restore(superUser, id, {contents(id).at(0)->id}, true).files.at(0);
+    ASSERT_EQ(back.error.value_or(""), "");
+    struct stat st{};
+    ASSERT_EQ(::stat(db::query::fs::File::getFileByPath(id, "/a.txt")->backing_path.c_str(), &st), 0);
+    EXPECT_EQ(st.st_ino, blob);
+    EXPECT_EQ(body(engine, "/a.txt"), megabyte());
+    // Beside it, it is sealed for a file of its own, and that does.
+    const auto beside = ops::trash::restore(superUser, id, {contents(id).at(0)->id}).files.at(0);
+    EXPECT_TRUE(beside.error);
+}
+
+// files.content_hash is of the bytes on the disk, wherever the content came from.
+TEST_F(ReplaceTest, AContentThatComesBackHasTheHashOfItsNewBytes) {
+    const auto engine = localVault();
+    const auto id = engine->vault->id;
+    put(engine, "/a.txt", "one");
+    put(engine, "/a.txt", "two");
+    (void)back(id, "/a.txt");
+    for (const auto* path : {"/a.txt", "/a (restored).txt"}) {
+        const auto file = db::query::fs::File::getFileByPath(id, path);
+        EXPECT_EQ(file->content_hash, crypto::hash::blake2b(file->backing_path)) << path;
+    }
+}
+
+// A replaced content that waits under a name isn't the object somebody else has put there since.
+TEST_F(ReplaceTest, AnObjectIsTrashedAlsoWhereAnEarlierContentWaits) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "replace", Versioning::Suspended, false);
+    put(v.engine, "/a.txt", "one");
+    put(v.engine, "/a.txt", "two");
+    ASSERT_EQ(fs::Filesystem::rename(v.engine->vaultPathToFusePath("/a.txt"), v.engine->vaultPathToFusePath("/b.txt"), superUser, v.engine), 0);
+    for (int i = 0; i < 2; ++i) {
+        db::query::fs::File::markRemoteFileAsTrashed(superUser->id, v.id(), "/a.txt", 5);
+        EXPECT_EQ(waiting(v.id()), 2u) << "once";
+    }
+}
+
+// The side a conflict was decided against is nobody's quick save.
+TEST_F(ReplaceTest, WhatLostAConflictIsNotThinned) {
+    const auto v = test_support::versioned::makeCloudVault(superUser, "replace", Versioning::Suspended, false);
+    const auto bytes = [](const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); };
+    put(v.engine, "/a.txt", "save 1");
+    put(v.engine, "/a.txt", "save 2");
+    const auto now = storage::generationOf(*db::query::fs::File::getFileByPath(v.id(), "/a.txt")).sourceId();
+    (void)v.engine->replaceLocalContent("/a.txt", bytes("the bucket's"), now, recovery::local::Reason::Conflict);
+    for (int n = 3; n < 6; ++n) put(v.engine, "/a.txt", "save " + std::to_string(n));
+    bool found = false;
+    for (const auto& item : ops::trash::list(superUser, v.id()).items) {
+        if (item.cause != "sync") continue;
+        EXPECT_FALSE(found);
+        found = true;
+        const auto back = ops::trash::restore(superUser, v.id(), {item.id}).files.at(0);
+        EXPECT_EQ(body(v.engine, back.restored_to.value_or("")), "save 2");
+    }
+    EXPECT_TRUE(found);
 }
 
 // ---- before the upload ----
