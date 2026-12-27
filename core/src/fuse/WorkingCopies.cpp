@@ -475,7 +475,10 @@ WorkingCopies::Handle WorkingCopies::open(const uint64_t ino, const std::shared_
     try {
         std::scoped_lock lock(copy->mutex);
         const bool truncating = (flags & O_TRUNC) && access != O_RDONLY;
-        if (truncating) requireRoomToEmpty(*copy);
+        if (truncating) {
+            requireRoomToEmpty(*copy);
+            copy->refused.reset();
+        }
         if (!copy->ready) {
             copy->source = storage::generationOf(*copy->opened).sourceId();
             copy->file = std::make_unique<crypto::ScratchFile>(scratchPathFor(root_, ino));
@@ -550,6 +553,7 @@ ssize_t WorkingCopies::write(const Handle& handle, const char* buf, const size_t
     const auto at = (handle.flags & O_APPEND) ? file.size() : static_cast<uint64_t>(off);
     file.write(at, {reinterpret_cast<const uint8_t*>(buf), size});
     handle.copy->dirty = true;
+    if (auto& refused = handle.copy->refused; refused && at <= refused->at && refused->at < at + size) refused.reset();
     if (userId) handle.copy->lastWriter = userId;
     return static_cast<ssize_t>(size);
 }
@@ -561,8 +565,25 @@ void WorkingCopies::truncate(const Handle& handle, const off_t size, const std::
     if (size == 0) requireRoomToEmpty(*handle.copy);
     handle.copy->file->truncate(static_cast<uint64_t>(size));
     handle.copy->dirty = true;
-    if (size == 0) handle.copy->truncated = true;
+    if (size == 0) {
+        handle.copy->truncated = true;
+        handle.copy->refused.reset();
+    }
     if (userId) handle.copy->lastWriter = userId;
+}
+
+void WorkingCopies::writeRefused(const Handle& handle, const off_t off, const int error) const {
+    if (!handle.copy || off < 0 || handle.flags < 0 || (handle.flags & O_ACCMODE) == O_RDONLY) return;
+    std::scoped_lock lock(handle.copy->mutex);
+    auto& refused = handle.copy->refused;
+    const auto at = (handle.flags & O_APPEND) ? handle.copy->file->size() : static_cast<uint64_t>(off);
+    if (!refused || at < refused->at) refused = WorkingCopy::Refused{.at = at, .error = error};
+}
+
+bool WorkingCopies::isFailedSave(const WorkingCopy& copy) const {
+    if (!copy.dirty || !copy.truncated || !copy.refused) return false;
+    const auto entry = hooks_.current(copy.ino);
+    return entry && entry->size_bytes > 0;
 }
 
 void WorkingCopies::requireRoomToEmpty(const WorkingCopy& copy) const {
@@ -694,6 +715,7 @@ void WorkingCopies::seal(WorkingCopy& copy) const {
 void WorkingCopies::markSaved(WorkingCopy& copy) const {
     copy.dirty = false;
     copy.truncated = false;
+    copy.refused.reset();
     if (!copy.unsaved) return;
     copy.unsaved = false;
     log::Registry::fuse()->info("[WorkingCopies] Changes to inode {} that could not be saved earlier are now written back",
@@ -730,6 +752,8 @@ void WorkingCopies::persist(const Handle& handle) const {
     const auto copy = copyOf(handle);
     if (!copy) return;  // a read stream: nothing of it is ever written back
     std::scoped_lock lock(copy->mutex);
+    if (isFailedSave(*copy))
+        throw std::system_error(copy->refused->error, std::generic_category(), "a write of this save failed; the file stays as it was");
     seal(*copy);
 }
 
@@ -755,6 +779,14 @@ void WorkingCopies::release(Handle& handle) {
     std::exception_ptr failure;
     {
         std::scoped_lock lock(copy->mutex);
+        if (isFailedSave(*copy)) {
+            std::scoped_lock registry(mutex_);
+            if (copy->refs != 0) return;  // reopened a moment ago: that handle's release decides
+            if (const auto it = copies_.find(copy->ino); it != copies_.end() && it->second == copy) copies_.erase(it);
+            log::Registry::fuse()->warn("[WorkingCopies] A save over inode {} failed on the way ({}): the file stays as it was",
+                                        copy->ino, std::generic_category().message(copy->refused->error));
+            return;
+        }
         try {
             seal(*copy);
         } catch (...) {

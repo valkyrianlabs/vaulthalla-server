@@ -353,6 +353,77 @@ TEST_F(WorkingCopiesTest, ASaveThatHasNoRoomIsRefusedWhileTheFileIsWhole) {
     EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "new");
 }
 
+// The disk fills up in the middle of a save, or the new content is much larger than the old. The program was told that a write
+// failed: the half it wrote must not take the place of the whole file.
+TEST_F(WorkingCopiesTest, ASaveThatFailsOnTheWayLeavesTheFileAsItWas) {
+    storeSealed("the only copy");
+    const auto errorOf = [](const auto& work) {
+        try {
+            work();
+        } catch (const std::system_error& e) {
+            return e.code().value();
+        }
+        return 0;
+    };
+    auto h = copies->open(42, file, O_WRONLY | O_TRUNC);
+    ASSERT_EQ(copies->write(h, "half of", 7, 0, std::nullopt), 7);
+    copies->writeRefused(h, 7, ENOSPC);
+    EXPECT_EQ(errorOf([&] { copies->persist(h); }), ENOSPC) << "close(2) says it too";
+    copies->release(h);
+    EXPECT_EQ(saves, 0);
+    EXPECT_EQ(copies->unsavedCount(), 0u) << "nothing that a later retry would write over the file";
+    EXPECT_FALSE(copies->isOpen(42));
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "the only copy");
+    auto again = copies->open(42, file, O_RDONLY);
+    EXPECT_EQ(readAll(again), "the only copy");
+    copies->release(again);
+}
+
+TEST_F(WorkingCopiesTest, ASaveThatWasRepeatedWithSuccessCounts) {
+    // The refused part is written after all, in smaller pieces.
+    storeSealed("the old content");
+    auto h = copies->open(42, file, O_WRONLY | O_TRUNC);
+    ASSERT_EQ(copies->write(h, "one ", 4, 0, std::nullopt), 4);
+    copies->writeRefused(h, 4, ENOSPC);
+    ASSERT_EQ(copies->write(h, "tw", 2, 4, std::nullopt), 2);
+    ASSERT_EQ(copies->write(h, "o", 1, 6, std::nullopt), 1);
+    copies->release(h);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "one two");
+
+    // Emptied once more in the same handle, and by a second one.
+    h = copies->open(42, file, O_WRONLY | O_TRUNC);
+    copies->writeRefused(h, 0, ENOSPC);
+    copies->truncate(h, 0, std::nullopt);
+    ASSERT_EQ(copies->write(h, "three", 5, 0, std::nullopt), 5);
+    copies->persist(h);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "three");
+    copies->truncate(h, 0, std::nullopt);
+    copies->writeRefused(h, 0, ENOSPC);
+    auto second = copies->open(42, file, O_WRONLY | O_TRUNC);
+    ASSERT_EQ(copies->write(second, "four", 4, 0, std::nullopt), 4);
+    copies->release(h);
+    copies->release(second);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "four");
+}
+
+TEST_F(WorkingCopiesTest, ARefusedWriteTakesNothingFromAChangeInPlaceOrANewFile) {
+    // Not emptied before: what was accepted is stored.
+    storeSealed("abcdef");
+    auto h = copies->open(42, file, O_RDWR);
+    ASSERT_EQ(copies->write(h, "XY", 2, 0, std::nullopt), 2);
+    copies->writeRefused(h, 6, ENOSPC);
+    copies->release(h);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "XYcdef");
+
+    // A file with nothing in it has nothing to lose: the part that was written stays, as on any disk.
+    storeSealed("");
+    h = copies->open(42, file, O_WRONLY | O_TRUNC);
+    ASSERT_EQ(copies->write(h, "part", 4, 0, std::nullopt), 4);
+    copies->writeRefused(h, 4, ENOSPC);
+    copies->release(h);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "part");
+}
+
 TEST_F(WorkingCopiesTest, TheRowIsCommittedBeforeTheSealedBytesReplaceTheBackingFile) {
     storeSealed("old");
     const auto before = slurpText(file->backing_path);
