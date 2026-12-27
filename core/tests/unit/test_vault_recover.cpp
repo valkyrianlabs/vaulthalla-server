@@ -27,6 +27,7 @@
 #include "crypto/util/encrypt.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/Manifest.hpp"
+#include "db/query/sync/Policy.hpp"
 #include "db/query/vault/BucketCapability.hpp"
 #include "db/query/vault/Key.hpp"
 #include "db/query/vault/Vault.hpp"
@@ -841,6 +842,32 @@ TEST_F(VaultRecoverDb, AJoinOfAVersionLogVaultIsRefusedBeforeAnythingIsWritten) 
         EXPECT_EQ(e.code, "join_version_log");
         EXPECT_NE(std::string(e.what()).find("upload start"), std::string::npos) << e.what();
     }
+    EXPECT_EQ(o.bucket->history(std::string(mf::kRootKey)).size(), roots) << "no root was published";
+    cfg.sync.replicas.experimental = false;
+    config::Registry::set(cfg);
+}
+
+// One server alone decides what is in the bucket of a hybrid vault: a second one would take what it doesn't know for leftovers.
+TEST_F(VaultRecoverDb, AJoinOfAHybridVaultIsRefusedBeforeAnythingIsWritten) {
+    auto o = populated();
+    const auto policy = std::make_shared<sync::model::RemotePolicy>(*o.engine->remote_policy());
+    policy->strategy = sync::model::RemotePolicy::Strategy::Hybrid;
+    policy->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::KeepLocal;
+    db::query::vault::Vault::updateVaultSync(policy, vault::model::VaultType::S3);
+    o.engine->sync = db::query::sync::Policy::getSync(o.id);
+    write(o, "/one-more.txt", bytes("so that a new root is published"));
+    pass(o.engine);
+    const auto kit = kitOf(o);
+    becomeAnotherNode(o.id);
+    auto cfg = config::Registry::get();
+    cfg.sync.replicas.experimental = true;
+    config::Registry::set(cfg);
+    ops::vault_recover::Request req;
+    req.api_key_id = apiKey();
+    req.bucket = o.bucketName;
+    req.kit = &kit;
+    const auto roots = o.bucket->history(std::string(mf::kRootKey)).size();
+    EXPECT_EQ(code([&] { return ops::vault_replicas::join(superUser, req, keys::Channel::Cli); }), "join_hybrid");
     EXPECT_EQ(o.bucket->history(std::string(mf::kRootKey)).size(), roots) << "no root was published";
     cfg.sync.replicas.experimental = false;
     config::Registry::set(cfg);

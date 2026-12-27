@@ -193,6 +193,10 @@ namespace vh::storage::s3 {
         };
 
         for (auto it = requestUsageCaptures.rbegin(); it != requestUsageCaptures.rend(); ++it) checkCapture(*it);
+        // Work beside a pass with a budget of its own neither uses the pass's up nor shows in what the pass did.
+        const bool apart = std::ranges::any_of(requestUsageCaptures, [](const ScopedS3RequestUsageCapture* c) {
+            return c->counts_ == ScopedS3RequestUsageCapture::Counts::Apart;
+        });
 
         std::scoped_lock lock(metricsMutex_);
 
@@ -205,7 +209,7 @@ namespace vh::storage::s3 {
             current += amount;
         };
 
-        switch (kind) {
+        if (!apart) switch (kind) {
         case RequestKind::List:
             bump(metrics_.list_requests, requestBudget_ ? requestBudget_->max_list_requests : std::optional<uint64_t>{}, "LIST");
             break;

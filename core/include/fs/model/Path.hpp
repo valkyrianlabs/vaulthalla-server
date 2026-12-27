@@ -4,6 +4,7 @@
 #include <ranges>
 #include <unordered_map>
 #include <algorithm>
+#include <string_view>
 
 namespace vh::fs::model {
 
@@ -63,6 +64,18 @@ inline std::filesystem::path makeAbsolute(const std::filesystem::path& path) {
     if (path.empty()) return "/";
     if (path.is_absolute()) return path.lexically_normal();
     return std::filesystem::path("/") / path.lexically_normal();
+}
+
+// Whether an object's name is one a file here can have as it is: "a//b", "../a" or "/a" would become another file's name.
+[[nodiscard]] inline bool isPlainKey(const std::string_view key) {
+    if (key.empty() || key.front() == '/' || key.find("//") != std::string_view::npos || key.find('\0') != std::string_view::npos)
+        return false;
+    for (std::size_t from = 0; from <= key.size();) {
+        const auto end = std::min(key.find('/', from), key.size());
+        if (const auto part = key.substr(from, end - from); part == "." || part == "..") return false;
+        from = end + 1;
+    }
+    return true;
 }
 
 inline std::filesystem::path resolveParent(const std::filesystem::path& path) {

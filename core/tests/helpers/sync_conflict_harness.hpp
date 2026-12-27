@@ -36,6 +36,7 @@
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/model/Throughput.hpp"
 #include "sync/tasks/Download.hpp"
+#include "sync/tasks/Follow.hpp"
 #include "sync/tasks/Upload.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/EncryptionManager.hpp"
@@ -43,6 +44,7 @@
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 #include "remote_of.hpp"
+#include <fmt/chrono.h>
 #include <gtest/gtest.h>
 #include <paths.h>
 #include <atomic>
@@ -201,7 +203,14 @@ public:
 
     std::u8string listObjects(const std::filesystem::path&) const override {
         recordRequest(RequestKind::List);
-        return u8"<ListBucketResult></ListBucketResult>";
+        std::string xml = "<ListBucketResult>";
+        std::scoped_lock lock(mutex_);
+        for (const auto& [key, o] : objects_)
+            xml += "<Contents><Key>" + key + "</Key><LastModified>" + fmt::format("{:%FT%TZ}", std::chrono::floor<std::chrono::seconds>(
+                       std::chrono::system_clock::now())) + "</LastModified><ETag>" + o.etag + "</ETag><Size>" +
+                   std::to_string(o.body.size()) + "</Size></Contents>";
+        xml += "</ListBucketResult>";
+        return {reinterpret_cast<const char8_t*>(xml.data()), xml.size()};
     }
 
 protected:
@@ -289,7 +298,8 @@ protected:
         Fixture f;
         f.vault = ops::vaults::create(superUser, {.name = "sc_vault_" + tag(), .type = vault::model::VaultType::S3,
                                                   .owner_id = owner->id,
-                                                  .s3 = ops::vaults::S3Spec{.api_key_id = keyId, .bucket = "sc-" + tag()}});
+                                                  .s3 = ops::vaults::S3Spec{.api_key_id = keyId, .bucket = "sc-" + tag()},
+                                                  .sync = {.strategy = "cache"}});
         f.engine = std::static_pointer_cast<storage::CloudEngine>(runtime::Deps::get().storageManager->getEngine(f.vault->id));
         f.bucket = std::make_shared<FakeBucket>();
         f.engine->setS3ControllerForTesting(f.bucket);
@@ -344,11 +354,10 @@ protected:
         const auto plan = cloud->planPass();
         for (const auto& a : plan) {
             if (a.type == ActionType::Upload)
-                sync::tasks::Upload(f.engine, f.engine->onlyRemote(), a.local,
-                                    cloud->op(sync::model::Throughput::Metric::UPLOAD))();
-            else if (a.type == ActionType::Download)
-                sync::tasks::Download(f.engine, f.engine->onlyRemote(), a.remote,
-                                      cloud->op(sync::model::Throughput::Metric::DOWNLOAD), false)();
+                sync::tasks::Upload(f.engine, f.engine->onlyRemote(), a.local, cloud->op(sync::model::Throughput::Metric::UPLOAD),
+                                    std::nullopt, {}, {}, cloud->over(*a.local, a.remote))();
+            else if (a.type == ActionType::Download || a.type == ActionType::DeleteLocal)
+                sync::tasks::Follow(f.engine, cloud->changeOf(a), cloud->op(sync::model::Throughput::Metric::DOWNLOAD))();
         }
         f.engine->onlyRemote().applyRemoteIndexMutation(plan);
         cloud->clearBins();

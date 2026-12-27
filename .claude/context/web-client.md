@@ -97,6 +97,14 @@
   dot from `stats.dashboard.severity` for `admin.stats.view`, Sync Conflicts button, transfers, cost-alerts bell, user
   menu), session gate (reconnecting state, never
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).
+- **Setup guide** (`/setup`, own route group `(setup)`: session gate and Step-up dialog, no sidebar; `features/setup`):
+  everything shown comes from `setup.guide.get`, one list on the server (`core/src/ops/SetupGuideList.cpp`; the pure view in
+  `SetupGuideView.cpp`; state in table `setup_guide`, migration 213; `vh setup guide` shows the same list, `shell/util/setupGuide.cpp`). A new `config.yaml` key fails
+  `SetupGuide.EveryKeyOfTheConfigIsSortedOnce` until it is a question, a fact or listed as documentation only.
+  `components/shell/SetupGuideNotice.tsx` redirects `/files` there once on a new server (status `new`) and shows one line for
+  `offered | started | later`. `preselected` is what is set, or the recommendation on a fresh install, so Continue alone
+  never changes a server that was in use. The console sends its `origin` for the passkeys question. Tests:
+  `setup-guide.spec.ts` (scripted, runs offline); `provision_e2e_user.sh` dismisses the guide for the other specs.
 - **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health dot counts
   the unattended findings only; the Overview's "Needs attention" and "Silenced" lists carry each finding's state and,
   for `can_manage` accounts, Acknowledge / Silence / Turn back on. The dot and every health view share one
@@ -409,16 +417,18 @@ page, accounts with a vault remove permission) lists `storage.vault.deleted.list
   `PreviewSheet`. Inside them, CodeMirror (`TextEditor.tsx`, per-extension language chunks), react-markdown
   (`MarkdownView.tsx`) and the 3D engine (`ModelViewer.tsx`, the only module allowed to import `@babylonjs/*`)
   are lazy again. Nothing under `preview/` may be imported statically from `FileBrowser`, `entries.ts`, `FileIcon`
-  or the share page (first-load headroom is 0.1 KB on `/files`, 231.9 of 232, and 2.3 KB on `/share`, since "Keep on server").
+  or the share page (first-load headroom is 0.1 KB on `/files`, 234.9 of 235, and 0.9 KB on `/share`, since hybrid vaults).
   `transfers.ts` is in every page: what only a download needs is in `features/files/download.ts`, loaded on the first one.
 - **Files that are in the buckets only** (`Entry.onServer === false`, S3 vaults): a renderer that needs the original bytes is
   preceded by `features/files/server/GetFirst.tsx`, which asks for one byte (that makes the daemon download the whole file)
   and then follows `X-Vaulthalla-On-Server` on `HEAD` (`features/files/onServer.ts`), as nginx gives up on a silent answer
   after 60 s while the daemon goes on. Over 100 MB it asks first. A download from the transfer list waits the same way.
   Refusals are told by the `code` in the body (`fetch_no_space`, `fetch_budget`, `content_archived`).
-- **What stays on the server** (`features/files/server/**`, lazy; texts and pure rules in `models/localSpace.ts`): `Entry.kept`
-  is listed only for the strategy `cache`, and its presence is what offers "Keep on server" and "Free server space"
-  (`FilesPage`, with `VAULT_EDIT`). `ServerSpaceDialog` asks for the report, then runs the items one after the other
+- **What stays on the server** (`features/files/server/**`, lazy; texts and pure rules in `models/localSpace.ts`):
+  `Entry.localSetting` is listed where a setting counts, and its presence is what offers the three settings, one radio group
+  (`MenuAction.checked`), in `FilesPage` with `VAULT_EDIT`; `Entry.kept` only for the strategy `cache` (`canFree`). `placeOf` picks
+  the mark. While an entry is `leaving`, the listing is asked for again every 20 s. `Setting.tsx` has the two settings that need
+  no job. `ServerSpaceDialog` asks for the report, then runs the items one after the other
   (`run.ts`), since the daemon has one job per vault. `JobProgress` shows the job there and in the vault settings
   (`ServerSpacePanel`). Say "on this server", never "offline" or "downloaded": Finder's "Keep Downloaded" is about a Mac.
   Spec: `tests/e2e/server-space.spec.ts` (offline, scripted).

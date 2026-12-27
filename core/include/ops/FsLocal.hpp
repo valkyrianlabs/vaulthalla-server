@@ -15,12 +15,17 @@
 #include <string>
 #include <vector>
 
-// What of a vault stays on this server's disk (design/storage/several-buckets.md §5): `vh fs keep`, `vh fs free` and their
-// ws commands. vault/LocalSpace.hpp decides what may be freed; nothing here does.
+// What of a vault stays on this server's disk (design/storage/several-buckets.md §5): `vh fs keep`, `vh fs free`, `vh fs store`
+// and their ws commands. vault/LocalSpace.hpp decides what may be freed; nothing here does.
 //
-// Who: show needs Lookup on the path. set, clear and free also need what changing the vault's tier or limit needs (the
+// A cache vault: what is kept, by the nearest setting at or above a file (set, clear). A hybrid vault
+// (.claude/context/hybrid-vaults.md): whether a top-level entry is stored on disk or in the cloud (storeOnDisk, storeInCloud).
+// Storing something in the cloud downloads and deletes nothing at that moment: vault/LocalSpaceMover.hpp takes the files away
+// as they are proven to be in every bucket.
+//
+// Who: show needs Lookup on the path. Changing anything also needs what changing the vault's tier or limit needs (the
 // admin's vault Edit permission, on a vault this server doesn't hold as another's copy); whatever downloads from a bucket
-// needs the vault's sync Trigger permission besides. Audited fs.keep.set, fs.keep.clear, fs.free and fs.local.stop.
+// needs the vault's sync Trigger permission besides. Audited fs.keep.set, fs.keep.clear, fs.store.set, fs.free and fs.local.stop.
 //
 // Downloading and freeing are runs (FsLocalJobs.hpp), one per vault at a time: while one is under way another is refused
 // (`local_job_running`, naming it). `vh` waits for its run, a ws request gets the run to ask about.
@@ -44,10 +49,17 @@ struct BucketCopy {
 };
 [[nodiscard]] std::vector<BucketCopy> copiesOf(const storage::CloudEngine& engine, const vh::fs::model::File& f);
 
+// Files that stay on this disk for one reason.
+struct StayGroup {
+    vh::vault::local_space::Stay stay{};
+    Count count{};
+    std::vector<std::string> files{};   // the first few
+};
+
 struct KeepView {
     std::filesystem::path path{};
     bool folder{true};
-    bool kept{false};                               // what holds for the path
+    bool kept{false};                               // a cache vault: what holds for the path
     std::optional<std::filesystem::path> from{};    // whose setting it is; none: nothing is set at or above it
     struct Below {
         std::filesystem::path path{};
@@ -57,8 +69,17 @@ struct KeepView {
     Count files{};                                  // at the path, sealed
     Count on_disk{};
     std::vector<BucketCopy> copies{};               // a file's
-    // The vault keeps every file here by its strategy (or has no bucket), and settings change nothing.
+    // Nothing is kept or freed here: by the vault's strategy, or as it has no bucket.
     std::optional<std::string> everything_stays{};
+
+    // A hybrid vault: whether the path is stored in the cloud, as its top-level entry is. "/": what new ones start with.
+    std::optional<bool> cloud{};
+    std::optional<vh::db::query::fs::LocalSpace::ArchivedOk> archived_ok{};   // agreed to when that was set
+    Count leaving{};                                // of on_disk: stored in the cloud, so they go as soon as they may
+    std::vector<StayGroup> stays{};                 // of those, the ones that can't go now, as far as the records tell
+
+    Count lost{};                                   // neither on this disk nor in a bucket, as the last sync found
+    std::vector<std::string> lost_files{};          // the first few
 };
 [[nodiscard]] KeepView show(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
 
@@ -94,6 +115,46 @@ struct KeepReport {
 [[nodiscard]] KeepReport set(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, bool keep, bool send);
 KeepView clear(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path);
 
+// How a hybrid vault's top-level entry is stored; "/": how the ones that are added from now on are. Invalid for anything deeper
+// and in another vault.
+
+// On disk. What isn't on this disk is downloaded with `send`, as by set().
+[[nodiscard]] KeepReport storeOnDisk(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, bool send);
+
+struct CloudAsk {
+    bool send{false};          // false: only report
+    bool archived_ok{false};   // files may go though their only other copies are archived; recorded with the setting
+};
+struct CloudReport {
+    KeepView view{};
+    bool set{false};
+    Count files{};                         // of the entry; "/": none, as nothing that is there changes
+    Count here{};                          // of those on this disk
+    Count goes{};                          // of those that may go now, as far as the records tell
+    std::vector<StayGroup> stays{};
+    std::vector<std::string> buckets{};    // the vault's: the only copies left will be there
+    std::optional<std::string> read_cost{};   // of downloading all of `files` once, at list prices
+    std::string currency{};
+    // Its files are archived in every bucket, or the storage tier new ones get there is an archive: opening one takes a restore
+    // first, so storing it there asks for archived_ok.
+    bool archived{false};
+    Count archived_files{};                // of `files`: archived in every bucket now
+    std::vector<std::string> archived_conditions{};   // the wait and the cost of reading those again
+};
+// In the cloud only. Throws Refused "cloud_unavailable" with the reason when the vault's files have to stay here, and
+// NeedsConfirmation "archived_only" when it needs archived_ok and that isn't given.
+[[nodiscard]] CloudReport storeInCloud(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path,
+                                       const CloudAsk& ask);
+
+// A hybrid vault's top-level entries that the caller sees.
+struct Stored {
+    std::filesystem::path path{};
+    bool folder{true};
+    bool cloud{false};
+    Count files{}, on_disk{}, lost{};
+};
+[[nodiscard]] std::vector<Stored> entries(const Actor& actor, uint32_t vaultId);
+
 struct FreeAsk {
     bool send{false};                      // false: only report
     bool archived_ok{false};               // vault::local_space::Choices
@@ -103,12 +164,7 @@ struct FreeReport {
     Count files{};      // at the path
     Count here{};       // of those on this disk
     Count goes{};       // may be freed, as far as the database and the disk tell
-    struct Group {
-        vh::vault::local_space::Stay stay{};
-        Count count{};
-        std::vector<std::string> files{};   // the first few
-    };
-    std::vector<Group> stays{};
+    std::vector<StayGroup> stays{};
     Count read_back{};                     // of `goes`: no checksum proves a bucket's copy yet, so it may be downloaded once
     std::optional<std::string> read_back_cost{};
     std::string currency{};
@@ -152,6 +208,8 @@ struct Begun {
 };
 [[nodiscard]] Begun<KeepReport> beginSet(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path, bool keep,
                                          bool apply);
+[[nodiscard]] Begun<KeepReport> beginStoreOnDisk(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path,
+                                                 bool apply);
 [[nodiscard]] Begun<FreeReport> beginFree(const Actor& actor, uint32_t vaultId, const std::filesystem::path& path,
                                           const FreeAsk& ask);
 
@@ -168,28 +226,46 @@ struct Status {
     Count kept{};                                           // of on_disk
     std::optional<uint64_t> limit{};
     std::optional<vh::db::query::fs::LocalSpace::Measured> checked{};   // against that limit
+    struct Hybrid {
+        bool cloud{false};                                  // new top-level entries are stored there
+        std::optional<std::string> unavailable{};           // why nothing can be stored in the cloud only
+        Count files{};                                      // stored in the cloud
+        Count leaving{};                                    // of on_disk: those, and they are to go
+        Count away{};                                       // in the bucket only, wherever they are in the vault
+        std::optional<std::string> read_cost{};             // of downloading all of that; none: not known, or there is nothing
+        std::string currency{};
+        std::optional<vh::vault::local_space::MoveOut> last_run{};   // since the server started
+    };
+    std::optional<Hybrid> hybrid{};
+    Count lost{};                                           // files that are neither here nor in a bucket
 };
 [[nodiscard]] Status status(const Actor& actor, uint32_t vaultId);
 
 [[nodiscard]] nlohmann::json toJson(const KeepView& view);
 [[nodiscard]] nlohmann::json toJson(const KeepReport& report);
+[[nodiscard]] nlohmann::json toJson(const CloudReport& report);
 [[nodiscard]] nlohmann::json toJson(const FreeReport& report);
 [[nodiscard]] nlohmann::json toJson(const Job& job);
 [[nodiscard]] nlohmann::json toJson(const Status& status);
 
-// What a listing says of its entries, of an S3 vault only: `on_disk` of each file, and `kept` of each entry when files may be
-// kept and freed at all (the strategy cache).
+// What a listing says of its entries, of an S3 vault only: `on_disk` of each file; `kept` of each entry of a vault with the
+// strategy cache; `store` ("disk" or "cloud") of each entry of a hybrid one and, of what is stored in the cloud, `leaving`: the
+// file, or some file in the folder, is still on this disk.
 class Listing {
 public:
     explicit Listing(uint32_t vaultId);
     void annotate(nlohmann::json& entry, const vh::fs::model::Entry& of) const;
     // `remotes` too: for one entry, as it asks each bucket's index.
     void describe(nlohmann::json& entry, const vh::fs::model::Entry& of) const;
+    [[nodiscard]] bool byEntry() const { return keeps_ == vh::vault::local_space::Keeps::ByEntry; }
+    [[nodiscard]] bool inCloud(const vh::fs::model::Entry& of) const;   // byEntry() only
     [[nodiscard]] bool applies() const { return engine_ != nullptr; }   // the vault may keep files in its buckets only
-    // "kept", "yes", "no"; empty for what isn't a file with content.
+    // "kept", "leaving", "yes", "no"; empty for what isn't a file with content.
     [[nodiscard]] std::string word(const vh::fs::model::Entry& of) const;
 
 private:
+    [[nodiscard]] bool holdsLeaving(const vh::fs::model::Entry& folder) const;
+    vh::vault::local_space::Keeps keeps_{vh::vault::local_space::Keeps::Everything};
     std::shared_ptr<storage::CloudEngine> engine_;
     std::optional<vh::vault::local_space::Pins> pins_;
 };

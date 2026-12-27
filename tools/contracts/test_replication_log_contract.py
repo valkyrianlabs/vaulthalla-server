@@ -53,13 +53,18 @@ BYPASS_RE = re.compile(r"session_replication_role|DISABLE\s+TRIGGER|TRUNCATE\s+(
 # Every SQL writer of files_trashed in core/src, per file, and what it logs on a core vault.
 TRASH_WRITERS: dict[str, dict[str, int]] = {
     # mark_file_trashed: the trash statement (with the entry's delete, folded into one `trash` row);
-    # mark_trashed_file_deleted_by_*: `purge`; thin_trashed_saves: this server's bookkeeping, nothing.
-    "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 1, "UPDATE": 3},
+    # mark_trashed_file_deleted_by_*: `purge`; thin_trashed_saves: this server's bookkeeping, nothing;
+    # trash_replaced_content (what a file held before, no object_uid): this server's own, nothing.
+    "core/src/db/preparedStatements/fs/files.cpp": {"INSERT INTO": 2, "UPDATE": 3},
     # The trash's own clock and content (held_since, emptied_*, blob_id, cause, remote_etag): nothing, no other server's state depends
     # on them; the content's new seal when a vault held here got it from its core, and the wait that starts again when this
     # server takes the vault over (takeCharge): under markMirrorLocal. bringBack ends
     # the row after the live file is back under its uid: `restore`.
-    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 11},
+    # finishRestored ends replaced content (no object_uid): nothing.
+    "core/src/db/query/fs/Trash.cpp": {"UPDATE": 13},
+    # record (a version of a change made outside Vaulthalla: which change it is kept for), addTheirs (the bucket's version, no
+    # object_uid), decide, reconcile, letInBetweenGo (its time in the trash starts): this server's own, nothing.
+    "core/src/db/query/sync/OutsideChange.cpp": {"INSERT INTO": 1, "UPDATE": 4},
     # cutover (a waiting file's object was re-sealed for the new layout): its generation, nothing logged.
     "core/src/db/query/vault/LayoutMigration.cpp": {"UPDATE": 1},
     # finish (every bucket of the vault has deleted the object): `purge`.

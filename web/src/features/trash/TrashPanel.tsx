@@ -82,8 +82,8 @@ const Body = ({ vaultId, keep }: { vaultId: number; keep: TrashKeep }) => {
         label="Keep files for"
         htmlFor={id}
         hint={
-          keep.least_seconds > 0 ?
-            `At least ${keepText(keep.least_seconds)} in this vault, because syncing with its bucket can replace files too.`
+          keep.bucket_seconds > keep.seconds ?
+            `What somebody replaces or deletes in the bucket itself is kept here for ${keepText(keep.bucket_seconds)}, whatever you choose.`
           : 'When the disk is low or the trash is full, the oldest files go sooner.'
         }>
         <Select id={id} value={own === null ? SERVER : String(own)} disabled={busy} onChange={e => {

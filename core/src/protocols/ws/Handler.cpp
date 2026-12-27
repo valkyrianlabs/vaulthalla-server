@@ -18,6 +18,7 @@
 #include "protocols/ws/handler/fs/Storage.hpp"
 #include "protocols/ws/handler/rbac/Permissions.hpp"
 #include "protocols/ws/handler/Settings.hpp"
+#include "protocols/ws/handler/SetupGuide.hpp"
 #include "protocols/ws/handler/Audit.hpp"
 #include "protocols/ws/handler/Health.hpp"
 #include "protocols/ws/handler/Email.hpp"
@@ -27,6 +28,7 @@
 #include "protocols/ws/handler/Meta.hpp"
 #include "protocols/ws/handler/Stats.hpp"
 #include "protocols/ws/handler/SyncConflicts.hpp"
+#include "protocols/ws/handler/OutsideChanges.hpp"
 #include "protocols/ws/handler/SyncProgress.hpp"
 #include "protocols/ws/handler/dashboard/Preferences.hpp"
 #include "protocols/ws/handler/rbac/roles/Admin.hpp"
@@ -405,7 +407,11 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.entry.rename", &handler::fs::Storage::rename);
     r->registerPayload("fs.entry.copy", &handler::fs::Storage::copy);
     r->registerPayload("fs.entry.duplicate.check", &handler::fs::Storage::checkDuplicate);
+    r->registerPayload("fs.replace.check", &handler::fs::Storage::checkReplace);
+    r->registerPayload("fs.replace.ask.get", &handler::fs::Storage::replaceAsk);
+    r->registerPayload("fs.replace.ask.set", &handler::fs::Storage::setReplaceAsk);
     r->registerPayload("fs.keep.set", &handler::fs::Local::keepSet);
+    r->registerPayload("fs.store.set", &handler::fs::Local::storeSet);
     r->registerPayload("fs.keep.clear", &handler::fs::Local::keepClear);
     r->registerPayload("fs.keep.show", &handler::fs::Local::keepShow);
     r->registerPayload("fs.free", &handler::fs::Local::free);
@@ -526,6 +532,11 @@ void Handler::registerSettingsHandlers(const std::shared_ptr<Router>& r) {
     r->registerSessionOnlyHandler("settings.get", &handler::Settings::get);
     r->registerSessionOnlyHandler("settings.policy.get", &handler::Settings::policy);
     r->registerPayload("settings.update", &handler::Settings::update);
+    r->registerPayload("setup.guide.get", &handler::SetupGuide::get);
+    r->registerSessionOnlyHandler("setup.guide.state", &handler::SetupGuide::state);
+    r->registerPayload("setup.guide.answer", &handler::SetupGuide::answer);
+    r->registerPayload("setup.guide.recommended", &handler::SetupGuide::recommended);
+    r->registerPayload("setup.guide.update", &handler::SetupGuide::update);
 }
 
 void Handler::registerEmailHandlers(const std::shared_ptr<Router>& r) {
@@ -612,6 +623,14 @@ void Handler::registerSyncConflictHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("sync.progress.get", &handler::SyncProgress::get);
     r->registerPayload("sync.progress.subscribe", &handler::SyncProgress::subscribe);
     r->registerPayload("sync.progress.unsubscribe", &handler::SyncProgress::unsubscribe);
+    r->registerPayload("sync.hybrid.review", &handler::SyncProgress::hybridReview);
+    r->registerPayload("sync.hybrid.convert", &handler::SyncProgress::hybridConvert);
+    r->registerPayload("sync.bucket.get", &handler::SyncProgress::bucketGet);
+    r->registerPayload("sync.bucket.resend", &handler::SyncProgress::bucketResend);
+    r->registerPayload("sync.outside.list", &handler::OutsideChanges::list);
+    r->registerPayload("sync.outside.files", &handler::OutsideChanges::files);
+    r->registerPayload("sync.outside.decide", &handler::OutsideChanges::decide);
+    r->registerPayload("sync.outside.hold", &handler::OutsideChanges::hold);
     r->registerPayload("sync.parity.get", &handler::SyncProgress::parity);
     r->registerPayload("sync.parity.missing", &handler::SyncProgress::missing);
 }

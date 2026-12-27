@@ -45,13 +45,15 @@ std::shared_ptr<CommandUsage> restore(const std::weak_ptr<CommandUsage>& parent)
     cmd->aliases = {"restore", "undelete"};
     cmd->effect = CommandEffect::Write;
     cmd->description = "Put files back where they were. Folders that are gone are made again. When another file has the name "
-                       "by now, the restored one comes back beside it as \"name (restored)\". Nothing is ever replaced. "
+                       "by now, the restored one comes back beside it as \"name (restored)\". So does the earlier content of a "
+                       "file that was replaced; with --in-place the file gets it back, and what it holds now goes to the trash. "
                        "Exit status 1 when a file could not be restored.";
     cmd->positionals = {vaultPos, idPos};
     cmd->optional = {owner};
-    cmd->optional_flags = {jsonOut};
+    cmd->optional_flags = {Flag::Alias("in_place", "Put replaced content back into its file", "in-place"), jsonOut};
     cmd->examples = {{"vh trash restore photos 118", "Bring back the file with id 118."},
-                     {"vh trash restore 42 118 119 124", "Bring back three files of vault 42."}};
+                     {"vh trash restore 42 118 119 124", "Bring back three files of vault 42."},
+                     {"vh trash restore photos 131 --in-place", "Undo a replacement: the file has its earlier content again."}};
     return cmd;
 }
 
@@ -60,7 +62,8 @@ std::shared_ptr<CommandUsage> empty(const std::weak_ptr<CommandUsage>& parent) {
     cmd->aliases = {"empty", "purge"};
     cmd->effect = CommandEffect::Destructive;
     cmd->description = "Delete files in the trash for good, here and in every bucket of the vault, without waiting for their "
-                       "time to end. Name them by id, or all with --all. Asks first. Needs the right to delete each file.";
+                       "time to end. Name them by id, or all with --all, which leaves out what waits for a decision (vh vault "
+                       "sync outside). Asks first. Needs the right to delete each file.";
     cmd->positionals = {vaultPos, idPos};
     cmd->optional = {owner};
     cmd->optional_flags = {Flag::Alias("all", "Everything in this vault's trash that you may delete", "all"), yes};
@@ -75,8 +78,8 @@ std::shared_ptr<CommandUsage> keep(const std::weak_ptr<CommandUsage>& parent) {
     cmd->effect = CommandEffect::Write;
     cmd->description = "Show or set how long a deleted or replaced file stays in a vault's trash: minutes, hours or days (90m, "
                        "12h, 7d, up to 365d), off, or default for this server's setting (vh trash server, a day unless it was "
-                       "changed). A vault whose sync can replace files by itself (cache and sync) keeps them for at least an "
-                       "hour. With --max-size its trash also has a size limit of its own, below the server's. What would end "
+                       "changed). A vault with a bucket keeps them for at least an hour, and what somebody replaces or deletes "
+                       "in the bucket itself for at least a day. With --max-size its trash also has a size limit of its own, below the server's. What would end "
                        "the time of files asks first and says how many go.";
     cmd->positionals = {vaultPos, Positional::Same("time", "90m, 12h, 7d, off or default; leave it out to see the setting",
                                                    contract::gen::pattern("{1-9}d"))};

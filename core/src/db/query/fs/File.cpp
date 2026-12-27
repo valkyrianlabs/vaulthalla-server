@@ -1,5 +1,6 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/AssignedUid.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include "db/query/fs/Directory.hpp"
 #include "db/Rows.hpp"
 #include "db/Transactions.hpp"
@@ -81,6 +82,7 @@ unsigned int File::upsertFile(const FilePtr& file) {
         const auto stored = rows.one_row();
         const auto fileId = stored["fs_entry_id"].as<unsigned int>();
         file->object_uid = vh::crypto::id::fromUuid(stored["object_uid"].as<std::string>());
+        ContentFacts::put(txn, *file);
         txn.exec(
             pqxx::prepped{"insert_file_activity"},
             pqxx::params{
@@ -124,6 +126,7 @@ void File::updateFile(pqxx::work& txn, const FilePtr& file, const std::optional<
     file->updated_at = mtime.value_or(std::time(nullptr));
     if (mtime) txn.exec("SELECT set_config('vh.keep_mtime', 'on', true)");   // migration 149: kept as given
     txn.exec(pqxx::prepped{"update_file_only"}, p);
+    ContentFacts::put(txn, *file);
     txn.exec(
         pqxx::prepped{"insert_file_activity"},
         pqxx::params{file->id, file->last_modified_by, "modified"}
@@ -262,17 +265,18 @@ std::vector<File::TrashedFilePtr> File::listTrashedFiles(unsigned int vaultId) {
     });
 }
 
-void File::markFileAsTrashed(pqxx::work& txn, const std::optional<unsigned int> userId, const unsigned int fsId,
+uint32_t File::markFileAsTrashed(pqxx::work& txn, const std::optional<unsigned int> userId, const unsigned int fsId,
                              const std::filesystem::path& backingPath, const Trashing& how) {
     const auto row = txn.exec(pqxx::prepped{"get_file_parent_id_and_size"}, fsId).one_row();
     const auto parentId = row["parent_id"].as<std::optional<unsigned int>>();
     const auto sizeBytes = row["size_bytes"].as<std::uint64_t>();
 
-    txn.exec(pqxx::prepped{"mark_file_trashed_by_id"},
-             pqxx::params{userId, to_utf8_string(backingPath.u8string()), how.blob_id, std::string(how.cause),
-                          how.by_program, fsId});
+    const auto id = txn.exec(pqxx::prepped{"mark_file_trashed_by_id"},
+                             pqxx::params{userId, to_utf8_string(backingPath.u8string()), how.blob_id, std::string(how.cause),
+                                          how.by_program, fsId}).one_field().as<uint32_t>();
 
     updateParentStats(txn, parentId, sizeBytes);
+    return id;
 }
 
 void File::markRemoteFileAsTrashed(
@@ -304,7 +308,7 @@ void File::markRemoteFileAsTrashed(
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM files_trashed
-                    WHERE vault_id = $1 AND path = $2 AND deleted_at IS NULL
+                    WHERE vault_id = $1 AND path = $2 AND deleted_at IS NULL AND content_of IS NULL
                 )
             )SQL",
             pqxx::params{vaultId, path, base32Alias, sizeBytes, userId,
@@ -358,6 +362,7 @@ bool File::compareAndSetEncryptionIVAndVersion(const F& f, const std::string& ex
         const bool moved =
             txn.exec(pqxx::prepped{"compare_and_set_file_encryption_iv_version_and_hash"}, p).affected_rows() == 1;
         txn.exec("SELECT set_config('vh.key_rotation', 'off', true)");
+        if (moved) ContentFacts::put(txn, f);
         if (!moved || before.empty() || before[0][1].is_null()) return moved;
         const auto fileId = before[0][0].as<uint32_t>();
         const auto oldHash = before[0][1].as<std::string>();

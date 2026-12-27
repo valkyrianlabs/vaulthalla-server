@@ -26,6 +26,14 @@ public:
     [[nodiscard]] static bool authenticateUser(const std::string& name, const std::string& password);
     [[nodiscard]] static bool userExists(const std::string& name);
     [[nodiscard]] static bool adminUserExists();
+
+    // A choice of the person's own, no part of the identity: whether an upload that replaces a file asks first.
+    [[nodiscard]] static bool asksBeforeReplace(unsigned int userId);
+    // Asking again ends what the person said for single vaults, too.
+    static void setAsksBeforeReplace(unsigned int userId, bool ask);
+    // The same in one vault, where the trash can't keep what is replaced (replace_unasked). No such vault: nothing happens.
+    [[nodiscard]] static bool asksBeforeLosing(unsigned int userId, unsigned int vaultId);
+    static void setAsksBeforeLosing(unsigned int userId, unsigned int vaultId, bool ask);
 };
 
 }

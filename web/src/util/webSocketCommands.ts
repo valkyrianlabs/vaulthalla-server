@@ -361,6 +361,15 @@ export interface WebSocketCommandMap {
   'sync.progress.get': WsContract['sync.progress.get']
   'sync.progress.subscribe': WsContract['sync.progress.subscribe']
   'sync.progress.unsubscribe': WsContract['sync.progress.unsubscribe']
+  // What changed in a bucket without Vaulthalla (models/outside.ts). The code outside_upload asks for `confirm`.
+  'sync.outside.list': WsContract['sync.outside.list']
+  'sync.outside.files': WsContract['sync.outside.files']
+  'sync.outside.decide': WsContract['sync.outside.decide']
+  'sync.outside.hold': WsContract['sync.outside.hold']
+  'sync.hybrid.review': WsContract['sync.hybrid.review']
+  'sync.hybrid.convert': WsContract['sync.hybrid.convert']
+  'sync.bucket.get': WsContract['sync.bucket.get']
+  'sync.bucket.resend': WsContract['sync.bucket.resend']
   'sync.parity.get': WsContract['sync.parity.get']
   'sync.parity.missing': WsContract['sync.parity.missing']
 
@@ -622,6 +631,13 @@ export interface WebSocketCommandMap {
 
   // A JSON merge patch (RFC 7386) onto the current config: send only what changed; null removes an optional key.
   'settings.update': { payload: Partial<Record<keyof Settings, SettingsSection>>; response: { settings: Settings } }
+
+  // The first-time setup guide (super admins). `origin`: this console's address, which passkeys need.
+  'setup.guide.get': WsContract['setup.guide.get']
+  'setup.guide.state': WsContract['setup.guide.state']
+  'setup.guide.answer': WsContract['setup.guide.answer']
+  'setup.guide.recommended': WsContract['setup.guide.recommended']
+  'setup.guide.update': WsContract['setup.guide.update']
 
   // Operator email administration
   'email.config.get': { payload: null; response: OperatorEmailConfigResponse }
@@ -929,6 +945,10 @@ export interface WebSocketCommandMap {
 
   'fs.entry.copy': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
   'fs.entry.duplicate.check': WsContract['fs.entry.duplicate.check']
+  // Before an upload: which names are taken, and what is known of both contents (models/replace.ts).
+  'fs.replace.check': WsContract['fs.replace.check']
+  'fs.replace.ask.get': WsContract['fs.replace.ask.get']
+  'fs.replace.ask.set': WsContract['fs.replace.ask.set']
 
   'fs.entry.rename': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
 
@@ -946,6 +966,7 @@ export interface WebSocketCommandMap {
   'fs.keep.set': WsContract['fs.keep.set']
   'fs.keep.clear': WsContract['fs.keep.clear']
   'fs.keep.show': WsContract['fs.keep.show']
+  'fs.store.set': WsContract['fs.store.set']
   'fs.free': WsContract['fs.free']
   'fs.local.status': WsContract['fs.local.status']
   'fs.local.job.get': WsContract['fs.local.job.get']

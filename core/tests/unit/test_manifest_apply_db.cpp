@@ -37,9 +37,11 @@
 #include <vl/vaultfmt/manifest/Publisher.hpp>
 #include <vl/vaultfmt/manifest/Reader.hpp>
 #include <vl/vaultfmt/manifest/Reconcile.hpp>
+#include "sync/Outside.hpp"
 #include "sync/vault_manifest/Service.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "ops/Error.hpp"
+#include "ops/Outside.hpp"
 #include "ops/RecoveryRecipients.hpp"
 #include "ops/VaultLayout.hpp"
 #include "ops/Vaults.hpp"
@@ -1045,11 +1047,18 @@ TEST_F(ManifestApplyDb, AnotherWritersEnvelopeKidsAreCarriedForTheGrantsThisServ
     EXPECT_EQ(listed(head().content), listed(first.published.content)) << "stable from one publish to the next";
 }
 
-// A vault on the mirror strategy deletes remote objects its database doesn't hold: with another writer it refuses the
-// head (the pass stalls), and the operator is alerted once for that root. The last apply's stop is in the status.
-TEST_F(ManifestApplyDb, AMirrorVaultRefusesASharedHeadAndAlertsOnce) {
+// A mirror and a hybrid vault delete remote objects their database doesn't hold: with another writer they refuse the
+// head (the pass stalls), and the operator is alerted once for that root. The last apply's stop is in the status. A
+// server from before hybrid vaults can still join the bucket of one, as it doesn't know the word.
+class ManifestApplyAlone : public ManifestApplyDb,
+                           public ::testing::WithParamInterface<sync::model::RemotePolicy::Strategy> {};
+
+INSTANTIATE_TEST_SUITE_P(Strategies, ManifestApplyAlone, ::testing::Values(sync::model::RemotePolicy::Strategy::Mirror,
+                                                                           sync::model::RemotePolicy::Strategy::Hybrid));
+
+TEST_P(ManifestApplyAlone, ItRefusesASharedHeadAndAlertsOnce) {
     seed();
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
+    v.engine->remote_policy()->strategy = GetParam();
     (void)notifications::OperatorNotificationBus::instance().drain(512);
     const auto h = head();
     auto named = h.root;
@@ -1129,6 +1138,33 @@ TEST_F(ManifestApplyDb, WithAnotherWriterATrashIsPurgedWithoutARemoteDelete) {
         if (req.op == VersionedBucket::Op::Delete) { EXPECT_NE(req.key, "o/" + reportUid) << "no remote DELETE of it"; }
     EXPECT_TRUE(v.bucket->current("o/" + reportUid)) << "the object the restored file names is there";
     EXPECT_TRUE(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")) << "restored here too";
+}
+
+// What a server that joined the vault does was done through Vaulthalla: the content from here waits in the trash, but nobody is
+// asked about a change made outside, and there is no alarm (.claude/context/outside-changes.md).
+TEST_F(ManifestApplyDb, WhatAnotherWriterDoesIsNoChangeMadeOutside) {
+    seed();
+    share();
+    v.engine->remote_policy()->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::Auto;
+    ASSERT_TRUE(sync::outside::keeps(*v.engine)) << "a vault that would list changes made outside";
+    auto theirs = head().content;
+    auto& report = at(theirs, "report.pdf");
+    report.generation = freshGeneration();
+    report.object = mf::ObjectRef{"\"e-report-2\"", 310, std::nullopt, std::nullopt};
+    report.size = 174;
+    at(theirs, "b.jpg").trashed = mf::Trashed{"2026-11-15T00:00:00Z", "admin", "/Photos/b.jpg"};
+    const auto cUid = at(theirs, "c.jpg").uid;
+    std::erase_if(theirs.entries, [&](const mf::Entry& e) { return e.uid == cUid; });
+    mf::normalize(theirs);
+    (void)publishAs(theirs, "another-node", true);
+    ASSERT_TRUE(service->applyRemote());
+    sync::outside::settle();
+
+    EXPECT_EQ(count("SELECT count(*) FROM outside_event WHERE vault_id = $1", id()), 0);
+    EXPECT_TRUE(ops::outside::list(superUser, id()).empty());
+    for (const auto* path : {"/Docs/report.pdf", "/Photos/b.jpg", "/Photos/c.jpg"})
+        EXPECT_EQ(count("SELECT count(*) FROM files_trashed WHERE vault_id = $1 AND path = '" + std::string(path) +
+                        "' AND blob_id IS NOT NULL AND outside IS NULL", id()), 1) << path;
 }
 
 // Found by the drill once files stayed in the trash: each writer had its own time and account for the same delete, so

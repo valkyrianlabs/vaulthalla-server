@@ -26,16 +26,29 @@ static const Optional localConflictChangeOpt = Optional::Multi("local_conflict",
                                                                {"overwrite", "keep_both", "ask"})
                                                .withLiteralValues();
 static const Optional syncStrategyOpt = Optional::Multi("sync_strategy",
-                                                        "Sync strategy for S3 vaults (new vaults default to "
-                                                        "vaults.s3.default_remote_sync_strategy in config.yaml)",
-                                                        {"sync-strategy", "strategy"}, {"cache", "sync", "mirror"})
+                                                        "Sync strategy for S3 vaults. hybrid: each file and "
+                                                        "folder at the top is stored on disk or in the cloud (vh fs "
+                                                        "store); new vaults are hybrid unless config.yaml says "
+                                                        "otherwise (vaults.s3.default_remote_sync_strategy), and "
+                                                        "cache without upstream encryption",
+                                                        {"sync-strategy", "strategy"}, {"hybrid", "cache", "sync", "mirror"})
                                         .withLiteralValues();
 static const Optional s3ConflictOpt = Optional::Multi("s3_conflict",
                                                       "Conflict resolution strategy for S3 vaults (new vaults default "
-                                                      "to vaults.s3.default_remote_conflict_policy in config.yaml)",
+                                                      "to vaults.s3.default_remote_conflict_policy in config.yaml): what "
+                                                      "happens to a file that changed here and in the bucket. auto: the newer "
+                                                      "one wins, formerly keep_newest. It applies to buckets whose files have "
+                                                      "readable names; in an encrypted one nobody changes a file by hand, "
+                                                      "and hybrid has no such setting",
                                                       {"on-sync-conflict", "conflict"},
-                                                      {"keep_local", "keep_remote", "keep_newest", "ask"})
+                                                      {"auto", "keep_local", "keep_remote", "ask"})
                                       .withLiteralValues();
+static const auto listEveryOpt = Optional::ManyToOne("list_every",
+                                                     "How often the bucket is listed, to notice what was changed there by hand (1h, 1d, "
+                                                     "or auto: hourly up to 100,000 objects, daily above). 0 lists it only on "
+                                                     "request. Not needed while event-driven sync works",
+                                                     {"list-every"}, "duration")
+                                     .withGen("duration", contract::gen::oneOf({"auto", "1h", "1d", "0"}));
 
 static const auto intervalOpt = Optional::ManyToOne("interval", "Sync interval in seconds (default 5m)", {"interval", "sync-interval"}, "interval")
                                     .withGen("interval", contract::gen::oneOf({"300", "5m", "30m", "1h"}));
@@ -295,7 +308,7 @@ static std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& p
     cmd->examples = {
         {"vh vault update 42 --desc \"Updated Description\" --quota 20G",
          "Update the description and quota of the vault with ID 42."},
-        {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy mirror "
+        {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy sync "
          "--on-sync-conflict keep_remote",
          "Update multiple properties of the vault named 'myvault' owned by 'alice'."},
         {"vh vault update 42 --owner bob",
@@ -1292,7 +1305,7 @@ static std::shared_ptr<CommandUsage> remote_add(const std::weak_ptr<CommandUsage
         "vault's ordinary sync passes fill it in the background; it counts as filling until every file is there and was "
         "checked, then as active. The vault stays in use, and files changed meanwhile go to every bucket. The vault must "
         "encrypt under opaque names, sync alone (no replicas, no event-driven sync, no read grants) and have no key "
-        "rotation, migration or open conflict; a mirror vault needs the conflict policy keep_local. The bucket must be "
+        "rotation, migration or open conflict; The bucket must be "
         "empty and used by no vault. No storage tier is set unless you name one. A vault with several buckets can't yet "
         "rotate its key or use event-driven sync; at most four buckets. vh vault remote remove undoes it.";
     cmd->positionals = {vaultPos};
@@ -1478,6 +1491,7 @@ static std::shared_ptr<CommandUsage> sync_set(const std::weak_ptr<CommandUsage>&
         {"S3 Vault Options", {
              syncStrategyOpt,
              s3ConflictOpt,
+             listEveryOpt,
              s3BudgetPresetOpt,
              maxRemoteIndexAgeOpt,
              s3BudgetListOpt,
@@ -1490,7 +1504,7 @@ static std::shared_ptr<CommandUsage> sync_set(const std::weak_ptr<CommandUsage>&
          }}
     };
     cmd->examples = {
-        {"vh vault sync set 42 --sync-strategy mirror --on-sync-conflict keep_remote",
+        {"vh vault sync set 42 --sync-strategy sync --on-sync-conflict keep_remote",
          "Set sync configuration for the vault with ID 42."},
         {"vh vault sync set myvault --sync-strategy cache --s3-budget-get 10 --owner alice",
          "Set sync configuration and a GET request budget for the vault named 'myvault' owned by 'alice'."}
@@ -1510,6 +1524,150 @@ static std::shared_ptr<CommandUsage> sync_reconcile(const std::weak_ptr<CommandU
         {"vh vault sync reconcile 42",
          "Rebuild the remote object index for S3 vault 42. This can issue roughly one S3 LIST request per 1,000 objects."}
     };
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_hybrid(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"hybrid"};
+    cmd->effect = CommandEffect::Destructive;
+    cmd->description = "Make an S3 vault hybrid: each file and folder at its top is then stored on disk or in the cloud as a whole "
+                       "(vh fs store). Without --yes it shows how each would be stored and what ends: settings for folders below "
+                       "the top, the limit for this server's disk. The change moves no file: what has none "
+                       "of its files on this server is stored in the cloud, anything else on disk. It needs upstream encryption "
+                       "and a bucket that no other server writes to. vh vault sync set --sync-strategy leaves it again: to mirror "
+                       "or sync once every file is on this server's disk.";
+    cmd->positionals = {vaultPos};
+    cmd->optional = {owner};
+    cmd->optional_flags = {
+        Flag::Alias("yes", "Go ahead; without it the command only reports", "yes"),
+        Flag::Alias("archived_ok", "Go ahead though the bucket archives files that would be stored there only, so that opening one "
+                                   "takes a paid restore that lasts hours", "archived-ok"),
+        jsonFlag};
+    cmd->examples = {
+        {"vh vault sync hybrid 42", "Show what would change if vault 42 became hybrid."},
+        {"vh vault sync hybrid 42 --yes", "Make vault 42 hybrid."}
+    };
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_bucket(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"bucket"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Show how a vault and its bucket get on: when the bucket was last listed, what was changed there by hand and "
+                       "taken over or put back, which files wait, and which objects are not taken over and why. When a bucket turns "
+                       "out not to be the one the vault knew, syncing stops and nothing is removed here: --upload-again takes the "
+                       "bucket for a new one and sends every file.";
+    cmd->positionals = {vaultPos};
+    cmd->optional = {owner};
+    cmd->optional_flags = {Flag::WithAliases("upload_again", "Upload every file to the bucket again, once syncing with it stopped",
+                                             {"upload-again"}), jsonFlag};
+    cmd->examples = {
+        {"vh vault sync bucket 42", "Show how vault 42 and its bucket get on."},
+        {"vh vault sync bucket 42 --upload-again", "Take the bucket of vault 42 for a new one, and upload everything."}
+    };
+    return cmd;
+}
+
+static const Positional outsideEventPos = Positional::Alias("event", "The event's id (vh vault sync outside list)", "event",
+                                                           contract::gen::ref("sync.outside", {"id"}));
+static const Positional outsideFilePos = Positional::Alias(
+    "file", "Only this file of it, by its id (vh vault sync outside show). Several are separated by spaces", "file",
+    contract::gen::ref("sync.outside.file", {"id"}));
+
+static std::shared_ptr<CommandUsage> sync_outside_list(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"list", "ls"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "What was changed in a vault's bucket, or in any, without Vaulthalla and waits for a decision: how many files, what "
+                       "this server kept of them, and until when.";
+    cmd->positionals = {Positional::Alias("vault", "ID or name of a vault; leave it out for all", "vault",
+                                          contract::gen::ref("vault", {"name", "id"}))};
+    cmd->optional = {owner};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault sync outside list", "What waits for a decision, in every vault."},
+                     {"vh vault sync outside list 42 --json", "Of vault 42, as JSON."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_show(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"show", "files"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "The files of one event: both versions with their size and date, which one the file has, and whether this "
+                       "server still has the other one.";
+    cmd->positionals = {outsideEventPos};
+    cmd->optional = {Optional::Single("offset", "Go on after this many files", "offset", "count")
+                         .withGen("count", contract::gen::intRange(0, 100000))};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault sync outside show 7", "The files of event 7."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_keep(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"keep"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Keep an event's files as they are now. The versions this server kept of them go to the trash.";
+    cmd->positionals = {outsideEventPos, outsideFilePos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault sync outside keep 7", "Keep everything of event 7 as it is."},
+                     {"vh vault sync outside keep 7 31 32", "Only two of its files."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_mine(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"mine", "bring-back"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Bring back the last versions made through Vaulthalla. They are uploaded to the bucket again, and what the files "
+                       "hold now goes to the trash. For all of an event, files that were saved here again since are left out. Asks "
+                       "first, with the provider's price, when it is 1 GiB or 1000 files and more. Exit status 1 when a file could "
+                       "not be brought back.";
+    cmd->positionals = {outsideEventPos, outsideFilePos};
+    cmd->optional_flags = {Flag::Alias("yes", "Don't ask: confirm the upload (for scripts)", "yes"), jsonFlag};
+    cmd->examples = {{"vh vault sync outside mine 7", "Bring back everything of event 7."},
+                     {"vh vault sync outside mine 7 31", "Only one of its files."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_theirs(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"theirs"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Take the bucket's version of files that were changed on both sides, where this server's version was the later one "
+                       "and won. What the files hold now goes to the trash.";
+    cmd->positionals = {outsideEventPos, outsideFilePos};
+    cmd->optional_flags = {Flag::Alias("yes", "Don't ask: confirm the upload (for scripts)", "yes"), jsonFlag};
+    cmd->examples = {{"vh vault sync outside theirs 7 33", "Take the bucket's version of one file."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_hold(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"hold"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Keep the versions of an event that is larger than this server's limit for them until somebody decides, instead "
+                       "of 24 hours. They still go when the room is needed.";
+    cmd->positionals = {outsideEventPos};
+    cmd->examples = {{"vh vault sync outside hold 7", "Keep what event 7 replaced until somebody decides."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"outside"};
+    cmd->description = "What was changed in a bucket without Vaulthalla. A vault whose conflict policy is auto and that keeps no "
+                       "versions follows such a change and keeps the previous versions, until you decide which ones stay or the room "
+                       "is needed (vaults.smart_versioning in config.yaml).";
+    cmd->examples = {{"vh vault sync outside", "What waits for a decision."},
+                     {"vh vault sync outside show 7", "The files of event 7."},
+                     {"vh vault sync outside keep 7", "Keep the changes."},
+                     {"vh vault sync outside mine 7", "Bring your versions back."}};
+    cmd->subcommands = {sync_outside_list(cmd->weak_from_this()), sync_outside_show(cmd->weak_from_this()),
+                        sync_outside_keep(cmd->weak_from_this()), sync_outside_mine(cmd->weak_from_this()),
+                        sync_outside_theirs(cmd->weak_from_this()), sync_outside_hold(cmd->weak_from_this())};
     return cmd;
 }
 
@@ -1582,7 +1740,9 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         {"vh vault sync reconcile 42", "Rebuild the S3 remote object index with an explicit LIST pass."},
         {"vh vault sync inventory 42 --file inventory.csv", "Import a local S3 Inventory CSV into the remote index."},
         {"vh vault sync events 42 --file s3-events.json", "Ingest S3 event notifications into the remote index."},
-        {"vh vault sync set 42 --sync-strategy mirror --on-sync-conflict keep_remote",
+        {"vh vault sync hybrid 42", "Show what would change if vault 42 became hybrid."},
+        {"vh vault sync bucket 42", "Show what isn't the same in the bucket, and why."},
+        {"vh vault sync set 42 --sync-strategy sync --on-sync-conflict keep_remote",
          "Set sync configuration for the vault with ID 42."},
         {"vh vault sync update 42 --sync-strategy cache", "Update the sync strategy for the vault with ID 42."}
     };
@@ -1590,6 +1750,9 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         sync_info(cmd->weak_from_this()),
         sync_dry_run(cmd->weak_from_this()),
         sync_reconcile(cmd->weak_from_this()),
+        sync_hybrid(cmd->weak_from_this()),
+        sync_bucket(cmd->weak_from_this()),
+        sync_outside(cmd->weak_from_this()),
         sync_inventory(cmd->weak_from_this()),
         sync_events(cmd->weak_from_this()),
         sync_set(cmd->weak_from_this())

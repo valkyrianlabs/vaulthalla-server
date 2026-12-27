@@ -4,6 +4,7 @@
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
+#include "sync/model/Event.hpp"
 #include "sync/model/ScopedOp.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/tasks/Baseline.hpp"
@@ -23,6 +24,7 @@ Download::Download(std::shared_ptr<CloudEngine> eng,
       shown(std::move(shown)) {}
 
 void Download::operator()() {
+    std::exception_ptr waits;
     shown.start();
     try {
         if (!op) throw std::runtime_error("DownloadTask: null scoped operation");
@@ -45,11 +47,15 @@ void Download::operator()() {
         // Not an error of the object or the vault: nothing was stored, and it stays remote until it is restored.
         log::Registry::sync()->warn("[DownloadTask] Not downloaded: {} - {}", log::file(file->id, file->path), e.what());
         shown.notDone();
+    } catch (const model::SyncStalled&) {
+        waits = std::current_exception();   // no room in the trash for what is there now: the pass says so (Local::processFutures)
+        shown.notDone();
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[DownloadTask] Failed to download file: {} - {}", log::file(file->id, file->path), e.what());
         shown.failed(e.what());
     }
 
     if (op) op->stop();
-    promise.set_value(op && op->success);
+    if (waits) promise.set_exception(waits);
+    else promise.set_value(op && op->success);
 }

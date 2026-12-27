@@ -356,6 +356,7 @@ void Local::processFutures() {
             ++failed;
             failures.emplace_back();
         }
+        betweenOperations();
     }
     futures.clear();
     // What waits (for room in the trash) isn't done and no failure: the next pass plans it again.
@@ -612,13 +613,16 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
     std::vector<std::shared_ptr<ScopedOp>> purged;
     std::size_t failed = 0;
     for (const auto& file : todo) {
-        const auto scoped = own ? op(Throughput::Metric::DELETE) : nullptr;
+        std::shared_ptr<ScopedOp> scoped;
         std::string error;
         try {
             if (!file) throw std::runtime_error("null trashed file");
-            if (scoped) scoped->start(file->size_bytes);
             const auto key = cloud->objectKeyOf(*file);   // o/<uid> under opaque_v1, else the path
-            if (!vh::trash::hasObjectToDelete(*cloud, remote, *file, key)) {
+            const bool there = vh::trash::hasObjectToDelete(*cloud, remote, *file, key);
+            if (there && !vh::trash::keepBeforeDelete(*cloud, remote, *file, key)) continue;
+            if (own) scoped = op(Throughput::Metric::DELETE);
+            if (scoped) scoped->start(file->size_bytes);
+            if (!there) {
                 // Sync took the file away because the bucket had lost it, or the name is another file's by now.
                 cloud->removeLocally(file);
                 Purge::noteDeleted(remote.ref(), file->id);
@@ -686,7 +690,8 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
 void Local::removeTrashedFiles() {
     // A file waits in the trash for the vault's time, here and in every bucket: only what has ended goes.
     vh::trash::expire(*engine);
-    const auto files = db::query::fs::Trash::emptied(engine->vault->id);
+    auto files = db::query::fs::Trash::emptied(engine->vault->id);
+    std::erase_if(files, [](const auto& f) { return f->content_of.has_value(); });   // nothing of it is anywhere else
     if (files.empty()) return;
 
     if (engine->type() == StorageType::Cloud) {

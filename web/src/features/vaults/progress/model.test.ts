@@ -18,6 +18,7 @@ import {
   signText,
   syncSign,
   timeLeft,
+  undone,
   vaultRounds,
   withEvent,
   type RemoteParity,
@@ -210,6 +211,18 @@ test('an event replaces its vault, adds a new one, and takes away one that ended
   assert.deepEqual(withEvent(undefined, { now: NOW, vault: films }), { now: NOW, vaults: [films] })
   assert.deepEqual(withEvent(both, { vault_id: 3, subscribed: false }), { now: NOW, vaults: [music] })
   assert.equal(withEvent(both, { now: NOW }), null)
+})
+
+test('what somebody else did in the bucket is said, and never made up', () => {
+  const told = (bucket_changes: RemoteParity['bucket_changes']) => undone({ bucket_changes } as unknown as RemoteParity)
+  const none = { days: 30, put_back: 0, followed: 0, last_at: null, held: 0 }
+  assert.equal(told(null), null)
+  assert.equal(told(undefined), null)
+  assert.equal(told(none), null)
+  assert.equal(
+    told({ ...none, put_back: 1, followed: 2 }),
+    'Changed in the bucket directly in the last 30 days: 2 changes taken over, 1 file put back.',
+  )
 })
 
 test('the sign: files on their way, trouble, or nothing', () => {

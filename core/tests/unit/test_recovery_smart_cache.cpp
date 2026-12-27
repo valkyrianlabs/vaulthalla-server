@@ -22,7 +22,8 @@ class RecoverySmartCacheTest : public ProviderHarness {
 protected:
     static uint64_t recoveryBlobRows(const uint32_t vaultId) {
         return db::Transactions::exec("RecoverySmartCacheTest::blobs", [&](pqxx::work& txn) {
-            return txn.exec("SELECT COUNT(*) FROM recovery_blob WHERE vault_id = $1", pqxx::params{vaultId})
+            return txn.exec("SELECT COUNT(*) FROM recovery_blob b WHERE vault_id = $1 "
+                            "AND NOT EXISTS (SELECT 1 FROM files_trashed t WHERE t.blob_id = b.id)", pqxx::params{vaultId})
                 .one_field_ref().as<uint64_t>();
         });
     }

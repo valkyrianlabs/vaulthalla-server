@@ -26,6 +26,7 @@
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
 #include "ops/FsLocal.hpp"
+#include "ops/Replace.hpp"
 #include "db/query/fs/Entry.hpp"
 #include "rbac/resolver/vault/all.hpp"
 
@@ -350,6 +351,36 @@ json Storage::checkDuplicate(const json& payload, const std::shared_ptr<Session>
     rethrowRequestErrorsAsInvalid();
 }
 
+json Storage::checkReplace(const json& payload, const std::shared_ptr<Session>& session) try {
+    std::vector<vh::ops::replace::Asked> files;
+    for (const auto& f : payload.at("files")) {
+        vh::ops::replace::Asked asked{.name = f.at("name").get<std::string>(), .size_bytes = f.at("size_bytes").get<uint64_t>()};
+        if (f.contains("modified_at") && !f.at("modified_at").is_null())
+            asked.modified_at = static_cast<std::time_t>(f.at("modified_at").get<int64_t>());
+        if (f.contains("digest") && !f.at("digest").is_null()) asked.digest = f.at("digest").get<std::string>();
+        files.push_back(std::move(asked));
+    }
+    return vh::ops::replace::toJson(vh::ops::replace::check(session ? session->user : nullptr, payload.at("vault_id").get<uint32_t>(),
+                                                            payload.value("path", "/"), files));
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Storage::replaceAsk(const json&, const std::shared_ptr<Session>& session) {
+    return {{"ask", vh::ops::replace::asks(session ? session->user : nullptr)}};
+}
+
+json Storage::setReplaceAsk(const json& payload, const std::shared_ptr<Session>& session) try {
+    const auto ask = payload.at("ask").get<bool>();
+    const auto user = session ? session->user : nullptr;
+    if (const auto vault = payload.find("vault_id"); vault != payload.end() && !vault->is_null())
+        vh::ops::replace::setAsksIn(user, vault->get<uint32_t>(), ask);
+    else vh::ops::replace::setAsks(user, ask);
+    return {{"ask", ask}};
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
 json Storage::metadata(const json& payload, const std::shared_ptr<Session>& session) try {
     if (session && session->isShareMode())
         return shareMetadataResponse(payload, session, ShareReadPathStyle::Native);
@@ -434,8 +465,10 @@ json Storage::listDir(const json& payload, const std::shared_ptr<Session>& sessi
         for (std::size_t i = 0; i < entries.size(); ++i)
             if (!entries[i]->isDirectory() && !entries[i]->isSymlink() && missing.contains(entries[i]->id))
                 files[i]["contents_missing"] = true;
-    if (const vh::ops::fs::local::Listing local(vaultId); local.applies())
+    if (const vh::ops::fs::local::Listing local(vaultId); local.applies()) {
+        local.annotate(entryJson, *entry);
         for (std::size_t i = 0; i < entries.size(); ++i) local.annotate(files[i], *entries[i]);
+    }
     if (!vh::rbac::fs::visibility::seesWholeSubtree(user, entry)) {
         std::uintmax_t listedSize = 0;
         for (std::size_t i = 0; i < entries.size(); ++i) {

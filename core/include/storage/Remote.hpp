@@ -13,8 +13,10 @@
 #include "vault/model/RemoteRef.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -133,7 +135,15 @@ public:
         bool requires_restore{};      // archive tier without a completed restore (archive.blocksRead())
         std::optional<std::string> content_hash;  // Vaulthalla's content-hash metadata, when present
         s3::archive::Status archive{};
+        std::optional<std::time_t> last_modified{};
     };
+    // What one HEAD says the object is now, as an index row.
+    [[nodiscard]] static std::shared_ptr<vh::fs::model::File> indexRowOf(const std::string& key, const ObjectHead& head);
+    // The index learns what the bucket has under that key now (one HEAD): the object, or that there is none. Whether it is.
+    bool relearnObject(const std::string& key) const;
+    // How far the provider's clock is ahead of this server's, by its last answer to a HEAD: what it says of an object's time
+    // is compared with a file's only after that is taken off.
+    [[nodiscard]] std::chrono::seconds clockAhead() const { return std::chrono::seconds(clockAhead_.load()); }
     // One metered HEAD by object key (a leading '/' ignored); nullopt when the object does not exist. Under opaque_v1
     // an o/<uid> object always counts as sealed (it carries no metadata; its header names the generation).
     [[nodiscard]] std::optional<ObjectHead> headObjectKey(const std::string& key) const;
@@ -144,7 +154,7 @@ public:
     [[nodiscard]] std::string getRemoteContentHash(const std::filesystem::path& rel_path) const;
 
     [[nodiscard]] std::unordered_map<std::u8string, std::shared_ptr<vh::fs::model::File>> getGroupedFilesFromS3(
-        const std::filesystem::path& prefix = {}) const;
+        const std::filesystem::path& prefix = {}, std::vector<vh::fs::model::OddObject>* odd = nullptr) const;
 
     // opaque_v1: one full listing of the bucket (no prefix: no name in the query), classified (spec 01 §4.4).
     // objects: the o/<uid> content objects as remote rows (path "/o/<uid>", object_uid set, sealed size, ETag,
@@ -199,7 +209,11 @@ public:
     // The recorded manifest root names a writer other than this server (remote_manifest_state.writers): a trash
     // is then purged here without a remote DELETE (sync::Local::removeTrashedFiles).
     [[nodiscard]] bool manifestNamesOtherWriters() const;
-    [[nodiscard]] bool refreshRemoteIndexFromManifestIfChanged() const;
+    [[nodiscard]] bool refreshRemoteIndexFromManifestIfChanged(bool passBegins = false) const;
+    // Readable names, as the last refresh found it: the bucket's index-v1.json is there; or it is proven not to be, though this
+    // server had published it. Neither: the bucket gave no answer, or never had one.
+    [[nodiscard]] bool manifestSeen() const { return manifestSeen_; }
+    [[nodiscard]] bool manifestGone() const { return manifestGone_; }
     void publishRemoteIndexManifest(const std::optional<std::string>& expectedETag = std::nullopt) const;
     void publishRemoteIndexManifestWithRetry() const;
     // The index was just rebuilt from a full LIST (Cloud::initBins): the pass's applyRemoteIndexMutation publishes
@@ -239,6 +253,8 @@ private:
     s3::provider::ProfilePtr profile_;
     std::optional<s3::provider::StorageTier> storageTier_;
     mutable std::atomic<vault::model::RemoteState> state_;
+    mutable std::atomic<int64_t> clockAhead_{0};
+    void noteClock(const std::unordered_map<std::string, std::string>& headers) const;
 
     struct DirectoryTiers {
         struct Entry {
@@ -252,6 +268,11 @@ private:
     mutable std::mutex directoryTiersMutex_;
     mutable std::shared_ptr<const DirectoryTiers> directoryTiers_;
     [[nodiscard]] std::shared_ptr<const DirectoryTiers> directoryTiers() const;
+
+    mutable std::atomic<bool> manifestSeen_{false}, manifestGone_{false};
+    // The bucket's index names other objects than this database last agreed on: this server published it later and was restored
+    // since. What it says is noted before it takes the index's place (db::query::sync::BucketRule::published).
+    void notePublishedSince(const std::vector<std::shared_ptr<vh::fs::model::File>>& files) const;
 
     // markRemoteIndexRebuilt: the index holds a full LIST the manifest doesn't have yet.
     mutable std::atomic<bool> remoteIndexPublishPending_{false};

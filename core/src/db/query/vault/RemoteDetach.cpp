@@ -1,4 +1,5 @@
 #include "db/query/vault/RemoteDetach.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "db/query/vault/Remote.hpp"
 
 #include "db/Transactions.hpp"
@@ -288,6 +289,7 @@ uint64_t RemoteDetach::historyInBucketOnly(const RemoteRef remote) {
 std::vector<std::string> RemoteDetach::trashedBackingPaths(const uint32_t vaultId) {
     return Transactions::read("RemoteDetach::trashedBackingPaths", [&](pqxx::transaction_base& txn) {
         std::vector<std::string> out;
+        // (Replaced content has no backing path: with nothing of it here it counts as what it is, not on this server.)
         for (const auto r : txn.exec("SELECT backing_path FROM files_trashed WHERE vault_id = $1 AND deleted_at IS NULL "
                                      "AND emptied_at IS NULL AND blob_id IS NULL AND size_bytes > 0 ORDER BY id",
                                      pqxx::params{vaultId}))
@@ -403,6 +405,7 @@ RemoteDetach::CutoverOutcome RemoteDetach::cutover(const uint32_t vaultId) {
         // position, access and directory tiers of the bucket.
         txn.exec("UPDATE vault SET type = 'local', updated_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{vaultId});
         txn.exec("DELETE FROM s3 WHERE vault_id = $1", pqxx::params{vaultId});
+        fs::LocalSpace::dropCloud(txn, vaultId);
         for (const auto& remote : Remote::list(txn, vaultId)) Remote::remove(txn, remote);
 
         // rsync -> fsync, keeping the vault's interval and enabled flag (they live on the sync row).

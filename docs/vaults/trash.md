@@ -35,6 +35,9 @@ more than a set part of the disk, and gives way when the disk is low.
 - Files you delete in the console, with `vh`, in Vaulthalla Desktop, in Finder or through the mounted drive, and files
   deleted through the S3 gateway.
 - Files that another file replaces when it is renamed over them, as most editors do when they save.
+- What a file held before something replaced its content: an upload over it, a save through the mounted drive, a write
+  through the S3 gateway, `vh fs put --overwrite`, or sync bringing a newer one from a bucket. In a vault with
+  [local versioning](/vaults/recovery) the old content becomes an earlier version instead.
 - Files that sync takes away here because they are gone from the bucket.
 
 Folders and links are not kept: restoring a file makes its folders again.
@@ -61,17 +64,57 @@ When the content is no longer on this server, the listing says what a restore ta
   restored in the bucket before it opens. That takes hours and is billed. See
   [Storage tiers](/vaults/s3-r2-vaults#storage-tiers).
 
+### Earlier Content Of A File
+
+When the content of a file was replaced, the trash shows the old one as "old content" with the same time left. You can:
+
+- **Put it back** into the file (`vh trash restore <vault> <id> --in-place`). What the file holds now goes into the trash in
+  turn. This needs the permission to overwrite the file. When the trash can't take what the file holds now, because it is too
+  large, nothing is changed and you are told so.
+- **Restore it beside** the file, as `name (restored).ext`.
+
+## Uploading Over A File
+
+When you upload a file to the web console or Vaulthalla Desktop and its name is taken, you are asked once for all files:
+
+- **Replace** puts the new content into the file that is here. The old content goes into the trash. When it is too large for the trash, or the
+  server is low on disk space, the window says so first.
+- **Keep both** uploads the new one as `name (2).ext`.
+- **Cancel** uploads nothing.
+
+The question says what is known: that a file has the same content as the one here, so there is nothing to upload; that it is
+the content of an earlier version or of something in the trash, and from when; or that your file was changed before the one
+that is here. That last one is only a warning, and it needs the modification date of both files. Files uploaded by older
+versions, by the mounted drive or through the S3 gateway have none.
+
+Two smaller choices are in the same window:
+
+- **Replace and don't ask me again** is remembered for your account, in every browser and in Desktop. From then on the upload
+  replaces at once, and its line in the list of transfers says what it replaced. Where the trash can't keep the old
+  content, the window comes once more and says that it is gone for good. **Replace and don't ask me again in this vault** ends that, too. To be asked again everywhere, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
+- **Keep earlier versions in this vault** switches [local versioning](/vaults/recovery) on, if you may change the vault.
+
+A vault with local versioning doesn't ask: the old content stays as an earlier version. Versions keep what is on this
+server's disk, though. When the content of a file is only in the bucket, as in a vault with the strategy `cache`, the old content
+goes into the trash, and you are asked.
+
+Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
+
+Files that were changed in a bucket without Vaulthalla can wait here for a decision instead of a time. They are marked, and
+emptying the trash leaves them out. See [Smart Versioning](/vaults/sync#smart-versioning).
+
 ## How Long Files Stay
 
 `trash.keep` in `config.yaml` sets it for every vault: `24h` by default, or for example `2h`, `90m`, `7d` or `off`. A vault
 can have a time of its own. One that has none follows the server's setting, also when you change it later. The time runs
 from the deletion, and ends with the first sync after it.
 
-::docs-table[Limits by vault]{kind="generic"}
-| Vault | Shortest time |
-| --- | --- |
-| S3 vaults with the strategy `cache` or `sync` | 1 hour. Sync itself can replace or remove files there, so the trash can't be turned off. |
-| Local vaults, and S3 vaults with the strategy `mirror` | None: it can be turned off. A deleted file is then gone at once, and nothing but a snapshot, an earlier version or a backup brings it back. |
+The trash of a vault without a bucket can be turned off. What you delete is then gone at once, and nothing but a snapshot, an
+earlier version or a backup brings it back. A vault with a bucket always has a trash, of an hour or more.
+
+**What sync removes or replaces here because of the bucket stays for at least 24 hours**, also with a shorter time. Nobody was asked about it, so there is a day to notice a mistake. It doesn't count towards the trash's size limit, and only
+a nearly full disk ends it early, after everything else in the trash is gone. See
+[When The Bucket Changes](/vaults/sync#when-the-bucket-changes).
 
 A change counts for files that are in the trash already. A shorter time asks first and says how many files, and how much
 data, go with the next sync.
@@ -108,8 +151,9 @@ in `vh status` and `vh trash server`, also when nothing is left in the trash. It
 latest a day after the last file went early.
 
 When even less is free, 5 GB on most servers (`disk.keep_free`), the server takes no new files: uploads are refused with the
-reason, and downloads from buckets and copies of linked servers' vaults wait. Reading and deleting go on, and deleting for
-good or emptying the trash makes room at once.
+reason, and downloads from buckets and copies of linked servers' vaults wait. A program that saves over a file on the mounted
+drive gets an error, also when the disk gets too full in the middle of the save, and the file stays as it was. Reading and
+deleting go on, and deleting for good or emptying the trash makes room at once.
 
 ## What Sync Takes Away
 

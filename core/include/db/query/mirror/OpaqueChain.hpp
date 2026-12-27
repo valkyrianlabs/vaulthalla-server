@@ -72,7 +72,8 @@ struct ContentFile {
 class OpaqueChain {
 public:
     [[nodiscard]] static std::optional<uint64_t> head(uint32_t vaultId);
-    // An S3 vault whose sync strategy is cache: its files' bytes may exist only in the bucket.
+    // An S3 vault whose files' bytes may exist only in the bucket: its sync strategy is cache, or hybrid with something stored in
+    // the cloud.
     [[nodiscard]] static bool bucketOnlyFiles(uint32_t vaultId);
     [[nodiscard]] static std::optional<ChainGeneration> generation(uint32_t vaultId, uint64_t generation,
                                                                    bool withBytes);

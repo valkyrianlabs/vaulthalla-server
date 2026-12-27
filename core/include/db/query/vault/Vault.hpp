@@ -6,6 +6,8 @@
 
 #include <memory>
 #include <vector>
+#include <functional>
+#include <pqxx/transaction>
 #include <string>
 #include <optional>
 
@@ -34,7 +36,8 @@ public:
     static std::vector<VaultPtr> listLiveVaults();
     static std::vector<VaultPtr> listUserVaults(unsigned int userId, const std::optional<VaultT>& type = std::nullopt, model::ListQueryParams&& params = {});
 
-    static void updateVaultSync(const PolicyPtr& sync, const VaultT& type);
+    // `also` runs in the same transaction.
+    static void updateVaultSync(const PolicyPtr& sync, const VaultT& type, const std::function<void(pqxx::work&)>& also = {});
 
     // Counts deleted vaults pending purge too: their names stay reserved (#162).
     [[nodiscard]] static bool vaultExists(const std::string& name, unsigned int ownerId);

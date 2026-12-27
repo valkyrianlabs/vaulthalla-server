@@ -62,13 +62,11 @@ std::string vaultPathOf(const fs::model::File& f) {
     return p;
 }
 
-// A delete reaches the bucket only when the vault's sync policy removes remote leftovers (mirror + keep_local);
-// otherwise the object stays (or is fetched back) and there is nothing to keep in order upstream.
+// A delete reaches every bucket once the file has left the trash (.claude/context/bucket-rule.md).
 bool deletePropagatesUpstream(const storage::Engine& engine) {
     const auto* cloud = dynamic_cast<const storage::CloudEngine*>(&engine);
     if (!cloud) return false;
-    const auto policy = cloud->remote_policy();
-    return policy && policy->deleteRemoteLeftovers();
+    return cloud->remote_policy() != nullptr;
 }
 
 }
@@ -202,14 +200,17 @@ DeferBlobFrees::~DeferBlobFrees() {
 }
 
 Pending::Pending(Pending&& other) noexcept
-    : vault_(std::move(other.vault_)), capture_(std::move(other.capture_)), generation_(std::move(other.generation_)),
+    : vault_(std::move(other.vault_)), capture_(std::move(other.capture_)), trash_(std::move(other.trash_)),
+      generation_(std::move(other.generation_)),
       keepLast_(other.keepLast_), inserted_(other.inserted_), freedBlobs_(std::move(other.freedBlobs_)),
       coalesced_(other.coalesced_) {
     other.capture_.reset();
+    other.trash_.reset();
     other.inserted_.reset();
 }
 
 void Pending::attach(pqxx::work& txn) {
+    if (trash_) trash_->attach(txn);
     if (!capture_ || inserted_) return;
     // Bookkeeping must never fail the content write it rides on: the rows go in under a savepoint, and a failure (the
     // reused blob was removed since retain(), a constraint, …) rolls back only them. The write commits; this
@@ -265,6 +266,7 @@ void Pending::attachRows(pqxx::work& txn) {
 }
 
 void Pending::committed() noexcept {
+    if (trash_) trash_->committed();
     if (!capture_) return;
     capture_->committed();
     if (inserted_) ++retainedCount;
@@ -284,6 +286,7 @@ void Pending::committed() noexcept {
 }
 
 void Pending::abort() noexcept {
+    if (trash_) trash_->abort();
     if (capture_) capture_->abort();
     inserted_.reset();
     coalesced_ = 0;
@@ -300,6 +303,18 @@ std::optional<int> Pending::versionNumber() const {
 
 Pending retain(const storage::Engine& engine, const fs::model::File& prior, const Reason reason,
                const RetainOptions& options) {
+    auto p = asVersion(engine, prior, reason, options);
+    if (p.active() || reason == Reason::Delete || !engine.vault) return p;
+    auto held = trash::Replaced::stage(engine, prior,
+                                       {.user = options.actor, .sync = reason == Reason::Download || reason == Reason::Conflict,
+                                        .asked = options.asked || reason == Reason::Restore, .next = options.next.get(),
+                                        .must_keep = options.must_keep});
+    if (held.active()) p.trash_.emplace(std::move(held));
+    return p;
+}
+
+Pending asVersion(const storage::Engine& engine, const fs::model::File& prior, const Reason reason,
+                  const RetainOptions& options) {
     Pending p;
     if (!engine.vault || prior.id == 0) return p;
     // No local versioning capture on a copy of another server's vault: its history is its core's, but for what the

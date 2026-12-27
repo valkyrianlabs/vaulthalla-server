@@ -129,6 +129,13 @@ std::vector<WsStepUp> stepUpTable() {
         {"email.config.update", "settings", false,
          "the email sections of settings.update; on a full-access paired device connected directly only for a new "
          "email.resend.endpoint (its own session confirms the rest)"},
+        {"setup.guide.answer", "settings", false,
+         "an answer that is a setting; on a full-access paired device connected directly only one that weakens the sign-in "
+         "policy, changes passkeys, or keeps deleted vaults or the audit trail for less time (its own session confirms the "
+         "rest). Opening the device port to other computers asks device.trust instead. "
+         "How long the trash keeps files always asks, as in trash.server.set, and data.destroy when files in it would go"},
+        {"setup.guide.recommended", "settings", false,
+         "on a full-access paired device connected directly only to turn passkeys on (its own session confirms the rest)"},
         // data.destroy: target-bound, single use
         {"storage.vault.remove", "data.destroy", kTarget, ""},
         {"mirror.cancel", "data.destroy", kTarget, "with remove_copy on a mirror that has begun, or removing an orphaned copy"},

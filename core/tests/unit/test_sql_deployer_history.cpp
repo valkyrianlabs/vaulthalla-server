@@ -137,7 +137,9 @@ TEST(SqlDeployerHistory, EveryEntryNamesAnExistingFileAndForwardMigration) {
 void undoVaultRemotes(pqxx::work& txn) {
     txn.exec("DELETE FROM s3");
     txn.exec("TRUNCATE vault_remote CASCADE");
-    txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge");
+    txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge, sync_sent, sync_left, sync_not_taken");
+    txn.exec("ALTER TABLE files_trashed DROP COLUMN outside");
+    txn.exec("DROP TABLE outside_change, outside_event");
     txn.exec("DROP FUNCTION vh_remote_short_name(TEXT)");
     txn.exec("ALTER TABLE remote_object_index DROP COLUMN verified");
     for (const auto* t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root", "remote_manifest_gc",
@@ -2528,6 +2530,7 @@ TEST_F(SqlDeployerHistoryDb, VaultKeyOriginMigrationIsAdditiveAndIdempotent) {
 TEST_F(SqlDeployerHistoryDb, PermanentIdsMigration158BackfillsEveryRowKeepsEveryUidAndIsIdempotent) {
     inRolledBackTxn([](pqxx::work& txn) {
         // ---- back to the 157 schema (remote accounts an earlier suite left here first: 157 had none)
+        txn.exec("DELETE FROM files_trashed WHERE content_of IS NOT NULL");   // nor replaced content (210)
         txn.exec("DELETE FROM users WHERE remote");
         txn.exec("DELETE FROM groups WHERE remote");
         for (const auto* t : {"users", "groups"})
@@ -4152,7 +4155,8 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
-        EXPECT_EQ(report.applied, std::vector<std::string>{"209_trash_keeps.sql"});
+        EXPECT_EQ(report.applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql", "214_outside_changes.sql",
+                                                                   "216_replace_unasked.sql"}));
         const auto waits = [&](const int id) {
             return txn.exec("SELECT concat_ws('|', held_since = now(), trashed_at < now() - interval '8 days', cause, by_program, "
                             "COALESCE(remote_etag, '-'), encryption_iv, encrypted_with_key_version, content_hash, "

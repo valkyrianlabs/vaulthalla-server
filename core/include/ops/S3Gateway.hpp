@@ -125,7 +125,7 @@ struct CreateProfile {
     std::string name;                               // region-shaped ("vl-b2"), immutable, never "local" or a real region
     std::variant<unsigned int, std::string> api_key;   // id or name; must be enabled for provider administration
     std::optional<bool> encrypt_upstream{};         // default: encrypt
-    std::optional<std::string> sync_strategy{};     // cache | sync | mirror; default vaults.s3.default_remote_sync_strategy
+    std::optional<std::string> sync_strategy{};     // hybrid | cache | sync | mirror; default vaults.s3.default_remote_sync_strategy
     std::optional<std::string> conflict_policy{};   // keep_local | keep_remote | keep_newest | ask; default likewise
     std::optional<std::string> bucket_prefix{};     // the upstream bucket is <prefix><gateway bucket>
     std::optional<std::string> description{};

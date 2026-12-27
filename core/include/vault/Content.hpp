@@ -5,6 +5,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "fs/Fwd.hpp"
+#include "vault/Fwd.hpp"
 
 #include <cstdint>
 #include <filesystem>
@@ -116,12 +117,14 @@ struct Sealed {
 [[nodiscard]] Sealed sealBuffer(std::span<const uint8_t> plaintext, const crypto::SecretKey& key, uint32_t keyVersion,
                                 const crypto::id::ObjectUid& vaultUid, const crypto::id::ObjectUid& objectUid);
 
+// With `hash`, sealSourceToFile and resealFile feed it the plaintext too.
+//
 // Streams `source` into a new Vhf1 file at `path` (parents created, 0600, truncated; removed again on any failure)
 // and returns its generation. Plaintext exists only in wiped 64 KiB buffers.
 [[nodiscard]] std::string sealSourceToFile(const fs::PlaintextSource& source, const std::filesystem::path& path,
                                            const crypto::SecretKey& key, uint32_t keyVersion,
                                            const crypto::id::ObjectUid& vaultUid,
-                                           const crypto::id::ObjectUid& objectUid);
+                                           const crypto::id::ObjectUid& objectUid, facts::Hash* hash = nullptr);
 
 // ---- reading (every format) -----------------------------------------------------------------------------------------
 
@@ -141,9 +144,10 @@ void openFileTo(const std::filesystem::path& path, const Binding& binding, const
 
 // Authenticates a whole sealed file on fd (from offset 0) whose plaintext is plaintextSize bytes: the size, and every
 // chunk (Vhf1) or the tag (Gcm0). No plaintext leaves this function. false on any mismatch. `between` runs before each
-// piece of a Vhf1 file is read; throwing from it gives up.
+// piece of a Vhf1 file is read, and `sealed` gets the piece, for whoever wants to know more of the same bytes without
+// reading them again; throwing from either gives up.
 [[nodiscard]] bool verifyFd(int fd, uint64_t plaintextSize, const Binding& binding, const crypto::SecretKey& key,
-                            const std::function<void()>& between = {});
+                            const std::function<void()>& between = {}, const Sink& sealed = {});
 [[nodiscard]] bool verifyFile(const std::filesystem::path& path, uint64_t plaintextSize, const Binding& binding,
                               const crypto::SecretKey& key);
 // verifyFile for a file whose plaintext size isn't recorded (a content sidecar): the size its stored length implies.
@@ -177,6 +181,6 @@ private:
 [[nodiscard]] std::string resealFile(const std::filesystem::path& src, const Binding& from,
                                      const crypto::SecretKey& fromKey, const std::filesystem::path& dst,
                                      const crypto::SecretKey& toKey, uint32_t toKeyVersion,
-                                     const crypto::id::ObjectUid& objectUid);
+                                     const crypto::id::ObjectUid& objectUid, facts::Hash* hash = nullptr);
 
 }

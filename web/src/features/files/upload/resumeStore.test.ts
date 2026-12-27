@@ -12,6 +12,9 @@ test('records are keyed by source, path, size and lastModified', () => {
   assert.notEqual(resumeKey('vault:1', '/a', 10, 5), resumeKey('vault:1', '/a', 11, 5))
   assert.notEqual(resumeKey('vault:1', '/a', 10, 5), resumeKey('vault:1', '/a', 10, 6))
   assert.notEqual(resumeKey('vault:1', '/a|b', 10, 5), resumeKey('vault:1|/a', 'b', 10, 5))
+  // A session that was begun for a new file, or to replace another content, isn't this one.
+  assert.notEqual(resumeKey('vault:1', '/a', 10, 5, '"g1"'), resumeKey('vault:1', '/a', 10, 5))
+  assert.notEqual(resumeKey('vault:1', '/a', 10, 5, '"g1"'), resumeKey('vault:1', '/a', 10, 5, '"g2"'))
 })
 
 test('put, get, remove, removeUpload and expiry', () => {

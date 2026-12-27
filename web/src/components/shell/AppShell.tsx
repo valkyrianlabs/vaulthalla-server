@@ -13,23 +13,26 @@ import { BarsIcon, ChevronLeftIcon, MagnifyingGlassIcon } from '@/components/ui/
 import { Kbd } from '@/components/ui/Badge'
 import dynamic from 'next/dynamic'
 import { useCommandPalette } from '@/components/shell/commandPaletteStore'
-import { useStepUp } from '@/lib/stepUp'
 import { useHelloCapability } from '@/lib/hello'
 import { useVisibleNav } from '@/components/shell/useVisibleNav'
 import { UserMenu } from '@/components/shell/UserMenu'
 import { ConnectionIndicator } from '@/components/shell/ConnectionIndicator'
 import { TopBarExtras } from '@/components/shell/TopBarExtras'
 import { InitialPasswordWarning } from '@/components/shell/InitialPasswordWarning'
+import { StepUpMount } from '@/components/shell/StepUpMount'
 import Logo from '@/public/vaulthalla-logo.png'
+
+// Its own chunk: every page would carry it, and most people never see it.
+const SetupGuideNotice = dynamic(() => import('@/components/shell/SetupGuideNotice').then(m => m.SetupGuideNotice), { ssr: false })
 
 // cmdk loads the first time the palette opens.
 const CommandPalette = dynamic(() => import('@/components/shell/CommandPalette').then(m => m.CommandPalette), { ssr: false })
 
-// The Step-up dialog (#359) loads the first time a command asks for a step-up.
-const StepUpDialog = dynamic(() => import('@/features/auth/stepup/StepUpDialog').then(m => m.StepUpDialog), { ssr: false })
-
 // Follows the syncs for the sidebar's Sync entry: loaded once the server says it reports them.
 const NavSync = dynamic(() => import('@/features/vaults/progress/NavSync').then(m => m.NavSync), { ssr: false })
+
+// Changes made in a bucket without Vaulthalla: loaded once the server says it lists them.
+const OutsideWatch = dynamic(() => import('@/features/outside/OutsideWatch').then(m => m.OutsideWatch), { ssr: false })
 
 const isActive = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
@@ -55,10 +58,25 @@ const NavLink = ({ item, collapsed, onNavigate }: { item: NavItem; collapsed: bo
           {item.sign.percent}%
         </span>
       ) : null}
+      {item.waiting ? (
+        <>
+          <span className="sr-only">, {item.waiting.text}</span>
+          <span
+            aria-hidden
+            data-testid="nav-waiting"
+            className={cn(
+              'rounded-full bg-accent-soft text-center text-[11px] leading-4 font-medium text-accent-text tabular',
+              collapsed ? 'absolute top-0 right-1.5 min-w-4 px-1' : 'min-w-5 px-1.5',
+              !collapsed && item.sign?.percent == null && 'ml-auto',
+            )}>
+            {item.waiting.count}
+          </span>
+        </>
+      ) : null}
     </Link>
   )
   return collapsed ? (
-    <Tooltip content={item.sign ? `${item.label}: ${item.sign.text}` : item.label} side="right" wrapperClassName="flex">
+    <Tooltip content={[item.label, [item.sign?.text, item.waiting?.text].filter(Boolean).join(', ')].filter(Boolean).join(': ')} side="right" wrapperClassName="flex">
       {link}
     </Tooltip>
   ) : (
@@ -187,13 +205,9 @@ const PaletteMount = () => {
   return mounted ? <CommandPalette /> : null
 }
 
-const StepUpMount = () => {
-  const prompt = useStepUp(state => state.prompt)
-  // Keyed by the prompt: each one starts its own ceremony.
-  return prompt ? <StepUpDialog key={prompt.id} /> : null
-}
-
 const SyncMount = () => (useHelloCapability('sync.progress') ? <NavSync /> : null)
+
+const OutsideMount = () => (useHelloCapability('sync.outside') ? <OutsideWatch /> : null)
 
 export const AppShell = ({ children }: { children: React.ReactNode }) => (
   <div className="flex min-h-dvh">
@@ -203,6 +217,8 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => (
       <main id="main" className="min-w-0 flex-1 px-4 py-6 sm:px-6 lg:px-8">
         <div className="mx-auto w-full max-w-[1400px]">
           <InitialPasswordWarning />
+          <OutsideMount />
+          <SetupGuideNotice />
           {children}
         </div>
       </main>

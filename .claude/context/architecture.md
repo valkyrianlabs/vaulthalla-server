@@ -1347,7 +1347,11 @@ offer still waits it out), audited the same way; every other keys/data.destroy t
 `stepup::requireForEmailSettings` (Cooper, 2026-12-26): the same session confirms `email.config.update`
 (`ops::config::saveEmailSettings`, which takes the two email sections only), after the cooldown gate and without marking
 `settings` satisfied; a new `email.resend.endpoint` still asks `settings`, since the stored key is sent there. Capability
-`email.settings.device`; any saved email change is audited `email.settings.change`. A device's
+`email.settings.device`; any saved email change is audited `email.settings.change`. Fourth, `stepup::requireForSetupGuide`: the setup guide's
+settings and no others (`ops::config::saveGuideSettings` refuses a change outside `setup_guide::isGuideKey`), same gate and
+audit, plus `setup.guide.change`; an answer with `mfa::policy::weakenings`, any passkey change, or less time for deleted vaults or the audit trail asks `settings`, the device port `device.trust`.
+The trash question saves through `ops::trash::setServer`: its confirmation and step-up, on a device too.
+A device's
 `vault.keys.export` needs no step-up for a vault its live, unsuspended key-backup grant names (`ops::backup_grants::covering`,
 #362, below); anything else is the keys step-up. Web: a grant on
 `ws::Session::stepUp()` bound to user + refresh jti + family (+ target), `auth.mfa.step_up_ttl_seconds` (default 300,
@@ -1867,7 +1871,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `enforceLimit` runs at the end of a maintenance pass (`sync::Cloud`), least recently used first (`file_local_use`, by
   `noteUse` in `openPlaintextReader` and the working copies). "Open" there is a working copy or a read stream
   (`WorkingCopies::isOpen || isStreaming`). Settings: `local_pin`, the nearest at or above a path
-  (`Pins`). Only `cache` + `opaque_v1`, no mirror or open opaque copy, local versioning off. Surfaces: `ops::fs::local`
+  (`Pins`); in a hybrid vault the top-level entry's. Only `opaque_v1`, no mirror or open opaque copy, local versioning off; in a
+  vault that isn't `cache` only what is stored in the cloud goes (`cloudRefusal`). Surfaces: `ops::fs::local`
   (`vh fs keep|free`, ws `fs.keep.*`, `fs.free`, `fs.local.*`), `ops::vaults::update` `local_limit`. Downloading and freeing
   are runs of `ops::fs::local::Jobs` (`FsLocalJobs.hpp`, the runtime service `LocalSpaceJobs`), one per vault: `vh` waits for
   its own, a ws request gets a job to ask about. A run holds no engine: every change of a vault's settings replaces it, so
@@ -1876,6 +1881,15 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `CloudEngine::presence` and the HEAD header `X-Vaulthalla-On-Server` say whether a read would download first;
   `storage::FetchRefused` why it can't (HTTP 507 `fetch_no_space`, 503 `fetch_budget`). A rename of a file without local
   bytes moves the row alone (`Filesystem::handleRename`), only under `opaque_v1`. Tests: `test_local_space.cpp`.
+- **Stored in the cloud only** (hybrid vaults, migration 211; `.claude/context/hybrid-vaults.md`): `vault::local_space::Mover`
+  (`vault/LocalSpaceMover.hpp`, the runtime service) is the only automatic caller besides the limit. It is woken by a pass, by
+  `Cloud::recordFinished` in the middle of one (uploads that are done are recorded and the manifest published while others
+  still go up) and by the setting itself; `ByHand` makes it wait for a person's run. Whatever plans or purges must treat a live
+  file without local bytes as "in the bucket": `Planner::isOnlyInTheBucket`. An object that vanished goes to `file_lost`
+  (`LocalSpace::recordLost`) and health. `RemoteObjectIndex::replaceFromListObjects` keeps the generation, content hash and key
+  version of an object whose ETag is unchanged: without them the next manifest names no generation, and `Decider` finds every
+  file `not_published`. `fs.store.set`, `store`/`leaving` in listings; `kept` stays absent outside `cache`, which is
+  what older Desktops go by. Tests: `test_hybrid_vaults.cpp`.
 - **Rotation with several remotes** (`sync/rotation/Runtime.cpp`; design "Key rotation"): a file's new generation goes to
   the first remote of `CloudEngine::storeOrder` before the row moves (`storeObject`), the others get it as something they
   lack. The rotation stays in progress while `vault::remotes::olderKeyUse` names any remote, whatever its state (index rows,

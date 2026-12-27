@@ -149,6 +149,26 @@ std::vector<Capability> capabilities() {
                         "auth.identity_check.idle_seconds. auth.identity.status, auth.identity.lock, auth.stepup.cancel, "
                         "vault.identity.status and vault.identity.set; vaults carry identity_check. Agents are refused "
                         "(identity_check_required_person)."},
+        {.name = "sync.bucket_rule",
+         .since = "1.44.0",
+         .description = "A vault and its bucket follow each other (.claude/context/bucket-rule.md): the conflict policy auto, "
+                        "RemoteSyncPolicy.list_every_seconds, sync.bucket.get, sync.bucket.resend and "
+                        "SyncRemoteParity.bucket_changes."},
+        {.name = "sync.outside",
+         .since = "1.44.0",
+         .description = "Smart versioning (.claude/context/outside-changes.md): what was changed in a bucket without Vaulthalla, and the "
+                        "versions the server kept of it. sync.outside.list, .files, .decide and .hold."},
+        {.name = "vaults.hybrid",
+         .since = "1.44.0",
+         .description = "The sync strategy hybrid: each file and folder at the top of a vault is stored on disk or in the cloud "
+                        "(.claude/context/hybrid-vaults.md). fs.store.set, FsEntry.store and leaving, FsKeepView.store, "
+                        "FsLocalStatus.hybrid, sync.hybrid.review and sync.hybrid.convert."},
+        {.name = "setup.guide",
+         .since = "1.44.0",
+         .description = "The first-time setup guide: setup.guide.get, .state, .answer, .recommended and .update. A "
+                        "full-access paired device connected directly saves its answers on its own session, with no "
+                        "approval; an answer that weakens the sign-in policy, changes passkeys or opens the device port "
+                        "still answers step_up_required. Scoped devices are refused."},
         {.name = "sync.progress",
          .since = "1.44.0",
          .description = "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited "

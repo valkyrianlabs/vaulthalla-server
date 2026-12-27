@@ -3,6 +3,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "recovery/Fwd.hpp"
 #include "storage/Engine.hpp"
+#include "storage/Over.hpp"
 #include "storage/Remote.hpp"
 #include "storage/RemoteFetch.hpp"
 #include "storage/s3/Archive.hpp"
@@ -133,7 +134,14 @@ namespace vh::storage {
         // DELETE of one object as Vaulthalla's own write; rel_path names the file whose derived artifacts go with it.
         void removeRemoteKey(const Remote &remote, const std::string &key, const std::filesystem::path &rel_path) const;
 
-        void upload(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f) const;
+        // `over`: under names that can be read, what the pass knows to be there. The upload is noted before it is sent
+        // (sync_sent), and takes the place of nothing else: when something else is there it is not done, the index learns what,
+        // and sync::model::SyncStalled says that the next pass decides.
+        void upload(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f,
+                    const std::optional<Over> &over = std::nullopt) const;
+        // Whether `over` is still what is at `key` ("/folder/file"): one HEAD. SyncStalled when it isn't; the index then
+        // knows what is there, and the next pass decides.
+        void requireThere(const Remote &remote, const std::string &key, const Over &over) const;
         // Uploads a file that is not on disk to `to`: its sealed bytes from another of the vault's buckets (readSources,
         // the price preflight of every remote read), through a file in `dir` that is gone afterwards. Refused when the
         // disk has no room for it. Throws what a read throws, and what an upload throws.
@@ -155,6 +163,9 @@ namespace vh::storage {
         // Brings the content of a file in the trash from `from` to this server (the recovery store, where the trash keeps
         // it), whole and authenticated, by the price preflight of every remote read. Throws what a read throws.
         void fetchTrashed(const Remote &from, const vh::fs::model::file::Trashed &f) const;
+        // Readable names: whether an object with this ETag has the file's present content, which is read for it. nullopt: the
+        // ETag can't tell (sent in parts of a size this server wouldn't use, or no checksum at all).
+        [[nodiscard]] std::optional<bool> holdsObject(const vh::fs::model::File &f, const std::string &etag) const;
         // The file's sealed bytes are here.
         [[nodiscard]] bool onDisk(const std::shared_ptr<vh::fs::model::File> &f) const;
         [[nodiscard]] static uint64_t uploadPutRequests(uint64_t storedSize, bool encryptedUpstream);
@@ -172,8 +183,11 @@ namespace vh::storage {
             std::optional<std::string> contentHash = std::nullopt) const;
 
         std::shared_ptr<vh::fs::model::File> downloadFile(const Remote &remote, const std::filesystem::path &rel_path);
+        // expectedSourceId (here and below): the content that may be replaced here, "" for none (no such file). Anything
+        // else by then: fs::ContentConflict, and nothing is changed.
         std::shared_ptr<vh::fs::model::File> downloadFile(const Remote &remote,
-                                                          const std::shared_ptr<vh::fs::model::File> &remoteFile);
+                                                          const std::shared_ptr<vh::fs::model::File> &remoteFile,
+                                                          const std::optional<std::string> &expectedSourceId = std::nullopt);
 
         std::vector<uint8_t> downloadToBuffer(const Remote &remote, const std::filesystem::path &rel_path) const;
         [[nodiscard]] std::vector<uint8_t> decryptRemotePayload(const Remote &remote,
@@ -189,7 +203,8 @@ namespace vh::storage {
 
         // Records a remote object as a local row without a local copy; returns the row as written.
         std::shared_ptr<vh::fs::model::File> indexAndDeleteFile(const Remote &remote,
-                                                                const std::shared_ptr<vh::fs::model::File> &remoteFile);
+                                                                const std::shared_ptr<vh::fs::model::File> &remoteFile,
+                                                                const std::optional<std::string> &expectedSourceId = std::nullopt);
 
         // Writes the KEV1 envelopes still missing for the key versions this engine holds (vault/RecoveryEnvelopes.hpp;
         // no request when the vault has no usable recovery recipient) and, when it wrote any, requests a manifest
@@ -285,10 +300,12 @@ namespace vh::storage {
                                                                 const std::optional<std::string> &ifMatch,
                                                                 std::optional<uint64_t> maxBytes) const;
         // Writes a downloaded object's plaintext as the file's content, as a sync download does, but only while the
-        // local copy is still generation `expectedSourceId` (fs::ContentConflict otherwise).
+        // local copy is still generation `expectedSourceId` (fs::ContentConflict otherwise). `reason`: what the content it
+        // replaces is kept as (recovery::local::versions::retain): Conflict where it had changed here too.
         std::shared_ptr<vh::fs::model::File> replaceLocalContent(const std::filesystem::path &rel_path,
                                                                  const std::vector<uint8_t> &plaintext,
-                                                                 const std::string &expectedSourceId);
+                                                                 const std::string &expectedSourceId,
+                                                                 recovery::local::Reason reason);
 
         // Local versioning's upstream backlog (storage/CloudEngineBacklog.cpp): PUTs one retained generation at `key`
         // with that generation's OWN metadata (vh-iv, vh-key-version, content-hash, vh-encrypted), never the file's
@@ -351,6 +368,9 @@ namespace vh::storage {
             const std::shared_ptr<vh::fs::model::File> &f) const;
         [[nodiscard]] std::unique_ptr<RemoteFetchReservation> reserveRemoteFetch(const RemoteFetchRequest &request) const;
 
+        struct Bound;   // an upload with an Over (CloudEngine.cpp)
+        void uploadTo(const Remote &remote, const std::shared_ptr<vh::fs::model::File> &f, Bound *bound) const;
+
         struct RemoteEncryptionContext {
             bool encrypted{};
             std::optional<std::pair<std::string, unsigned int>> payload;
@@ -391,11 +411,11 @@ namespace vh::storage {
         // part size, storage/ObjectKeys.hpp partSizeFor). opaque_v1 records the PUT's ETag and version id on f, for
         // the index row and the manifest's object reference.
         void putContent(const Remote &remote, const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
-                        const std::filesystem::path &source, uint64_t size) const;
+                        const std::filesystem::path &source, uint64_t size, Bound *bound = nullptr) const;
         void putContent(const Remote &remote, const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
-                        const std::vector<uint8_t> &bytes) const;
+                        const std::vector<uint8_t> &bytes, Bound *bound = nullptr) const;
         void putPlaintext(const Remote &remote, const std::string &key, const std::shared_ptr<vh::fs::model::File> &f,
-                          PlaintextReader &source) const;
+                          PlaintextReader &source, Bound *bound = nullptr) const;
         // opaque_v1 reads (spec 01 §4.4, 03 §4.4): the sealed bytes of the file's object opened against this vault and
         // the file's uid (mandatory), and the generation and key version the row records when it records one; a row
         // without one (indexed from a listing) learns them from the authenticated header.
@@ -424,7 +444,8 @@ namespace vh::storage {
 
         std::shared_ptr<vh::fs::model::File> downloadFileWithRemoteMetadata(const Remote &remote,
             const std::filesystem::path &rel_path,
-            const std::shared_ptr<vh::fs::model::File> &remoteFile);
+            const std::shared_ptr<vh::fs::model::File> &remoteFile,
+            const std::optional<std::string> &expectedSourceId = std::nullopt);
 
         [[nodiscard]] RemoteEncryptionContext resolveRemoteEncryptionContext(const Remote &remote,
             const std::filesystem::path &rel_path,

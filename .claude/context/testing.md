@@ -333,6 +333,7 @@ sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque co
 sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
 sudo tools/harness/vhh.sh drill sync --build build [--mb 500]        # live sync progress over a slow line that fails once
 sudo tools/harness/drill_recover_r2.sh --drill sync --build build   # the same on live R2 (vh-test-sync-drill)
+sudo tools/harness/vhh.sh drill hybrid --build build                 # a hybrid vault: files that leave the disk once an archive has them, daemon killed meanwhile
 sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build <dir of .debs>  # upgrade rehearsal: real packages, apt, two worlds
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations
 bash tools/dev/verify.sh harness                                   # unit + self tests (CI tooling job)
@@ -620,7 +621,9 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
   the commands down to ordinary passes, removal, and recovery from each bucket alone: `VaultBuckets*`
   (`test_vault_buckets.cpp`); their key rotation: `VaultRotationTest.*` (`test_vault_rotation.cpp`); what may leave the
   server's disk, one test per rule, what every job does with a freed file, and the background jobs that keep and free: `LocalSpaceTest.*`
-  (`test_local_space.cpp`; `VersionedBucket::blockHeads` and `blockBodies` hold a request until it is released or
+  (`test_local_space.cpp`), and for hybrid vaults `HybridVaultTest.*` (`test_hybrid_vaults.cpp`: no pass
+  sends, deletes or fetches a freed file, a vanished object, a crash at each step and a restart); both on the fixture
+  `tests/helpers/local_space.hpp` (`VersionedBucket::blockHeads` and `blockBodies` hold a request until it is released or
   cancelled). All use
   `tests/helpers/vault_buckets.hpp` (`Fixture::engine()` puts the fake buckets behind the storage manager's engine again
   after an engine swap); the engine and sync: `SyncRemotesDb.*`.

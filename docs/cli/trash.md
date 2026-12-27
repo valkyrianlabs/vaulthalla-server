@@ -56,15 +56,19 @@ this server: in a bucket (with the price of downloading it, when prices are know
 
 ## `vh trash restore`
 
-::usage[vh trash restore <vault> <id>... [--owner id|name] [--json]]
+::usage[vh trash restore <vault> <id>... [--owner id|name] [--in-place] [--json]]
 
 Folders that are gone are made again. If another file has the name by now, the restored one comes back beside it, as
 `name (restored).ext`. Nothing is replaced. Exit status `1` when a file could not be restored.
+
+What a file held before it was replaced ("old content" in the listing) comes back beside the file too. With `--in-place` it
+goes back into the file, and what that holds now goes into the trash.
 
 ::docs-table[vh trash restore]{kind="options" from="cli:trash restore" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | The vault owner; needed when a vault name isn't unique. |
+| `--in-place` |  | `flag` |  | Put replaced content back into its file. |
 | `--json` |  | `flag` |  | Print the result as JSON (the ws shapes). |
 
 ## `vh trash empty`
@@ -85,9 +89,9 @@ Asks first, and says what a bucket still bills for files that leave an archive t
 ::usage[vh trash keep <vault> [90m|12h|7d|off|default] [--max-size 20GB|default] [--owner id|name] [--yes] [--json]]
 
 Without a time it prints the setting. `default` follows the server's `trash.keep`, also when that changes later. `off` turns
-the trash of the vault off; vaults that sync with their bucket in both directions (`cache` and `sync`) keep files for at
-least an hour. `--max-size` gives the vault's trash a limit of its own, below the server's. What would end the time of files
-asks first and says how many go with the next sync.
+the trash of a vault without a bucket off. A vault with a bucket keeps files for at least an hour, and what somebody deletes or
+replaces in the bucket itself for at least 24 hours. `--max-size` gives the vault's trash a limit of its own, below the server's.
+What would end the time of files asks first and says how many go with the next sync.
 
 ::docs-table[vh trash keep]{kind="options" from="cli:trash keep" complete}
 | Option | Aliases | Type | Default | Summary |

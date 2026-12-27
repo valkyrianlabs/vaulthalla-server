@@ -282,8 +282,14 @@ vaults:
   retention_window: 1d           # Restore window before a deleted vault's data is purged
   tpm_retention_window: 90d      # How long a deleted vault's encryption key is kept
   s3:
-    default_remote_sync_strategy: cache        # cache (index the bucket, fetch files on demand) | sync | mirror
-    default_remote_conflict_policy: ask        # ask (record it; resolve with `vh sync resolve` or the console) | keep_local | keep_remote | keep_newest
+    # Of new vaults with a bucket. hybrid: each file and folder at the top of the vault is stored on disk or in the cloud
+    # (`vh fs store`), and new ones start on disk; a vault without upstream encryption gets cache. cache: files may leave
+    # this server's disk when it needs the room, and are fetched on demand. sync: both ways. mirror: everything is here,
+    # and in the bucket.
+    default_remote_sync_strategy: hybrid       # hybrid | cache | sync | mirror
+    # For a file that changed here and in the bucket, where its files have readable names. auto: the newer one wins.
+    # ask: neither is touched until somebody decides (`vh sync resolve` or the console).
+    default_remote_conflict_policy: auto       # auto | keep_local | keep_remote | ask
     tpm_retention_window: 180d                 # Key retention for S3-backed vaults (their data may stay upstream)
   # Background conversion of content stored in the legacy encryption format to VHF1 (`vh vault format status`).
   # It never rotates a key and verifies every item before the legacy form is removed.
@@ -314,6 +320,12 @@ vaults:
   opaque:
     max_retained_generations: 5                # 1 to 1000: the most this server keeps of a vault it hosts
     retained_generations: 5                    # 1 to 1000: what this server asks each copy of its own vaults to keep
+
+  # Files that were changed or deleted in their bucket without Vaulthalla. A vault that keeps no versions, and whose conflict
+  # setting is auto, keeps the version it had until somebody decides on the Sync page (or with vh vault sync outside), or
+  # until the room is needed.
+  smart_versioning:
+    limit_gb: 25                               # Of all vaults together; never reserved. 0: off, such changes just win
 
 
 # === ⚡ Caching & Previews ===

@@ -25,7 +25,7 @@ Vaulthalla has two vault types. A third column covers the usual way to create th
 | File bodies live | In Vaulthalla-managed local state on the host | In an AWS S3, Cloudflare R2 or other S3-compatible bucket, with an optional local cache | Same as an S3/R2 vault, in a bucket Vaulthalla created or adopted |
 | Needs | Disk space on the host | An upstream provider credential (`vh api-key`) and an existing bucket | A credential with provider administration turned on (AWS S3, Cloudflare R2, Backblaze B2) |
 | Create with | `vh vault create <name> --local` | `vh vault create <name> --s3 --bucket <bucket>` | `vh vault create <name> --s3 --bucket-mode create --generate-bucket` (or `--bucket <name>`; `adopt` for an existing bucket) |
-| Sync | Local conflict policy only | `cache`, `sync` or `mirror` strategy, request and price budgets, remote index | As S3/R2, plus event-driven sync on AWS S3 and Cloudflare R2 |
+| Sync | Local conflict policy only | `hybrid`, `cache`, `sync` or `mirror` strategy, request and price budgets, remote index | As S3/R2, plus event-driven sync on AWS S3 and Cloudflare R2 |
 | Bucket upkeep | None | You | Vaulthalla: inventory, protection locks, lifecycle rules, cleanup |
 | Best for | Low-latency, single-host storage without cloud credentials | Remote object storage, cloud-backed archives, large buckets | Vaults whose bucket Vaulthalla should run end to end |
 | Backup | Local state plus PostgreSQL plus exported recovery material | The bucket, plus your recovery kit or key export | The same as an S3/R2 vault |
@@ -48,7 +48,6 @@ vh vault create archive \
   --s3 \
   --api-key r2-main \
   --bucket vaulthalla-archive \
-  --sync-strategy cache \
   --encrypt
 ```
 
@@ -71,7 +70,7 @@ Create or adopt buckets, protection locks, lifecycle rules and cleanup.
 :::
 
 :::card[Choose a sync strategy]{href="/vaults/sync" linkScope="title"}
-`cache`, `sync` and `mirror`, dry-runs, conflicts and budget stalls.
+`hybrid`, `cache`, `sync` and `mirror`, dry-runs, conflicts and budget stalls.
 :::
 
 :::card[Sync from bucket events]{href="/vaults/event-sync" linkScope="title"}

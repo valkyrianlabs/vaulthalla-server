@@ -3,14 +3,17 @@
 #include "fs/Fwd.hpp"
 #include "recovery/Store.hpp"
 #include "storage/Fwd.hpp"
+#include "vault/Fwd.hpp"
 
 #include <pqxx/transaction>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 // The trash (design: .claude/context/trash.md): what a delete or a replacement takes away stays for a set time, with its
@@ -18,8 +21,11 @@
 // disk the sealed bytes move to the recovery store (recovery/Store.hpp), so nothing at the file's old place is in the way.
 namespace vh::trash {
 
-// Where sync itself can replace a file, the trash can't be switched off or set below this, and what sync took away or
-// replaced never goes earlier: no limit on the trash's size and no low disk changes that (trash/Room.hpp).
+// What sync took away or replaced here, because it changed in a bucket: nobody here was asked, so it stays at least this long
+// whatever the trash's time says, and no limit on the trash's size counts it meanwhile. Only a full disk ends it
+// (trash/Room.hpp).
+inline constexpr std::chrono::seconds kSyncWindow = std::chrono::hours(24);
+// The trash of a vault with a bucket can't be switched off or set below this.
 inline constexpr std::chrono::seconds kFloor = std::chrono::hours(1);
 inline constexpr std::chrono::seconds kLongest = std::chrono::hours(8760);
 
@@ -27,11 +33,11 @@ struct Keep {
     std::chrono::seconds time{};             // how long a file waits; 0: the vault has no trash
     std::optional<int64_t> setting{};        // the vault's own, seconds; without one it follows the server
     std::chrono::seconds server{};           // config.yaml trash.keep
-    bool floor{false};                       // both sides are in charge here (cache, sync): kFloor at least
+    std::chrono::seconds floor{};            // kFloor, or 0 without a bucket
+    // For what sync took away or replaced.
+    [[nodiscard]] std::chrono::seconds bySync() const { return std::max(time, kSyncWindow); }
 };
 [[nodiscard]] Keep keepOf(const storage::Engine& engine);
-// Cache and sync: what changed in a bucket comes here by itself, and can take a file's place or take it away.
-[[nodiscard]] bool syncReplaces(const storage::Engine& engine);
 // The same for a setting that isn't stored yet.
 [[nodiscard]] Keep keepWith(const storage::Engine& engine, std::optional<int64_t> setting);
 
@@ -53,8 +59,7 @@ struct How {
 //     …unlink the backing file…
 //
 // A file without bytes on this disk is held by its buckets alone. An upload's staging file never waits. One that is larger
-// than the trash may be isn't kept: whoever deletes it was told before (ops::trash::check). Throws
-// sync::model::SyncStalled when sync's own has to wait for room in the trash (Fits::Later).
+// than the trash may be isn't kept: whoever deletes it was told before (ops::trash::check).
 class Hold {
 public:
     [[nodiscard]] static Hold stage(const storage::Engine& engine, const fs::model::File& file, const How& how = {});
@@ -83,6 +88,66 @@ private:
     bool ends_{false};                       // a staging file
     bool copy_{false};                       // of another server's vault: that one's log says what ends
     bool too_large_{false};                  // for the trash: only a bucket can still hold it
+    bool elsewhere_{false};                  // sync takes it away, it isn't on this disk, and another bucket holds it
+    std::vector<uint32_t> superseded_;
+};
+
+// What would become of what a file holds, were another content to take its place now. Asked once for many files.
+class WhenReplaced {
+public:
+    explicit WhenReplaced(const storage::Engine& engine);
+    enum class Fate {
+        Version,                             // an earlier version keeps it, here or in its bucket
+        Trash,                               // it waits in the trash
+        TooLarge,                            // it is larger than the trash may be, and lost
+        Lost,                                // the vault has no trash
+    };
+    // nullopt: it holds nothing.
+    [[nodiscard]] std::optional<Fate> fateOf(const fs::model::File& file) const;
+    [[nodiscard]] bool versions() const { return versions_; }        // local versioning is on
+    [[nodiscard]] std::chrono::seconds time() const { return time_; }
+
+private:
+    const storage::Engine& engine_;
+    bool versions_{false}, bucketVersions_{false};
+    std::chrono::seconds time_{};
+    std::optional<uintmax_t> largest_;
+};
+
+// What a file holds, before another content takes its place. The file goes on; what it held waits as a row of its own.
+// recovery::local::versions::retain, which every writer calls, uses it where local versioning doesn't keep the content.
+class Replaced {
+public:
+    struct Why {
+        std::optional<uint32_t> user{};
+        bool sync{false};                    // sync brought the new content, not anybody here: never thinned either
+        bool asked{false};                   // a person was asked, or restored something: never thinned (Trash::thin)
+        const vault::facts::Facts* next{};   // of the new content, if known: nothing is kept when it is the same
+        bool must_keep{false};               // throws ops::Refused "not_kept" rather than let it go
+    };
+    // Nothing (active() false): the vault has no trash or is another server's, or there is no content that would be lost.
+    // Throws when it can't be kept: the write must not go on.
+    [[nodiscard]] static Replaced stage(const storage::Engine& engine, const fs::model::File& prior, const Why& why);
+    Replaced(Replaced&&) noexcept = default;
+    Replaced& operator=(Replaced&&) = delete;
+    Replaced(const Replaced&) = delete;
+    Replaced& operator=(const Replaced&) = delete;
+    ~Replaced() = default;                   // unfinished: the staged bytes go, the file stays as it is
+
+    [[nodiscard]] bool active() const { return file_ != 0; }
+    void attach(pqxx::work& txn);            // before the file's rows change
+    void committed() noexcept;
+    void abort() noexcept;
+
+private:
+    Replaced() = default;
+    uint32_t file_{};
+    std::string path_;
+    recovery::store::VaultRef vault_{};
+    std::optional<recovery::store::Capture> capture_;
+    std::optional<std::pair<std::string, unsigned int>> resealed_;
+    std::optional<uint32_t> user_;
+    bool sync_{false}, thin_{true};
     std::vector<uint32_t> superseded_;
 };
 

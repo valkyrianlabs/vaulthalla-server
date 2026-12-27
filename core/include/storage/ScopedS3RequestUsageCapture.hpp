@@ -11,9 +11,14 @@ namespace vh::storage {
 
 class ScopedS3RequestUsageCapture final {
 public:
+    enum class Counts {
+        WithThePass,   // the requests count in the metrics and the budget of a pass that runs on the same bucket, too
+        Apart          // they count here and in the vault's usage ledger only
+    };
     explicit ScopedS3RequestUsageCapture(
         const CloudEngine& engine,
-        std::optional<s3::S3RequestBudget> budget = std::nullopt);
+        std::optional<s3::S3RequestBudget> budget = std::nullopt,
+        Counts counts = Counts::WithThePass);
     explicit ScopedS3RequestUsageCapture(
         const std::shared_ptr<CloudEngine>& engine,
         std::optional<s3::S3RequestBudget> budget = std::nullopt);
@@ -50,6 +55,7 @@ private:
 
     const CloudEngine* engine_{};
     std::optional<s3::S3RequestBudget> budget_;
+    Counts counts_{Counts::WithThePass};
     mutable std::mutex mutex_;
     s3::S3GatewayUpstreamUsage usage_;
 };
