@@ -22,6 +22,7 @@ const script = async (page: Page, { superAdmin = true, ...over }: Parameters<typ
 }
 const ask = (page: Page, name: string) => page.getByRole('heading', { level: 2, name })
 const option = (page: Page, name: string | RegExp) => page.getByTestId('settings-change').getByRole('button', { name })
+const back = (page: Page) => page.getByTestId('settings-change').getByRole('button', { name: 'Back', exact: true })
 const sentence = (page: Page) => page.getByRole('heading', { level: 1 })
 
 test('the Settings page leads there, and back to all settings', async ({ page }) => {
@@ -125,6 +126,18 @@ test('each part of the sentence leads back, and so does the browser', async ({ p
   await expect(ask(page, 'How long should “Photos” keep deleted files?')).toBeVisible()
 })
 
+test('Back is there from the second question on', async ({ page }) => {
+  await script(page)
+  await page.goto(`${AT}?topic=deleted&part=trash&vault=7&choice=day`)
+  for (const question of ['Is this right?', 'How long should “Photos” keep deleted files?', 'For which vaults?', 'Which part?']) {
+    await expect(ask(page, question)).toBeVisible()
+    await back(page).click()
+  }
+  await expect(ask(page, 'What would you like to change?')).toBeVisible()
+  await expect(back(page)).toHaveCount(0)
+  await expect(page.getByText('Pick with a number')).toBeVisible()
+})
+
 test('what goes for good is read before it is saved, and can’t be undone', async ({ page }) => {
   const { sent, saves } = await script(page)
   await page.goto(`${AT}?part=trash&vault=all&choice=hours_2`)
@@ -180,10 +193,16 @@ test('a phone: the same with a thumb, and nothing wider than the screen', async 
   await page.goto(AT)
   await expect(ask(page, 'What would you like to change?')).toBeVisible()
   await expect(page.getByLabel('Type what you’re looking for')).not.toBeFocused()
+  // Nothing about keys where there are none.
+  await expect(page.getByText('Pick with a number')).toBeHidden()
   const fits = () => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)
   expect(await fits()).toBe(true)
   await option(page, /^Costs and disk space/).tap()
+  await back(page).tap()
+  await option(page, /^Costs and disk space/).tap()
   await option(page, /^Room for previews/).tap()
+  await expect(back(page)).toBeVisible()
+  await expect(page.getByText('Pick with a number')).toBeHidden()
   expect(await fits()).toBe(true)
   await page.getByTestId('settings-change').locator('[data-option]').filter({ hasNotText: 'Set now' }).first().tap()
   expect(await fits()).toBe(true)

@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { Spinner } from '@/components/ui/Spinner'
-import { CheckIcon } from '@/components/ui/icons'
+import { CheckIcon, ChevronLeftIcon } from '@/components/ui/icons'
 import { useIsSuperAdmin } from '@/features/cost/queries'
 import { KeysHelp } from '@/features/setup/KeysHelp'
 import { isAmount } from '@/features/setup/model'
@@ -397,7 +397,7 @@ const Flow = ({ catalog }: { catalog: Catalog }) => {
   const refused = asked ? (question.error ?? (step === 'review' ? review.error : null)) : null
   return (
     <div ref={box} className="mx-auto w-full max-w-2xl pb-16 sm:pt-8" data-testid="settings-change">
-      <div className="mb-8 flex items-start justify-between gap-6">
+      <div className={cn('flex items-start justify-between gap-6', crumbs.length && !saved ? 'mb-4' : 'mb-8')}>
         <h1 className={cn('min-w-0 flex-1 leading-relaxed font-semibold tracking-tight text-fg', crumbs.length > 1 ? 'text-lg sm:text-xl' : 'text-2xl sm:text-[28px]')}>
           I’d like to change{' '}
           {crumbs.map((c, i) => (
@@ -416,6 +416,10 @@ const Flow = ({ catalog }: { catalog: Catalog }) => {
         </h1>
         <Link href="/settings" className="mt-2 shrink-0 text-[13px] text-fg-subtle hover:text-fg hover:underline">All settings</Link>
       </div>
+      {/* The sentence leads back as well, but not everybody will guess that. */}
+      {crumbs.length && !saved ?
+        <Button variant="ghost" className="mb-4 -ml-3 pl-2" onClick={back}><ChevronLeftIcon className="size-3.5" />Back</Button>
+      : null}
       {saved ?
         <Done saved={saved} busy={busy} error={error} onUndo={undo} onAgain={() => go({})} />
       : refused ?

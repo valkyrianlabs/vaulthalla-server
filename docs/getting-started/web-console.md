@@ -118,7 +118,7 @@ The Settings page has every setting. If you'd rather be asked, choose **Change s
 3. The choices, as in the setup guide, with what is set and what is recommended.
 4. What it changes: the old value, the new one, and what happens because of it, such as how many files in the trash would go sooner. Nothing is saved before you choose **Save**.
 
-Your answers stay on top as one sentence, and each part of it leads back to its question. After saving, **Undo** sets what was set before, unless files go for good because of the change or somebody has changed the setting since. The number keys, the arrow keys, Enter and Escape work throughout.
+**Back** goes one question back. Your answers stay on top as one sentence, and each part of it leads back to its question. After saving, **Undo** sets what was set before, unless files go for good because of the change or somebody has changed the setting since. The number keys, the arrow keys, Enter and Escape work throughout.
 
 **Just one vault** covers what a vault can have of its own: how long its trash keeps files, earlier versions, where its files are stored, and, where others can write to its bucket, who wins in a conflict. A bucket is still added on the vault's own settings page, which opens from there.
 
