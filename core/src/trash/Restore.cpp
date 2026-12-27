@@ -4,7 +4,9 @@
 #include "crypto/util/hash.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/fs/Trash.hpp"
+#include "db/query/sync/ObjectIdentity.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
+#include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
@@ -16,8 +18,11 @@
 #include "ops/Error.hpp"
 #include "rbac/identities/User.hpp"
 #include "recovery/Store.hpp"
+#include "recovery/local/Versions.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/DiskSpace.hpp"
+#include "storage/PlaintextReader.hpp"
 #include "storage/Remote.hpp"
 #include "storage/s3/Archive.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -67,22 +72,33 @@ std::optional<Generation> generationOf(const storage::CloudEngine& engine, const
     return Generation{*file.encryption_iv, file.encrypted_with_key_version};
 }
 
-// The sealed bytes at their new place. The generation stays what it was, unless its key has retired since.
+// The blob's sealed bytes at `to` as well: they take no room of their own, but where the file system can't link them.
+void linkOrCopy(const store::BlobHandle& blob, const sfs::path& to) {
+    std::error_code ec;
+    sfs::create_hard_link(blob.path, to, ec);   // sealed files are replaced, never written in place
+    if (!ec) return;
+    storage::disk::require(sfs::file_size(blob.path));
+    sfs::copy_file(blob.path, to);
+}
+
+// The sealed bytes at their new place. The generation stays what it was, unless its key has retired since, or the content
+// becomes a file of its own: then it is sealed for that one.
 void place(const storage::Engine& engine, const store::BlobHandle& blob, const Trashed& file, const sfs::path& to, Q::Place& at) {
     fs::tree_apply::ensureBackingDirectory(to.parent_path());
-    if (blob.row.key_version == engine.encryptionManager->currentKey().version) {
-        std::error_code ec;
-        sfs::create_hard_link(blob.path, to, ec);   // sealed files are replaced, never written in place
-        if (ec) sfs::copy_file(blob.path, to);
+    if (blob.row.key_version == engine.encryptionManager->currentKey().version && !file.content_of) {
+        linkOrCopy(blob, to);
         at.encryption_iv = blob.row.encryption_iv;
         at.key_version = blob.row.key_version;
         at.content_hash = blob.row.content_hash;
     } else {
         const auto sealed = std::make_shared<fs::model::File>();
         sealed->object_uid = file.object_uid;
+        storage::disk::require(vault::content::newSealedSize(blob.row.plaintext_bytes));
         engine.encryptionManager->resealFileToCurrent(blob.path, blob.row.encryption_iv, blob.row.key_version, to, sealed);
         at.encryption_iv = sealed->encryption_iv;
         at.key_version = sealed->encrypted_with_key_version;
+        at.facts = sealed->facts;
+        at.content_hash.reset();   // that was of the bytes as they were sealed before
     }
     if (!at.content_hash) at.content_hash = crypto::hash::blake2b(to);
     fs::ops::fsyncFile(to);
@@ -105,7 +121,7 @@ Source sourceOf(const storage::Engine& engine, const fs::model::file::Trashed& f
             return out;
         }
     const auto* cloud = dynamic_cast<const storage::CloudEngine*>(&engine);
-    if (!cloud || (cloud->opaqueLayout() && !file.object_uid)) return out;
+    if (!cloud || (cloud->opaqueLayout() && !file.storedUid())) return out;
     const auto key = cloud->objectKeyOf(file);
     const auto current = engine.encryptionManager->currentKey().version;
     for (const auto* remote : cloud->readableRemotes()) {
@@ -116,7 +132,7 @@ Source sourceOf(const storage::Engine& engine, const fs::model::file::Trashed& f
         out.bucket = remote;
         out.archived = status.state == archive::State::Archived ? status.storage_class : std::string();
         const auto generation = generationOf(*cloud, file, *row);
-        out.stays_in_bucket = generation && (!out.archived.empty() ||
+        out.stays_in_bucket = !file.content_of && generation && (!out.archived.empty() ||
                                              (mayStayInBucket(*cloud) && generation->keyVersion == current));
         if (status.state == archive::State::Readable) break;
     }
@@ -132,7 +148,7 @@ std::unordered_map<uint32_t, Whereabouts> whereabouts(const storage::Engine& eng
     std::unordered_map<uint32_t, std::string> keys;
     std::vector<std::string> all;
     for (const auto& f : files)
-        if (!cloud->opaqueLayout() || f->object_uid) all.push_back(keys[f->id] = cloud->objectKeyOf(*f));
+        if (!cloud->opaqueLayout() || f->storedUid()) all.push_back(keys[f->id] = cloud->objectKeyOf(*f));
     for (const auto& remote : cloud->remotes()) {
         const auto indexed = db::query::sync::RemoteObjectIndex::getFiles(remote->ref(), all);
         for (const auto& f : files) {
@@ -169,6 +185,7 @@ Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model
     if (!parent) throw std::runtime_error("the folder " + folder.string() + " could not be made again");
 
     auto row = std::make_shared<Trashed>(file);
+    if (file.content_of) row->object_uid = crypto::id::newObjectUid();   // a file of its own
     for (unsigned attempt = 0; attempt < 1000; ++attempt) {
         const auto path = nameFor(file.path, attempt);
         const auto fusePath = engine->vaultPathToFusePath(path);
@@ -187,6 +204,7 @@ Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model
             cloud->fetchTrashed(*source.bucket, *row);
             row = Q::get(file.id);
             if (!row || !row->blob_id) throw ops::Conflict(file.path.string() + " is not in the trash any more");
+            if (file.content_of) row->object_uid = crypto::id::newObjectUid();
         }
 
         Q::Place at{.parent_id = static_cast<unsigned int>(parent->id), .name = path.filename().string(),
@@ -235,6 +253,57 @@ Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model
                 .archived = inBucket ? source.archived : std::string()};
     }
     throw ops::Conflict("no free name for " + file.path.string());
+}
+
+std::shared_ptr<fs::model::File> fileOf(const fs::model::file::Trashed& content) {
+    return content.content_of ? db::query::sync::ObjectIdentity::fileByUid(content.vault_id, *content.content_of) : nullptr;
+}
+
+Restored putBack(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& content,
+                 const fs::model::File& into, const std::shared_ptr<rbac::identities::User>& user) {
+    using namespace restore_detail;
+    const auto ref = store::vaultRef(*engine->vault);
+    auto row = std::make_shared<Trashed>(content);
+    if (!row->blob_id) {
+        const auto source = sourceOf(*engine, *row);
+        if (!source.bucket)
+            throw ops::Refused("trash_content_gone", "nobody holds the content of " + content.path.string() + " any more");
+        std::static_pointer_cast<storage::CloudEngine>(engine)->fetchTrashed(*source.bucket, *row);
+        row = Q::get(content.id);
+        if (!row || !row->blob_id) throw ops::Conflict(content.path.string() + " is not in the trash any more");
+    }
+    const auto blob = store::open(ref, *row->blob_id);
+    if (!blob || !blob->present)
+        throw ops::Refused("trash_content_gone", "the content of " + content.path.string() + " is missing on this server");
+
+    fs::NewFileContext ctx{.path = into.path, .fuse_path = engine->vaultPathToFusePath(into.path), .engine = engine, .user = user,
+                           .overwrite = true, .expected_source_id = storage::generationOf(into).sourceId(),
+                           .version_reason = recovery::local::Reason::Restore, .asked = true, .must_keep = true};
+    ctx.sealed = [&](const sfs::path& dst) -> fs::SealedContent {
+        const auto& b = blob->row;
+        if (b.key_version == engine->encryptionManager->currentKey().version) {
+            linkOrCopy(*blob, dst);
+            return {.encryption_iv = b.encryption_iv, .key_version = b.key_version, .plaintext_size = b.plaintext_bytes,
+                    .mime_type = row->mime_type, .content_hash = b.content_hash, .facts = {}};
+        }
+        const auto sealed = std::make_shared<fs::model::File>();
+        sealed->object_uid = into.object_uid;
+        storage::disk::require(vault::content::newSealedSize(b.plaintext_bytes));
+        engine->encryptionManager->resealFileToCurrent(blob->path, b.encryption_iv, b.key_version, dst, sealed);
+        return {.encryption_iv = sealed->encryption_iv, .key_version = sealed->encrypted_with_key_version,
+                .plaintext_size = b.plaintext_bytes, .mime_type = row->mime_type, .content_hash = std::nullopt,
+                .facts = sealed->facts};
+    };
+    std::shared_ptr<fs::model::File> now;
+    try {
+        now = fs::Filesystem::createFile(ctx);
+    } catch (const fs::ContentConflict& e) {
+        throw ops::Conflict(into.path.string() + " was not changed: " + e.what());
+    }
+    if (Q::finishRestored(content.id)) (void)store::removeBlobs(ref, {*row->blob_id});   // the file has the bytes now
+    log::Registry::storage()->info("[Trash] Vault {}: {} has the content of trash entry {} again", engine->vault->id,
+                                   log::file(now->id, now->path), content.id);
+    return {.id = now->id, .path = now->path, .in_place = true};
 }
 
 }

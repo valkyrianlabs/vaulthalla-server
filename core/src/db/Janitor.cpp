@@ -3,6 +3,7 @@
 #include "auth/mfa/Factors.hpp"
 #include "config/Registry.hpp"
 #include "db/query/fs/ChangeLog.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include "db/query/mirror/Log.hpp"
 #include "db/query/sync/Event.hpp"
 #include "db/query/auth/RefreshToken.hpp"
@@ -72,6 +73,11 @@ void maintainRecovery(const bool sweepStores) {
                 r.orphans_removed, r.unreferenced_removed);
     } catch (const std::exception& e) {
         log::Registry::vaulthalla()->warn("[DBSweeper] Recovery maintenance failed: {}", e.what());
+    }
+    try {
+        query::fs::ContentFacts::sweep();   // of contents nothing holds any more
+    } catch (const std::exception& e) {
+        log::Registry::vaulthalla()->warn("[DBSweeper] Content facts were not swept: {}", e.what());
     }
     // Unfinished multipart upload cleanup (#537): existing buckets get the vault's setting without anyone saving it. A
     // bucket already confirmed costs no request; a failed one waits for its retry interval.

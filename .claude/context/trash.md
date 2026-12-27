@@ -80,6 +80,39 @@ readable bucket is asked by HEAD first (`endMissing`, 50 a pass); one that doesn
 came less than an hour after the one before that, it goes (`superseded`). So one an hour and the newest stay, at most about 26
 a day per path. What a person does (console, `vh`, Desktop, uploads) is never thinned.
 
+## Replaced content (migration 210)
+
+- When a content takes another's place, `recovery::local::versions::retain` keeps the old one: as a version where local
+  versioning is on, else as a trash row (`trash::Replaced`). Every writer goes through it. The row has `content_of` (the file's
+  uid) and no `object_uid`: no object is its own, manifests and linked servers don't see it, and passes delete nothing for it
+  in a bucket (`Trash::finishContent` ends it).
+- When only the bucket had the old content, the row has no blob until the file's next upload would take the object's place;
+  `keepBeforeOverwrite` fetches it first, and so do the layout migration (`fetchReplaced`) and the end of the file's own row in
+  the trash (`keepBeforeDelete`: while the content can't come here, the object stays and the pass goes on). In a bucket that keeps object
+  versions there is no row then: the bucket holds it.
+- Restored, it becomes a file of its own beside the one that goes on (new uid, sealed anew), or with `in_place` goes back
+  into it through `Filesystem::createFile`, whose own old content is kept in turn. `in_place` needs Overwrite, and is refused
+  (`not_kept`) when what the file holds now could be kept nowhere (`NewFileContext::must_keep`).
+- What a person confirmed (`asked`: console, Desktop, a restore) and what sync replaces are never thinned; the rest follows
+  "Repeated saves".
+- The size limit and the low disk count it like any other content (`Replaced::stage` → `makeRoomInTrash`). One that is larger
+  than the trash may be isn't kept, and the window says so before (`too_large`).
+- `content_facts` (`vault::facts`): per sealed generation a fingerprint of the plain content and the file's own modification
+  date. The fingerprint is keyed BLAKE2b under a key from the vault key, over the generation and the content's BLAKE2b-256, so
+  the database doesn't even show which files are equal. Rows without one (older contents) are "not known", never "different".
+- `fs.replace.check` (`ops::replace`) answers what the window says. A client sends the digest of its file only where
+  `comparable` says a content of that size is known; whether it is the same is told only to who may read the file. `older`
+  compares the two files' own dates and is false when either isn't known. It never uses the time of an upload.
+- The console asks once per upload (`web/src/features/files/upload/replace.ts`), sends `if_match` + `confirmed`, and falls back
+  to refusing taken names when the check can't be had. Share links are not asked: shares never replace.
+- `trash::WhenReplaced` says per file what would become of its content. Versions keep only what is on this disk: a file that is
+  only in the bucket goes the trash's way in a versioned vault too (unless the bucket keeps object versions), and is asked about.
+- An upload of more than 1000 files is checked in parts; the client keeps the free names of all parts apart and says the least.
+- Nobody is asked where versions keep the content, nor who said "don't ask me again" (`users.ask_before_replace`,
+  `fs.replace.ask.*`; Cooper: no prompts that destroy the experience). That choice leans on the trash, so `Report::ask` is true
+  again where the trash can't keep something (off, or too large). Without a question the client acts as for "Replace" and
+  writes what it did into the transfer's line (`doneText`).
+
 ## Size and low disk (`trash/Room.*`)
 
 What the trash takes here is what only the trash keeps (`Trash::hereBytes`; content a snapshot or version keeps too isn't its).
@@ -129,5 +162,5 @@ had (from the mirrored vault document) and gives what waits all of it again.
 
 ## Tests
 
-`TrashTest` (`test_trash.cpp`), the trash cases in `VaultBucketsTest`, `ManifestApplyDb`, `Mirror*DbTest`,
+`TrashTest` (`test_trash.cpp`), `ReplaceTest` (`test_replace.cpp`), `web/tests/e2e/{trash,replace}.spec.ts`, the trash cases in `VaultBucketsTest`, `ManifestApplyDb`, `Mirror*DbTest`,
 `models_trash.cpp`, `web/src/models/trash.test.ts`. In a test, `versioned::trashTimeIsOver(vault)` ends every wait.

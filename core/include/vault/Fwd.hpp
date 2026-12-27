@@ -10,6 +10,11 @@ namespace vh::vault {
     class RemoteAttachService;
 }
 
+namespace vh::vault::facts {
+    struct Facts;
+    class Hash;
+}
+
 namespace vh::vault::model {
     struct Vault;
     struct S3Vault;

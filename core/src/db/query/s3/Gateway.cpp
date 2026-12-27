@@ -373,7 +373,7 @@ std::string notHiddenByActiveTrashSql(const std::string& vaultIdExpr, const std:
         "  FROM files_trashed ft "
         "  WHERE ft.vault_id = " + vaultIdExpr + " "
         "    AND ft.path = ('/' || " + objectKeyExpr + ") "
-        "    AND ft.deleted_at IS NULL "
+        "    AND ft.deleted_at IS NULL AND ft.content_of IS NULL "
         "    AND NOT EXISTS ("
         "      SELECT 1 "
         "      FROM fs_entry live "

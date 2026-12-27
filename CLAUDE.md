@@ -25,7 +25,7 @@ live P0 (the DB pool wedges after a PostgreSQL restart, which hangs FUSE and `ap
 | `tools/{smoke,e2e,dev}` | S3 gateway smoke, Playwright env, share preview smoke, `dev/verify.sh` (shared verification entrypoint) | `.claude/context/testing.md` |
 | `tools/contracts/` | product contracts (Debian packaging, maintainer scripts, shipped migrations, release workflow) | `.claude/context/packaging-lifecycle.md` |
 | `.github/project/`, `tools/project/` | Roadmap board schema (fields, `area:*` labels, views, Ready gate) + `board.py` reconcile/migrate/lint | `.claude/context/project-board.md` |
-| `tools/harness/` | Tier B integration engine: private daemon instances, multi-surface seeded sessions, oracle/parity/canary judges, trace replay/shrink, regressions, fault fixtures, agent gateway | `.claude/context/testing.md` |
+| `tools/harness/` | Tier B integration engine: private daemon instances, multi-surface seeded sessions, oracle/parity/canary judges, trace replay/shrink, regressions, fault fixtures, the upgrade rehearsal (`vhh drill upgrade`), agent gateway | `.claude/context/testing.md` |
 | `tools/lab/` | real-host tooling: ws client, CLI↔web parity smoke, ws churn, `lab_smoke` (real-apt upgrade check), TEST-ONLY S3/R2 credential scaffold, `pentest/` (seed/verify/publish/reset a synthetic authorized-pentest fixture; seeding mutates the lab) | `.claude/context/phase1-results.md` |
 
 Phase 1 (packaging/upgrade/release hardening) results and how candidates are proven on the lab: `.claude/context/phase1-results.md`.
@@ -36,7 +36,8 @@ Upstream control plane (S3/R2 bucket administration, protection locks, event-dri
 grants, migration 155): `.claude/context/upstream-control-plane.md`.
 File recovery (local snapshots, local versioning, AWS provider versioning, cost disclosure; migration 111):
 `.claude/context/recovery.md`.
-The trash (how long deleted and replaced files wait, restore, low disk, repeated saves; `ops::trash`, migration 209):
+The trash (how long deleted and replaced files wait, restore, low disk, repeated saves; `ops::trash`, migration 209) and
+uploading over a file (keyed content fingerprints, the file's own date, `fs.replace.check`; `ops::replace`, migration 210):
 `.claude/context/trash.md`.
 Vault key backup and restoration (key check, `vault.keys.*`, `vh vault keys status|export|import`; Desktop S2/S6):
 `.claude/context/key-backup.md`.

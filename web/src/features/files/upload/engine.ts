@@ -38,6 +38,10 @@ export interface UploadItem {
   path: string
   name: string
   mime: string | null
+  // Replace this content (its content_version), as a person confirmed; else the name has to be free.
+  ifMatch?: string
+  // The file's own modification date, in seconds; null: not known.
+  modifiedAt?: number | null
   // resumeStore key, or null when this file can't be resumed after a reload.
   resumeKey: string | null
 }
@@ -423,7 +427,14 @@ export const uploadBatch = async (items: UploadItem[], o: EngineOptions): Promis
   }
 
   const create = async (chunk: UploadItem[], allowUnsupported: boolean): Promise<Session | 'unsupported' | null> => {
-    const files = chunk.map((item, index) => ({ file_id: `f${index}`, path: item.path, size: item.file.size, mime_type: item.mime, duplicate_policy: 'reject' }))
+    const files = chunk.map((item, index) => ({
+      file_id: `f${index}`,
+      path: item.path,
+      size: item.file.size,
+      mime_type: item.mime,
+      ...(item.ifMatch ? { if_match: item.ifMatch, confirmed: true } : { duplicate_policy: 'reject' }),
+      ...(item.modifiedAt ? { modified_at: item.modifiedAt } : {}),
+    }))
     let answer: HttpAnswer
     try {
       answer = await call('POST', url(SESSIONS_PATH), o.vaultId === null ? { files } : { vault_id: o.vaultId, files })
