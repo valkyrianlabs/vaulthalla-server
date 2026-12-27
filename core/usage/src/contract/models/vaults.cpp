@@ -75,9 +75,18 @@ std::vector<WsModel> vaultModels() {
                                                          "several; experimental, design/cloud/mirrors.md)."),
          object("writers_change", "ManifestWritersChange").nullable().desc(
              "A join, leave or replica removal this server's publishes carry until a recorded root shows it."),
+         object("ahead", "",
+                {uinteger("epoch").nullable().desc("Of the bucket's newest root; null: sealed with a key this server doesn't have."),
+                 str("published_at").nullable(),
+                 integer("found_at").desc("Unix seconds."),
+                 boolean("moved").desc("The bucket changed while this server only watched: another server writes to it."),
+                 boolean("accepted").desc("Someone decided to take it in; the next pass does.")})
+             .nullable()
+             .desc("The bucket holds a newer state than this server remembers, written under its own name: nothing is written "
+                   "there until someone decides (vault.remote.catch_up). null: it doesn't."),
          boolean("behind").desc("This server has not taken in everything the bucket's head says: an apply in "
-                                "progress, skipped or stopped, entries waiting for an open file, or a writers change "
-                                "not published yet."),
+                                "progress, skipped or stopped, entries waiting for an open file, a bucket that is ahead, or a "
+                                "writers change not published yet."),
          objectArray("cloud_only", "ManifestCloudOnly").desc(
              "Servers the linked account's replica set lists as holding the vault that the recorded root doesn't name "
              "(joining, or removed here and not yet by the account holder); empty when unlinked.")}));

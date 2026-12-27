@@ -23,6 +23,10 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
   (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
+- **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
+  vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
+  watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by
+  `vh vault remote catch-up`. Tests: `RestoredServerDb.*`.
 - **`system.storage.low_disk`** (card `system.storage`, warning, an error once new files are refused, notifies, remedy
   Health › Storage › Disk and trash): one per node, from `trash::diskState()` (`addLowDiskFinding`): less free than
   `trash.low_space`, or rows that ended with `emptied_why` disk within `trash::kTellFor` (24 h), because emptying the trash

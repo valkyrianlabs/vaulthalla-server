@@ -11,6 +11,7 @@ object is never deleted. Both changed: the conflict setting.** Which kind of buc
 | readable names (`transparent`; `path_v0` for old vaults with encrypted content) | the rule: `ReadablePlan` in `core/src/sync/Planner.cpp` |
 | `opaque_v1` (every hybrid) | this server: a missing or unreadable object is damage and put back; without a copy here it is recorded in `file_lost`; foreign objects follow `foreign_objects` |
 | several buckets, or another server that writes to it | `planForOneOfSeveral`; the manifest applier (`design/sync/manifest-applier.md`) |
+| `opaque_v1` that was ahead of a server restored from a backup | the same applier, until nothing is open (`Cloud::mergingAhead`, `design/sync/restored-server.md`): what differs is newer there and no damage |
 
 `mirror` and `sync` do the same now. `soleWriter()` only says which strategies refuse a second server.
 

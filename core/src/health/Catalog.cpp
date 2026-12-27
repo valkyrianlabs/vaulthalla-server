@@ -64,6 +64,9 @@ std::vector<FindingClass> build() {
             {open("Open storage", kStorage)}),
         cls("system.storage.sync_failing", "system.storage", "A vault keeps failing to sync", "error", true,
             {open("Open storage", kStorage)}),
+        // storage/BucketAhead.hpp: a server restored from an older backup, or a second one with a copy of its database.
+        cls("system.storage.bucket_ahead", "system.storage", "A bucket is newer than this server", "error", true,
+            {open("Open storage", kStorage)}),
         // The rule for bucket vaults (.claude/context/bucket-rule.md, migration 211).
         cls("system.storage.bucket_stopped", "system.storage", "A bucket isn't the one its vault knew", "error", true,
             {open("Open storage", kStorage)}),

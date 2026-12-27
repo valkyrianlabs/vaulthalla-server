@@ -491,6 +491,84 @@ CommandResult removeCmd(const CommandCall& call) {
     }
 }
 
+std::string catchUpText(const vrops::CatchUpResult& r) {
+    std::string out;
+    for (const auto& b : r.buckets) {
+        const auto& p = b.plan;
+        out += vh::storage::bucket_ahead::message(b.found) + "\n";
+        if (r.buckets.size() > 1) out += fmt::format("  remote:            {} (bucket {})\n", b.remote.name, b.remote.bucket);
+        if (!p.stop) {
+            out += fmt::format("  come in:           {}, {} folder(s)\n  replaced here:     {} file(s)\n"
+                               "  to the trash here: {} file(s) deleted there since, {} folder(s) removed\n"
+                               "  moved or renamed:  {}\n", counted(p.files_new, p.bytes_new), p.folders_new, p.files_changed,
+                               p.files_deleted, p.folders_deleted, p.moved);
+            if (p.conflicts) out += fmt::format("  changed on both:   {}\n", p.conflicts);
+            if (p.union_base)
+                out += "  This server can't tell what the bucket held when it was backed up, so nothing is deleted here.\n";
+        }
+        for (const auto& x : b.blockers) out += "Not possible like this: " + x.text + ".\n";
+    }
+    return out;
+}
+
+// Every vault of the server with one answer. ops::Error is the caller's to catch.
+CommandResult catchUpAll(const CommandCall& call, const bool json) {
+    const auto confirm = optVal(call, "confirm");
+    if (confirm && *confirm != "all") return invalid("vault remote catch-up: for every vault the confirmation is --confirm all");
+    if (!std::holds_alternative<std::monostate>(remoteFromOption(call)))
+        return invalid("vault remote catch-up: --remote goes with one vault");
+    const auto result = vrops::catchUpAll(call.user, {.other_server_off = hasFlag(call, "other-server-off"),
+                                                      .confirm = confirm.has_value()});
+    if (json) return ok(vrops::toJson(result).dump(4));
+    std::string out, started;
+    std::size_t possible = 0;
+    for (const auto& v : result.vaults) {
+        if (v.started) {
+            started += fmt::format("  {} (ID {})\n", v.vault_name, v.vault_id);
+            continue;
+        }
+        out += fmt::format("Vault '{}' (ID {}):\n{}", v.vault_name, v.vault_id, catchUpText(v));
+        if (std::ranges::all_of(v.buckets, [](const auto& b) { return b.blockers.empty(); })) ++possible;
+    }
+    for (const auto& u : result.unasked) out += fmt::format("Vault '{}' (ID {}) is left out: {}.\n", u.vault_name, u.vault_id, u.why);
+    if (result.started)
+        return ok("These vaults take in the state of their buckets now, and go on syncing after that:\n" + started + out);
+    if (result.vaults.empty())
+        return ok(out + "No bucket that was asked holds anything under this server's name that this server doesn't know. There "
+                        "is nothing to decide.\n");
+    if (possible > 0) out += fmt::format("Add --confirm all to take in {} vault(s).\n", possible);
+    return ok(out + "Nothing was changed.\n");
+}
+
+CommandResult catchUpCmd(const CommandCall& call) {
+    constexpr const auto* ERR = "vault remote catch-up";
+    const auto book = resolveUsage({"vault", "remote", "catch-up"});
+    validatePositionals(call, book);
+    if (AgentCallScope::active())
+        return invalid(std::string(ERR) + ": which server goes on with a bucket is not available to agents");
+    try {
+        if (call.positionals[0] == "all") return catchUpAll(call, hasFlag(call, book->resolveFlag("json_output")->aliases));
+        const auto lookup = resolveVault(call, call.positionals[0], book, ERR);
+        if (!lookup || !lookup.ptr) return invalid(lookup.error);
+        const auto result = vrops::catchUp(call.user, {.vault_id = lookup.ptr->id, .remote = remoteFromOption(call),
+                                                       .other_server_off = hasFlag(call, "other-server-off"),
+                                                       .confirm = optVal(call, "confirm")});
+        if (hasFlag(call, book->resolveFlag("json_output")->aliases)) return ok(vrops::toJson(result).dump(4));
+        if (result.buckets.empty())
+            return ok(fmt::format("Vault '{}' (ID {}): its bucket holds nothing under this server's name that this server doesn't "
+                                  "know. There is nothing to decide.\n", result.vault_name, result.vault_id));
+        if (result.started)
+            return ok(fmt::format("Vault '{}' (ID {}) takes in the state of its bucket now, and goes on syncing after that. "
+                                  "Follow it with: vh vault sync info {}\n", result.vault_name, result.vault_id, result.vault_id));
+        auto out = catchUpText(result);
+        if (std::ranges::all_of(result.buckets, [](const auto& b) { return b.blockers.empty(); }))
+            out += fmt::format("Add --confirm {} to take it in.\n", result.vault_name);
+        return ok(out + "Nothing was changed.\n");
+    } catch (const vh::ops::Error& e) {
+        return invalid(std::string(ERR) + ": " + e.what());
+    }
+}
+
 CommandResult statusCmd(const CommandCall& call) {
     constexpr const auto* ERR = "vault remote status";
     const auto book = resolveUsage({"vault", "remote", "status"});
@@ -558,7 +636,8 @@ CommandResult handle_vault_remote(const CommandCall& call) {
                        isCommandMatch({"vault", "remote", "remove"}, sub) ||
                        isCommandMatch({"vault", "remote", "access"}, sub) ||
                        isCommandMatch({"vault", "remote", "status"}, sub) ||
-                       isCommandMatch({"vault", "remote", "abort"}, sub);
+                       isCommandMatch({"vault", "remote", "abort"}, sub) ||
+                       isCommandMatch({"vault", "remote", "catch-up"}, sub);
     if (!known) return invalid(call.constructFullArgs(), "Unknown vault remote subcommand: '" + std::string(sub) + "'");
     if (subcall.positionals.empty()) return usage(subcall.constructFullArgs());
     if (isCommandMatch({"vault", "remote", "attach"}, sub)) return d::attachCmd(subcall);
@@ -569,6 +648,7 @@ CommandResult handle_vault_remote(const CommandCall& call) {
     if (isCommandMatch({"vault", "remote", "remove"}, sub)) return d::removeCmd(subcall);
     if (isCommandMatch({"vault", "remote", "access"}, sub)) return d::accessCmd(subcall);
     if (isCommandMatch({"vault", "remote", "status"}, sub)) return d::statusCmd(subcall);
+    if (isCommandMatch({"vault", "remote", "catch-up"}, sub)) return d::catchUpCmd(subcall);
     return d::abortCmd(subcall);
 }
 
