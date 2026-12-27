@@ -5,7 +5,7 @@ import type { WsModels } from '@/util/generated/wsContract'
 import { vaultBuckets, type Bucket } from '@/models/vaultBuckets'
 
 export type VaultType = 'local' | 's3'
-export type SyncStrategy = 'hybrid' | 'cache' | 'sync' | 'mirror'
+export type SyncStrategy = 'hybrid' | 'cache' | 'mirror'
 export type ConflictPolicy = 'auto' | 'keep_local' | 'keep_remote' | 'ask'
 
 export interface S3RequestBudget {

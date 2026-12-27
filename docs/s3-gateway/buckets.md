@@ -43,7 +43,7 @@ To let clients create buckets themselves (`aws s3 mb`), see [Buckets Created By 
 
 Local vaults must be bound as `local`. S3/R2 vaults must be bound as `remote_cache` or `remote_proxy`.
 
-The mode only decides what the gateway does with an object it had to fetch. How the vault and its upstream bucket are kept in step is the vault's own [sync strategy](/vaults/sync) (`hybrid`, `cache`, `sync` or `mirror`) and conflict policy, whatever the mode: a `mirror` vault bound as `remote_cache` still mirrors. A write through the gateway lands in the vault first and reaches the upstream bucket on the vault's next sync pass.
+The mode only decides what the gateway does with an object it had to fetch. How the vault and its upstream bucket are kept in step is the vault's own [sync strategy](/vaults/sync) (`hybrid`, `cache` or `mirror`) and conflict policy, whatever the mode: a `mirror` vault bound as `remote_cache` still mirrors. A write through the gateway lands in the vault first and reaches the upstream bucket on the vault's next sync pass.
 
 ## Local Gateway Buckets
 
@@ -131,7 +131,7 @@ vh s3-gateway upstream delete vl-b2
 | --- | --- | --- |
 | `--api-key` | required | The provider credential. It must be enabled for provider administration (`vh upstream admin enable <api-key>`): AWS S3, Cloudflare R2 or Backblaze B2. |
 | `--encrypt` / `--no-encrypt` | encrypt | Whether objects are encrypted before they are uploaded. With `--no-encrypt` the upstream bucket holds the objects exactly as the client sent them, under the same keys. |
-| `--sync-strategy` | `vaults.s3.default_remote_sync_strategy` | `hybrid` (with encryption), `cache`, `sync` or `mirror`. |
+| `--sync-strategy` | `vaults.s3.default_remote_sync_strategy` | `hybrid` (with encryption), `cache` or `mirror`. |
 | `--on-sync-conflict` | `vaults.s3.default_remote_conflict_policy` | `auto`, `keep_local`, `keep_remote` or `ask`, for a file that changed here and upstream. Only with `--no-encrypt`. |
 | `--bucket-prefix` | none | The upstream bucket is named `<prefix><gateway bucket>`. |
 | `--versioning` | `off` | What every bucket created through the profile keeps on the provider: `off` (only the latest version), `<N>d` (old versions for N days, 1 to 36500) or `indefinite`. Anything but `off` is Backblaze B2 only and needs `--accept-versioning`. See below. |
@@ -181,8 +181,8 @@ An upstream bucket that already exists is never taken over:
 
 A refused `CreateBucket` never falls back to a local vault. To put a gateway bucket over a bucket that already holds data, do it deliberately: create a vault that adopts it (`vh vault create <name> --s3 --api-key <key> --bucket <bucket> --bucket-mode adopt`), then `vh s3-gateway bucket bind`.
 
-:::callout[Mirrors own their bucket]{variant="warning"}
-A `mirror` vault makes the upstream bucket match the vault: an upstream object the vault does not hold is deleted on the next sync pass. That is why a `CreateBucket` only ever uses a bucket it created or an empty one. Keep other writers out of buckets a mirror vault owns.
+:::callout[The vault and its bucket follow each other]{variant="info"}
+With `--no-encrypt`, what another program changes in the upstream bucket changes in the vault too, by the vault's [conflict setting](/vaults/sync#conflict-setting). That is why a `CreateBucket` only ever uses a bucket it created or an empty one. Choose `keep_local` when nothing but Vaulthalla should write there.
 :::
 
 Bucket names are shared by every account of AWS S3 and of Backblaze B2, so a short name such as `backups` is usually taken. A prefix of your own (`--bucket-prefix acme-`) keeps the upstream names predictable and out of other accounts' way. The provider's own naming rules apply to the whole upstream name; Backblaze B2 needs at least 6 characters and refuses names starting with `b2-`.

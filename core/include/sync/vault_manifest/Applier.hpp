@@ -43,7 +43,7 @@ public:
 };
 
 // The apply stops at this root for `reason` (manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete,
-// manifest_mirror_shared, manifest_writer_floor): recorded in manifest_apply_report.stopped_* (shown as
+// manifest_hybrid_shared, manifest_writer_floor): recorded in manifest_apply_report.stopped_* (shown as
 // last_apply.stopped by storage.vault.get and `vh vault sync info`), the operator alerted once per root and reason
 // (manifest_apply_stopped), then ApplyStopped(why). Nothing is written to the vault's rows. The next apply that records
 // a root clears it.

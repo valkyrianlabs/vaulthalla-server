@@ -20,12 +20,12 @@ top-level entry is: no nesting, no exceptions inside a mirror. Operator docs: `d
   replicated buckets (`vault_replicated`), joining one (`join_hybrid`), changing the bucket's name while files are nowhere else.
 - Servers from before hybrid vaults: a linked one never sees the strategy; one that recovers the bucket makes a `cache` vault (it does
   so for every strategy); one that joins it (experimental there) publishes a shared root, which the hybrid vault refuses, stops and
-  alerts about (`manifest_mirror_shared`), as a mirror does. Nothing leaves the disk meanwhile (`not_published`).
+  alerts about (`manifest_hybrid_shared`). Nothing leaves the disk meanwhile (`not_published`).
 - **Becoming one**: `ops::hybrid::review` / `convert` (ws `sync.hybrid.*`, `vh vault sync hybrid`). The review names a plan, and
   convert takes exactly that (`hybrid_plan_changed`). It proposes "cloud" for an entry with nothing here, "disk" otherwise. One
   transaction with the strategy (`Vault::updateVaultSync(…, also)`), under `holdFiles`, so no file leaves meanwhile. By
   `--sync-strategy hybrid` or `storage.vault.update` only when there is nothing to ask (`hybrid_needs_review`).
-- **Leaving it**: to `mirror`/`sync` only with every file on this disk (`hybrid_files_in_cloud`: which, size, cost, room); to
+- **Leaving it**: to `mirror` only with every file on this disk (`hybrid_files_in_cloud`: which, size, cost, room); to
   `cache` always, and what was on disk becomes "Keep on server".
 - **Default for new vaults** (`vaults.s3.default_remote_sync_strategy`): falls back to `cache` when the vault's layout isn't
   `opaque_v1`. Vaults recovered from a bucket or made by the S3 gateway's remote cache stay `cache`.

@@ -36,7 +36,7 @@ const vault = (over: Record<string, unknown> = {}) => ({
 
 const status = (over: Record<string, unknown> = {}) => ({
   vault_id: 5, vault_name: 'Studio', bucket: 'studio-aws', readable: true, conflict_policy: 'auto', list_every_seconds: 3600, listed_at: NOW - 900,
-  stopped_at: null, never_sent: null, conflicts: 0, not_taken: { files: 0, bytes: 0, first: [] }, names_hidden: false, ...over,
+  stopped_at: null, never_sent: null, server_joined_at: null, conflicts: 0, not_taken: { files: 0, bytes: 0, first: [] }, names_hidden: false, ...over,
 })
 
 const server = (over: { status?: Record<string, unknown>; vault?: Record<string, unknown> } = {}) => {
@@ -80,13 +80,22 @@ test('a bucket that agrees shows no panel, and its one setting is under the furt
   await shot(page, '40-conflict')
 })
 
-test('an encrypted bucket has neither the setting nor the panel, and nobody asks for one', async ({ page }) => {
-  const sent = await open(page, server({ vault: { encrypt_upstream: true, storage_layout: 'opaque_v1' }, status: { conflicts: 3 } }))
+test('an encrypted bucket has neither the setting nor the panel', async ({ page }) => {
+  await open(page, server({ vault: { encrypt_upstream: true, storage_layout: 'opaque_v1' }, status: { conflicts: 3 } }))
   await page.getByText('Further settings').click()
   await expect(page.getByLabel('Max remote index age (seconds)')).toBeVisible()
   await expect(page.getByLabel('On conflict')).toHaveCount(0)
   await expect(page.getByLabel('Look for changes in the bucket')).toHaveCount(0)
-  expect(sent.some(f => f.command === 'sync.bucket.get')).toBe(false)
+  await expect(page.getByTestId('bucket-status')).toHaveCount(0)
+  await expect(page.getByTestId('server-joined')).toHaveCount(0)
+})
+
+test('a vault that another server joined says once that its changes happen here, too', async ({ page }) => {
+  await open(page, server({ vault: { encrypt_upstream: true, storage_layout: 'opaque_v1' }, status: { server_joined_at: NOW - 7200 } }))
+  await expect(page.getByTestId('server-joined')).toHaveText(
+    'It joined 2 hours ago. What is changed or deleted there happens here as well. What it deletes goes to this server’s trash.')
+  await expect(page.getByLabel('Strategy').getByRole('option')).toHaveText(['Cache', 'Mirror'])
+  await shot(page, '45-server-joined')
 })
 
 test('what was not taken over is listed with its reason, and what never was in the bucket is said', async ({ page }) => {

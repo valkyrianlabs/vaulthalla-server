@@ -38,10 +38,8 @@ Sync Strategy Options:
            encryption, so nobody can change a file in S3 by hand.
   cache  - S3 holds every file, and this server's disk those that are used or kept: others may be freed and are
            downloaded again when somebody opens them. Changes in S3 are taken over.
-  sync   - Two-way sync between local and S3. Changes in either location are propagated
-           to the other during sync operations.
   mirror - Everything is on this server and in S3. What changes on one side, the other side
-           follows, as with sync.
+           follows. (Formerly also called sync.)
 
 )";
 
@@ -201,10 +199,10 @@ namespace vh::protocols::shell::commands::vault {
             const auto& strategyDefault = remoteDefaults.default_remote_sync_strategy;
             const auto& conflictDefault = remoteDefaults.default_remote_conflict_policy;
             auto strategyStr = io->prompt(
-                "Enter sync strategy (hybrid/cache/sync/mirror) [" + strategyDefault + "] --help for details:", strategyDefault);
+                "Enter sync strategy (hybrid/cache/mirror) [" + strategyDefault + "] --help for details:", strategyDefault);
             while (isHelp(strategyStr)) {
                 io->print(SYNC_STRATEGY_HELP);
-                strategyStr = io->prompt("Enter sync strategy (hybrid/cache/sync/mirror) [" + strategyDefault + "]:", strategyDefault);
+                strategyStr = io->prompt("Enter sync strategy (hybrid/cache/mirror) [" + strategyDefault + "]:", strategyDefault);
             }
             req.sync.strategy = strategyStr;
 

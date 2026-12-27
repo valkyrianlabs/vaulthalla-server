@@ -206,7 +206,7 @@ TEST_F(VaultParityTest, NewS3VaultsTakeTheConfiguredRemoteDefaults) {
                           added.at("vault").at("id").get<unsigned int>()}) {
         const auto policy = std::dynamic_pointer_cast<sync::model::RemotePolicy>(db::query::sync::Policy::getSync(id));
         ASSERT_TRUE(policy) << "vault " << id;
-        EXPECT_EQ(policy->strategy, sync::model::RemotePolicy::Strategy::Sync) << "vault " << id;
+        EXPECT_EQ(policy->strategy, sync::model::RemotePolicy::Strategy::Mirror) << "vault " << id;
         EXPECT_EQ(policy->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::Auto) << "vault " << id;
     }
 

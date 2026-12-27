@@ -127,7 +127,7 @@ void checkVaultStats(vh::test::contract_models::Checker& c) {
     health.currentState = sm::VaultSyncCurrentState::Running;
     health.syncEnabled = true;
     health.syncIntervalSeconds = 300;
-    health.configuredStrategy = "sync";
+    health.configuredStrategy = "mirror";
     health.conflictPolicy = "ask";
     health.s3BudgetListRequests = 1;
     health.s3BudgetHeadRequests = 2;

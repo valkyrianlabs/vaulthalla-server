@@ -26,4 +26,3 @@ In encrypted buckets nobody can change a file by hand, so the server decides: it
 - **Mirrors with `keep_local` no longer delete unknown objects** in a bucket with readable names. They take them over.
 - **Vaults take over deletions made in the bucket.** If you clean up a bucket by hand and want to keep the files here, disconnect it
   first (`vh vault remote detach`).
-- The strategies `mirror` and `sync` now do the same.

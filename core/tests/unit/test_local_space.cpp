@@ -24,12 +24,10 @@ TEST_F(LocalSpaceTest, AProvenCopyGoesAndOpeningTheFileFetchesItAgain) {
 // ---- when a local copy may go: one rule violated at a time ----------------------------------------------------------
 
 TEST_F(LocalSpaceTest, OnlyWhereTheStrategyIsCache) {
-    for (const std::string other : {"sync", "mirror"}) {
-        const auto f = one();
-        strategy(f, other);
-        EXPECT_EQ(space::Decider(f.engine()).vault(), space::Stay{Why::NotCache}) << other;
-        keptOnlyBy(f, "/a.txt", "not_cache", [&] { strategy(f, "cache"); });
-    }
+    const auto f = one();
+    strategy(f, "mirror");
+    EXPECT_EQ(space::Decider(f.engine()).vault(), space::Stay{Why::NotCache});
+    keptOnlyBy(f, "/a.txt", "not_cache", [&] { strategy(f, "cache"); });
 }
 
 TEST_F(LocalSpaceTest, OnlyWhereObjectsAreNotNamedAfterFiles) {
@@ -317,7 +315,7 @@ TEST_F(LocalSpaceTest, WhatHappensWhileItIsProvenIsSeenBeforeTheUnlink) {
              handle = copies.open(*file->inode, file, O_RDONLY);
          }},
         {"bucket_paused", [](const Fixture& f) { EXPECT_EQ(cli("vault remote set " + f.id() + " b2 --pause").first, 0); }},
-        {"not_cache", [](const Fixture& f) { strategy(f, "sync"); }},
+        {"not_cache", [](const Fixture& f) { strategy(f, "mirror"); }},
     };
     for (const auto& c : cases) {
         SCOPED_TRACE(c.reason);
@@ -700,7 +698,7 @@ TEST_F(LocalSpaceTest, ALimitIsForVaultsThatCanFree) {
     EXPECT_EQ(Settings::limit(f.vault), 700ull << 30) << "absent changes nothing";
     (void)WsVaults::update({{"id", f.vault}, {"local_limit_bytes", nullptr}}, test::parity::ws(superUser));
     EXPECT_FALSE(Settings::limit(f.vault));
-    strategy(f, "sync");
+    strategy(f, "mirror");
     EXPECT_NE(update("700G").first, 0);
 }
 
@@ -1163,7 +1161,7 @@ TEST_F(LocalSpaceTest, TheVaultSaysWhatItTakesAndWhyNothingMayGo) {
     EXPECT_EQ(now.at("checked").at("stays").at(0).at("reason"), "kept");
     EXPECT_EQ(now.at("checked").at("on_disk_bytes"), now.at("on_disk").at("bytes"));
 
-    strategy(f, "sync");
+    strategy(f, "mirror");
     EXPECT_EQ(status().at("cannot").at("reason"), "not_cache");
     EXPECT_THROW((void)WsLocal::status({{"vault_id", f.vault}}, ws(member(f, ""))), ops::Error);
 }

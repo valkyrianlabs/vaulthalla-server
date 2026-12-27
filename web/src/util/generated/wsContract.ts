@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '1ec566f3f5ecbe65e38e5bc106bfbd5c71c3c9b5f4b2c3769432a1f3e905f8df'
+export const WS_CONTRACT_HASH = 'eb585f4e07f114fa8f2762c78f58eafe06fafee0290df3433d31e308d2dcebe6'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '74b3b549b9bde4e7b0a2091b4f8e2d334ce9f12946a0e50cd15d25830c6b2cf8'
+export const WS_MODELS_HASH = '8cc59b727f9ca5357c4ecc1e9658c23e3a97c7cfb70d96062bb16b49e09f1f4e'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2360,7 +2360,7 @@ export interface WsModels {
     last_success_at: string
     created_at: string
     updated_at: string
-    strategy: 'hybrid' | 'cache' | 'sync' | 'mirror'
+    strategy: 'hybrid' | 'cache' | 'mirror' | 'sync'
     conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask' | 'keep_newest'
     list_every_seconds?: number | null
     s3_request_budget: {
@@ -2642,7 +2642,7 @@ export interface WsModels {
     api_key_name: string | null
     provider: string | null
     encrypt_upstream: boolean
-    sync_strategy: 'hybrid' | 'cache' | 'sync' | 'mirror'
+    sync_strategy: 'hybrid' | 'cache' | 'mirror'
     conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask' | 'keep_newest'
     bucket_prefix: string
     versioning: string
@@ -2969,6 +2969,7 @@ export interface WsModels {
     listed_at: number | null
     stopped_at: number | null
     never_sent: { files: number; bytes: number; at: number } | null
+    server_joined_at: number | null
     not_taken: {
       files: number
       bytes: number
@@ -11972,7 +11973,7 @@ export interface WsContract {
       api_key_id?: number | null
       api_key?: string | null
       encrypt_upstream?: boolean
-      sync_strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+      sync_strategy?: 'hybrid' | 'cache' | 'mirror' | 'sync'
       conflict_policy?: 'auto' | 'keep_local' | 'keep_remote' | 'ask'
       bucket_prefix?: string
       description?: string | null
@@ -12014,7 +12015,7 @@ export interface WsContract {
       api_key_id?: number | null
       api_key?: string | null
       encrypt_upstream?: boolean
-      sync_strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+      sync_strategy?: 'hybrid' | 'cache' | 'mirror' | 'sync'
       conflict_policy?: 'auto' | 'keep_local' | 'keep_remote' | 'ask'
       bucket_prefix?: string
       description?: string | null
@@ -12694,7 +12695,7 @@ export interface WsContract {
       sync?: {
         interval?: number | string
         enabled?: boolean
-        strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+        strategy?: 'hybrid' | 'cache' | 'mirror' | 'sync'
         conflict_policy?: 'overwrite' | 'keep_both' | 'ask' | 'auto' | 'keep_local' | 'keep_remote' | 'keep_newest'
         list_every_seconds?: number | null
         max_remote_index_age_seconds?: number | null
@@ -12826,7 +12827,7 @@ export interface WsContract {
       sync?: {
         interval?: number | string
         enabled?: boolean
-        strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+        strategy?: 'hybrid' | 'cache' | 'mirror' | 'sync'
         conflict_policy?: 'overwrite' | 'keep_both' | 'ask' | 'auto' | 'keep_local' | 'keep_remote' | 'keep_newest'
         list_every_seconds?: number | null
         max_remote_index_age_seconds?: number | null
@@ -12860,6 +12861,7 @@ export interface WsContract {
       listed_at: number | null
       stopped_at: number | null
       never_sent: { files: number; bytes: number; at: number } | null
+      server_joined_at: number | null
       not_taken: {
         files: number
         bytes: number
@@ -12887,6 +12889,7 @@ export interface WsContract {
       listed_at: number | null
       stopped_at: number | null
       never_sent: { files: number; bytes: number; at: number } | null
+      server_joined_at: number | null
       not_taken: {
         files: number
         bytes: number
@@ -13091,9 +13094,9 @@ export interface WsContract {
   /**
    * Sets how long a file stays in the vault's trash (seconds; null follows the server's setting, trash.keep,
    * as it changes), or how much of this server's disk the vault's trash may take (max_bytes; null: only the
-   * server's limit), one of the two. A vault whose sync can replace files (cache, sync) keeps them for at
-   * least an hour. What ends the time of files needs a confirmation (trash_keep_less) and a data.destroy
-   * step-up. Needs the permission to edit the vault's sync settings.
+   * server's limit), one of the two. A vault with a bucket keeps them for at least an hour. What ends the
+   * time of files needs a confirmation (trash_keep_less) and a data.destroy step-up. Needs the permission to
+   * edit the vault's sync settings.
    */
   'trash.keep.set': {
     payload: { vault_id: number; seconds?: number | null; max_bytes?: number | null; confirm?: boolean }

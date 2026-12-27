@@ -1367,7 +1367,7 @@ TEST_F(ManifestApplyDb, ADownloadKeepsTheMtimeTheManifestGaveTheFile) {
     (void)publishAs(theirs);
     ASSERT_TRUE(service->applyRemote());
     EXPECT_EQ(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")->updated_at, 1767323045);
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     (void)test_support::versioned::runSyncPass(v.engine, {.purgeTrash = false, .downloads = true, .expectOk = true});
     EXPECT_EQ(readAllOf(v.engine, "/Docs/report.pdf"), "theirs, dated in January");
     EXPECT_EQ(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")->updated_at, 1767323045) << "downloaded";

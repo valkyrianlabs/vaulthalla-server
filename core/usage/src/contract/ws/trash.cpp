@@ -64,7 +64,7 @@ std::vector<WsCommandUsage> trashCommands() {
         .command = "trash.keep.set",
         .description = "Sets how long a file stays in the vault's trash (seconds; null follows the server's setting, trash.keep, "
                        "as it changes), or how much of this server's disk the vault's trash may take (max_bytes; null: only the "
-                       "server's limit), one of the two. A vault whose sync can replace files (cache, sync) keeps them for at "
+                       "server's limit), one of the two. A vault with a bucket keeps them for at "
                        "least an hour. What ends the time of files needs a confirmation (trash_keep_less) and a data.destroy "
                        "step-up. Needs the permission to edit the vault's sync settings.",
         .payload = {vaultId(), uinteger("seconds").opt().nullable().max(31536000).gen(gen::intRange(3600, 31536000)).desc("0: no trash."),

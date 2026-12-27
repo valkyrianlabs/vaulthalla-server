@@ -284,9 +284,8 @@ vaults:
   s3:
     # Of new vaults with a bucket. hybrid: each file and folder at the top of the vault is stored on disk or in the cloud
     # (`vh fs store`), and new ones start on disk; a vault without upstream encryption gets cache. cache: files may leave
-    # this server's disk when it needs the room, and are fetched on demand. sync: both ways. mirror: everything is here,
-    # and in the bucket.
-    default_remote_sync_strategy: hybrid       # hybrid | cache | sync | mirror
+    # this server's disk when it needs the room, and are fetched on demand. mirror: everything is here, and in the bucket.
+    default_remote_sync_strategy: hybrid       # hybrid | cache | mirror
     # For a file that changed here and in the bucket, where its files have readable names. auto: the newer one wins.
     # ask: neither is touched until somebody decides (`vh sync resolve` or the console).
     default_remote_conflict_policy: auto       # auto | keep_local | keep_remote | ask

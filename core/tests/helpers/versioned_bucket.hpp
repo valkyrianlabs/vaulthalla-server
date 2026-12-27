@@ -1361,7 +1361,7 @@ struct CloudVault {
 inline CloudVault makeCloudVault(const std::shared_ptr<rbac::identities::User>& owner, const std::string& prefix,
                                  const Versioning mode, const bool opaque,
                                  const sync::model::RemotePolicy::Strategy strategy =
-                                     sync::model::RemotePolicy::Strategy::Sync) {
+                                     sync::model::RemotePolicy::Strategy::Mirror) {
     auto apiKey = std::make_shared<vault::model::APIKey>(owner->id, prefix + "_key_" + vh::test::uniqueTag('c'),
                                                          vault::model::S3Provider::AWS, "AKIATESTACCESSKEY000",
                                                          "secret-value-0000000000000000000000000", "us-east-1",

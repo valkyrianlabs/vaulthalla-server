@@ -12,7 +12,18 @@ object is never deleted. Both changed: the conflict setting.** Which kind of buc
 | `opaque_v1` (every hybrid) | this server: a missing or unreadable object is damage and put back; without a copy here it is recorded in `file_lost`; foreign objects follow `foreign_objects` |
 | several buckets, or another server that writes to it | `planForOneOfSeveral`; the manifest applier (`design/sync/manifest-applier.md`) |
 
-`mirror` and `sync` do the same now. `soleWriter()` only says which strategies refuse a second server.
+There are three strategies: `hybrid`, `cache`, `mirror`. `sync` is an old name of `mirror` (migration 215): read everywhere
+(`strategyFromString`, `config.yaml`, ws, `vh`), written and offered nowhere. `soleWriter()`: hybrid refuses a second server.
+
+**A server that joined** (`vh vault join`, experimental; encrypted only): with `mirror` and `cache` its changes apply here,
+deletions included. The strategy is each server's own: a shared root doesn't carry it (`Manifest::collect`), and one from an older
+server is ignored (`ManifestApply::setVault`). What the other server trashed keeps the cause `deleted`, as both manifests describe
+it, and has `files_trashed.elsewhere`: with that it waits like cause `sync` (24 h, outside the limits: `Trashed::bySync`,
+`kInSyncWindow`). What it erased or replaced has the cause `sync`. None of this is an event of `bucket_change`. Joining is told for a
+week (`remote_manifest_state.joined_at`, health `system.storage.server_joined`, `SyncBucketStatus.server_joined_at`). Every
+strategy stops at a root that this server isn't a writer of (`manifest_superseded`) and at one under its own node id that it didn't
+publish (`manifest_apply_stopped`: a copy of its database). A producer that isn't among the writers its root names is one that left
+(`vh vault leave`), so that is no reason to stop.
 
 ## Where things are
 
@@ -51,7 +62,7 @@ object is never deleted. Both changed: the conflict setting.** Which kind of buc
 
 ## The 24-hour window
 
-`trash::kSyncWindow`: what cause `sync` put into the trash stays max(trash time, 24 h). Whatever people delete stays an hour or more in every vault with a bucket (`trash::kFloor`). No limit on
+`trash::kSyncWindow`: what cause `sync` or another server put into the trash stays max(trash time, 24 h). Whatever people delete stays an hour or more in every vault with a bucket (`trash::kFloor`). No limit on
 the trash's size counts it for that day (`Trash::countedBytes`), and it makes no room for anything (`Reserve::bySync`). Only a full
 disk ends it (`Disk::full()`, below `disk.keep_free`), after everything else, and `system.storage.low_disk` tells. While the disk is
 low and only such content is left, sync brings in nothing more (`whyNoRoomForSync`).
@@ -64,4 +75,5 @@ low and only such content is left, sync brings in nothing more (`whyNoRoomForSyn
 - A local winner overwrites the bucket's version without fetching it first (smart versioning will, `.claude/context/trash.md`).
 - `opaque_v1` with an emptied bucket uploads everything again and doesn't stop.
 
-Tests: `core/tests/unit/test_bucket_rule.cpp` (whole passes against `VersionedBucket`), `test_sync_conflicts.cpp` (`ask`).
+Tests: `core/tests/unit/test_bucket_rule.cpp` (whole passes against `VersionedBucket`), `test_sync_conflicts.cpp` (`ask`),
+`test_mirror_and_sync.cpp` (both names, readable, encrypted and with a server that joined or didn't).

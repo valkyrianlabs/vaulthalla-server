@@ -68,7 +68,7 @@ struct Ask {
 Review convert(const Actor& actor, uint32_t vaultId, const Ask& ask);
 
 // For ops::vaults: writes a changed policy where `before` or `after` is hybrid. Becoming one: refused "hybrid_needs_review"
-// when a person has something to choose. Becoming mirror or sync: refused "hybrid_files_in_cloud" while a file isn't on this
+// when a person has something to choose. Becoming a mirror: refused "hybrid_files_in_cloud" while a file isn't on this
 // disk. Becoming cache: what was stored on disk is kept on this server.
 void writePolicy(uint32_t vaultId, vault::model::VaultType type, const sync::model::Policy& before,
                  const std::shared_ptr<sync::model::Policy>& after);

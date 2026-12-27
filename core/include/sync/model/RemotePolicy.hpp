@@ -30,8 +30,9 @@ enum class S3BudgetPreset {
 [[nodiscard]] std::optional<std::chrono::seconds> remoteIndexAgeFromString(const std::string& str);
 
 struct RemotePolicy final : public Policy {
-    // Hybrid: its top-level entries may be stored in the cloud only (vault/LocalSpace.hpp).
-    enum class Strategy { Cache, Sync, Mirror, Hybrid };
+    // Hybrid: its top-level entries may be stored in the cloud only (vault/LocalSpace.hpp). Mirror was once a second one, "sync",
+    // which did the same: that name is still read everywhere, and never written.
+    enum class Strategy { Cache, Mirror, Hybrid };
 
     enum class ConflictPolicy {
         KeepLocal,

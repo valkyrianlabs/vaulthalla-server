@@ -104,7 +104,7 @@ tombstones) is a union, never a conflict.
 
 | Step | What | Rows (same shapes as `Recover::apply`) |
 |---|---|---|
-| 1 | Vault settings per field (`name`, `quota_bytes`, `sync_strategy`, file-recovery mode) | `vault`, `rsync`, `vault_recovery_policy`; a name taken by another vault on this server is not applied (noted) |
+| 1 | Vault settings per field (`name`, `quota_bytes`, file-recovery mode). `sync_strategy` is each server's own (migration 215): a shared root doesn't carry it, and one that does is not applied | `vault`, `vault_recovery_policy`; a name taken by another vault on this server is not applied (noted) |
 | 2 | Recovery grants are not taken from another replica's root: the account's signed recovery policy carried in the root is verified against this server's pin and applied by the cloud service (decision below). Envelope kids per version: union | `vault_recovery_grant`, `vault_key_envelope` |
 | 3 | Key records: only checked, never applied. A version this server doesn't hold, or a held version whose `key_check` differs, stops the apply (`manifest_key_missing` / `manifest_key_mismatch`, stall, alert once) | none |
 | 4 | Directories created, parents first | `fs_entry`, `directories`; inode from `assignInode` |
@@ -216,7 +216,7 @@ per-file `contentWriteMutex`, held for one backing-file removal as `Engine::remo
 
 Add a node to `writers` (the join), hand vault keys to a server, rotate keys across replicas, or decide who may write
 (`mirrors.md`); talk to vaulthalla-cloud; open a server-to-server channel; apply `path_v0` index manifests (they are
-path-keyed and already reloaded into the index); run on vaults with the `mirror` strategy, which replicas refuse.
+path-keyed and already reloaded into the index); run on vaults with the `hybrid` strategy, which replicas refuse.
 
 ## Testing
 
@@ -416,8 +416,8 @@ cache work. Choices, each the simplest that loses nothing:
    (`deleted_at`) and its local bytes go as a purge would remove them: left in the trash, the next pass's purge would
    delete the object the live file now names.
 7. *Not executed:* envelope kids (`AddEnvelopes`: envelope rows belong to this server's grants, which come only from
-   the account's policy), the file-recovery policy (set per server through `vh vault recovery`), a `mirror` sync
-   strategy (refused for replicas), a vault name another vault here holds. Each is a note in the report.
+   the account's policy), the file-recovery policy (set per server through `vh vault recovery`), the sync strategy
+   (each server's own), a vault name another vault here holds. Each is a note in the report.
 8. *A head that didn't load completely* (a segment from an older root, a blind range) is not applied (`ApplyStopped`):
    reconcile would read what it lost as deleted.
 9. *reconcile, refined on real data:* provider versions compare as a set (the database lists them in its own
@@ -520,8 +520,10 @@ per server. So a root has to name every writer's kids, and no writer may drop an
 - A grant that exists on one replica only (not from the account's policy) would make the roots alternate between
   writers: a join prerequisite is that replicated vaults hold account-managed grants only.
 
-`kCarriesForeignEnvelopes` is now true and a head naming several writers is applied. It is refused on a vault syncing
-with the `mirror` strategy (`manifest_mirror_shared`: mirror deletes remote objects its database doesn't hold).
+`kCarriesForeignEnvelopes` is now true and a head naming several writers is applied. It is refused on a vault with the
+`hybrid` strategy (`manifest_hybrid_shared`: one server alone decides what is in the bucket). Until 1.44 `mirror` refused it
+too, as it deleted remote objects its database didn't hold; it no longer does. A head whose producer isn't among the writers
+it names is no reason to stop: that is the last root of a server that left (`vh vault leave`).
 
 **The pending root's base copy.** Before each root PUT the publisher hands the server the sealed root and the
 segments it wrote (`PublishOptions::before_root_put`); `notePublishing` keeps them (`remote_manifest_pending`, and
@@ -545,14 +547,14 @@ hazard. Undo: drop the `shared` branch.
 base, applied/skipped/deferred/kept, conflicts decided and open, notes, time) and shown by `storage.vault.get` of an
 opaque_v1 vault (`manifest`: `VaultManifestStatus` with `last_apply`, `ManifestApplyReport`) and `vh vault sync info`
 (a "Manifest" section). A stopped apply (`manifest_key_missing`, `manifest_key_mismatch`, `manifest_head_incomplete`,
-`manifest_mirror_shared`, and since vl-vaultfmt 0.3.0 `manifest_writer_floor`: a head written by a newer Vaulthalla,
+`manifest_hybrid_shared`, and since vl-vaultfmt 0.3.0 `manifest_writer_floor`: a head written by a newer Vaulthalla,
 stopped before reconcile, see `design/core/vault-format-library.md` "As built: the writer floor") is recorded with its
 root and alerts the operator once per root and reason (`manifest_apply_stopped`); the next successful apply clears it
 (a `manifest_writer_floor` stop that a refused publish recorded is also cleared by the next successful publish). No console UI.
 
 **Tests.** `ManifestApplyDb.AnotherWritersEnvelopeKidsAreCarriedForTheGrantsThisServerHolds` (carried, stable across
 publishes, no grant or envelope rows; not carried: a recipient without a grant here, a missing object, another
-vault's or key version's envelope, a kid that isn't its bytes' hash), `ManifestApplyAlone.ItRefusesASharedHeadAndAlertsOnce` (mirror and hybrid),
+vault's or key version's envelope, a kid that isn't its bytes' hash), `ManifestApplyDb.AHybridVaultRefusesASharedHeadAndAlertsOnce`,
 `.AnUnrecordedOwnRootAnotherWriterBuiltOnIsTheBaseOfTheApply`, `.WithAnotherWriterATrashIsPurgedWithoutARemoteDelete`,
 `.RemoteOnlyFilesHydrateAfterAnAppliedMoveAndReplacement`; the interleaving crash test as above; the ws model checks.
 
@@ -661,7 +663,7 @@ and `.FsEntryMtimeMigration149*`.
 
 1. `writersFor` in `Publisher.cpp` naming the joined node, replacing the test-only `extra_writers`.
 2. Key hand-over through the account key manager, without a takeover of the other server's roots.
-3. Refusals on a replicated vault: `mirror` (refused on apply today), layout migration, key salvage, key rotation by a
+3. Refusals on a replicated vault: `hybrid` (refused on apply today), layout migration, key salvage, key rotation by a
    non-owner, `vh vault recover --into`, local-only grants, and non-`ask` conflict policies on a bucket that keeps no
    versions (forced to `ask` today rather than refused).
 
@@ -678,7 +680,7 @@ sessions are refused (MCP excludes all three commands). No operator page and no 
 |---|---|
 | Two ways to deliver the keys, one join underneath: the recovery kit (`vh vault join --kit`, no cloud at all; BYOS with the operator's own `--api-key`) and the linked account through the restore relay (`--from-cloud`) | drop `ops::vault_replicas::join` and `Request::join` |
 | Only a solo vault rotates: every path that mints a key version refuses on a replicated vault, saying how (remove the other replicas, rotate, join them again: a join delivers the current keys). No replica keys, no pending versions | drop `refuseIfReplicated` in `EncryptionManager::prepare_key_rotation` / `mintSalvageKey` and `runSalvage` |
-| Refused on a replicated vault: layout migration, key salvage, a second copy of the vault uid on one server, the `mirror` strategy, adding (or revoking) a recovery recipient here | the `refuseIfReplicated` calls in `VaultLayout::start`, `Vaults::refuseMirrorOnReplica`, `RecoveryRecipients::add/revoke`, and the `vault_uid_exists` check |
+| Refused on a replicated vault: layout migration, key salvage, a second copy of the vault uid on one server, the `hybrid` strategy, adding (or revoking) a recovery recipient here | the `refuseIfReplicated` calls in `VaultLayout::start`, `Vaults::refuseSoleWriterOnReplica`, `RecoveryRecipients::add/revoke`, and the `vault_uid_exists` check |
 | At most three writers (`kMaxWriters`); replicas only on buckets with conditional PUT (a `version_log` root or probe refuses the join, `join_version_log`; the library refuses any root naming several writers there, `PublishOptions::version_log_writers`): A4 is false on Backblaze (spec 06 §4, 2026-11-16) | `requireJoinable`, `WritersRefused`, `version_log_writers` |
 
 **Decisions of mine (compatibility policy, rule 5), each with its undo:**

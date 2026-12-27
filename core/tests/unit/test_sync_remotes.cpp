@@ -201,7 +201,7 @@ protected:
             engine->setRemoteFetchGate([](const storage::CloudEngine&, const storage::RemoteFetchRequest&) {
                 return std::unique_ptr<storage::RemoteFetchReservation>{};
             });
-            engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+            engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
             engine->setDownloadPriceForTesting([](const storage::Remote&) { return std::optional<double>{}; });
         }
 

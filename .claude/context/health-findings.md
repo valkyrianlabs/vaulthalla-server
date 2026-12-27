@@ -42,6 +42,8 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   notifies): the rule for bucket vaults (`bucket-rule.md`, `addBucketFindings`): a bucket that isn't the one its vault knew, files
   that wait because of the rule, and files an upgraded mirror sends for the first time (told for a week). Test:
   `test_bucket_rule.cpp`.
+- **`system.storage.server_joined`** (card `system.storage`, warning, doesn't notify): vaults that another server joined within the
+  last week, so that its changes apply here (`BucketRule::joinedVaults`). Test: `MirrorAndSync.DoTheSameWithAServerThatJoined`.
 - **`system.storage.cloud_stays`** (card `system.storage`, warning, doesn't notify): hybrid vaults with files stored in the cloud
   that can't leave this disk for a reason that doesn't pass by itself, such as an archive tier nobody agreed to
   (`vault::local_space::Mover::stuck`, `addCloudStaysFinding`).

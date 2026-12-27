@@ -40,7 +40,7 @@ export const VaultSync = () => {
       <div className="min-w-0 space-y-4">
         {vault.type === 's3' ? (
           <>
-            {isReadable(vault) ? <BucketStatus vault={vault} /> : null}
+            <BucketStatus vault={vault} readable={isReadable(vault)} />
             {/* Both show nothing on a server without the sync.progress capability. */}
             <SyncProgress vaultId={vault.id} />
             <Copies vaultId={vault.id} />

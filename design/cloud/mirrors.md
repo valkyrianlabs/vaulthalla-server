@@ -29,15 +29,15 @@ cover the publish protocol itself ([spec 06](../encryption/06-publish-without-pr
     (`account-model.md`, `vault.replica.add`).
 
 **Name.** `mirror` is already a sync strategy (`RemotePolicy::Strategy::Mirror`, `sync/model/RemotePolicy.hpp`): every
-file is on this server and in the bucket, which no other server writes to. Server code and this design say **replica** and **replicated vault**,
-matching the cloud's `vault_replica`. A replicated vault refuses the `mirror` strategy: it takes this server for
-the only one that writes there.
+file is on this server and in the bucket. Server code and this design say **replica** and **replicated vault**,
+matching the cloud's `vault_replica`. A replicated vault can have the strategy `mirror` or `cache`, on each server its own. It
+refuses `hybrid`, which takes this server for the only one that writes there.
 
 ## How a remote-backed vault syncs today
 
 One daemon per vault runs passes under an in-process lease (`sync::Controller::tryAcquirePass`, an `activePasses_`
 set). A pass (`sync/Cloud.cpp`) indexes the bucket from `remote_object_index`, refreshed by a LIST, events or the
-`path_v0` index. It plans per file against the database (`Planner`; `cache`, `sync` or `mirror` with `keep_local`,
+`path_v0` index. It plans per file against the database (`Planner`; `cache` or `mirror` with `keep_local`,
 `keep_remote`, `auto` or `ask`), records two-sided changes as conflicts (`sync/model/Conflict`,
 `ConflictResolver`), uploads and downloads, and publishes the manifest once if anything changed. For `opaque_v1` the
 manifest is only verified and published, **never applied to the database**: "the v2 manifest is verified … never
@@ -92,7 +92,7 @@ no local file names are counted as orphans, "left alone, never downloaded" (`Clo
    recovery policy, carried in the root and served by the cloud, is verified by every replica against the account
    key it pinned, and is the only thing that adds or revokes an account-managed grant (`key-manager.md`, "The
    account's recovery policy"). The customer approves a recipient once, not once per server.
-5. **Refusals on a replicated vault:** the `mirror` strategy, layout migration (replicas must be `opaque_v1`), key
+5. **Refusals on a replicated vault:** the `hybrid` strategy, layout migration (replicas must be `opaque_v1`), key
    salvage, and `vh vault recover --into` over the same uid.
 6. **Status:** the replica set, each writer's last root and time, and whether this server is behind.
 
@@ -153,9 +153,8 @@ replica; replicas on different providers; more than three replicas; a conflict-r
 
 ## Open questions (recommendation first)
 
-1. **Naming.** "Replica" in server code and the protocol; "mirrored" only in Desktop and portal copy. Rename the
-   `mirror` sync strategy (to `image`, say) in the release that ships replicas, since both names would appear on one
-   screen.
+1. **Naming.** "Replica" in server code and the protocol; "mirrored" only in Desktop and portal copy. The sync strategy
+   keeps the name `mirror` (Cooper, 2026-12-26), and `sync` became an old name for it.
 2. **Multi-writer on B2:** A4 failed live (2026-11-16): replicas are refused on such buckets, enforced (spec 06
    §5.5). Recommended path, if wanted: one root log per writer (spec 06 §11.2); a settling period rests on a provider
    bound Backblaze doesn't document (§11.1). No cloud arbiter.

@@ -23,12 +23,14 @@ const WHY: Record<Reason, string> = {
 }
 const PAGE = 100
 
-// What there is to say about a bucket that somebody can also change by hand (docs/vaults/sync.md). Nothing: no panel.
-const BucketStatus = ({ vault }: { vault: { id: number; name: string } }) => {
+// What there is to say about the vault's bucket: that another server writes to it too, and, for one that somebody can also change by
+// hand (`readable`), what isn't the same there (docs/vaults/sync.md). Nothing: no panel.
+const BucketStatus = ({ vault, readable }: { vault: { id: number; name: string }; readable: boolean }) => {
   const [offset, setOffset] = useState(0)
   const status = useWs('sync.bucket.get', { vault_id: vault.id, offset }, { retry: false, refetchInterval: 60_000 })
   const s = status.data
   if (!s) return null
+  if (!readable) return s.server_joined_at ? <Joined at={s.server_joined_at} /> : null
   if (s.stopped_at) return <Stopped vault={vault} status={s} />
   if (!s.never_sent && !s.conflicts && !s.not_taken.files) return null
   return (
@@ -55,6 +57,14 @@ const BucketStatus = ({ vault }: { vault: { id: number; name: string } }) => {
     </Panel>
   )
 }
+
+const Joined = ({ at }: { at: number }) => (
+  <Panel title="Another server uses this vault, too">
+    <p className="text-sm text-fg" data-testid="server-joined">
+      It joined {formatRelative(at)}. What is changed or deleted there happens here as well. What it deletes goes to this server’s trash.
+    </p>
+  </Panel>
+)
 
 const NotTaken = ({ status, offset, onPage }: { status: Status; offset: number; onPage: (offset: number) => void }) => {
   const { files: total, bytes, first } = status.not_taken

@@ -118,8 +118,8 @@ std::vector<WsField> s3gwProfileRef() {
 // What a profile applies to the vaults created through it; all optional on both create and update.
 std::vector<WsField> s3gwProfileSettings() {
     return {boolean("encrypt_upstream").opt().desc("Encrypt objects before upload. Create: defaults to true."),
-            str("sync_strategy").opt().oneOf({"hybrid", "cache", "sync", "mirror"})
-                .desc("Create: defaults to vaults.s3.default_remote_sync_strategy."),
+            str("sync_strategy").opt().oneOf({"hybrid", "cache", "mirror", "sync"})
+                .desc("Create: defaults to vaults.s3.default_remote_sync_strategy. sync: before 1.44, the same as mirror; read as that."),
             str("conflict_policy").opt().oneOf({"auto", "keep_local", "keep_remote", "ask"})
                 .desc("Create: defaults to vaults.s3.default_remote_conflict_policy. keep_newest is still read, as auto."),
             str("bucket_prefix").opt().desc("The upstream bucket is <prefix><gateway bucket>; \"\" for none."),

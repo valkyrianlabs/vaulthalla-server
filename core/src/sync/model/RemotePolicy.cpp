@@ -254,7 +254,6 @@ std::optional<ActionType> RemotePolicy::decideForBoth(const std::shared_ptr<File
         if (rts > lts) return ActionType::Download;
         return std::nullopt;
 
-    case Strategy::Sync:
     case Strategy::Mirror:
         // Two-way sync: newest wins by mtime unless conflict system intervenes elsewhere
         if (lts == std::time_t{0} || rts == std::time_t{0}) {
@@ -315,7 +314,6 @@ void vh::sync::model::from_json(const nlohmann::json& j, RemotePolicy& s) {
 std::string vh::sync::model::to_string(const RemotePolicy::Strategy& s) {
     switch (s) {
     case RemotePolicy::Strategy::Cache: return "cache";
-    case RemotePolicy::Strategy::Sync: return "sync";
     case RemotePolicy::Strategy::Mirror: return "mirror";
     case RemotePolicy::Strategy::Hybrid: return "hybrid";
     default: throw std::invalid_argument("Unknown sync strategy");
@@ -334,8 +332,7 @@ std::string vh::sync::model::to_string(const RemotePolicy::ConflictPolicy& cp) {
 
 RemotePolicy::Strategy vh::sync::model::strategyFromString(const std::string& str) {
     if (str == "cache") return RemotePolicy::Strategy::Cache;
-    if (str == "sync") return RemotePolicy::Strategy::Sync;
-    if (str == "mirror") return RemotePolicy::Strategy::Mirror;
+    if (str == "mirror" || str == "sync") return RemotePolicy::Strategy::Mirror;
     if (str == "hybrid") return RemotePolicy::Strategy::Hybrid;
     throw std::invalid_argument("Unknown sync strategy: " + str);
 }

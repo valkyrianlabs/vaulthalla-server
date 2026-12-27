@@ -125,7 +125,7 @@ protected:
     };
 
     static Vault vault(const std::map<std::string, std::string>& files = {}, const Setting setting = Setting::Auto,
-                       const Strategy strategy = Strategy::Sync, const bool md5 = true) {
+                       const Strategy strategy = Strategy::Mirror, const bool md5 = true) {
         const auto v = test_support::versioned::makeCloudVault(superUser, "br", test_support::versioned::Versioning::Enabled, false,
                                                                strategy);
         const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(v.engine->vault);
@@ -150,29 +150,28 @@ protected:
 
 // The same under every setting but the one that says this server wins, whatever ETags the provider has.
 TEST_F(BucketRuleTest, WhatChangesInTheBucketTheVaultFollows) {
-    for (const auto strategy : {Strategy::Sync, Strategy::Mirror})
-        for (const auto setting : {Setting::Auto, Setting::KeepRemote, Setting::Ask})
-            for (const bool md5 : {true, false}) {
-                SCOPED_TRACE(to_string(strategy) + " " + to_string(setting) + (md5 ? " md5" : ""));
-                auto v = vault({{"/same.txt", "same"}, {"/edited.txt", "old"}, {"/deleted.txt", "gone"}}, setting, strategy, md5);
-                v.put("/edited.txt", "new");
-                v.put("/folder/new.txt", "hello");
-                v.drop("/deleted.txt");
-                v.sync();
-                EXPECT_EQ(v.here("/edited.txt"), "new");
-                EXPECT_EQ(v.here("/folder/new.txt"), "hello");
-                EXPECT_EQ(v.here("/deleted.txt"), "-");
-                EXPECT_EQ(v.here("/same.txt"), "same");
-                EXPECT_EQ(v.there("/deleted.txt"), "-");
-                EXPECT_EQ(v.trashed(), 2u) << "what was replaced and what was removed";
-                EXPECT_EQ(v.last->bucket_followed, 3u);
-                EXPECT_EQ(v.last->bucket_put_back, 0u);
-                const auto before = v.transfers();
-                v.sync();
-                v.sync();
-                EXPECT_EQ(v.last->bucket_followed, 0u);
-                EXPECT_EQ(v.transfers(), before) << "both sides are the same, so nothing goes either way";
-            }
+    for (const auto setting : {Setting::Auto, Setting::KeepRemote, Setting::Ask})
+        for (const bool md5 : {true, false}) {
+            SCOPED_TRACE(to_string(setting) + (md5 ? " md5" : ""));
+            auto v = vault({{"/same.txt", "same"}, {"/edited.txt", "old"}, {"/deleted.txt", "gone"}}, setting, Strategy::Mirror, md5);
+            v.put("/edited.txt", "new");
+            v.put("/folder/new.txt", "hello");
+            v.drop("/deleted.txt");
+            v.sync();
+            EXPECT_EQ(v.here("/edited.txt"), "new");
+            EXPECT_EQ(v.here("/folder/new.txt"), "hello");
+            EXPECT_EQ(v.here("/deleted.txt"), "-");
+            EXPECT_EQ(v.here("/same.txt"), "same");
+            EXPECT_EQ(v.there("/deleted.txt"), "-");
+            EXPECT_EQ(v.trashed(), 2u) << "what was replaced and what was removed";
+            EXPECT_EQ(v.last->bucket_followed, 3u);
+            EXPECT_EQ(v.last->bucket_put_back, 0u);
+            const auto before = v.transfers();
+            v.sync();
+            v.sync();
+            EXPECT_EQ(v.last->bucket_followed, 0u);
+            EXPECT_EQ(v.transfers(), before) << "both sides are the same, so nothing goes either way";
+        }
 }
 
 TEST_F(BucketRuleTest, KeepLocalPutsBackWhatWasChangedThere) {
@@ -461,7 +460,7 @@ TEST_F(BucketRuleTest, ANewerSaveNeverLosesToThisServersOwnOlderUpload) {
     for (const bool md5 : {true, false})
         for (const auto setting : {Setting::Auto, Setting::KeepRemote, Setting::Ask}) {
             SCOPED_TRACE(to_string(setting) + (md5 ? " md5" : ""));
-            auto v = vault({{"/a.txt", "first"}}, setting, Strategy::Sync, md5);
+            auto v = vault({{"/a.txt", "first"}}, setting, Strategy::Mirror, md5);
             v.bucket->setNow(std::time(nullptr) + 3600);   // and the provider's clock is ahead
             v.write("/a.txt", "second");
             v.bucket->loseNextPut("a.txt");

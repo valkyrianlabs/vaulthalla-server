@@ -60,7 +60,7 @@ TEST_F(TrashTest, AFileDeletedBeforeThePassThatSentItEndsLeavesNothingBehind) {
     for (const auto* p : {"/empty.txt", "/changed.txt", "/plain.txt"}) del(v.engine, p);
     v.engine->onlyRemote().applyRemoteIndexMutation(sent);
 
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     run<sync::Cloud>(v.engine);
     for (const auto* p : {"/empty.txt", "/changed.txt", "/plain.txt"}) {
         EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), p)) << p << " came back by itself";
@@ -971,7 +971,7 @@ TEST_F(TrashTest, TheMountCreatesAFileOnceTheTrashGaveWay) {
 TEST_F(TrashTest, AFullQuotaOrDiskLeavesTheFileInTheBucket) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
     inCache(v.engine);
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     (void)v.bucket->seed("big.bin", megabyte());
     const auto pass = [&] {
         const auto task = std::make_shared<sync::Cloud>(v.engine);
@@ -1190,8 +1190,7 @@ TEST_F(TrashTest, UpgradedFrom1430WithTwoHoursEveryVaultFollows) {
     using Strategy = sync::model::RemotePolicy::Strategy;
     const auto local = localVault();
     std::vector<test_support::versioned::CloudVault> clouds;
-    for (const auto& [strategy, opaque] : {std::pair{Strategy::Sync, true}, {Strategy::Cache, true}, {Strategy::Mirror, true},
-                                           {Strategy::Sync, false}, {Strategy::Mirror, false}}) {
+    for (const auto& [strategy, opaque] : {std::pair{Strategy::Cache, true}, {Strategy::Mirror, true}, {Strategy::Mirror, false}}) {
         clouds.push_back(test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, opaque));
         const auto policy = clouds.back().engine->remote_policy();
         policy->strategy = strategy;

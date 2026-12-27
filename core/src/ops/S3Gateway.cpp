@@ -450,7 +450,7 @@ std::string requireStrategy(const std::string& value) {
     try {
         return sync::model::to_string(sync::model::strategyFromString(value));
     } catch (const std::exception&) {
-        throw Invalid("sync strategy must be hybrid, cache, sync or mirror, got '" + value + "'");
+        throw Invalid("sync strategy must be hybrid, cache or mirror, got '" + value + "'");
     }
 }
 
@@ -468,7 +468,7 @@ void settleProfileStrategy(UpstreamProfile& profile, const std::optional<std::st
                            const std::optional<std::string>& asked) {
     if (profile.sync_strategy != "hybrid") return;
     if (vault::model::layoutForNewVault(profile.encrypt_upstream) != vault::model::StorageLayout::OpaqueV1) {
-        if (strategy || profile.id) throw Invalid("the strategy hybrid needs upstream encryption: use cache, sync or mirror without it");
+        if (strategy || profile.id) throw Invalid("the strategy hybrid needs upstream encryption: use cache or mirror without it");
         profile.sync_strategy = "cache";
     } else if (asked) {
         throw Invalid("a hybrid vault has no conflict setting: its bucket is encrypted, so nobody can change a file there by hand");

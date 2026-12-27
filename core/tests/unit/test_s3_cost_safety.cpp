@@ -1495,7 +1495,7 @@ TEST(S3CostSafetyTest, WsVaultGetAndUpdateRoundTripS3SyncBudget) {
     EXPECT_EQ(42u, *persisted->s3_request_budget.max_get_requests);
     EXPECT_FALSE(persisted->s3_request_budget.max_downloaded_bytes.has_value());
     EXPECT_EQ(120, persisted->interval.count());
-    EXPECT_EQ(vh::sync::model::RemotePolicy::Strategy::Sync, persisted->strategy);
+    EXPECT_EQ(vh::sync::model::RemotePolicy::Strategy::Mirror, persisted->strategy);
     EXPECT_EQ(vh::sync::model::RemotePolicy::ConflictPolicy::Auto, persisted->conflict_policy);
     ASSERT_TRUE(persisted->max_remote_index_age);
     EXPECT_EQ(60, persisted->max_remote_index_age->count());
@@ -2552,7 +2552,7 @@ TEST(S3CostSafetyTest, PlannerIgnoresHttpUploadScratchOnEitherSide) {
     auto engine = makePlanningEngine();
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
     auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
 
     const auto localScratch = remoteFile("folder/.upload-http-local.part");
     const auto remoteScratch = remoteFile("folder/.upload-http-remote.part");
@@ -2581,7 +2581,7 @@ TEST(S3CostSafetyTest, PlannerLeavesWhatIsOverTheDownloadBudget) {
     std::filesystem::create_directories(engine->paths->cacheRoot);
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
     auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
     policy->s3_request_budget.max_downloaded_bytes = 41;
 
     const auto remote = remoteFile("remote-only.txt");
@@ -4421,7 +4421,7 @@ TEST(S3CostSafetyTest, PlannerBlocksArchiveBodyDownloads) {
     auto engine = makePlanningEngine();
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
     auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
 
     const auto remote = remoteFile("cold/remote-only.dat", "GLACIER");
     cloud->s3Map.emplace(remote->path.u8string(), remote);
@@ -4455,7 +4455,7 @@ TEST(S3CostSafetyTest, PlannerDownloadsAnArchivedObjectOnceItsRestoreHasFinished
         engine->setS3ControllerForTesting(fake);
         auto cloud = std::make_shared<vh::sync::Cloud>(engine);
         auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-        policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+        policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
         const auto remote = remoteFile("cold/tape.mkv", "DEEP_ARCHIVE");
         remote->remote_restore_status = "ongoing-request=\"true\"";
         cloud->s3Map.emplace(remote->path.u8string(), remote);

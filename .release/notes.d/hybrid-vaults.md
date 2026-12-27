@@ -30,4 +30,4 @@ disk **and** in the bucket until you choose otherwise. A vault without upstream 
 `vh vault sync hybrid <vault>`, or **Change to hybrid** on the vault's **Sync & cost** tab. The change moves no file in either
 direction. A mirror stays wholly on disk. For a cache vault you see for each file and folder at the top how much of it is here,
 and choose. It ends the vault's limit for this server's disk, "Keep on server" settings below the top level and the conflict
-policy, and shows them first. Going back to `mirror` or `sync` needs all files on this server's disk.
+policy, and shows them first. Going back to `mirror` needs all files on this server's disk.

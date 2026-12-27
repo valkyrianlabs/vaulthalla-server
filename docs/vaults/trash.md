@@ -153,10 +153,9 @@ good or emptying the trash makes room at once.
 
 ## What Sync Takes Away
 
-Nobody is asked before sync replaces or removes a file, so what it took away in a `cache` or `sync` vault always stays for
-an hour. Neither the size limit nor a low disk ends it sooner. When there is no room for more, sync waits and its status
-says why. It goes on by itself when the hour is over. A single file larger than the whole limit is kept for its hour all
-the same.
+Nobody is asked before sync replaces or removes a file, so what it took away stays for at least 24 hours in every vault with a
+bucket. The size limit doesn't count it meanwhile, and only a nearly full disk ends it sooner. When there is no room for more,
+sync waits and its status says why. It goes on by itself once there is room again.
 
 Files you delete yourself can go earlier.
 

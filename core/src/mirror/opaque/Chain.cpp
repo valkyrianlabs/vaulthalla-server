@@ -147,7 +147,7 @@ void checkPublishable(const uint32_t vaultId) {
         throw ops::Refused(std::string(kBucketOnlyFiles),
                            fmt::format("files of vault {} may be in its bucket only (sync strategy cache, or hybrid with "
                                        "something stored in the cloud): an opaque copy is published from the files this "
-                                       "server holds, so store everything on disk or use the strategy sync or mirror first",
+                                       "server holds, so store everything on disk or use the strategy mirror first",
                                        vaultId));
 }
 

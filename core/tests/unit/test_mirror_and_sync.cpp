@@ -1,5 +1,5 @@
-// The strategies `mirror` and `sync` do the same wherever one server writes to the bucket: the same steps on a vault of each
-// lead to the same plan, the same files on both sides and the same trash.
+// `sync` is the old name of the strategy `mirror`. The same steps on a vault made under each name lead to the same plan, the same
+// files on both sides and the same trash, whoever writes to the bucket. (These steps compared the two while they were two.)
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/remote_of.hpp"
@@ -15,6 +15,7 @@
 #include "db/query/sync/Manifest.hpp"
 #include "fs/model/File.hpp"
 #include "fs/ops/file.hpp"
+#include "ops/Vaults.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/ManifestStore.hpp"
@@ -27,6 +28,7 @@
 #include "vault/EncryptionManager.hpp"
 
 #include <fmt/format.h>
+#include <nlohmann/json.hpp>
 #include <vl/vaultfmt/manifest/Objects.hpp>
 #include <vl/vaultfmt/manifest/Publisher.hpp>
 #include <vl/vaultfmt/manifest/Reader.hpp>
@@ -159,8 +161,8 @@ protected:
         });
     }
 
-    static Vault vault(const Strategy strategy, const Setting setting, const bool encrypted) {
-        Vault v{test_support::versioned::makeCloudVault(superUser, "ms", Versioning::Enabled, encrypted, strategy), {}};
+    static Vault vault(const std::string& name, const Setting setting, const bool encrypted) {
+        Vault v{test_support::versioned::makeCloudVault(superUser, "ms", Versioning::Enabled, encrypted, Strategy::Cache), {}};
         if (!encrypted) {
             const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(v.engine->vault);
             s3->encrypt_upstream = false;
@@ -168,11 +170,13 @@ protected:
             v.sql("UPDATE s3 SET encrypt_upstream = FALSE, storage_layout = 'transparent' WHERE vault_id = $1");
             v.bucket->md5Etags = true;
         }
-        v.engine->remote_policy()->conflict_policy = setting;
-        db::Transactions::exec("MirrorAndSync::strategy", [&](pqxx::work& txn) {
-            txn.exec("UPDATE rsync r SET strategy = $2 FROM sync s WHERE s.id = r.sync_id AND s.vault_id = $1",
-                     pqxx::params{v.id(), to_string(strategy)});
-        });
+        ops::vaults::SyncPatch patch;
+        patch.strategy = name;
+        patch.conflict_policy = sync::model::to_string(setting);
+        EXPECT_EQ(nlohmann::json(*std::static_pointer_cast<sync::model::RemotePolicy>(
+                      ops::vaults::updateSync(superUser, v.id(), patch))).at("strategy"), "mirror") << "what every client is told";
+        EXPECT_EQ(v.engine->remote_policy()->strategy, Strategy::Mirror);
+        EXPECT_EQ(strategyOf(v), "mirror");
         return v;
     }
 
@@ -267,8 +271,8 @@ protected:
     };
 
     // Everything that can happen to a file on either side, a pass after each round.
-    static Lines readable(const Strategy strategy, const Setting setting, const bool laterThere) {
-        auto v = vault(strategy, setting, false);
+    static Lines readable(const std::string& name, const Setting setting, const bool laterThere) {
+        auto v = vault(name, setting, false);
         const auto there = [&, at = std::time(nullptr) + (laterThere ? 3600 : -3600)] { v.bucket->setNow(at); };
         for (const auto* f : {"/same", "/mine", "/theirs", "/both", "/gone", "/gone-edited", "/removed", "/renamed", "/dir/deep"})
             v.write(f, std::string("first ") + f);
@@ -300,8 +304,8 @@ protected:
         return v.did;
     }
 
-    static Lines encrypted(const Strategy strategy, const Setting setting) {
-        auto v = vault(strategy, setting, true);
+    static Lines encrypted(const std::string& name, const Setting setting) {
+        auto v = vault(name, setting, true);
         for (const auto* f : {"/same", "/mine", "/gone", "/gone-edited", "/removed", "/renamed", "/overwritten", "/dir/deep"})
             v.write(f, std::string("first ") + f);
         v.pass("first");
@@ -323,14 +327,14 @@ protected:
 
 // Another server joined the encrypted vault. What it changes comes here, and what that takes away here is in the trash.
 TEST_F(MirrorAndSync, DoTheSameWithAServerThatJoined) {
-    const auto shared = [](const Strategy strategy, const Setting setting) {
-        auto v = vault(strategy, setting, true);
+    const auto shared = [](const std::string& name, const Setting setting) {
+        auto v = vault(name, setting, true);
         for (const auto* f : {"/same", "/mine", "/both", "/trashed", "/gone", "/theirs", "/moved"}) v.write(f, std::string("first ") + f);
         v.pass("first");
         Other other{v};
         other.join();
         v.pass("joined");
-        EXPECT_EQ(strategyOf(v), to_string(strategy)) << "what is kept on this disk is this server's own matter";
+        EXPECT_EQ(strategyOf(v), "mirror") << "what is kept on this disk is this server's own matter";
         using Rule = db::query::sync::BucketRule;
         EXPECT_TRUE(Rule::bucket(v.engine->onlyRemote().ref()).joined_at) << "said once, for a week";
         EXPECT_TRUE(std::ranges::contains(Rule::joinedVaults(), v.id()));
@@ -364,8 +368,8 @@ TEST_F(MirrorAndSync, DoTheSameWithAServerThatJoined) {
     };
     for (const auto setting : {Setting::Auto, Setting::Ask, Setting::KeepLocal, Setting::KeepRemote}) {
         SCOPED_TRACE(sync::model::to_string(setting));
-        const auto mirror = shared(Strategy::Mirror, setting);
-        EXPECT_EQ(mirror, shared(Strategy::Sync, setting));
+        const auto mirror = shared("mirror", setting);
+        EXPECT_EQ(mirror, shared("sync", setting));
         for (const auto* line : {"trash /trashed deleted elsewhere with its content", "trash /gone sync with its content",
                                  "trash /theirs sync with its content", "here /moved-there = first /moved", "here /mine = edited here"})
             EXPECT_TRUE(std::ranges::contains(mirror, line)) << line;
@@ -374,10 +378,10 @@ TEST_F(MirrorAndSync, DoTheSameWithAServerThatJoined) {
 
 // Who holds the keys and never joined, and a second server with a copy of this one's database: neither is a server that joined.
 TEST_F(MirrorAndSync, BothStopAtAServerThatDidNotJoin) {
-    for (const auto strategy : {Strategy::Mirror, Strategy::Sync})
+    for (const std::string name : {"mirror", "sync"})
         for (const bool copy : {false, true}) {
-            SCOPED_TRACE(to_string(strategy) + (copy ? ", a copy of this server" : ", a stranger"));
-            auto v = vault(strategy, Setting::Auto, true);
+            SCOPED_TRACE(name + (copy ? ", a copy of this server" : ", a stranger"));
+            auto v = vault(name, Setting::Auto, true);
             v.write("/kept", "kept");
             v.write("/same", "same");
             v.pass("first");
@@ -398,8 +402,8 @@ TEST_F(MirrorAndSync, DoTheSameWithReadableNamesUnderEveryConflictSetting) {
     for (const auto [setting, laterThere] : std::vector<std::pair<Setting, bool>>{
              {Setting::Auto, true}, {Setting::Auto, false}, {Setting::Ask, true}, {Setting::KeepLocal, true}, {Setting::KeepRemote, false}}) {
         SCOPED_TRACE(sync::model::to_string(setting) + (laterThere ? ", the bucket later" : ", the bucket earlier"));
-        const auto mirror = readable(Strategy::Mirror, setting, laterThere);
-        EXPECT_EQ(mirror, readable(Strategy::Sync, setting, laterThere));
+        const auto mirror = readable("mirror", setting, laterThere);
+        EXPECT_EQ(mirror, readable("sync", setting, laterThere));
         // The steps reach what the rule decides, so that equal isn't equally nothing.
         const auto planned = [&](const sync::model::ActionType type) {
             return std::ranges::any_of(mirror, [&](const auto& l) { return l.starts_with("plan " + std::to_string(static_cast<int>(type)) + " "); });
@@ -414,8 +418,8 @@ TEST_F(MirrorAndSync, DoTheSameWithReadableNamesUnderEveryConflictSetting) {
 TEST_F(MirrorAndSync, DoTheSameInAnEncryptedBucketOfOneServer) {
     for (const auto setting : {Setting::Auto, Setting::Ask, Setting::KeepLocal, Setting::KeepRemote}) {
         SCOPED_TRACE(sync::model::to_string(setting));
-        const auto mirror = encrypted(Strategy::Mirror, setting);
-        EXPECT_EQ(mirror, encrypted(Strategy::Sync, setting));
+        const auto mirror = encrypted("mirror", setting);
+        EXPECT_EQ(mirror, encrypted("sync", setting));
         EXPECT_GT(std::ranges::count_if(mirror, [](const auto& l) { return l.starts_with("plan ") && l.find("/") != std::string::npos; }), 10);
     }
 }

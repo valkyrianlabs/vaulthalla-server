@@ -192,7 +192,8 @@ std::vector<WsModel> vaultModels() {
          vaultModelTimestamp("last_success_at"),
          vaultModelTimestamp("created_at"),
          vaultModelTimestamp("updated_at"),
-         str("strategy").oneOf({"hybrid", "cache", "sync", "mirror"}),
+         str("strategy").oneOf({"hybrid", "cache", "mirror", "sync"})
+             .desc("sync: only servers before 1.44 send it. It does the same as mirror."),
          str("conflict_policy").oneOf({"auto", "keep_local", "keep_remote", "ask", "keep_newest"})
              .desc("For a file that changed here and in the bucket; auto: the newer one wins; before 1.44 it was called keep_newest. Without a "
                    "meaning for an encrypted bucket."),

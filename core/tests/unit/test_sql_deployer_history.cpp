@@ -4172,4 +4172,36 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
     });
 }
 
+// 215: a `sync` vault is a `mirror` from then on, and nothing else about it changes; nor about any other.
+TEST_F(SqlDeployerHistoryDb, SharedVaults215CallsSyncMirrorAndChangesNothingElse) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        vh::test::undoSharedVaults(txn);
+        const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_214', 'x') RETURNING id")
+                               .one_field_ref().as<int>();
+        const auto key = txn.exec("INSERT INTO api_keys (user_id, name, provider, access_key, encrypted_secret_access_key, "
+                                  "iv, region) VALUES ($1, 'claude_test_214', 'AWS', 'x', '\\x00', '\\x00', 'us-east-1') "
+                                  "RETURNING id", pqxx::params{owner}).one_field_ref().as<int>();
+        for (const std::string strategy : {"cache", "sync", "mirror", "hybrid"}) {
+            const auto name = "claude_test_214_" + strategy;
+            const auto sync = txn.exec("WITH v AS (INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES ($1::text, $2, 's3', "
+                                       "$1::text, gen_random_uuid()) RETURNING id) INSERT INTO sync (vault_id, interval) SELECT id, 77 "
+                                       "FROM v RETURNING id", pqxx::params{name, owner}).one_field_ref().as<int>();
+            txn.exec("INSERT INTO rsync (sync_id, strategy, conflict_policy, list_every_seconds) VALUES ($1, $2, 'ask', 7)",
+                     pqxx::params{sync, strategy});
+            txn.exec("INSERT INTO s3_gateway_upstream_profile (name, api_key_id, sync_strategy, conflict_policy) "
+                     "VALUES ('claude-' || $1::text, $2, $1::text, 'keep_remote')", pqxx::params{strategy, key});
+        }
+        ASSERT_EQ(migseed::SqlDeployer::applyDir(txn, repoPsqlDir()).applied, std::vector<std::string>{"215_shared_vaults.sql"});
+        EXPECT_EQ(txn.exec("SELECT string_agg(concat_ws(' ', v.name, r.strategy, r.conflict_policy, r.list_every_seconds, "
+                           "r.tell_unsent, s.interval), ', ' ORDER BY v.id) FROM rsync r JOIN sync s ON s.id = r.sync_id JOIN vault v "
+                           "ON v.id = s.vault_id WHERE v.name LIKE 'claude\\_test\\_214\\_%'").one_field_ref().as<std::string>(),
+                  "claude_test_214_cache cache ask 7 f 77, claude_test_214_sync mirror ask 7 f 77, "
+                  "claude_test_214_mirror mirror ask 7 f 77, claude_test_214_hybrid hybrid ask 7 f 77");
+        EXPECT_EQ(txn.exec("SELECT string_agg(name || ' ' || sync_strategy || ' ' || conflict_policy, ', ' ORDER BY id) FROM "
+                           "s3_gateway_upstream_profile WHERE name LIKE 'claude-%'").one_field_ref().as<std::string>(),
+                  "claude-cache cache keep_remote, claude-sync mirror keep_remote, claude-mirror mirror keep_remote, "
+                  "claude-hybrid hybrid keep_remote");
+    });
+}
+
 } // namespace vh_sql_deployer_history_test
