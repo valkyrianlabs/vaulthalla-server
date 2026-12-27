@@ -36,6 +36,9 @@ struct Trashed {
     std::time_t held_since{};                  // its time runs from here
     std::string cause{"deleted"};              // deleted | replaced | sync
     bool by_program{};
+    bool elsewhere{};                          // another server that writes to the same bucket deleted it (migration 215)
+    // Nobody here was asked: it has sync's window (trash::Keep::bySync).
+    [[nodiscard]] bool bySync() const { return cause == "sync" || elsewhere; }
     std::optional<int64_t> blob_id{};          // its content on this server (recovery_blob)
     std::optional<std::time_t> emptied_at{};   // it can't be restored any more; its buckets are being cleaned
     std::optional<std::string> remote_etag{};  // the object a path-named bucket had under its name (209_trash_keeps.sql)

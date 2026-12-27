@@ -171,6 +171,10 @@ void Manifest::recordRoot(pqxx::work& txn, const RemoteRef remote, const vl::vau
                  "  own_epoch = COALESCE(EXCLUDED.own_epoch, remote_manifest_state.own_epoch), "
                  "  base_root = EXCLUDED.base_root, publishing_roots = ARRAY[EXCLUDED.root_sha256], "
                  "  writers = EXCLUDED.writers, "
+                 // another server joined a vault this one was writing to
+                 "  joined_at = CASE WHEN remote_manifest_state.own_epoch IS NOT NULL AND EXISTS (SELECT unnest(EXCLUDED.writers) "
+                 "      EXCEPT SELECT unnest(remote_manifest_state.writers) EXCEPT SELECT $13) "
+                 "    THEN CURRENT_TIMESTAMP ELSE remote_manifest_state.joined_at END, "
                  "  applying_epoch = CASE WHEN remote_manifest_state.applying_root_sha256 = EXCLUDED.root_sha256 "
                  "    THEN NULL ELSE remote_manifest_state.applying_epoch END, "
                  "  applying_root_sha256 = CASE WHEN remote_manifest_state.applying_root_sha256 = EXCLUDED.root_sha256 "
@@ -182,7 +186,7 @@ void Manifest::recordRoot(pqxx::work& txn, const RemoteRef remote, const vl::vau
                               nlohmann::json(rec.settle_window).dump(), rec.own,
                               rec.base ? std::optional<std::string>(encoding::to_hex_bytea(rec.base->root))
                                        : std::nullopt,
-                              nlohmann::json(rec.writers).dump(), remote.vault_id});
+                              nlohmann::json(rec.writers).dump(), remote.vault_id, device::Devices::nodeId()});
         txn.exec("DELETE FROM remote_manifest_pending WHERE remote_id = $1", pqxx::params{remote.id});
         // A writers change this root shows is done (and one it can never show: a removal of a writer already gone).
         if (const auto c = txn.exec("SELECT writers_change::text FROM remote_manifest_state WHERE remote_id = $1 AND "
@@ -422,7 +426,10 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         // ---- the vault
         const auto vrow = txn.exec(
             fmt::format("SELECT v.uid, v.name, {}, v.quota, r.strategy, p.mode AS recovery_mode, "
-                        "       p.version_max_age_days "
+                        "       p.version_max_age_days, "
+                        // several servers write to it, or this one is about to join
+                        "       EXISTS (SELECT 1 FROM remote_manifest_state m WHERE m.vault_id = v.id "
+                        "               AND (cardinality(m.writers) > 1 OR m.writers_change IS NOT NULL)) AS shared "
                         "FROM vault v LEFT JOIN sync s ON s.vault_id = v.id LEFT JOIN rsync r ON r.sync_id = s.id "
                         "LEFT JOIN vault_recovery_policy p ON p.vault_id = v.id WHERE v.id = $1",
                         iso("v.created_at") + " AS created_at"),
@@ -432,7 +439,10 @@ vl::vaultfmt::manifest::Content Manifest::collect(const uint32_t vaultId, const 
         info.name = vrow[0]["name"].as<std::string>();
         info.created_at = optText(vrow[0]["created_at"]);
         if (const auto quota = vrow[0]["quota"].as<int64_t>(); quota > 0) info.quota_bytes = static_cast<uint64_t>(quota);
-        info.sync_strategy = options.sync_strategy ? options.sync_strategy : optText(vrow[0]["strategy"]);
+        // What a server keeps on its own disk. Where several write, none may say it for the others: a server that joins
+        // starts as a cache, and would have made the first one a cache, too.
+        if (!vrow[0]["shared"].as<bool>())
+            info.sync_strategy = options.sync_strategy ? options.sync_strategy : optText(vrow[0]["strategy"]);
         if (!vrow[0]["recovery_mode"].is_null())
             info.recovery_policy = mf::FileRecovery{vrow[0]["recovery_mode"].as<std::string>(),
                                                     optNum<uint32_t>(vrow[0]["version_max_age_days"])};

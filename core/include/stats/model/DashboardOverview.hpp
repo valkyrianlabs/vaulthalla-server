@@ -153,9 +153,10 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
 // The rule for bucket vaults (.claude/context/bucket-rule.md): system.storage.bucket_stopped, an error: vaults whose bucket isn't
 // the one they knew; system.storage.files_unsent, a warning: files that wait because of the rule, by vault; and
 // system.storage.never_sent, a notice for a week: what upgraded mirrors send for the first time.
+// system.storage.server_joined, a notice for a week: vaults that take another server's changes since (vh vault join).
 void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& stopped,
                        const std::vector<db::query::sync::BucketRule::Finding>& held,
-                       const std::vector<db::query::sync::BucketRule::Finding>& neverSent);
+                       const std::vector<db::query::sync::BucketRule::Finding>& neverSent, const std::vector<uint32_t>& joined);
 
 // system.storage.local_limit_unmet: the vaults with more on this server's disk than their limit, and nothing left that may
 // be freed (vault/LocalSpace.hpp).

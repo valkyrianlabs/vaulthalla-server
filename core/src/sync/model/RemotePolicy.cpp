@@ -255,6 +255,7 @@ std::optional<ActionType> RemotePolicy::decideForBoth(const std::shared_ptr<File
         return std::nullopt;
 
     case Strategy::Sync:
+    case Strategy::Mirror:
         // Two-way sync: newest wins by mtime unless conflict system intervenes elsewhere
         if (lts == std::time_t{0} || rts == std::time_t{0}) {
             // Without timestamps, avoid destructive overwrite; prefer download to preserve remote?
@@ -265,7 +266,6 @@ std::optional<ActionType> RemotePolicy::decideForBoth(const std::shared_ptr<File
         if (rts > lts) return ActionType::Download;
         return std::nullopt;
 
-    case Strategy::Mirror:
     case Strategy::Hybrid:
         return ActionType::Upload;
     }

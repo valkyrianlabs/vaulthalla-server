@@ -26,7 +26,7 @@ constexpr std::string_view kWaits = "t.deleted_at IS NULL AND t.emptied_at IS NU
 // What sync took away or replaced here, within its own window (trash::kSyncWindow). Not of a linked server's vault, whose log
 // says what ends.
 const std::string kInSyncWindow = fmt::format(
-    "(t.cause IS NOT DISTINCT FROM 'sync' AND t.held_since > CURRENT_TIMESTAMP - make_interval(secs => {}) AND NOT EXISTS (SELECT 1 FROM mirror_vault m "
+    "((t.cause IS NOT DISTINCT FROM 'sync' OR t.elsewhere) AND t.held_since > CURRENT_TIMESTAMP - make_interval(secs => {}) AND NOT EXISTS (SELECT 1 FROM mirror_vault m "
     "  WHERE m.vault_id = t.vault_id AND m.role IN ('mirror', 'orphaned')))", vh::trash::kSyncWindow.count());
 
 std::string idArray(const std::vector<uint32_t>& ids) { return fmt::format("{{{}}}", fmt::join(ids, ",")); }

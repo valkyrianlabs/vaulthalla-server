@@ -57,10 +57,8 @@ struct RemotePolicy final : public Policy {
     void rehash_config() override;
     [[nodiscard]] bool resolve_conflict(const std::shared_ptr<Conflict>& conflict) const override;
 
-    // Whether this server alone may write to the bucket: another one that does would lose its changes.
-    [[nodiscard]] static bool soleWriter(Strategy strategy) {
-        return strategy == Strategy::Mirror || strategy == Strategy::Hybrid;
-    }
+    // Whether this server alone may write to the bucket: no other one can join the vault (vh vault join).
+    [[nodiscard]] static bool soleWriter(Strategy strategy) { return strategy == Strategy::Hybrid; }
     [[nodiscard]] bool soleWriter() const { return soleWriter(strategy); }
 
     [[nodiscard]] std::optional<ActionType> decideForBoth(const std::shared_ptr<fs::model::File>& L, const std::shared_ptr<fs::model::File>& R) const;

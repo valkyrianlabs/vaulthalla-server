@@ -6,18 +6,32 @@
 #include "../helpers/versioned_bucket.hpp"
 
 #include "concurrency/ThreadPoolManager.hpp"
+#include "db/query/device/Device.hpp"
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/File.hpp"
+#include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "db/query/sync/Event.hpp"
+#include "db/query/sync/Manifest.hpp"
 #include "fs/model/File.hpp"
 #include "fs/ops/file.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "storage/s3/ManifestStore.hpp"
 #include "sync/Cloud.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/model/Scope.hpp"
+#include "crypto/id/ObjectUid.hpp"
+#include "sync/vault_manifest/Service.hpp"
+#include "vault/EncryptionManager.hpp"
+
+#include <fmt/format.h>
+#include <vl/vaultfmt/manifest/Objects.hpp>
+#include <vl/vaultfmt/manifest/Publisher.hpp>
+#include <vl/vaultfmt/manifest/Reader.hpp>
+#include <vl/vaultfmt/vhf1/Format.hpp>
+#include <vl/vaultfmt/vhf1/Writer.hpp>
 
 namespace vh::test_mirror_and_sync {
 
@@ -25,6 +39,7 @@ using Setting = sync::model::RemotePolicy::ConflictPolicy;
 using Strategy = sync::model::RemotePolicy::Strategy;
 using test_support::versioned::Versioning;
 using Lines = std::vector<std::string>;
+namespace mf = vl::vaultfmt::manifest;
 
 class MirrorAndSync : public vh::test::db::Suite {
 protected:
@@ -136,6 +151,14 @@ protected:
         }
     };
 
+    // As this server's database says it, which is what it starts with next time.
+    static std::string strategyOf(const Vault& v) {
+        return db::Transactions::exec("MirrorAndSync::strategy", [&](pqxx::work& txn) {
+            return txn.exec("SELECT r.strategy FROM rsync r JOIN sync s ON s.id = r.sync_id WHERE s.vault_id = $1", pqxx::params{v.id()})
+                .one_field_ref().as<std::string>();
+        });
+    }
+
     static Vault vault(const Strategy strategy, const Setting setting, const bool encrypted) {
         Vault v{test_support::versioned::makeCloudVault(superUser, "ms", Versioning::Enabled, encrypted, strategy), {}};
         if (!encrypted) {
@@ -146,8 +169,102 @@ protected:
             v.bucket->md5Etags = true;
         }
         v.engine->remote_policy()->conflict_policy = setting;
+        db::Transactions::exec("MirrorAndSync::strategy", [&](pqxx::work& txn) {
+            txn.exec("UPDATE rsync r SET strategy = $2 FROM sync s WHERE s.id = r.sync_id AND s.vault_id = $1",
+                     pqxx::params{v.id(), to_string(strategy)});
+        });
         return v;
     }
+
+    // Another server that writes to the vault's encrypted bucket, with its keys.
+    struct Other {
+        const Vault& v;
+        std::string node{"another-node"};
+        mf::Content content{};
+        std::vector<std::string> writers{};
+        bool joins{true};
+        mf::RootDocument root{};
+        std::string rootHash{};
+
+        [[nodiscard]] const mf::Uid& uid() const { return *v.engine->vault->uid; }
+        [[nodiscard]] mf::SealingKey key() const { return sync::vault_manifest::sealingKeyOf(*v.engine->encryptionManager); }
+
+        // Reads what the bucket says now.
+        Other& read() {
+            storage::s3::ManifestStore store(v.bucket);
+            const auto head = mf::load(store, uid(), sync::vault_manifest::keyLookupOf(v.engine->encryptionManager));
+            content = head.content;
+            root = head.root;
+            rootHash = head.acceptance.root_sha256;
+            writers = root.writers.value_or(std::vector<std::string>{});
+            return *this;
+        }
+        mf::Entry& at(const std::string& name) {
+            for (auto& e : content.entries)
+                if (e.name == name && e.kind != mf::EntryKind::Tombstone) return e;
+            throw std::out_of_range(name);
+        }
+        // New content for the entry, sealed and stored as its writer does it.
+        void write(mf::Entry& e, const std::string& text) const {
+            const auto k = key();
+            vl::vaultfmt::vhf1::HeaderParams hp;
+            hp.kind = vl::vaultfmt::vhf1::Kind::FileContent;
+            hp.keyVersion = k.version;
+            hp.vaultUid = uid();
+            hp.objectUid = mf::parseUid(e.uid, "uid", "entry");
+            hp.salt = vl::vaultfmt::vhf1::freshSalt();
+            const auto sealed = vl::vaultfmt::vhf1::seal(std::vector<uint8_t>(text.begin(), text.end()), hp, *k.key);
+            (void)v.bucket->seed("o/" + e.uid, sealed);
+            std::string generation;
+            for (const auto b : hp.salt) generation += fmt::format("{:02x}", b);
+            e.generation = generation;
+            e.key_version = k.version;
+            e.size = text.size();
+            e.content_hash.reset();
+            e.object = mf::ObjectRef{v.bucket->current("o/" + e.uid)->etag, sealed.size(), std::nullopt, std::nullopt};
+        }
+        void create(const std::string& name, const std::string& text) {
+            auto e = at("same");
+            e.uid = mf::uidText(crypto::id::newObjectUid());
+            e.name = name;
+            e.versions.clear();
+            write(e, text);
+            content.entries.push_back(e);
+        }
+        void trash(const std::string& name) {
+            const auto was = at(name);
+            mf::Entry t;
+            t.uid = was.uid;
+            t.kind = was.kind;
+            t.parent = was.parent;
+            t.name = was.name;
+            t.size = was.size;
+            t.object = was.object;
+            t.versions = was.versions;
+            t.trashed = mf::Trashed{"2026-11-15T00:00:00Z", "somebody there", "/" + name};
+            at(name) = t;
+        }
+        void erase(const std::string& name) { std::erase_if(content.entries, [&](const auto& e) { return e.name == name; }); }
+        void publish() const {
+            storage::s3::ManifestStore store(v.bucket);
+            auto c = content;
+            c.producer.node_id = node;
+            mf::PublisherCache cache;
+            mf::PublishOptions o;
+            o.now = mf::isoTime(std::time(nullptr));
+            o.self_node = node;
+            if (joins && std::ranges::find(writers, node) == writers.end())
+                o.writers_change = mf::WritersChange{mf::WritersChange::Kind::Add, node};
+            (void)mf::publish(store, uid(), sync::vault_manifest::keyLookupOf(v.engine->encryptionManager), key(), c,
+                              mf::Known{root.epoch, rootHash}, cache, o);
+        }
+        // `vh vault join`: its first root names itself beside the others. (Older servers said there that the vault is a cache.)
+        void join() {
+            read();
+            content.vault->sync_strategy = "cache";
+            publish();
+        }
+    };
 
     // Everything that can happen to a file on either side, a pass after each round.
     static Lines readable(const Strategy strategy, const Setting setting, const bool laterThere) {
@@ -203,6 +320,79 @@ protected:
         return v.did;
     }
 };
+
+// Another server joined the encrypted vault. What it changes comes here, and what that takes away here is in the trash.
+TEST_F(MirrorAndSync, DoTheSameWithAServerThatJoined) {
+    const auto shared = [](const Strategy strategy, const Setting setting) {
+        auto v = vault(strategy, setting, true);
+        for (const auto* f : {"/same", "/mine", "/both", "/trashed", "/gone", "/theirs", "/moved"}) v.write(f, std::string("first ") + f);
+        v.pass("first");
+        Other other{v};
+        other.join();
+        v.pass("joined");
+        EXPECT_EQ(strategyOf(v), to_string(strategy)) << "what is kept on this disk is this server's own matter";
+        using Rule = db::query::sync::BucketRule;
+        EXPECT_TRUE(Rule::bucket(v.engine->onlyRemote().ref()).joined_at) << "said once, for a week";
+        EXPECT_TRUE(std::ranges::contains(Rule::joinedVaults(), v.id()));
+        v.sql("UPDATE remote_manifest_state SET joined_at = joined_at - INTERVAL '8 days' WHERE vault_id = $1");
+        other.read();
+        other.trash("trashed");
+        other.erase("gone");
+        other.write(other.at("theirs"), "edited there");
+        other.write(other.at("both"), "edited there as well");
+        other.at("moved").name = "moved-there";
+        other.create("new-there", "new there");
+        v.write("/mine", "edited here");
+        v.write("/both", "edited here");
+        v.write("/new-here", "new here");
+        other.publish();
+        v.pass("after everything");
+        v.pass("nothing new");
+        const auto epoch = other.read().root.epoch;
+        v.pass("nothing new, again");
+        EXPECT_EQ(other.read().root.epoch, epoch) << "the servers don't answer each other's manifest for ever";
+        EXPECT_FALSE(other.content.vault->sync_strategy) << "no server says it for the others";
+        EXPECT_FALSE(Rule::bucket(v.engine->onlyRemote().ref()).joined_at) << "that server's later manifests say nothing new";
+        EXPECT_FALSE(std::ranges::contains(Rule::joinedVaults(), v.id()));
+        db::Transactions::exec("MirrorAndSync::trash", [&](pqxx::work& txn) {
+            for (const auto& r : txn.exec("SELECT path, cause, elsewhere, blob_id IS NOT NULL FROM files_trashed WHERE vault_id = $1 "
+                                          "ORDER BY path, id", pqxx::params{v.id()}))
+                v.did.push_back("trash " + r[0].as<std::string>() + " " + r[1].as<std::string>() + (r[2].as<bool>() ? " elsewhere" : "") +
+                                (r[3].as<bool>() ? " with its content" : " WITHOUT ITS CONTENT"));
+        });
+        return v.did;
+    };
+    for (const auto setting : {Setting::Auto, Setting::Ask, Setting::KeepLocal, Setting::KeepRemote}) {
+        SCOPED_TRACE(sync::model::to_string(setting));
+        const auto mirror = shared(Strategy::Mirror, setting);
+        EXPECT_EQ(mirror, shared(Strategy::Sync, setting));
+        for (const auto* line : {"trash /trashed deleted elsewhere with its content", "trash /gone sync with its content",
+                                 "trash /theirs sync with its content", "here /moved-there = first /moved", "here /mine = edited here"})
+            EXPECT_TRUE(std::ranges::contains(mirror, line)) << line;
+    }
+}
+
+// Who holds the keys and never joined, and a second server with a copy of this one's database: neither is a server that joined.
+TEST_F(MirrorAndSync, BothStopAtAServerThatDidNotJoin) {
+    for (const auto strategy : {Strategy::Mirror, Strategy::Sync})
+        for (const bool copy : {false, true}) {
+            SCOPED_TRACE(to_string(strategy) + (copy ? ", a copy of this server" : ", a stranger"));
+            auto v = vault(strategy, Setting::Auto, true);
+            v.write("/kept", "kept");
+            v.write("/same", "same");
+            v.pass("first");
+            const auto before = v.stands();
+            Other other{.v = v, .node = copy ? db::query::device::Devices::nodeId() : "a-stranger", .joins = false};
+            other.read().erase("kept");
+            other.publish();
+            const auto task = std::make_shared<sync::Cloud>(v.engine);
+            (*task)();
+            EXPECT_EQ(task->event->status, sync::model::Event::Status::STALLED);
+            const auto reason = task->event->stall_reason;
+            EXPECT_NE(reason.find(copy ? "a cloned database" : "names other writers, not this server"), std::string::npos) << reason;
+            EXPECT_EQ(v.stands(), before) << "nothing is taken in, and nothing goes";
+        }
+}
 
 TEST_F(MirrorAndSync, DoTheSameWithReadableNamesUnderEveryConflictSetting) {
     for (const auto [setting, laterThere] : std::vector<std::pair<Setting, bool>>{

@@ -76,6 +76,7 @@ public:
             std::time_t at{};
         };
         std::optional<Unsent> unsent;
+        std::optional<std::time_t> joined_at;   // another server joined the vault (joinedVaults)
     };
     [[nodiscard]] static Bucket bucket(RemoteRef remote);
     static void listed(RemoteRef remote);
@@ -93,6 +94,8 @@ public:
     [[nodiscard]] static std::vector<uint32_t> stoppedVaults();
     // Within the last week, by vault.
     [[nodiscard]] static std::vector<Finding> toldUnsent();
+    // Vaults another server joined within the last week (vh vault join): what it changes and deletes happens here, too.
+    [[nodiscard]] static std::vector<uint32_t> joinedVaults();
     // Vaults whose last complete pass left files unsent because of a rule, and how many (sync_event.bucket_held).
     [[nodiscard]] static std::vector<Finding> held();
 };

@@ -100,6 +100,7 @@ nlohmann::json toJson(const Status& s) {
                        {"conflict_policy", s.readable ? nlohmann::json(s.conflict_policy) : nlohmann::json(nullptr)},
                        {"list_every_seconds", s.list_every_seconds ? nlohmann::json(*s.list_every_seconds) : nlohmann::json(nullptr)},
                        {"listed_at", time(s.state.listed_at)}, {"stopped_at", time(s.state.stopped_at)}, {"never_sent", nullptr},
+                       {"server_joined_at", time(s.state.joined_at)},
                        {"not_taken", {{"files", s.not_taken.total}, {"bytes", s.not_taken.bytes}, {"first", std::move(first)}}},
                        {"changes", {{"days", s.changes.days}, {"put_back", s.changes.put_back}, {"followed", s.changes.followed},
                                     {"last_at", time(s.changes.last_at)}, {"held", s.changes.held}}},

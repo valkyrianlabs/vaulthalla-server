@@ -71,6 +71,9 @@ std::vector<FindingClass> build() {
             {open("Open storage", kStorage)}),
         cls("system.storage.never_sent", "system.storage", "Files are sent to their bucket for the first time", "warning", false,
             {open("Open storage", kStorage)}),
+        // remote_manifest_state.joined_at (migration 215), for a week.
+        cls("system.storage.server_joined", "system.storage", "Another server joined a vault", "warning", true,
+            {open("Open storage", kStorage)}),
         // trash/Room.hpp: less of the disk is free than trash.low_space, or trash went early for it within a day; an error
         // once new files are refused (disk.keep_free).
         cls("system.storage.low_disk", "system.storage", "This server is low on disk space", "error", true,

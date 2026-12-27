@@ -63,13 +63,13 @@ std::vector<db::query::fs::LocalSpace::Unmet> localLimitsUnmet() {
 }
 
 struct BucketFindings {
-    std::vector<uint32_t> stopped;
+    std::vector<uint32_t> stopped, joined;
     std::vector<db::query::sync::BucketRule::Finding> held, unsent;
 };
 BucketFindings bucketFindings() {
     using Rule = db::query::sync::BucketRule;
     try {
-        return {.stopped = Rule::stoppedVaults(), .held = Rule::held(), .unsent = Rule::toldUnsent()};
+        return {.stopped = Rule::stoppedVaults(), .joined = Rule::joinedVaults(), .held = Rule::held(), .unsent = Rule::toldUnsent()};
     } catch (const std::exception&) {
         return {};
     }
@@ -192,6 +192,9 @@ CommandResult handleStatus(const CommandCall& call) {
     for (const auto& v : buckets.unsent)
         out << "vault " << v.vault_id << ": " << v.files << " file(s) (" << ::vh::fs::ops::bytesToSize(v.bytes)
             << ") were never sent to the bucket. They are being uploaded now.\n";
+    for (const auto v : buckets.joined)
+        out << "vault " << v << ": another server joined it. What is changed or deleted there happens here, too; what it deletes "
+               "goes to the trash. See which: vh vault sync info " << v << "\n";
     if (const auto disk = health.database && health.database->reachable ? diskWarning() : std::string{}; !disk.empty())
         out << "disk: " << disk << "\n  see what the trash takes: vh trash server\n";
     if (health.cloudAccountKey)

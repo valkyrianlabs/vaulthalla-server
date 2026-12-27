@@ -115,7 +115,7 @@ std::vector<WsModel> vaultModels() {
          str("at").desc("ISO-8601 UTC."),
          str("stopped").nullable().desc("The reason the last apply stopped at its root (the pass stalls; alerted once): "
                                         "manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete, "
-                                        "manifest_mirror_shared, manifest_writer_floor (the root was written by a "
+                                        "manifest_hybrid_shared, manifest_writer_floor (the root was written by a "
                                         "newer Vaulthalla: upgrade this server; a refused publish records it too); "
                                         "null when it did not stop.")}));
 

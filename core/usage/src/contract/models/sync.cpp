@@ -156,6 +156,8 @@ std::vector<WsModel> syncModels() {
                    "vault.remote.detach disconnects it."),
          object("never_sent", "", {uinteger("files"), uinteger("bytes"), syncTime("at")}).nullable()
              .desc("Files the bucket never had that an upgraded mirror began to upload, for a week."),
+         syncTime("server_joined_at").nullable()
+             .desc("When another server joined the vault (vh vault join), for a week: what it changes and deletes happens here, too."),
          object("not_taken", "",
                 {uinteger("files"), uinteger("bytes"),
                  objectArray("first", "", {str("path"), str("reason").oneOf({"archived", "no_space", "budget", "name"}),

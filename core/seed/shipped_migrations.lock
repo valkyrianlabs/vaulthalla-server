@@ -163,3 +163,4 @@ current    af7e475f9f33073b44ffc4b6079482bceb416b025eef4acff30ee6511a81f094  208
 current    33920ee9d843b8da76f62956ec56e144239d720f31e27e93807317c3d3ed96fc  209_trash_keeps.sql  unreleased
 current    639d610cb59062dc3e2a8a33e0d1191cae13aea56cdf81d07cdc83f4e1190090  210_replaced_files.sql  unreleased
 current    c6ed53264af07c8e5ecb1bf62149824cae679c1f87bbf601745bf7452a1d48c2  211_bucket_vaults.sql  unreleased
+current    12f07e30ab0684e63b29c840024f48e74de327ab2f29707863895ae211614246  215_shared_vaults.sql  unreleased

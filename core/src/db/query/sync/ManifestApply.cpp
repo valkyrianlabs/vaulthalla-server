@@ -361,12 +361,7 @@ std::vector<std::string> ManifestApply::setVault(pqxx::work& txn, const uint32_t
     if (target.quota_bytes != ours.quota_bytes)
         txn.exec("UPDATE vault SET quota = $2 WHERE id = $1",
                  pqxx::params{vaultId, static_cast<int64_t>(target.quota_bytes.value_or(0))});
-    if (target.sync_strategy != ours.sync_strategy) {
-        if (target.sync_strategy == "cache" || target.sync_strategy == "sync")
-            txn.exec("UPDATE rsync r SET strategy = $2 FROM sync s WHERE s.id = r.sync_id AND s.vault_id = $1",
-                     pqxx::params{vaultId, *target.sync_strategy});
-        else notes.push_back("the sync strategy " + target.sync_strategy.value_or("(none)") + " is not taken by a replica");
-    }
+    // The strategy says what is kept on a server's own disk: never another one's (Manifest::collect).
     if (target.recovery_policy != ours.recovery_policy)
         notes.push_back("the file-recovery policy is set on each server (vh vault recovery); kept");
     return notes;

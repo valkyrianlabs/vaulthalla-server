@@ -66,10 +66,10 @@ void vh::db::Connection::initPreparedFiles() const {
                "  WHERE " + which +
                "), moved AS ("
                "  INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, trashed_by, "
-               "      object_uid, blob_id, cause, by_program, remote_etag, encryption_iv, encrypted_with_key_version, "
+               "      object_uid, blob_id, cause, by_program, elsewhere, remote_etag, encryption_iv, encrypted_with_key_version, "
                "      content_hash, mime_type, mode, owner_uid, group_gid, created_at, modified_at, created_by, "
                "      last_modified_by) "
-               "  SELECT vault_id, path, $2, base32_alias, bytes, NOW(), $1, object_uid, $3, $4, $5, remote_etag, "
+               "  SELECT vault_id, path, $2, base32_alias, bytes, NOW(), $1, object_uid, $3, $4, $5, $6, remote_etag, "
                "      encryption_iv, encrypted_with_key_version, content_hash, mime_type, mode, owner_uid, group_gid, "
                "      created_at, updated_at, created_by, last_modified_by "
                "  FROM target"
@@ -78,8 +78,8 @@ void vh::db::Connection::initPreparedFiles() const {
                ") "
                "DELETE FROM fs_entry WHERE id IN (SELECT id FROM target)";
     };
-    conn_->prepare("mark_file_trashed", trashed("fs.vault_id = $6 AND fs.path = $7"));
-    conn_->prepare("mark_file_trashed_by_id", trashed("fs.id = $6"));
+    conn_->prepare("mark_file_trashed", trashed("fs.vault_id = $7 AND fs.path = $8"));
+    conn_->prepare("mark_file_trashed_by_id", trashed("fs.id = $7"));
 
     // What a file holds now, for the trash, as another content is about to take its place (migration 210). No backing path
     // and no alias: those are the file's, which goes on. $1 file, $2 user, $3 blob, $4 cause, $5 a program's work, $6 and
