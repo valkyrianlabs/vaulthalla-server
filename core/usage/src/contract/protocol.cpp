@@ -159,6 +159,12 @@ std::vector<Capability> capabilities() {
          .description = "The sync strategy hybrid: each file and folder at the top of a vault is stored on disk or in the cloud "
                         "(.claude/context/hybrid-vaults.md). fs.store.set, FsEntry.store and leaving, FsKeepView.store, "
                         "FsLocalStatus.hybrid, sync.hybrid.review and sync.hybrid.convert."},
+        {.name = "setup.guide",
+         .since = "1.44.0",
+         .description = "The first-time setup guide: setup.guide.get, .state, .answer, .recommended and .update. A "
+                        "full-access paired device connected directly saves its answers on its own session, with no "
+                        "approval; an answer that weakens the sign-in policy, changes passkeys or opens the device port "
+                        "still answers step_up_required. Scoped devices are refused."},
         {.name = "sync.progress",
          .since = "1.44.0",
          .description = "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited "

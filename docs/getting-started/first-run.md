@@ -11,7 +11,7 @@ tags:
 
 # First Run
 
-After installation, five steps turn a fresh install into one you can rely on: confirm that `vh` works from your account, sign in and change the built-in `admin` password, put the console behind HTTPS, create a vault, and set up recovery material before important data goes in.
+After installation, six steps turn a fresh install into one you can rely on: confirm that `vh` works from your account, sign in and change the built-in `admin` password, put the console behind HTTPS, go through the setup guide, create a vault, and set up recovery material before important data goes in.
 
 :::toc[On this page]{depth="3" theme="compact"}
 :::
@@ -61,6 +61,10 @@ The command asks for the new password and removes the plaintext copy. Until you 
 ### Serve the console over HTTPS
 
 Linux: [nginx](/https/nginx), through `sudo vh setup nginx`. macOS: [Caddy](/https/caddy), through `sudo vh setup caddy`. For a private network name or a public domain, see [HTTPS And Reverse Proxies](/https).
+
+### Go through the setup guide
+
+The console opens it by itself the first time. It asks about the settings a new server's owner should decide, and says what is recommended: [Setup Guide](/getting-started/web-console#setup-guide).
 
 ### Create a vault and export its keys
 

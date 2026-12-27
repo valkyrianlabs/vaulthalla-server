@@ -3,6 +3,8 @@
 #include "ops/Actor.hpp"
 #include "config/Config.hpp"
 
+#include <functional>
+#include <string>
 #include <nlohmann/json.hpp>
 
 // Daemon settings writes, shared by ws settings.update / email.config.update, `vh email ...` and
@@ -22,6 +24,13 @@ Config saveSettings(const Actor& actor, const nlohmann::json& settings);
 // session (auth::stepup::requireForEmailSettings), except a new email.resend.endpoint: the stored API key is sent there,
 // so whoever chooses it can read a key nobody is ever shown. That takes the settings step-up like every other setting.
 Config saveEmailSettings(const Actor& actor, const nlohmann::json& patch);
+
+// The setup guide's answers (ops::setup_guide): `set` changes the current settings, `questions` names the questions
+// answered (audit). Super admin only. Only the guide's own keys may differ afterwards (setup_guide::isGuideKey), whatever
+// the caller did. A full-access paired device connected directly confirms it with its own session
+// (auth::stepup::requireForSetupGuide), except an answer that weakens the sign-in policy (auth::mfa::policy::weakenings)
+// or changes anything about passkeys, whose address the client names: those take the settings step-up everywhere.
+Config saveGuideSettings(const Actor& actor, const std::string& questions, const std::function<void(Config&)>& set);
 
 // `vh s3-gateway enable|disable`: admin.s3_gateway.manage_service.
 Config setGatewayEnabled(const Actor& actor, bool enabled);
