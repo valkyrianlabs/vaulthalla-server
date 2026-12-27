@@ -10,6 +10,7 @@ import copy
 import hashlib
 import pickle
 import socket
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -76,6 +77,8 @@ class ProviderHandler(Handler):
         self._entry = {}
         self._stash = super()._body() if int(self.headers.get("Content-Length") or 0) or \
             self.headers.get("Transfer-Encoding") else None   # read outside the store's lock: uploads run side by side
+        if key and method in ("GET", "PUT") and not key.startswith(".vaulthalla/"):
+            self.provider.take_time()
         super()._dispatch(method)
 
     def _send(self, status, *args, **kw):
@@ -139,6 +142,8 @@ class Provider(FakeS3):
         self.restored: dict[str, float] = {}
         self.down: set[str] = set()
         self.refused = 0
+        self._pace: tuple[int, float] | None = None
+        self._paced, self._pace_lock = 0, threading.Lock()
         from http.server import ThreadingHTTPServer
         handler = type("BoundProvider", (ProviderHandler,), {"store": self.store, "provider": self})
 
@@ -151,7 +156,6 @@ class Provider(FakeS3):
 
         self.httpd = Httpd((address, port), handler)
         self.address = address
-        import threading
         self.thread = threading.Thread(target=self.httpd.serve_forever, name="vhh-provider", daemon=True)
 
     @property
@@ -163,6 +167,28 @@ class Provider(FakeS3):
 
     def is_down(self, bucket: str) -> bool:
         return bucket in self.down or "*" in self.down
+
+    # ---- a slow line
+    def pace(self, at_once: int | None, seconds: float = 0) -> None:
+        """The next `at_once` bodies of files go through as usual, each one after them takes `seconds`. None: all as usual."""
+        with self._pace_lock:
+            self._pace, self._paced = None if at_once is None else (at_once, seconds), 0
+
+    def paced(self) -> int:
+        """How many bodies have been asked for since pace()."""
+        with self._pace_lock:
+            return self._paced
+
+    def take_time(self) -> None:
+        with self._pace_lock:
+            self._paced += 1
+            wait = self._pace[1] if self._pace and self._paced > self._pace[0] else 0
+        time.sleep(wait)
+
+    def open_uploads(self) -> list[str]:
+        """Uploads in parts that were begun and neither finished nor given up."""
+        with self.store.lock:
+            return [f"{name}/{u['key']}" for name, b in self.store.buckets.items() for u in b.uploads.values()]
 
     # ---- what happened
     def mark(self) -> int:

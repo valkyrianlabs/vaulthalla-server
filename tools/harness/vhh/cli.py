@@ -604,8 +604,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--from", dest="old", help="drill upgrade: the released version to start from, e.g. 1.43.0")
     p.add_argument("--packages", help="drill upgrade: folder with <version>/ and common/ .deb files")
     p.add_argument("--scale", type=float, help="drill upgrade: share of the real number of files (default 1)")
-    p.add_argument("--stages", help="drill upgrade: comma-separated (home-first, public-first, home-back, others, trash, interrupted, "
-                                    "way-back, late-restore, restored, faults); default all")
+    p.add_argument("--stages", help="drill upgrade: comma-separated (home-first, public-first, home-back, others, trash, busy, "
+                                    "interrupted, way-back, late-restore, restored, faults); default all")
     p.add_argument("--worlds", help="drill upgrade: keep the seeded worlds in this folder and use them again")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")

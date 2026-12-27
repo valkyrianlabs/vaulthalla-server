@@ -6,12 +6,13 @@ import copy
 import http.client
 import os
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from vhh.upgrade import agent, judge, plan, trash, trouble
+from vhh.upgrade import agent, busy, judge, plan, trash, trouble
 from vhh.upgrade.bucket import Provider, operation
 
 
@@ -371,6 +372,53 @@ class TheProvider(unittest.TestCase):
                 ("PUT", "k", ["partNumber", "uploadId"], False, "UploadPart"), ("POST", "k", ["uploads"], False, "CreateMultipartUpload"),
                 ("DELETE", "k", ["versionId"], False, "DeleteObjectVersion"), ("DELETE", "k", ["uploadId"], False, "AbortMultipartUpload")):
             self.assertEqual(operation(method, key, query, copied), name)
+
+    def test_a_slow_line_lets_the_first_through(self):
+        p = Provider("127.0.0.1", 0)
+        try:
+            p.pace(2, 0.2)
+            took = []
+            for _ in range(3):
+                begin = time.monotonic()
+                p.take_time()
+                took.append(time.monotonic() - begin)
+            self.assertEqual([t > 0.15 for t in took], [False, False, True])
+            self.assertEqual(p.paced(), 3)
+            p.pace(None)
+            begin = time.monotonic()
+            p.take_time()
+            self.assertLess(time.monotonic() - begin, 0.15)
+        finally:
+            p.httpd.server_close()
+
+
+class InTheMiddleOfASync(unittest.TestCase):
+    @staticmethod
+    def held(body: str, version: str = "1", deleted: bool = False) -> list[dict]:
+        return [{"version": version, "size": len(body), "digest": body, "deleted": deleted, "etag": body, "class": None}]
+
+    def test_a_file_that_did_not_reach_its_bucket_is_named(self):
+        f = plan.File("/a", 3, "x")
+        there = {"clear": {"a": [{**self.held("abc")[0], "digest": f.sha256}], "b": self.held("abc")},
+                 "sealed": {"o/1": self.held("ab"), "o/2": self.held("abcd"), "o/3": self.held("abcd", deleted=True)}}
+        ask = [("clear", "a", f), ("clear", "b", f), ("sealed", "o/1", f), ("sealed", "o/2", f), ("sealed", "o/3", f), ("none", "x", f)]
+        self.assertEqual([x.split(": ")[0] for x in busy.not_in_the_bucket(ask, there, {"clear"})],
+                         ["clear/b", "sealed/o/1", "sealed/o/3", "none/x"])
+
+    def test_only_the_deleted_file_may_be_gone(self):
+        was = {"clear": {k: self.held(k) for k in "ab"}, "sealed": {f"o/{k}": self.held(k) for k in "abc"}}
+        rule = {"clear": "a", "sealed": False}
+        now = {"clear": {"b": self.held("b")}, "sealed": {k: x for k, x in was["sealed"].items() if k != "o/a"}}
+        self.assertEqual(busy.lost_objects(was, now, rule), [])
+        self.assertEqual(len(busy.lost_objects(was, {**now, "clear": {}}, rule)), 1)
+        self.assertEqual(len(busy.lost_objects(was, {**now, "sealed": {"o/c": self.held("c")}}, rule)), 2)
+        self.assertEqual(len(busy.lost_objects(was, {**now, "sealed": {**was["sealed"], "o/a": self.held("z", "2")}}, rule)), 2)
+
+    def test_which_mirrors_send_what_is_new(self):
+        def sends(strategy: str, policy: str, *new: str) -> bool:
+            return busy.sends_new_files(plan.Vault("s", "v", strategy=strategy, policy=policy), list(new))
+        self.assertTrue(sends("cache", "ask") and sends("mirror", "keep_local") and sends("mirror", "ask", "211_hybrid.sql"))
+        self.assertFalse(sends("mirror", "ask", "209_trash_keeps.sql"))
 
 
 class TheAgent(unittest.TestCase):

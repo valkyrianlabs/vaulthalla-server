@@ -30,14 +30,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from vhh.drill import Report
-from vhh.upgrade import features, judge, plan, record, trash, trouble, world
+from vhh.upgrade import busy, features, judge, plan, record, trash, trouble, world
 from vhh.upgrade.bucket import Provider
 from vhh.upgrade.machines import Lab, MachineError, Server, base_image, deb_field
 from vhh.upgrade.world import World
 
 PACKAGES = Path("/var/cache/vhh-upgrade/packages")   # <version>/*.deb and common/*.deb (what vaulthalla depends on)
 PAIR_STAGES = ("home-first", "public-first", "home-back")
-OTHERS_STAGES = ("others", "trash", "interrupted", "way-back", "late-restore", "restored", "faults")
+OTHERS_STAGES = ("others", "trash", "busy", "interrupted", "way-back", "late-restore", "restored", "faults")
 STAGES = PAIR_STAGES + OTHERS_STAGES
 
 
@@ -472,6 +472,9 @@ class Rehearsal:
     def trash(self) -> None:
         trash.over_an_upgrade(self)
 
+    def busy(self) -> None:
+        busy.in_the_middle(self)
+
     def interrupted(self) -> None:
         trouble.interruptions(self)
 
@@ -500,7 +503,8 @@ class Rehearsal:
                 first = name.removesuffix("-first")
                 self.pair(first, "public" if first == "home" else "home")
             else:
-                {"others": self.others, "trash": self.trash, "interrupted": self.interrupted, "way-back": self.way_back,
+                {"others": self.others, "trash": self.trash, "busy": self.busy,
+                 "interrupted": self.interrupted, "way-back": self.way_back,
                  "late-restore": self.late_restore, "restored": self.restored,
                  "home-back": self.home_back, "faults": self.faults}[name]()
         except Exception as e:  # noqa: BLE001 - one stage that breaks must not hide the others

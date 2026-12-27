@@ -807,7 +807,9 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   and gets the same changes and rounds: a request only the upgraded server makes is a finding); `trash` (files deleted right
   before the upgrade, while no bucket answers, and after it, in every strategy × policy × layout, an archive tier, two
   buckets and a local vault: each waits its time here and in the bucket, comes back with its content, then goes from
-  everywhere, and the object of a name in use again stays); `interrupted` (killed inside
+  everywhere, and the object of a name in use again stays); `busy` (apt stops the service in the middle of a large sync
+  over a slow line, `Provider.pace`: every file ends up on both sides, none is sent more than twice, no other object
+  changes); `interrupted` (killed inside
   each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
   answer); `way-back` (the old package over the upgraded server; the documented backup restored, with time and size);
   `late-restore` (that backup restored after a day's work has reached the buckets, which no restore takes back);
