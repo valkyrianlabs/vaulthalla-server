@@ -130,10 +130,12 @@ export const summaryText = (s: Summary): Note[] => [
 
 // Without a question: what the upload did about names that were taken, for its line in the list of transfers. Null: nothing.
 export const doneText = (taken: readonly Taken[], kept: Where['kept']): string | null => {
-  const { replaceable, older, fixed } = summaryOf(taken)
+  const { replaceable, same, large, older, fixed } = summaryOf(taken)
+  const lost = kept === 'nothing' ? replaceable - same : kept === 'trash' ? large : 0
   const where = kept === 'version' ? ', and kept what was here as earlier versions' : ', and put what was here into the trash'
   const parts = [
-    ...(replaceable ? [`Replaced ${count(replaceable, 'file')}${kept === 'nothing' ? '' : where}.`] : []),
+    ...(replaceable ? [`Replaced ${count(replaceable, 'file')}${lost === replaceable ? '' : where}.`] : []),
+    ...(lost ? [`${lost < replaceable ? `The old content of ${count(lost, 'file')}` : lost === 1 ? 'Its old content' : 'Their old content'} is gone for good.`] : []),
     ...(older ? [`${count(older, 'file was', 'files were')} older than what was here.`] : []),
     ...(fixed ? [`${count(fixed, 'file')} couldn’t replace what is here, and ${fixed === 1 ? 'is' : 'are'} beside it.`] : []),
   ]

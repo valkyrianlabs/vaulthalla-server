@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'c6797a933bf25113725d68de213d584fb2990fd65e9cc3bd1ed6e24176d035ff'
+export const WS_CONTRACT_HASH = '01011df959b5b1bb911b5e56357bacc51adbd9d3d12cd9ac08dc8e5ad99eb5d3'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'a081db82b67c597fb9209eee4ec455a31f29d1cf9fa5a2771fc6382a5ffe3627'
+export const WS_MODELS_HASH = 'dbe98a12f195f096049bcb951fb30161ec6eaf959bb73207c0e2128f5a4bef67'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -44,6 +44,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'http.upload.resumable',
   'lockbox.v1',
   'packages.v1',
+  'setup.guide',
   'sync.progress',
   'ws.envelope.optional_payload',
 ]
@@ -2696,6 +2697,55 @@ export interface WsModels {
     transfer: WsModels['TransferConfig']
   }
   /**
+   * The first-time setup guide (setup.guide.get).
+   */
+  'SetupGuide': {
+    status: 'new' | 'offered' | 'started' | 'later' | 'dismissed' | 'finished'
+    question: string | null
+    vault_id: number | null
+    steps: WsModels['SetupGuideStep'][]
+    facts: WsModels['SetupGuideFact'][]
+    open: { id: string; title: string; text: string }[]
+    answered: number
+    total: number
+  }
+  /**
+   * One choice of a question.
+   */
+  'SetupGuideChoice': { id: string; title: string; text: string; unavailable: string }
+  /**
+   * Something worth knowing that the setup guide doesn't ask about.
+   */
+  'SetupGuideFact': { text: string; keys: string[] }
+  /**
+   * One question of the setup guide, with what is set on this server now.
+   */
+  'SetupGuideQuestion': {
+    id: string
+    name: string
+    title: string
+    text: string
+    keep_in_mind: string
+    applies: string
+    keys: string[]
+    choices: WsModels['SetupGuideChoice'][]
+    recommended: string
+    current: string
+    preselected: string
+    answer: string
+    answered: boolean
+    value: string | null
+  }
+  /**
+   * One step of the setup guide.
+   */
+  'SetupGuideStep': {
+    id: string
+    title: string
+    facts: WsModels['SetupGuideFact'][]
+    questions: WsModels['SetupGuideQuestion'][]
+  }
+  /**
    * A file or directory inside a share, as the share session sees it (share-relative path, no ownership):
    * protocols::ws::handler::fs::Storage::shareEntryJson.
    */
@@ -4188,7 +4238,6 @@ export interface WsModels {
     last_apply: WsModels['ManifestApplyReport'] | null
     replicas: WsModels['ManifestReplica'][]
     writers_change: WsModels['ManifestWritersChange'] | null
-    ahead: { epoch: number | null; published_at: string | null; found_at: number; moved: boolean; accepted: boolean } | null
     behind: boolean
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
@@ -4465,50 +4514,6 @@ export interface WsModels {
     } | null
     first_pass: { status: string; started_at: number | null; finished_at: number | null; error: string | null } | null
     last_error: string | null
-  }
-  /**
-   * ops::vault_remote::toJson(CatchUpResult): the vault's buckets that hold a newer state than this server
-   * remembers, what taking it in would change here, and whether it was started.
-   */
-  'VaultRemoteCatchUp': {
-    vault_id: number
-    vault_name: string
-    started: boolean
-    buckets: {
-      remote_id: number
-      remote: string
-      bucket: string
-      epoch: number | null
-      published_at: string | null
-      known_epoch: number | null
-      known_at: string | null
-      found_at: number
-      moved_at: number | null
-      blockers: {
-        code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
-        message: string
-      }[]
-      plan: {
-        files_new: number
-        bytes_new: number
-        files_changed: number
-        files_deleted: number
-        moved: number
-        folders_new: number
-        folders_deleted: number
-        conflicts: number
-        nothing_deleted: boolean
-      } | null
-    }[]
-  }
-  /**
-   * ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.
-   */
-  'VaultRemoteCatchUpAll': {
-    started: boolean
-    second_server: boolean
-    vaults: WsModels['VaultRemoteCatchUp'][]
-    unasked: { vault_id: number; vault_name: string; message: string }[]
   }
   /**
    * A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).
@@ -6934,10 +6939,11 @@ export interface WsContract {
   /**
    * The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and
    * vault. Without the question the replaced content still goes to the trash; where it can't (the vault has
-   * none, or the file is too large for it), fs.replace.check still says to ask.
+   * none, or the file is too large for it), fs.replace.check still says to ask, until ask: false was sent
+   * with that vault_id as well. ask: true without a vault_id ends both.
    */
   'fs.replace.ask.set': {
-    payload: { ask: boolean }
+    payload: { ask: boolean; vault_id?: number | null }
     response: { ask: boolean }
   }
   /**
@@ -11966,6 +11972,50 @@ export interface WsContract {
     response: { settings: WsModels['Settings'] }
   }
   /**
+   * Save one answer of the setup guide and return the guide. Changes only the setting the question is about.
+   * Super admins only.
+   */
+  'setup.guide.answer': {
+    payload: {
+      question: string
+      choice: string
+      value?: string | null
+      origin?: string | null
+      confirm?: boolean | null
+    }
+    response: { guide: WsModels['SetupGuide'] }
+  }
+  /**
+   * The first-time setup guide: its steps, questions and choices, what is set now and what is still open.
+   * Super admins only.
+   */
+  'setup.guide.get': {
+    payload: { origin?: string | null }
+    response: { guide: WsModels['SetupGuide'] }
+  }
+  /**
+   * Give every question nobody has answered yet its recommended setting. Leaves protections that are on as
+   * they are and creates no vault. Super admins only.
+   */
+  'setup.guide.recommended': {
+    payload: { origin?: string | null }
+    response: { guide: WsModels['SetupGuide'] }
+  }
+  /**
+   * Whether the setup guide should be shown, and where it was left. Super admins only.
+   */
+  'setup.guide.state': {
+    payload: null
+    response: { status: 'new' | 'offered' | 'started' | 'later' | 'dismissed' | 'finished'; question: string | null }
+  }
+  /**
+   * Remember where the setup guide was left. A finished guide stays finished. Super admins only.
+   */
+  'setup.guide.update': {
+    payload: { status: 'started' | 'later' | 'dismissed' | 'finished'; question?: string | null }
+    response: { status: 'new' | 'offered' | 'started' | 'later' | 'dismissed' | 'finished'; question: string | null }
+  }
+  /**
    * Share sessions: drop a download transfer.
    */
   'share.download.cancel': {
@@ -13653,68 +13703,6 @@ export interface WsContract {
     }
   }
   /**
-   * Buckets that hold a newer state of the vault than this server remembers, written under its own name
-   * (design/sync/restored-server.md): the server was restored from an older backup, or another one runs with
-   * a copy of its database. A state that this server can prove to have published itself is taken in by the
-   * next pass without a question; for any other one nothing is written to the bucket until someone decides.
-   * Asks the buckets now. Without confirm it only reports what was found and what taking it in would change
-   * here. With confirm (the vault's name) exactly the reported state is taken in by the vault's next sync
-   * pass, which is started: what changed there comes in, what is gone there goes to the trash here, and what
-   * changed here since is kept and sent. Refused (bucket_still_changing) once the bucket changed while this
-   * server only watched, unless other_server_off says that the other server is switched off. With a keys
-   * step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.
-   */
-  'vault.remote.catch_up': {
-    payload: { vault_id: number; remote_id?: number | null; confirm?: string | null; other_server_off?: boolean }
-    response: {
-      vault_id: number
-      vault_name: string
-      started: boolean
-      buckets: {
-        remote_id: number
-        remote: string
-        bucket: string
-        epoch: number | null
-        published_at: string | null
-        known_epoch: number | null
-        known_at: string | null
-        found_at: number
-        moved_at: number | null
-        blockers: {
-          code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
-          message: string
-        }[]
-        plan: {
-          files_new: number
-          bytes_new: number
-          files_changed: number
-          files_deleted: number
-          moved: number
-          folders_new: number
-          folders_deleted: number
-          conflicts: number
-          nothing_deleted: boolean
-        } | null
-      }[]
-    }
-  }
-  /**
-   * vault.remote.catch_up for the whole server, which was restored as a whole: asks the buckets of every
-   * encrypted vault the user may decide about, and one confirm takes them all in. A vault with a blocker is
-   * left out (its started stays false), and the others start. Refused as a whole (bucket_still_changing) when
-   * one of the buckets shows that another server is running, unless other_server_off says that it is switched
-   * off. With a keys step-up to start.
-   */
-  'vault.remote.catch_up_all': {
-    payload: { confirm?: boolean; other_server_off?: boolean }
-    response: {
-      started: boolean
-      second_server: boolean
-      vaults: WsModels['VaultRemoteCatchUp'][]
-      unasked: { vault_id: number; vault_name: string; message: string }[]
-    }
-  }
-  /**
    * Detach the remote of an S3 vault (design/storage/attach-remote.md, "The reverse"): the vault keeps its
    * id, keys, permissions, shares and files and becomes a local vault in place. Checks the preconditions now
    * (an S3 vault with its keys loaded, no attach, layout migration, key rotation or salvage running, no
@@ -14253,6 +14241,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'settings.get',
   'settings.policy.get',
   'settings.update',
+  'setup.guide.answer',
+  'setup.guide.get',
+  'setup.guide.recommended',
+  'setup.guide.state',
+  'setup.guide.update',
   'share.download.cancel',
   'share.download.chunk',
   'share.download.start',
@@ -14367,8 +14360,6 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.remote.abort',
   'vault.remote.add',
   'vault.remote.attach',
-  'vault.remote.catch_up',
-  'vault.remote.catch_up_all',
   'vault.remote.detach',
   'vault.remote.list',
   'vault.remote.remove',
@@ -14399,6 +14390,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   's3.gateway.upstreamProfiles.update': [
     { code: 'upstream_profile_versioning', accept_field: 'accept_versioning' },
   ],
+  'setup.guide.answer': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'storage.vault.add': [
     { code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' },
     { code: 'upstream_adoption', accept_field: 'provision.accept_adoption' },
@@ -14509,6 +14501,8 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   's3.gateway.credentials.scope.update': 'secrets',
   's3.gateway.credentials.upstream.set': 'secrets',
   'settings.update': 'settings',
+  'setup.guide.answer': 'settings',
+  'setup.guide.recommended': 'settings',
   'storage.apiKey.add': 'secrets',
   'storage.apiKey.remove': 'secrets',
   'storage.apiKey.update': 'secrets',
@@ -14532,8 +14526,6 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'vault.remote.abort': 'keys',
   'vault.remote.add': 'keys',
   'vault.remote.attach': 'keys',
-  'vault.remote.catch_up': 'keys',
-  'vault.remote.catch_up_all': 'keys',
   'vault.remote.detach': 'keys',
   'vault.remote.remove': 'keys',
 }
@@ -14630,8 +14622,6 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'vault.remote.abort': 60000,
   'vault.remote.add': 120000,
   'vault.remote.attach': 120000,
-  'vault.remote.catch_up': 60000,
-  'vault.remote.catch_up_all': 120000,
   'vault.remote.detach': 60000,
   'vault.remote.remove': 60000,
   'vault.storage.probe': 60000,

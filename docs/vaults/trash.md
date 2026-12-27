@@ -90,8 +90,8 @@ versions, by the mounted drive or through the S3 gateway have none.
 Two smaller choices are in the same window:
 
 - **Replace and don't ask me again** is remembered for your account, in every browser and in Desktop. From then on the upload
-  replaces at once, and its line in the list of transfers says what it replaced. You are still asked when the trash can't keep the
-  old content. To be asked again, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
+  replaces at once, and its line in the list of transfers says what it replaced. Where the trash can't keep the old
+  content, the window comes once more and says that it is gone for good. **Replace and don't ask me again in this vault** ends that, too. To be asked again everywhere, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
 - **Keep earlier versions in this vault** switches [local versioning](/vaults/recovery) on, if you may change the vault.
 
 A vault with local versioning doesn't ask: the old content stays as an earlier version. Versions keep what is on this
@@ -147,8 +147,9 @@ in `vh status` and `vh trash server`, also when nothing is left in the trash. It
 latest a day after the last file went early.
 
 When even less is free, 5 GB on most servers (`disk.keep_free`), the server takes no new files: uploads are refused with the
-reason, and downloads from buckets and copies of linked servers' vaults wait. Reading and deleting go on, and deleting for
-good or emptying the trash makes room at once.
+reason, and downloads from buckets and copies of linked servers' vaults wait. A program that saves over a file on the mounted
+drive gets an error, also when the disk gets too full in the middle of the save, and the file stays as it was. Reading and
+deleting go on, and deleting for good or emptying the trash makes room at once.
 
 ## What Sync Takes Away
 

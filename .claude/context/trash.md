@@ -110,7 +110,8 @@ a day per path. What a person does (console, `vh`, Desktop, uploads) is never th
 - An upload of more than 1000 files is checked in parts; the client keeps the free names of all parts apart and says the least.
 - Nobody is asked where versions keep the content, nor who said "don't ask me again" (`users.ask_before_replace`,
   `fs.replace.ask.*`; Cooper: no prompts that destroy the experience). That choice leans on the trash, so `Report::ask` is true
-  again where the trash can't keep something (off, or too large). Without a question the client acts as for "Replace" and
+  again where the trash can't keep something (off, or too large), until they say it for that vault as well
+  (`replace_unasked`, migration 216; `fs.replace.ask.set` with a `vault_id`). Wanting the question again ends both. Without a question the client acts as for "Replace" and
   writes what it did into the transfer's line (`doneText`).
 
 ## Size and low disk (`trash/Room.*`)
@@ -145,7 +146,10 @@ opaque lane (503 busy, which every key owner retries), and the space checks of o
 trash give way first. What was accepted is finished whatever the disk has left (`NewFileContext::accepted`: a mount's
 unsaved changes, an upload's commit), so an upload asks for its staged and its sealed copy when it begins (`Engine::takes`).
 The S3 gateway stages a body before it knows whose it is: that may use half of the reserve (`disk::fitsStaged`), and is refused
-by the announced length. Visitors of a share link get no figures (`whyNoRoom` is for accounts). Nothing that deletes or
+by the announced length. Visitors of a share link get no figures (`whyNoRoom` is for accounts). Most programs save by emptying a
+file and writing it anew, so `WorkingCopyHooks::emptying` refuses O_TRUNC and a truncate to nothing while the file is whole, when
+what it holds wouldn't fit again. Where a write is refused later in such a save (`writeRefused`), the copy is never sealed over
+the file: close and fsync say the error, and the last release drops it (found by the upgrade rehearsal, stage `full-disk`). Nothing that deletes or
 restores from this disk asks. `Engine::MIN_FREE_SPACE` (10 MB) is only a quota's remainder now. A sync pass whose downloads don't fit is STALLED
 with the reason while it is the disk that is short, not failed (a full quota is a failure); the planner refuses the whole plan then, uploads included.
 
