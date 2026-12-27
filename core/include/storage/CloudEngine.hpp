@@ -285,7 +285,8 @@ namespace vh::storage {
                                                                 const std::optional<std::string> &ifMatch,
                                                                 std::optional<uint64_t> maxBytes) const;
         // Writes a downloaded object's plaintext as the file's content, as a sync download does, but only while the
-        // local copy is still generation `expectedSourceId` (fs::ContentConflict otherwise).
+        // local copy is still generation `expectedSourceId` (fs::ContentConflict otherwise): the bucket's side of a
+        // conflict takes the local one's place, which is kept as such (recovery::local::Reason::Conflict).
         std::shared_ptr<vh::fs::model::File> replaceLocalContent(const std::filesystem::path &rel_path,
                                                                  const std::vector<uint8_t> &plaintext,
                                                                  const std::string &expectedSourceId);

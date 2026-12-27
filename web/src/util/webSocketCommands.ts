@@ -941,6 +941,10 @@ export interface WebSocketCommandMap {
 
   'fs.entry.copy': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
   'fs.entry.duplicate.check': WsContract['fs.entry.duplicate.check']
+  // Before an upload: which names are taken, and what is known of both contents (models/replace.ts).
+  'fs.replace.check': WsContract['fs.replace.check']
+  'fs.replace.ask.get': WsContract['fs.replace.ask.get']
+  'fs.replace.ask.set': WsContract['fs.replace.ask.set']
 
   'fs.entry.rename': { payload: { vault_id: number; from: string; to: string }; response: { from: string; to: string } }
 

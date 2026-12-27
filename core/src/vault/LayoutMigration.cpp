@@ -1,5 +1,6 @@
 // The bucket layout migration path_v0 -> opaque_v1 (#373): see vault/LayoutMigration.hpp for the protocol.
 
+#include "trash/Restore.hpp"
 #include "vault/LayoutMigration.hpp"
 #include "vault/BucketProof.hpp"
 
@@ -8,6 +9,8 @@
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "db/query/recovery/Generation.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "db/Transactions.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/Trash.hpp"
 #include "db/query/sync/ObjectIdentity.hpp"
@@ -593,10 +596,27 @@ void giveToTrashed(const std::vector<db::query::fs::Trash::Row>& waiting, std::v
     }
 }
 
+// What files held until they were replaced: their objects move on with the files, so what only the bucket has of it comes
+// to this server first.
+void fetchReplaced(const Ctx& ctx) {
+    const auto& remote = ctx.engine->onlyRemote();
+    for (const auto& t : db::query::fs::Trash::waiting(ctx.vaultId)) {
+        if (!t->content_of || t->blob_id || t->size_bytes == 0) continue;
+        const auto source = trash::sourceOf(*ctx.engine, *t);
+        if (!source.bucket) continue;   // nobody has it any more
+        if (!source.archived.empty())
+            throw RunFailed(fmt::format("the only copy of an earlier content of {} that is in the trash is archived in the bucket; "
+                                        "restore the file's object there, or delete that content for good (vh trash empty {} {}), "
+                                        "then start again", t->path.string(), ctx.vaultId, t->id));
+        ctx.engine->fetchTrashed(remote, *t);
+    }
+}
+
 // Assigns every live file its current content: a current item (uploaded from its local copy), or the legacy version
 // it is indexed from. Marks the latest legacy version a local copy supersedes, and refuses a bucket that changed
 // since the last sync.
 void planFiles(Ctx& ctx) {
+    fetchReplaced(ctx);
     auto items = Q::items(ctx.vaultId);
     const auto waiting = waitingInBucketOnly(ctx.vaultId);
     giveToTrashed(waiting, items);
@@ -830,18 +850,23 @@ struct Sealed {
 };
 
 // The sealed bytes at src (bound by `from`) as a new VHF1 file at dst under the same key version, bound to the vault and
-// uid, verified by a full chunk walk (gcm0: with matching plaintext digests).
+// uid, verified by a full chunk walk (gcm0: with matching plaintext digests). What is known of the content
+// (vault/Facts.hpp) is known of the new generation too.
 Sealed reseal(const Ctx& ctx, const std::filesystem::path& src, const content::Binding& from,
               const std::filesystem::path& dst, const crypto::id::ObjectUid& uid, const uint64_t expectedPlain) {
     const auto key = ctx.key(from.keyVersion);
     Sealed out;
+    std::shared_ptr<const facts::Facts> known;
     if (content::formatOf(from.generation) == content::Format::Gcm0) {
         const auto converted = conversion::convertFile(src, from, *key, dst, 0600, uid);
         out.generation = converted.generation;
         out.plaintextBytes = converted.plaintextBytes;
         out.sealedBytes = converted.sealedBytes;
+        known = converted.facts;
     } else {
-        out.generation = content::resealFile(src, from, *key, dst, *key, from.keyVersion, uid);
+        facts::Hash hash;
+        out.generation = content::resealFile(src, from, *key, dst, *key, from.keyVersion, uid, &hash);
+        known = facts::known(*key, out.generation, hash.digest(), from.generation);
         out.sealedBytes = std::filesystem::file_size(dst);
         const auto plain = content::plaintextSizeOf(out.sealedBytes, content::Format::Vhf1);
         if (!plain) throw storage::IntegrityError("the re-sealed object has no plaintext size");
@@ -855,6 +880,10 @@ Sealed reseal(const Ctx& ctx, const std::filesystem::path& src, const content::B
     if (out.plaintextBytes != expectedPlain)
         throw storage::IntegrityError(fmt::format("the content holds {} bytes, the catalog says {}", out.plaintextBytes,
                                                   expectedPlain));
+    // Kept through the sweep while the migration goes on; the cutover puts the generation on the file's row.
+    db::Transactions::exec("LayoutMigration::facts", [&](pqxx::work& txn) {
+        db::query::fs::ContentFacts::put(txn, ctx.vaultId, *known);
+    });
     return out;
 }
 

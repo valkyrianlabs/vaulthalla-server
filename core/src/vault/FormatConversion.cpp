@@ -202,6 +202,7 @@ Converted convertFile(const sfs::path& src, const content::Binding& from, const 
         if (outputSize != result.plaintextBytes ||
             sodium_memcmp(outputDigest.data(), result.digest.data(), result.digest.size()) != 0)
             throw storage::IntegrityError("The converted generation's plaintext differs from the original's");
+        result.facts = facts::known(key, result.generation, result.digest, from.generation);
         return result;
     } catch (...) {
         out.closeQuietly();
@@ -300,6 +301,7 @@ Outcome convertLiveFile(const FileSP& file, const Deps& deps, ItemStats& stats) 
 
     auto next = std::make_shared<fs::model::File>(*file);
     next->encryption_iv = converted.generation;
+    next->facts = converted.facts;
     // If the transaction throws, whether it took effect is unknown: both files stay, and recovery keeps whichever copy
     // authenticates under what the row says (the sweep removes whichever store file ends up unreferenced).
     const auto commit = deps.commitFile(*next, expected, swap);
@@ -364,7 +366,7 @@ Outcome convertBlob(const Blob& blob, const Deps& deps, ItemStats& stats) {
 
     const BlobSwap swap{.id = blob.id, .keyVersion = blob.keyVersion, .fromGeneration = blob.generation,
                         .fromStorageName = blob.storageName, .toGeneration = converted.generation,
-                        .toStorageName = name, .cipherBytes = converted.sealedBytes};
+                        .toStorageName = name, .cipherBytes = converted.sealedBytes, .facts = converted.facts};
     try {
         fs::ops::fsyncDirectory(dst.parent_path());
         reached(deps, Step::Staged, what);

@@ -11,6 +11,7 @@
 #include "db/Transactions.hpp"
 #include "fs/ops/file.hpp"
 #include "ops/Error.hpp"
+#include "ops/Trash.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/RemoteFetch.hpp"
@@ -167,6 +168,7 @@ TEST_F(RecoverySnapshotsTest, TwoSnapshotsOfAnUnchangedFileShareOneBlob) {
 }
 
 TEST_F(RecoverySnapshotsTest, DeletingASnapshotCollectsOnlyBlobsNothingElseReferences) {
+    (void)ops::trash::setKeep(superUser, vaultId(), 0, true);   // (it would hold the replaced content too)
     write("/keep.txt", "unchanged");
     write("/edit.txt", "v1");
     const auto first = snapshot("/", "first");

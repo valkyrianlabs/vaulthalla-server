@@ -38,6 +38,9 @@ public:
     static json copy(const json& payload, const std::shared_ptr<Session>& session);
 
     static json checkDuplicate(const json& payload, const std::shared_ptr<Session>& session);
+    static json checkReplace(const json& payload, const std::shared_ptr<Session>& session);
+    static json replaceAsk(const json& payload, const std::shared_ptr<Session>& session);
+    static json setReplaceAsk(const json& payload, const std::shared_ptr<Session>& session);
 
     static json metadata(const json& payload, const std::shared_ptr<Session>& session);
 

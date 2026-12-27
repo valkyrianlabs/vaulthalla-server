@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useRef } from 'react'
+import dynamic from 'next/dynamic'
 import { Popover } from '@/components/ui/Popover'
 import { cn } from '@/util/cn'
 import { formatBytes } from '@/lib/format'
@@ -8,6 +9,8 @@ import { Button } from '@/components/ui/Button'
 import { Meter } from '@/components/ui/Stat'
 import { CircleCheckIcon, CircleExclamationIcon, DownloadIcon, UploadIcon, XmarkIcon, ArrowsUpDownLeftRightIcon } from '@/components/ui/icons'
 import { cancelTask, isActive, useTransfers, type TransferTask } from '@/features/files/transfers'
+
+const ReplaceDialog = dynamic(() => import('@/features/files/upload/ReplaceDialog'), { ssr: false })
 
 // Bytes/second over the task's lifetime; good enough for an ETA without per-tick sampling.
 const rate = (task: TransferTask) => {
@@ -42,10 +45,13 @@ const TaskRow = ({ task }: { task: TransferTask }) => {
                       task.status === 'finishing' ? ' · finishing' : eta !== null ? ` · ${eta < 60 ? `${Math.ceil(eta)}s` : `${Math.ceil(eta / 60)} min`} left` : ''
                     }`
                   : task.status === 'done' && task.kind === 'upload'
-                    ? `${formatBytes(task.bytesTotal)} uploaded ${task.detail}`
+                    ? task.unchanged
+                      ? 'Already here with the same content'
+                      : `${formatBytes(task.bytesTotal)} uploaded ${task.detail}`
                     : task.detail}
           </div>
           {active && task.note ? <div className="truncate text-xs text-fg-subtle">{task.note}</div> : null}
+          {task.status === 'done' && task.replaced ? <div className="text-xs text-fg-subtle">{task.replaced}</div> : null}
           {task.status === 'failed' && task.failures?.length ? (
             <ul className="mt-1 space-y-0.5 text-xs text-fg-subtle">
               {task.failures.slice(0, 3).map(line => (
@@ -73,6 +79,7 @@ export const TransfersButton = () => {
   const open = useTransfers(state => state.open)
   const setOpen = useTransfers(state => state.setOpen)
   const clearFinished = useTransfers(state => state.clearFinished)
+  const question = useTransfers(state => state.questions[0])
   const active = tasks.filter(isActive)
   const failed = tasks.some(t => t.status === 'failed')
   const totalBytes = active.reduce((s, t) => s + t.bytesTotal, 0)
@@ -93,9 +100,11 @@ export const TransfersButton = () => {
   if (!tasks.length) return null
 
   return (
+    <>
+    {question ? <ReplaceDialog key={question.task} question={question.question} /> : null}
     <Popover
-      open={open}
-      onOpenChange={setOpen}
+      open={open && !question}
+      onOpenChange={next => !question && setOpen(next)}
       className="w-[min(24rem,calc(100vw-1rem))]"
       trigger={
         <button
@@ -137,5 +146,6 @@ export const TransfersButton = () => {
             ))}
           </ul>
             </Popover>
+    </>
   )
 }

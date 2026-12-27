@@ -80,7 +80,7 @@ RemovalPlan planRemoval(const storage::CloudEngine& engine, const storage::Remot
 
     // A file in the trash whose content isn't on this server.
     for (const auto& t : db::query::fs::Trash::waiting(vaultId)) {
-        if (!t->object_uid || t->size_bytes == 0 || t->blob_id) continue;
+        if (!t->storedUid() || t->size_bytes == 0 || t->blob_id) continue;
         const auto key = engine.objectKeyOf(*t);
         bool here = false, elsewhere = false;
         for (const auto& each : engine.remotes())

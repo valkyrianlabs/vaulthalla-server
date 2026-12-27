@@ -156,6 +156,57 @@ std::vector<WsCommandUsage> fsCommands() {
         .client_timeout = 30s,
     });
 
+    out.push_back({
+        .command = "fs.replace.check",
+        .description = "Before files are uploaded into a folder: which names are taken, whether the caller may replace what is "
+                       "there, and what is known of both contents, so that a person can be asked once whether to replace it, keep "
+                       "both or leave it. Nothing changes. Where `comparable` is true, ask again with the file's digest: `same` "
+                       "then says that its content is what is there now, or was there earlier. Replace with if_match: "
+                       "content_version (and confirmed: true, when a person was asked) in POST /upload/sessions; keep both with "
+                       "free_name.",
+        .payload = {vaultId(), vaultPath("path").desc("The folder."),
+                    objectArray("files", "",
+                                {str("name").desc("Below the folder, with \"/\" for a folder of a dropped folder."),
+                                 uinteger("size_bytes"),
+                                 uinteger("modified_at").opt().nullable().desc("The file's own modification date, in seconds since 1970."),
+                                 str("digest").opt().nullable().desc("BLAKE2b-256 of its content, 64 lower-case hex digits.")})
+                        .gen(gen::constant(R"([{"name":"report.pdf","size_bytes":1024}])"))
+                        .desc("At most 1000.")},
+        .response = {objectArray("files", "ReplaceCheck"),
+                     str("kept").oneOf({"version", "trash", "nothing"})
+                         .desc("What becomes of the contents that are replaced: all kept as versions, or at least one goes to the "
+                               "trash, or would and the vault has none."),
+                     uinteger("kept_seconds").desc("trash: for how long."),
+                     boolean("low_space").desc("This server is low on disk space, so it may leave the trash early."),
+                     boolean("ask").desc("Ask before replacing. False: replace at once, because versions keep what is replaced, "
+                                         "or because the caller asked not to be asked and the trash can give it back."),
+                     boolean("asks").desc("The caller's own choice (fs.replace.ask.set)."),
+                     boolean("may_keep_versions").desc("Local versioning is off, and the caller may switch it on "
+                                                       "(vault.recovery.update).")},
+        .refusal_codes = {"unauthorized", "denied", "not_found", "invalid"},
+        .client_timeout = 60s,
+    });
+
+    out.push_back({
+        .command = "fs.replace.ask.get",
+        .description = "Whether the caller is asked before an upload of theirs replaces a file (fs.replace.check `ask`).",
+        .payload = {},
+        .response = {boolean("ask")},
+        .refusal_codes = {"unauthorized", "denied"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "fs.replace.ask.set",
+        .description = "The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and "
+                       "vault. Without the question the replaced content still goes to the trash; where it can't (the vault has "
+                       "none, or the file is too large for it), fs.replace.check still says to ask.",
+        .payload = {boolean("ask").gen(gen::constant("true"))},
+        .response = {boolean("ask")},
+        .refusal_codes = {"unauthorized", "denied", "invalid"},
+        .client_timeout = kDefaultTimeout,
+    });
+
     const auto localRefusals = [](std::vector<std::string> more) {
         std::vector<std::string> out{"unauthorized", "denied", "not_found", "invalid"};
         out.insert(out.end(), more.begin(), more.end());
