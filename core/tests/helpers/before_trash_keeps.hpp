@@ -6,9 +6,12 @@
 
 namespace vh::test {
 
-// The schema as 1.43.0 leaves it, as far as the trash goes: without migrations 209, 210 and 216, so that applying the directory
+// The schema as 1.43.0 leaves it, as far as the trash goes: without migrations 209, 210, 214 and 216, so that applying the directory
 // runs them.
 inline void undoTrashKeeps(pqxx::work& txn) {
+    txn.exec("DROP TABLE outside_change, outside_event CASCADE");
+    txn.exec("ALTER TABLE files_trashed DROP COLUMN outside");
+    txn.exec("DELETE FROM schema_migrations WHERE filename = '214_outside_changes.sql'");
     txn.exec("DROP TABLE replace_unasked");
     txn.exec("DELETE FROM schema_migrations WHERE filename = '216_replace_unasked.sql'");
     txn.exec("DROP TABLE content_facts");

@@ -1602,6 +1602,107 @@ static std::shared_ptr<CommandUsage> sync_bucket(const std::weak_ptr<CommandUsag
     return cmd;
 }
 
+static const Positional outsideEventPos = Positional::Alias("event", "The event's id (vh vault sync outside list)", "event",
+                                                           contract::gen::ref("sync.outside", {"id"}));
+static const Positional outsideFilePos = Positional::Alias(
+    "file", "Only this file of it, by its id (vh vault sync outside show). Several are separated by spaces", "file",
+    contract::gen::ref("sync.outside.file", {"id"}));
+
+static std::shared_ptr<CommandUsage> sync_outside_list(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"list", "ls"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "What was changed in a vault's bucket, or in any, without Vaulthalla and waits for a decision: how many files, what "
+                       "this server kept of them, and until when.";
+    cmd->positionals = {Positional::Alias("vault", "ID or name of a vault; leave it out for all", "vault",
+                                          contract::gen::ref("vault", {"name", "id"}))};
+    cmd->optional = {owner};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault sync outside list", "What waits for a decision, in every vault."},
+                     {"vh vault sync outside list 42 --json", "Of vault 42, as JSON."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_show(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"show", "files"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "The files of one event: both versions with their size and date, which one the file has, and whether this "
+                       "server still has the other one.";
+    cmd->positionals = {outsideEventPos};
+    cmd->optional = {Optional::Single("offset", "Go on after this many files", "offset", "count")
+                         .withGen("count", contract::gen::intRange(0, 100000))};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault sync outside show 7", "The files of event 7."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_keep(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"keep"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Keep an event's files as they are now. The versions this server kept of them go to the trash.";
+    cmd->positionals = {outsideEventPos, outsideFilePos};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {{"vh vault sync outside keep 7", "Keep everything of event 7 as it is."},
+                     {"vh vault sync outside keep 7 31 32", "Only two of its files."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_mine(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"mine", "bring-back"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Bring back the last versions made through Vaulthalla. They are uploaded to the bucket again, and what the files "
+                       "hold now goes to the trash. For all of an event, files that were saved here again since are left out. Asks "
+                       "first, with the provider's price, when it is 1 GiB or 1000 files and more. Exit status 1 when a file could "
+                       "not be brought back.";
+    cmd->positionals = {outsideEventPos, outsideFilePos};
+    cmd->optional_flags = {Flag::Alias("yes", "Don't ask: confirm the upload (for scripts)", "yes"), jsonFlag};
+    cmd->examples = {{"vh vault sync outside mine 7", "Bring back everything of event 7."},
+                     {"vh vault sync outside mine 7 31", "Only one of its files."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_theirs(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"theirs"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Take the bucket's version of files that were changed on both sides, where this server's version was the later one "
+                       "and won. What the files hold now goes to the trash.";
+    cmd->positionals = {outsideEventPos, outsideFilePos};
+    cmd->optional_flags = {Flag::Alias("yes", "Don't ask: confirm the upload (for scripts)", "yes"), jsonFlag};
+    cmd->examples = {{"vh vault sync outside theirs 7 33", "Take the bucket's version of one file."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside_hold(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"hold"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Keep the versions of an event that is larger than this server's limit for them until somebody decides, instead "
+                       "of 24 hours. They still go when the room is needed.";
+    cmd->positionals = {outsideEventPos};
+    cmd->examples = {{"vh vault sync outside hold 7", "Keep what event 7 replaced until somebody decides."}};
+    return cmd;
+}
+
+static std::shared_ptr<CommandUsage> sync_outside(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"outside"};
+    cmd->description = "What was changed in a bucket without Vaulthalla. A vault whose conflict policy is auto and that keeps no "
+                       "versions follows such a change and keeps the previous versions, until you decide which ones stay or the room "
+                       "is needed (vaults.smart_versioning in config.yaml).";
+    cmd->examples = {{"vh vault sync outside", "What waits for a decision."},
+                     {"vh vault sync outside show 7", "The files of event 7."},
+                     {"vh vault sync outside keep 7", "Keep the changes."},
+                     {"vh vault sync outside mine 7", "Bring your versions back."}};
+    cmd->subcommands = {sync_outside_list(cmd->weak_from_this()), sync_outside_show(cmd->weak_from_this()),
+                        sync_outside_keep(cmd->weak_from_this()), sync_outside_mine(cmd->weak_from_this()),
+                        sync_outside_theirs(cmd->weak_from_this()), sync_outside_hold(cmd->weak_from_this())};
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> sync_dry_run(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"dry-run", "dryrun", "plan"};
@@ -1683,6 +1784,7 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         sync_reconcile(cmd->weak_from_this()),
         sync_hybrid(cmd->weak_from_this()),
         sync_bucket(cmd->weak_from_this()),
+        sync_outside(cmd->weak_from_this()),
         sync_inventory(cmd->weak_from_this()),
         sync_events(cmd->weak_from_this()),
         sync_set(cmd->weak_from_this())

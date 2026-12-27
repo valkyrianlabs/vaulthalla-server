@@ -850,6 +850,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 | `reconcile` | `<vault>` |  | write | Refresh the remote S3 object index using an explicit ListObjectsV2 reconciliation pass. |
 | `hybrid` | `<vault>` |  | destructive | Make an S3 vault hybrid: each file and folder at its top is then stored on disk or in the cloud as a whole (vh fs store). |
 | `bucket` | `<vault>` |  | write | Show how a vault and its bucket get on: when the bucket was last listed, what was changed there by hand and taken over or put back, which files wait, and which objects are not taken over and why. When a bucket turns out not to be the one the vault knew, syncing stops and nothing is removed here: --upload-again takes the bucket for a new one and sends every file. |
+| `outside` |  |  | write | What was changed in a bucket without Vaulthalla, and which version stays: `list`, `show`, `keep`, `mine`, `theirs`, `hold`. |
 | `inventory` | `<vault>` | `import-inventory, inventory-import` | write | Import a local S3 Inventory CSV into the remote object index without downloading object bodies. |
 | `events` | `<vault>` | `ingest-events, event` | write | Feed saved S3 Event Notifications JSON (or an SQS message dump) through the event pipeline: stored in the durable inbox, applied to the remote object index, then synced by a pass scoped to the affected keys. |
 | `set` | `<vault>` | `update, modify, edit` | write | Set or update synchronization settings for a specific vault. |
@@ -916,6 +917,56 @@ See [Making An Existing Vault Hybrid](/vaults/s3-r2-vaults#making-an-existing-va
 
 It answers from the server's records and makes no request to the provider. See
 [When The Bucket Changes](/vaults/sync#when-the-bucket-changes).
+
+### `vh vault sync outside`
+
+What was changed in a bucket without Vaulthalla, and which version stays. See [Smart Versioning](/vaults/sync#smart-versioning).
+`vh vault sync outside` alone lists what waits for a decision in every vault.
+
+::usage[vh vault sync outside list [vault] [--owner id|name] [--json]]
+
+::docs-table[vh vault sync outside list]{kind="options" from="cli:vault sync outside list" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside show <event> [--offset count] [--json]]
+
+::docs-table[vh vault sync outside show]{kind="options" from="cli:vault sync outside show" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--offset` |  | `count` |  | Go on after this many files. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside keep <event> [file] [--json]]
+
+::docs-table[vh vault sync outside keep]{kind="options" from="cli:vault sync outside keep" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside mine <event> [file] [--yes] [--json]]
+
+::docs-table[vh vault sync outside mine]{kind="options" from="cli:vault sync outside mine" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--yes` |  | `flag` |  | Don't ask: confirm the upload (for scripts). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside theirs <event> [file] [--yes] [--json]]
+
+::docs-table[vh vault sync outside theirs]{kind="options" from="cli:vault sync outside theirs" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--yes` |  | `flag` |  | Don't ask: confirm the upload (for scripts). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside hold <event>]
+
+`keep`, `mine` and `theirs` take the ids of files, as `show` prints them, or decide about the whole event. `mine` brings back the
+last versions made through Vaulthalla. `theirs` takes the bucket's version of files that changed on both sides. `hold` keeps the
+versions of an event that is larger than the server's limit until somebody decides.
 
 ### `vh vault sync inventory`
 

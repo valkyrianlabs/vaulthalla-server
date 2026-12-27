@@ -21,6 +21,7 @@
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
+#include "sync/Outside.hpp"
 #include "config/Registry.hpp"
 #include "vault/LocalSpaceMover.hpp"
 
@@ -28,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <exception>
 #include <map>
 #include <memory>
@@ -609,6 +611,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
     using BucketRule = vh::db::query::sync::BucketRule;
     addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent());
+    addOutsideChangesFinding(card, vh::sync::outside::pressing());
     addLowDiskFinding(card, vh::trash::diskState());
 
     return card;
@@ -1392,6 +1395,16 @@ void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::sto
                                         "catch-up all.",
                               "vaults");
     card.severity = "error";
+}
+
+void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events) {
+    if (events.empty()) return;
+    std::string text;
+    for (const auto& e : events)
+        text += (text.empty() ? "" : " ") + vh::sync::outside::describe(e, std::to_string(e.vault_id), std::time(nullptr));
+    dashboardOverviewAddIssue(card, "system.storage.outside_changes", "warning",
+                              text + " Decide on the Sync page, or with vh vault sync outside.", "vaults");
+    if (card.severity == "healthy") card.severity = "warning";
 }
 
 void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash::DiskState>& state) {

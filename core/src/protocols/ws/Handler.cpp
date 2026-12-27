@@ -28,6 +28,7 @@
 #include "protocols/ws/handler/Meta.hpp"
 #include "protocols/ws/handler/Stats.hpp"
 #include "protocols/ws/handler/SyncConflicts.hpp"
+#include "protocols/ws/handler/OutsideChanges.hpp"
 #include "protocols/ws/handler/SyncProgress.hpp"
 #include "protocols/ws/handler/dashboard/Preferences.hpp"
 #include "protocols/ws/handler/rbac/roles/Admin.hpp"
@@ -628,6 +629,10 @@ void Handler::registerSyncConflictHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("sync.hybrid.convert", &handler::SyncProgress::hybridConvert);
     r->registerPayload("sync.bucket.get", &handler::SyncProgress::bucketGet);
     r->registerPayload("sync.bucket.resend", &handler::SyncProgress::bucketResend);
+    r->registerPayload("sync.outside.list", &handler::OutsideChanges::list);
+    r->registerPayload("sync.outside.files", &handler::OutsideChanges::files);
+    r->registerPayload("sync.outside.decide", &handler::OutsideChanges::decide);
+    r->registerPayload("sync.outside.hold", &handler::OutsideChanges::hold);
     r->registerPayload("sync.parity.get", &handler::SyncProgress::parity);
     r->registerPayload("sync.parity.missing", &handler::SyncProgress::missing);
 }

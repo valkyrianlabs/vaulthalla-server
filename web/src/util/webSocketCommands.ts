@@ -361,6 +361,11 @@ export interface WebSocketCommandMap {
   'sync.progress.get': WsContract['sync.progress.get']
   'sync.progress.subscribe': WsContract['sync.progress.subscribe']
   'sync.progress.unsubscribe': WsContract['sync.progress.unsubscribe']
+  // What changed in a bucket without Vaulthalla (models/outside.ts). The code outside_upload asks for `confirm`.
+  'sync.outside.list': WsContract['sync.outside.list']
+  'sync.outside.files': WsContract['sync.outside.files']
+  'sync.outside.decide': WsContract['sync.outside.decide']
+  'sync.outside.hold': WsContract['sync.outside.hold']
   'sync.hybrid.review': WsContract['sync.hybrid.review']
   'sync.hybrid.convert': WsContract['sync.hybrid.convert']
   'sync.bucket.get': WsContract['sync.bucket.get']

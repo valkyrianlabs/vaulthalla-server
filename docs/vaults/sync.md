@@ -119,7 +119,7 @@ another program can work in it directly:
 | a file was changed on both sides | goes by the [conflict setting](#conflict-setting) |
 
 - **Nothing is lost at once.** What a change in the bucket replaces or removes here stays in the vault's trash for at least
-  24 hours, whatever the trash's own time is. That doesn't count towards the trash's size limit. Only a full disk ends it
+  24 hours, whatever the trash's own time is, or until you decide ([smart versioning](#smart-versioning)). That doesn't count towards the trash's size limit. Only a full disk ends it
   sooner, and then health says so.
 - **A deletion has to be proven.** The object must be missing from a complete listing or named by a notification, and the
   provider must then confirm that it is gone.
@@ -158,6 +158,47 @@ For buckets with readable names, under **Further settings** on the vault's **Syn
 If a file was changed on one side and deleted on the other, the changed file wins under `auto` and `ask`. Existing vaults keep their setting.
 
 Local vaults use `overwrite`, `keep_both` or `ask` ([Local Vaults](/vaults/local-vaults#sync-behavior)).
+
+### Smart Versioning
+
+Under `auto` a change in the bucket can replace or remove a file that you still need. When a vault on `auto` keeps no
+[versions](/vaults/recovery) of its own, the server therefore keeps the version it had whenever something changes in the bucket that
+Vaulthalla didn't do. When a file changed on both sides, it keeps the version that didn't win. Nothing is asked, and nothing waits:
+the vault follows its bucket at once.
+
+The **Sync** page of the web console and of Vaulthalla Desktop lists these changes as **Changed outside Vaulthalla**. For one file,
+some or all you decide:
+
+- **Keep the change**: everything stays as it is now.
+- **Bring mine back**: the file gets the last version made through Vaulthalla. That is an upload; from 1 GB or 1000 files on you
+  see the provider's price first.
+
+```bash
+vh vault sync outside            # what waits for a decision
+vh vault sync outside show 7     # the files of event 7
+vh vault sync outside mine 7     # bring your versions back
+```
+
+What a decision replaces goes to the [trash](/vaults/trash), and so do the versions that aren't needed any more. These versions leave the
+trash before anything that you deleted. When the trash can't take all of them, the page says so before you decide.
+
+- **How long.** What fits into the limit stays until you decide: 25 GB for all vaults together (`vaults.smart_versioning.limit_gb` in
+  `config.yaml`). A larger change stays for 24 hours, without the versions in between, and the server says so at once, after half the time and an hour before
+  the end. **Keep until I decide** lifts that. The page says how much room that takes and how much the server has free.
+- **The space is not reserved.** It counts as free everywhere. When a vault needs the room or the disk runs low, the versions go,
+  even within the first hour: first the ordinary trash, then versions in between, then the oldest changes. The page says for
+  which files that happened. What is there then stays.
+- **What can't be kept** is listed plainly: files whose content was only in the bucket, and a bucket's version that was archived, too large
+  or over the budget when this server's version replaced it.
+- **How you hear of it.** Small changes only show up on the Sync page. When more than a tenth of a vault changes (at least 20 files),
+  or when versions have an end, health, `vh status`, Desktop and an operator email tell you too, without the names of files.
+
+:::callout[Without it]{variant="warning"}
+With `limit_gb: 0` this server keeps nothing for such changes. `auto` then decides without a safety net: what it replaced is only
+in the trash, for 24 hours.
+:::
+
+If a bucket is meant to be changed by one side only, `keep_local` or `keep_remote` says so better than `auto`.
 
 ### What Is Not Taken Over
 

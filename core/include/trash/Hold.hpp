@@ -88,6 +88,7 @@ private:
     bool ends_{false};                       // a staging file
     bool copy_{false};                       // of another server's vault: that one's log says what ends
     bool too_large_{false};                  // for the trash: only a bucket can still hold it
+    bool elsewhere_{false};                  // sync takes it away, it isn't on this disk, and another bucket holds it
     std::vector<uint32_t> superseded_;
 };
 

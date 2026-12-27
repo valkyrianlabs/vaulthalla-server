@@ -37,6 +37,8 @@ export interface NavItem {
   shownWhen?: NavSignal
   // What the entry says now (useVisibleNav fills it in): the Sync entry while files are on their way.
   sign?: NavSign | null
+  // How many changes wait for a decision there.
+  waiting?: { count: number; text: string } | null
 }
 
 export type NavSignal = 'syncConflicts' | 'cloudStorage' | 'lockbox' | 'sync'
