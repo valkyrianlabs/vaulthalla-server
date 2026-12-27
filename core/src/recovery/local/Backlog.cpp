@@ -364,7 +364,8 @@ std::vector<std::string> orphanedKeys(const vault::model::RemoteRef remote, cons
               AND fv.upstream_key IS NOT NULL AND fv.upstream_key <> ''
               AND NOT EXISTS (SELECT 1 FROM fs_entry e WHERE e.vault_id = $1 AND e.path = '/' || fv.upstream_key)
               AND NOT EXISTS (SELECT 1 FROM files_trashed t
-                              WHERE t.vault_id = $1 AND t.path = '/' || fv.upstream_key AND t.deleted_at IS NULL)
+                              WHERE t.vault_id = $1 AND t.path = '/' || fv.upstream_key AND t.deleted_at IS NULL
+                                AND t.content_of IS NULL)
               AND NOT EXISTS (SELECT 1 FROM remote_object_index r
                               WHERE r.remote_id = $3 AND r.object_key = fv.upstream_key)
             GROUP BY fv.upstream_key ORDER BY min(fv.id) LIMIT $2

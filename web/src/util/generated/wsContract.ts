@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'ca5b1b32cf72c9aee273d27d8bdf04b0b36a5193e3f4afb0ef175542e618dfae'
+export const WS_CONTRACT_HASH = '93a722def868027fc5aad3e0458217949e7f9961cf508bfdecd946f28973e094'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'f7e08294f229c70da074b221009131ba9d3d89e059cd84f8fa3120fd9387ace8'
+export const WS_MODELS_HASH = '9ee6f08fa35a6f5329b6629affe1e8b3c68f0bf961033218144892bc2752ecfe'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2304,6 +2304,25 @@ export interface WsModels {
     max_remote_index_age_seconds: number | null
   }
   /**
+   * What is known before a file is uploaded over a name (ops::replace::toJson).
+   */
+  'ReplaceCheck': {
+    name: string
+    there: 'nothing' | 'file' | 'folder' | 'other'
+    content_version: string | null
+    size_bytes: number | null
+    stored_at: number | null
+    modified_at: number | null
+    may_replace: boolean
+    refusal: string | null
+    comparable: boolean
+    same: 'now' | 'earlier' | null
+    same_since: number | null
+    too_large: boolean
+    older: boolean
+    free_name: string | null
+  }
+  /**
    * sync.replicas.* (design/cloud/mirrors.md).
    */
   'ReplicasConfig': { experimental: boolean }
@@ -3402,6 +3421,8 @@ export interface WsModels {
     cause: 'deleted' | 'replaced' | 'sync'
     seconds_left: number | null
     name_in_use: boolean
+    earlier_content: boolean
+    file: string | null
     content: 'here' | 'bucket' | 'archived' | 'managed'
     bucket: string | null
     cost: string | null
@@ -3438,7 +3459,14 @@ export interface WsModels {
    * What trash.restore did (ops::trash::toJson(RestoreReport)).
    */
   'TrashRestoreResult': {
-    files: { id: number; path: string; restored_to: string | null; archived: string | null; error: string | null }[]
+    files: {
+      id: number
+      path: string
+      restored_to: string | null
+      in_place: boolean
+      archived: string | null
+      error: string | null
+    }[]
     restored: number
     failed: number
     left: number[]
@@ -6900,6 +6928,46 @@ export interface WsContract {
   'fs.metadata': {
     payload: { vault_id: number; path?: string } | { vault_id?: number | null; path?: string }
     response: { vault: string; path: string; entry: WsModels['FsEntryBase'] } | { path: string; entry: WsModels['ShareEntry'] }
+  }
+  /**
+   * Whether the caller is asked before an upload of theirs replaces a file (fs.replace.check `ask`).
+   */
+  'fs.replace.ask.get': {
+    payload: Record<string, never>
+    response: { ask: boolean }
+  }
+  /**
+   * The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and
+   * vault. Without the question the replaced content still goes to the trash; where it can't (the vault has
+   * none, or the file is too large for it), fs.replace.check still says to ask.
+   */
+  'fs.replace.ask.set': {
+    payload: { ask: boolean }
+    response: { ask: boolean }
+  }
+  /**
+   * Before files are uploaded into a folder: which names are taken, whether the caller may replace what is
+   * there, and what is known of both contents, so that a person can be asked once whether to replace it, keep
+   * both or leave it. Nothing changes. Where `comparable` is true, ask again with the file's digest: `same`
+   * then says that its content is what is there now, or was there earlier. Replace with if_match:
+   * content_version (and confirmed: true, when a person was asked) in POST /upload/sessions; keep both with
+   * free_name.
+   */
+  'fs.replace.check': {
+    payload: {
+      vault_id: number
+      path: string
+      files: { name: string; size_bytes: number; modified_at?: number | null; digest?: string | null }[]
+    }
+    response: {
+      files: WsModels['ReplaceCheck'][]
+      kept: 'version' | 'trash' | 'nothing'
+      kept_seconds: number
+      low_space: boolean
+      ask: boolean
+      asks: boolean
+      may_keep_versions: boolean
+    }
   }
   /**
    * Find a vault's files and folders by name: every word of the query must be in the name, whatever the case.
@@ -12863,10 +12931,11 @@ export interface WsContract {
    * file whose name is in use comes back beside it. Needs Write at each old path (Touch for the folders).
    * Content that only a bucket has is downloaded first, except where files may stay in the bucket. What goes
    * wrong with one file is in its line. After 20 seconds no further file is begun: ask again with the ids in
-   * `left`. Refused (read_only) on a vault held here as another server's copy.
+   * `left`. Refused (read_only) on a vault held here as another server's copy. in_place puts replaced content
+   * back into its file instead (Overwrite there); what the file holds now goes to the trash.
    */
   'trash.restore': {
-    payload: { vault_id: number; ids: number[] }
+    payload: { vault_id: number; ids: number[]; in_place?: boolean }
     response: { result: WsModels['TrashRestoreResult'] }
   }
   /**
@@ -13916,6 +13985,9 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'fs.local.job.stop',
   'fs.local.status',
   'fs.metadata',
+  'fs.replace.ask.get',
+  'fs.replace.ask.set',
+  'fs.replace.check',
   'fs.search',
   'fs.upload.cancel',
   'fs.upload.finish',
@@ -14482,6 +14554,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'fs.keep.set': 180000,
   'fs.list': 30000,
   'fs.local.status': 180000,
+  'fs.replace.check': 60000,
   'fs.search': 30000,
   'fs.upload.finish': 180000,
   'fs.upload.start': 30000,

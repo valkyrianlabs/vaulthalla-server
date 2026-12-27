@@ -31,14 +31,16 @@ target: it is published history, extended only by `vlr prepare`. Tags are `vX.Y.
 ## Cutting a release
 
 ```bash
-tools/dev/release-compile.sh    # on a Linux box: the package's -O3 -Werror compile, which no other build does
+tools/dev/release-compile.sh    # on a Linux box: the package's -O3 -Werror compile of everything
 vlr status                      # version, phase, staged-doc state, release title
 vlr cut 1.8.0 --push            # explicit version (VERSION already 1.8.0, never released)
 vlr cut patch|minor|major --push
 ```
 
 Compile first: v1.41.0 was tagged without it, failed on a warning that GCC gives only at -O3, and was never published
-(1.41.1 took its place). A pushed tag is never moved: a fix gets the next patch version.
+(1.41.1 took its place). A pushed tag is never moved: a fix gets the next patch version. PR CI runs the same script
+with `--changed HEAD^1`: only the units that hold a changed `.cpp`, or the `.cpp` of a changed header. A warning that a
+header causes in another unit still shows only in the full compile, so run it before a release all the same.
 
 `vlr cut` runs `release.toml` `test_command` (`bash tools/dev/verify.sh release packaging lifecycle shell`), bumps
 (when given a part), commits `chore(release): vX.Y.Z`, tags, and with `--push` pushes `main` + the tag; the tag push
@@ -64,7 +66,9 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
 ## GitHub workflows
 
 - **Build modes (2026-10-04):** the PR gate compiles and runs the C++ suite at **-O0** (`buildtype=debug`, the meson
-  default) with `-Werror`; release packages are the only **-O3** build (`debian/rules`: `optimization=3`,
+  default) with `-Werror`, then compiles the changed units once more as the package does (`release-compile.sh --changed`,
+  a minute or two on the heavy runner; everything would be about eight for every push of every PR); release packages are
+  the only full **-O3** build (`debian/rules`: `optimization=3`,
   `-Dwerror=true`, `hardening=+all`, dpkg's `-O2` stripped, no LTO). A release never rebuilds or reruns the suite;
   `tools/dev/check_build_flags.py` checks the package's compile lines (-O3, hardening, -Werror, no diagnostics).
   1.8.x packages shipped -O0 and unhardened: a `cpp_args` default_option made meson drop dpkg-buildflags.
