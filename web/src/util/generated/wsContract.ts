@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '01011df959b5b1bb911b5e56357bacc51adbd9d3d12cd9ac08dc8e5ad99eb5d3'
+export const WS_CONTRACT_HASH = 'e1c72050931551c2502a083b5a6b9871048692d72d3bd28f475d76d2dd40af0c'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = 'dbe98a12f195f096049bcb951fb30161ec6eaf959bb73207c0e2128f5a4bef67'
@@ -6934,7 +6934,7 @@ export interface WsContract {
    */
   'fs.replace.ask.get': {
     payload: Record<string, never>
-    response: { ask: boolean }
+    response: { ask: boolean; vaults: { vault_id: number; vault_name: string }[] }
   }
   /**
    * The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and

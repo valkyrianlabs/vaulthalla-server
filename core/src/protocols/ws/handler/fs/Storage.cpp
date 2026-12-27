@@ -367,7 +367,10 @@ json Storage::checkReplace(const json& payload, const std::shared_ptr<Session>& 
 }
 
 json Storage::replaceAsk(const json&, const std::shared_ptr<Session>& session) {
-    return {{"ask", vh::ops::replace::asks(session ? session->user : nullptr)}};
+    const auto user = session ? session->user : nullptr;
+    auto vaults = json::array();
+    for (const auto& v : vh::ops::replace::unaskedIn(user)) vaults.push_back({{"vault_id", v.vault_id}, {"vault_name", v.vault_name}});
+    return {{"ask", vh::ops::replace::asks(user)}, {"vaults", std::move(vaults)}};
 }
 
 json Storage::setReplaceAsk(const json& payload, const std::shared_ptr<Session>& session) try {

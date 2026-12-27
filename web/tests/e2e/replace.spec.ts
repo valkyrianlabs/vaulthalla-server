@@ -40,6 +40,7 @@ type Asked = { name: string; size_bytes: number; modified_at?: number | null; di
 const TRASH = { kept: 'trash', kept_seconds: DAY, low_space: false, ask: true, asks: true, may_keep_versions: true }
 const server = (files: Record<string, Stored>, kept: Record<string, unknown> = TRASH) => {
   let ask = Boolean(kept.asks)
+  let unasked: { vault_id: number; vault_name: string }[] = []
   const check = (asked: Asked) => {
     const there = files[asked.name]
     const base = {
@@ -77,10 +78,14 @@ const server = (files: Record<string, Stored>, kept: Record<string, unknown> = T
       case 'fs.replace.check':
         return { data: { files: (frame.payload?.files as Asked[]).map(check), ...kept } }
       case 'fs.replace.ask.get':
-        return { data: { ask } }
+        return { data: { ask, vaults: unasked } }
       case 'fs.replace.ask.set':
-        ask = Boolean(frame.payload?.ask)
-        return { data: { ask } }
+        if (frame.payload?.vault_id) unasked = frame.payload.ask ? [] : [{ vault_id: Number(frame.payload.vault_id), vault_name: 'Family' }]
+        else {
+          ask = Boolean(frame.payload?.ask)
+          if (ask) unasked = []
+        }
+        return { data: { ask: Boolean(frame.payload?.ask) } }
       case 'vault.recovery.update':
         kept = { ...kept, kept: 'version', may_keep_versions: false }
         return { data: { status: { vault_id: 5 } } }
@@ -253,6 +258,14 @@ test('a vault without a trash warns that the file is gone for good', async ({ pa
   await dialog(page).getByRole('button', { name: 'Replace and don’t ask me again in this vault' }).click()
   await uploaded(page)
   expect(sent.filter(f => f.command === 'fs.replace.ask.set').map(f => f.payload)).toEqual([{ ask: false, vault_id: 5 }])
+  await page.goto('/account')
+  const vaults = page.getByTestId('unasked-vaults')
+  await expect(vaults).toContainText('Family')
+  await vaults.scrollIntoViewIfNeeded()
+  await shot(page, '19-account-unasked')
+  await vaults.getByRole('button', { name: 'Ask me again in Family' }).click()
+  await expect(vaults).toHaveCount(0)
+  expect(sent.filter(f => f.command === 'fs.replace.ask.set').at(-1)?.payload).toEqual({ ask: true, vault_id: 5 })
 })
 
 test('Replace and don’t ask me again replaces, and is remembered; the account can switch it back on', async ({ page }) => {

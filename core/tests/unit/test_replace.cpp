@@ -290,7 +290,27 @@ TEST_F(ReplaceTest, WhoSaysItForAVaultTooIsNeverAskedThere) {
     EXPECT_EQ(send({{"ask", false}, {"vault_id", other->vault->id}})["ask"], false);
     EXPECT_FALSE(asks(other));
     EXPECT_NO_THROW(ops::replace::setAsksIn(superUser, 4'000'000, false)) << "nothing is told of vaults that aren't there";
+    const auto listed = [](const test_buckets::UserPtr& user = superUser) {
+        const auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
+        session->user = user;
+        std::set<uint32_t> out;
+        for (const auto& v : protocols::ws::handler::fs::Storage::replaceAsk({}, session)["vaults"]) {
+            EXPECT_FALSE(v["vault_name"].get<std::string>().empty());
+            out.insert(v["vault_id"].get<uint32_t>());
+        }
+        return out;
+    };
+    EXPECT_EQ(listed(), (std::set{id, other->vault->id}));
+    const auto outsider = stranger();
+    ops::replace::setAsksIn(outsider, id, false);
+    EXPECT_TRUE(listed(outsider).empty()) << "no names of vaults they can't open";
+    (void)ops::trash::setKeep(superUser, id, 3600, true);
+    EXPECT_FALSE(asks(engine)) << "the trash keeps it again: the general choice applies";
+    EXPECT_TRUE(listed().contains(id)) << "and this one waits";
+    (void)ops::trash::setKeep(superUser, id, 0, true);
+    EXPECT_FALSE(asks(engine));
     ops::replace::setAsksIn(superUser, id, true);
+    EXPECT_FALSE(listed().contains(id));
     EXPECT_TRUE(asks(engine));
     ops::replace::setAsks(superUser, true);
     ops::replace::setAsks(superUser, false);

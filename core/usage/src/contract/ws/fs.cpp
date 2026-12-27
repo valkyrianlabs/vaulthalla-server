@@ -192,7 +192,10 @@ std::vector<WsCommandUsage> fsCommands() {
         .command = "fs.replace.ask.get",
         .description = "Whether the caller is asked before an upload of theirs replaces a file (fs.replace.check `ask`).",
         .payload = {},
-        .response = {boolean("ask")},
+        .response = {boolean("ask"),
+                     objectArray("vaults", "", {uinteger("vault_id"), str("vault_name")})
+                         .desc("Where the caller isn't asked even if the trash can't keep what is replaced (fs.replace.ask.set with "
+                               "a vault_id), of the vaults they can open, by name.")},
         .refusal_codes = {"unauthorized", "denied"},
         .client_timeout = kDefaultTimeout,
     });
