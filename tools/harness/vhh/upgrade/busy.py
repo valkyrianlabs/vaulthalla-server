@@ -52,12 +52,6 @@ def lost_objects(before: dict, after: dict, deleted: dict[str, str | bool]) -> l
     return out
 
 
-def sends_new_files(v: plan.Vault, new_migrations: list[str]) -> bool:
-    """Whether a file written on the server reaches the bucket. A `mirror` sent it only with keep_local until migration 211,
-    which makes both sides hold everything."""
-    return v.strategy != "mirror" or v.policy == "keep_local" or any(m.startswith("211_") for m in new_migrations)
-
-
 def in_the_middle(r) -> None:
     w: World = r.thaw(SERVER)
     s = w.servers[SERVER]
@@ -69,7 +63,8 @@ def in_the_middle(r) -> None:
                            for k in range(DOWN)] for v in fetches}
     large = [v for v in combos if v.policy == "keep_local"]
     pending = trouble.new_migrations(r)
-    never_sent = {(v.bucket, f"/drift/busy {k}.bin") for v in combos for k in range(UP) if not sends_new_files(v, pending)}
+    never_sent = {(v.bucket, f"/drift/busy {k}.bin") for v in combos for k in range(UP)
+                  if not trouble.sends_new_files(v, pending)}
     up = len(combos) * UP + len(large) - len(never_sent)
     total = up + sum(map(len, want_down.values()))
     r.provider.pace(round(total * FAST), SLOW)

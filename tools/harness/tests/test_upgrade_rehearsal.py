@@ -416,9 +416,22 @@ class InTheMiddleOfASync(unittest.TestCase):
 
     def test_which_mirrors_send_what_is_new(self):
         def sends(strategy: str, policy: str, *new: str) -> bool:
-            return busy.sends_new_files(plan.Vault("s", "v", strategy=strategy, policy=policy), list(new))
+            return trouble.sends_new_files(plan.Vault("s", "v", strategy=strategy, policy=policy), list(new))
         self.assertTrue(sends("cache", "ask") and sends("mirror", "keep_local") and sends("mirror", "ask", "211_hybrid.sql"))
         self.assertFalse(sends("mirror", "ask", "209_trash_keeps.sql"))
+
+
+class ADayUnderAPolicy(unittest.TestCase):
+    def test_what_keep_remote_undid_is_not_expected_back(self):
+        day = {p: {"kind": "f", "size": 3333, "sha256": p} for p in ("/new", "/changed", "/other")}
+        did = {"new": "/new", "changed": "/changed"}
+        same = {p: dict(x) for p, x in day.items()}
+        self.assertEqual(judge.undone_by_policy(same, day, did), set())
+        self.assertEqual(same, day)
+        seen = {"/changed": {"kind": "f", "size": 5, "sha256": "before"}, "/other": {"sha256": "damaged"}}
+        self.assertEqual(judge.undone_by_policy(day, seen, did), {"changed", "new"})
+        self.assertEqual(day["/changed"], {"kind": "f", "size": 5, "sha256": "before"})
+        self.assertEqual((sorted(day), day["/other"]["sha256"]), (["/changed", "/other"], "/other"))
 
 
 class TheAgent(unittest.TestCase):

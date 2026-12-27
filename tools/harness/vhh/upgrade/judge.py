@@ -162,6 +162,23 @@ def compare_objects(before: dict, after: dict, *, only: set[str] | None = None,
     return out
 
 
+def undone_by_policy(day: dict, seen: dict, did: dict[str, str]) -> set[str]:
+    """`keep_remote` puts the bucket's content back over a change made on the server, and a mirror with it removes what is
+    new there, upgrade or not. Takes that over into `day`, one vault's planned files, from the record `seen` at the day's
+    end. Returns which of the changed and the new file that was."""
+    out = set()
+    for what in ("changed", "new"):
+        path, now = did[what], seen.get(did[what])
+        if now is not None and now.get("sha256") == day[path]["sha256"]:
+            continue
+        out.add(what)
+        if now is None:
+            del day[path]
+        else:
+            day[path] = {**day[path], "sha256": now.get("sha256"), "size": now.get("size")}
+    return out
+
+
 def after_a_late_restore(layout: str, did: dict[str, str], day: dict, files: dict, held: dict,
                          now: dict) -> tuple[dict[str, str], list[str]]:
     """One vault after a server went back to a backup older than its bucket. `did` is the day's work since the backup,

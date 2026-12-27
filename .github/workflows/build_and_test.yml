@@ -91,8 +91,8 @@ jobs:
       - uses: ./.github/actions/runner
         with:
           test: 'true'
-      # GCC looks for some warnings only at -O3, the package's level. Only the units with changed files (a minute, up to
-      # four): the whole library takes about eight on this runner, which every repository's heavy jobs share.
+      # GCC looks for some warnings only at -O3, the package's level. Only the units with changed files (a minute or two,
+      # up to seven): everything takes 14 on this runner, which every repository's heavy jobs share.
       - name: Compile what changed as the release package does
         run: bash tools/dev/release-compile.sh --changed HEAD^1
       # The docs' source-bound reference tables (docs/facts.toml) against the usage registry this build wrote

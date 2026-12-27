@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from vhh.upgrade import features, judge, record, world
+from vhh.upgrade import features, judge, plan, record, world
 from vhh.upgrade.machines import OWNER, MachineError, Server
 from vhh.upgrade.world import MIGRATIONS, STATE, World
 
@@ -93,6 +93,12 @@ END $f$;
 CREATE EVENT TRIGGER vhh_hold ON ddl_command_start EXECUTE FUNCTION public.vhh_hold();
 """
 RELEASE = "DROP EVENT TRIGGER IF EXISTS vhh_hold; DROP FUNCTION IF EXISTS public.vhh_hold();"
+
+
+def sends_new_files(v: plan.Vault, new_migrations: list[str]) -> bool:
+    """Whether a file written on the server reaches the bucket. A `mirror` sent it only with keep_local until migration 211,
+    which makes both sides hold everything."""
+    return v.strategy != "mirror" or v.policy == "keep_local" or any(m.startswith("211_") for m in new_migrations)
 
 
 def killed_in(r, w: World, n: int, name: str) -> None:
@@ -316,6 +322,17 @@ def restored(r) -> None:
     for _ in range(3):
         world.sync_all(w, SERVER, combos)
     day, held = r.expected(w, SERVER), r.provider.inventory()
+    seen = record.files(w, SERVER, keys=[v.key() for v in combos])
+    undone = {v.key(): judge.undone_by_policy(day[v.key()], seen[v.key()], did[v.key()]) for v in combos}
+    r.same("only keep_remote undoes a change made on the server", [
+        f"{v.name}: {sorted(undone[v.key()])}" for v in combos
+        if undone[v.key()] - (set() if v.policy != "keep_remote" else {"changed", *(["new"] * (v.strategy == "mirror"))})])
+    pending = new_migrations(r)
+    unsent = {v.key() + p for v in combos if not sends_new_files(v, pending) for p in (did[v.key()]["new"], "/late")}
+
+    def never_sent(finding: str) -> str | None:
+        return "a mirror without keep_local never sent the new file, so no bucket has it" if (
+            finding.split(": ")[0] in unsent) else None
     r.check("the server keeps its own list of what it published", bool(list(s.path(OWN_LIST).glob("*"))))
     restore(r, s, kept, before_start=PAUSE, new_hardware=True)
 
@@ -351,8 +368,9 @@ def restored(r) -> None:
             set(plans) == {v.name for v in sealed} and all(plans.values()) and not report["started"]
             and not report["second_server"] and not report["unasked"], str(report)[:600])
     r.same("it counts the day's work: one file new, one changed, one deleted, one moved", [
-        f"{name}: {p}" for name, p in plans.items()
-        if [p.get(k) for k in ("files_new", "files_changed", "files_deleted", "moved")] != [1, 1, 1, 1]])
+        f"{v.name}: {plans[v.name]}" for v in sealed
+        if [plans[v.name].get(k) for k in ("files_new", "files_changed", "files_deleted", "moved")] != [
+            int("new" not in undone[v.key()]), int("changed" not in undone[v.key()]), 1, 1]])
     r.same("the report writes nothing", writes(mark, sealed_buckets))
     s.vh("vault", "remote", "catch-up", "all", "--confirm", "all")
     for _ in range(2):
@@ -361,7 +379,7 @@ def restored(r) -> None:
     r.check("and nothing waits any more", waits() == 0, f"{waits()} bucket(s)")
     keys = [v.key() for v in sealed]
     r.same("and hold exactly what they held at the end of the day", judge.against_plan(
-        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)))
+        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)), allow=never_sent)
 
     # Clear vaults: the documented detour over cache + ask, then their own settings again.
     for v in clear:
@@ -386,7 +404,7 @@ def restored(r) -> None:
     r.same("what reached a bucket after the backup is still current there or on the server", lost)
     r.same("a clear vault holds the day's files, and what was deleted since is back", [
         f for f in judge.against_plan({v.key(): day[v.key()] for v in clear}, {v.key(): files[v.key()] for v in clear})
-        if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))])
+        if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))], allow=never_sent)
 
     # The same backup again, on the machine that published the newer state: its list outlived the database.
     restore(r, s, kept, before_start=PAUSE)
@@ -397,7 +415,7 @@ def restored(r) -> None:
     r.check("nobody is asked anything", waits() == 0, f"{waits()} bucket(s)")
     world.sync_all(w, SERVER, sealed)
     r.same("and holds the day's work again", judge.against_plan(
-        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)))
+        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)), allow=never_sent)
     r.same("still no version of any object is destroyed", [f for f in judge.compare_objects(
         held, r.provider.inventory(), only=sealed_buckets, bookkeeping=False) if "gone" in f])
 

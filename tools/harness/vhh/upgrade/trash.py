@@ -176,6 +176,7 @@ def over_an_upgrade(r) -> None:
             raise MachineError(f"{v.bucket} has no object {key} for {path}")
         r.provider.delete(v.bucket, key)
     objects, mark = r.provider.inventory(), r.provider.mark()
+    taken = {f"{v.bucket}/{object_key(v, chosen[v.key()]['lost'], uid[v.name, chosen[v.key()]['lost']])}" for v in combos}
 
     r.upgrade(w, SERVER)
     want[local.name, chosen[local.key()]["back"]] = want[local.name, chosen[local.key()]["out"]] = "over"
@@ -194,7 +195,10 @@ def over_an_upgrade(r) -> None:
     replaced = {f"{v.bucket}/drift/both {k}.txt" for v in in_use for k in range(2)}
 
     def in_its_place(finding: str) -> str | None:
-        return "another file has the name by now, and was sent" if finding.split(": ")[0] in replaced else None
+        name, what = finding.split(": ", 1)
+        if name in taken and what == "deleted (delete marker)":
+            return "the drill had taken it away, and the server deletes it once more"
+        return "another file has the name by now, and was sent" if name in replaced else None
     r.same("and its object with it: every other one is there, the same version",
            judge.compare_objects(objects, r.provider.inventory(), bookkeeping=False), allow=in_its_place)
     as_planned("no deleted file is back in its folder, and every other file is as it was")
@@ -210,6 +214,16 @@ def over_an_upgrade(r) -> None:
     r.same("each is listed with the full time from the upgrade on", left(DAY - 3600, DAY))
     s.vh("trash", "server", "--keep", "2h", "--yes")
     r.same("a shorter time set for the server counts at once", left(KEEP - 3600, KEEP))
+
+    def compared_again(finding: str) -> str | None:
+        """Where objects have their files' names, a file that is back is a new one to the sync. Of an object somebody else
+        put there it has no hash, so it compares the two sides once more: one transfer of the same content."""
+        for v in combos:
+            old, new = chosen[v.key()]["back"], chosen[v.key()]["new back"]
+            if v.layout == "transparent" and (finding.startswith(f"PutObject {v.bucket}{old} ")
+                                              or finding.startswith(f"{v.key()}{new}: mtime was ")):
+                return "somebody else's object, transferred once more with the same content"
+        return None
 
     # Back out of the trash.
     mark, back = r.provider.mark(), {}
@@ -239,7 +253,7 @@ def over_an_upgrade(r) -> None:
     want.update({(v.name, "/drift/both 0.txt"): "over" for v in in_use})
     r.same("and nothing is sent for one that has its own name", [
         x for x in judge.unasked_transfers(r.provider.since(mark), {b for v in cloud for b in buckets(w, v)})
-        if not x.startswith("GetObject") and "(restored)" not in x])
+        if not x.startswith(("GetObject", "RestoreObject vhh-tiers/")) and "(restored)" not in x], allow=compared_again)
 
     # Deleted on the new release: everything a file was comes back.
     before = files()
@@ -254,7 +268,7 @@ def over_an_upgrade(r) -> None:
     now = files()
     r.same("and comes back with its content, times, mode and owner", judge.compare_files(
         {k: {p: before[k][p] for key, p in said if key == k} for k in keys},
-        {k: {p: x for p, x in now[k].items() if (k, p) in said} for k in keys}, unread=unread))
+        {k: {p: x for p, x in now[k].items() if (k, p) in said} for k in keys}, unread=unread), allow=compared_again)
     sync()
     stands("a file that is back has left the trash", new_back="over")
 

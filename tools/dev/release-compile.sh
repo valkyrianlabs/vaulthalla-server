@@ -5,7 +5,7 @@
 #
 # Usage: tools/dev/release-compile.sh [--changed BASE] [build dir, default build-o3]
 #   --changed BASE   only the units that hold a source file changed since the commit BASE, or the source file of a changed
-#                    header (PR CI, about a minute); everything when debian/rules or this script changed. What a header
+#                    header (PR CI, a minute or two); everything when debian/rules or this script changed. What a header
 #                    does to other units only the full compile shows.
 #   VH_BUILD_JOBS=<n> sets the compile jobs.
 set -euo pipefail
