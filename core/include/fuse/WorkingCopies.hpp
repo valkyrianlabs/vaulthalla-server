@@ -217,6 +217,10 @@ public:
     // local copy (vault::local_space), which would free no space while the bytes are held open and would turn the
     // next read into a download. Registry lock only, like isOpen.
     [[nodiscard]] bool isStreaming(uint64_t ino) const;
+    // Gives a live cached entry the content fields of `stored` (size, generation, hash, type, date, author). Under the
+    // registry lock, because an open copies the entry under it and must never see half of the change. Call it with the
+    // file's content lock held, like every change of content.
+    void updateLiveEntry(fs::model::File& live, const fs::model::File& stored) const;
     // Read streams open right now (handles that have not joined a working copy).
     [[nodiscard]] std::size_t streamCount() const;
 

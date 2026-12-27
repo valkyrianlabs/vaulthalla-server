@@ -622,8 +622,8 @@ Node.key_status_any = _key_status_any
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="vhh drill", description=__doc__.split("\n\n")[0])
-    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages"))
-    ap.add_argument("--build", required=True)
+    ap.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "upgrade"))
+    ap.add_argument("--build", required=True, help="a Meson build directory; for upgrade: the folder with the new .deb files")
     ap.add_argument("--files", type=int, default=2000)
     ap.add_argument("--s3", choices=("fake", "r2"), default="fake")
     ap.add_argument("--no-negative", action="store_true")
@@ -631,10 +631,28 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--keep", action="store_true", help="keep the drill's private directory (kits, exports)")
     ap.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")
     ap.add_argument("--out")
+    ap.add_argument("--from", dest="old", help="drill upgrade: the released version to start from, e.g. 1.43.0")
+    ap.add_argument("--packages", help="drill upgrade: folder with <version>/ and common/ .deb files")
+    ap.add_argument("--scale", type=float, default=1.0, help="drill upgrade: share of the real number of files (1 = all)")
+    ap.add_argument("--stages", help="drill upgrade: comma-separated; default all")
+    ap.add_argument("--worlds", help="drill upgrade: keep the seeded worlds in this folder and use them again")
     a = ap.parse_args(argv)
     if os.geteuid() != 0:
         print("vhh drill: needs root (private daemon instances): use sudo", file=sys.stderr)
         return 2
+    if a.kind == "upgrade":
+        from vhh import drill_upgrade
+        stages = a.stages.split(",") if a.stages else list(drill_upgrade.STAGES)
+        if not a.old or set(stages) - set(drill_upgrade.STAGES):
+            print(f"vhh drill upgrade: needs --from <version>; stages are {', '.join(drill_upgrade.STAGES)}", file=sys.stderr)
+            return 2
+        ok, summary = drill_upgrade.run(old=a.old, build=Path(a.build).resolve(), scale=a.scale, stages=stages, keep=a.keep,
+                                        packages=Path(a.packages).resolve() if a.packages else drill_upgrade.PACKAGES,
+                                        worlds=Path(a.worlds).resolve() if a.worlds else None,
+                                        out=Path(a.out).resolve() if a.out else None)
+        print(f"vhh drill upgrade: {'PASS' if ok else 'FAIL'}: {sum(c['ok'] for c in summary['checks'])}/"
+              f"{len(summary['checks'])} checks in {summary['seconds']} s; report {summary['report']}")
+        return 0 if ok else 1
     if a.kind == "peers":
         from vhh import drill_peers
         ok, summary = drill_peers.run(Path(a.build).resolve(), keep=a.keep, out=Path(a.out) if a.out else None)

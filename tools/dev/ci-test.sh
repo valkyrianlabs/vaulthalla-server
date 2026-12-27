@@ -1,7 +1,7 @@
 #!/bin/bash
 # Runs the meson tests of an already built BUILDDIR the way CI does: vh_unit_tests split into N gtest shards that run
 # at the same time (GTEST_TOTAL_SHARDS / GTEST_SHARD_INDEX: every test case runs in exactly one shard), beside the
-# other meson tests. Fails if any shard or test fails; a failing shard's full output is printed. Nothing is skipped
+# other meson tests. Fails if any shard or test fails, and names the failed tests of a failing shard. Nothing is skipped
 # or filtered: the shards together run the same cases as one `meson test -C BUILDDIR`. Bash 3.2 compatible.
 #
 #   tools/dev/ci-test.sh [BUILDDIR] [SHARDS]       (defaults: build, $VH_TEST_SHARDS, else $VH_BUILD_JOBS, else 4)
@@ -40,6 +40,12 @@ while [ "$n" -lt "${#pids[@]}" ]; do
     status=1
     echo "=== ${names[$n]} FAILED ===" >&2
     cat "$logs/${names[$n]}.log" >&2
+    # meson prints only the last 100 lines of a long log, which the TPM simulator alone can fill: say which tests failed.
+    full="$dir/meson-logs/testlog-${names[$n]}.txt"
+    if [ -f "$full" ]; then
+      echo "=== ${names[$n]}: what failed, from the whole log ===" >&2
+      grep -aE -A8 ': Failure$|^\[  FAILED  \]|ERROR: AddressSanitizer|runtime error:' "$full" | head -n 200 >&2 || true
+    fi
   fi
   n=$((n + 1))
 done
