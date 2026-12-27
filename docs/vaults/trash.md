@@ -100,6 +100,9 @@ goes into the trash, and you are asked.
 
 Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
 
+Files that were changed in a bucket without Vaulthalla can wait here for a decision instead of a time. They are marked, and
+emptying the trash leaves them out. See [Smart Versioning](/vaults/sync#smart-versioning).
+
 ## How Long Files Stay
 
 `trash.keep` in `config.yaml` sets it for every vault: `24h` by default, or for example `2h`, `90m`, `7d` or `off`. A vault

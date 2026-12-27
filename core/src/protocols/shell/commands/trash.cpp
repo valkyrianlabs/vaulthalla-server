@@ -94,7 +94,7 @@ std::string format(const tr::Listing& l) {
     std::vector<std::string> notes;
     for (const auto& i : l.items) {
         table.add_row({std::to_string(i.id), vh::fs::ops::bytesToSize(i.size_bytes), vh::db::encoding::timestampToString(i.trashed_at),
-                       i.seconds_left ? timeText(*i.seconds_left) : "-",
+                       i.seconds_left ? timeText(*i.seconds_left) : i.undecided ? "you decide" : "-",
                        i.trashed_by.value_or(i.cause == "sync" ? "sync" : "-"), contentText(i, l.currency),
                        i.earlier_content ? "old content" : "file", i.path});
         for (const auto& c : i.conditions)
@@ -103,6 +103,9 @@ std::string format(const tr::Listing& l) {
     auto out = table.render() + fmt::format("{} in the trash, {}; {} on this server's disk", count(static_cast<int64_t>(l.files), "file"),
                                             vh::fs::ops::bytesToSize(l.bytes), vh::fs::ops::bytesToSize(l.here_bytes)) +
                (l.bucket_bytes ? ", " + vh::fs::ops::bytesToSize(l.bucket_bytes) + " in the vault's buckets" : "") + ".\n";
+    if (l.undecided_bytes)
+        out += fmt::format("{} of it were changed in a bucket without Vaulthalla, and stay until you decide or the room is needed: "
+                           "vh vault sync outside\n", vh::fs::ops::bytesToSize(l.undecided_bytes));
     if (l.next) out += fmt::format("More: --before {}\n", *l.next);
     if (!notes.empty()) {
         out += "Archived content can be read only after a restore in the bucket (vh fs restore, once the file is back):\n";
@@ -124,6 +127,9 @@ std::string format(const tr::Server& s) {
     out += fmt::format("Trash:  {} on this disk{}, {} in {}\n", size(s.here_bytes),
                        s.bucket_bytes ? ", " + size(s.bucket_bytes) + " in buckets" : "", count(static_cast<int64_t>(s.files), "file"),
                        count(static_cast<int64_t>(s.vaults.size()), "vault"));
+    if (s.undecided_bytes)
+        out += fmt::format("        {} of it wait for a decision (vh vault sync outside) and go when the room is needed\n",
+                           size(s.undecided_bytes));
     out += fmt::format("Keep:   {} (--keep), in vaults without a time of their own\n", s.keep);
     out += fmt::format("Limit:  {}{} (--max-size), all vaults together\n", s.max_size,
                        s.limit_bytes && s.max_size.ends_with('%') ? ", which is " + size(*s.limit_bytes) : "");
@@ -215,6 +221,8 @@ CommandResult empty(const CommandCall& call) {
                                  vh::fs::ops::bytesToSize(r.bytes) + ".\n"
                            : std::string("Nothing to delete.\n");
         if (r.kept) out += count(static_cast<int64_t>(r.kept), "file") + " stayed, as you may not delete them.\n";
+        if (r.undecided)
+            out += count(static_cast<int64_t>(r.undecided), "file") + " stayed, as nobody has decided about them: vh vault sync outside\n";
         return out;
     });
 }

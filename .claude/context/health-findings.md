@@ -42,6 +42,10 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   notifies): the rule for bucket vaults (`bucket-rule.md`, `addBucketFindings`): a bucket that isn't the one its vault knew, files
   that wait because of the rule, and files an upgraded mirror sends for the first time (told for a week). Test:
   `test_bucket_rule.cpp`.
+- **`system.storage.outside_changes`** (card `system.storage`, warning, notifies, remedy `/sync`): large changes made in a bucket without
+  Vaulthalla, those whose kept versions have an end, and those whose versions had to go (`sync::outside::pressing`,
+  `addOutsideChangesFinding`, `outside-changes.md`). Vault ids and counts, no file's name. The operator's email about it is
+  `sync::outside::tick`'s own. Test: `OutsideChangesTest.TheHealthOfTheServerNamesTheVaultButNoFile`.
 - **`system.storage.cloud_stays`** (card `system.storage`, warning, doesn't notify): hybrid vaults with files stored in the cloud
   that can't leave this disk for a reason that doesn't pass by itself, such as an archive tier nobody agreed to
   (`vault::local_space::Mover::stuck`, `addCloudStaysFinding`).

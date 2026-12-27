@@ -44,6 +44,8 @@ std::vector<WsModel> trashModels() {
              .nullable().desc("The disk with the vaults' files. null: it doesn't say."),
          uinteger("files"), uinteger("bytes"), uinteger("here_bytes").desc("What the trash takes of the disk, with that of "
                                                                                     "deleted vaults that can still be restored."),
+         uinteger("undecided_bytes").opt().desc("Of here_bytes, that of undecided files (TrashItem), which is freed as soon as the room "
+                                                "is needed. Absent before 1.44."),
          uinteger("bucket_bytes").desc("What it takes in all buckets, which bill it."),
          objectArray("vaults", "",
                      {uinteger("vault_id"), str("name"), uinteger("files"), uinteger("bytes"), uinteger("here_bytes"),
@@ -56,7 +58,9 @@ std::vector<WsModel> trashModels() {
         {uinteger("id"), str("path").desc("Where it was."), str("name"), uinteger("size_bytes"), str("trashed_at"),
          str("trashed_by").nullable().desc("The account's name. null: sync did it, or the account is gone."),
          str("cause").oneOf({"deleted", "replaced", "sync"}),
-         uinteger("seconds_left").nullable().desc("null: another server ends its time."),
+         uinteger("seconds_left").nullable().desc("null: another server ends its time, or it is undecided."),
+         boolean("undecided").opt().desc("It was changed in the bucket without Vaulthalla, and is kept until somebody decides "
+                                         "(sync.outside.*) or the room is needed. Absent before 1.44."),
          boolean("name_in_use").desc("Another file has its name now: it comes back beside it."),
          boolean("earlier_content").desc("Not a file, but what a file held until it was replaced."),
          str("file").nullable().desc("earlier_content: where that file is now, which can have it back (in_place)."),
@@ -70,6 +74,7 @@ std::vector<WsModel> trashModels() {
         "A vault's trash (ops::trash::toJson(Listing)).",
         {object("keep", "TrashKeep"), uinteger("files").desc("All that the caller may see and that match."), uinteger("bytes"),
          uinteger("here_bytes").desc("What the vault's trash takes of this server's disk."),
+         uinteger("undecided_bytes").opt().desc("Of here_bytes, that of undecided files. Absent before 1.44."),
          uinteger("bucket_bytes").desc("What it takes in the vault's buckets, which bill it."),
          objectArray("items", "TrashItem"), uinteger("next").nullable().desc("More: list again with this as before."),
          str("currency").nullable(), str("unpriced").nullable().desc("Why a cost isn't known.")}));
@@ -100,7 +105,8 @@ std::vector<WsModel> trashModels() {
 
     out.push_back(model("TrashEmptyResult",
         "What trash.empty did (ops::trash::toJson(EmptyReport)).",
-        {uinteger("files"), uinteger("bytes"), uinteger("kept").desc("With all: files the caller sees but may not delete.")}));
+        {uinteger("files"), uinteger("bytes"), uinteger("kept").desc("With all: files the caller sees but may not delete."),
+         uinteger("undecided").opt().desc("With all: files that stay, as nobody has decided about them. Absent before 1.44.")}));
 
     return out;
 }

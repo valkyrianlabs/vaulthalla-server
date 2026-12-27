@@ -19,19 +19,19 @@ class ObjectIdentity {
 public:
     // The live file with this object uid in this vault.
     [[nodiscard]] static std::shared_ptr<vh::fs::model::File> fileByUid(uint32_t vaultId,
-                                                                        const crypto::id::ObjectUid& uid);
+                                                                        const ::vh::crypto::id::ObjectUid& uid);
     // The uid of the content at a vault path: the live file there, else the most recently trashed file that was
     // there and is still in the trash.
-    [[nodiscard]] static std::optional<crypto::id::ObjectUid> uidAtPath(uint32_t vaultId,
+    [[nodiscard]] static std::optional<::vh::crypto::id::ObjectUid> uidAtPath(uint32_t vaultId,
                                                                         const std::filesystem::path& path);
     // Where a uid's file is: its live path, else the path it was trashed from (still in the trash), else the legacy
     // path the bucket layout migration (#373) re-sealed its history from.
     [[nodiscard]] static std::optional<std::filesystem::path> pathOfUid(uint32_t vaultId,
-                                                                       const crypto::id::ObjectUid& uid);
+                                                                       const ::vh::crypto::id::ObjectUid& uid);
     // The uids of files still in the vault trash (their objects stay until the trash is purged).
-    [[nodiscard]] static std::set<crypto::id::ObjectUid> trashedUids(uint32_t vaultId);
+    [[nodiscard]] static std::set<::vh::crypto::id::ObjectUid> trashedUids(uint32_t vaultId);
     // A live or trashed file of this vault has this uid.
-    [[nodiscard]] static bool known(uint32_t vaultId, const crypto::id::ObjectUid& uid);
+    [[nodiscard]] static bool known(uint32_t vaultId, const ::vh::crypto::id::ObjectUid& uid);
 };
 
 }

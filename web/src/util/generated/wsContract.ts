@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '1ec566f3f5ecbe65e38e5bc106bfbd5c71c3c9b5f4b2c3769432a1f3e905f8df'
+export const WS_CONTRACT_HASH = '6e3c9fe7d285d86b41bf21e2c92d3d7d8ab92ab35cb652c23ebf3c0c29577a26'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '74b3b549b9bde4e7b0a2091b4f8e2d334ce9f12946a0e50cd15d25830c6b2cf8'
+export const WS_MODELS_HASH = 'b99f9ee373ec6027a2c0d0b5cea09f131bcd1d18410d4e4211a5a026c5860c0d'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -45,6 +45,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'lockbox.v1',
   'packages.v1',
   'sync.bucket_rule',
+  'sync.outside',
   'sync.progress',
   'vaults.hybrid',
   'ws.envelope.optional_payload',
@@ -1592,6 +1593,65 @@ export interface WsModels {
     alerting: WsModels['OperatorEmailAlertingConfig']
     weekly_digest: WsModels['OperatorEmailDigestConfig']
     security_alerts: WsModels['OperatorEmailSecurityAlertsConfig']
+  }
+  /**
+   * What somebody changed in a vault's bucket without Vaulthalla, together: ops::outside::toJson. The figures
+   * are of the files nobody has decided about and that the caller may see.
+   */
+  'OutsideEvent': {
+    id: number
+    vault_id: number
+    vault_name: string
+    remote_id: number | null
+    remote_name: string
+    provider: string | null
+    bucket: string | null
+    started_at: number
+    last_at: number
+    files: number
+    changed: number
+    deleted: number
+    both: number
+    kept_files: number
+    kept_bytes: number
+    not_here: number
+    not_fetched: number
+    let_go: number
+    share: number | null
+    large: boolean
+    ends_at: number | null
+    held: boolean
+    limit_bytes: number
+    can_hold: boolean
+    may_decide: boolean
+  }
+  /**
+   * A page of an event's files: ops::outside::toJson(Files).
+   */
+  'OutsideFiles': {
+    total: number
+    offset: number
+    files: {
+      id: number
+      path: string
+      what: 'changed' | 'deleted' | 'both'
+      now: 'bucket' | 'server'
+      mine: { bytes: number; modified_at: number } | null
+      theirs: { bytes: number; modified_at: number } | null
+      state: 'kept' | 'not_here' | 'not_fetched' | 'let_go'
+      in_between: number
+    }[]
+  }
+  /**
+   * What sync.outside.decide did: ops::outside::toJson(Report).
+   */
+  'OutsideResult': {
+    files: number
+    back: number
+    no_version: number
+    failed: number
+    errors: { path: string; error: string }[]
+    left: number
   }
   /**
    * A package as the people who send it, or manage sharing in its vault, see it. Never carries its token
@@ -3484,7 +3544,7 @@ export interface WsModels {
   /**
    * What trash.empty did (ops::trash::toJson(EmptyReport)).
    */
-  'TrashEmptyResult': { files: number; bytes: number; kept: number }
+  'TrashEmptyResult': { files: number; bytes: number; kept: number; undecided?: number }
   /**
    * A file in the trash (ops::trash::toJson(Listing)).
    */
@@ -3497,6 +3557,7 @@ export interface WsModels {
     trashed_by: string | null
     cause: 'deleted' | 'replaced' | 'sync'
     seconds_left: number | null
+    undecided?: boolean
     name_in_use: boolean
     earlier_content: boolean
     file: string | null
@@ -3527,6 +3588,7 @@ export interface WsModels {
     files: number
     bytes: number
     here_bytes: number
+    undecided_bytes?: number
     bucket_bytes: number
     items: WsModels['TrashItem'][]
     next: number | null
@@ -3571,6 +3633,7 @@ export interface WsModels {
     files: number
     bytes: number
     here_bytes: number
+    undecided_bytes?: number
     bucket_bytes: number
     vaults: {
       vault_id: number
@@ -4958,7 +5021,12 @@ export interface WsModels {
    * vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are
    * config duration strings ("30s", "5m", "12h", "90d", "2w").
    */
-  'VaultsConfig': { retention_window: string; tpm_retention_window: string; s3: WsModels['VaultsS3Config'] }
+  'VaultsConfig': {
+    retention_window: string
+    tpm_retention_window: string
+    s3: WsModels['VaultsS3Config']
+    smart_versioning?: WsModels['VaultsSmartVersioningConfig']
+  }
   /**
    * vaults.s3.*: defaults for new S3/R2 vaults (Config.cpp to_json(VaultsS3Config)).
    */
@@ -4967,6 +5035,11 @@ export interface WsModels {
     default_remote_conflict_policy: string
     tpm_retention_window: string
   }
+  /**
+   * vaults.smart_versioning.*: what the server keeps of files changed in their buckets without Vaulthalla,
+   * until somebody decides (Config.cpp to_json(VaultsConfig)).
+   */
+  'VaultsSmartVersioningConfig': { limit_gb: number }
   /**
    * auth.webauthn.* (Config.cpp to_json(WebAuthnConfig), #355): the passkey relying party, explicit
    * configuration only (never derived from request headers). An empty rp_id means passkeys are unavailable.
@@ -13001,6 +13074,63 @@ export interface WsContract {
     }
   }
   /**
+   * Decide which version of an event's files stays. What a decision replaces, and what was kept and isn't
+   * needed any more, goes to the trash. Needs Overwrite on each file; the result has what went wrong per
+   * file, and those stay open. Works for about 20 seconds and in the order of ids: while result.left isn't 0,
+   * send it again, with only the last so many of ids. Audited sync.outside.decide.
+   */
+  'sync.outside.decide': {
+    payload: {
+      event_id: number
+      ids?: number[] | null
+      decision: 'keep' | 'mine' | 'theirs'
+      confirm?: boolean | null
+    }
+    response: { result: WsModels['OutsideResult'] }
+  }
+  /**
+   * The files of one event that nobody has decided about, by path.
+   */
+  'sync.outside.files': {
+    payload: { event_id: number; offset?: number | null; limit?: number | null }
+    response: {
+      total: number
+      offset: number
+      files: {
+        id: number
+        path: string
+        what: 'changed' | 'deleted' | 'both'
+        now: 'bucket' | 'server'
+        mine: { bytes: number; modified_at: number } | null
+        theirs: { bytes: number; modified_at: number } | null
+        state: 'kept' | 'not_here' | 'not_fetched' | 'let_go'
+        in_between: number
+      }[]
+    }
+  }
+  /**
+   * Keep what doesn't fit into this server's limit for such versions (OutsideEvent.ends_at) all the same,
+   * until somebody decides or the room is needed. Refused with outside_no_room while the disk is low. Audited
+   * sync.outside.hold.
+   */
+  'sync.outside.hold': {
+    payload: { event_id: number }
+    response: { event_id: number }
+  }
+  /**
+   * What was changed in buckets without Vaulthalla and waits for somebody's decision, the newest first, with
+   * what this server kept of it (smart versioning: vaults whose conflict policy is auto and that keep no
+   * versions). Of every vault, or one; files the caller may not see are left out.
+   */
+  'sync.outside.list': {
+    payload: { vault_id?: number | null }
+    response: {
+      now: number
+      events: WsModels['OutsideEvent'][]
+      often: { vault_id: number; vault_name: string; events: number }[]
+    }
+  }
+  /**
    * How much of a vault each of its buckets holds in its current content, what says so for each file (the
    * provider's list, its checksum, or only this server's records), and what is missing and why.
    */
@@ -14489,6 +14619,10 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'sync.conflicts.summary',
   'sync.hybrid.convert',
   'sync.hybrid.review',
+  'sync.outside.decide',
+  'sync.outside.files',
+  'sync.outside.hold',
+  'sync.outside.list',
   'sync.parity.get',
   'sync.parity.missing',
   'sync.progress.get',
@@ -14582,6 +14716,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   ],
   'storage.vault.update': [{ code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' }],
   'sync.hybrid.convert': [{ code: 'archived_only', accept_field: 'archived_ok' }],
+  'sync.outside.decide': [{ code: 'outside_upload', accept_field: 'confirm' }],
   'trash.empty': [{ code: 'trash_empty', accept_field: 'confirm' }],
   'trash.keep.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'trash.server.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
@@ -14776,6 +14911,9 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'sync.conflicts.resolve': 600000,
   'sync.hybrid.convert': 180000,
   'sync.hybrid.review': 180000,
+  'sync.outside.decide': 120000,
+  'sync.outside.files': 60000,
+  'sync.outside.list': 60000,
   'sync.parity.get': 60000,
   'sync.parity.missing': 60000,
   'trash.empty': 60000,

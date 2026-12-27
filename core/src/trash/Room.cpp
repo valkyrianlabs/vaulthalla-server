@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_set>
@@ -38,6 +39,12 @@ using Q = db::query::fs::Trash;
 std::mutex& oneAtATime() {
     static std::mutex m;
     return m;
+}
+
+// The rows whose content is being read back. Under oneAtATime.
+std::multiset<uint32_t>& reading() {
+    static std::multiset<uint32_t> s;
+    return s;
 }
 
 // What the trash of a vault (0: of all) takes, without asking the database for each file of a deleted folder: what it was a
@@ -90,7 +97,19 @@ struct Part {
 struct Reserve {
     std::vector<Part> parts;                    // in the order they go
     uintmax_t bytes{};
+    // Kept for a decision (sync/Outside.hpp), in the order it goes: never for the trash's own limits, which don't count it, but
+    // at once when somebody needs the room.
+    std::vector<Part> undecided;
+    uintmax_t undecided_bytes{};
     std::vector<Part> bySync;                   // what sync took away within kSyncWindow: only for a full disk
+
+    // For whoever needs room on the disk or in the quota.
+    [[nodiscard]] std::vector<Part> all() const {
+        auto out = parts;
+        out.insert(out.end(), undecided.begin(), undecided.end());
+        return out;
+    }
+    [[nodiscard]] uintmax_t allBytes() const { return bytes + undecided_bytes; }
 };
 
 // What of the trash can go early: of one vault, or of all.
@@ -103,7 +122,7 @@ Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> v
     std::map<uint32_t, Of> vaults;
     Reserve out;
     for (auto& held : Q::heldHere(vaultId)) {
-        if (held.shared) continue;   // a snapshot or an earlier version keeps the same bytes
+        if (held.shared || reading().contains(held.id)) continue;   // (shared: a snapshot or an earlier version keeps the same bytes)
         auto [it, added] = vaults.try_emplace(held.vault_id);
         if (added) {
             it->second.engine = held.vault_id == engine.vault->id ? engine.shared_from_this()
@@ -113,6 +132,11 @@ Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> v
             if (cloud && cloud->vault && held.role.empty()) it->second.inBucket = provenInBucket(*cloud, Q::waiting(held.vault_id));
         }
         const bool elsewhere = held.role == "mirror" || it->second.inBucket.contains(held.id);
+        if (held.outside) {
+            out.undecided_bytes += held.bytes;
+            out.undecided.push_back({std::move(held), elsewhere});
+            continue;
+        }
         if (held.in_sync_window) {
             out.bySync.push_back({std::move(held), elsewhere});
             continue;
@@ -121,6 +145,10 @@ Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> v
         out.parts.push_back({std::move(held), elsewhere});
     }
     std::ranges::stable_partition(out.parts, [](const Part& p) { return p.elsewhere; });
+    // Versions in between go first, the longest waiting before; then the events, the oldest before.
+    std::ranges::stable_sort(out.undecided, {}, [](const Part& p) {
+        return std::pair(!p.held.in_between, p.held.in_between ? uint64_t{0} : *p.held.outside);
+    });
     return out;
 }
 
@@ -172,17 +200,18 @@ uintmax_t release(const storage::Engine& engine, const std::optional<uint32_t> v
     auto free = freeNow();
     if (free >= needed) return free;
     const auto reserve = reserveOf(engine, vaultId);
-    if (free + reserve.bytes < needed) return free;
+    if (free + reserve.allBytes() < needed) return free;
+    const auto parts = reserve.all();
     if (!vaultId) {
         auto& coming = comings().write;
         const auto pending = stillComing(coming, free);
         if (free + pending >= needed) return free;
-        const auto freed = freeFirst(reserve.parts, needed - free - pending, Q::Why::Disk, "the disk was full").bytes;
+        const auto freed = freeFirst(parts, needed - free - pending, Q::Why::Disk, "the disk was full").bytes;
         coming = {.bytes = pending + freed, .before = free, .at = std::chrono::steady_clock::now()};
         return freeNow();
     }
     // A quota counts what is there, and shows at once what went.
-    for (std::span<const Part> rest(reserve.parts); free < needed && !rest.empty(); free = freeNow())
+    for (std::span<const Part> rest(parts); free < needed && !rest.empty(); free = freeNow())
         rest = rest.subspan(freeFirst(rest, needed - free, Q::Why::Room, "the vault's quota was used up").parts);
     return free;
 }
@@ -338,7 +367,7 @@ void keepWithinLimits(const storage::Engine& engine) noexcept {
         const auto pending = stillComing(coming, d->free);
         if (d->free + pending >= d->low_below) return;
         const auto reserve = reserveOf(engine, std::nullopt);
-        auto freed = freeFirst(reserve.parts, d->low_below - d->free - pending, Q::Why::Disk, "the disk was low").bytes;
+        auto freed = freeFirst(reserve.all(), d->low_below - d->free - pending, Q::Why::Disk, "the disk was low").bytes;
         // Nothing new can be written: what sync took away goes too, just enough that something can.
         if (const auto enough = d->kept_free + d->kept_free / 20 + 1, after = d->free + pending + freed; d->full() && after < enough)
             freed += freeFirst(reserve.bySync, enough - after, Q::Why::Disk, "the disk was full").bytes;
@@ -349,14 +378,25 @@ void keepWithinLimits(const storage::Engine& engine) noexcept {
     }
 }
 
+Reading::Reading(const uint32_t trashId) : id_(trashId) {
+    std::scoped_lock lock(room_detail::oneAtATime());
+    room_detail::reading().insert(id_);
+}
+
+Reading::~Reading() {
+    std::scoped_lock lock(room_detail::oneAtATime());
+    (void)room_detail::reading().extract(id_);
+}
+
 std::string whyNoRoomForSync(const storage::Engine& engine) {
     if (!engine.vault) return {};
     const auto d = disk();
     if (!d || !d->low()) return {};
     if (d->full())
         return "waiting for disk space: " + storage::disk::whyFull({.capacity = d->capacity, .free = d->free, .kept = d->kept_free});
+    std::scoped_lock lock(room_detail::oneAtATime());
     const auto reserve = room_detail::reserveOf(engine, std::nullopt);
-    if (!reserve.parts.empty() || reserve.bySync.empty()) return {};
+    if (!reserve.parts.empty() || !reserve.undecided.empty() || reserve.bySync.empty()) return {};
     return fmt::format("waiting for disk space: this server has {} free, and all that is left in the trash is what changes in "
                        "buckets replaced or removed here within the last day. It goes on when that day is over, or when there is "
                        "more space", vh::fs::ops::bytesToSize(d->free));
@@ -380,8 +420,9 @@ uintmax_t makeRoom(const storage::Engine& engine, const uintmax_t needed) {
 uintmax_t roomFor(const storage::Engine& engine, const uintmax_t needed) {
     const auto free = engine.freeSpace();
     if (free >= needed || !engine.vault || !engine.paths) return free;
+    std::scoped_lock lock(room_detail::oneAtATime());
     const auto with = [&](const uintmax_t left, const std::optional<uint32_t> vaultId) {
-        return left >= needed ? left : left + room_detail::reserveOf(engine, vaultId).bytes;
+        return left >= needed ? left : left + room_detail::reserveOf(engine, vaultId).allBytes();
     };
     return std::min(with(engine.quotaLeft(), engine.vault->id), with(engine.diskLeft(), std::nullopt));
 }
