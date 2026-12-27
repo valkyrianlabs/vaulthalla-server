@@ -489,6 +489,25 @@ TEST_F(MirrorReplicationLogDbTest, TrashOfSeveralBucketsIsPurgedOnceWhenTheLastB
     expectDigestHolds(engine);
 }
 
+// What a file held before it was replaced waits on this server only (files_trashed.content_of): the log has the file's
+// update and no word of the trash, neither when that content comes nor when it goes.
+TEST_F(MirrorReplicationLogDbTest, ReplacedContentInTheTrashIsNobodyElses) {
+    const auto engine = localVault();
+    write(engine, "/r.txt", "first");
+    Cursor cursor;
+    mirror(engine);
+    write(engine, "/r.txt", "second");
+    const auto of = "SELECT count(*) FROM files_trashed WHERE vault_id = " + std::to_string(vid(engine)) +
+                    " AND content_of IS NOT NULL AND deleted_at IS NULL";
+    ASSERT_EQ(db::Transactions::exec("rl kept", [&](pqxx::work& txn) { return txn.exec(of).one_field().as<int>(); }), 1);
+    EXPECT_EQ(drainLines(engine, cursor), (Lines{"upsert file r.txt"}));
+    db::Transactions::exec("rl gone", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed SET deleted_at = NOW() WHERE content_of IS NOT NULL AND vault_id = $1", pqxx::params{vid(engine)});
+    });
+    EXPECT_EQ(drainLines(engine, cursor), Lines{});
+    expectDigestHolds(engine);
+}
+
 // ---------------------------------------------------------------------------------------------------- ops and states
 
 TEST_F(MirrorReplicationLogDbTest, EveryOperationOnALocalVaultLogsItsOpAndACompleteState) {

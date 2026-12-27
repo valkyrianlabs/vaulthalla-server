@@ -31,6 +31,11 @@ const MfaPanel = dynamic(() => import('@/features/account/MfaPanel').then(m => m
   loading: () => <Panel title="Sign-in factors">{null}</Panel>,
 })
 
+const UploadsPanel = dynamic(() => import('@/features/account/UploadsPanel').then(m => m.UploadsPanel), {
+  ssr: false,
+  loading: () => <Panel title="Uploads">{null}</Panel>,
+})
+
 export function AccountPage() {
   const id = useSession(state => state.user?.id)
   const query = useWs('auth.user.get', { id: id ?? 0 }, { enabled: id !== undefined })
@@ -65,6 +70,7 @@ const Account = ({ user }: { user: UserRecord }) => {
           <PasswordPanel user={user} />
           <SessionsPanel />
         </section>
+        <UploadsPanel />
         <GroupsPanel user={user} self readOnly />
         <VaultAccessPanel user={user} />
       </div>

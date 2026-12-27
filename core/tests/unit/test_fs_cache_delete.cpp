@@ -17,6 +17,7 @@
 #include "protocols/s3/ObjectStore.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
+#include "vault/EncryptionManager.hpp"
 #include "vault/model/Vault.hpp"
 #include "identities/Manager.hpp"
 
@@ -396,6 +397,7 @@ TEST_F(FsCacheDeleteTest, CreateFileOverwriteWithEmptyBufferTruncatesExistingBac
     auto engine = std::make_shared<vh::storage::Engine>();
     engine->vault = vault;
     engine->paths = std::make_shared<vh::fs::model::Path>("/cache_vault", "cache_delete_vault");
+    engine->encryptionManager = std::make_shared<vh::vault::EncryptionManager>(ids.vaultId);
 
     const auto user = vh::identities::manager().user(ids.userId);
     ASSERT_TRUE(user);

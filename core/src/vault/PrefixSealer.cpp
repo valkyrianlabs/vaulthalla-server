@@ -155,6 +155,11 @@ std::string PrefixSealer::contentHash() const {
     return out;
 }
 
+std::shared_ptr<const facts::Facts> PrefixSealer::knownFacts() const {
+    if (!complete()) throw std::logic_error("The sealing is not complete");
+    return facts::known(*key_, binding_.generation, plain_.digest());
+}
+
 std::unique_ptr<PrefixSealer> PrefixSealer::begin(const Params& params) {
     if (params.plaintextSize == 0) throw std::invalid_argument("An empty file is not sealed");
     if (!params.binding.objectUid) throw std::invalid_argument("A new sealing names its object");
@@ -267,6 +272,7 @@ std::unique_ptr<PrefixSealer> PrefixSealer::resume(const Params& params, const u
                                      scratch.storage().first(sealedChunk.size() - vl::vaultfmt::vhf1::kTagSize)))
             throw storage::IntegrityError("Chunk " + std::to_string(i) + " of the sealed prefix failed authentication");
         s->hashUpdate(sealedChunk);
+        s->plain_.update(scratch.storage().first(sealedChunk.size() - vl::vaultfmt::vhf1::kTagSize));
     }
     s->sealed_ = s->fed_ = durable;
     s->tail_ = onDisk > s->sealedObjectBytes();
@@ -318,6 +324,7 @@ PrefixSealer::Fed PrefixSealer::feed(const uint64_t offset, std::span<const uint
         const auto want = static_cast<std::size_t>(chunkLength(index) - pending_.size());
         const auto take = std::min(want, plaintext.size());
         pending_.append(plaintext.first(take));
+        plain_.update(plaintext.first(take));
         plaintext = plaintext.subspan(take);
         fed_ += take;
         if (pending_.size() == chunkLength(index)) sealPending();

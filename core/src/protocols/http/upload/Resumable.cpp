@@ -37,6 +37,7 @@
 #include "sync/Controller.hpp"
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
+#include "vault/Facts.hpp"
 #include "vault/PrefixSealer.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -338,6 +339,9 @@ enum class Pre { Reject, CreateOnly, IfMatch };
     return Pre::Reject;
 }
 
+// The end of the year 9999: a client's date of a file is taken as it is, but it has to be one.
+constexpr int64_t kLatestDate = 253402300799;
+
 [[nodiscard]] bool terminal(const FileState s) { return s == FileState::Committed || s == FileState::Failed; }
 
 struct Failure {
@@ -373,6 +377,8 @@ struct UFile {
     std::optional<std::string> clientMime;
     Pre pre{Pre::Reject};
     std::optional<std::string> expectedSource;
+    std::optional<std::time_t> sourceModifiedAt;
+    bool confirmed{false};
     std::string iv;  // base64, "" for an empty file
     uint32_t keyVersion{};
     FileState state{FileState::Receiving};
@@ -385,6 +391,7 @@ struct UFile {
     bool again{false};
     std::unique_ptr<Cursor> cursor;
     std::optional<std::string> contentHash;
+    std::shared_ptr<const vh::vault::facts::Facts> facts;
     std::string shareUploadId;
     std::string shareParent;
 };
@@ -1051,6 +1058,7 @@ void resalt(const SessionPtr& s, const uint32_t ordinal, Cursor& c, const uint64
 
     syncFd(cursor->fd.fd, "flushing the sealed spool file");
     const auto contentHash = cursor->vhf1->contentHash();
+    const auto facts = cursor->vhf1->knownFacts();
     cursor->fd.reset();
     q::Resumable::setSealed(id, fileId, size);
     q::Resumable::setFileState(id, fileId, "committing");
@@ -1059,6 +1067,7 @@ void resalt(const SessionPtr& s, const uint32_t ordinal, Cursor& c, const uint64
         auto& f = s->files[ordinal];
         f.sealed = size;
         f.contentHash = contentHash;
+        f.facts = facts;
         if (cursor->mime) f.clientMime = cursor->mime;  // the sniffed type wins over the client's
         if (f.state == FileState::Receiving || f.state == FileState::Sealing) f.state = FileState::Committing;
     }
@@ -1194,6 +1203,9 @@ struct CommitPlan {
     uint64_t size{};
     Pre pre{};
     std::optional<std::string> expectedSource, mime, contentHash;
+    std::optional<std::time_t> sourceModifiedAt;
+    bool confirmed{false};
+    std::shared_ptr<const vh::vault::facts::Facts> facts;
     uint32_t keyVersion{};
 };
 
@@ -1245,7 +1257,8 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
         if (f.state != FileState::Committing) return;
         plan = {.fileId = f.id, .path = f.path, .iv = f.iv, .shareUploadId = f.shareUploadId,
                 .shareParent = f.shareParent, .size = f.size, .pre = f.pre, .expectedSource = f.expectedSource,
-                .mime = f.clientMime, .contentHash = f.contentHash, .keyVersion = f.keyVersion};
+                .mime = f.clientMime, .contentHash = f.contentHash, .sourceModifiedAt = f.sourceModifiedAt,
+                .confirmed = f.confirmed, .facts = f.facts, .keyVersion = f.keyVersion};
         shareCaller = s->shareCaller;
     }
     const auto engine = engineFor(s->vaultId);
@@ -1354,6 +1367,8 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
     vh::fs::NewFileContext ctx{.path = plan.path, .fuse_path = fusePath, .engine = engine, .user = user};
     ctx.overwrite = true;  // with expected_source_id: a create is "only if nothing is there", a replace is a CAS
     ctx.expected_source_id = createOnly ? std::string{} : plan.expectedSource.value_or(std::string{});
+    ctx.asked = plan.confirmed;
+    ctx.source_modified_at = plan.sourceModifiedAt;
     ctx.sealed = [&](const std::filesystem::path& dst) -> vh::fs::SealedContent {
         if (size == 0) {
             const int fd = ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
@@ -1371,7 +1386,7 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
             std::filesystem::copy_file(spool, dst);
         }
         return {.encryption_iv = plan.iv, .key_version = plan.keyVersion, .plaintext_size = size,
-                .mime_type = plan.mime, .content_hash = plan.contentHash};
+                .mime_type = plan.mime, .content_hash = plan.contentHash, .facts = plan.facts};
     };
 
     std::shared_ptr<vh::fs::model::File> created;
@@ -1653,6 +1668,17 @@ struct NewFile {
             pre = Pre::IfMatch;
         }
         row.precondition = std::string(preName(pre));
+        if (item.contains("modified_at") && !item.at("modified_at").is_null()) {
+            const auto& at = item.at("modified_at");
+            if (!at.is_number_integer() || at.get<int64_t>() < 0 || at.get<int64_t>() > detail::kLatestDate)
+                throw HttpError(status::bad_request, "bad_request", "modified_at must be seconds since 1970", fileRef);
+            row.source_modified_at = static_cast<std::time_t>(at.get<int64_t>());
+        }
+        if (item.contains("confirmed") && !item.at("confirmed").is_null()) {
+            if (!item.at("confirmed").is_boolean())
+                throw HttpError(status::bad_request, "bad_request", "confirmed must be true or false", fileRef);
+            row.confirmed = item.at("confirmed").get<bool>() && pre == Pre::IfMatch;
+        }
 
         std::shared_ptr<vh::fs::model::Entry> existing;
         if (!shareMode) {
@@ -1801,6 +1827,8 @@ struct NewFile {
         f.clientMime = nf.row.mime_type;
         f.pre = preFrom(nf.row.precondition);
         f.expectedSource = nf.row.expected_source_id;
+        f.sourceModifiedAt = nf.row.source_modified_at;
+        f.confirmed = nf.row.confirmed;
         f.iv = nf.row.encryption_iv;
         f.keyVersion = nf.row.key_version;
         f.state = stateFrom(nf.row.state);
@@ -2306,6 +2334,8 @@ void Service::recover() {
             f.clientMime = row.mime_type;
             f.pre = preFrom(row.precondition);
             f.expectedSource = row.expected_source_id;
+            f.sourceModifiedAt = row.source_modified_at;
+            f.confirmed = row.confirmed;
             f.iv = row.encryption_iv;
             f.keyVersion = row.key_version;
             f.state = stateFrom(row.state);
