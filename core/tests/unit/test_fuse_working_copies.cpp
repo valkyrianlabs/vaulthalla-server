@@ -108,6 +108,7 @@ protected:
     unsigned int seals = 0;
     std::unique_ptr<fuse::WorkingCopies> copies;
     int materializations = 0;
+    bool noRoom = false;                 // the disk takes nothing more
     std::vector<std::string> recovered;  // what the recover hook stored
     bool failRecover = false;
     // Read streams. Off, the stream hook declines every file (as it does for a format that can't be read in place),
@@ -176,6 +177,11 @@ protected:
                 }
                 ++streams;
                 return std::make_unique<FakeReader>(f.backing_path, damaged, storage::generationOf(f));
+            },
+            .emptying = [this](const fs::model::File& f, const uint64_t bytes) {
+                EXPECT_EQ(f.path, file->path);
+                EXPECT_GT(bytes, 0u) << "an empty file has nothing to lose";
+                if (noRoom) throw std::system_error(ENOSPC, std::generic_category(), "no room");
             },
         });
     }
@@ -313,6 +319,38 @@ TEST_F(WorkingCopiesTest, ATruncatingOpenNeverMaterializesTheOldContentButStillP
     copies->release(wo);
     EXPECT_EQ(saves, 1) << "an O_TRUNC open with no writes still empties the file";
     EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "");
+}
+
+// A save empties the file and then writes it. Where the disk takes nothing more it has to fail before the first of the two:
+// the write alone being refused would leave an empty file, which the next sync sends to the bucket.
+TEST_F(WorkingCopiesTest, ASaveThatHasNoRoomIsRefusedWhileTheFileIsWhole) {
+    storeSealed("the only copy");
+    noRoom = true;
+    const auto refused = [&](const auto& work) {
+        try {
+            work();
+        } catch (const std::system_error& e) {
+            return e.code().value() == ENOSPC;
+        }
+        return false;
+    };
+    EXPECT_TRUE(refused([&] { (void)copies->open(42, file, O_WRONLY | O_TRUNC); }));
+    EXPECT_FALSE(copies->openSize(42)) << "the refused open left nothing behind";
+
+    auto h = copies->open(42, file, O_RDWR);   // open, ftruncate, write: the other way to save
+    EXPECT_TRUE(refused([&] { copies->truncate(h, 0, std::nullopt); }));
+    EXPECT_TRUE(refused([&] { (void)copies->open(42, file, O_RDWR | O_TRUNC); })) << "beside a handle that is open";
+    EXPECT_EQ(readAll(h), "the only copy");
+    copies->release(h);
+    EXPECT_EQ(saves, 0);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "the only copy");
+
+    noRoom = false;
+    auto wo = copies->open(42, file, O_WRONLY | O_TRUNC);
+    copies->truncate(wo, 0, std::nullopt);   // empty already
+    ASSERT_EQ(copies->write(wo, "new", 3, 0, std::nullopt), 3);
+    copies->release(wo);
+    EXPECT_EQ(fakeOpen(slurpText(file->backing_path)), "new");
 }
 
 TEST_F(WorkingCopiesTest, TheRowIsCommittedBeforeTheSealedBytesReplaceTheBackingFile) {

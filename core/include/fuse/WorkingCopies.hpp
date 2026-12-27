@@ -130,6 +130,10 @@ struct WorkingCopyHooks {
     // server's disk is fetched first, exactly as materialize does. Throws what materialize would. Without this hook
     // every open gets a working copy.
     std::function<std::unique_ptr<storage::PlaintextReader>(const fs::model::File& file)> stream;
+    // Before a file's `bytes` are discarded (O_TRUNC, a truncate to nothing). Most programs save that way: they empty the
+    // file and write it anew. A save the disk has no room for has to fail here, while the file is whole, and not at its
+    // first write. Throws to refuse; nothing has changed then. Optional.
+    std::function<void(const fs::model::File& file, uint64_t bytes)> emptying{};
 };
 
 class WorkingCopies {
@@ -221,6 +225,8 @@ public:
     // registry lock, because an open copies the entry under it and must never see half of the change. Call it with the
     // file's content lock held, like every change of content.
     void updateLiveEntry(fs::model::File& live, const fs::model::File& stored) const;
+    // The `emptying` hook, for a copy that holds something. Its lock is held.
+    void requireRoomToEmpty(const WorkingCopy& copy) const;
     // Read streams open right now (handles that have not joined a working copy).
     [[nodiscard]] std::size_t streamCount() const;
 

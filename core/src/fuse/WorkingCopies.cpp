@@ -20,6 +20,7 @@
 #include "storage/PlaintextReader.hpp"
 #include "platform/Durable.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "vault/Content.hpp"
@@ -250,6 +251,13 @@ WorkingCopyHooks runtimeHooks() {
                 std::make_shared<fs::model::File>(file),
                 {.integrity = storage::IntegrityPolicy::Strict, .remote = storage::RemoteFetchPolicy::Hydrate});
         },
+        .emptying = [](const fs::model::File& file, const uint64_t bytes) {
+            // What it holds now is the best guess at what it will hold.
+            const auto needed = vault::content::newSealedSize(bytes);
+            if (storage::disk::fits(needed)) return;
+            vh::trash::makeRoomOnDisk(*engineFor(file), needed);
+            storage::disk::require(needed);
+        },
     };
 }
 
@@ -467,6 +475,7 @@ WorkingCopies::Handle WorkingCopies::open(const uint64_t ino, const std::shared_
     try {
         std::scoped_lock lock(copy->mutex);
         const bool truncating = (flags & O_TRUNC) && access != O_RDONLY;
+        if (truncating) requireRoomToEmpty(*copy);
         if (!copy->ready) {
             copy->source = storage::generationOf(*copy->opened).sourceId();
             copy->file = std::make_unique<crypto::ScratchFile>(scratchPathFor(root_, ino));
@@ -549,10 +558,16 @@ void WorkingCopies::truncate(const Handle& handle, const off_t size, const std::
     if (size < 0) throw std::system_error(EINVAL, std::generic_category(), "truncate working copy");
     if (!handle.copy) throw std::system_error(EBADF, std::generic_category(), "truncate working copy");
     std::scoped_lock lock(handle.copy->mutex);
+    if (size == 0) requireRoomToEmpty(*handle.copy);
     handle.copy->file->truncate(static_cast<uint64_t>(size));
     handle.copy->dirty = true;
     if (size == 0) handle.copy->truncated = true;
     if (userId) handle.copy->lastWriter = userId;
+}
+
+void WorkingCopies::requireRoomToEmpty(const WorkingCopy& copy) const {
+    const uint64_t bytes = copy.ready ? copy.file->size() : copy.opened->size_bytes;
+    if (bytes && hooks_.emptying) hooks_.emptying(*copy.opened, bytes);
 }
 
 void WorkingCopies::updateLiveEntry(fs::model::File& live, const fs::model::File& stored) const {
