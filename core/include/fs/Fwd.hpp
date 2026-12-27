@@ -5,6 +5,7 @@
 namespace vh::fs::model {
     struct Entry;
     struct File;
+    struct OddObject;
     struct Directory;
     struct Symlink;
 }

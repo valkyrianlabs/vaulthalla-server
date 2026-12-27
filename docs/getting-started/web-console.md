@@ -160,7 +160,7 @@ For S3-compatible vaults, creation asks for:
 - Provider credential.
 - Bucket.
 - Storage tier or storage class.
-- Sync strategy: `cache`, `sync`, or `mirror`.
+- Sync strategy: `hybrid`, `cache`, `sync`, or `mirror`.
 - Conflict policy.
 - Sync interval.
 - Upstream encryption.

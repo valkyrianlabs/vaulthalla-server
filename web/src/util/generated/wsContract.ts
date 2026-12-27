@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '01011df959b5b1bb911b5e56357bacc51adbd9d3d12cd9ac08dc8e5ad99eb5d3'
+export const WS_CONTRACT_HASH = '5701bcf71882320c18a171577fafcdb41b6428eae72e78c45864f2234c8970b0'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'dbe98a12f195f096049bcb951fb30161ec6eaf959bb73207c0e2128f5a4bef67'
+export const WS_MODELS_HASH = '1a93b58cabb59d7f4460a40cb02d8caf2bf240623922196bf348197ac827c57b'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -45,7 +45,9 @@ export const WS_CAPABILITIES: readonly string[] = [
   'lockbox.v1',
   'packages.v1',
   'setup.guide',
+  'sync.bucket_rule',
   'sync.progress',
+  'vaults.hybrid',
   'ws.envelope.optional_payload',
 ]
 
@@ -826,12 +828,14 @@ export interface WsModels {
     contents_missing?: boolean
     on_disk?: boolean
     kept?: boolean
+    store?: 'disk' | 'cloud'
+    leaving?: boolean
   }
   /**
    * The listed directory or looked-up entry itself (`entry` of fs.dir.list / fs.metadata):
    * fs::model::to_json(Entry) on the Entry base (core/src/fs/model/Entry.cpp), so it carries no type,
-   * mime_type, preview or counts (a file still carries content_version). fs.metadata adds on_disk, kept and
-   * remotes for an S3 vault.
+   * mime_type, preview or counts (a file still carries content_version). For an S3 vault it has kept, store
+   * and leaving; fs.metadata adds on_disk and remotes.
    */
   'FsEntryBase': {
     id: number
@@ -855,6 +859,8 @@ export interface WsModels {
     content_version?: string
     on_disk?: boolean
     kept?: boolean
+    store?: 'disk' | 'cloud'
+    leaving?: boolean
     remotes?: WsModels['FsRemoteCopy'][]
   }
   /**
@@ -870,12 +876,13 @@ export interface WsModels {
     on_disk: WsModels['FsFileCount']
     goes: WsModels['FsFileCount']
     stays: {
-      reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
+      reason: 'not_cache' | 'stored_on_disk' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'archived_not_agreed' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'opened_lately' | 'previews' | 'changed' | 'busy'
       text: string
       remote: string | null
       files: number
       bytes: number
       paths: string[]
+      waits?: boolean
     }[]
     read_back: WsModels['FsFileCount']
     read_back_cost: string | null
@@ -887,8 +894,8 @@ export interface WsModels {
     left: number
   }
   /**
-   * fs.keep.set and its job (ops::fs::local::toJson(KeepReport)): what keeping the path downloads, and what
-   * was done.
+   * fs.keep.set, fs.store.set (disk) and their job (ops::fs::local::toJson(KeepReport)): what keeping the
+   * path on the server downloads, and what was done.
    */
   'FsKeepSet': {
     view: WsModels['FsKeepView']
@@ -908,7 +915,8 @@ export interface WsModels {
     left: WsModels['FsFileCount']
   }
   /**
-   * What of a path stays on this server's disk (ops::fs::local::toJson(KeepView)).
+   * What of a path stays on this server's disk (ops::fs::local::toJson(KeepView)). A hybrid vault answers
+   * with store; kept, from and below are a cache vault's.
    */
   'FsKeepView': {
     path: string
@@ -916,14 +924,28 @@ export interface WsModels {
     kept: boolean
     from: string | null
     below: { path: string; keep: boolean }[]
+    store?: 'disk' | 'cloud' | null
+    leaving?: WsModels['FsFileCount']
+    stays?: {
+      reason: 'not_cache' | 'stored_on_disk' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'archived_not_agreed' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'opened_lately' | 'previews' | 'changed' | 'busy'
+      text: string
+      remote: string | null
+      files: number
+      bytes: number
+      paths: string[]
+      waits?: boolean
+    }[]
+    lost?: WsModels['FsFileCount']
+    lost_files?: string[]
+    archived_ok?: { at: string; by: string | null } | null
     files: WsModels['FsFileCount']
     on_disk: WsModels['FsFileCount']
     remotes: WsModels['FsRemoteCopy'][]
     everything_stays: string | null
   }
   /**
-   * A job that downloads files to this server's disk (fs.keep.set) or frees it of them (fs.free)
-   * (ops::fs::local::toJson(Job)).
+   * A job that downloads files to this server's disk (fs.keep.set, fs.store.set) or frees it of them
+   * (fs.free) (ops::fs::local::toJson(Job)).
    */
   'FsLocalJob': {
     id: number
@@ -945,18 +967,41 @@ export interface WsModels {
    */
   'FsLocalStatus': {
     cannot: {
-      reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
+      reason: 'not_cache' | 'stored_on_disk' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'archived_not_agreed' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'opened_lately' | 'previews' | 'changed' | 'busy'
       text: string
     } | null
     files: WsModels['FsFileCount']
     on_disk: WsModels['FsFileCount']
     kept: WsModels['FsFileCount']
     limit_bytes: number | null
+    hybrid?: {
+      new_entries: 'disk' | 'cloud'
+      unavailable: string | null
+      files: WsModels['FsFileCount']
+      leaving: WsModels['FsFileCount']
+      away: WsModels['FsFileCount']
+      read_cost: string | null
+      currency: string | null
+      last_run: {
+        at: string
+        freed: WsModels['FsFileCount']
+        left: WsModels['FsFileCount']
+        stays: {
+          reason: 'not_cache' | 'stored_on_disk' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'archived_not_agreed' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'opened_lately' | 'previews' | 'changed' | 'busy'
+          text: string
+          files: number
+          bytes: number
+          waits: boolean
+        }[]
+        stopped: string | null
+      } | null
+    } | null
+    lost?: WsModels['FsFileCount']
     checked: {
       at: string
       on_disk_bytes: number
       stays: {
-        reason: 'not_cache' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'changed' | 'busy'
+        reason: 'not_cache' | 'stored_on_disk' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'archived_not_agreed' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'opened_lately' | 'previews' | 'changed' | 'busy'
         files: number
         bytes: number
       }[]
@@ -972,6 +1017,32 @@ export interface WsModels {
     state: 'current' | 'behind' | 'pending' | 'missing'
     verified: boolean
     archive: 'readable' | 'archived' | 'restoring' | 'restored' | null
+  }
+  /**
+   * fs.store.set with where: cloud (ops::fs::local::toJson(CloudReport)): what storing the path in the cloud
+   * is about, or did. The files leave the server's disk afterwards, by themselves.
+   */
+  'FsStoreInCloud': {
+    view: WsModels['FsKeepView']
+    set: boolean
+    files: WsModels['FsFileCount']
+    on_disk: WsModels['FsFileCount']
+    goes: WsModels['FsFileCount']
+    stays: {
+      reason: 'not_cache' | 'stored_on_disk' | 'readable_names' | 'mirrored' | 'local_versioning' | 'buckets_changing' | 'key_rotation' | 'kept' | 'unfinished_upload' | 'open' | 'conflict' | 'version_backlog' | 'not_uploaded' | 'bucket_filling' | 'bucket_paused' | 'bucket_restricted' | 'not_published' | 'archived' | 'archived_not_agreed' | 'changed_in_bucket' | 'unproven' | 'unreachable' | 'budget' | 'snapshot' | 'damaged' | 'opened_lately' | 'previews' | 'changed' | 'busy'
+      text: string
+      remote: string | null
+      files: number
+      bytes: number
+      paths: string[]
+      waits?: boolean
+    }[]
+    buckets: string[]
+    read_cost: string | null
+    currency: string | null
+    archived: boolean
+    archived_files: WsModels['FsFileCount']
+    archived_conditions: string[]
   }
   /**
    * FUSE operation counters (core/src/stats/model/FuseStats.cpp to_json).
@@ -2290,8 +2361,9 @@ export interface WsModels {
     last_success_at: string
     created_at: string
     updated_at: string
-    strategy: 'cache' | 'sync' | 'mirror'
-    conflict_policy: 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+    strategy: 'hybrid' | 'cache' | 'sync' | 'mirror'
+    conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask' | 'keep_newest'
+    list_every_seconds?: number | null
     s3_request_budget: {
       list_requests: number | null
       head_requests: number | null
@@ -2571,8 +2643,8 @@ export interface WsModels {
     api_key_name: string | null
     provider: string | null
     encrypt_upstream: boolean
-    sync_strategy: 'cache' | 'sync' | 'mirror'
-    conflict_policy: 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+    sync_strategy: 'hybrid' | 'cache' | 'sync' | 'mirror'
+    conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask' | 'keep_newest'
     bucket_prefix: string
     versioning: string
     description: string | null
@@ -2934,6 +3006,29 @@ export interface WsModels {
     runtime: number
   }
   /**
+   * How a vault and its bucket get on: ops::bucket_rule::toJson. From the server's records: asking makes no
+   * request to the provider.
+   */
+  'SyncBucketStatus': {
+    vault_id: number
+    vault_name: string
+    bucket: string
+    readable: boolean
+    conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask' | null
+    list_every_seconds: number | null
+    listed_at: number | null
+    stopped_at: number | null
+    never_sent: { files: number; bytes: number; at: number } | null
+    not_taken: {
+      files: number
+      bytes: number
+      first: { path: string; reason: 'archived' | 'no_space' | 'budget' | 'name'; bytes: number; since: number }[]
+    }
+    changes: { days: number; put_back: number; followed: number; last_at: number | null; held: number }
+    conflicts: number
+    names_hidden: boolean
+  }
+  /**
    * sync.* (Config.cpp to_json(SyncConfig)).
    */
   'SyncConfig': {
@@ -3029,6 +3124,9 @@ export interface WsModels {
     s3_estimated_upload_bytes: number
     s3_remote_index_objects: number
     s3_archive_downloads_skipped: number
+    bucket_put_back?: number
+    bucket_followed?: number
+    bucket_held?: number
     s3_estimated_cost: string | null
     s3_estimated_cost_currency: string | null
     s3_price_profile_id: string | null
@@ -3075,6 +3173,34 @@ export interface WsModels {
       next_try_at: number
       cause: 'connection' | 'provider_busy'
     } | null
+  }
+  /**
+   * What a vault is as a hybrid one: ops::hybrid::toJson. From the server's records: asking makes no request
+   * to the provider.
+   */
+  'SyncHybridReview': {
+    vault_id: number
+    vault_name: string
+    from: string
+    refused: { code: string; text: string } | null
+    entries: {
+      path: string
+      folder: boolean
+      files: WsModels['FsFileCount']
+      on_disk: WsModels['FsFileCount']
+      archived: WsModels['FsFileCount']
+      store: 'disk' | 'cloud'
+      archives: boolean
+      fetch_cost: string | null
+    }[]
+    hidden: number
+    settings: { path: string; keep: boolean }[]
+    limit_bytes: number | null
+    asks: boolean
+    archived_conditions: string[]
+    currency: string | null
+    unpriced: string | null
+    plan: string
   }
   /**
    * The files a bucket lacks: ops::sync_status::toJson(MissingPage).
@@ -3130,13 +3256,14 @@ export interface WsModels {
     held: WsModels['SyncTally']
     proof: { listed: WsModels['SyncTally']; checksum: WsModels['SyncTally']; records: WsModels['SyncTally'] }
     missing: {
-      reason: 'lost' | 'conflict' | 'failed' | 'unavailable' | 'archived' | 'not_sent' | 'sending' | 'waiting' | 'incoming' | 'in_use'
+      reason: 'lost' | 'conflict' | 'failed' | 'unavailable' | 'archived' | 'sending' | 'waiting' | 'incoming' | 'in_use'
       files: number
       bytes: number
     }[]
     listed_at: number | null
     last_success_at: number | null
     surveyed_at: number
+    bucket_changes?: { days: number; put_back: number; followed: number; last_at: number | null; held: number } | null
   }
   /**
    * What the sync of one bucket is doing: ops::sync_status::toJson.
@@ -3436,6 +3563,7 @@ export interface WsModels {
     setting_seconds: number | null
     server_seconds: number
     least_seconds: number
+    bucket_seconds: number
     max_bytes: number | null
     limit_bytes: number | null
     warning: string | null
@@ -4238,6 +4366,7 @@ export interface WsModels {
     last_apply: WsModels['ManifestApplyReport'] | null
     replicas: WsModels['ManifestReplica'][]
     writers_change: WsModels['ManifestWritersChange'] | null
+    ahead: { epoch: number | null; published_at: string | null; found_at: number; moved: boolean; accepted: boolean } | null
     behind: boolean
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
@@ -4514,6 +4643,50 @@ export interface WsModels {
     } | null
     first_pass: { status: string; started_at: number | null; finished_at: number | null; error: string | null } | null
     last_error: string | null
+  }
+  /**
+   * ops::vault_remote::toJson(CatchUpResult): the vault's buckets that hold a newer state than this server
+   * remembers, what taking it in would change here, and whether it was started.
+   */
+  'VaultRemoteCatchUp': {
+    vault_id: number
+    vault_name: string
+    started: boolean
+    buckets: {
+      remote_id: number
+      remote: string
+      bucket: string
+      epoch: number | null
+      published_at: string | null
+      known_epoch: number | null
+      known_at: string | null
+      found_at: number
+      moved_at: number | null
+      blockers: {
+        code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
+        message: string
+      }[]
+      plan: {
+        files_new: number
+        bytes_new: number
+        files_changed: number
+        files_deleted: number
+        moved: number
+        folders_new: number
+        folders_deleted: number
+        conflicts: number
+        nothing_deleted: boolean
+      } | null
+    }[]
+  }
+  /**
+   * ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.
+   */
+  'VaultRemoteCatchUpAll': {
+    started: boolean
+    second_server: boolean
+    vaults: WsModels['VaultRemoteCatchUp'][]
+    unasked: { vault_id: number; vault_name: string; message: string }[]
   }
   /**
    * A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).
@@ -6845,7 +7018,8 @@ export interface WsContract {
    * with the vault's name. With `apply` a job does it: this answers at once, and fs.local.job.get says how
    * far it is. A vault runs one such job at a time, fs.keep.set's included (local_job_running). A single file
    * that has to stay is refused (not_releasable) where the server's records say so already. For S3 vaults
-   * with the sync strategy cache. Needs vault Edit and Lookup on the path.
+   * with the sync strategy cache, and in hybrid ones for what is stored in the cloud. Needs vault Edit and
+   * Lookup on the path.
    */
   'fs.free': {
     payload: {
@@ -6858,30 +7032,30 @@ export interface WsContract {
     response: { report: WsModels['FsFree']; job: WsModels['FsLocalJob'] | null }
   }
   /**
-   * Remove a path's own setting; the next one above it holds. Frees nothing. Needs vault Edit and Lookup on
-   * the path.
+   * Remove a path's own setting; the next one above it holds. Frees nothing. For the sync strategy cache.
+   * Needs vault Edit and Lookup on the path.
    */
   'fs.keep.clear': {
     payload: { vault_id: number; path: string }
     response: { view: WsModels['FsKeepView'] }
   }
   /**
-   * Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's
-   * disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it stays
-   * with the entry through renames and moves. Without `apply` it only reports what would have to be
-   * downloaded, from where and at what price. Refused (fetch_no_space) when it doesn't fit. Archived files
-   * are named, never restored. With `apply` the setting is made and a job downloads what is missing: this
-   * answers at once, and fs.local.job.get says how far it is. A vault runs one such job at a time, fs.free's
-   * included (local_job_running). Needs vault Edit and Lookup on the path, and vault sync Trigger to
-   * download.
+   * Keep a file, or everything in a folder, of an S3 vault on this server's disk, or (keep: false) don't,
+   * below a folder that is kept. The nearest setting above a file holds, and it stays with the entry through
+   * renames and moves. Without `apply` it only reports what would have to be downloaded, from where and at
+   * what price. Refused (fetch_no_space) when it doesn't fit. Archived files are named, never restored. With
+   * `apply` the setting is made and a job downloads what is missing: this answers at once, and
+   * fs.local.job.get says how far it is. A vault runs one such job at a time, fs.free's included
+   * (local_job_running). Needs vault Edit and Lookup on the path, and vault sync Trigger to download.
    */
   'fs.keep.set': {
     payload: { vault_id: number; path: string; keep?: boolean | null; apply?: boolean | null }
     response: { report: WsModels['FsKeepSet']; job: WsModels['FsLocalJob'] | null }
   }
   /**
-   * Whether a path is kept on this server's disk, by which setting, and how much of it is there. Needs Lookup
-   * on the path. No request goes to a bucket.
+   * Whether a path is kept on this server's disk, by which setting, or, in a hybrid vault, how it is stored;
+   * how much of it is on the disk, and why what is to go is still there. Needs Lookup on the path. No request
+   * goes to a bucket.
    */
   'fs.keep.show': {
     payload: { vault_id: number; path: string }
@@ -6895,10 +7069,10 @@ export interface WsContract {
     response: { vault: string; path: string; entry: WsModels['FsEntryBase']; files: WsModels['FsEntry'][] } | { path: string; entry: WsModels['ShareEntry']; files: WsModels['ShareEntry'][] }
   }
   /**
-   * The vault's job of fs.keep.set or fs.free (one that vh runs too): how far it is or how it ended. The last
-   * one stays until the next begins or the server restarts, which ends a running one: start it again then.
-   * null: none, or one about a path the caller can't Lookup. File names in it that the caller can't Lookup
-   * are left out.
+   * The vault's job of fs.keep.set, fs.store.set or fs.free (one that vh runs too): how far it is or how it
+   * ended. The last one stays until the next begins or the server restarts, which ends a running one: start
+   * it again then. null: none, or one about a path the caller can't Lookup. File names in it that the caller
+   * can't Lookup are left out.
    */
   'fs.local.job.get': {
     payload: { vault_id: number }
@@ -6978,6 +7152,30 @@ export interface WsContract {
   'fs.search': {
     payload: { vault_id: number; query: string; limit?: number }
     response: { entries: WsModels['FsEntry'][]; more: boolean }
+  }
+  /**
+   * Store a file or folder at the top of a hybrid vault, with everything in it, on disk or in the cloud; on
+   * "/" it sets how what is added at the top later is stored. A deeper path is refused (invalid): it is
+   * stored as its top folder is. Without `apply` it only reports. cloud: once every bucket is proven to have
+   * a file, its copy leaves this server's disk by itself, in the background; where the bucket archives the
+   * files or will, it needs archived_ok, which is recorded with the setting. Refused (cloud_unavailable)
+   * while the vault's files have to stay on this server: fs.local.status says why. disk: `apply` starts a job
+   * that downloads what isn't here, as fs.keep.set does. Needs vault Edit and Lookup on the path, and vault
+   * sync Trigger to download. Audited fs.store.set.
+   */
+  'fs.store.set': {
+    payload: {
+      vault_id: number
+      path: string
+      where: 'disk' | 'cloud'
+      apply?: boolean | null
+      archived_ok?: boolean | null
+    }
+    response: {
+      cloud: WsModels['FsStoreInCloud'] | null
+      disk: WsModels['FsKeepSet'] | null
+      job: WsModels['FsLocalJob'] | null
+    }
   }
   /**
    * Abort the session's active ws upload.
@@ -11870,8 +12068,8 @@ export interface WsContract {
       api_key_id?: number | null
       api_key?: string | null
       encrypt_upstream?: boolean
-      sync_strategy?: 'cache' | 'sync' | 'mirror'
-      conflict_policy?: 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+      sync_strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+      conflict_policy?: 'auto' | 'keep_local' | 'keep_remote' | 'ask'
       bucket_prefix?: string
       description?: string | null
       versioning?: string
@@ -11912,8 +12110,8 @@ export interface WsContract {
       api_key_id?: number | null
       api_key?: string | null
       encrypt_upstream?: boolean
-      sync_strategy?: 'cache' | 'sync' | 'mirror'
-      conflict_policy?: 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+      sync_strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+      conflict_policy?: 'auto' | 'keep_local' | 'keep_remote' | 'ask'
       bucket_prefix?: string
       description?: string | null
       versioning?: string
@@ -12636,8 +12834,9 @@ export interface WsContract {
       sync?: {
         interval?: number | string
         enabled?: boolean
-        strategy?: 'cache' | 'sync' | 'mirror'
-        conflict_policy?: 'overwrite' | 'keep_both' | 'ask' | 'keep_local' | 'keep_remote' | 'keep_newest'
+        strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+        conflict_policy?: 'overwrite' | 'keep_both' | 'ask' | 'auto' | 'keep_local' | 'keep_remote' | 'keep_newest'
+        list_every_seconds?: number | null
         max_remote_index_age_seconds?: number | null
         s3_request_budget?: {
           list_requests?: number | null
@@ -12767,8 +12966,9 @@ export interface WsContract {
       sync?: {
         interval?: number | string
         enabled?: boolean
-        strategy?: 'cache' | 'sync' | 'mirror'
-        conflict_policy?: 'overwrite' | 'keep_both' | 'ask' | 'keep_local' | 'keep_remote' | 'keep_newest'
+        strategy?: 'hybrid' | 'cache' | 'sync' | 'mirror'
+        conflict_policy?: 'overwrite' | 'keep_both' | 'ask' | 'auto' | 'keep_local' | 'keep_remote' | 'keep_newest'
+        list_every_seconds?: number | null
         max_remote_index_age_seconds?: number | null
         s3_request_budget?: {
           list_requests?: number | null
@@ -12783,6 +12983,59 @@ export interface WsContract {
       accept_encryption_waiver?: boolean
     }
     response: { vault: WsModels['Vault'] }
+  }
+  /**
+   * How a vault and its bucket get on: what was changed there by hand, what waits, and what is not taken
+   * over. Needs the vault's View and its sync settings' View.
+   */
+  'sync.bucket.get': {
+    payload: { vault_id: number; offset?: number | null }
+    response: {
+      vault_id: number
+      vault_name: string
+      bucket: string
+      readable: boolean
+      conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask' | null
+      list_every_seconds: number | null
+      listed_at: number | null
+      stopped_at: number | null
+      never_sent: { files: number; bytes: number; at: number } | null
+      not_taken: {
+        files: number
+        bytes: number
+        first: { path: string; reason: 'archived' | 'no_space' | 'budget' | 'name'; bytes: number; since: number }[]
+      }
+      changes: { days: number; put_back: number; followed: number; last_at: number | null; held: number }
+      conflicts: number
+      names_hidden: boolean
+    }
+  }
+  /**
+   * Take the bucket for a new one and upload every file again, once syncing with it stopped
+   * (SyncBucketStatus.stopped_at). Needs vault Edit and the right to change the vault's sync settings.
+   * Refused with bucket_not_stopped otherwise. Audited vault.sync.bucket.resend.
+   */
+  'sync.bucket.resend': {
+    payload: { vault_id: number }
+    response: {
+      vault_id: number
+      vault_name: string
+      bucket: string
+      readable: boolean
+      conflict_policy: 'auto' | 'keep_local' | 'keep_remote' | 'ask' | null
+      list_every_seconds: number | null
+      listed_at: number | null
+      stopped_at: number | null
+      never_sent: { files: number; bytes: number; at: number } | null
+      not_taken: {
+        files: number
+        bytes: number
+        first: { path: string; reason: 'archived' | 'no_space' | 'budget' | 'name'; bytes: number; since: number }[]
+      }
+      changes: { days: number; put_back: number; followed: number; last_at: number | null; held: number }
+      conflicts: number
+      names_hidden: boolean
+    }
   }
   /**
    * Open sync conflicts, newest first, in every vault where the caller may resolve them, or in one vault
@@ -12818,6 +13071,74 @@ export interface WsContract {
   'sync.conflicts.summary': {
     payload: null
     response: { total: number; vaults: { vault_id: number; vault_name: string; count: number }[] }
+  }
+  /**
+   * Make the vault hybrid, as reviewed. Moves no file: what is stored in the cloud from now on leaves this
+   * server's disk later, once every bucket is proven to have it. Refused with hybrid_plan_changed when the
+   * vault's settings or what is at its top aren't what was looked at. Audited vault.sync.hybrid.convert.
+   */
+  'sync.hybrid.convert': {
+    payload: {
+      vault_id: number
+      plan: string
+      entries?: { path: string; store: 'disk' | 'cloud' }[] | null
+      archived_ok?: boolean | null
+    }
+    response: {
+      vault_id: number
+      vault_name: string
+      from: string
+      refused: { code: string; text: string } | null
+      entries: {
+        path: string
+        folder: boolean
+        files: WsModels['FsFileCount']
+        on_disk: WsModels['FsFileCount']
+        archived: WsModels['FsFileCount']
+        store: 'disk' | 'cloud'
+        archives: boolean
+        fetch_cost: string | null
+      }[]
+      hidden: number
+      settings: { path: string; keep: boolean }[]
+      limit_bytes: number | null
+      asks: boolean
+      archived_conditions: string[]
+      currency: string | null
+      unpriced: string | null
+      plan: string
+    }
+  }
+  /**
+   * What a vault with a bucket is as a hybrid one: how each file and folder at its top would be stored, and
+   * what ends. Needs vault Edit and the right to change the vault's sync settings.
+   */
+  'sync.hybrid.review': {
+    payload: { vault_id: number }
+    response: {
+      vault_id: number
+      vault_name: string
+      from: string
+      refused: { code: string; text: string } | null
+      entries: {
+        path: string
+        folder: boolean
+        files: WsModels['FsFileCount']
+        on_disk: WsModels['FsFileCount']
+        archived: WsModels['FsFileCount']
+        store: 'disk' | 'cloud'
+        archives: boolean
+        fetch_cost: string | null
+      }[]
+      hidden: number
+      settings: { path: string; keep: boolean }[]
+      limit_bytes: number | null
+      asks: boolean
+      archived_conditions: string[]
+      currency: string | null
+      unpriced: string | null
+      plan: string
+    }
   }
   /**
    * How much of a vault each of its buckets holds in its current content, what says so for each file (the
@@ -13703,6 +14024,68 @@ export interface WsContract {
     }
   }
   /**
+   * Buckets that hold a newer state of the vault than this server remembers, written under its own name
+   * (design/sync/restored-server.md): the server was restored from an older backup, or another one runs with
+   * a copy of its database. A state that this server can prove to have published itself is taken in by the
+   * next pass without a question; for any other one nothing is written to the bucket until someone decides.
+   * Asks the buckets now. Without confirm it only reports what was found and what taking it in would change
+   * here. With confirm (the vault's name) exactly the reported state is taken in by the vault's next sync
+   * pass, which is started: what changed there comes in, what is gone there goes to the trash here, and what
+   * changed here since is kept and sent. Refused (bucket_still_changing) once the bucket changed while this
+   * server only watched, unless other_server_off says that the other server is switched off. With a keys
+   * step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.
+   */
+  'vault.remote.catch_up': {
+    payload: { vault_id: number; remote_id?: number | null; confirm?: string | null; other_server_off?: boolean }
+    response: {
+      vault_id: number
+      vault_name: string
+      started: boolean
+      buckets: {
+        remote_id: number
+        remote: string
+        bucket: string
+        epoch: number | null
+        published_at: string | null
+        known_epoch: number | null
+        known_at: string | null
+        found_at: number
+        moved_at: number | null
+        blockers: {
+          code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
+          message: string
+        }[]
+        plan: {
+          files_new: number
+          bytes_new: number
+          files_changed: number
+          files_deleted: number
+          moved: number
+          folders_new: number
+          folders_deleted: number
+          conflicts: number
+          nothing_deleted: boolean
+        } | null
+      }[]
+    }
+  }
+  /**
+   * vault.remote.catch_up for the whole server, which was restored as a whole: asks the buckets of every
+   * encrypted vault the user may decide about, and one confirm takes them all in. A vault with a blocker is
+   * left out (its started stays false), and the others start. Refused as a whole (bucket_still_changing) when
+   * one of the buckets shows that another server is running, unless other_server_off says that it is switched
+   * off. With a keys step-up to start.
+   */
+  'vault.remote.catch_up_all': {
+    payload: { confirm?: boolean; other_server_off?: boolean }
+    response: {
+      started: boolean
+      second_server: boolean
+      vaults: WsModels['VaultRemoteCatchUp'][]
+      unasked: { vault_id: number; vault_name: string; message: string }[]
+    }
+  }
+  /**
    * Detach the remote of an S3 vault (design/storage/attach-remote.md, "The reverse"): the vault keeps its
    * id, keys, permissions, shares and files and becomes a local vault in place. Checks the preconditions now
    * (an S3 vault with its keys loaded, no attach, layout migration, key rotation or salvage running, no
@@ -13990,6 +14373,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'fs.replace.ask.set',
   'fs.replace.check',
   'fs.search',
+  'fs.store.set',
   'fs.upload.cancel',
   'fs.upload.finish',
   'fs.upload.start',
@@ -14305,9 +14689,13 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'storage.vault.restore',
   'storage.vault.sync',
   'storage.vault.update',
+  'sync.bucket.get',
+  'sync.bucket.resend',
   'sync.conflicts.list',
   'sync.conflicts.resolve',
   'sync.conflicts.summary',
+  'sync.hybrid.convert',
+  'sync.hybrid.review',
   'sync.parity.get',
   'sync.parity.missing',
   'sync.progress.get',
@@ -14360,6 +14748,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.remote.abort',
   'vault.remote.add',
   'vault.remote.attach',
+  'vault.remote.catch_up',
+  'vault.remote.catch_up_all',
   'vault.remote.detach',
   'vault.remote.list',
   'vault.remote.remove',
@@ -14375,6 +14765,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
 > = {
   'auth.user.delete': [{ code: 'user_delete', accept_field: 'confirm' }],
   'fs.free': [{ code: 'archived_only', accept_field: 'confirm' }],
+  'fs.store.set': [{ code: 'archived_only', accept_field: 'archived_ok' }],
   'recovery.point.delete': [{ code: 'recovery_point_delete', accept_field: 'confirm' }],
   'recovery.restore': [
     { code: 'recovery_restore', accept_field: 'token' },
@@ -14400,6 +14791,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
     { code: 'vault_delete_now', accept_field: 'confirm_now' },
   ],
   'storage.vault.update': [{ code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' }],
+  'sync.hybrid.convert': [{ code: 'archived_only', accept_field: 'archived_ok' }],
   'trash.empty': [{ code: 'trash_empty', accept_field: 'confirm' }],
   'trash.keep.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'trash.server.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
@@ -14526,6 +14918,8 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'vault.remote.abort': 'keys',
   'vault.remote.add': 'keys',
   'vault.remote.attach': 'keys',
+  'vault.remote.catch_up': 'keys',
+  'vault.remote.catch_up_all': 'keys',
   'vault.remote.detach': 'keys',
   'vault.remote.remove': 'keys',
 }
@@ -14557,6 +14951,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'fs.local.status': 180000,
   'fs.replace.check': 60000,
   'fs.search': 30000,
+  'fs.store.set': 180000,
   'fs.upload.finish': 180000,
   'fs.upload.start': 30000,
   'mirror.relink.apply': 180000,
@@ -14590,7 +14985,11 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'storage.apiKey.update': 60000,
   'storage.vault.add': 180000,
   'storage.vault.update': 60000,
+  'sync.bucket.get': 60000,
+  'sync.bucket.resend': 60000,
   'sync.conflicts.resolve': 600000,
+  'sync.hybrid.convert': 180000,
+  'sync.hybrid.review': 180000,
   'sync.parity.get': 60000,
   'sync.parity.missing': 60000,
   'trash.empty': 60000,
@@ -14622,6 +15021,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'vault.remote.abort': 60000,
   'vault.remote.add': 120000,
   'vault.remote.attach': 120000,
+  'vault.remote.catch_up': 60000,
+  'vault.remote.catch_up_all': 120000,
   'vault.remote.detach': 60000,
   'vault.remote.remove': 60000,
   'vault.storage.probe': 60000,

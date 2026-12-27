@@ -1,5 +1,6 @@
 #include "sync/Cloud.hpp"
 #include "vault/LocalSpace.hpp"
+#include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "db/query/sync/ManifestApply.hpp"
@@ -13,6 +14,7 @@
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/tasks/Download.hpp"
 #include "sync/tasks/Relay.hpp"
+#include "sync/tasks/Follow.hpp"
 #include "sync/tasks/Upload.hpp"
 #include "sync/tasks/Delete.hpp"
 #include "trash/Purge.hpp"
@@ -51,6 +53,9 @@
 #include "sync/events/Subscriptions.hpp"
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "db/query/sync/ObjectIdentity.hpp"
+#include "db/query/sync/BucketRule.hpp"
+#include "fs/ops/file.hpp"
+#include "sync/model/RemoteManifest.hpp"
 #include "db/encoding/u8.hpp"
 
 #include "vault/Content.hpp"
@@ -256,6 +261,14 @@ void Cloud::operator()() {
             db::query::sync::ManifestApply::deferred(vaultId()).empty() &&
             db::query::sync::Conflict::listOpen(std::vector<uint32_t>{vaultId()}).empty())
             vh::storage::bucket_ahead::merged(bucket->ref());
+        // Files that stay unsent, or aren't what the bucket has, because of a rule: no pass calls that a success.
+        if (!scope && tally.held && event->status == Event::Status::RUNNING) {
+            event->status = Event::Status::STALLED;
+            event->stall_reason = tally.conflicts == tally.held
+                ? fmt::format("{} file(s) changed on both sides and wait for your decision", tally.held)
+                : fmt::format("{} file(s) differ from the bucket and stay as they are; {} of them wait for your decision",
+                              tally.held, tally.conflicts);
+        }
 
         const auto s3Metrics = s3Budget.metrics();
         event->applyS3RequestMetrics(s3Metrics);
@@ -316,6 +329,9 @@ void Cloud::operator()() {
     }
     clearBins();
 
+    // What the pass sent may leave this server's disk now, where that is set (vault/LocalSpaceMover.hpp).
+    if (!scope && !paused) vh::vault::local_space::Mover::instance()->wake(vaultId());
+
     // The vault's limit for this server's disk (vault/LocalSpace.hpp), once for every round of its buckets' passes.
     if (scope || start != PassStart::Maintenance || paused || passEnded() || isInterrupted()) return;
     try {
@@ -360,7 +376,17 @@ std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
     if (planningNotes && planningNotes->archive_tier_downloads_skipped)
         log::Registry::sync()->info("[CloudSync] Vault {}: {} archived object(s) not downloaded: each needs a restore "
                                     "first (vh fs restore)", vaultId(), planningNotes->archive_tier_downloads_skipped);
+    if (!opaque) {
+        requireSameBucket(plan);   // before anything is recorded of what may be another one
+        bucketEvent_ = eventOf(plan);
+    }
     flushConflictState();
+    if (!opaque && !scope) {
+        notTaken.insert(notTaken.end(), oddNames.begin(), oddNames.end());
+        Rule::setNotTaken(remote().ref(), notTaken, listed_);
+    }
+    // A pass over some keys knows of those only.
+    db::query::fs::LocalSpace::recordLost(vaultId(), lostFiles, scope == nullptr);
     return plan;
 }
 
@@ -373,6 +399,10 @@ void Cloud::sync() {
     const auto plan = planPass(&planningNotes);
     lastPlanned_ = plan.size();
     const auto cloud = cloudEngine();
+    event->bucket_put_back = tally.put_back;
+    event->bucket_followed = tally.followed;
+    event->bucket_held = tally.held;
+    tellUnsent();
     auto estimate = Planner::estimateS3Cost(plan, opaque, cloud.get());
     estimate.archive_tier_downloads_skipped = planningNotes.archive_tier_downloads_skipped;
     event->applyS3CostEstimate(estimate);
@@ -492,17 +522,19 @@ void Cloud::sync() {
         if (recorded) return;
         recorded = true;
         if (everyOperationSucceeded) {
-            remote().applyRemoteIndexMutation(plan);
+            remote().applyRemoteIndexMutation(unrecorded(plan));
             return;
         }
-        if (completedActions.empty()) return;
+        const auto completed = unrecorded(completedActions);
+        if (completed.empty()) return;
         log::Registry::sync()->info("[CloudSync] Vault {}: recording the {} remote change(s) that completed",
-                                    engine->vault->id, completedActions.size());
-        remote().applyRemoteIndexMutation(completedActions);
+                                    engine->vault->id, completed.size());
+        remote().applyRemoteIndexMutation(completed);
     };
     try {
         remoteExecutionStarted = true;
         showPlan(plan);
+        beginRecording(plan, estimate);
         Executor::run(self, plan);
         live.phase(progress::Phase::Finishing);
         event->computeDashboardStats();
@@ -533,6 +565,72 @@ void Cloud::sync() {
     }
 }
 
+void Cloud::tellUnsent() {
+    const auto policy = cloudEngine()->remote_policy();
+    if (scope || !policy->tell_unsent) return;
+    if (tally.unsent_files)
+        log::Registry::sync()->warn("[CloudSync] Vault {}: {} file(s) ({}) were never sent to the bucket. They are being uploaded now",
+                                    vaultId(), tally.unsent_files, vh::fs::ops::bytesToSize(tally.unsent_bytes));
+    Rule::tellUnsent(remote().ref(), tally.unsent_files, tally.unsent_bytes);
+    policy->tell_unsent = false;
+}
+
+void Cloud::requireNotStopped() const {
+    if (!Rule::bucket(remote().ref()).stopped_at) return;
+    throw SyncStalled(fmt::format("bucket_stopped: {} isn't the bucket this vault knew: Vaulthalla's own index is gone from it, "
+                                  "together with files that were there. Nothing was removed here, and nothing is sent. Upload "
+                                  "everything again, or disconnect the bucket", remote().row().bucket));
+}
+
+void Cloud::requireSameBucket(std::vector<Action>& plan) {
+    namespace manifest = vh::sync::model::remote_manifest;
+    const auto known = [&] { return db::query::sync::RemoteObjectIndex::getManifestETag(remote().ref(), manifest::INDEX_V1_KEY); };
+    const auto follows = [](const Action& a) { return a.type == ActionType::DeleteLocal; };
+    if (preview || !tally.gone) {
+        if (!scope && remote().manifestGone()) {   // the files are all there: only the index went, and is written again
+            db::query::sync::RemoteObjectIndex::upsertManifestETag(remote().ref(), manifest::INDEX_V1_KEY, std::nullopt);
+            remote().markRemoteIndexRebuilt();
+        }
+        return;
+    }
+    // A regular pass asked when it began; one for an event asks now.
+    const bool gone = scope ? !remote().headObjectKeyStrict(manifest::INDEX_V1_KEY) : remote().manifestGone();
+    if (gone && known()) {
+        if (Rule::stop(remote().ref()))
+            log::Registry::sync()->error("[CloudSync] Vault {}: {} file(s) are gone from bucket {}, and so is Vaulthalla's own index: "
+                                         "it isn't the bucket this vault knew. Syncing with it stops, and nothing is removed here",
+                                         vaultId(), tally.gone, remote().row().bucket);
+        requireNotStopped();
+    }
+    if (scope ? !gone : remote().manifestSeen()) return;
+    // Nothing of Vaulthalla's was ever seen there, or the bucket gave no answer: no proof that it is the same one.
+    const auto held = std::erase_if(plan, follows);
+    if (!held) return;
+    tally.followed -= held;
+    tally.held += held;
+    if (!known()) remote().markRemoteIndexRebuilt();   // the next pass has something to go by
+    log::Registry::sync()->warn("[CloudSync] Vault {}: {} file(s) are gone from the bucket; whether it is still the same bucket "
+                                "couldn't be told, so they stay here until the next pass", vaultId(), held);
+}
+
+bool Cloud::listingDue(const uint64_t objects, const bool keptFresh) const {
+    if (opaque) return false;
+    const auto policy = cloudEngine()->remote_policy();
+    const auto every = policy->list_every.value_or(listedEvery(objects));
+    const bool lost = remote().manifestGone();   // only a listing tells what else went with it
+    if (!lost && (keptFresh || every.count() == 0)) return false;
+    const auto last = Rule::bucket(remote().ref()).listed_at;
+    if (!lost && last && std::time(nullptr) - *last < every.count()) return false;
+    const auto& limit = policy->s3_request_budget.max_list_requests;
+    const auto pages = objects / 1000 + 1;
+    if (limit && pages > *limit) {
+        log::Registry::sync()->warn("[CloudSync] Vault {}: the bucket is due to be listed, which takes about {} requests; a pass may "
+                                    "use {}. Changes made in the bucket are only noticed by events", vaultId(), pages, *limit);
+        return false;
+    }
+    return true;
+}
+
 void Cloud::initBins() {
     const auto cloud = cloudEngine();
     opaque = cloud->opaqueLayout();
@@ -544,11 +642,12 @@ void Cloud::initBins() {
     askTwoSided = mergingAhead || (opaque && remote().manifestNamesOtherWriters() && !remote().keepsVersions());
     opaqueTally = {};
     const auto policy = cloud->remote_policy();
+    requireNotStopped();
     const auto hooks = eventHooks();
     const auto vaultId = engine->vault->id;
     // Adoption with events (#96): one full listing after the subscription exists, whatever the index holds.
     const bool baseline = hooks.baselineNeeded && hooks.baselineNeeded(vaultId);
-    const bool manifestRefreshed = !baseline && remote().refreshRemoteIndexFromManifestIfChanged();
+    const bool manifestRefreshed = !baseline && remote().refreshRemoteIndexFromManifestIfChanged(/*passBegins=*/true);
     // Recovery recipients (#370): envelopes an enrollment or a rotation couldn't write (the bucket was unreachable).
     try {
         (void)cloud->ensureRecoveryEnvelopes(remote());
@@ -560,7 +659,8 @@ void Cloud::initBins() {
         return hooks.indexFresh && policy->max_remote_index_age && hooks.indexFresh(vaultId, *policy->max_remote_index_age);
     };
 
-    if (!baseline && (manifestRefreshed || indexSummary.object_count > 0)) {
+    if (!opaque) Rule::forgetOld(remote().ref());
+    if (!baseline && (manifestRefreshed || indexSummary.object_count > 0) && !listingDue(indexSummary.object_count, keptFresh())) {
         if (!manifestRefreshed && indexSummary.isStale(policy->max_remote_index_age) && !keptFresh()) {
             const auto age = indexSummary.indexed_at
                 ? std::to_string(std::time(nullptr) - *indexSummary.indexed_at) + "s old"
@@ -577,13 +677,25 @@ void Cloud::initBins() {
             s3Map = groupEntriesByPath(listing.objects);
             handleForeignObjects(listing.foreign);
         } else {
-            s3Map = remote().getGroupedFilesFromS3();
+            std::vector<fs::model::OddObject> odd;
+            s3Map = remote().getGroupedFilesFromS3({}, &odd);
+            for (const auto& o : odd) oddNames.push_back({.key = "/" + o.key, .why = Rule::Why::Name, .bytes = o.bytes});
+            listed_ = true;
         }
+        const auto before = opaque ? decltype(s3Map){} : groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(remote().ref()));
         db::query::sync::RemoteObjectIndex::replaceFromListObjects(remote().ref(), uMap2Vector(s3Map));
+        Rule::listed(remote().ref());
+        // The rows say what the index knew of an object beyond what a listing tells.
+        if (!opaque) s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(remote().ref()));
         // Published once, by this pass's applyRemoteIndexMutation together with what the pass changes (#248: the
         // first pass of a vault used to publish here and again after its uploads); if the pass never gets there,
-        // operator() publishes it on the way out.
-        remote().markRemoteIndexRebuilt();
+        // operator() publishes it on the way out. A list that says what the bucket's index says already isn't news.
+        const auto same = [&](const auto& entry) {
+            const auto was = before.find(entry.first);
+            return was != before.end() && was->second->remote_etag == entry.second->remote_etag;
+        };
+        if (opaque || !manifestRefreshed || before.size() != s3Map.size() || !std::ranges::all_of(s3Map, same))
+            remote().markRemoteIndexRebuilt();
         // Every full listing is the event subscription's new baseline (adoption, lost continuity, or an empty index).
         if (hooks.baselineListed) hooks.baselineListed(vaultId, listStartedAt);
     }
@@ -627,6 +739,7 @@ void Cloud::regainGenerations() {
 
 void Cloud::initPreviewBins() {
     opaque = cloudEngine()->opaqueLayout();
+    preview = true;
     s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(remote().ref()));
     s3Files = uMap2Vector(s3Map);
     loadLocalBins();
@@ -644,7 +757,7 @@ void Cloud::loadLocalBins() {
 // file that has its name now. It stays until the file's time is over (trash/Purge.hpp), or an upload takes its place.
 void Cloud::hideTrashed() {
     const auto cloud = cloudEngine();
-    std::size_t hidden = 0;
+    hidden.clear();
     for (const auto& t : db::query::fs::File::listTrashedFiles(engine->vault->id)) {
         if (t->content_of) continue;   // the file goes on, and the object is its
         const auto it = s3Map.find(vh::fs::model::makeAbsolute(t->path).u8string());
@@ -655,16 +768,17 @@ void Cloud::hideTrashed() {
                 base && base->remote_etag && it->second->remote_etag &&
                 vh::storage::s3::etag::unquoted(*base->remote_etag) == vh::storage::s3::etag::unquoted(*it->second->remote_etag))
                 continue;
+        hidden.emplace(it->first, it->second->remote_etag.value_or(""));
         s3Map.erase(it);
-        ++hidden;
     }
-    if (hidden) s3Files = uMap2Vector(s3Map);
+    if (!hidden.empty()) s3Files = uMap2Vector(s3Map);
 }
 
 void Cloud::initScopedBins() {
     opaque = cloudEngine()->opaqueLayout();
     opaqueTally = {};
     askTwoSided = mergingAhead = opaque && vh::storage::bucket_ahead::merging(remote().ref());
+    requireNotStopped();
     if (opaque) {
         // opaque_v1: the scope names object keys; the file with that uid is the local side, and foreign keys are
         // reported or imported (an event subscription's foreign_objects).
@@ -786,20 +900,80 @@ void Cloud::clearBins() {
     openConflicts.clear();
     conflictWrites = {};
     completedActions.clear();
+    sentBefore.clear();
+    leftBehind.clear();
+    notTaken.clear();
+    oddNames.clear();
+    listed_ = false;
+    arriving.clear();
+    hidden.clear();
+    sent_.reset();
+    recorded_.clear();
 }
 
 // ##########################################
 // ########### File Operations #############
 // ##########################################
 
-void Cloud::upload(const std::shared_ptr<File>& file, const bool absentFromRemoteIndex) {
+void Cloud::upload(const Action& action) {
+    const auto& file = action.local;
+    const auto& there = action.remote;
+    const auto key = makeAbsolute(file->path).u8string();
     std::optional<std::string> previousETag;
-    if (absentFromRemoteIndex) {
-        if (const auto* baseline = baselineFor(file->id); baseline && !localChangedSince(*file, *baseline))
+    if (!there)
+        if (const auto* baseline = baselineFor(file->id);
+            baseline && !localChangedSince(*file, *baseline) &&
+            (!baseline->object_key || *baseline->object_key == db::encoding::to_utf8_string(key)))
             previousETag = baseline->remote_etag;
-    }
     push(std::make_shared<tasks::Upload>(
-        cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag), shown(*file)));
+        cloudEngine(), remote(), file, op(Throughput::Metric::UPLOAD), std::move(previousETag), shown(*file),
+        [sent = sent_](const std::shared_ptr<File>& done) {
+            if (!sent) return;
+            std::scoped_lock lock(sent->mutex);
+            sent->files.push_back(done);
+        },
+        over(*file, there),
+        action.overrules ? std::optional(changeOf(action)) : std::nullopt));
+}
+
+std::optional<vh::storage::Over> Cloud::over(const File& file, const std::shared_ptr<File>& there) const {
+    if (opaque) return std::nullopt;
+    vh::storage::Over out;
+    if (there) out.etag = there->remote_etag.value_or("");
+    else if (const auto trashed = hidden.find(makeAbsolute(file.path).u8string()); trashed != hidden.end()) out.etag = trashed->second;
+    return out;
+}
+
+bucket_change::Event Cloud::eventOf(const std::vector<Action>& plan) const {
+    bucket_change::Event out{.id = event ? event->run_uuid : std::string{}};
+    for (const auto& a : plan)
+        if (a.local && (a.overrules || a.type == ActionType::Download || a.type == ActionType::IndexRemoteOnly ||
+                        a.type == ActionType::DeleteLocal))
+            ++out.changes;
+    if (out.changes) out.vault_files = scope ? Rule::filesOf(vaultId()) : localMap.size();   // a pass over some keys knows of those only
+    return out;
+}
+
+bucket_change::Change Cloud::changeOf(const Action& action) const {
+    using What = bucket_change::Change::What;
+    return {.what = action.overrules ? What::Overruled : !action.remote ? What::Removed : action.local ? What::Replaced : What::Added,
+            .remote = remote(),
+            .key = db::encoding::to_utf8_string(action.key.rel),
+            .previous = action.local,
+            .object = action.remote,
+            .changed_here = action.changed_here,
+            .record_only = action.type == ActionType::IndexRemoteOnly || action.freeAfterDownload,
+            .event = bucketEvent_};
+}
+
+void Cloud::follow(const Action& action) {
+    const bool only = action.type == ActionType::IndexRemoteOnly || action.freeAfterDownload;
+    const auto metric = action.type == ActionType::DeleteLocal ? Throughput::Metric::DELETE
+                        : only                                 ? Throughput::Metric::INDEX
+                                                               : Throughput::Metric::DOWNLOAD;
+    const auto& moved = action.remote ? action.remote : action.local;
+    push(std::make_shared<tasks::Follow>(
+        cloudEngine(), changeOf(action), op(metric), shown(*moved)));
 }
 
 void Cloud::relay(const std::shared_ptr<File>& file) {
@@ -901,7 +1075,69 @@ void Cloud::showEnd(const bool stopped) const {
                     !event->stall_reason.empty() ? event->stall_reason : event->error_message, stopped);
 }
 
+namespace {
+std::optional<milliseconds>& firstRecordingForTesting() {
+    static std::optional<milliseconds> after;
+    return after;
+}
+}
+
+void Cloud::setFirstRecordingForTesting(const std::optional<milliseconds> after) { firstRecordingForTesting() = after; }
+
+void Cloud::beginRecording(const std::vector<Action>& plan, const S3CostEstimate& planned) {
+    sent_ = std::make_shared<Sent>();
+    recorded_.clear();
+    recordEvery_ = firstRecordingForTesting().value_or(kFirstRecording);
+    nextRecording_ = steady_clock::now() + recordEvery_;
+    plannedPuts_ = 2;   // the manifest's
+    const auto cloud = cloudEngine();
+    for (const auto& a : plan)
+        plannedPuts_ += a.type == ActionType::Upload && a.local && cloud->uploadPutRequests(a.local) == 1;
+    plannedHeads_ = planned.head_requests;
+}
+
+std::vector<Action> Cloud::unrecorded(const std::vector<Action>& actions) const {
+    if (recorded_.empty()) return actions;
+    std::vector<Action> out;
+    for (const auto& a : actions)
+        if (a.type != ActionType::Upload || !recorded_.contains(a.local.get())) out.push_back(a);
+    return out;
+}
+
+void Cloud::recordFinished() {
+    if (!opaque || scope || !sent_ || steady_clock::now() < nextRecording_) return;
+    // A few requests more than were planned. They must not be the ones the pass's own budget runs out with.
+    constexpr uint64_t kPuts = 4, kHeads = 2;
+    const auto fits = [](const std::optional<uint64_t>& limit, const uint64_t used) { return !limit || used <= *limit; };
+    const auto& budget = cloudEngine()->remote_policy()->s3_request_budget;
+    if (!fits(budget.max_put_requests, plannedPuts_ + kPuts) || !fits(budget.max_head_requests, plannedHeads_ + kHeads)) return;
+
+    std::vector<Action> batch;
+    {
+        std::scoped_lock lock(sent_->mutex);
+        for (const auto& f : sent_->files)
+            if (!recorded_.contains(f.get())) batch.push_back({.type = ActionType::Upload, .key = {}, .local = f, .remote = nullptr});
+    }
+    try {
+        const vh::vault::local_space::Pins pins(vaultId());
+        if (std::ranges::any_of(batch, [&](const Action& a) { return pins.inCloud(a.local->path); })) {
+            plannedPuts_ += kPuts;
+            plannedHeads_ += kHeads;
+            remote().applyRemoteIndexMutation(batch);
+            for (const auto& a : batch) recorded_.insert(a.local.get());
+            log::Registry::sync()->info("[CloudSync] Vault {}: {} finished upload(s) recorded while the others go on", vaultId(),
+                                        batch.size());
+            vh::vault::local_space::Mover::instance()->wake(vaultId());
+            recordEvery_ = std::min<milliseconds>(recordEvery_ * 2, hours(1));
+        }
+    } catch (const std::exception& e) {   // the pass's end records them
+        log::Registry::sync()->warn("[CloudSync] Vault {}: the finished uploads were not recorded yet: {}", vaultId(), e.what());
+    }
+    nextRecording_ = steady_clock::now() + recordEvery_;
+}
+
 void Cloud::whileWaiting() {
+    recordFinished();
     const auto moved = live.lastMove();
     const auto now = progress::Clock::now();
     if (!event || !moved || now - *moved > minutes(1)) return;
@@ -939,7 +1175,7 @@ std::vector<EntryKey> Cloud::allKeysSorted() const {
 }
 
 void Cloud::ensureDirectoriesFromRemote() {
-    for (const auto& dir : cloudEngine()->extractDirectories(uMap2Vector(s3Map))) {
+    for (const auto& dir : cloudEngine()->extractDirectories(arriving)) {
         if (!db::query::fs::Directory::directoryExists(engine->vault->id, dir->path)) {
             dir->parent_id = db::query::fs::Directory::getDirectoryIdByPath(
                 engine->vault->id, dir->path.parent_path());
@@ -1010,6 +1246,21 @@ std::shared_ptr<Conflict> Cloud::maybeBuildConflict(
     return c;
 }
 
+std::shared_ptr<Conflict> Cloud::conflictBetween(const std::shared_ptr<File>& local, const std::shared_ptr<File>& upstream) const {
+    auto c = std::make_shared<Conflict>();
+    // By this server's clock, as the file here is.
+    auto there = std::make_shared<File>(*upstream);
+    if (there->updated_at) there->updated_at -= remote().clockAhead().count();
+    c->artifacts.local = Artifact(local, Artifact::Side::LOCAL);
+    c->artifacts.upstream = Artifact(there, Artifact::Side::UPSTREAM);
+    c->analyze();
+    if (c->reasons.empty()) c->reasons.emplace_back("both_changed", "Both sides changed since they were last the same.");
+    c->created_at = system_clock::to_time_t(system_clock::now());
+    c->file_id = local->id;
+    c->event_id = event ? event->id : 0;
+    return c;
+}
+
 bool Cloud::handleConflict(const std::shared_ptr<Conflict>& c) {
     const bool ok = askTwoSided ? false : engine->sync->resolve_conflict(c);
     if (event) event->conflicts.push_back(c);
@@ -1038,6 +1289,10 @@ bool Cloud::handleConflict(const std::shared_ptr<Conflict>& c) {
 
 void Cloud::loadConflictState() {
     baselines = db::query::sync::Conflict::baselines(remote().ref());
+    if (!opaque) {
+        sentBefore = Rule::sent(remote().ref());
+        leftBehind = Rule::left(remote().ref());
+    }
     openConflicts = db::query::sync::Conflict::openForVault(engine->vault->id);
     conflictWrites = {};
 }
@@ -1068,7 +1323,8 @@ bool Cloud::hasOpenConflict(const uint32_t fileId) const {
 void Cloud::noteInSync(const File& local, const File& remote) {
     if (!local.id) return;
     if (hasOpenConflict(local.id)) closeOpenConflict(local.id, "converged");
-    const auto agreed = Baseline::agreed(local, remote);
+    auto agreed = Baseline::agreed(local, remote);
+    if (!opaque) agreed.object_key = db::encoding::to_utf8_string(makeAbsolute(remote.path).u8string());
     if (const auto* current = baselineFor(local.id); current && current->sameAs(agreed)) return;
     conflictWrites.baselines.push_back(agreed);
 }

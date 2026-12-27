@@ -138,7 +138,8 @@ namespace vh::storage {
             throw ContentUnavailable(e.what());
         }
 
-        ::vh::vault::local_space::noteUse(*this, *f);
+        // What may not even download it is this server's own look at the file, a preview say: nobody opened it.
+        if (options.remote != RemoteFetchPolicy::Off) ::vh::vault::local_space::noteUse(*this, *f);
         std::error_code ec;
         if (!fs::exists(f->backing_path, ec)) return openMissingReader(f, options);
         try {
@@ -379,19 +380,24 @@ namespace vh::storage {
 
     void Engine::removeLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, true); }
 
+    bool Engine::removeLocally(const fs::path &rel_path, const std::string &sourceId) const {
+        return takeAwayLocally(rel_path, true, sourceId);
+    }
+
     void Engine::discardLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, false); }
 
-    void Engine::takeAwayLocally(const fs::path &rel_path, const bool toTrash) const {
+    bool Engine::takeAwayLocally(const fs::path &rel_path, const bool toTrash,
+                                 const std::optional<std::string> &sourceId) const {
         const auto path = rel_path.string().front() != '/' ? fs::path("/" / rel_path) : rel_path;
         const auto found = db::query::fs::File::getFileByPath(vault->id, path);
-        if (!found) return;
+        if (!found) return false;
         {
             // Under the file's content lock with the row re-read (a seal or overwrite may have renamed new bytes over
             // the backing file since): the generation linked is the one the row describes. The backing file and the
             // cache entry go under the lock, so a seal that waited for it finds nothing to write back to.
             std::scoped_lock contentLock(Filesystem::contentWriteMutex(found->id));
             const auto file = db::query::fs::File::getFileById(found->id);
-            if (!file) return;
+            if (!file || (sourceId && (file->path != path || generationOf(*file).sourceId() != *sourceId))) return false;
             // A sync DeleteLocal (the object went upstream): local versioning keeps the local copy's last generation.
             // The provider removed it, so it is not upstream backlog.
             auto kept = vh::recovery::local::versions::retain(*this, *file, vh::recovery::local::Reason::Delete,
@@ -413,6 +419,7 @@ namespace vh::storage {
         purgeDerivedArtifacts(found->id);
         if (const auto& cache = runtime::Deps::get().fsCache)
             if (found->parent_id) cache->refreshDirStats(*found->parent_id);
+        return true;
     }
 
     void Engine::removeLocally(const std::shared_ptr<file::Trashed> &f) const {

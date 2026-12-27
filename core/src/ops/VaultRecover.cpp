@@ -153,6 +153,10 @@ void requireJoinable(const rec::Plan& plan, const rec::Material& material, const
     if (!plan.epoch || plan.blind)
         throw Refused("join_no_manifest", "the bucket has no usable manifest root to join; a join needs the vault's "
                                           "current root");
+    // Its server alone decides what is in the bucket (.claude/context/hybrid-vaults.md).
+    if (plan.content.vault && plan.content.vault->sync_strategy == "hybrid")
+        throw Refused("join_hybrid", "the vault's sync strategy is hybrid, where one server alone decides what is in the bucket: a "
+                                     "second one can't join it. Set it to cache or sync on that server first");
     if (req.into) throw Invalid("a join keeps the vault's name (the root's); --into is for a restore");
     if (req.salvage) throw Invalid("a join takes no salvage: every key version must be proven");
     const auto self = db::query::device::Devices::nodeId();

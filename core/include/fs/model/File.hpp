@@ -51,7 +51,13 @@ namespace vh::fs::model {
     // the pool was in use. Rows sharing a parent read its chain once.
     std::vector<std::shared_ptr<File> > files_from_pq_res(const pqxx::result &res, pqxx::transaction_base &txn);
 
-    std::vector<std::shared_ptr<File> > filesFromS3XML(const std::u8string &xml);
+    // Throws when it isn't a complete listing. `odd`: the objects whose names no file can have (isPlainKey), by their names;
+    // without it they are left out.
+    struct OddObject {
+        std::string key;
+        uint64_t bytes{};
+    };
+    std::vector<std::shared_ptr<File> > filesFromS3XML(const std::u8string &xml, std::vector<OddObject> *odd = nullptr);
 
     std::unordered_map<std::u8string, std::shared_ptr<File> > groupEntriesByPath(
         const std::vector<std::shared_ptr<File> > &entries);

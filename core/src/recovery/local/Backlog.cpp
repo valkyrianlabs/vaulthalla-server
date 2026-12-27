@@ -4,6 +4,7 @@
 #include "db/encoding/u8.hpp"
 #include "db/query/recovery/Generation.hpp"
 #include "db/query/recovery/ObjectVersion.hpp"
+#include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
@@ -19,9 +20,11 @@
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "sync/Controller.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
+#include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
@@ -33,6 +36,7 @@
 #include <functional>
 #include <optional>
 #include <set>
+#include <utility>
 
 namespace vh::recovery::local::backlog {
 
@@ -165,8 +169,10 @@ void skipOne(const rq::GenerationRow& g, const std::string& why, ReplayReport& r
 }
 
 ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, std::vector<rq::GenerationRow> rows,
-                    const std::optional<std::string>& agreedHash, const std::optional<uint32_t> liveFileId) {
+                    const std::optional<std::string>& agreedHash, const std::optional<uint32_t> liveFileId,
+                    storage::Over* over = nullptr) {
     ReplayReport report;
+    bool looked = false;
     if (rows.empty()) return report;
     const auto vaultId = engine.vault->id;
     std::ranges::sort(rows, {}, &rq::GenerationRow::id);   // capture order (inserts of one key are serialized)
@@ -209,8 +215,20 @@ ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, 
 
         std::optional<std::string> versionId;
         try {
-            versionId = engine.uploadGeneration(engine.onlyRemote(), key, store::blobPath(ref, *g.storage_name), g);
-            recordReplayed(engine, g, storage::s3::Controller::lastPutOutcome().etag, versionId, liveFileId);
+            const auto& remote = engine.onlyRemote();
+            if (over && !std::exchange(looked, true)) engine.requireThere(remote, "/" + key, *over);
+            // An interrupted one that still arrives is this server's own, not somebody's change.
+            if (over) db::query::sync::BucketRule::sending(remote.ref(), "/" + key, g.content_hash.value_or(""), "");
+            versionId = engine.uploadGeneration(remote, key, store::blobPath(ref, *g.storage_name), g);
+            const auto etag = storage::s3::Controller::lastPutOutcome().etag;
+            if (over) {
+                over->etag = etag;
+                db::query::sync::BucketRule::knowEtag(remote.ref(), "/" + key, g.content_hash.value_or(""),
+                                                      storage::s3::etag::unquoted(etag));
+            }
+            recordReplayed(engine, g, etag, versionId, liveFileId);
+        } catch (const sync::model::SyncStalled&) {
+            throw;
         } catch (const storage::ContentUnavailable& e) {
             skipOne(g, e.what(), report);
             continue;
@@ -249,6 +267,8 @@ ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, 
 ReplayReport guarded(const char* what, const std::function<ReplayReport()>& fn) {
     try {
         return fn();
+    } catch (const sync::model::SyncStalled&) {
+        throw;
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[LocalVersions] Backlog {} failed: {}", what, e.what());
         ReplayReport report;
@@ -260,7 +280,7 @@ ReplayReport guarded(const char* what, const std::function<ReplayReport()>& fn) 
 
 }
 
-ReplayReport replayBeforeUpload(const storage::CloudEngine& engine, const fs::model::File& file) {
+ReplayReport replayBeforeUpload(const storage::CloudEngine& engine, const fs::model::File& file, storage::Over* over) {
     if (!engine.vault || file.id == 0) return {};
     return guarded("replay before upload", [&] {
         const auto vaultId = engine.vault->id;
@@ -285,7 +305,7 @@ ReplayReport replayBeforeUpload(const storage::CloudEngine& engine, const fs::mo
         if (!otherKey.empty()) renamedAway.skipped = rq::Generation::markSkipped(otherKey);
 
         auto report = replay(engine, key, std::move(rows), agreedContentHash(engine.onlyRemote().ref(), file.id),
-                             file.id);
+                             file.id, over);
         report.skipped += renamedAway.skipped;
         return report;
     });

@@ -11,11 +11,13 @@ import { ChevronDownIcon, CloudIcon, HardDriveIcon, VaultIcon, CheckIcon } from 
 import { FileBrowser } from '@/features/files/FileBrowser'
 import { authSource } from '@/features/files/source'
 import { normalizePath, type Entry } from '@/features/files/entries'
-import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 import type { VaultIdentityCheck } from '@/features/vaults/model'
+import { CloudFolder, ServerMark } from '@/features/files/server/ServerMark'
 import type { ServerAction } from '@/features/files/server/ServerSpaceDialog'
+import { canStore, commonStore, STORE_NAME } from '@/models/storedWhere'
 import dynamic from 'next/dynamic'
 
+const IdentityLockState = dynamic(() => import('@/features/vaults/identity/IdentityLock').then(m => m.IdentityLockState), { ssr: false })
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
 const DownloadLinkDialog = dynamic(() => import('@/features/shares/DownloadLinkDialog').then(m => m.DownloadLinkDialog), { ssr: false })
 const RecoveryHistorySheet = dynamic(() => import('@/features/recovery/RecoveryHistorySheet'), { ssr: false })
@@ -27,6 +29,11 @@ import { NAME } from '@/features/packages/name'
 import Link from 'next/link'
 
 const LAST_VAULT = 'vaulthalla-ui-last-vault'
+
+const STORES = [
+  ['disk', HardDriveIcon],
+  ['cloud', CloudIcon],
+] as const
 
 const encodePath = (path: string) =>
   normalizePath(path)
@@ -54,11 +61,20 @@ export function FilesPage() {
   const [trashOpen, setTrashOpen] = useState(false)
   const canEditVault = useCan({ anyOf: ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.vaults.admin.edit'] })
   const [space, setSpace] = useState<{ action: ServerAction; entries: Entry[] } | null>(null)
-  // `kept` is listed only where files may leave the server's disk (an S3 vault with the sync strategy cache).
+  // A hybrid vault: the two choices, for what is at its top. `kept` is listed only by a vault whose files may leave its disk
+  // (strategy cache).
   const serverActions = useCallback(
     (targets: Entry[]): MenuEntry[] =>
-      !canEditVault || targets.some(t => t.kept === undefined) ?
-        []
+      !canEditVault ? []
+      : canStore(targets) ?
+        STORES.map(([key, icon]) => ({
+          key,
+          label: STORE_NAME[key],
+          icon,
+          checked: commonStore(targets) === key,
+          onSelect: () => setSpace({ action: key, entries: targets }),
+        }))
+      : targets.some(t => t.kept === undefined) ? []
       : (
           [
             ['keep', 'Keep on server…', targets.some(t => !t.kept)],
@@ -165,6 +181,8 @@ export function FilesPage() {
         onRecoveryHistory={setHistoryTarget}
         onTrash={() => setTrashOpen(true)}
         serverActions={serverActions}
+        ServerMark={ServerMark}
+        FolderNote={CloudFolder}
       />
       {space ? <ServerSpaceDialog {...space} vault={vault} onClose={() => setSpace(null)} /> : null}
       {trashOpen ? <TrashSheet vault={vault} onClose={() => setTrashOpen(false)} /> : null}

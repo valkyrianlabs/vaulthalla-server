@@ -119,6 +119,67 @@ std::vector<WsCommandUsage> syncCommands() {
         .client_timeout = 60s,
     });
 
+    auto bucketRefusals = opsRefusals();
+    bucketRefusals.emplace_back("bucket_not_stopped");
+    std::ranges::sort(bucketRefusals);
+    out.push_back({
+        .command = "sync.hybrid.review",
+        .description = "What a vault with a bucket is as a hybrid one: how each file and folder at its top would be stored, and what "
+                       "ends. Needs vault Edit and the right to change the vault's sync settings.",
+        .payload = {vaultId()},
+        .response = modelFields("SyncHybridReview"),
+        .refusal_codes = opsRefusals(),
+        .response_model = "SyncHybridReview",
+        .client_timeout = 180s,
+    });
+
+    auto hybridRefusals = opsRefusals();
+    for (const auto* code : {"hybrid_conflicts", "hybrid_plan_changed", "hybrid_unavailable", "vault_replicated"})
+        hybridRefusals.emplace_back(code);
+    std::ranges::sort(hybridRefusals);
+    hybridRefusals.erase(std::ranges::unique(hybridRefusals).begin(), hybridRefusals.end());
+    out.push_back({
+        .command = "sync.hybrid.convert",
+        .description = "Make the vault hybrid, as reviewed. Moves no file: what is stored in the cloud from now on leaves this "
+                       "server's disk later, once every bucket is proven to have it. Refused with hybrid_plan_changed when the "
+                       "vault's settings or what is at its top aren't what was looked at. Audited vault.sync.hybrid.convert.",
+        .payload = {vaultId(), str("plan").gen(gen::ref("sync.hybrid", {"plan"})).desc("SyncHybridReview.plan of what somebody saw."),
+                    objectArray("entries", "", {str("path"), str("store").oneOf({"disk", "cloud"})}).opt().nullable()
+                        .desc("What is to be stored in another way than the review proposes."),
+                    boolean("archived_ok").opt().nullable()},
+        .response = modelFields("SyncHybridReview"),
+        .refusal_codes = hybridRefusals,
+        .confirmations = {{.code = "archived_only",
+                           .accept_field = "archived_ok",
+                           .description = "The bucket archives files that would be stored there only: opening one then takes a paid "
+                                          "restore that lasts hours. Resend with archived_ok once the person accepts."}},
+        .response_model = "SyncHybridReview",
+        .client_timeout = 180s,
+    });
+
+    out.push_back({
+        .command = "sync.bucket.get",
+        .description = "How a vault and its bucket get on: what was changed there by hand, what waits, and what is not taken over. "
+                       "Needs the vault's View and its sync settings' View.",
+        .payload = {vaultId(), uinteger("offset").opt().nullable().desc("Of not_taken.first; default 0.")},
+        .response = modelFields("SyncBucketStatus"),
+        .refusal_codes = opsRefusals(),
+        .response_model = "SyncBucketStatus",
+        .client_timeout = 60s,
+    });
+
+    out.push_back({
+        .command = "sync.bucket.resend",
+        .description = "Take the bucket for a new one and upload every file again, once syncing with it stopped "
+                       "(SyncBucketStatus.stopped_at). Needs vault Edit and the right to change the vault's sync settings. Refused "
+                       "with bucket_not_stopped otherwise. Audited vault.sync.bucket.resend.",
+        .payload = {vaultId()},
+        .response = modelFields("SyncBucketStatus"),
+        .refusal_codes = bucketRefusals,
+        .response_model = "SyncBucketStatus",
+        .client_timeout = 60s,
+    });
+
     return out;
 }
 

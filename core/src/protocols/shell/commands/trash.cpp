@@ -73,7 +73,9 @@ std::string format(const tr::Keep& k) {
     if (k.limit_bytes)
         out += "It takes up to " + vh::fs::ops::bytesToSize(*k.limit_bytes) + " of this server's disk" +
                (k.max_bytes == k.limit_bytes ? "" : ", all vaults together") + ". A larger file isn't kept.\n";
-    if (k.least_seconds) out += "At least " + timeText(k.least_seconds) + " in this vault, as sync itself can replace a file.\n";
+    if (k.least_seconds) out += "At least " + timeText(k.least_seconds) + " in this vault, as it has a bucket.\n";
+    if (k.bucket_seconds > k.seconds)
+        out += "What somebody replaces or deletes in the bucket itself is kept here for " + timeText(k.bucket_seconds) + ".\n";
     return out;
 }
 

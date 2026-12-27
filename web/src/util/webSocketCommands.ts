@@ -361,6 +361,10 @@ export interface WebSocketCommandMap {
   'sync.progress.get': WsContract['sync.progress.get']
   'sync.progress.subscribe': WsContract['sync.progress.subscribe']
   'sync.progress.unsubscribe': WsContract['sync.progress.unsubscribe']
+  'sync.hybrid.review': WsContract['sync.hybrid.review']
+  'sync.hybrid.convert': WsContract['sync.hybrid.convert']
+  'sync.bucket.get': WsContract['sync.bucket.get']
+  'sync.bucket.resend': WsContract['sync.bucket.resend']
   'sync.parity.get': WsContract['sync.parity.get']
   'sync.parity.missing': WsContract['sync.parity.missing']
 
@@ -957,6 +961,7 @@ export interface WebSocketCommandMap {
   'fs.keep.set': WsContract['fs.keep.set']
   'fs.keep.clear': WsContract['fs.keep.clear']
   'fs.keep.show': WsContract['fs.keep.show']
+  'fs.store.set': WsContract['fs.store.set']
   'fs.free': WsContract['fs.free']
   'fs.local.status': WsContract['fs.local.status']
   'fs.local.job.get': WsContract['fs.local.job.get']

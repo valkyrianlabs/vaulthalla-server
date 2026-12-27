@@ -30,11 +30,12 @@ vh vault sync dry-run <vault>      # plan the work first
 | --- | --- | --- |
 | Sync now | `vh vault sync <vault>` | |
 | Show policy and remote-index state | `vh vault sync info <vault>` | Source, indexed time, manifest ETag, generated time, object count, fresh or stale. |
-| Change the policy | `vh vault sync set <vault> --interval 15m` | Also `--on-sync-conflict`, `--sync-strategy` and `--max-remote-index-age` for S3/R2 vaults. |
+| Change the policy | `vh vault sync set <vault> --interval 15m` | Also `--on-sync-conflict`, `--list-every`, `--sync-strategy` and `--max-remote-index-age` for S3/R2 vaults. |
 | Plan without syncing | `vh vault sync dry-run <vault>` | [Dry-Run](#dry-run) |
 | Index a large existing bucket | `vh vault sync inventory <vault> --file inventory.csv` | [Import S3 Inventory](#import-s3-inventory) |
 | Feed saved event notifications | `vh vault sync events <vault> --file s3-events.json` | [Ingest S3 Events](#ingest-s3-events) |
 | List the bucket once | `vh vault sync reconcile <vault> --allow-list-scan` | [Reconcile](#reconcile) |
+| See what isn't the same in the bucket | `vh vault sync bucket <vault>` | [When The Bucket Changes](#when-the-bucket-changes) |
 | Resolve sync conflicts | `vh sync resolve` | [Resolving Conflicts](#resolving-conflicts) |
 
 Change common policy fields:
@@ -90,38 +91,105 @@ S3/R2 vaults have one sync strategy. These are the strategies of one vault's syn
 ::docs-table[S3/R2 sync strategies]{kind="generic"}
 | Strategy | Use when | Important behavior |
 | --- | --- | --- |
-| `cache` | You want a local working cache over a bucket. | Remote objects can be indexed without downloading every body. Bodies are fetched when accessed or planned. |
-| `sync` | Local and remote should both accept changes. | Changes on either side can be propagated according to the conflict policy. |
-| `mirror` | The local vault should publish to the bucket. | Remote changes are not treated as local source changes. |
+| `hybrid` | You want to choose by folder what is on this server and what is in the cloud only. | Always encrypted. See [Hybrid Vaults](/vaults/s3-r2-vaults#hybrid-vaults). |
+| `cache` | You want a local working cache over a bucket. | The bucket has every file, and this server what was used here. A file is fetched when it is opened. |
+| `sync`, `mirror` | Every file should be on this server and in the bucket. | Both do the same since 1.44. |
 
 Choose the strategy before connecting Vaulthalla to a bucket with existing data. Use dry-run and request budgets to understand planned work. Local vaults have no strategy; their only sync setting is the conflict policy below.
 
-A vault created without a strategy or conflict policy gets the operator's defaults, `vaults.s3.default_remote_sync_strategy` (`cache` unless changed) and `vaults.s3.default_remote_conflict_policy` (`ask` unless changed); see [Configuration](/reference/configuration#vault-defaults).
+A vault created without a strategy or conflict policy gets the operator's defaults, `vaults.s3.default_remote_sync_strategy` (`hybrid` unless changed, and `cache` for a vault without upstream encryption) and `vaults.s3.default_remote_conflict_policy` (`auto` unless changed); see [Configuration](/reference/configuration#vault-defaults).
 
-## Conflict Policies
+## When The Bucket Changes
 
-Local vaults use `overwrite`, `keep_both` or `ask` ([Local Vaults](/vaults/local-vaults#sync-behavior)). S3/R2 vaults use these:
+A vault and its bucket follow each other. What changed on one side since the last sync, the other side does too. What that means
+depends on whether anybody can change the bucket sensibly.
 
-::docs-table[S3/R2 conflict policies]{kind="generic"}
-| Policy | When a file differs on both sides |
+### Buckets With Readable Names
+
+Without [upstream encryption](/vaults/s3-r2-vaults#upstream-encryption) the bucket holds each file under its own name, and you or
+another program can work in it directly:
+
+::docs-table[What a vault does]{kind="generic"}
+| Since the last sync | The vault |
 | --- | --- |
-| `ask` (default for new vaults) | The conflict is recorded and that file waits for a decision. Everything else keeps syncing. |
-| `keep_local` | The local copy is uploaded over the remote object. |
-| `keep_remote` | The remote object is downloaded over the local copy. |
-| `keep_newest` | The copy modified last wins. Without timestamps on both sides it falls back to `ask`. |
+| a file was changed or added here | uploads it |
+| a file was deleted here | deletes the object, once the file has left the [trash](/vaults/trash) |
+| an object was changed or added in the bucket | takes it over. A cache vault only lists it until somebody opens it |
+| an object was deleted in the bucket | moves the file here to the trash |
+| a file was changed on both sides | goes by the [conflict setting](#conflict-setting) |
 
-Under `ask`, only a real two-sided change is a conflict. Each pass compares both sides with what they were when they last agreed (Vaulthalla records that after every sync of the file):
+- **Nothing is lost at once.** What a change in the bucket replaces or removes here stays in the vault's trash for at least
+  24 hours, whatever the trash's own time is. That doesn't count towards the trash's size limit. Only a full disk ends it
+  sooner, and then health says so.
+- **A deletion has to be proven.** The object must be missing from a complete listing or named by a notification, and the
+  provider must then confirm that it is gone.
+- **An unknown object is never deleted.** When a vault meets a bucket for the first time, what is only here is uploaded and what
+  is only there is taken over.
+- **Vaulthalla's own uploads aren't changes.** They are recorded before they start, also when the connection drops or the server
+  restarts during one.
 
-- A file changed only locally is uploaded.
-- A file changed only in the bucket is downloaded.
-- A file changed on both sides is recorded as a conflict, once. Later passes refresh the recorded details if a side changes again, and never add a second open conflict for the same file.
-- If both sides become identical again, the open conflict closes itself.
+To notice what somebody changed, the server lists the bucket regularly: every hour up to 100,000 files, every day above that. A
+listing costs one request for each 1,000 files and stays within the vault's request budget. Set it with
+`vh vault sync set <vault> --list-every 1d`. While [events](/vaults/event-sync) work, no listing is needed.
 
-A file that has never been synced by a version that records this (for example, files synced before an upgrade) has nothing to compare against, so a difference on it is recorded as a conflict too. Resolve it once and later changes are classified normally.
+### Encrypted Buckets
 
-The `keep_*` policies settle every content difference themselves, as before. A file that neither side changed since it was last synced is left alone under every policy. If you switch a vault from `ask` to a `keep_*` policy, its open conflicts are settled by the next sync with that policy.
+In an encrypted bucket, as every hybrid vault has, nobody can change a file by hand, so this server decides. An object that is
+gone or can't be read is damage. The server uploads its own copy again and counts it on the **Sync** page. Without a copy here the
+file stays listed, and health reports it as lost. What somebody else puts there is never taken over; see
+[Event-Driven Sync](/vaults/event-sync) for `foreign_objects`.
+
+An older vault can have encrypted content under readable names. There a deletion is followed, and content that isn't this vault's
+is damage.
+
+### Conflict Setting
+
+For buckets with readable names, under **Further settings** on the vault's **Sync & cost** tab, or with
+`vh vault sync set <vault> --on-sync-conflict <setting>`:
+
+::docs-table[S3/R2 conflict settings]{kind="generic"}
+| Setting | A file that changed here and in the bucket |
+| --- | --- |
+| `auto` (default for new vaults) | The newer one wins. Before 1.44 this was called `keep_newest`, which is still accepted. |
+| `keep_local` | This server wins. It also puts back what somebody only changes or deletes in the bucket. Choose it when nothing but Vaulthalla should write there. |
+| `keep_remote` | The bucket wins. Choose it when another program fills it. |
+| `ask` | The file waits for your [decision](#resolving-conflicts). Everything else keeps syncing. |
+
+If a file was changed on one side and deleted on the other, the changed file wins under `auto` and `ask`. Existing vaults keep their setting.
+
+Local vaults use `overwrite`, `keep_both` or `ask` ([Local Vaults](/vaults/local-vaults#sync-behavior)).
+
+### What Is Not Taken Over
+
+`vh vault sync bucket <vault>` and the **Sync & cost** tab list objects that stay in the bucket only, and why:
+
+- **Archived**: nothing is ever restored by itself, as that is billed.
+- **No space**: this server has no room for it. The smallest files come first.
+- **Over the budget**: it is larger than one sync may download.
+- **Name**: no file here can have that name, such as `a//b`.
+
+They are never deleted. What fits later is taken over later.
+
+### A Bucket That Isn't The Same
+
+When files are gone from the bucket and Vaulthalla's own index is gone too, it was emptied, made anew or replaced by another one.
+Then nothing is removed here, syncing with it stops, and health reports an error. You decide:
+
+```bash
+vh vault sync bucket <vault> --upload-again   # it was on purpose: upload every file again
+vh vault remote detach <vault>                # keep the vault on this server only
+```
+
+### After The Upgrade To 1.44
+
+- A `mirror` with another conflict policy than `keep_local` never uploaded some of its files. They are uploaded now, and the
+  vault says how many and how large they are. This can cause traffic and storage costs.
+- Files deleted from the bucket long ago can't be told from files that were never sent, so they are uploaded again.
 
 ## Resolving Conflicts
+
+Under `ask`, a conflict is recorded once. If a side changes again, its details are updated, and if both sides become the same it
+closes itself. Another setting settles the open conflicts in the next sync.
 
 To resolve a conflict, list it and choose a decision:
 

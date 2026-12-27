@@ -42,7 +42,7 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
   const state = {
     items,
     keep: {
-      seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, max_bytes: null, limit_bytes: 200 * GIB, warning: null,
+      seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, bucket_seconds: DAY, max_bytes: null, limit_bytes: 200 * GIB, warning: null,
       managed_by: null, ...keepOver,
     } as Record<string, unknown>,
     check: 'Deleted files can be restored from the trash for 24 hours.',
@@ -251,13 +251,12 @@ test('a copy of another server’s vault only shows its trash', async ({ page })
   await expect(sheet.getByRole('button', { name: /Empty/ })).toHaveCount(0)
 })
 
-test('the vault’s time: longer at once, shorter after a question, never under its least', async ({ page }) => {
+test('the vault’s time: longer at once, shorter after a question; what the bucket caused keeps a day', async ({ page }) => {
   const s = server([])
   const sent = await open(page, s, '/vaults/5/settings')
   const select = page.getByLabel('Keep files for')
   await expect(select).toBeVisible()
-  await expect(select.getByRole('option', { name: 'No trash' })).toHaveCount(0)
-  await expect(page.locator('#trash')).toContainText('At least 1 hour in this vault')
+  await expect(select.getByRole('option', { name: 'No trash' })).toHaveCount(0)   // the vault has a bucket
   await select.selectOption({ label: '7 days' })
   await expect(page.getByText('Trash setting saved')).toBeVisible()
   expect(s.state.keep.setting_seconds).toBe(7 * DAY)

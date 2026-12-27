@@ -76,29 +76,6 @@ std::optional<std::time_t> parseIsoTime(const std::string& value) {
     return timegm(&tm);
 }
 
-// "Wed, 12 Oct 2009 17:50:00 GMT" (HTTP Last-Modified, RFC 7231 IMF-fixdate). Locale-independent.
-std::optional<std::time_t> parseHttpDate(const std::string& value) {
-    static constexpr std::string_view kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
-                                                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    char month[4] = {};
-    int d = 0, y = 0, h = 0, mi = 0, s = 0;
-    const auto comma = value.find(',');
-    const auto rest = comma == std::string::npos ? value : value.substr(comma + 1);
-    if (std::sscanf(rest.c_str(), " %d %3s %d %d:%d:%d", &d, month, &y, &h, &mi, &s) != 6) return std::nullopt;
-    int mon = -1;
-    for (int i = 0; i < 12; ++i)
-        if (kMonths[i] == month) mon = i;
-    if (mon < 0) return std::nullopt;
-    std::tm tm{};
-    tm.tm_year = y - 1900;
-    tm.tm_mon = mon;
-    tm.tm_mday = d;
-    tm.tm_hour = h;
-    tm.tm_min = mi;
-    tm.tm_sec = s;
-    return timegm(&tm);
-}
-
 struct S3ErrorBody {
     std::string code;
     std::string message;
@@ -139,6 +116,29 @@ void requireVersionId(const std::string& versionId, const std::string& key) {
     if (versionId.empty()) throw std::invalid_argument("S3 version id is empty for " + key);
 }
 
+}
+
+// "Wed, 12 Oct 2009 17:50:00 GMT" (HTTP Last-Modified, RFC 7231 IMF-fixdate). Locale-independent.
+std::optional<std::time_t> parseHttpDate(const std::string& value) {
+    static constexpr std::string_view kMonths[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                                   "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    char month[4] = {};
+    int d = 0, y = 0, h = 0, mi = 0, s = 0;
+    const auto comma = value.find(',');
+    const auto rest = comma == std::string::npos ? value : value.substr(comma + 1);
+    if (std::sscanf(rest.c_str(), " %d %3s %d %d:%d:%d", &d, month, &y, &h, &mi, &s) != 6) return std::nullopt;
+    int mon = -1;
+    for (int i = 0; i < 12; ++i)
+        if (kMonths[i] == month) mon = i;
+    if (mon < 0) return std::nullopt;
+    std::tm tm{};
+    tm.tm_year = y - 1900;
+    tm.tm_mon = mon;
+    tm.tm_mday = d;
+    tm.tm_hour = h;
+    tm.tm_min = mi;
+    tm.tm_sec = s;
+    return timegm(&tm);
 }
 
 // ---- PUT outcome ---------------------------------------------------------------------------------------------------
@@ -292,7 +292,7 @@ std::optional<ObjectVersionHead> Controller::headObjectVersion(const std::string
     head.delete_marker = deleteMarker;
     head.version_id = response.header("x-amz-version-id").value_or(versionId);
     if (const auto lastModified = response.header("last-modified"))
-        head.last_modified = version_detail::parseHttpDate(*lastModified);
+        head.last_modified = parseHttpDate(*lastModified);
     if (deleteMarker) return head;
 
     head.etag = response.header("etag").value_or("");

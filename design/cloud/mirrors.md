@@ -28,18 +28,17 @@ cover the publish protocol itself ([spec 06](../encryption/06-publish-without-pr
   - The cloud's `vault_replica` records membership; adding one needs the account holder's step-up
     (`account-model.md`, `vault.replica.add`).
 
-**Name.** `mirror` is already a sync strategy (`RemotePolicy::Strategy::Mirror`, `sync/model/RemotePolicy.hpp`): a
-one-way image that deletes the other side's leftovers (`deleteRemoteLeftovers` under `keep_local`,
-`deleteLocalLeftovers` under `keep_remote`). Server code and this design say **replica** and **replicated vault**,
-matching the cloud's `vault_replica`. A replicated vault refuses the `mirror` strategy: it would delete the other
-servers' uploads.
+**Name.** `mirror` is already a sync strategy (`RemotePolicy::Strategy::Mirror`, `sync/model/RemotePolicy.hpp`): every
+file is on this server and in the bucket, which no other server writes to. Server code and this design say **replica** and **replicated vault**,
+matching the cloud's `vault_replica`. A replicated vault refuses the `mirror` strategy: it takes this server for
+the only one that writes there.
 
 ## How a remote-backed vault syncs today
 
 One daemon per vault runs passes under an in-process lease (`sync::Controller::tryAcquirePass`, an `activePasses_`
 set). A pass (`sync/Cloud.cpp`) indexes the bucket from `remote_object_index`, refreshed by a LIST, events or the
 `path_v0` index. It plans per file against the database (`Planner`; `cache`, `sync` or `mirror` with `keep_local`,
-`keep_remote`, `keep_newest` or `ask`), records two-sided changes as conflicts (`sync/model/Conflict`,
+`keep_remote`, `auto` or `ask`), records two-sided changes as conflicts (`sync/model/Conflict`,
 `ConflictResolver`), uploads and downloads, and publishes the manifest once if anything changed. For `opaque_v1` the
 manifest is only verified and published, **never applied to the database**: "the v2 manifest is verified … never
 loaded into the path-keyed remote index" (`CloudEngine::refreshRemoteIndexFromManifestIfChanged`). Objects in `o/` that
@@ -63,7 +62,7 @@ no local file names are counted as orphans, "left alone, never downloaded" (`Clo
 | Usage ledger | `usage::noteUpstreamWrite` reads this server's index | each server counts its own writes; partial figures, while billing reads Backblaze's report (plan §4.9) |
 | Upload backlog, local snapshots | per host (`recovery/local/`, `.vh-recovery/`) | stay per host; the manifest says per snapshot member whether the bucket holds it (spec 03 §3.3) |
 | GC | keeps the segments of this server's last three recorded roots and young segments | mostly safe because every pass verifies before it collects; spec 06 §5.4 makes it follow the canonical chain |
-| Conflict timestamps | `cache` and `sync` compare `updated_at` | two servers' clocks are compared; skew decides `keep_newest` |
+| Conflict timestamps | `cache` and `sync` compare `updated_at` | two servers' clocks are compared; skew decides `auto` |
 
 ## What the first version adds
 

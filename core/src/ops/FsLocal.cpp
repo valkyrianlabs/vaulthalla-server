@@ -2,6 +2,7 @@
 
 #include "audit/Trail.hpp"
 #include "db/encoding/timestamp.hpp"
+#include "db/query/fs/DirectoryTier.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/LocalSpace.hpp"
 #include "db/query/sync/Conflict.hpp"
@@ -16,6 +17,7 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/Fs.hpp"
+#include "ops/FsLocalCost.hpp"
 #include "ops/FsLocalJobs.hpp"
 #include "rbac/fs/CacheTree.hpp"
 #include "rbac/identities/User.hpp"
@@ -30,12 +32,10 @@
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/curl/Http.hpp"
-#include "storage/s3/pricing/PriceEstimate.hpp"
-#include "storage/s3/provider/Provider.hpp"
-#include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "trash/Room.hpp"
+#include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -54,7 +54,6 @@ namespace vh::ops::fs::local {
 namespace fs_local_detail {
 
 namespace archive = vh::storage::s3::archive;
-namespace pricing = vh::storage::s3::pricing;
 namespace space = vh::vault::local_space;
 using vh::fs::model::File;
 using FilePtr = std::shared_ptr<File>;
@@ -62,13 +61,16 @@ using Action = vh::rbac::permission::vault::FilesystemAction;
 using SyncPerm = vh::rbac::permission::vault::sync::SyncActionPermissions;
 using VaultPerm = vh::rbac::permission::admin::VaultPermissions;
 using Settings = vh::db::query::fs::LocalSpace;
+using Setting = Settings::Setting;
 using Elsewhere = vh::storage::CloudEngine::Elsewhere;
 
 struct Target {
     std::shared_ptr<vh::storage::Engine> any;
     std::shared_ptr<vh::storage::CloudEngine> engine;   // null: the vault has no bucket
     std::shared_ptr<vh::fs::model::Entry> entry;
-    std::optional<std::string> everything_stays;        // why nothing can be freed or kept
+    std::optional<std::string> everything_stays;        // why nothing can be kept or let go
+    space::Keeps keeps{space::Keeps::Everything};
+    [[nodiscard]] bool hybrid() const { return keeps == space::Keeps::ByEntry; }
 };
 
 Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
@@ -87,13 +89,11 @@ Target target(const Actor& actor, const uint32_t vaultId, const std::filesystem:
     if (t.entry->isSymlink()) throw Invalid("a link takes no room on this server's disk: " + path.string());
     t.engine = std::dynamic_pointer_cast<vh::storage::CloudEngine>(t.any);
     if (t.engine && t.engine->remotes().empty()) t.engine = nullptr;
-    using vh::sync::model::RemotePolicy;
-    const auto policy = std::dynamic_pointer_cast<RemotePolicy>(vh::db::query::sync::Policy::getSync(vaultId));
-    if (!t.engine) t.everything_stays = "This vault has no bucket: all of its files are on this server's disk";
-    else if (!policy || policy->strategy != RemotePolicy::Strategy::Cache)
-        t.everything_stays = "This vault's sync strategy is " +
-                             (policy ? vh::sync::model::to_string(policy->strategy) : std::string("not known")) +
-                             ": its files stay on this server's disk anyway. Keeping and freeing are for the strategy cache";
+    auto behaviour = space::behaviourOf(vaultId, t.engine.get());
+    t.keeps = behaviour.keeps;
+    if (t.keeps == space::Keeps::Everything) t.everything_stays = std::move(behaviour.why);
+    else if (t.hybrid()) t.everything_stays = "This vault's sync strategy is hybrid: each of its top-level files and folders is "
+                                              "stored on disk or in the cloud as a whole (vh fs store)";
     return t;
 }
 
@@ -135,7 +135,14 @@ struct Names {
     }
     [[nodiscard]] KeepView in(KeepView view) const {
         std::erase_if(view.below, [&](const KeepView::Below& b) { return !sees(b.path, true); });
+        for (auto& group : view.stays) hide(group.files);
+        hide(view.lost_files);
         return view;
+    }
+    [[nodiscard]] CloudReport in(CloudReport report) const {
+        report.view = in(std::move(report.view));
+        for (auto& group : report.stays) hide(group.files);
+        return report;
     }
     [[nodiscard]] KeepReport in(KeepReport report) const {
         report.view = in(std::move(report.view));
@@ -168,31 +175,70 @@ void name(std::vector<std::string>& to, const std::filesystem::path& file) {
     if (to.size() < kFilesNamed) to.push_back(vh::rbac::fs::cache_tree::pathOf(file));
 }
 
+void addStay(std::vector<StayGroup>& to, const File& f, const space::Stay& stay) {
+    auto it = std::ranges::find(to, stay, &StayGroup::stay);
+    if (it == to.end()) it = to.insert(to.end(), {.stay = stay});
+    it->count.add(space::sealedSize(f));
+    name(it->files, f.path);
+}
+
+// `path` lies under `top`, and isn't it.
+bool isBelow(const std::filesystem::path& path, const std::filesystem::path& top) {
+    namespace rules = vh::rbac::fs::cache_tree;
+    const auto at = rules::pathOf(path), above = rules::pathOf(top);
+    return at != above && at.starts_with(above == "/" ? above : above + "/");
+}
+
 KeepView viewOf(const Target& t, const std::filesystem::path& path) {
     namespace rules = vh::rbac::fs::cache_tree;
     KeepView view{.path = path, .folder = t.entry->isDirectory(), .everything_stays = t.everything_stays};
     const space::Pins pins(t.any->vault->id);
-    if (const auto setting = pins.at(path)) {
-        view.kept = setting->keep;
-        view.from = setting->from;
+    if (t.hybrid()) {
+        view.cloud = pins.inCloud(path);
+        if (const auto found = pins.at(path)) view.archived_ok = found->archived_ok;
+    } else {
+        if (const auto found = pins.at(path)) {
+            view.kept = found->setting == Setting::Keep;
+            view.from = found->from;
+        }
+        if (view.folder)
+            for (const auto& pin : pins.all())
+                if (isBelow(pin.path, path))
+                    view.below.push_back({.path = rules::pathOf(pin.path), .keep = pin.setting == Setting::Keep});
     }
-    if (view.folder) {
-        const auto top = rules::pathOf(path);
-        for (const auto& pin : pins.all())
-            if (const auto at = rules::pathOf(pin.path); at != top && at.starts_with(top == "/" ? top : top + "/"))
-                view.below.push_back({.path = at, .keep = pin.keep});
+
+    std::optional<space::Decider> decider;
+    std::optional<space::Stay> whole;
+    if (t.hybrid() && pins.anyCloud()) {
+        decider.emplace(t.engine, space::Choices{.automatic = true});
+        whole = decider->vault();
     }
     for (const auto& f : filesAt(t, path)) {
-        view.files.add(space::sealedSize(*f));
-        if (isHere(*t.any, f)) view.on_disk.add(space::sealedSize(*f));
+        const auto size = space::sealedSize(*f);
+        view.files.add(size);
+        if (isHere(*t.any, f)) {
+            view.on_disk.add(size);
+            if (decider && pins.inCloud(f->path)) {
+                view.leaving.add(size);
+                if (const auto stay = whole ? whole : decider->file(*f)) addStay(view.stays, *f, *stay);
+            }
+        }
         if (!view.folder && t.engine) view.copies = copiesOf(*t.engine, *f);
     }
+    if (t.engine)
+        for (const auto& lost : Settings::lost(t.any->vault->id)) {
+            if (rules::pathOf(lost.path) != rules::pathOf(path) && !isBelow(lost.path, path)) continue;
+            view.lost.add(lost.size_bytes);
+            name(view.lost_files, lost.path);
+        }
     return view;
 }
 
-void auditSetting(const Actor& actor, const Target& t, const char* action, const std::optional<bool> before,
-                  const std::optional<bool> after) {
-    const auto text = [](const std::optional<bool> v) { return std::string(!v ? "none" : *v ? "keep" : "let go"); };
+void auditSetting(const Actor& actor, const Target& t, const char* action, const std::optional<Setting> before,
+                  const std::optional<Setting> after) {
+    const auto text = [](const std::optional<Setting> v) {
+        return std::string(!v ? "none" : *v == Setting::Keep ? "keep" : *v == Setting::Cloud ? "cloud" : "let go");
+    };
     vh::audit::record({.action = action, .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                        .actor = actor->name(), .vault_id = t.any->vault->id, .entry_id = t.entry->id,
                        .details = {{"setting", text(after)}, {"previous", text(before)}}},
@@ -200,25 +246,31 @@ void auditSetting(const Actor& actor, const Target& t, const char* action, const
                                   t.entry->id, t.any->vault->id, text(before), text(after)));
 }
 
-std::optional<bool> settingOf(const Target& t) {
-    for (const auto& pin : Settings::pins(t.any->vault->id))
-        if (pin.entry_id == t.entry->id) return pin.keep;
-    return std::nullopt;
+void auditStore(const Actor& actor, const Target& t, const bool before, const bool cloud, const bool archivedOk) {
+    const auto text = [](const bool c) { return c ? "cloud" : "disk"; };
+    vh::audit::record({.action = "fs.store.set", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
+                       .actor = actor->name(), .vault_id = t.any->vault->id, .entry_id = t.entry->id,
+                       .details = {{"where", text(cloud)}, {"previous", text(before)}, {"archived_ok", archivedOk}}},
+                      fmt::format("[fs] {} changed where entry {} of vault {} is stored: {} -> {}{}", actor->name(), t.entry->id,
+                                  t.any->vault->id, text(before), text(cloud), archivedOk ? ", archived copies accepted" : ""));
 }
 
-// What downloading from one bucket costs by the price catalogue.
-std::optional<std::string> downloadCost(const vh::storage::Remote& remote, const Count& part, std::string& currency,
-                                        std::optional<std::string>& unpriced) {
-    vh::sync::model::S3CostEstimate planned;
-    planned.get_requests = part.files;
-    planned.planned_body_download_bytes = part.bytes;
-    const auto price = pricing::estimatePlannedS3Sync(remote, planned, {.mode = pricing::PriceEstimateMode::BudgetConservative});
-    if (!price.available) {
-        if (!unpriced) unpriced = price.unavailable_reason;
-        return std::nullopt;
-    }
-    currency = price.currency;
-    return price.estimated_cost;
+// Storage is chosen for a hybrid vault's top-level entries, and at "/" for those to come.
+void requireTopLevel(const Target& t, const std::filesystem::path& path) {
+    if (!t.hybrid())
+        throw Invalid((t.everything_stays ? *t.everything_stays : std::string("This vault's sync strategy is cache")) +
+                      ". Storing files on disk or in the cloud by folder is for the strategy hybrid (vh vault sync hybrid)");
+    const auto top = space::topOf(path);
+    if (vh::rbac::fs::cache_tree::pathOf(path) != top.string())
+        throw Invalid(path.string() + " is stored as " + top.string() + " is: that is chosen for a top-level file or folder as a "
+                      "whole (vh fs store " + std::to_string(t.any->vault->id) + " " + top.string() + ")");
+}
+bool isRoot(const std::filesystem::path& path) { return vh::rbac::fs::cache_tree::pathOf(path) == "/"; }
+
+std::optional<Setting> settingOf(const Target& t) {
+    for (const auto& pin : Settings::pins(t.any->vault->id))
+        if (pin.entry_id == t.entry->id) return pin.setting;
+    return std::nullopt;
 }
 
 const char* wordFor(const archive::State state) {
@@ -317,34 +369,39 @@ enum class Go {
     Yes
 };
 
-KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep, const Go go) {
+enum class Way {
+    Keep,    // a cache vault: "Keep on server"
+    LetGo,
+    OnDisk   // a hybrid vault: stored on disk
+};
+
+KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const Way way, const Go go) {
     KeepPlan plan{.at = target(actor, vaultId, path), .report = {}, .missing = {}};
     const auto& t = plan.at;
     auto& report = plan.report;
-    requireEdit(actor, vaultId, "fs.keep");
-    if (t.everything_stays) throw Invalid(*t.everything_stays);
+    const bool store = way == Way::OnDisk;
+    requireEdit(actor, vaultId, store ? "fs.store" : "fs.keep");
+    if (store) requireTopLevel(t, path);
+    else if (t.everything_stays) throw Invalid(*t.everything_stays);
     const auto& engine = *t.engine;
 
     report.free_space = engine.freeSpace();
-    if (keep) {
+    if (way != Way::LetGo && !(store && isRoot(path))) {
         // What a folder below lets go stays let go.
         const space::Pins pins(vaultId);
-        const auto top = vh::rbac::fs::cache_tree::pathOf(path);
         const auto letGo = [&](const File& f) {
-            const auto setting = pins.at(f.path);
-            if (!setting || setting->keep) return false;
-            const auto from = setting->from.string();
-            return from != top && from.starts_with(top == "/" ? top : top + "/");
+            const auto found = store ? std::nullopt : pins.at(f.path);
+            return found && found->setting != Setting::Keep && isBelow(found->from, path);
         };
         const auto indexed = vault::remotes::indexReadOnce();
-        std::map<const vh::storage::Remote*, Count> from;
+        cost::Reading reading;
         for (const auto& f : filesAt(t, path)) {
             if (engine.onDisk(f) || letGo(*f)) continue;
             const auto size = space::sealedSize(*f);
             const auto [where, remote] = engine.elsewhere(*f, nullptr, indexed, false);
             if (where == Elsewhere::Readable) {
                 report.wanted.add(size);
-                from[remote].add(size);
+                reading.add(*remote, size);
                 plan.missing.push_back(f);
             } else if (where == Elsewhere::Archived) {
                 report.archived.add(size);
@@ -353,9 +410,10 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
                 report.unavailable.add(size);
             }
         }
-        for (const auto& [remote, part] : from)
-            report.sources.push_back({.bucket = remote->row().name, .part = part,
-                                      .cost = downloadCost(*remote, part, report.currency, report.unpriced)});
+        for (auto& part : reading.parts())
+            report.sources.push_back({.bucket = std::move(part.bucket), .part = part.count, .cost = std::move(part.cost)});
+        report.currency = reading.currency;
+        report.unpriced = reading.unpriced;
         report.free_space = vh::trash::roomFor(engine, report.wanted.bytes);
         if (report.wanted.bytes > report.free_space)
             throw Refused("fetch_no_space", fmt::format(
@@ -370,8 +428,12 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
         if (!plan.missing.empty()) plan.run = claim(actor, vaultId, t, path, Job::Kind::Keep, report.wanted);
         try {
             const auto before = settingOf(t);
-            if (!Settings::setPin(vaultId, t.entry->id, keep)) throw NotFound("no such entry: " + path.string());
-            auditSetting(actor, t, "fs.keep.set", before, keep);
+            const bool wasCloud = store && space::Pins(vaultId).inCloud(path);
+            const auto setting = way == Way::LetGo ? Setting::Vault : Setting::Keep;
+            if (store && isRoot(path)) Settings::setDefault(vaultId, setting);
+            else if (!Settings::setPin(vaultId, t.entry->id, setting)) throw NotFound("no such entry: " + path.string());
+            if (store) auditStore(actor, t, wasCloud, false, false);
+            else auditSetting(actor, t, "fs.keep.set", before, setting);
         } catch (...) {
             if (plan.run) Jobs::instance()->release(plan.run);
             throw;
@@ -385,6 +447,7 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
 // The run of a KeepPlan. No permission is asked here, and nothing depends on the request that started it.
 void fetch(const KeepPlan& plan, Jobs::Run& run, const std::optional<unsigned int> seconds) {
     const auto vaultId = plan.at.any->vault->id;
+    const space::Mover::ByHand byHand(vaultId);
     auto report = plan.report;
     const auto begun = std::chrono::steady_clock::now();
     std::size_t next = 0;
@@ -402,7 +465,7 @@ void fetch(const KeepPlan& plan, Jobs::Run& run, const std::optional<unsigned in
             report.stopped = kVaultChanged;
             break;
         }
-        if (settingOf(plan.at) != true) {
+        if (settingOf(plan.at) != Setting::Keep) {
             report.stopped = "the setting that asked for it was changed";
             break;
         }
@@ -441,20 +504,19 @@ struct FreePlan {
     Jobs::RunPtr run{};    // something may go, and is to
 };
 
-void addStay(FreeReport& report, const File& f, const space::Stay& stay) {
-    auto it = std::ranges::find(report.stays, stay, &FreeReport::Group::stay);
-    if (it == report.stays.end()) it = report.stays.insert(report.stays.end(), {.stay = stay});
-    it->count.add(space::sealedSize(f));
-    name(it->files, f.path);
-}
-
 FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
-    using vh::storage::s3::provider::tierConditions;
     FreePlan plan{.at = target(actor, vaultId, path), .path = path, .choices = {}, .report = {}, .candidates = {}, .actor = actor};
     const auto& t = plan.at;
     auto& report = plan.report;
     requireEdit(actor, vaultId, "fs.free");
-    if (t.everything_stays) throw Invalid(*t.everything_stays);
+    if (t.everything_stays && !t.hybrid()) throw Invalid(*t.everything_stays);
+    const auto files = filesAt(t, path);
+    if (t.hybrid()) {
+        const space::Pins pins(vaultId);
+        if (std::ranges::none_of(files, [&](const FilePtr& f) { return pins.inCloud(f->path); }))
+            throw Invalid("Nothing at " + path.string() + " is stored in the cloud (vh fs store), so all of it stays on this "
+                          "server's disk");
+    }
     if (ask.send && ask.archived_ok && ask.confirm != t.any->vault->name)
         throw NeedsConfirmation("archived_only", "Files whose only other copies are archived can't be opened until a restore "
                                                  "has finished, which takes hours and is billed. Confirm it with the vault's "
@@ -464,36 +526,30 @@ FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesys
     const space::Decider decider(t.engine, plan.choices);
     const space::Decider strict(t.engine);
     const auto whole = decider.vault();
-    std::map<const vh::storage::Remote*, Count> readBack;
-    std::set<std::string> classes;
-    for (const auto& f : filesAt(t, path)) {
+    cost::Reading readBack;
+    cost::ArchivedConditions conditions;
+    for (const auto& f : files) {
         const auto size = space::sealedSize(*f);
         report.files.add(size);
         if (!t.engine->onDisk(f)) continue;
         report.here.add(size);
         if (const auto stay = whole ? whole : decider.file(*f)) {
-            addStay(report, *f, *stay);
+            addStay(report.stays, *f, *stay);
             continue;
         }
         plan.candidates.push_back(f);
         report.goes.add(size);
         const auto unproven = decider.unproven(*f);
         if (!unproven.empty()) report.read_back.add(size);
-        for (const auto* remote : unproven) readBack[remote].add(size);
+        for (const auto* remote : unproven) readBack.add(*remote, size);
         if (ask.archived_ok && strict.file(*f) == space::Stay{space::Why::Archived}) {
             report.archived_only.add(size);
-            for (const auto& copy : t.engine->currentCopies(*f))
-                for (const auto& tier : copy.remote->providerProfile() ? copy.remote->providerProfile()->storageTiers()
-                                                                       : std::vector<vh::storage::s3::provider::StorageTier>{})
-                    if (tier.wire_class == copy.archive.storage_class && classes.insert(copy.archive.storage_class).second)
-                        for (const auto& line : tierConditions(tier)) report.archived_conditions.push_back(line);
+            for (const auto& copy : t.engine->currentCopies(*f)) conditions.of(copy);
         }
     }
-    std::optional<std::string> unpriced;
-    double cost = 0;
-    for (const auto& [remote, part] : readBack)
-        if (const auto one = downloadCost(*remote, part, report.currency, unpriced)) cost += std::strtod(one->c_str(), nullptr);
-    if (!readBack.empty() && !unpriced) report.read_back_cost = fmt::format("{:.2f}", cost);
+    report.archived_conditions = std::move(conditions.lines);
+    report.read_back_cost = readBack.total();
+    report.currency = readBack.currency;
     if (!ask.send) return plan;
 
     if (!plan.candidates.empty()) plan.run = claim(actor, vaultId, t, path, Job::Kind::Free, report.goes);
@@ -506,6 +562,7 @@ FreePlan planFree(const Actor& actor, const uint32_t vaultId, const std::filesys
 // Decider knows only its own: the rest of the files goes on with a new one.
 void freeThem(const FreePlan& plan, Jobs::Run& run, const std::optional<unsigned int> seconds) {
     const auto vaultId = plan.at.any->vault->id;
+    const space::Mover::ByHand byHand(vaultId);
     auto report = plan.report;
     const auto begun = std::chrono::steady_clock::now();
     std::size_t next = 0, stayed = 0;
@@ -544,7 +601,7 @@ void freeThem(const FreePlan& plan, Jobs::Run& run, const std::optional<unsigned
                 --got;   // it was looked at just when the engine went: the new one decides
                 continue;
             }
-            addStay(report, *f, stay);
+            addStay(report.stays, *f, stay);
             ++stayed;
         }
         for (std::size_t i = 0; i < got; ++i) before.add(space::sealedSize(*rest[i]));
@@ -565,37 +622,168 @@ void freeThem(const FreePlan& plan, Jobs::Run& run, const std::optional<unsigned
 
 }
 
-KeepReport set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep,
-               const bool send) {
-    namespace d = fs_local_detail;
-    const auto plan = d::planSet(actor, vaultId, path, keep, send ? d::Go::Yes : d::Go::UnlessItDownloads);
-    const d::Names names(actor, vaultId);
+namespace fs_local_detail {
+
+KeepReport setHere(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const Way way, const bool send) {
+    const auto plan = planSet(actor, vaultId, path, way, send ? Go::Yes : Go::UnlessItDownloads);
+    const Names names(actor, vaultId);
     if (!plan.run) return names.in(plan.report);
-    Jobs::here(*plan.run, [&](Jobs::Run& run) { d::fetch(plan, run, kMaxRunSeconds); });
+    Jobs::here(*plan.run, [&](Jobs::Run& run) { fetch(plan, run, kMaxRunSeconds); });
     return names.in(*plan.run->snapshot().keep);
+}
+
+Begun<KeepReport> beginSetting(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const Way way,
+                               const bool apply) {
+    auto plan = planSet(actor, vaultId, path, way, apply ? Go::Yes : Go::Report);
+    const auto run = plan.run;
+    Begun<KeepReport> out{.report = Names(actor, vaultId).in(plan.report), .job = {}};
+    if (!run) return out;
+    out.job = run->snapshot();
+    Jobs::instance()->start(run, [plan = std::move(plan)](Jobs::Run& r) { fetch(plan, r, std::nullopt); });
+    return out;
+}
+
+}
+
+KeepReport set(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep, const bool send) {
+    namespace d = fs_local_detail;
+    return d::setHere(actor, vaultId, path, keep ? d::Way::Keep : d::Way::LetGo, send);
 }
 
 Begun<KeepReport> beginSet(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool keep,
                            const bool apply) {
     namespace d = fs_local_detail;
-    auto plan = d::planSet(actor, vaultId, path, keep, apply ? d::Go::Yes : d::Go::Report);
-    const auto run = plan.run;
-    Begun<KeepReport> out{.report = d::Names(actor, vaultId).in(plan.report), .job = {}};
-    if (!run) return out;
-    out.job = run->snapshot();
-    Jobs::instance()->start(run, [plan = std::move(plan)](Jobs::Run& r) { d::fetch(plan, r, std::nullopt); });
-    return out;
+    return d::beginSetting(actor, vaultId, path, keep ? d::Way::Keep : d::Way::LetGo, apply);
+}
+
+KeepReport storeOnDisk(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const bool send) {
+    namespace d = fs_local_detail;
+    return d::setHere(actor, vaultId, path, d::Way::OnDisk, send);
+}
+
+Begun<KeepReport> beginStoreOnDisk(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path,
+                                   const bool apply) {
+    namespace d = fs_local_detail;
+    return d::beginSetting(actor, vaultId, path, d::Way::OnDisk, apply);
 }
 
 KeepView clear(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path) {
     namespace d = fs_local_detail;
     const auto t = d::target(actor, vaultId, path);
     d::requireEdit(actor, vaultId, "fs.keep");
+    if (t.hybrid()) throw Invalid(*t.everything_stays);
     if (const auto before = d::settingOf(t)) {
         d::Settings::clearPin(t.entry->id);
         d::auditSetting(actor, t, "fs.keep.clear", before, std::nullopt);
     }
     return d::Names(actor, vaultId).in(d::viewOf(t, path));
+}
+
+namespace fs_local_detail {
+
+// Where a file would be read back from: a bucket that can give it at once, else the first one.
+const vh::storage::Remote& readFrom(const vh::storage::CloudEngine& engine, const std::vector<vh::storage::CloudEngine::Copy>& copies) {
+    const auto from = std::ranges::find_if(copies, [](const auto& c) {
+        return c.archive.state == vh::storage::s3::archive::State::Readable;
+    });
+    return from != copies.end() ? *from->remote : *engine.remotes().front();
+}
+
+}
+
+CloudReport storeInCloud(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const CloudAsk& ask) {
+    namespace d = fs_local_detail;
+    namespace space = d::space;
+    const auto t = d::target(actor, vaultId, path);
+    d::requireEdit(actor, vaultId, "fs.store");
+    d::requireTopLevel(t, path);
+    if (const auto why = space::cloudRefusal(vaultId, t.engine.get())) throw Refused("cloud_unavailable", *why);
+    const auto& engine = *t.engine;
+
+    CloudReport report;
+    for (const auto& remote : engine.remotes()) report.buckets.push_back(remote->row().name);
+
+    // What new files are written with: at the path, and in each folder below it that has a tier of its own.
+    cost::ArchivedConditions conditions;
+    std::set<std::filesystem::path> places{path};
+    for (const auto& remote : engine.remotes())
+        for (const auto& tier : vh::db::query::fs::DirectoryTier::list(remote->ref()))
+            if (d::isBelow(tier.path, path)) places.insert(tier.path);
+    for (const auto& place : places)
+        for (const auto& tier : cost::archiveTiersAt(engine, place)) {
+            report.archived = true;
+            conditions.of(tier);
+        }
+
+    if (!d::isRoot(path)) {
+        const space::Decider decider(t.engine, {.automatic = true}, space::Pins(vaultId).with(path, d::Setting::Cloud, true));
+        const auto whole = decider.vault();
+        const auto indexed = vault::remotes::indexReadOnce();
+        cost::Reading reading;
+        for (const auto& f : d::filesAt(t, path)) {
+            const auto size = space::sealedSize(*f);
+            report.files.add(size);
+            const auto copies = engine.currentCopies(*f, indexed);
+            if (!copies.empty() && std::ranges::none_of(copies, [](const auto& c) {
+                    return c.archive.state == vh::storage::s3::archive::State::Readable;
+                })) {
+                report.archived = true;
+                report.archived_files.add(size);
+                for (const auto& copy : copies) conditions.of(copy);
+            }
+            reading.add(d::readFrom(engine, copies), size);
+            if (!engine.onDisk(f)) continue;
+            report.here.add(size);
+            if (const auto stay = whole ? whole : decider.file(*f)) d::addStay(report.stays, *f, *stay);
+            else report.goes.add(size);
+        }
+        report.read_cost = reading.total();
+        report.currency = reading.currency;
+    }
+    report.archived_conditions = std::move(conditions.lines);
+
+    if (ask.send) {
+        if (report.archived && !ask.archived_ok)
+            throw NeedsConfirmation("archived_only", "The bucket archives these files: once they have left this server, opening "
+                                                     "one takes a restore first, which takes hours and is billed. Add "
+                                                     "--archived-ok if that is what you want");
+        const bool wasCloud = space::Pins(vaultId).inCloud(path);
+        const bool agreed = ask.archived_ok && report.archived;
+        const auto by = agreed ? std::make_optional(actor->id) : std::nullopt;
+        if (d::isRoot(path)) d::Settings::setDefault(vaultId, d::Setting::Cloud, by);
+        else if (!d::Settings::setPin(vaultId, t.entry->id, d::Setting::Cloud, by)) throw NotFound("no such entry: " + path.string());
+        d::auditStore(actor, t, wasCloud, true, agreed);
+        report.set = true;
+        space::Mover::instance()->wake(vaultId);
+    }
+    report.view = d::viewOf(t, path);
+    return d::Names(actor, vaultId).in(std::move(report));
+}
+
+std::vector<Stored> entries(const Actor& actor, const uint32_t vaultId) {
+    namespace d = fs_local_detail;
+    const auto t = d::target(actor, vaultId, "/");
+    if (!t.hybrid()) d::requireTopLevel(t, "/");
+    const d::Names names(actor, vaultId);
+    const d::space::Pins pins(vaultId);
+    std::map<std::string, Stored> found;
+    for (const auto& entry : vh::runtime::Deps::get().fsCache->listDir(t.entry->id, false)) {
+        if (!entry || entry->isSymlink() || vh::fs::isUploadStagingName(entry->name)) continue;
+        if (!names.sees(entry->path, entry->isDirectory())) continue;
+        const auto path = vh::rbac::fs::cache_tree::pathOf(entry->path);
+        found[path] = {.path = path, .folder = entry->isDirectory(), .cloud = pins.inCloud(path)};
+    }
+    for (const auto& f : d::filesAt(t, "/")) {
+        const auto it = found.find(d::space::topOf(f->path).string());
+        if (it == found.end()) continue;
+        it->second.files.add(d::space::sealedSize(*f));
+        if (t.engine->onDisk(f)) it->second.on_disk.add(d::space::sealedSize(*f));
+    }
+    for (const auto& lost : d::Settings::lost(vaultId))
+        if (const auto it = found.find(d::space::topOf(lost.path).string()); it != found.end()) it->second.lost.add(lost.size_bytes);
+    std::vector<Stored> out;
+    for (auto& [_, entry] : found) out.push_back(std::move(entry));
+    return out;
 }
 
 FreeReport free(const Actor& actor, const uint32_t vaultId, const std::filesystem::path& path, const FreeAsk& ask) {
@@ -652,25 +840,67 @@ Status status(const Actor& actor, const uint32_t vaultId) {
     namespace d = fs_local_detail;
     const auto t = d::target(actor, vaultId, "/");
     Status out;
-    if (t.engine) {
+    if (t.keeps == vh::vault::local_space::Keeps::WhatItNeeds) {
         out.cannot = d::space::Decider(t.engine).vault();
         out.limit = d::Settings::limit(vaultId);
         if (out.limit) out.checked = d::Settings::measured(vaultId);
     } else {
-        out.cannot = d::space::Stay{d::space::Why::NotCache};
+        out.cannot = d::space::Stay{t.hybrid() ? d::space::Why::OnDisk : d::space::Why::NotCache};
     }
+    if (t.engine)
+        for (const auto& lost : d::Settings::lost(vaultId)) out.lost.add(lost.size_bytes);
     const d::space::Pins pins(vaultId);
+    if (t.hybrid())
+        out.hybrid = Status::Hybrid{.cloud = pins.inCloud("/"), .unavailable = d::space::cloudRefusal(vaultId, t.engine.get()),
+                                    .last_run = d::space::Mover::instance()->last(vaultId)};
+    cost::Reading reading;
+    const auto indexed = vault::remotes::indexReadOnce();
     for (const auto& f : d::filesAt(t, "/")) {
         const auto size = d::space::sealedSize(*f);
+        const bool cloud = out.hybrid && pins.inCloud(f->path);
         out.files.add(size);
-        if (!d::isHere(*t.any, f)) continue;
+        if (cloud) out.hybrid->files.add(size);
+        if (!d::isHere(*t.any, f)) {
+            if (!out.hybrid) continue;
+            out.hybrid->away.add(size);
+            reading.add(d::readFrom(*t.engine, t.engine->currentCopies(*f, indexed)), size);
+            continue;
+        }
         out.on_disk.add(size);
-        if (pins.keeps(f->path)) out.kept.add(size);
+        if (cloud) out.hybrid->leaving.add(size);
+        else if (!out.hybrid && pins.keeps(f->path)) out.kept.add(size);
+    }
+    if (out.hybrid) {
+        out.hybrid->read_cost = reading.total();
+        out.hybrid->currency = reading.currency;
     }
     return out;
 }
 
 // ---- wire ------------------------------------------------------------------------------------------------------------------
+
+namespace fs_local_detail {
+
+nlohmann::json staysJson(const std::vector<StayGroup>& stays) {
+    auto out = nlohmann::json::array();
+    for (const auto& g : stays)
+        out.push_back({{"reason", std::string(space::code(g.stay.why))},
+                       {"text", space::text(g.stay)},
+                       {"remote", g.stay.bucket.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.stay.bucket)},
+                       {"files", g.count.files},
+                       {"bytes", g.count.bytes},
+                       {"paths", g.files},
+                       {"waits", space::temporary(g.stay.why)}});
+    return out;
+}
+
+const char* storeWord(const bool cloud) { return cloud ? "cloud" : "disk"; }
+
+nlohmann::json pathOrNull(const std::optional<std::filesystem::path>& path) {
+    return path ? nlohmann::json(path->string()) : nlohmann::json(nullptr);
+}
+
+}
 
 nlohmann::json toJson(const KeepView& v) {
     namespace d = fs_local_detail;
@@ -679,12 +909,21 @@ nlohmann::json toJson(const KeepView& v) {
     return {{"path", v.path.string()},
             {"folder", v.folder},
             {"kept", v.kept},
-            {"from", v.from ? nlohmann::json(v.from->string()) : nlohmann::json(nullptr)},
+            {"from", d::pathOrNull(v.from)},
             {"below", std::move(below)},
             {"files", d::countJson(v.files)},
             {"on_disk", d::countJson(v.on_disk)},
             {"remotes", d::copiesJson(v.copies)},
-            {"everything_stays", d::orNull(v.everything_stays)}};
+            {"everything_stays", d::orNull(v.everything_stays)},
+            {"store", v.cloud ? nlohmann::json(d::storeWord(*v.cloud)) : nlohmann::json(nullptr)},
+            {"archived_ok", v.archived_ok ? nlohmann::json{{"at", vh::db::encoding::timestampToString(v.archived_ok->at)},
+                                                           {"by", v.archived_ok->by.empty() ? nlohmann::json(nullptr)
+                                                                                            : nlohmann::json(v.archived_ok->by)}}
+                                          : nlohmann::json(nullptr)},
+            {"leaving", d::countJson(v.leaving)},
+            {"stays", d::staysJson(v.stays)},
+            {"lost", d::countJson(v.lost)},
+            {"lost_files", v.lost_files}};
 }
 
 nlohmann::json toJson(const KeepReport& r) {
@@ -711,20 +950,28 @@ nlohmann::json toJson(const KeepReport& r) {
             {"left", d::countJson(r.left)}};
 }
 
+nlohmann::json toJson(const CloudReport& r) {
+    namespace d = fs_local_detail;
+    return {{"view", toJson(r.view)},
+            {"set", r.set},
+            {"files", d::countJson(r.files)},
+            {"on_disk", d::countJson(r.here)},
+            {"goes", d::countJson(r.goes)},
+            {"stays", d::staysJson(r.stays)},
+            {"buckets", r.buckets},
+            {"read_cost", d::orNull(r.read_cost)},
+            {"currency", r.currency.empty() ? nlohmann::json(nullptr) : nlohmann::json(r.currency)},
+            {"archived", r.archived},
+            {"archived_files", d::countJson(r.archived_files)},
+            {"archived_conditions", r.archived_conditions}};
+}
+
 nlohmann::json toJson(const FreeReport& r) {
     namespace d = fs_local_detail;
-    auto stays = nlohmann::json::array();
-    for (const auto& g : r.stays)
-        stays.push_back({{"reason", std::string(d::space::code(g.stay.why))},
-                         {"text", d::space::text(g.stay)},
-                         {"remote", g.stay.bucket.empty() ? nlohmann::json(nullptr) : nlohmann::json(g.stay.bucket)},
-                         {"files", g.count.files},
-                         {"bytes", g.count.bytes},
-                         {"paths", g.files}});
     return {{"files", d::countJson(r.files)},
             {"on_disk", d::countJson(r.here)},
             {"goes", d::countJson(r.goes)},
-            {"stays", std::move(stays)},
+            {"stays", d::staysJson(r.stays)},
             {"read_back", d::countJson(r.read_back)},
             {"read_back_cost", d::orNull(r.read_back_cost)},
             {"currency", r.currency.empty() ? nlohmann::json(nullptr) : nlohmann::json(r.currency)},
@@ -759,7 +1006,25 @@ nlohmann::json toJson(const Status& s) {
     if (s.checked && s.checked->stays.is_object())
         for (const auto& [reason, count] : s.checked->stays.items())
             stays.push_back({{"reason", reason}, {"files", count.at("files")}, {"bytes", count.at("bytes")}});
-    return {{"cannot", s.cannot ? nlohmann::json{{"reason", std::string(d::space::code(s.cannot->why))},
+    auto hybrid = nlohmann::json(nullptr);
+    if (const auto& h = s.hybrid) {
+        auto run = nlohmann::json(nullptr);
+        if (const auto& last = h->last_run) {
+            auto why = nlohmann::json::array();
+            for (const auto& [reason, count] : last->stays)
+                why.push_back({{"reason", std::string(d::space::code(reason))}, {"text", d::space::text({.why = reason})},
+                               {"files", count.files}, {"bytes", count.bytes}, {"waits", d::space::temporary(reason)}});
+            run = {{"at", vh::db::encoding::timestampToString(last->at)}, {"freed", d::countJson(last->freed)},
+                   {"left", d::countJson(last->left)}, {"stays", std::move(why)}, {"stopped", d::orNull(last->stopped)}};
+        }
+        hybrid = {{"new_entries", d::storeWord(h->cloud)}, {"unavailable", d::orNull(h->unavailable)},
+                  {"files", d::countJson(h->files)}, {"leaving", d::countJson(h->leaving)}, {"away", d::countJson(h->away)},
+                  {"read_cost", d::orNull(h->read_cost)},
+                  {"currency", h->currency.empty() ? nlohmann::json(nullptr) : nlohmann::json(h->currency)}, {"last_run", std::move(run)}};
+    }
+    return {{"hybrid", std::move(hybrid)},
+            {"lost", d::countJson(s.lost)},
+            {"cannot", s.cannot ? nlohmann::json{{"reason", std::string(d::space::code(s.cannot->why))},
                                                  {"text", d::space::text(*s.cannot)}}
                                 : nlohmann::json(nullptr)},
             {"files", d::countJson(s.files)},
@@ -778,21 +1043,44 @@ Listing::Listing(const uint32_t vaultId) {
     const auto& manager = vh::runtime::Deps::get().storageManager;
     engine_ = std::dynamic_pointer_cast<vh::storage::CloudEngine>(manager ? manager->getEngine(vaultId) : nullptr);
     if (engine_ && engine_->remotes().empty()) engine_ = nullptr;
-    using vh::sync::model::RemotePolicy;
-    const auto policy = engine_ ? std::dynamic_pointer_cast<RemotePolicy>(vh::db::query::sync::Policy::getSync(vaultId)) : nullptr;
-    if (policy && policy->strategy == RemotePolicy::Strategy::Cache) pins_.emplace(vaultId);
+    if (!engine_) return;
+    keeps_ = vh::vault::local_space::behaviourOf(vaultId, engine_.get()).keeps;
+    if (keeps_ != vh::vault::local_space::Keeps::Everything) pins_.emplace(vaultId);
 }
+
+bool Listing::inCloud(const vh::fs::model::Entry& of) const { return pins_ && pins_->inCloud(of.path); }
 
 std::string Listing::word(const vh::fs::model::Entry& of) const {
     if (!engine_ || of.isDirectory() || of.isSymlink() || of.size_bytes == 0) return {};
     if (!engine_->onDisk(std::make_shared<vh::fs::model::File>(static_cast<const vh::fs::model::File&>(of)))) return "no";
-    return pins_ && pins_->keeps(of.path) ? "kept" : "yes";
+    if (!pins_) return "yes";
+    if (keeps_ == vh::vault::local_space::Keeps::ByEntry) return pins_->inCloud(of.path) ? "leaving" : "yes";
+    return pins_->keeps(of.path) ? "kept" : "yes";
+}
+
+// Whether a file in it that is to leave this disk hasn't yet. All of a folder that is stored in the cloud goes: any bytes below
+// its directory are some that haven't.
+bool Listing::holdsLeaving(const vh::fs::model::Entry& folder) const {
+    std::error_code ec;
+    const auto root = folder.backing_path.is_absolute()
+                          ? folder.backing_path : engine_->paths->absPath(folder.backing_path, vh::fs::model::PathType::BACKING_ROOT);
+    for (std::filesystem::recursive_directory_iterator it(root, std::filesystem::directory_options::skip_permission_denied, ec),
+         end; !ec && it != end; it.increment(ec)) {
+        std::error_code one;
+        if (it->is_regular_file(one) && it->file_size(one) > 0) return true;
+    }
+    return false;
 }
 
 void Listing::annotate(nlohmann::json& entry, const vh::fs::model::Entry& of) const {
     if (!engine_ || of.isSymlink()) return;
-    if (pins_) entry["kept"] = pins_->keeps(of.path);
-    if (!of.isDirectory()) entry["on_disk"] = of.size_bytes == 0 || word(of) != "no";
+    if (keeps_ == vh::vault::local_space::Keeps::WhatItNeeds) entry["kept"] = pins_->keeps(of.path);
+    const bool here = !of.isDirectory() && (of.size_bytes == 0 || word(of) != "no");
+    if (!of.isDirectory()) entry["on_disk"] = here;
+    if (keeps_ != vh::vault::local_space::Keeps::ByEntry || of.path == "/") return;
+    const bool cloud = pins_->inCloud(of.path);
+    entry["store"] = fs_local_detail::storeWord(cloud);
+    if (cloud) entry["leaving"] = of.isDirectory() ? holdsLeaving(of) : here && of.size_bytes > 0;
 }
 
 void Listing::describe(nlohmann::json& entry, const vh::fs::model::Entry& of) const {

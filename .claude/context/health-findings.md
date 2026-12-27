@@ -38,6 +38,17 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   (`local_space::temporary`), doesn't count. Recorded by `vault::local_space::enforceLimit`;
   cleared when a pass meets the limit, or it is changed or removed. `vh status` lists them too, without changing the status.
   Test: `LocalSpaceTest.OverTheLimitTheLeastRecentlyUsedGoFirst`.
+- **`system.storage.files_lost`** (card `system.storage`, error, notifies, remedy Health › Storage): files that are neither on
+  this disk nor in a bucket: a sync found the object of a file without local bytes gone or replaced (`file_lost`,
+  `db::query::fs::LocalSpace::recordLost`). It has counts and vault ids; `vh fs store <vault> /` names the files. A row goes when the object is back, the file is here again or
+  is deleted. Test: `HybridVaultTest.ALostFileIsAHealthFindingWithoutItsName`.
+- **`system.storage.bucket_stopped`**, **`.files_unsent`**, **`.never_sent`** (card `system.storage`; error, warning, warning; the first
+  notifies): the rule for bucket vaults (`bucket-rule.md`, `addBucketFindings`): a bucket that isn't the one its vault knew, files
+  that wait because of the rule, and files an upgraded mirror sends for the first time (told for a week). Test:
+  `test_bucket_rule.cpp`.
+- **`system.storage.cloud_stays`** (card `system.storage`, warning, doesn't notify): hybrid vaults with files stored in the cloud
+  that can't leave this disk for a reason that doesn't pass by itself, such as an archive tier nobody agreed to
+  (`vault::local_space::Mover::stuck`, `addCloudStaysFinding`).
 - **`system.storage.opaque_copy_behind`** (#554 slice E2, card `system.storage`, max severity error, notifies, remedy
   `/linked-servers/mirrors#opaque-copies`): one per node listing every accepted opaque copy on this server's core side
   (vault id, link id, and the reason of a failed one) that needs attention (`db::query::mirror::OpaqueLinkPublish::

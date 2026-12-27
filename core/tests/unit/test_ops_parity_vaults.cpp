@@ -190,7 +190,7 @@ TEST_F(VaultParityTest, NewS3VaultsTakeTheConfiguredRemoteDefaults) {
         ~Restore() { config::Registry::set(cfg); }
     } restore{previous};
     auto cfg = previous;
-    cfg.vaults.s3.default_remote_sync_strategy = "mirror";
+    cfg.vaults.s3.default_remote_sync_strategy = "sync";
     cfg.vaults.s3.default_remote_conflict_policy = "keep_newest";
     config::Registry::set(cfg);
 
@@ -206,18 +206,18 @@ TEST_F(VaultParityTest, NewS3VaultsTakeTheConfiguredRemoteDefaults) {
                           added.at("vault").at("id").get<unsigned int>()}) {
         const auto policy = std::dynamic_pointer_cast<sync::model::RemotePolicy>(db::query::sync::Policy::getSync(id));
         ASSERT_TRUE(policy) << "vault " << id;
-        EXPECT_EQ(policy->strategy, sync::model::RemotePolicy::Strategy::Mirror) << "vault " << id;
-        EXPECT_EQ(policy->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::KeepNewest) << "vault " << id;
+        EXPECT_EQ(policy->strategy, sync::model::RemotePolicy::Strategy::Sync) << "vault " << id;
+        EXPECT_EQ(policy->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::Auto) << "vault " << id;
     }
 
     // Explicit settings win over the defaults.
     const auto explicitName = "vp_def_explicit_" + tag();
     ASSERT_EQ(cli("vault create " + explicitName + " --s3 --api-key " + std::to_string(key) +
-                  " --bucket vp-def-explicit --sync-strategy sync --on-sync-conflict keep_remote", superUser).first, 0);
+                  " --bucket vp-def-explicit --sync-strategy cache --on-sync-conflict keep_remote", superUser).first, 0);
     const auto explicitPolicy = std::dynamic_pointer_cast<sync::model::RemotePolicy>(
         db::query::sync::Policy::getSync(db::query::vault::Vault::getVault(explicitName, superUser->id)->id));
     ASSERT_TRUE(explicitPolicy);
-    EXPECT_EQ(explicitPolicy->strategy, sync::model::RemotePolicy::Strategy::Sync);
+    EXPECT_EQ(explicitPolicy->strategy, sync::model::RemotePolicy::Strategy::Cache);
     EXPECT_EQ(explicitPolicy->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::KeepRemote);
 }
 

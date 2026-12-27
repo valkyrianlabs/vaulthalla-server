@@ -389,10 +389,10 @@ void validateTrash(const TrashConfig& c);
 // vaults.s3.*: defaults for S3/R2 (remote) vaults, used when a vault is created without an explicit sync strategy
 // or conflict policy. Lowercase spellings of sync::model::RemotePolicy (validated here, parsed by ops::vaults).
 struct VaultsS3Config {
-    // cache | sync | mirror
-    std::string default_remote_sync_strategy = "cache";  // @fact config:vaults.s3.default_remote_sync_strategy
-    // ask | keep_local | keep_remote | keep_newest (#187)
-    std::string default_remote_conflict_policy = "ask";  // @fact config:vaults.s3.default_remote_conflict_policy
+    // hybrid | cache | sync | mirror. Where it is hybrid, a vault without upstream encryption gets cache.
+    std::string default_remote_sync_strategy = "hybrid";  // @fact config:vaults.s3.default_remote_sync_strategy
+    // auto | keep_local | keep_remote | ask; keep_newest is read as auto
+    std::string default_remote_conflict_policy = "auto";  // @fact config:vaults.s3.default_remote_conflict_policy
     // Key retention for S3-backed vaults (#162): their data may stay in the bucket, so the key is kept longer.
     std::chrono::seconds tpm_retention_window = std::chrono::days(180);  // @fact config:vaults.s3.tpm_retention_window default=180d
 };

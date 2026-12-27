@@ -8,6 +8,7 @@
 #include "db/query/mirror/Log.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
+#include "trash/Hold.hpp"
 
 #include <fmt/format.h>
 #include <fmt/ranges.h>
@@ -21,6 +22,12 @@ namespace trash_detail {
 using vh::fs::model::file::Trashed;
 
 constexpr std::string_view kWaits = "t.deleted_at IS NULL AND t.emptied_at IS NULL";
+
+// What sync took away or replaced here, within its own window (trash::kSyncWindow). Not of a linked server's vault, whose log
+// says what ends.
+const std::string kInSyncWindow = fmt::format(
+    "(t.cause IS NOT DISTINCT FROM 'sync' AND t.held_since > CURRENT_TIMESTAMP - make_interval(secs => {}) AND NOT EXISTS (SELECT 1 FROM mirror_vault m "
+    "  WHERE m.vault_id = t.vault_id AND m.role IN ('mirror', 'orphaned')))", vh::trash::kSyncWindow.count());
 
 std::string idArray(const std::vector<uint32_t>& ids) { return fmt::format("{{{}}}", fmt::join(ids, ",")); }
 
@@ -85,8 +92,8 @@ uint64_t Trash::endDue(const uint32_t vaultId, const int64_t keepSeconds) {
     return Transactions::exec("Trash::endDue", [&](pqxx::work& txn) {
         return static_cast<uint64_t>(
             txn.exec(fmt::format("UPDATE files_trashed t SET emptied_at = CURRENT_TIMESTAMP, emptied_why = 'time' "
-                                 "WHERE t.vault_id = $1 AND {} AND t.held_since <= CURRENT_TIMESTAMP - make_interval(secs => $2)",
-                                 trash_detail::kWaits),
+                                 "WHERE t.vault_id = $1 AND {} AND t.held_since <= CURRENT_TIMESTAMP - make_interval(secs => $2) "
+                                 "  AND NOT {}", trash_detail::kWaits, trash_detail::kInSyncWindow),
                      pqxx::params{vaultId, static_cast<double>(keepSeconds)})
                 .affected_rows());
     });
@@ -260,18 +267,18 @@ bool Trash::finishRestored(const uint32_t id) {
 std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) {
     return Transactions::read("Trash::heldHere", [&](pqxx::transaction_base& txn) {
         return mapRows(
-            txn.exec(fmt::format("SELECT t.id, t.vault_id, b.id, b.storage_name, b.cipher_bytes, NOT ({}), t.cause = 'sync', "
+            txn.exec(fmt::format("SELECT t.id, t.vault_id, b.id, b.storage_name, b.cipher_bytes, NOT ({}), {}, "
                                  "  COALESCE((SELECT m.role FROM mirror_vault m WHERE m.vault_id = t.vault_id "
                                  "            AND m.role IN ('mirror', 'orphaned')), ''), "
-                                 "  extract(epoch FROM CURRENT_TIMESTAMP - t.held_since)::bigint, rtrim(v.mount_point) "
+                                 "  rtrim(v.mount_point) "
                                  "FROM files_trashed t JOIN recovery_blob b ON b.id = t.blob_id JOIN vault v ON v.id = t.vault_id "
                                  "WHERE {} AND ($1::int IS NULL OR t.vault_id = $1) ORDER BY t.held_since, t.id",
-                                 trash_detail::kNothingElseKeeps, trash_detail::kWaits),
+                                 trash_detail::kNothingElseKeeps, trash_detail::kInSyncWindow, trash_detail::kWaits),
                      pqxx::params{vaultId}),
             [](const pqxx::row_ref r) {
                 return Held{.id = r[0].as<uint32_t>(), .vault_id = r[1].as<uint32_t>(), .blob_id = r[2].as<int64_t>(),
-                            .storage_name = r[3].as<std::string>(), .alias = r[9].as<std::string>(), .bytes = r[4].as<uint64_t>(),
-                            .shared = r[5].as<bool>(), .by_sync = r[6].as<bool>(), .role = r[7].as<std::string>(), .age_seconds = r[8].as<int64_t>()};
+                            .storage_name = r[3].as<std::string>(), .alias = r[8].as<std::string>(), .bytes = r[4].as<uint64_t>(),
+                            .shared = r[5].as<bool>(), .in_sync_window = r[6].as<bool>(), .role = r[7].as<std::string>()};
             });
     });
 }
@@ -313,8 +320,22 @@ uint64_t Trash::hereBytes(const std::optional<uint32_t> vaultId) {
     });
 }
 
+uint64_t Trash::countedBytes(const std::optional<uint32_t> vaultId) {
+    return Transactions::read("Trash::countedBytes", [&](pqxx::transaction_base& txn) {
+        return txn.exec(fmt::format("SELECT COALESCE(sum(b.cipher_bytes), 0)::bigint FROM recovery_blob b "
+                                    "WHERE ($1::int IS NULL OR b.vault_id = $1) AND {} AND EXISTS (SELECT 1 FROM files_trashed t "
+                                    "  WHERE t.blob_id = b.id AND {} AND NOT {})", trash_detail::kNothingElseKeeps,
+                                    trash_detail::kWaits, trash_detail::kInSyncWindow),
+                        pqxx::params{vaultId}).one_field().as<uint64_t>();
+    });
+}
+
 Trash::Usage Trash::usage(const uint32_t vaultId) {
-    auto out = olderThan(vaultId, 0);
+    auto out = Transactions::read("Trash::usage", [&](pqxx::transaction_base& txn) {
+        const auto r = txn.exec(fmt::format("SELECT count(*), COALESCE(sum(t.size_bytes), 0)::bigint FROM files_trashed t "
+                                            "WHERE t.vault_id = $1 AND {}", trash_detail::kWaits), pqxx::params{vaultId}).one_row();
+        return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>(), .here_bytes = 0};
+    });
     out.here_bytes = hereBytes(vaultId);
     return out;
 }
@@ -323,7 +344,8 @@ Trash::Usage Trash::olderThan(const uint32_t vaultId, const int64_t keepSeconds)
     return Transactions::read("Trash::olderThan", [&](pqxx::transaction_base& txn) {
         const auto r = txn.exec(fmt::format("SELECT count(*), COALESCE(sum(t.size_bytes), 0)::bigint FROM files_trashed t "
                                             "WHERE t.vault_id = $1 AND {} "
-                                            "AND t.held_since <= CURRENT_TIMESTAMP - make_interval(secs => $2)", trash_detail::kWaits),
+                                            "AND t.held_since <= CURRENT_TIMESTAMP - make_interval(secs => $2) AND NOT {}",
+                                            trash_detail::kWaits, trash_detail::kInSyncWindow),
                                 pqxx::params{vaultId, static_cast<double>(keepSeconds)}).one_row();
         return Usage{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>(), .here_bytes = 0};
     });

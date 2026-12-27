@@ -39,6 +39,10 @@ File recovery (local snapshots, local versioning, AWS provider versioning, cost 
 The trash (how long deleted and replaced files wait, restore, low disk, repeated saves; `ops::trash`, migration 209) and
 uploading over a file (keyed content fingerprints, the file's own date, `fs.replace.check`; `ops::replace`, migration 210):
 `.claude/context/trash.md`.
+Bucket vaults (one rule for buckets with readable names, conflict setting, what isn't taken over, a bucket that isn't the same,
+the trash's 24-hour window for what a bucket caused; migration 211): `.claude/context/bucket-rule.md`.
+Hybrid vaults (each top-level entry stored on disk or in the cloud only, conversions; migration 211):
+`.claude/context/hybrid-vaults.md`.
 Vault key backup and restoration (key check, `vault.keys.*`, `vh vault keys status|export|import`; Desktop S2/S6):
 `.claude/context/key-backup.md`.
 Filesystem change journal (migration 115 `fs_change_log`, `fs.changes.list`, ws push; Desktop File Provider):

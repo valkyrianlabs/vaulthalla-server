@@ -162,6 +162,7 @@ current    dc1db3bab34b2cd38d9fd6596707fd2cca4f33a8bf4718d67d0d81cdad42d797  207
 current    af7e475f9f33073b44ffc4b6079482bceb416b025eef4acff30ee6511a81f094  208_package_delivery.sql  unreleased
 current    33920ee9d843b8da76f62956ec56e144239d720f31e27e93807317c3d3ed96fc  209_trash_keeps.sql  unreleased
 current    639d610cb59062dc3e2a8a33e0d1191cae13aea56cdf81d07cdc83f4e1190090  210_replaced_files.sql  unreleased
+current    c6ed53264af07c8e5ecb1bf62149824cae679c1f87bbf601745bf7452a1d48c2  211_bucket_vaults.sql  unreleased
 current    8fcfb4e5938c56b6509078d20de98faa49befb65929a11c26afafe63282b885d  212_remote_ahead.sql  unreleased
 current    e33f102b03674218d50c21f81017447c52b385504e105a7e26c0c2fd80afea21  213_setup_guide.sql  unreleased
 current    3d6a1ba2fe752621b948f52c0e4d821077d22250053a97bc4f6e0a6459787cbc  216_replace_unasked.sql  unreleased
