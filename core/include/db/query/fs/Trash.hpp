@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <unordered_set>
 #include <vector>
 
 namespace vh::db::query::fs {
@@ -58,7 +59,7 @@ public:
         bool by_program{};
         std::optional<std::pair<std::string, unsigned int>> sealed{};
     };
-    static void addContent(pqxx::work& txn, const Content& content);
+    static uint32_t addContent(pqxx::work& txn, const Content& content);   // the row's id
     // What the object of this file in a bucket is the only copy of, as nothing has fetched it yet.
     [[nodiscard]] static std::vector<Row> contentInBucketOnly(uint32_t vaultId, const vh::crypto::id::ObjectUid& fileUid);
     // Replaced content whose time is over and that is off this disk is gone: no bucket has anything to delete for it.
@@ -101,6 +102,11 @@ public:
         uint64_t bytes{};                   // of the content here, sealed
         bool shared{false};                 // a snapshot or an earlier version keeps that content too
         bool in_sync_window{false};         // sync took the file away or put another in its place within trash::kSyncWindow
+        // Kept until somebody decides about a change made outside Vaulthalla (sync/Outside.hpp): the event, and whether it is
+        // only a version between the last one from here and what is there now.
+        std::optional<uint64_t> outside{};
+        bool in_between{false};
+        bool decided{false};                // it was kept for such a decision, and that was made
         std::string role;                   // of a linked server's vault held here: mirror | orphaned. Else ""
     };
     [[nodiscard]] static std::vector<Held> heldHere(std::optional<uint32_t> vaultId);
@@ -116,8 +122,15 @@ public:
     [[nodiscard]] static Usage emptiedForDisk(std::chrono::seconds within);
     // here_bytes alone, of one vault or of all.
     [[nodiscard]] static uint64_t hereBytes(std::optional<uint32_t> vaultId);
-    // The same without what no limit counts: what sync took away within trash::kSyncWindow.
-    [[nodiscard]] static uint64_t countedBytes(std::optional<uint32_t> vaultId);
+    // The same without what no limit counts: what sync took away within trash::kSyncWindow, and what waits for a decision.
+    // `withDecided`: also what was kept for a decision that was made since. It goes before the rest.
+    [[nodiscard]] static uint64_t countedBytes(std::optional<uint32_t> vaultId, bool withDecided = true);
+    // What waits for a decision about a change made outside Vaulthalla (sync/Outside.hpp): the rows of one vault, and what
+    // their content takes here, in one vault or in all.
+    [[nodiscard]] static std::unordered_set<uint32_t> undecided(uint32_t vaultId);
+    // The rows of one vault that wait trash::kSyncWindow at least, whatever the vault's own time is.
+    [[nodiscard]] static std::unordered_set<uint32_t> inSyncWindow(uint32_t vaultId);
+    [[nodiscard]] static uint64_t undecidedBytes(std::optional<uint32_t> vaultId);
 
     // What a time of `keepSeconds` would end now, in one vault.
     [[nodiscard]] static Usage olderThan(uint32_t vaultId, int64_t keepSeconds);

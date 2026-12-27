@@ -62,7 +62,8 @@ std::shared_ptr<CommandUsage> empty(const std::weak_ptr<CommandUsage>& parent) {
     cmd->aliases = {"empty", "purge"};
     cmd->effect = CommandEffect::Destructive;
     cmd->description = "Delete files in the trash for good, here and in every bucket of the vault, without waiting for their "
-                       "time to end. Name them by id, or all with --all. Asks first. Needs the right to delete each file.";
+                       "time to end. Name them by id, or all with --all, which leaves out what waits for a decision (vh vault "
+                       "sync outside). Asks first. Needs the right to delete each file.";
     cmd->positionals = {vaultPos, idPos};
     cmd->optional = {owner};
     cmd->optional_flags = {Flag::Alias("all", "Everything in this vault's trash that you may delete", "all"), yes};

@@ -68,7 +68,7 @@ const std::vector<std::string> kReference{
     "vaults.format_conversion.max_mib_per_second", "vaults.format_conversion.max_cpu_percent",
     "vaults.format_conversion.pass_interval", "vaults.layout_migration.cleanup_wait_days",
     "vaults.remote_attach.max_passes", "vaults.read_grants.max_per_vault", "vaults.read_grants.gateway_endpoint",
-    "vaults.opaque.max_retained_generations", "vaults.opaque.retained_generations",
+    "vaults.opaque.max_retained_generations", "vaults.opaque.retained_generations", "vaults.smart_versioning.limit_gb",
     // Prices and other servers
     "pricing.enabled", "pricing.storage_rates_api.base_url", "pricing.storage_rates_api.timeout_ms",
     "pricing.storage_rates_api.signature_public_key_path", "pricing.storage_rates_api.fallback_artifact_base_urls",

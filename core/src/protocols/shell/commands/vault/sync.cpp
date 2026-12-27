@@ -1020,6 +1020,7 @@ static bool isVaultSyncMatch(const std::string& cmd, const std::string_view inpu
 
 CommandResult commands::vault::handle_sync(const CommandCall& call) {
     const auto [arg, subcall] = descend(call);
+    if (isVaultSyncMatch("outside", arg)) return handle_vault_sync_outside(subcall);   // alone it lists
     if (call.positionals.size() == 1) return handle_vault_sync(call);
     if (isVaultSyncMatch("update", arg)) return handle_vault_sync_update(subcall);
     if (isVaultSyncMatch("reconcile", arg)) return handle_vault_sync_reconcile(subcall);

@@ -7,6 +7,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "sync/Outside.hpp"
 
 #include <thread>
 
@@ -50,6 +51,8 @@ void RetentionService::runLoop() {
 
         // File recovery's local usage ledger rides on this loop: flushed every 60 s, cost alerts at most hourly.
         recovery::usage::tick(std::chrono::system_clock::now());
+        // What was changed in a bucket without Vaulthalla: ends, and the notices about them.
+        sync::outside::tick();
         retentionEvictIdleKeys();
         // A master rotation's recovery window (vault_master, ak_master, s3gw_master: #352, #353) ends here when it
         // expires. Never throws.
