@@ -3,6 +3,7 @@
 // else, the place is kept, a new install and an upgraded one start differently, and a paired Mac may save exactly the
 // guide's settings on its own session: not a weaker sign-in policy, not the open device port, and nothing beside the guide.
 #include "../helpers/db_suite.hpp"
+#include "../helpers/terminal.hpp"
 #include "../helpers/web_session.hpp"
 
 #include "audit/Trail.hpp"
@@ -15,6 +16,7 @@
 #include "ops/Pricing.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/SetupGuide.hpp"
+#include "protocols/shell/commands/router.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/handler/Settings.hpp"
 #include "protocols/ws/handler/SetupGuide.hpp"
@@ -168,6 +170,23 @@ TEST_F(SetupGuideDb, TheTrashAsksBeforeItKeepsLess) {
     mac.session->close();
     ASSERT_TRUE(run(web, [&] { return h::SetupGuide::recommended(json::object(), web); }).ok);
     EXPECT_EQ(onDisk().trash.keep, std::chrono::hours(24));
+}
+
+// "Go on? [y/N]": Enter is no.
+TEST_F(SetupGuideDb, EnterInATerminalKeepsTheTrashAsItIs) {
+    const stepup::Scope host(stepup::Channel::Host);
+    const auto admin = newUser("super_admin");
+    const auto terminal = [&](const std::vector<std::string>& answers) {
+        return vh::test::terminal::run(protocols::shell::commands::setup::handleGuide, {.name = "setup", .user = admin}, answers);
+    };
+    ASSERT_EQ(questions().front().id, "trash");
+    const auto kept = terminal({"1", "", "q"});
+    EXPECT_NE(kept.text.find("Go on? [y/N]"), std::string::npos) << kept.text;
+    ASSERT_TRUE(kept.result.has_value()) << kept.text;
+    EXPECT_EQ(onDisk().trash.keep, std::chrono::hours(24));
+    const auto less = terminal({"1", "y", "q"});
+    ASSERT_TRUE(less.result.has_value()) << less.text;
+    EXPECT_EQ(onDisk().trash.keep, std::chrono::hours(2));
 }
 
 TEST_F(SetupGuideDb, WhatIsKeptOutsideTheFile) {

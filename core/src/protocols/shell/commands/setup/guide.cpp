@@ -93,7 +93,7 @@ CommandResult handleGuide(const CommandCall& call) {
                 try {
                     guide = guideOps::answer(call.user, answer);
                 } catch (const ops::NeedsConfirmation& e) {
-                    if (!call.io->confirm(std::string(e.what()) + " Go on? [y/N]", false)) continue;
+                    if (!call.io->confirm(std::string(e.what()) + " Go on? [y/N]", true)) continue;
                     answer.confirm = true;
                     guide = guideOps::answer(call.user, answer);
                 }
