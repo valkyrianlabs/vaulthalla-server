@@ -44,10 +44,11 @@ struct SyncPatch {
     std::optional<std::string> strategy{};          // S3 only: cache | sync | mirror
     std::optional<std::string> conflict_policy{};   // local: overwrite|keep_both|ask; S3: keep_local|keep_remote|keep_newest|ask
     std::optional<std::optional<std::chrono::seconds>> max_remote_index_age{};   // S3 only
+    std::optional<std::optional<std::chrono::seconds>> list_every{};             // S3 only; an inner nullopt: automatic
     std::optional<std::string> s3_budget_preset{};  // S3 only, applied before s3_budget
     S3BudgetPatch s3_budget{};                      // S3 only
     [[nodiscard]] bool empty() const {
-        return !interval && !enabled && !strategy && !conflict_policy && !max_remote_index_age && !s3_budget_preset &&
+        return !interval && !enabled && !strategy && !conflict_policy && !max_remote_index_age && !list_every && !s3_budget_preset &&
                s3_budget.empty();
     }
 };

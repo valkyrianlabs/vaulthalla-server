@@ -5,6 +5,7 @@
 #include "db/query/stats/RetentionStats.hpp"
 #include "db/query/stats/Snapshot.hpp"
 #include "db/query/sync/Event.hpp"
+#include "fs/ops/file.hpp"
 #include "fs/cache/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
@@ -21,6 +22,7 @@
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "config/Registry.hpp"
+#include "vault/LocalSpaceMover.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -602,6 +604,10 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addOpaqueCopyRemovedFinding(card, vh::db::query::mirror::OpaqueLinks::removedByHost());
     addAwsFindings(card, vh::aws::overview());
     addLocalLimitFinding(card, vh::db::query::fs::LocalSpace::unmet());
+    addFilesLostFinding(card, vh::db::query::fs::LocalSpace::lost());
+    addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
+    using BucketRule = vh::db::query::sync::BucketRule;
+    addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent());
     addLowDiskFinding(card, vh::trash::diskState());
 
     return card;
@@ -1379,6 +1385,79 @@ void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::
     dashboardOverviewAddIssue(card, "system.storage.local_limit_unmet", "warning",
                               "More stays on this server's disk than its limit, as nothing else may be freed: " + list +
                                   ". vh fs free <vault> / lists what stays and why.", "vaults");
+}
+
+void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::query::fs::LocalSpace::LostFile>& files) {
+    if (files.empty()) return;
+    std::map<uint32_t, vh::vault::local_space::Count> byVault;
+    for (const auto& f : files) byVault[f.vault_id].add(f.size_bytes);
+    std::string list;
+    for (const auto& [vault, count] : byVault)
+        list += (list.empty() ? "" : "; ") + dashboardOverviewFormatCount(count.files) + " file(s), " +
+                dashboardOverviewFormatBytes(count.bytes) + ", of vault " + std::to_string(vault);
+    // Paths stay out of it: whoever sees the server's health need not see the vault.
+    dashboardOverviewAddIssue(card, "system.storage.files_lost", "error",
+                              "The content of files is neither on this server's disk nor in their bucket any more: " + list +
+                                  ". Their objects were deleted or replaced in the bucket. Nothing was removed from the vault; "
+                                  "vh fs keep show <vault> / lists them. A version the bucket kept, or another copy, can "
+                                  "bring them back.", "vaults");
+    card.severity = "error";
+}
+
+void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vault::local_space::Stuck>& vaults) {
+    if (vaults.empty()) return;
+    std::string list;
+    for (const auto& v : vaults) {
+        list += (list.empty() ? "" : " ") + std::string("Vault ") + std::to_string(v.vault_id) + ": ";
+        bool first = true;
+        for (const auto& [why, count] : v.stays) {
+            list += (first ? "" : "; ") + dashboardOverviewFormatCount(count.files) + " file(s), " +
+                    dashboardOverviewFormatBytes(count.bytes) + ", as " + vh::vault::local_space::text({.why = why});
+            first = false;
+        }
+        list += ".";
+    }
+    // Nothing is at risk, so the card's own severity stays.
+    dashboardOverviewAddIssue(card, "system.storage.cloud_stays", "warning",
+                              "Files that are to be stored in the cloud only stay on this server's disk. " + list +
+                                  " vh fs store <vault> / lists them.", "vaults");
+}
+
+void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& stopped,
+                       const std::vector<vh::db::query::sync::BucketRule::Finding>& held,
+                       const std::vector<vh::db::query::sync::BucketRule::Finding>& neverSent) {
+    const auto listed = [](const std::vector<std::string>& parts) {
+        std::string out;
+        for (std::size_t i = 0; i < parts.size(); ++i) out += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
+        return out;
+    };
+    std::vector<std::string> parts;
+    if (!stopped.empty()) {
+        for (const auto v : stopped) parts.push_back(std::to_string(v));
+        card.severity = "error";
+        dashboardOverviewAddIssue(card, "system.storage.bucket_stopped", "error",
+                                  std::string(parts.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + listed(parts) +
+                                      (parts.size() == 1 ? " isn't the one it knew" : " aren't the ones they knew") +
+                                      ": files that were there are gone, and Vaulthalla's own index with them. Syncing stopped, and "
+                                      "nothing was removed here. Upload everything again, or disconnect the bucket: vh vault sync "
+                                      "bucket <vault>.", "vaults");
+    }
+    if (!held.empty()) {
+        parts.clear();
+        for (const auto& v : held) parts.push_back(std::to_string(v.files) + " in vault " + std::to_string(v.vault_id));
+        dashboardOverviewAddIssue(card, "system.storage.files_unsent", "warning",
+                                  "Files wait and aren't sent to their bucket: " + listed(parts) +
+                                      ". They changed on both sides, or the bucket's change couldn't be taken over. vh vault sync "
+                                      "bucket <vault> says which and why.", "vaults");
+    }
+    if (!neverSent.empty()) {
+        parts.clear();
+        for (const auto& v : neverSent)
+            parts.push_back("vault " + std::to_string(v.vault_id) + ": " + std::to_string(v.files) + " (" +
+                            ::vh::fs::ops::bytesToSize(v.bytes) + ")");
+        dashboardOverviewAddIssue(card, "system.storage.never_sent", "warning",
+                                  "Files were never sent to their bucket. They are being uploaded now. " + listed(parts) + ".", "vaults");
+    }
 }
 
 void addOpaqueCopyBehindFinding(DashboardCardSummary& card, const std::vector<vh::db::query::mirror::BehindLink>& links) {

@@ -119,6 +119,15 @@ namespace {
                 patch.max_remote_index_age = std::optional<std::chrono::seconds>{std::chrono::seconds(seconds)};
             }
         }
+        if (sync.contains("list_every_seconds")) {
+            const auto& v = sync.at("list_every_seconds");
+            if (v.is_null()) patch.list_every = std::optional<std::chrono::seconds>{};
+            else {
+                const auto seconds = v.get<int64_t>();
+                if (seconds < 0) throw vh::ops::Invalid("sync.list_every_seconds cannot be negative");
+                patch.list_every = std::optional<std::chrono::seconds>{std::chrono::seconds(seconds)};
+            }
+        }
         if (sync.contains("s3_request_budget")) {
             const auto& budget = sync.at("s3_request_budget");
             if (!budget.is_object()) throw vh::ops::Invalid("sync.s3_request_budget must be an object");

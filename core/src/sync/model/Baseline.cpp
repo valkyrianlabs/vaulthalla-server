@@ -24,7 +24,8 @@ Baseline Baseline::agreed(const fs::model::File& local, const fs::model::File& r
         .size_bytes = local.size_bytes,
         .remote_content_hash = remote.content_hash,
         .remote_etag = remote.remote_etag,
-        .remote_size_bytes = remote.size_bytes
+        .remote_size_bytes = remote.size_bytes,
+        .object_key = std::nullopt
     };
 }
 
@@ -38,7 +39,8 @@ Baseline Baseline::afterUpload(const fs::model::File& local) {
         .size_bytes = local.size_bytes,
         .remote_content_hash = local.content_hash,
         .remote_etag = local.remote_etag,
-        .remote_size_bytes = local.size_bytes
+        .remote_size_bytes = local.size_bytes,
+        .object_key = std::nullopt
     };
 }
 
@@ -54,7 +56,8 @@ Baseline Baseline::afterReplay(const uint32_t fileId, const std::optional<std::s
         .size_bytes = generationSize,
         .remote_content_hash = generationHash,
         .remote_etag = etag && !etag->empty() ? etag : std::nullopt,
-        .remote_size_bytes = generationSize
+        .remote_size_bytes = generationSize,
+        .object_key = std::nullopt
     };
 }
 
@@ -63,7 +66,7 @@ bool Baseline::publishing() const { return content_hash && *content_hash == kRep
 bool Baseline::sameAs(const Baseline& other) const {
     return file_id == other.file_id && content_hash == other.content_hash && size_bytes == other.size_bytes &&
            remote_content_hash == other.remote_content_hash && remote_etag == other.remote_etag &&
-           remote_size_bytes == other.remote_size_bytes;
+           remote_size_bytes == other.remote_size_bytes && object_key == other.object_key;
 }
 
 bool localChangedSince(const fs::model::File& local, const Baseline& base) {

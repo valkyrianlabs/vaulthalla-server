@@ -15,6 +15,10 @@ struct SyncProgress {
     static json get(const json& payload, const std::shared_ptr<Session>& session);
     static json subscribe(const json& payload, const std::shared_ptr<Session>& session);
     static json unsubscribe(const json& payload, const std::shared_ptr<Session>& session);
+    static json hybridReview(const json& payload, const std::shared_ptr<Session>& session);
+    static json hybridConvert(const json& payload, const std::shared_ptr<Session>& session);
+    static json bucketGet(const json& payload, const std::shared_ptr<Session>& session);
+    static json bucketResend(const json& payload, const std::shared_ptr<Session>& session);
     static json parity(const json& payload, const std::shared_ptr<Session>& session);
     static json missing(const json& payload, const std::shared_ptr<Session>& session);
 };

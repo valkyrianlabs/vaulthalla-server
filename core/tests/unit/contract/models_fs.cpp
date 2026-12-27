@@ -85,8 +85,8 @@ void checkFsModels(Checker& c) {
     using vault::local_space::Stay;
     using vault::local_space::Why;
     const local::KeepView view{.path = "/docs/report.pdf", .folder = false, .kept = true, .from = "/docs",
-                               .below = {{.path = "/docs/raw", .keep = false}}, .files = {1, 1234}, .on_disk = {1, 1234},
-                               .copies = {{.remote_id = 4, .name = "aws", .state = "current", .verified = true,
+                               .below = {{.path = "/docs/raw", .keep = false}}, .files = {1, 1234},
+                               .on_disk = {1, 1234}, .copies = {{.remote_id = 4, .name = "aws", .state = "current", .verified = true,
                                            .archive = "archived"},
                                           {.remote_id = 5, .name = "b2", .state = "pending"}}};
     const auto viewJson = local::toJson(view);
@@ -98,12 +98,28 @@ void checkFsModels(Checker& c) {
     auto listed = json(listing).at(0);
     listed["on_disk"] = false;
     listed["kept"] = true;
+    listed["store"] = "cloud";
+    listed["leaving"] = false;
     c.check(listed, "FsEntry", "fs.dir.list files[] (S3 vault)");
     json looked = static_cast<const fs::model::Entry&>(*file);
     looked["on_disk"] = false;
     looked["kept"] = true;
     looked["remotes"] = viewJson.at("remotes");
+    looked["store"] = "cloud";
+    looked["leaving"] = true;
     c.check(looked, "FsEntryBase", "fs.metadata entry (S3 vault)");
+    const local::KeepView away{.path = "/scans", .files = {3, 30}, .on_disk = {2, 20}, .everything_stays = "hybrid", .cloud = true,
+                               .archived_ok = {{.at = 1760000000, .by = "ann"}}, .leaving = {2, 20},
+                               .stays = {{.stay = Stay{Why::OpenedLately}, .count = {1, 10}, .files = {"/scans/a"}},
+                                         {.stay = Stay{Why::Paused, "b2"}, .count = {1, 10}, .files = {}}},
+                               .lost = {1, 10}, .lost_files = {"/scans/b"}};
+    c.check(local::toJson(away), "FsKeepView", "fs.keep.show view (hybrid)");
+    c.check(local::toJson(local::CloudReport{.view = away, .set = true, .files = {3, 30}, .here = {2, 20}, .goes = {1, 10},
+                                                  .stays = away.stays, .buckets = {"aws", "b2"}, .read_cost = "0.30", .currency = "USD",
+                                                  .archived = true, .archived_files = {1, 10},
+                                                  .archived_conditions = {"12 to 48 hours"}}),
+            "FsStoreInCloud", "fs.store.set (cloud)");
+    c.check(local::toJson(local::CloudReport{}), "FsStoreInCloud", "fs.store.set (cloud, nothing there)");
     c.check(local::toJson(local::KeepReport{.view = view, .set = true, .wanted = {2, 20},
                                             .sources = {{.bucket = "aws", .part = {2, 20}, .cost = "0.01"},
                                                         {.bucket = "b2", .part = {1, 1}, .cost = {}}},
@@ -131,6 +147,15 @@ void checkFsModels(Checker& c) {
                                                                  .stays = {{"kept", {{"files", 1}, {"bytes", 10}}}}}}}),
             "FsLocalStatus", "fs.local.status");
     c.check(local::toJson(local::Status{}), "FsLocalStatus", "fs.local.status (no limit)");
+    c.check(local::toJson(local::Status{.hybrid = local::Status::Hybrid{
+                                            .cloud = true, .unavailable = "It has no bucket", .files = {2, 20}, .leaving = {1, 10},
+                                            .away = {1, 10}, .read_cost = "0.0900", .currency = "USD",
+                                            .last_run = vault::local_space::MoveOut{.at = 1760000000, .here = {1, 10},
+                                                                                    .freed = {1, 10},
+                                                                                    .stays = {{Why::NotAgreed, {1, 10}}},
+                                                                                    .left = {1, 10}, .stopped = "time"}},
+                                        .lost = {1, 10}}),
+            "FsLocalStatus", "fs.local.status (hybrid)");
     c.check(local::toJson(local::FreeReport{}), "FsFree", "fs.free (nothing there)");
 
     db::query::fs::Change created{.revision = 12, .kind = "create", .vault_id = 3, .entry_id = 42, .parent_id = 7,

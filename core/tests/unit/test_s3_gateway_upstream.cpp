@@ -774,11 +774,18 @@ TEST_F(GatewayUpstreamTest, ProfileNamesAreRegionShapedAndNeverARealRegion) {
                             "Upper", "under_score", "-lead", "trail-", "dot.ted", "this-name-is-much-longer-than-thirty-two"})
         EXPECT_THROW((void)gw::createUpstreamProfile(superUser, {.name = bad, .api_key = keyId}), ops::Invalid) << bad;
 
+    vault::model::setNewEncryptingLayoutForTesting(std::nullopt);   // as the server makes them
+    struct RestoreLayout {
+        ~RestoreLayout() { vault::model::setNewEncryptingLayoutForTesting(vault::model::StorageLayout::PathV0); }
+    } restoreLayout;
     const auto name = profileName();
     const auto profile = gw::createUpstreamProfile(superUser, {.name = name, .api_key = keyId});
     EXPECT_TRUE(profile.encrypt_upstream) << "encryption is on unless turned off";
     const auto& defaults = vh::config::Registry::get().vaults.s3;
     EXPECT_EQ(profile.sync_strategy, defaults.default_remote_sync_strategy);
+    ASSERT_EQ(profile.sync_strategy, "hybrid");
+    EXPECT_EQ(gw::createUpstreamProfile(superUser, {.name = profileName(), .api_key = keyId, .encrypt_upstream = false}).sync_strategy,
+              "cache") << "hybrid needs encryption";
     EXPECT_EQ(profile.conflict_policy, defaults.default_remote_conflict_policy);
     EXPECT_THROW((void)gw::createUpstreamProfile(superUser, {.name = name, .api_key = keyId}), ops::Conflict);
 
@@ -830,7 +837,7 @@ TEST_F(GatewayUpstreamTest, ChangedSyncSettingsFollowToTheBucketsCreatedFromTheP
         }
     }
     EXPECT_EQ(policyOf(followed)->strategy, sync::model::RemotePolicy::Strategy::Sync);
-    EXPECT_EQ(policyOf(followed)->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::KeepNewest);
+    EXPECT_EQ(policyOf(followed)->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::Auto);
     EXPECT_EQ(policyOf(kept)->strategy, sync::model::RemotePolicy::Strategy::Mirror) << "its credential opted out";
     EXPECT_EQ(policyOf(kept)->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::KeepLocal);
 
@@ -902,7 +909,7 @@ TEST_F(GatewayUpstreamTest, TheCliAndTheWebSetAndReportTheSameThing) {
     std::tie(code, out) = cli("s3-gateway creds scope " + a.name + " show", superUser);
     ASSERT_EQ(code, 0) << out;
     EXPECT_NE(out.find("new buckets: upstream profile " + cliProfile), std::string::npos) << out;
-    EXPECT_NE(out.find("upstream encryption off, mirror + keep_local"), std::string::npos) << out;
+    EXPECT_NE(out.find("upstream encryption off, mirror, upstream bucket"), std::string::npos) << out;
 
     // Back to local vaults, and inheriting the server's re-apply setting, on both.
     std::tie(code, out) = cli("s3-gateway creds scope " + a.name + " set --upstream local --reapply inherit", superUser);

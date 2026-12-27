@@ -1639,6 +1639,7 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
             // The subtree totals the entry carries to its ancestors, taken before anything changes (#158).
             const auto totals = db::query::fs::Directory::subtreeTotalsOf(txn, entry->id);
             const auto oldParentId = db::query::fs::Directory::parentIdOf(txn, entry->id);
+            const auto stored = db::query::fs::LocalSpace::beforeMove(txn, engine->vault->id, entry->id);
 
             if (const auto rc = handleRename({
                     .from = oldPath,
@@ -1653,6 +1654,8 @@ int Filesystem::renameImpl(const std::filesystem::path& oldPath,
                 }); rc != 0)
                 throw RenameAborted(rc, "could not rename " + oldPath.string());
             renamed.emplace_back(oldPath, moved);
+            // A file that replaced another one has its place's setting by now (passPin).
+            if (stored) db::query::fs::LocalSpace::afterMove(txn, entry->id, *stored, replaced && !entry->isDirectory());
 
             std::unordered_map<std::string, std::shared_ptr<Entry>> byNewPath{{newPath.string(), moved}};
             for (const auto& item : descendants) {

@@ -592,10 +592,11 @@ def parser() -> argparse.ArgumentParser:
                                      "teardown (#554); sync = live sync progress and copies "
                                      "watched during an upload over a slow line that fails once (design/sync/progress.md); "
                                      "packages = a server without a public address sends a package through a linked one "
-                                     "(design/sharing/linked-delivery.md); "
+                                     "(design/sharing/linked-delivery.md); hybrid = files that leave this disk once an "
+                                     "archive has them, with the daemon killed meanwhile; "
                                      "upgrade = real servers upgraded with apt from a released package to --build's .debs, "
                                      "and nothing lost, changed or transferred")
-    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "upgrade"))
+    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "hybrid", "upgrade"))
     p.add_argument("--build", required=True, help="a Meson build directory; for upgrade: the folder with the new .deb files")
     p.add_argument("--files", type=int, default=2000)
     p.add_argument("--s3", choices=("fake", "r2"), default="fake")

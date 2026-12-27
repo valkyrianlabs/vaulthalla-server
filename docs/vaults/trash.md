@@ -106,11 +106,12 @@ Replacing needs the **Overwrite** permission. A visitor with a share link can't 
 can have a time of its own. One that has none follows the server's setting, also when you change it later. The time runs
 from the deletion, and ends with the first sync after it.
 
-::docs-table[Limits by vault]{kind="generic"}
-| Vault | Shortest time |
-| --- | --- |
-| S3 vaults with the strategy `cache` or `sync` | 1 hour. Sync itself can replace or remove files there, so the trash can't be turned off. |
-| Local vaults, and S3 vaults with the strategy `mirror` | None: it can be turned off. A deleted file is then gone at once, and nothing but a snapshot, an earlier version or a backup brings it back. |
+The trash of a vault without a bucket can be turned off. What you delete is then gone at once, and nothing but a snapshot, an
+earlier version or a backup brings it back. A vault with a bucket always has a trash, of an hour or more.
+
+**What sync removes or replaces here because of the bucket stays for at least 24 hours**, also with a shorter time. Nobody was asked about it, so there is a day to notice a mistake. It doesn't count towards the trash's size limit, and only
+a nearly full disk ends it early, after everything else in the trash is gone. See
+[When The Bucket Changes](/vaults/sync#when-the-bucket-changes).
 
 A change counts for files that are in the trash already. A shorter time asks first and says how many files, and how much
 data, go with the next sync.

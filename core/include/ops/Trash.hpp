@@ -37,7 +37,8 @@ struct Keep {
     int64_t seconds{};                      // how long a file stays; 0: the vault has no trash
     std::optional<int64_t> setting{};       // the vault's own; none: it follows config.yaml's trash.keep, as it changes
     int64_t server_seconds{};
-    int64_t least_seconds{};                // less can't be set here (cache and sync: an hour)
+    int64_t least_seconds{};                // less can't be set here: an hour with a bucket
+    int64_t bucket_seconds{};               // what somebody changed in the bucket itself: a day at least; 0: no bucket
     std::optional<uint64_t> max_bytes{};    // what the vault's trash may take of the disk, of its own setting
     std::optional<uint64_t> limit_bytes{};  // the lower of that and the server's limit for all vaults together; none: no limit
     std::string warning{};                  // what this time means for the vault's files, when it is less than a day

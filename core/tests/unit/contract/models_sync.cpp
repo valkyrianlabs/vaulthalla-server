@@ -3,6 +3,8 @@
 
 #include "model_suites.hpp"
 
+#include "ops/Hybrid.hpp"
+#include "ops/BucketRule.hpp"
 #include "ops/Conflicts.hpp"
 #include "ops/SyncStatus.hpp"
 #include "sync/Progress.hpp"
@@ -127,7 +129,9 @@ void checkSyncModels(Checker& c) {
     const st::RemoteParity parity{.remote = remote, .all = {.files = 9, .bytes = 90}, .held = {.files = 6, .bytes = 60},
                                   .listed = {.files = 3, .bytes = 30}, .checksum = {.files = 2, .bytes = 20},
                                   .records = {.files = 1, .bytes = 10}, .missing = {{"waiting", {.files = 3, .bytes = 30}}},
-                                  .listed_at = 1760000000, .last_success_at = 1760000100, .surveyed_at = 1760000200};
+                                  .listed_at = 1760000000, .last_success_at = 1760000100, .surveyed_at = 1760000200,
+                                  .bucket_changes = db::query::sync::Event::BucketChanges{
+                                      .days = 30, .put_back = 2, .followed = 1, .last_at = 1760000050, .held = 0}};
     c.check(st::toJson(vault, std::vector{parity}), "SyncVaultParity", "sync.parity.get");
     c.check(st::toJson(vault, std::vector{parity}).at("remotes").at(0), "SyncRemoteParity", "sync.parity.get remotes[]");
     c.check(st::toJson(vault, std::vector<st::RemoteProgress>{{.remote = remote, .running = nullptr, .last = nullptr, .next = {}}})
@@ -136,6 +140,32 @@ void checkSyncModels(Checker& c) {
                                        .files = {{.file_id = 4, .path = "/d", .bytes = 90, .bytes_done = 10,
                                                   .reason = "failed", .error = "the connection was lost"}}}),
             "SyncMissingPage", "sync.parity.missing");
+
+    namespace br = ops::bucket_rule;
+    using Rule = db::query::sync::BucketRule;
+    c.check(br::toJson(br::Status{.vault_id = 3, .vault_name = "films", .bucket = "films-bucket", .readable = true,
+                                  .conflict_policy = "auto",
+                                  .state = {.listed_at = 1760000000, .stopped_at = 1760000100,
+                                            .unsent = Rule::Bucket::Unsent{.files = 2, .bytes = 30, .at = 1760000000}},
+                                  .list_every_seconds = 3600,
+                                  .not_taken = {.total = 1, .bytes = 10,
+                                                .first = {{.key = "/cold.bin", .why = "archived", .bytes = 10, .since = 1760000000}}},
+                                  .changes = {.days = 30, .put_back = 2, .followed = 1, .last_at = 1760000050, .held = 1},
+                                  .conflicts = 1, .names_hidden = false}),
+            "SyncBucketStatus", "sync.bucket.get");
+    c.check(br::toJson(br::Status{}), "SyncBucketStatus", "sync.bucket.resend");
+
+    namespace hy = ops::hybrid;
+    c.check(hy::toJson(hy::Review{.vault_id = 3, .vault_name = "films", .from = "cache",
+                                  .entries = {{.id = 4, .path = "/films", .folder = true, .files = {3, 30}, .here = {1, 10},
+                                               .archived = {1, 10}, .cloud = true, .archives = true, .fetch_cost = "0.30"},
+                                              {.id = 5, .path = "/a.txt", .folder = false}},
+                                  .hidden = 1, .settings = {{.path = "/films/raw", .keep = true}}, .limit = 5,
+                                  .asks = true, .archived_conditions = {"12 to 48 hours"},
+                                  .currency = "USD", .unpriced = "no price", .plan = "3f9a02c1d4e7"}),
+            "SyncHybridReview", "sync.hybrid.review");
+    c.check(hy::toJson(hy::Review{.from = "sync", .refused = "it has conflicts", .refused_code = "hybrid_conflicts"}),
+            "SyncHybridReview", "sync.hybrid.review (refused)");
 }
 
 }

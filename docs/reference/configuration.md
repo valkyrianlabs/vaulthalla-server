@@ -318,8 +318,8 @@ New vaults start from these settings when the request doesn't name its own:
 ::docs-table[Vault defaults]{kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `vaults.s3.default_remote_sync_strategy` | `cache` | Sync strategy for a new S3/R2 vault created without `--sync-strategy` (or the web form's choice): `cache` indexes the bucket and fetches files when they are opened, `sync` keeps both sides complete, `mirror` makes one side match the other. |
-| `vaults.s3.default_remote_conflict_policy` | `ask` | What a new S3/R2 vault does when a file changed on both sides: `ask`, `keep_local`, `keep_remote` or `keep_newest`. With `ask` the conflict is recorded, that file waits for a decision (`vh sync resolve` or the console's Sync Conflicts page) and everything else keeps syncing; see [Sync](/vaults/sync#resolving-conflicts). |
+| `vaults.s3.default_remote_sync_strategy` | `hybrid` | Sync strategy for a new S3/R2 vault created without `--sync-strategy` (or the web form's choice). `hybrid`: each file and folder at the top is stored on disk or in the cloud, and new ones start on disk; a vault without upstream encryption gets `cache` instead. `cache`: the bucket is indexed and files are fetched when they are opened. `sync` and `mirror`: everything is on this server and in the bucket. |
+| `vaults.s3.default_remote_conflict_policy` | `auto` | What a new S3/R2 vault without upstream encryption does when a file changed here and in the bucket: `auto` (the newer one wins), `keep_local`, `keep_remote` or `ask`, which lets the file wait for a decision (`vh sync resolve` or the console's Sync Conflicts page). `keep_newest` is still read, as `auto`. See [Conflict setting](/vaults/sync#conflict-setting). |
 
 Existing vaults keep their own settings; change them with `vh vault sync set` or the vault's **Sync** tab. An unknown value is a configuration error and the daemon refuses to start until it is fixed. Before these keys moved here they were `s3_gateway.default_remote_sync_strategy` and `s3_gateway.default_remote_conflict_policy`; the old keys are still read (with a deprecation warning) when the new ones are absent, and an invalid old value is ignored. See [Sync Policies](/vaults/sync).
 
@@ -504,7 +504,7 @@ works the same way. It is measured on the real disk and doesn't take anything fr
 ::docs-table[Trash]{#trash-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `trash.keep` | `24h` | How long a deleted or replaced file can be restored, in every vault without a time of its own (`vh trash keep`): minutes, hours or days (`90m`, `2h`, `7d`), or `off`. At most a year. Vaults whose sync can replace files keep them for at least an hour. |
+| `trash.keep` | `24h` | How long a deleted or replaced file can be restored, in every vault without a time of its own (`vh trash keep`): minutes, hours or days (`90m`, `2h`, `7d`), or `off`. At most a year. A vault with a bucket keeps them for at least an hour, also with `off`. What was replaced or deleted in a bucket itself stays for at least 24 hours. |
 | `trash.max_size` | `5%` | The most the trash of all vaults together may take of this server's disk: a share of the disk (`5%`), a size (`200GB`) or `off`. |
 | `trash.low_space` | `10%` | While less of the disk is free than this, the trash is emptied early, the oldest files first: a share of the disk (at most `50%`) or a size (`50GB`). |
 | `auditing.files_trashed.retention_days` | `60` | How long the record of a file is kept that has left the trash, at least 7. It has no say in how long a file can be restored. |

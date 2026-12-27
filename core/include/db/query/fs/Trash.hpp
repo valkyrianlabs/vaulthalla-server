@@ -100,9 +100,8 @@ public:
         std::string storage_name, alias;    // the content's file, and its vault's (recovery::store::blobPath)
         uint64_t bytes{};                   // of the content here, sealed
         bool shared{false};                 // a snapshot or an earlier version keeps that content too
-        bool by_sync{false};                // sync took the file away or put another in its place, no person did
+        bool in_sync_window{false};         // sync took the file away or put another in its place within trash::kSyncWindow
         std::string role;                   // of a linked server's vault held here: mirror | orphaned. Else ""
-        int64_t age_seconds{};
     };
     [[nodiscard]] static std::vector<Held> heldHere(std::optional<uint32_t> vaultId);
     // A snapshot or an earlier version keeps this generation: the trash takes no room of its own for it.
@@ -117,6 +116,8 @@ public:
     [[nodiscard]] static Usage emptiedForDisk(std::chrono::seconds within);
     // here_bytes alone, of one vault or of all.
     [[nodiscard]] static uint64_t hereBytes(std::optional<uint32_t> vaultId);
+    // The same without what no limit counts: what sync took away within trash::kSyncWindow.
+    [[nodiscard]] static uint64_t countedBytes(std::optional<uint32_t> vaultId);
 
     // What a time of `keepSeconds` would end now, in one vault.
     [[nodiscard]] static Usage olderThan(uint32_t vaultId, int64_t keepSeconds);

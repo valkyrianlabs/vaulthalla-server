@@ -27,7 +27,6 @@ enum class Missing : uint8_t {
     Waiting,       // goes with the next pass
     Conflict,      // both sides changed: somebody has to decide
     Incoming,      // the bucket has newer content, which comes here
-    NotSent,       // the vault's sync settings never send it
     InUse,         // still being written through the mount
     Archived,      // not on this server's disk, and archived wherever there is a copy
     Unavailable,   // not on this server's disk, and the bucket that has it can't be read now

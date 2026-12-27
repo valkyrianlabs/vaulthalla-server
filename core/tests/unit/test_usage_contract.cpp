@@ -451,7 +451,13 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         // design/storage/several-buckets.md: what is in the way of a further bucket (vault::remotes), and naming one.
         {"no_remote", {"vault.remote.add"}}, {"layout_not_opaque", {"vault.remote.add"}},
         {"too_many_remotes", {"vault.remote.add"}}, {"mirror_not_local", {"vault.remote.add"}},
-        {"detach_running", {"vault.remote.add"}}, {"vault_replicated", {"vault.remote.add"}},
+        {"mirror_plan_changed", {"sync.mirror.confirm"}},
+        // Hybrid vaults (ops/Hybrid.hpp): becoming one, and the strategy changed without having looked.
+        {"hybrid_plan_changed", {"sync.hybrid.convert"}}, {"hybrid_needs_review", {"storage.vault.update"}},
+        {"hybrid_files_in_cloud", {"storage.vault.update"}},
+        {"hybrid_conflicts", {"storage.vault.update", "sync.hybrid.convert"}},
+        {"hybrid_unavailable", {"storage.vault.update", "sync.hybrid.convert"}},
+        {"detach_running", {"vault.remote.add"}}, {"vault_replicated", {"storage.vault.update", "sync.hybrid.convert", "vault.remote.add"}},
         {"provider_versioning", {"vault.remote.add"}}, {"version_backlog", {"vault.remote.add"}},
         {"managed_storage", {"vault.remote.add", "vault.remote.remove", "vault.remote.set"}}, {"read_grants", {"vault.remote.add"}},
         {"bucket_protected", {"vault.remote.add"}}, {"bucket_in_use", {"vault.remote.add"}},
@@ -462,8 +468,9 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"several_remotes_unsupported", {"vault.remote.detach"}},
         // Taking one of them away (vault/RemoteRemoval.hpp).
         {"last_remote", {"vault.remote.remove"}}, {"only_copy", {"vault.remote.remove"}},
-        {"only_archived_copies", {"vault.remote.remove"}}, {"fetch_no_space", {"fs.keep.set", "vault.remote.remove"}},
-        {"not_releasable", {"fs.free"}}, {"local_job_running", {"fs.free", "fs.keep.set"}},
+        {"only_archived_copies", {"vault.remote.remove"}}, {"fetch_no_space", {"fs.keep.set", "fs.store.set", "vault.remote.remove"}},
+        {"cloud_unavailable", {"fs.store.set"}}, {"not_releasable", {"fs.free"}},
+        {"local_job_running", {"fs.free", "fs.keep.set", "fs.store.set"}},
         {"local_job_not_running", {"fs.local.job.stop"}},
         {"already_signed_in", {"auth.login", "auth.passkey.options", "auth.passkey.login"}},
         // #357: the pending-MFA sign-in and the enrollment commands.
@@ -527,6 +534,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.opaque.removed", "peer.opaque.verifier", "peer.opaque.orphans",
                               "peer.opaque.claim", "peer.opaque.claim.end",
                               "peer.opaque.claim.envelopes", "peer.opaque.rebind", "peer.opaque.rebind.state"}},
+            {"bucket_not_stopped", {"sync.bucket.resend"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},
             {"vault_replicated", {"mirror.add"}}, {"vault_attach_running", {"mirror.add"}},
             {"vault_detach_running", {"mirror.add"}}, {"layout_migration_running", {"mirror.add"}},

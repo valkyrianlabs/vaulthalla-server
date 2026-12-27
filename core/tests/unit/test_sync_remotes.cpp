@@ -1009,10 +1009,8 @@ TEST_F(SyncRemotesDb, WhatWorksWithOneBucketRefusesTheVaultWithOneCodeAndSentenc
     refused("delete with bucket", [&] {
         (void)ops::vaults::remove(superUser, {.id = id, .delete_upstream = true});
     });
-    refused("mirror", [&] {
-        (void)ops::vaults::updateSync(superUser, id, {.strategy = "mirror", .conflict_policy = "keep_remote"});
-    });
     // What names no bucket keeps working.
+    EXPECT_NO_THROW((void)ops::vaults::updateSync(superUser, id, {.strategy = "mirror"}));
     EXPECT_NO_THROW((void)ops::vaults::get(superUser, id));
     EXPECT_NO_THROW((void)ops::vaults::update(superUser, {.id = id, .description = "two buckets"}));
     EXPECT_FALSE(ops::recovery::status(superUser, id, false).provider.supported);
@@ -1036,9 +1034,6 @@ TEST_F(SyncRemotesDb, WhatIsRefusedWithSeveralIsInTheWayOfTheSecond) {
     };
     blockedBy("layout_not_opaque", "UPDATE s3 SET storage_layout = 'path_v0' WHERE vault_id = $1",
               "UPDATE s3 SET storage_layout = 'opaque_v1' WHERE vault_id = $1");
-    blockedBy("mirror_not_local", "UPDATE rsync SET strategy = 'mirror', conflict_policy = 'keep_remote' WHERE sync_id = "
-                                  "(SELECT id FROM sync WHERE vault_id = $1)",
-              "UPDATE rsync SET strategy = 'sync' WHERE sync_id = (SELECT id FROM sync WHERE vault_id = $1)");
     blockedBy("provider_versioning", "INSERT INTO vault_recovery_policy (vault_id, mode) VALUES ($1, 'provider_versioning') "
                                      "ON CONFLICT (vault_id) DO UPDATE SET mode = 'provider_versioning'",
               "UPDATE vault_recovery_policy SET mode = 'off' WHERE vault_id = $1");

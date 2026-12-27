@@ -64,7 +64,8 @@ protected:
                                                   .type = vault::model::VaultType::S3, .owner_id = superUser->id,
                                                   .s3 = ops::vaults::S3Spec{.api_key_id = keyId,
                                                                             .bucket = "rp-" + sync_conflicts::tag(),
-                                                                            .encrypt_upstream = encryptUpstream}});
+                                                                            .encrypt_upstream = encryptUpstream},
+                                                  .sync = {.strategy = "cache"}});
         f.engine = std::static_pointer_cast<storage::CloudEngine>(runtime::Deps::get().storageManager->getEngine(f.vault->id));
         f.bucket = std::make_shared<VersionedBucket>(mode);
         // Bucket clock ≈ real clock (every mutation ticks it by a second), so own-write rows and listings agree.

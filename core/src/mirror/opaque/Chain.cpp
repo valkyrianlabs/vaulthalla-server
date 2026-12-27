@@ -145,9 +145,9 @@ void checkPublishable(const uint32_t vaultId) {
                                        vaultId, legacy.gcm0_files, legacy.gcm0_blobs, legacy.plain_files, vaultId));
     if (vh::db::query::mirror::OpaqueChain::bucketOnlyFiles(vaultId))
         throw ops::Refused(std::string(kBucketOnlyFiles),
-                           fmt::format("vault {} keeps its files in its bucket and only caches them here (sync strategy "
-                                       "cache): an opaque copy is published from the files this server holds, so the "
-                                       "vault needs the sync or mirror strategy first",
+                           fmt::format("files of vault {} may be in its bucket only (sync strategy cache, or hybrid with "
+                                       "something stored in the cloud): an opaque copy is published from the files this "
+                                       "server holds, so store everything on disk or use the strategy sync or mirror first",
                                        vaultId));
 }
 

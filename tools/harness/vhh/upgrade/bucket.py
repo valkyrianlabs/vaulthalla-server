@@ -126,6 +126,7 @@ class ProviderHandler(Handler):
         if (v.storage_class or "STANDARD") not in ARCHIVED:
             return self._error(403, "InvalidObjectState")
         self.provider.restored[v.etag] = time.time() + 7 * 86400   # a real one takes hours; the drill does not wait
+        v.restored = True   # the fake S3 underneath asks the object itself
         return self._send(202)
 
 
