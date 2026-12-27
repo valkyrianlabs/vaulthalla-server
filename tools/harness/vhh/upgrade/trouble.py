@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from vhh.upgrade import features, judge, plan, record, world
+from vhh.upgrade import features, full, judge, plan, record, world
 from vhh.upgrade.machines import OWNER, MachineError, Server
 from vhh.upgrade.world import MIGRATIONS, STATE, World
 
@@ -171,16 +171,8 @@ def power_cut_after_start(r, w: World) -> None:
 def no_room(r, w: World) -> None:
     """Less space than the package needs while apt works, then room again."""
     s = w.servers[SERVER]
-    ballast = s.path("/ballast")
-
-    def leave(mib: int) -> None:
-        ballast.unlink(missing_ok=True)
-        os.sync()
-        free = s.disk.free_bytes()
-        with open(ballast, "wb") as f:
-            os.posix_fallocate(f.fileno(), 0, max(1, free - (mib << 20)))
     s.publish_packages(r.new)
-    leave(60)
+    full.leave(s, 60)
     cp = s.apt("upgrade", check=False, timeout=900)
     r.fact("no room: apt", {"exit": cp.returncode, "end": (cp.stdout + cp.stderr)[-500:], "package": s.version(),
                             "service": s.unit().get("ActiveState")})
@@ -189,7 +181,7 @@ def no_room(r, w: World) -> None:
         keys = ["others/Rules", "others/Shared"]
         want = {k: v for k, v in r.expected(w, SERVER).items() if k in keys}
         r.same("no room on the disk: the files open meanwhile", judge.against_plan(want, record.files(w, SERVER, keys=keys)))
-    ballast.unlink()
+    s.path("/ballast").unlink()
     finish_installing(r, w, "no room on the disk")
 
 

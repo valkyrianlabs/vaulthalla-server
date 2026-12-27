@@ -810,7 +810,8 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   everywhere, and the object of a name in use again stays; from 210 on, what a file held before it was written over comes
   back beside it); `busy` (apt stops the service in the middle of a large sync
   over a slow line, `Provider.pace`: every file ends up on both sides, none is sent more than twice, no other object
-  changes); `interrupted` (killed inside
+  changes); `full-disk` (less free than `disk.keep_free` after the upgrade: what is there stays, a refused save costs nobody
+  the file, a file from a bucket waits, and with room again everything arrives); `interrupted` (killed inside
   each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
   answer); `way-back` (the old package over the upgraded server; the documented backup restored, with time and size);
   `late-restore` (that backup, on the old release, after a day's work has reached the buckets: with every bucket read-only

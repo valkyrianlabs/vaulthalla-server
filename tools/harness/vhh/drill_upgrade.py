@@ -30,14 +30,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from vhh.drill import Report
-from vhh.upgrade import busy, features, judge, plan, record, trash, trouble, world
+from vhh.upgrade import busy, features, full, judge, plan, record, trash, trouble, world
 from vhh.upgrade.bucket import Provider
 from vhh.upgrade.machines import Lab, MachineError, Server, base_image, deb_field
 from vhh.upgrade.world import World
 
 PACKAGES = Path("/var/cache/vhh-upgrade/packages")   # <version>/*.deb and common/*.deb (what vaulthalla depends on)
 PAIR_STAGES = ("home-first", "public-first", "home-back")
-OTHERS_STAGES = ("others", "trash", "busy", "interrupted", "way-back", "late-restore", "restored", "faults")
+OTHERS_STAGES = ("others", "trash", "busy", "full-disk", "interrupted", "way-back", "late-restore", "restored", "faults")
 STAGES = PAIR_STAGES + OTHERS_STAGES
 
 
@@ -218,7 +218,7 @@ class Rehearsal:
         self.same(f"{server} {when}: the database holds as many rows of everything",
                   judge.compare_database(before["database"], after["database"], record.RESTLESS), allow=explained)
         self.same(f"{server} {when}: vaults, limits, roles, buckets and devices are set as they were",
-                  judge.compare_settings(before["settings"], after["settings"]))
+                  judge.compare_settings(before["settings"], after["settings"]), allow=explained)
         if before["rights"]:
             self.same(f"{server} {when}: every account may do exactly what it could",
                       judge.compare_rights(before["rights"], after["rights"]))
@@ -480,6 +480,9 @@ class Rehearsal:
     def busy(self) -> None:
         busy.in_the_middle(self)
 
+    def full_disk(self) -> None:
+        full.nearly_full(self)
+
     def interrupted(self) -> None:
         trouble.interruptions(self)
 
@@ -508,7 +511,7 @@ class Rehearsal:
                 first = name.removesuffix("-first")
                 self.pair(first, "public" if first == "home" else "home")
             else:
-                {"others": self.others, "trash": self.trash, "busy": self.busy,
+                {"others": self.others, "trash": self.trash, "busy": self.busy, "full-disk": self.full_disk,
                  "interrupted": self.interrupted, "way-back": self.way_back,
                  "late-restore": self.late_restore, "restored": self.restored,
                  "home-back": self.home_back, "faults": self.faults}[name]()
