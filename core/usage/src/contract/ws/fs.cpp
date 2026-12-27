@@ -179,7 +179,8 @@ std::vector<WsCommandUsage> fsCommands() {
                      uinteger("kept_seconds").desc("trash: for how long."),
                      boolean("low_space").desc("This server is low on disk space, so it may leave the trash early."),
                      boolean("ask").desc("Ask before replacing. False: replace at once, because versions keep what is replaced, "
-                                         "or because the caller asked not to be asked and the trash can give it back."),
+                                         "or because the caller asked not to be asked and the trash can give it back, or said so "
+                                         "for this vault too."),
                      boolean("asks").desc("The caller's own choice (fs.replace.ask.set)."),
                      boolean("may_keep_versions").desc("Local versioning is off, and the caller may switch it on "
                                                        "(vault.recovery.update).")},
@@ -200,8 +201,10 @@ std::vector<WsCommandUsage> fsCommands() {
         .command = "fs.replace.ask.set",
         .description = "The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and "
                        "vault. Without the question the replaced content still goes to the trash; where it can't (the vault has "
-                       "none, or the file is too large for it), fs.replace.check still says to ask.",
-        .payload = {boolean("ask").gen(gen::constant("true"))},
+                       "none, or the file is too large for it), fs.replace.check still says to ask, until ask: false was sent "
+                       "with that vault_id as well. ask: true without a vault_id ends both.",
+        .payload = {boolean("ask").gen(gen::constant("true")),
+                    vaultId().opt().nullable().desc("Only for this vault, and only where the trash can't keep what is replaced.")},
         .response = {boolean("ask")},
         .refusal_codes = {"unauthorized", "denied", "invalid"},
         .client_timeout = kDefaultTimeout,

@@ -47664,7 +47664,7 @@
       "client_timeout_ms": 15000,
       "command": "fs.replace.ask.set",
       "confirmations": [],
-      "description": "The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and vault. Without the question the replaced content still goes to the trash; where it can't (the vault has none, or the file is too large for it), fs.replace.check still says to ask.",
+      "description": "The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and vault. Without the question the replaced content still goes to the trash; where it can't (the vault has none, or the file is too large for it), fs.replace.check still says to ask, until ask: false was sent with that vault_id as well. ask: true without a vault_id ends both.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -47680,6 +47680,24 @@
           "required": true,
           "types": [
             "boolean"
+          ]
+        },
+        {
+          "description": "Only for this vault, and only where the trash can't keep what is replaced.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
           ]
         }
       ],
@@ -47851,7 +47869,7 @@
           ]
         },
         {
-          "description": "Ask before replacing. False: replace at once, because versions keep what is replaced, or because the caller asked not to be asked and the trash can give it back.",
+          "description": "Ask before replacing. False: replace at once, because versions keep what is replaced, or because the caller asked not to be asked and the trash can give it back, or said so for this vault too.",
           "name": "ask",
           "required": true,
           "types": [
@@ -107070,5 +107088,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "93a722def868027fc5aad3e0458217949e7f9961cf508bfdecd946f28973e094"
+  "ws_hash": "01011df959b5b1bb911b5e56357bacc51adbd9d3d12cd9ac08dc8e5ad99eb5d3"
 }

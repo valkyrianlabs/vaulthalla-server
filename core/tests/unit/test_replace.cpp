@@ -10,6 +10,7 @@
 #include "db/query/recovery/Policy.hpp"
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "ops/Replace.hpp"
+#include "protocols/ws/handler/fs/Storage.hpp"
 #include "recovery/local/Versions.hpp"
 #include "vault/Facts.hpp"
 #include "vault/PrefixSealer.hpp"
@@ -263,6 +264,38 @@ TEST_F(ReplaceTest, WhoAskedNotToBeAskedIsOnlyAskedWhenTheTrashCantGiveItBack) {
     EXPECT_TRUE(asked("small").ask);
     ops::replace::setAsks(superUser, true);
     EXPECT_TRUE(asked("small").asks);
+}
+
+// "Don't ask me again" means it: where the old content would be gone for good the window comes once more, and has its own.
+TEST_F(ReplaceTest, WhoSaysItForAVaultTooIsNeverAskedThere) {
+    const auto engine = localVault(), other = localVault();
+    const auto id = engine->vault->id;
+    for (const auto& e : {engine, other}) {
+        put(e, "/a", "old");
+        (void)ops::trash::setKeep(superUser, e->vault->id, 0, true);
+    }
+    const auto asks = [&](const std::shared_ptr<storage::Engine>& e, const test_buckets::UserPtr& user = superUser) {
+        return ops::replace::check(user, e->vault->id, "/", {{.name = "a", .size_bytes = 1}}).ask;
+    };
+    ops::replace::setAsksIn(superUser, id, false);
+    EXPECT_TRUE(asks(engine)) << "who wants the question gets it";
+    ops::replace::setAsks(superUser, false);
+    EXPECT_FALSE(asks(engine));
+    EXPECT_TRUE(asks(other)) << "only this vault";
+    const auto send = [](const nlohmann::json& payload) {
+        const auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
+        session->user = superUser;
+        return protocols::ws::handler::fs::Storage::setReplaceAsk(payload, session);
+    };
+    EXPECT_EQ(send({{"ask", false}, {"vault_id", other->vault->id}})["ask"], false);
+    EXPECT_FALSE(asks(other));
+    EXPECT_NO_THROW(ops::replace::setAsksIn(superUser, 4'000'000, false)) << "nothing is told of vaults that aren't there";
+    ops::replace::setAsksIn(superUser, id, true);
+    EXPECT_TRUE(asks(engine));
+    ops::replace::setAsks(superUser, true);
+    ops::replace::setAsks(superUser, false);
+    EXPECT_TRUE(asks(other)) << "wanting the question again ends it for every vault";
+    ops::replace::setAsks(superUser, true);
 }
 
 TEST_F(ReplaceTest, OfAProgramsSavesOneAnHourStaysAndOfAPersonsAll) {
