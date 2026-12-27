@@ -812,7 +812,8 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   changes); `interrupted` (killed inside
   each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
   answer); `way-back` (the old package over the upgraded server; the documented backup restored, with time and size);
-  `late-restore` (that backup restored after a day's work has reached the buckets, which no restore takes back);
+  `late-restore` (that backup, on the old release, after a day's work has reached the buckets: with every bucket read-only
+  before the start, as documented, it writes nothing; what it does without that step is a fact in the report, not a check);
   `restored` (the same with a backup made on the *new* release and the documented way on: every bucket read-only before the
   start; encrypted vaults first as on new hardware, with the one question and `vh vault remote catch-up all`, then on the same
   machine without a question; clear ones through `cache` and `ask`; nothing may be lost);
@@ -827,11 +828,10 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   `plan.py` (raise `SHAPE`), its setup to `features.py`, its settings to `record.settings`, and what may differ from the old
   release as `allow` in the stage that sees it. New steps after the upgrade go into `Rehearsal.use_pair` and
   `features.after_use`; a new stage is a method and a name in `STAGES`.
-- **Red on 1.43.0 and on `main` at 0c09b236** (2026-12-26), none of it caused by the upgrade: in `others`, a vault listed with
-  `vh vault sync reconcile` can't be rebuilt from its bucket (the listing drops each object's IV from the index and so from
-  the manifest), and a file that reached a clear `cache` vault through its bucket is empty on the mount until a restart;
-  in `late-restore`, a server restored from an older backup deletes or overwrites newer files in clear `keep_local` buckets.
-  A check that turns green with a fix needs no change here but this line.
+- **Faults of 1.43.0 it showed** (2026-12-26), none caused by the upgrade: a vault listed with `vh vault sync reconcile`
+  couldn't be rebuilt from its bucket, and a file that reached a clear `cache` vault through its bucket was empty on the
+  mount until a restart (both fixed since, and green from 1.43.0 to `main` at 255eea61); a server restored from an older
+  backup without the read-only step deletes or overwrites newer files in clear `keep_local` buckets (212 on: it asks).
 - Seeding the full `pair` takes about 50 minutes (`Registry::cacheEntry` walks every cached path per file, so a server gets
   slower as it fills); keep the world with `--worlds`. `others` takes 3, and its stages can run side by side.
 - The judges, plans, provider and agent have unit tests without a server: `tests/test_upgrade_rehearsal.py`.

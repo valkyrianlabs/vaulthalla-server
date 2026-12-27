@@ -261,8 +261,10 @@ def way_back(r) -> None:
 
 
 def late_restore(r) -> None:
-    """The backup restored after a day's work has reached the buckets, which no restore takes back: what the old server
-    then does with what it no longer knows. Every combination of strategy, policy and layout."""
+    """Back on the old release, with the backup from before the upgrade, after a day's work has reached the buckets. No
+    restore takes that back, so docs/vaults/backup-and-recovery.md has every bucket read-only before the services start: the
+    old release has to write nothing then. What it does without that step is recorded and not judged: it is out already.
+    Every combination of strategy, policy and layout."""
     w = r.thaw(SERVER)
     s = w.servers[SERVER]
     combos = [v for v in w.of(SERVER) if "/drift" in v.dirs]
@@ -274,9 +276,20 @@ def late_restore(r) -> None:
     day, held = r.expected(w, SERVER), r.provider.inventory()
     cp = install_old(r, s)
     r.check("late restore: the old package installs over the new one", cp.returncode == 0, (cp.stdout + cp.stderr)[-400:])
+    clear = [v for v in combos if v.layout == "transparent"]   # a sealed vault trusts its index alone
+    restore(r, s, kept, before_start=PAUSE)
+    mark = r.provider.mark()
+    world.relist(w, SERVER, clear)
+    for _ in range(2):
+        world.sync_all(w, SERVER, combos)
+    r.same("late restore: with the buckets read-only before the start, the old release writes nothing to them", [
+        f"{x['bucket']}/{x.get('key') or '-'}: {x.get('op') or x['method']}" for x in r.provider.since(mark)
+        if x["bucket"] in {v.bucket for v in combos} and x["method"] not in ("GET", "HEAD")])
+    r.same("late restore: and every version of every object is there", judge.compare_objects(
+        held, r.provider.inventory(), only={v.bucket for v in combos}))
     restore(r, s, kept)
     mark = r.provider.mark()
-    world.relist(w, SERVER, [v for v in combos if v.layout == "transparent"])   # a sealed vault trusts its index alone
+    world.relist(w, SERVER, clear)
     for _ in range(3):
         last = world.sync_all(w, SERVER, combos)
     now, files = r.provider.inventory(), record.files(w, SERVER, keys=[v.key() for v in combos])
@@ -288,10 +301,10 @@ def late_restore(r) -> None:
         told[v.name], gone = judge.after_a_late_restore(v.layout, did[v.key()], day[v.key()], files[v.key()], held[v.bucket],
                                                         now[v.bucket])
         lost += [f"{v.name}{x}" for x in gone]
-    r.fact("late restore: what became of the day's work", told)
-    r.same("late restore: no version of any object is destroyed", [f for f in judge.compare_objects(
+    r.fact("late restore: without that step: what became of the day's work", told)
+    r.fact("late restore: without that step: versions destroyed", [f for f in judge.compare_objects(
         held, now, only={v.bucket for v in combos}, bookkeeping=False) if "gone" in f])
-    r.same("late restore: what reached a bucket after the backup is still current there or on the server", lost)
+    r.fact("late restore: without that step: neither current in the bucket nor on the server", lost)
 
 
 PAUSE = ("INSERT INTO vault_remote_access (vault_id, remote_id, access, reason, set_by) SELECT vault_id, id, 'read_only', "
@@ -323,6 +336,7 @@ def restored(r) -> None:
         world.sync_all(w, SERVER, combos)
     day, held = r.expected(w, SERVER), r.provider.inventory()
     seen = record.files(w, SERVER, keys=[v.key() for v in combos])
+    planned = copy.deepcopy(day)
     undone = {v.key(): judge.undone_by_policy(day[v.key()], seen[v.key()], did[v.key()]) for v in combos}
     r.same("only keep_remote undoes a change made on the server", [
         f"{v.name}: {sorted(undone[v.key()])}" for v in combos
@@ -395,7 +409,7 @@ def restored(r) -> None:
     now, files = r.provider.inventory(), record.files(w, SERVER, keys=[v.key() for v in combos])
     lost, told = [], {}
     for v in combos:
-        told[v.name], gone = judge.after_a_late_restore(v.layout, did[v.key()], day[v.key()], files[v.key()], held[v.bucket],
+        told[v.name], gone = judge.after_a_late_restore(v.layout, did[v.key()], planned[v.key()], files[v.key()], held[v.bucket],
                                                         now[v.bucket])
         lost += [f"{v.name}{x}" for x in gone]
     r.fact("what became of the day's work", told)

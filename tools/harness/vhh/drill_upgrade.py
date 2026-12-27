@@ -450,12 +450,14 @@ class Rehearsal:
             name = "with nothing changed" if what == "quiet" else "after changes on both sides"
             self.same(f"{name}: the upgraded server transfers and deletes nothing the old release would not", extra)
             self.same(f"{name}: and leaves out nothing the old release would do", missing)
-        self.same("every combination ends with the same files as on the old release",
-                  judge.compare_files(a["files"], b["files"], fields=("kind", "size", "sha256", "target")))
         seeded = {v.key(): v for v in plan.others(min(self.scale, 1.0))}
         odd = {k: judge.nobodys_content(r["files"], {v.key(): features.drift_contents(v, seeded[v.key()]) for v in r["combos"]})
                for k, r in runs.items()}
         self.fact("files with content nobody wrote, on the old release", odd["control"])
+        damaged = {x.rsplit(": ", 1)[0] for x in odd["control"]}
+        self.same("every combination ends with the same files as on the old release", judge.compare_files(
+            a["files"], b["files"], fields=("kind", "size", "sha256", "target")), allow=lambda finding: (
+                "the old release had another content there than anybody wrote" if finding.split(": ")[0] in damaged else None))
         self.same("every file changed on either side holds what somebody wrote", odd["upgraded"])
         self.same("every combination ends with the same objects in the clear buckets",
                   judge.compare_outcome(a["objects"], b["objects"]))
