@@ -59,6 +59,12 @@ struct WorkingCopy {
     bool ready = false;
     bool dirty = false;
     bool truncated = false;                    // emptied (O_TRUNC, truncate to 0) since the last seal
+    // The first write that failed since then and wasn't made good: where, and what the program was told (writeRefused).
+    struct Refused {
+        uint64_t at{};
+        int error{};
+    };
+    std::optional<Refused> refused;
     std::atomic<bool> unsaved{false};          // the last seal at the last release failed; retried until it works
     unsigned int failedRetries = 0;            // unsaved: background retries that failed (backoff)
     std::chrono::steady_clock::time_point retryAt{};  // unsaved: the background retry waits until then
@@ -130,6 +136,10 @@ struct WorkingCopyHooks {
     // server's disk is fetched first, exactly as materialize does. Throws what materialize would. Without this hook
     // every open gets a working copy.
     std::function<std::unique_ptr<storage::PlaintextReader>(const fs::model::File& file)> stream;
+    // Before a file's `bytes` are discarded (O_TRUNC, a truncate to nothing). Most programs save that way: they empty the
+    // file and write it anew. A save the disk has no room for has to fail here, while the file is whole, and not at its
+    // first write. Throws to refuse; nothing has changed then. Optional.
+    std::function<void(const fs::model::File& file, uint64_t bytes)> emptying{};
 };
 
 class WorkingCopies {
@@ -221,6 +231,12 @@ public:
     // registry lock, because an open copies the entry under it and must never see half of the change. Call it with the
     // file's content lock held, like every change of content.
     void updateLiveEntry(fs::model::File& live, const fs::model::File& stored) const;
+    // A write was answered with `error` and nothing of it is in the copy. A program that empties a file, writes it anew and is
+    // told on the way that it failed must not cost anybody what the file held: unless it empties the file again, or writes
+    // what was refused after all, persist() says the same error and the last release drops the copy.
+    void writeRefused(const Handle& handle, off_t off, int error) const;
+    // The `emptying` hook, for a copy that holds something. Its lock is held.
+    void requireRoomToEmpty(const WorkingCopy& copy) const;
     // Read streams open right now (handles that have not joined a working copy).
     [[nodiscard]] std::size_t streamCount() const;
 
@@ -239,6 +255,8 @@ private:
     std::shared_ptr<fs::model::File> replacedSince(uint64_t ino, const std::string& asked,
                                                    std::chrono::milliseconds wait) const;
     void seal(WorkingCopy& copy) const;
+    // Whether the copy is the rest of such a save (writeRefused), over a file that holds something. Its lock is held.
+    [[nodiscard]] bool isFailedSave(const WorkingCopy& copy) const;
     void keepUnsaved(WorkingCopy& copy) const;
     void markSaved(WorkingCopy& copy) const;
 
