@@ -21,6 +21,8 @@ import { shareOperations } from '@/util/shareOperations'
 import Logo from '@/public/vaulthalla-logo.png'
 
 import { parseShareHash, shareHash } from '@/features/share/shareLocation'
+import { recipientKind } from '@/features/share/recipient'
+import { DownloadOnly } from '@/features/share/DownloadOnly'
 
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener('hashchange', onChange)
@@ -49,7 +51,7 @@ export function SharePage() {
 
   const source = useMemo(() => (share && status === 'ready' ? shareSource(token, share) : null), [share, status, token])
   const ops = useMemo(() => new Set(share ? shareOperations(share.effective_allowed_ops ?? share.allowed_ops) : []), [share])
-  const uploadOnly = Boolean(share && share.target_type === 'directory' && ops.has('upload') && !ops.has('list'))
+  const kind = share ? recipientKind(share, ops) : null
 
   return (
     <div className="flex min-h-dvh flex-col">
@@ -85,7 +87,9 @@ export function SharePage() {
           <EmptyState icon={ClockIcon} title="This link has expired" description="Ask the person who shared it for a new link." />
         ) : status === 'error' || !source ? (
           <EmptyState icon={LockIcon} title="This link can’t be opened" description={error ?? 'It may be mistyped, revoked or expired.'} />
-        ) : uploadOnly ? (
+        ) : kind === 'download' && share ? (
+          <DownloadOnly key={source.key} source={source} share={share} />
+        ) : kind === 'dropbox' ? (
           <Dropbox source={source} />
         ) : (
           <FileBrowser source={source} path={path} onNavigate={next => { window.location.hash = shareHash({ token, path: next }) }} />
