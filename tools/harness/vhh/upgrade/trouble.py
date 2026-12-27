@@ -325,6 +325,9 @@ def restored(r) -> None:
     did = {v.key(): features.a_day(w, v, "late") for v in combos}
     for _ in range(3):
         world.sync_all(w, SERVER, combos)
+    # A deleted file leaves a readable bucket with the trash: in every second clear vault that has happened by the restore.
+    emptied = {v.key() for v in clear[::2]}
+    world.empty_trash(w, [v for v in clear if v.key() in emptied])
     day, held = r.expected(w, SERVER), r.provider.inventory()
     seen = record.files(w, SERVER, keys=[v.key() for v in combos])
     planned = copy.deepcopy(day)
@@ -413,9 +416,15 @@ def restored(r) -> None:
     r.same("what reached a bucket after the backup is still current there or on the server", lost)
     found = judge.against_plan({v.key(): day[v.key()] for v in clear}, {v.key(): files[v.key()] for v in clear})
     if knows:
-        r.same("a clear vault holds exactly the day's files, without a question", found, allow=never_sent)
-        r.same("and what was deleted since is in its trash", [
-            v.key() for v in clear if did[v.key()]["deleted"] not in trash.listed(w, v)])
+        waited = {v.key() + did[v.key()]["deleted"] for v in clear} - {k + did[k]["deleted"] for k in emptied}
+
+        def in_trash_then(finding: str) -> str | None:
+            return "deleted after the backup, and still in the trash and in the bucket: it is back" if (
+                finding.split(": ")[0] in waited) else None
+        r.same("a clear vault holds exactly the day's files, without a question", found,
+               allow=lambda f: in_trash_then(f) or never_sent(f))
+        r.same("and what was deleted since, and had left the bucket, is in its trash", [
+            v.key() for v in clear if v.key() in emptied and did[v.key()]["deleted"] not in trash.listed(w, v)])
     else:
         r.same("a clear vault holds the day's files, and what was deleted since is back", [
             f for f in found if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))],

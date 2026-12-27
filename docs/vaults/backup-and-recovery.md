@@ -252,7 +252,7 @@ sudo /usr/local/lib/vaulthalla/vaulthalla-provision --apply
 
 ## Buckets That Have Moved On
 
-A backup brings back the database, not the buckets. Whatever reached an S3/R2 bucket after the backup was made is still there, and the restored server doesn't know about it. It notices at the first sync: files it had uploaded since the backup come in, and files it had deleted since go to the [trash](/vaults/trash) here. In vaults with [opaque storage](/vaults/encryption) it may ask one question first.
+A backup brings back the database, not the buckets. Whatever reached an S3/R2 bucket after the backup was made is still there, and the restored server doesn't know about it. It notices at the first sync: files it had uploaded since the backup come in, and files it had deleted since go to the [trash](/vaults/trash) here. In a bucket with readable names a deleted file stays until its time in the trash is over: one that was still waiting there comes back. In vaults with [opaque storage](/vaults/encryption) it may ask one question first.
 
 :::callout[Release 1.43 and older don't notice]{variant="danger"}
 If you go back to such a release with a backup, its first sync works against vaults whose files keep their own names in the bucket. With `mirror` and `keep_local` it deletes files that were added after the backup, and with `keep_local` under any type it overwrites files that were changed after it. Only provider versioning can bring those back. Set every bucket to read-only before you start the server.
