@@ -110,6 +110,8 @@ PROMISED = {
                               "SELECT count(*) FROM rsync WHERE strategy = 'hybrid' OR conflict_policy = 'keep_newest'"),
     "213_setup_guide.sql": ("setup guide that isn't merely offered",
                             "SELECT 1 - count(*) FROM setup_guide WHERE status = 'offered' AND NOT fresh"),
+    "216_replace_unasked.sql": ("vault(s) where somebody is no longer asked before an upload replaces a file",
+                                "SELECT count(*) FROM replace_unasked"),
 }
 
 
