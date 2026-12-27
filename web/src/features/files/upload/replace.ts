@@ -3,7 +3,7 @@
 import { api } from '@/lib/session'
 import { isWsError } from '@/lib/ws/errors'
 import type { PickedFile } from '@/features/files/transfers'
-import { doneText, fateOf, type Choice, type Kept, type ReplaceCheck, type Taken } from '@/models/replace'
+import { doneText, fateOf, giveOwnNames, leastKept, ownDate, type Choice, type Kept, type ReplaceCheck, type Taken } from '@/models/replace'
 import { fileDigest } from './blake2b.ts'
 
 export interface PlannedFile extends PickedFile {
@@ -19,6 +19,8 @@ export interface ReplaceQuestion {
   // Contents are still being compared: `taken` may say more in a moment.
   comparing: boolean
   vaultId: number
+  // Versions were switched on: they keep only what is on the server's disk, so the server says again what becomes of these.
+  askWhatIsKept: () => Promise<void>
   answer: (choice: Choice | null) => void
 }
 
@@ -35,8 +37,7 @@ const nameOf = (item: PickedFile) => item.relativePath || item.file.name
 const askedOf = (item: PickedFile, digest?: string) => ({
   name: nameOf(item),
   size_bytes: item.file.size,
-  // 0 is a browser's "not known".
-  modified_at: item.file.lastModified > 0 ? Math.floor(item.file.lastModified / 1000) : null,
+  modified_at: ownDate(item.file.lastModified),
   ...(digest ? { digest } : {}),
 })
 
@@ -56,8 +57,10 @@ export const planUpload = async (
     for (let at = 0; at < files.length; at += MOST) {
       const answer = await check(files.slice(at, at + MOST).map(item => askedOf(item)))
       checks.push(...answer.files)
-      kept = { ...answer, ask: kept.ask || answer.ask }
+      kept = at ? leastKept(kept, answer) : answer
     }
+    if (files.length > MOST)
+      await giveOwnNames(checks, files.map(nameOf), async name => (await check([{ name, size_bytes: 0, modified_at: null }])).files[0].there === 'nothing')
   } catch (error) {
     if (signal.aborted || isWsError(error, 'aborted')) throw new DOMException('Cancelled', 'AbortError')
     // An older server, or no right to look there: it refuses what is taken itself, as ever.
@@ -79,15 +82,29 @@ export const planUpload = async (
       else reject(new DOMException('Cancelled', 'AbortError'))
     }
     signal.addEventListener('abort', cancelled)
-    const tell = (comparing: boolean) =>
+    let isComparing = false
+    const askWhatIsKept = async () => {
+      let now: Kept | null = null
+      for (let at = 0; at < taken.length; at += MOST) {
+        const answer = await check(taken.slice(at, at + MOST).map(i => askedOf(files[i])))
+        now = now ? leastKept(now, answer) : answer
+      }
+      if (compared.signal.aborted) return
+      if (now) kept = now
+      tell(isComparing)
+    }
+    const tell = (comparing: boolean) => {
+      isComparing = comparing
       show({
         taken: about(),
         others: files.length - taken.length,
         kept,
         comparing,
         vaultId,
+        askWhatIsKept,
         answer: done,
       })
+    }
     const compare = async () => {
       // The small ones first: most of the answers come at once.
       const open = taken.filter(i => checks[i].comparable && !checks[i].same).sort((a, b) => files[a].file.size - files[b].file.size)

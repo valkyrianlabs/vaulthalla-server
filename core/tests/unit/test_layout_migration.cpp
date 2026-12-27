@@ -16,6 +16,8 @@
 
 #include "crypto/id/ObjectUid.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "crypto/util/hash.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/DirectoryTier.hpp"
@@ -31,6 +33,7 @@
 #include "db/query/vault/Vault.hpp"
 #include "fs/ops/file.hpp"
 #include "fs/model/File.hpp"
+#include "ops/Replace.hpp"
 #include "ops/Trash.hpp"
 #include "ops/VaultLayout.hpp"
 #include "protocols/shell/Router.hpp"
@@ -365,6 +368,28 @@ TEST_F(LayoutMigrationTest, LayoutMigrationFetchesReplacedContentThatOnlyTheBuck
     ASSERT_FALSE(back.error) << *back.error;
     EXPECT_EQ(readLocal(v, *back.restored_to), "first");
     EXPECT_EQ(readLocal(v, "/a.txt"), "second");
+}
+
+// What an upload's question says of the two contents (vault/Facts.hpp) is known after the migration as before it.
+TEST_F(LayoutMigrationTest, LayoutMigrationKeepsWhatIsKnownOfTheContents) {
+    const auto v = legacyVault();
+    for (const auto* p : {"/here.txt", "/there.txt"})
+        (void)fs::Filesystem::createFile({.path = p, .fuse_path = v.engine->vaultPathToFusePath(p), .buffer = {'x', 'y'},
+                                          .engine = v.engine, .user = superUser, .overwrite = true, .source_modified_at = 1'000'000});
+    (void)pass(v);
+    evict(v, "/there.txt");
+    const auto done = migrate(v);
+    ASSERT_EQ(done.state, lm::State::CutOver) << done.error.value_or("");
+    (void)db::query::fs::ContentFacts::sweep();
+    crypto::hash::Blake2bStream hash;
+    hash.update(std::vector<uint8_t>{'x', 'y'});
+    const auto digest = hash.hexDigest();
+    for (const auto* name : {"here.txt", "there.txt"}) {
+        const auto a = ops::replace::check(superUser, v.id(), "/", {{.name = name, .size_bytes = 2, .modified_at = 500, .digest = digest}}).files.at(0);
+        EXPECT_EQ(a.same, "now") << name;
+        EXPECT_EQ(a.modified_at, 1'000'000) << name;
+        EXPECT_TRUE(a.older) << name;
+    }
 }
 
 TEST_F(LayoutMigrationTest, LayoutMigrationCostMatchesThePreflight) {

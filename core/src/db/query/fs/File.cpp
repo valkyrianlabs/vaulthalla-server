@@ -307,7 +307,7 @@ void File::markRemoteFileAsTrashed(
                 WHERE NOT EXISTS (
                     SELECT 1
                     FROM files_trashed
-                    WHERE vault_id = $1 AND path = $2 AND deleted_at IS NULL
+                    WHERE vault_id = $1 AND path = $2 AND deleted_at IS NULL AND content_of IS NULL
                 )
             )SQL",
             pqxx::params{vaultId, path, base32Alias, sizeBytes, userId,

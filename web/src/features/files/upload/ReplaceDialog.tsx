@@ -19,10 +19,9 @@ const LISTED = 50
 // Names an upload wants are taken: one answer for all of them. Closing it cancels the upload.
 export default function ReplaceDialog({ question }: { question: ReplaceQuestion }) {
   const { taken, others, comparing, vaultId, answer } = question
-  const [versions, setVersions] = useState(false)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
-  const kept = versions ? { ...question.kept, kept: 'version' as const } : question.kept
+  const kept = question.kept
   const sum = summaryOf(taken)
   const unchanged = sum.same === taken.length
   const one = taken.length === 1 ? taken[0] : null
@@ -43,7 +42,7 @@ export default function ReplaceDialog({ question }: { question: ReplaceQuestion 
   const keepVersions = () =>
     attempt(async () => {
       await sendRecoveryUpdate(vaultId, { local_versioning: { enabled: true } })
-      setVersions(true)
+      await question.askWhatIsKept()
     })
   return (
     <Dialog open onOpenChange={open => !open && answer(null)}>
@@ -86,14 +85,14 @@ export default function ReplaceDialog({ question }: { question: ReplaceQuestion 
           {others ?
             <p className="text-fg-subtle">{others === 1 ? '1 other file is new here.' : `${formatInt(others)} other files are new here.`}</p>
           : null}
-          {offers && (question.kept.asks || (question.kept.may_keep_versions && !versions)) ?
+          {offers && (kept.asks || kept.may_keep_versions) ?
             <div className="border-line flex flex-wrap gap-x-5 gap-y-2 border-t pt-3 text-xs">
-              {question.kept.asks ?
+              {kept.asks ?
                 <TextButton disabled={busy} onClick={neverAsk}>
                   Replace and don’t ask me again
                 </TextButton>
               : null}
-              {question.kept.may_keep_versions && !versions ?
+              {kept.may_keep_versions ?
                 <TextButton disabled={busy} onClick={keepVersions}>
                   Keep earlier versions in this vault
                 </TextButton>

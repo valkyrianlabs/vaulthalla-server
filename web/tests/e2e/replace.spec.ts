@@ -82,6 +82,7 @@ const server = (files: Record<string, Stored>, kept: Record<string, unknown> = T
         ask = Boolean(frame.payload?.ask)
         return { data: { ask } }
       case 'vault.recovery.update':
+        kept = { ...kept, kept: 'version', may_keep_versions: false }
         return { data: { status: { vault_id: 5 } } }
       case 'auth.user.get':
         return { data: { user: { id: 7, name: 'e2e-user', email: 'e2e@example.test', is_active: true, is_protected: false, created_at: iso(90 * DAY), updated_at: iso(DAY), last_login: iso(3600), groups: [], vault_roles: [], global_vault_policies: null, admin_role: { id: 1, name: 'super_admin', description: 'Everything' } } } }

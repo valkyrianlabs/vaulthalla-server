@@ -58,7 +58,9 @@ uint64_t ContentFacts::sweep() {
                      "                  WHERE e.vault_id = c.vault_id AND f.encryption_iv = c.generation) "
                      "  AND NOT EXISTS (SELECT 1 FROM recovery_blob b WHERE b.vault_id = c.vault_id AND b.encryption_iv = c.generation) "
                      "  AND NOT EXISTS (SELECT 1 FROM files_trashed t WHERE t.vault_id = c.vault_id "
-                     "                  AND t.encryption_iv = c.generation AND t.deleted_at IS NULL)")
+                     "                  AND t.encryption_iv = c.generation AND t.deleted_at IS NULL) "
+                     // A layout migration seals contents again, and puts the new generations on the rows at its cutover.
+                     "  AND NOT EXISTS (SELECT 1 FROM vault_layout_migration m WHERE m.vault_id = c.vault_id AND m.cutover_at IS NULL)")
                 .affected_rows());
     });
 }

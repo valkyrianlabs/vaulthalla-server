@@ -120,13 +120,11 @@ Report check(const Actor& actor, const uint32_t vaultId, const std::string& fold
     const auto entryAt = [&](const std::string& path) { return deps.fsCache->getEntry(engine->vaultPathToFusePath(path)); };
     const auto readOnly = vh::mirror::access::refusalReason(vaultId);
 
+    using Fate = vh::trash::WhenReplaced::Fate;
+    const vh::trash::WhenReplaced replaced(*engine);
+    std::set<Fate> fates;                   // of what would be replaced
     Report report;
-    report.kept_seconds = vh::trash::keepOf(*engine).time.count();
-    report.kept = vh::recovery::local::versioningPolicy(vaultId).enabled ? "version" : report.kept_seconds > 0 ? "trash" : "nothing";
-    const bool inTrash = report.kept == "trash";
-    const auto largest = inTrash ? vh::trash::largestThatFits(*engine) : std::nullopt;
-    if (inTrash)
-        if (const auto disk = vh::trash::disk()) report.low_space = disk->low();
+    report.kept_seconds = replaced.time().count();
     auto& out = report.files;
     for (const auto& asked : files) {
         Answer a{.name = asked.name};
@@ -155,11 +153,8 @@ Report check(const Actor& actor, const uint32_t vaultId, const std::string& fold
         if (readOnly) a.refusal = vh::mirror::access::sentence(*readOnly);
         else if (!gate.allows(path, d::Action::Overwrite)) a.refusal = "you may not replace this file";
         a.may_replace = !a.refusal;
-        if (largest) {
-            std::error_code ec;
-            const auto sealed = std::filesystem::file_size(file->backing_path, ec);
-            a.too_large = !ec && sealed > *largest && !vh::trash::needsNoRoom(*engine, *file);
-        }
+        const auto fate = replaced.fateOf(*file);
+        a.too_large = fate == Fate::TooLarge;
 
         if (!file->encryption_iv.empty()) {
             const auto known = d::ContentFacts::of(vaultId, {file->encryption_iv});
@@ -174,16 +169,18 @@ Report check(const Actor& actor, const uint32_t vaultId, const std::string& fold
             if (!digest) throw Invalid("a digest is 64 lower-case hex digits: the BLAKE2b-256 of the content");
         }
         if (gate.allows(path, d::Action::Read)) d::compare(a, *engine, *file, path, asked, digest);
+        if (fate && a.may_replace && a.same != "now") fates.insert(*fate);
         out.push_back(std::move(a));
     }
     report.asks = asks(actor);
-    const bool versions = report.kept == "version";
-    const bool forGood = std::ranges::any_of(out, [&](const Answer& a) {
-        return a.may_replace && a.same != "now" && a.size_bytes > 0 && (report.kept == "nothing" || a.too_large);
-    });
-    report.ask = !versions && (report.asks || forGood);
+    // Versions keep only what is on this server's disk: a content that is only in the bucket goes the trash's way.
+    const bool versions = fates.empty() ? replaced.versions() : fates == std::set{Fate::Version};
+    report.kept = versions ? "version" : report.kept_seconds > 0 ? "trash" : "nothing";
+    if (report.kept == "trash")
+        if (const auto disk = vh::trash::disk()) report.low_space = disk->low();
+    report.ask = !versions && (report.asks || fates.contains(Fate::Lost) || fates.contains(Fate::TooLarge));
     using Sync = vh::rbac::permission::vault::sync::SyncConfigPermissions;
-    report.may_keep_versions = !versions && !readOnly &&
+    report.may_keep_versions = !replaced.versions() && !readOnly &&
         vh::rbac::resolver::Vault::has<Sync>({.user = actor, .permission = Sync::Edit, .vault_id = vaultId});
     return report;
 }

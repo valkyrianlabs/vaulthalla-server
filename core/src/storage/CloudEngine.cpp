@@ -872,7 +872,8 @@ std::shared_ptr<File> CloudEngine::replaceLocalContent(const fs::path& rel_path,
         .engine = shared_from_this(),
         .user = owner,
         .overwrite = true,
-        .expected_source_id = expectedSourceId
+        .expected_source_id = expectedSourceId,
+        .version_reason = recovery::local::Reason::Conflict
     });
     preview::render::enqueueThumbnails(shared_from_this(), f, plaintext);
     return f;

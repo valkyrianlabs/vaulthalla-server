@@ -10,6 +10,42 @@ export type Kept = Pick<WsContract['fs.replace.check']['response'], 'kept' | 'ke
 export type Choice = 'replace' | 'both'
 export type Where = Pick<Kept, 'kept' | 'kept_seconds' | 'low_space'>
 
+// A file's own date (File.lastModified, in milliseconds) as the daemon takes it. Null, "not known": a browser's 0, and what no
+// file can have (years after 9999, from a damaged file system). A date is never a reason to refuse a file.
+export const ownDate = (lastModified: number) => (lastModified > 0 && lastModified < 253_402_300_800_000 ? Math.floor(lastModified / 1000) : null)
+
+// Of the answers for two parts of one upload: what is true of all its files.
+export const leastKept = (a: Kept, b: Kept): Kept => {
+  const order = ['version', 'trash', 'nothing']
+  return {
+    ...b,
+    kept: order.indexOf(a.kept) > order.indexOf(b.kept) ? a.kept : b.kept,
+    low_space: a.low_space || b.low_space,
+    ask: a.ask || b.ask,
+  }
+}
+
+// The free names of an upload whose files were checked in parts: the daemon keeps them apart within a part only. `isFree` asks
+// it about a name. Changes `checks`.
+export const giveOwnNames = async (checks: ReplaceCheck[], names: readonly string[], isFree: (name: string) => Promise<boolean>) => {
+  const given = new Set(names)
+  for (const [i, check] of checks.entries()) {
+    if (!check.free_name) continue
+    let name = check.free_name
+    for (let n = 2; given.has(name) || (name !== check.free_name && !(await isFree(name))); n += 1) name = numbered(names[i], n)
+    given.add(name)
+    if (name !== check.free_name) checks[i] = { ...check, free_name: name }
+  }
+}
+
+// "a/b (2).txt", as the daemon names them (ops/Replace.cpp, freeName).
+const numbered = (path: string, n: number) => {
+  const at = path.lastIndexOf('/') + 1
+  const dot = path.lastIndexOf('.')
+  const end = dot > at ? dot : path.length
+  return `${path.slice(0, end)} (${n})${path.slice(end)}`
+}
+
 export interface Incoming {
   size: number
   // File.lastModified, in milliseconds.

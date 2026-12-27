@@ -3,6 +3,7 @@
 import { api } from '@/lib/session'
 import { queryClient, wsKey } from '@/lib/query'
 import { formatBytes } from '@/lib/format'
+import { ownDate } from '@/models/replace'
 import type { FsSource } from '@/features/files/source'
 import { uploadBatch, type ItemResult, type UploadItem } from './engine.ts'
 import { browserHttp } from './http.ts'
@@ -79,8 +80,8 @@ export const uploadResumable = async (request: ResumableRequest): Promise<Resuma
     name: file.name,
     mime: file.type || null,
     ifMatch,
-    modifiedAt: file.lastModified > 0 ? Math.floor(file.lastModified / 1000) : null,
-    resumeKey: resumeKey(source.key, path, file.size, file.lastModified),
+    modifiedAt: ownDate(file.lastModified),
+    resumeKey: resumeKey(source.key, path, file.size, file.lastModified, ifMatch),
   }))
   const outcome = await uploadBatch(items, {
     http: browserHttp,

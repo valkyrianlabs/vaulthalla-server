@@ -174,7 +174,8 @@ std::vector<WsCommandUsage> fsCommands() {
                         .desc("At most 1000.")},
         .response = {objectArray("files", "ReplaceCheck"),
                      str("kept").oneOf({"version", "trash", "nothing"})
-                         .desc("What becomes of content that is replaced: kept as a version, in the trash, or gone."),
+                         .desc("What becomes of the contents that are replaced: all kept as versions, or at least one goes to the "
+                               "trash, or would and the vault has none."),
                      uinteger("kept_seconds").desc("trash: for how long."),
                      boolean("low_space").desc("This server is low on disk space, so it may leave the trash early."),
                      boolean("ask").desc("Ask before replacing. False: replace at once, because versions keep what is replaced, "

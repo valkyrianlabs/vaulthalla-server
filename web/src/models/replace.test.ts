@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { doneText, fateOf, incomingText, keptNote, noteOf, summaryOf, summaryText, thereText, titleOf, type ReplaceCheck, type Taken } from './replace.ts'
+import { doneText, fateOf, giveOwnNames, incomingText, keptNote, leastKept, noteOf, ownDate, summaryOf, summaryText, thereText, titleOf, type ReplaceCheck, type Taken } from './replace.ts'
 
 const check = (over: Partial<ReplaceCheck> = {}): ReplaceCheck => ({
   name: 'report.pdf', there: 'file', content_version: '"g1-aa"', size_bytes: 2048, stored_at: 1_795_700_000, modified_at: 1_795_600_000,
@@ -56,4 +56,35 @@ test('what each answer does', () => {
   assert.deepEqual(fateOf(check({ same: 'now' }), 'replace'), { do: 'nothing' })
   assert.deepEqual(fateOf(check(), 'both'), { do: 'rename', name: 'report (2).pdf' })
   assert.deepEqual(fateOf(check({ may_replace: false }), 'replace'), { do: 'rename', name: 'report (2).pdf' })
+})
+
+test('a date no file can have is not known, and refuses nothing', () => {
+  assert.equal(ownDate(1_795_650_000_999), 1_795_650_000)
+  assert.equal(ownDate(253_402_300_799_999), 253_402_300_799)
+  for (const odd of [0, -1, 253_402_300_800_000, 910_692_730_085_000, NaN]) assert.equal(ownDate(odd), null)
+})
+
+test('names given in parts are kept apart from all of the upload', async () => {
+  const names = ['x/a.jpg', 'x/a (2).jpg', 'b', 'b', 'c.txt']
+  const checks = [
+    check({ name: names[0], free_name: 'x/a (2).jpg' }),
+    check({ name: names[1], there: 'nothing', free_name: null }),
+    check({ name: names[2], free_name: 'b (2)' }),
+    check({ name: names[3], free_name: 'b (2)' }),
+    check({ name: names[4], free_name: 'c (2).txt' }),
+  ]
+  const asked: string[] = []
+  await giveOwnNames(checks, names, async name => {
+    asked.push(name)
+    return name !== 'x/a (3).jpg' // somebody has it on the server
+  })
+  assert.deepEqual(checks.map(c => c.free_name), ['x/a (4).jpg', null, 'b (2)', 'b (3)', 'c (2).txt'])
+  assert.deepEqual(asked, ['x/a (3).jpg', 'x/a (4).jpg', 'b (3)'])
+})
+
+test('of an upload checked in parts the least is said', () => {
+  const kept = { kept: 'version' as const, kept_seconds: 86400, low_space: false, ask: false, asks: false, may_keep_versions: false }
+  assert.equal(leastKept(kept, kept).kept, 'version')
+  assert.deepEqual(leastKept({ ...kept, kept: 'trash', low_space: true, ask: true }, kept), { ...kept, kept: 'trash', low_space: true, ask: true })
+  assert.equal(leastKept({ ...kept, kept: 'trash' }, { ...kept, kept: 'nothing' }).kept, 'nothing')
 })

@@ -9,6 +9,8 @@
 #include <vl/vaultfmt/vhf1/Format.hpp>
 #include "db/query/recovery/Generation.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "db/Transactions.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/Trash.hpp"
 #include "db/query/sync/ObjectIdentity.hpp"
@@ -848,18 +850,23 @@ struct Sealed {
 };
 
 // The sealed bytes at src (bound by `from`) as a new VHF1 file at dst under the same key version, bound to the vault and
-// uid, verified by a full chunk walk (gcm0: with matching plaintext digests).
+// uid, verified by a full chunk walk (gcm0: with matching plaintext digests). What is known of the content
+// (vault/Facts.hpp) is known of the new generation too.
 Sealed reseal(const Ctx& ctx, const std::filesystem::path& src, const content::Binding& from,
               const std::filesystem::path& dst, const crypto::id::ObjectUid& uid, const uint64_t expectedPlain) {
     const auto key = ctx.key(from.keyVersion);
     Sealed out;
+    std::shared_ptr<const facts::Facts> known;
     if (content::formatOf(from.generation) == content::Format::Gcm0) {
         const auto converted = conversion::convertFile(src, from, *key, dst, 0600, uid);
         out.generation = converted.generation;
         out.plaintextBytes = converted.plaintextBytes;
         out.sealedBytes = converted.sealedBytes;
+        known = converted.facts;
     } else {
-        out.generation = content::resealFile(src, from, *key, dst, *key, from.keyVersion, uid);
+        facts::Hash hash;
+        out.generation = content::resealFile(src, from, *key, dst, *key, from.keyVersion, uid, &hash);
+        known = facts::known(*key, out.generation, hash.digest(), from.generation);
         out.sealedBytes = std::filesystem::file_size(dst);
         const auto plain = content::plaintextSizeOf(out.sealedBytes, content::Format::Vhf1);
         if (!plain) throw storage::IntegrityError("the re-sealed object has no plaintext size");
@@ -873,6 +880,10 @@ Sealed reseal(const Ctx& ctx, const std::filesystem::path& src, const content::B
     if (out.plaintextBytes != expectedPlain)
         throw storage::IntegrityError(fmt::format("the content holds {} bytes, the catalog says {}", out.plaintextBytes,
                                                   expectedPlain));
+    // Kept through the sweep while the migration goes on; the cutover puts the generation on the file's row.
+    db::Transactions::exec("LayoutMigration::facts", [&](pqxx::work& txn) {
+        db::query::fs::ContentFacts::put(txn, ctx.vaultId, *known);
+    });
     return out;
 }
 

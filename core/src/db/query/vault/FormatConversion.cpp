@@ -3,6 +3,7 @@
 #include "crypto/id/ObjectUid.hpp"
 #include "db/Transactions.hpp"
 #include "db/encoding/u8.hpp"
+#include "db/query/fs/ContentFacts.hpp"
 #include "fs/model/File.hpp"
 
 #include <pqxx/result>
@@ -108,6 +109,7 @@ conv::FileCommit FormatConversion::commitFile(const ::vh::fs::model::File& file,
         const pqxx::params p{*file.vault_id, encoding::to_utf8_string(file.path.u8string()), file.encryption_iv,
                              file.encrypted_with_key_version, expectedGeneration, expectedKeyVersion};
         out.file = txn.exec(pqxx::prepped{"compare_and_set_file_encryption_iv_and_version"}, p).affected_rows() == 1;
+        if (out.file) fs::ContentFacts::put(txn, file);
         if (out.file && blob) out.blob = swapBlob(txn, static_cast<uint32_t>(*file.vault_id), *blob);
         return out;
     });
@@ -115,7 +117,11 @@ conv::FileCommit FormatConversion::commitFile(const ::vh::fs::model::File& file,
 
 bool FormatConversion::commitBlob(const uint32_t vaultId, const conv::BlobSwap& swap) {
     return Transactions::exec("FormatConversion::commitBlob",
-                              [&](pqxx::work& txn) { return swapBlob(txn, vaultId, swap); });
+                              [&](pqxx::work& txn) {
+                                  const bool swapped = swapBlob(txn, vaultId, swap);
+                                  if (swapped && swap.facts) fs::ContentFacts::put(txn, vaultId, *swap.facts);
+                                  return swapped;
+                              });
 }
 
 FormatConversion::Remaining FormatConversion::remaining(const uint32_t vaultId, const unsigned int keyVersion) {

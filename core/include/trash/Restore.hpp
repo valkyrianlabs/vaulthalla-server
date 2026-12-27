@@ -58,8 +58,9 @@ struct Restored {
 
 // The file whose content this was, where it is now; null when it is gone, or for a trashed file.
 [[nodiscard]] std::shared_ptr<fs::model::File> fileOf(const fs::model::file::Trashed& content);
-// Replaced content back into that file. What the file holds now goes to the trash instead. Throws like restore, and
-// ops::Conflict when somebody has changed the file meanwhile or it is open.
+// Replaced content back into that file. What the file holds now goes to the trash instead (or stays as a version). Throws like
+// restore, ops::Conflict when somebody has changed the file meanwhile or it is open, and ops::Refused "not_kept" when what the
+// file holds now would be lost: it is larger than the trash may be, or the vault has no trash any more.
 [[nodiscard]] Restored putBack(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& content,
                                const fs::model::File& into, const std::shared_ptr<rbac::identities::User>& user);
 
