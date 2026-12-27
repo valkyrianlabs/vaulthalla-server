@@ -92,10 +92,11 @@ json fileJson(const Planned& file, const State state, const live::Detail* detail
     return out;
 }
 
-json etaJson(const std::optional<live::Eta>& eta) {
+// `whole`: whether the reader sees every file. Which files are the last ones moving is about all of them.
+json etaJson(const std::optional<live::Eta>& eta, const bool whole) {
     if (!eta) return nullptr;
     json out = {{"low_seconds", eta->low.count()}, {"high_seconds", eta->high.count()}, {"alone", nullptr}};
-    if (const auto& a = eta->alone)
+    if (const auto& a = eta->alone; whole && a)
         out["alone"] = {{"files", a->files}, {"bytes", a->bytes}, {"seconds", a->time.count()},
                         {"bytes_per_second", static_cast<uint64_t>(a->speed)}};
     return out;
@@ -223,8 +224,7 @@ json passJson(const Snapshot& pass, const std::vector<bool>& sees, const bool wh
             failures.push_back(fileJson(file, state, whole ? detail : nullptr, whole));
         else if (state == State::Waiting && next.size() < kNextFiles) next.push_back(fileJson(file, state, nullptr, whole));
     }
-    auto eta = running ? live::estimate(rest, pass.streams, pass.rates) : std::nullopt;
-    if (eta && !whole) eta->alone.reset();   // which files are the last ones moving is about all of them
+    const auto eta = running ? live::estimate(rest, pass.streams, pass.rates) : std::nullopt;
     // A pass that failed only at files the person can't see went well as far as they know.
     const auto status = running ? "running"
                         : !whole && pass.status == "error" && pass.failed.files > 0 && failed.files == 0 ? "success"
@@ -245,7 +245,7 @@ json passJson(const Snapshot& pass, const std::vector<bool>& sees, const bool wh
             {"removals", whole ? pass.removals : 0},
             {"removals_done", whole ? pass.removals_done : 0},
             {"bytes_per_second", running ? orNull(speedOf(speed)) : json(nullptr)},
-            {"time_left", etaJson(eta)},
+            {"time_left", etaJson(eta, whole)},
             {"active", std::move(active)},
             {"active_hidden", whole ? hiddenActive : 0},
             {"failures", std::move(failures)},
