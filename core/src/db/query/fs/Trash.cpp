@@ -43,6 +43,16 @@ std::string idArray(const std::vector<uint32_t>& ids) { return fmt::format("{{{}
 constexpr std::string_view kNothingElseKeeps =
     "NOT EXISTS (SELECT 1 FROM file_versions v WHERE v.blob_id = b.id)";
 
+std::unordered_set<uint32_t> idsWhere(const uint32_t vaultId, const std::string_view condition) {
+    return Transactions::read("Trash::idsWhere", [&](pqxx::transaction_base& txn) {
+        std::unordered_set<uint32_t> out;
+        for (const auto& r : txn.exec(fmt::format("SELECT t.id FROM files_trashed t WHERE t.vault_id = $1 AND {} AND {}", kWaits, condition),
+                                      pqxx::params{vaultId}))
+            out.insert(r[0].as<uint32_t>());
+        return out;
+    });
+}
+
 }
 
 std::vector<Trash::Row> Trash::waiting(const uint32_t vaultId) {
@@ -347,13 +357,11 @@ uint64_t Trash::countedBytes(const std::optional<uint32_t> vaultId, const bool w
 }
 
 std::unordered_set<uint32_t> Trash::undecided(const uint32_t vaultId) {
-    return Transactions::read("Trash::undecided", [&](pqxx::transaction_base& txn) {
-        std::unordered_set<uint32_t> out;
-        for (const auto& r : txn.exec(fmt::format("SELECT t.id FROM files_trashed t WHERE t.vault_id = $1 AND {} AND {}",
-                                                  trash_detail::kWaits, trash_detail::kUndecided), pqxx::params{vaultId}))
-            out.insert(r[0].as<uint32_t>());
-        return out;
-    });
+    return trash_detail::idsWhere(vaultId, trash_detail::kUndecided);
+}
+
+std::unordered_set<uint32_t> Trash::inSyncWindow(const uint32_t vaultId) {
+    return trash_detail::idsWhere(vaultId, trash_detail::kInSyncWindow);
 }
 
 uint64_t Trash::undecidedBytes(const std::optional<uint32_t> vaultId) {

@@ -879,6 +879,24 @@ TEST_F(OutsideChangesTest, TheTrashSaysThatItWaitsForADecisionAndEmptyingItLeave
     EXPECT_TRUE(v.events().empty());
 }
 
+// What was decided waits for the vault's own time, and the trash may not promise more than that.
+TEST_F(OutsideChangesTest, AfterADecisionTheTrashShowsTheTimeThatIsLeft) {
+    auto v = vault({{"/a.txt", "mine"}, {"/b.txt", "b"}});
+    (void)ops::trash::setKeep(superUser, v.id(), 3600, true);
+    v.outside("/a.txt", "theirs");
+    v.sync();
+    (void)v.decide(Decision::Keep);
+    const auto left = [&](const std::string& path) {
+        for (const auto& i : ops::trash::list(superUser, v.id()).items) if (i.path == path) return i.seconds_left.value_or(-1);
+        return int64_t{-2};
+    };
+    EXPECT_GT(left("/a.txt"), 3500);
+    EXPECT_LE(left("/a.txt"), 3600);
+    sql("UPDATE files_trashed SET held_since = held_since - interval '61 minutes'");
+    EXPECT_EQ(left("/a.txt"), 0);
+    EXPECT_EQ(db::query::fs::Trash::endDue(v.id(), 3600), 1u) << "and then it goes";
+}
+
 TEST_F(OutsideChangesTest, TheCommandLineListsAndDecides) {
     auto v = vault({{"/a.txt", "mine a"}, {"/b.txt", "mine b"}});
     v.outside("/a.txt", "theirs a");

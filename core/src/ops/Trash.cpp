@@ -458,7 +458,7 @@ Listing list(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
     const auto bySync = vh::trash::keepOf(*engine).bySync().count();
     out.here_bytes = d::Q::usage(vaultId).here_bytes;
     out.undecided_bytes = d::Q::undecidedBytes(vaultId);
-    const auto undecided = d::Q::undecided(vaultId);
+    const auto undecided = d::Q::undecided(vaultId), inSyncWindow = d::Q::inSyncWindow(vaultId);
     const auto now = std::time(nullptr);
     const auto limit = std::clamp<std::size_t>(ask.limit, 1, kPage);
     std::vector<d::Q::Row> page;
@@ -484,7 +484,7 @@ Listing list(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
         if (const auto it = names.find(static_cast<uint32_t>(row->trashed_by)); it != names.end() && row->cause != "sync") item.trashed_by = it->second;
         else if (row->cause != "sync") item.trashed_by = row->trashed_by_name;
         if (!out.keep.managed_by && !item.undecided)
-            item.seconds_left = std::max<int64_t>(0, (row->cause == "sync" ? bySync : out.keep.seconds) - std::max<int64_t>(0, now - row->held_since));
+            item.seconds_left = std::max<int64_t>(0, (inSyncWindow.contains(row->id) ? bySync : out.keep.seconds) - std::max<int64_t>(0, now - row->held_since));
         if (const auto file = vh::trash::fileOf(*row); file && gate.allows(file->path.generic_string(), d::Action::Lookup))
             item.file = file->path.generic_string();
         d::describeSource(item, *engine, *row, out);

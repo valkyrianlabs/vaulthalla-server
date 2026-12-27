@@ -128,6 +128,8 @@ public:
     // What waits for a decision about a change made outside Vaulthalla (sync/Outside.hpp): the rows of one vault, and what
     // their content takes here, in one vault or in all.
     [[nodiscard]] static std::unordered_set<uint32_t> undecided(uint32_t vaultId);
+    // The rows of one vault that wait trash::kSyncWindow at least, whatever the vault's own time is.
+    [[nodiscard]] static std::unordered_set<uint32_t> inSyncWindow(uint32_t vaultId);
     [[nodiscard]] static uint64_t undecidedBytes(std::optional<uint32_t> vaultId);
 
     // What a time of `keepSeconds` would end now, in one vault.
