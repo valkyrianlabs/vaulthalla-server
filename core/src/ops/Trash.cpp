@@ -322,7 +322,8 @@ Check check(const Actor& actor, const uint32_t vaultId, const std::vector<std::s
         const auto file = vh::db::query::fs::File::getFileById(id);
         if (!file || vh::trash::isKeptElsewhere(*engine, *file)) continue;
         std::error_code ec;
-        if (const auto sealed = std::filesystem::file_size(file->backing_path, ec); !ec && sealed <= *largest) continue;
+        const auto sealed = std::filesystem::file_size(file->backing_path, ec);
+        if (!largest || (!ec && sealed <= *largest)) continue;   // without a limit nothing is too large
         ++out.too_large;
         // By its name only when the caller named it: below a folder there may be what they can't see.
         name = std::ranges::contains(at, file->path.generic_string()) ? fmt::format("{} ({})", file->name, d::size(file->size_bytes))
