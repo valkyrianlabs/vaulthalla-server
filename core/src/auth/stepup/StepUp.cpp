@@ -251,7 +251,10 @@ bool requireForFirstApprovalKey(const std::string& target) {
     return false;
 }
 
-void requireForEmailSettings() {
+namespace {
+
+// One action of the settings family on a full-access, directly connected device's own session; anyone else steps up.
+void stepUpDeviceSessionSettings(const std::string& target, const std::string& what) {
     const auto session = stepUpFullDirectDevice();
     if (!session) {
         require(Family::Settings);
@@ -261,10 +264,16 @@ void requireForEmailSettings() {
     stepUpCooldownGate(user.id, user.name(), Family::Settings, std::nullopt, "device");
     // Not marked satisfied: settings is family-wide, so that would open every other setting to this request.
     audit::record({.action = "auth.stepup.grant", .actor_id = user.id, .actor = user.name(),
-                   .details = {{"family", "settings"}, {"target", "email.config.update"}, {"channel", "device"},
+                   .details = {{"family", "settings"}, {"target", target}, {"channel", "device"},
                                {"method", "device_session"}}},
-                  "[auth::stepup] a paired device's session confirmed a change to the email settings");
+                  "[auth::stepup] a paired device's session confirmed a change to " + what);
 }
+
+}
+
+void requireForEmailSettings() { stepUpDeviceSessionSettings("email.config.update", "the email settings"); }
+
+void requireForSetupGuide() { stepUpDeviceSessionSettings("setup.guide.answer", "the setup guide's settings"); }
 
 std::vector<std::string> methods(const rbac::identities::User& user, const Family family) {
     std::vector<std::string> out;

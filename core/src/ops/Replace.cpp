@@ -178,7 +178,8 @@ Report check(const Actor& actor, const uint32_t vaultId, const std::string& fold
     report.kept = versions ? "version" : report.kept_seconds > 0 ? "trash" : "nothing";
     if (report.kept == "trash")
         if (const auto disk = vh::trash::disk()) report.low_space = disk->low();
-    report.ask = !versions && (report.asks || fates.contains(Fate::Lost) || fates.contains(Fate::TooLarge));
+    const bool loses = fates.contains(Fate::Lost) || fates.contains(Fate::TooLarge);
+    report.ask = !versions && (report.asks || (loses && vh::db::query::identities::User::asksBeforeLosing(actor->id, vaultId)));
     using Sync = vh::rbac::permission::vault::sync::SyncConfigPermissions;
     report.may_keep_versions = !replaced.versions() && !readOnly &&
         vh::rbac::resolver::Vault::has<Sync>({.user = actor, .permission = Sync::Edit, .vault_id = vaultId});
@@ -193,6 +194,11 @@ bool asks(const Actor& actor) {
 void setAsks(const Actor& actor, const bool ask) {
     requireActor(actor);
     vh::db::query::identities::User::setAsksBeforeReplace(actor->id, ask);
+}
+
+void setAsksIn(const Actor& actor, const uint32_t vaultId, const bool ask) {
+    requireActor(actor);
+    vh::db::query::identities::User::setAsksBeforeLosing(actor->id, vaultId, ask);
 }
 
 nlohmann::json toJson(const Report& report) {

@@ -372,7 +372,10 @@ json Storage::replaceAsk(const json&, const std::shared_ptr<Session>& session) {
 
 json Storage::setReplaceAsk(const json& payload, const std::shared_ptr<Session>& session) try {
     const auto ask = payload.at("ask").get<bool>();
-    vh::ops::replace::setAsks(session ? session->user : nullptr, ask);
+    const auto user = session ? session->user : nullptr;
+    if (const auto vault = payload.find("vault_id"); vault != payload.end() && !vault->is_null())
+        vh::ops::replace::setAsksIn(user, vault->get<uint32_t>(), ask);
+    else vh::ops::replace::setAsks(user, ask);
     return {{"ask", ask}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();

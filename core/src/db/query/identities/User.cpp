@@ -246,6 +246,22 @@ namespace vh::db::query::identities {
     void User::setAsksBeforeReplace(const unsigned int userId, const bool ask) {
         Transactions::exec("User::setAsksBeforeReplace", [&](pqxx::work& txn) {
             txn.exec("UPDATE users SET ask_before_replace = $2 WHERE id = $1", pqxx::params{userId, ask});
+            if (ask) txn.exec("DELETE FROM replace_unasked WHERE user_id = $1", pqxx::params{userId});
+        });
+    }
+
+    bool User::asksBeforeLosing(const unsigned int userId, const unsigned int vaultId) {
+        return Transactions::exec("User::asksBeforeLosing", [&](pqxx::work& txn) {
+            return txn.exec("SELECT NOT EXISTS (SELECT 1 FROM replace_unasked WHERE user_id = $1 AND vault_id = $2)",
+                            pqxx::params{userId, vaultId}).one_field().as<bool>();
+        });
+    }
+
+    void User::setAsksBeforeLosing(const unsigned int userId, const unsigned int vaultId, const bool ask) {
+        Transactions::exec("User::setAsksBeforeLosing", [&](pqxx::work& txn) {
+            txn.exec(ask ? "DELETE FROM replace_unasked WHERE user_id = $1 AND vault_id = $2"
+                         : "INSERT INTO replace_unasked (user_id, vault_id) SELECT u.id, v.id FROM users u, vault v "
+                           "WHERE u.id = $1 AND v.id = $2 ON CONFLICT DO NOTHING", pqxx::params{userId, vaultId});
         });
     }
 }

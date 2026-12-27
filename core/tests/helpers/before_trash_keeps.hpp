@@ -21,9 +21,11 @@ inline void undoSharedVaults(pqxx::work& txn) {
     txn.exec("DELETE FROM schema_migrations WHERE filename = '215_shared_vaults.sql'");
 }
 
-// The schema as 1.43.0 leaves it, as far as the trash goes: without migrations 209 and 210, so that applying the directory
+// The schema as 1.43.0 leaves it, as far as the trash goes: without migrations 209, 210, 215 and 216, so that applying the directory
 // runs them.
 inline void undoTrashKeeps(pqxx::work& txn) {
+    txn.exec("DROP TABLE replace_unasked");
+    txn.exec("DELETE FROM schema_migrations WHERE filename = '216_replace_unasked.sql'");
     undoSharedVaults(txn);
     txn.exec("DROP TABLE content_facts");
     txn.exec("ALTER TABLE users DROP COLUMN ask_before_replace");

@@ -44,6 +44,9 @@ test('many files in a few sentences', () => {
 
 test('what is said afterwards when nobody was asked', () => {
   assert.equal(doneText([taken()], 'trash'), 'Replaced 1 file, and put what was here into the trash.')
+  assert.equal(doneText([taken(), taken({ too_large: true })], 'trash'), 'Replaced 2 files, and put what was here into the trash. The old content of 1 file is gone for good.')
+  assert.equal(doneText([taken({ too_large: true })], 'trash'), 'Replaced 1 file. Its old content is gone for good.')
+  assert.equal(doneText([taken(), taken()], 'nothing'), 'Replaced 2 files. Their old content is gone for good.')
   assert.equal(
     doneText([taken({ older: true }), taken(), taken({ may_replace: false, there: 'folder' })], 'version'),
     'Replaced 2 files, and kept what was here as earlier versions. 1 file was older than what was here. 1 file couldn’t replace what is here, and is beside it.',

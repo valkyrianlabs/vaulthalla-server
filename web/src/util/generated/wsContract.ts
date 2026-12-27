@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'eb585f4e07f114fa8f2762c78f58eafe06fafee0290df3433d31e308d2dcebe6'
+export const WS_CONTRACT_HASH = '30dcfafd7f23548597ae1cd9cf5ff5284ccb5cdd19bb93d3be44f905e57b8fb1'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '8cc59b727f9ca5357c4ecc1e9658c23e3a97c7cfb70d96062bb16b49e09f1f4e'
+export const WS_MODELS_HASH = '5df3f11fb723a4e486d3272bdf6c6a2285f58b01f8fac9ab12ec7ce02335944f'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -44,6 +44,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'http.upload.resumable',
   'lockbox.v1',
   'packages.v1',
+  'setup.guide',
   'sync.bucket_rule',
   'sync.progress',
   'vaults.hybrid',
@@ -2766,6 +2767,55 @@ export interface WsModels {
     logging: WsModels['LoggingConfig']
     dev: WsModels['DevConfig']
     transfer: WsModels['TransferConfig']
+  }
+  /**
+   * The first-time setup guide (setup.guide.get).
+   */
+  'SetupGuide': {
+    status: 'new' | 'offered' | 'started' | 'later' | 'dismissed' | 'finished'
+    question: string | null
+    vault_id: number | null
+    steps: WsModels['SetupGuideStep'][]
+    facts: WsModels['SetupGuideFact'][]
+    open: { id: string; title: string; text: string }[]
+    answered: number
+    total: number
+  }
+  /**
+   * One choice of a question.
+   */
+  'SetupGuideChoice': { id: string; title: string; text: string; unavailable: string }
+  /**
+   * Something worth knowing that the setup guide doesn't ask about.
+   */
+  'SetupGuideFact': { text: string; keys: string[] }
+  /**
+   * One question of the setup guide, with what is set on this server now.
+   */
+  'SetupGuideQuestion': {
+    id: string
+    name: string
+    title: string
+    text: string
+    keep_in_mind: string
+    applies: string
+    keys: string[]
+    choices: WsModels['SetupGuideChoice'][]
+    recommended: string
+    current: string
+    preselected: string
+    answer: string
+    answered: boolean
+    value: string | null
+  }
+  /**
+   * One step of the setup guide.
+   */
+  'SetupGuideStep': {
+    id: string
+    title: string
+    facts: WsModels['SetupGuideFact'][]
+    questions: WsModels['SetupGuideQuestion'][]
   }
   /**
    * A file or directory inside a share, as the share session sees it (share-relative path, no ownership):
@@ -7019,10 +7069,11 @@ export interface WsContract {
   /**
    * The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and
    * vault. Without the question the replaced content still goes to the trash; where it can't (the vault has
-   * none, or the file is too large for it), fs.replace.check still says to ask.
+   * none, or the file is too large for it), fs.replace.check still says to ask, until ask: false was sent
+   * with that vault_id as well. ask: true without a vault_id ends both.
    */
   'fs.replace.ask.set': {
-    payload: { ask: boolean }
+    payload: { ask: boolean; vault_id?: number | null }
     response: { ask: boolean }
   }
   /**
@@ -12075,6 +12126,50 @@ export interface WsContract {
     response: { settings: WsModels['Settings'] }
   }
   /**
+   * Save one answer of the setup guide and return the guide. Changes only the setting the question is about.
+   * Super admins only.
+   */
+  'setup.guide.answer': {
+    payload: {
+      question: string
+      choice: string
+      value?: string | null
+      origin?: string | null
+      confirm?: boolean | null
+    }
+    response: { guide: WsModels['SetupGuide'] }
+  }
+  /**
+   * The first-time setup guide: its steps, questions and choices, what is set now and what is still open.
+   * Super admins only.
+   */
+  'setup.guide.get': {
+    payload: { origin?: string | null }
+    response: { guide: WsModels['SetupGuide'] }
+  }
+  /**
+   * Give every question nobody has answered yet its recommended setting. Leaves protections that are on as
+   * they are and creates no vault. Super admins only.
+   */
+  'setup.guide.recommended': {
+    payload: { origin?: string | null }
+    response: { guide: WsModels['SetupGuide'] }
+  }
+  /**
+   * Whether the setup guide should be shown, and where it was left. Super admins only.
+   */
+  'setup.guide.state': {
+    payload: null
+    response: { status: 'new' | 'offered' | 'started' | 'later' | 'dismissed' | 'finished'; question: string | null }
+  }
+  /**
+   * Remember where the setup guide was left. A finished guide stays finished. Super admins only.
+   */
+  'setup.guide.update': {
+    payload: { status: 'started' | 'later' | 'dismissed' | 'finished'; question?: string | null }
+    response: { status: 'new' | 'offered' | 'started' | 'later' | 'dismissed' | 'finished'; question: string | null }
+  }
+  /**
    * Share sessions: drop a download transfer.
    */
   'share.download.cancel': {
@@ -14426,6 +14521,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'settings.get',
   'settings.policy.get',
   'settings.update',
+  'setup.guide.answer',
+  'setup.guide.get',
+  'setup.guide.recommended',
+  'setup.guide.state',
+  'setup.guide.update',
   'share.download.cancel',
   'share.download.chunk',
   'share.download.start',
@@ -14575,6 +14675,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   's3.gateway.upstreamProfiles.update': [
     { code: 'upstream_profile_versioning', accept_field: 'accept_versioning' },
   ],
+  'setup.guide.answer': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'storage.vault.add': [
     { code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' },
     { code: 'upstream_adoption', accept_field: 'provision.accept_adoption' },
@@ -14686,6 +14787,8 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   's3.gateway.credentials.scope.update': 'secrets',
   's3.gateway.credentials.upstream.set': 'secrets',
   'settings.update': 'settings',
+  'setup.guide.answer': 'settings',
+  'setup.guide.recommended': 'settings',
   'storage.apiKey.add': 'secrets',
   'storage.apiKey.remove': 'secrets',
   'storage.apiKey.update': 'secrets',
