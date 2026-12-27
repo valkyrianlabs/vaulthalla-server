@@ -39,6 +39,10 @@ struct VaultKeys {
     static json remoteDetach(const json& payload, const std::shared_ptr<Session>& session);
     // vault.remote.remove: one of several buckets goes, as a detach of that one alone; without confirm only a report.
     static json remoteRemove(const json& payload, const std::shared_ptr<Session>& session);
+    // vault.remote.catch_up: a restored server takes in what its buckets hold; without confirm only a report.
+    static json remoteCatchUp(const json& payload, const std::shared_ptr<Session>& session);
+    // vault.remote.catch_up_all: the same for every encrypted vault of the server, with one answer.
+    static json remoteCatchUpAll(const json& payload, const std::shared_ptr<Session>& session);
     static json remoteStatus(const json& payload, const std::shared_ptr<Session>& session);
     // The further buckets of a vault (design/storage/several-buckets.md §3). add only estimates until `start`, which
     // asks a keys step-up.

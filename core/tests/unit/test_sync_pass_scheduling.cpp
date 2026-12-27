@@ -560,7 +560,8 @@ TEST_F(SyncPassSchedulingDb, AnUnchangedMirroredVaultPlansNothingAfterAPass) {
 
 // What a pass sends to the bucket, request by request, for the vault of one bucket whose catalogue is keyed by remote: the
 // first pass, a pass with nothing to do, and one with an overwrite and a purge. The list is what 1.40.0 sent (recorded
-// there), before migration 203.
+// there), before migration 203, and since migration 212 one look more at the root in the first pass after a start, before
+// anything is written (storage/BucketAhead.hpp).
 TEST_F(SyncPassSchedulingDb, APassSendsTheRequestsItSentBeforeRemotes) {
     using Op = test_support::versioned::VersionedBucket::Op;
     const auto v = test_support::versioned::makeCloudVault(superUser, "sps", Versioning::Enabled, true);
@@ -581,8 +582,8 @@ TEST_F(SyncPassSchedulingDb, APassSendsTheRequestsItSentBeforeRemotes) {
     using Requests = std::vector<std::string>;
 
     write(v, "/a.txt", "alpha");
-    EXPECT_EQ(pass(), (Requests{"GET .vaulthalla/", "LIST ", "PUT o/", "GET .vaulthalla/", "PUT .vaulthalla/seg/",
-                                "PUT .vaulthalla/", "PUT .vaulthalla/", "LIST .vaulthalla/seg/"}));
+    EXPECT_EQ(pass(), (Requests{"GET .vaulthalla/", "GET .vaulthalla/", "LIST ", "PUT o/", "GET .vaulthalla/",
+                                "PUT .vaulthalla/seg/", "PUT .vaulthalla/", "PUT .vaulthalla/", "LIST .vaulthalla/seg/"}));
     EXPECT_EQ(pass(), (Requests{"HEAD .vaulthalla/"}));
     write(v, "/b.txt", "bravo");
     EXPECT_EQ(pass(), (Requests{"HEAD .vaulthalla/", "PUT o/", "PUT .vaulthalla/seg/", "PUT .vaulthalla/"}));

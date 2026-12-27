@@ -1,9 +1,11 @@
 #pragma once
 
 #include <vl/vaultfmt/manifest/Session.hpp>
+#include "storage/BucketAhead.hpp"
 #include "sync/vault_manifest/Applier.hpp"
 #include "vault/Fwd.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <ctime>
 #include <memory>
@@ -32,6 +34,12 @@ namespace vh::sync::vault_manifest {
 // here only in the same change as the migration that stores every member the new revision adds (and collect and the
 // applier carrying them); declaring a revision whose members this database drops is the loss the floor exists to stop.
 inline constexpr uint32_t kWriterRevision = vl::vaultfmt::manifest::kBaselineWriterRevision;
+
+// A bucket that is ahead of this server, and what taking its state in would do.
+struct AheadReport {
+    storage::bucket_ahead::Row row;
+    Preview preview;
+};
 
 class Service {
 public:
@@ -62,7 +70,20 @@ public:
     // open are finished once it closed, then the head is verified and, when it moved, applied (Applier.hpp). nullopt
     // when nothing was applied; a solo vault's pass costs its one HEAD. Rethrows ChainRejected and ApplyStopped (a head
     // above this server's writer revision stops before reconcile: manifest_writer_floor).
+    //
+    // A head this server is named as the producer of and doesn't know (it was restored from an older backup, or another
+    // server runs with a copy of its database) is recorded and holds the bucket (storage/BucketAhead.hpp), and the pass
+    // stops with that code. Once a person has accepted exactly that root, it is applied like another writer's, and the
+    // bucket is released. A root sealed with a newer key than this server has (the backup is from before a key rotation) is
+    // held the same way, whoever wrote it, until the key is back.
     std::optional<ApplyReport> applyRemote(const ApplyOptions& options = {});
+
+    // Whether the bucket's head is such a root now, recorded and held if so: one HEAD while the head is the recorded root.
+    // Applies nothing, also when it was accepted. Rethrows ChainRejected and the store's errors.
+    bool bucketAhead();
+    // What taking it in would do, asked of the bucket now; nullopt when the bucket isn't ahead. Throws ApplyStopped while
+    // an apply runs.
+    std::optional<AheadReport> previewAhead();
 
     // Shared-vault trash this server purged locally (migration 148): each object older than `grace` is deleted from the
     // bucket when the recorded root is still the bucket's head (HEAD, again right before each DELETE), and neither it,
@@ -79,8 +100,20 @@ public:
     [[nodiscard]] vl::vaultfmt::vhf1::KeyLookup keyLookup() const;
 
 private:
+    // What the bucket's root is now: verified, or `sealed` with a newer key than this server has (recorded and held).
+    struct Look {
+        std::optional<vl::vaultfmt::manifest::RemoteHead> verified;
+        std::optional<storage::bucket_ahead::Row> sealed;
+    };
+    [[nodiscard]] Look look(const std::optional<storage::bucket_ahead::Row>& before);
+    [[nodiscard]] std::optional<storage::bucket_ahead::Row> noteSealed() const;
+    [[nodiscard]] std::shared_ptr<vl::vaultfmt::manifest::Session> newSession() const;
+    [[nodiscard]] std::shared_ptr<vl::vaultfmt::manifest::Session> session() const;
+
     template <typename F>
     auto publishRounds(F&& once) -> decltype(once());
+    // Records a head this server is named as the producer of and doesn't know.
+    storage::bucket_ahead::Row noteAhead(const vl::vaultfmt::manifest::RemoteHead& verified) const;
     // A publish met WriterFloorRefused: the root whose floor binds is recorded as the stop and alerted once.
     void noteFloorRefused(const vl::vaultfmt::manifest::WriterFloorRefused& e);
 
@@ -94,7 +127,10 @@ private:
     vl::vaultfmt::manifest::Uid vaultUid_;
     std::shared_ptr<vault::EncryptionManager> keys_;
     std::shared_ptr<vl::vaultfmt::manifest::ObjectStore> store_;
-    vl::vaultfmt::manifest::Session session_;
+    // A key the session asked for and this server doesn't hold.
+    std::shared_ptr<std::atomic<bool>> keyMissed_ = std::make_shared<std::atomic<bool>>(false);
+    mutable std::mutex sessionMutex_;   // the pointer only
+    std::shared_ptr<vl::vaultfmt::manifest::Session> session_;
 };
 
 // The vault's keys as the manifest opens documents (every version it holds) and seals new ones (the current version):
