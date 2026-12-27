@@ -17,10 +17,12 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <unistd.h>
 
 // #328 review: restoring an unsaved file that was deleted meanwhile is a new write by its last writer, authorized as
@@ -100,6 +102,29 @@ TEST_F(WorkingCopyRecoverRbacTest, AWriterWhoMayWriteThereGetsTheFileBack) {
     const auto last = lastSeen("/notes-admin.txt");
     hooks.recover(last, wcrbac::bytes("unsaved"), static_cast<int32_t>(admin->id));
     EXPECT_TRUE(vh::runtime::Deps::get().fsCache->entryExists(last.fuse_path));
+}
+
+// Saving over a file begins with emptying it, which is where the daemon's hook says no while the file is still whole.
+TEST_F(WorkingCopyRecoverRbacTest, AFullDiskLetsNoFileBeEmptied) {
+    const auto hooks = vh::fuse::WorkingCopies::daemonHooks();
+    ASSERT_TRUE(hooks.emptying);
+    const auto file = lastSeen("/notes-to-save.txt");
+    const auto with = [](const uintmax_t free, const auto& work) {
+        const auto before = vh::storage::disk::setSpaceForTesting([free] {
+            return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = free, .available = free};
+        });
+        int code = 0;
+        try {
+            work();
+        } catch (const std::system_error& e) {
+            code = e.code().value();
+        }
+        vh::storage::disk::setSpaceForTesting(before);
+        return code;
+    };
+    EXPECT_EQ(with(1ULL << 30, [&] { hooks.emptying(file, 100); }), ENOSPC) << "less than disk.keep_free";
+    EXPECT_EQ(with(6ULL << 30, [&] { hooks.emptying(file, 100); }), 0);
+    EXPECT_EQ(with(6ULL << 30, [&] { hooks.emptying(file, 2ULL << 30); }), ENOSPC) << "what it holds wouldn't fit again";
 }
 
 // The program was told that it is written: what stays free on the disk is for exactly this.

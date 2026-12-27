@@ -654,6 +654,7 @@ void write(const fuse_req_t req, const fuse_ino_t ino, const char* buf,
                 vh::trash::makeRoomOnDisk(*resolved.engine, kRoomForWrites);
                 continue;
             }
+            WorkingCopies::instance().writeRefused(workingHandle(*fh), off, err);
             replyError(req, timer, err);
             return;
         }

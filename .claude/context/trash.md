@@ -147,7 +147,10 @@ opaque lane (503 busy, which every key owner retries), and the space checks of o
 trash give way first. What was accepted is finished whatever the disk has left (`NewFileContext::accepted`: a mount's
 unsaved changes, an upload's commit), so an upload asks for its staged and its sealed copy when it begins (`Engine::takes`).
 The S3 gateway stages a body before it knows whose it is: that may use half of the reserve (`disk::fitsStaged`), and is refused
-by the announced length. Visitors of a share link get no figures (`whyNoRoom` is for accounts). Nothing that deletes or
+by the announced length. Visitors of a share link get no figures (`whyNoRoom` is for accounts). Most programs save by emptying a
+file and writing it anew, so `WorkingCopyHooks::emptying` refuses O_TRUNC and a truncate to nothing while the file is whole, when
+what it holds wouldn't fit again. Where a write is refused later in such a save (`writeRefused`), the copy is never sealed over
+the file: close and fsync say the error, and the last release drops it (found by the upgrade rehearsal, stage `full-disk`). Nothing that deletes or
 restores from this disk asks. `Engine::MIN_FREE_SPACE` (10 MB) is only a quota's remainder now. A sync pass whose downloads don't fit is STALLED
 with the reason while it is the disk that is short, not failed (a full quota is a failure); the planner refuses the whole plan then, uploads included.
 
