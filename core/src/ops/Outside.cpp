@@ -102,6 +102,9 @@ Event viewOf(const Changes::Event& e, const vh::storage::CloudEngine& engine, co
     if (e.vault_files) out.share = std::min(100.0, 100.0 * static_cast<double>(rows.size()) / static_cast<double>(e.vault_files));
     const auto disk = vh::trash::disk();
     out.can_hold = out.may_decide && e.ends_at && out.kept_files && !(disk && disk->low());
+    if (out.can_hold && disk) out.free_bytes = disk->free;
+    if (out.may_decide && out.kept_files)
+        if (const auto room = vh::trash::roomForDecided(engine); room && *room < out.kept_bytes) out.trash_room_bytes = *room;
     return out;
 }
 
@@ -357,7 +360,7 @@ nlohmann::json toJson(const Event& e) {
             {"both", e.both}, {"kept_files", e.kept_files}, {"kept_bytes", e.kept_bytes}, {"not_here", e.not_here},
             {"not_fetched", e.not_fetched}, {"let_go", e.let_go}, {"share", d::orNull(e.share)}, {"large", e.large},
             {"ends_at", d::orNull(e.ends_at)}, {"held", e.held}, {"limit_bytes", e.limit_bytes}, {"can_hold", e.can_hold},
-            {"may_decide", e.may_decide}};
+            {"may_decide", e.may_decide}, {"free_bytes", d::orNull(e.free_bytes)}, {"trash_room_bytes", d::orNull(e.trash_room_bytes)}};
 }
 
 nlohmann::json toJson(const Often& o) { return {{"vault_id", o.vault_id}, {"vault_name", o.vault_name}, {"events", o.events}}; }

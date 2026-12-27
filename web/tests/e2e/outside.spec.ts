@@ -44,6 +44,8 @@ const SMALL = {
   limit_bytes: 25 * GB,
   can_hold: true,
   may_decide: true,
+  free_bytes: null as number | null,
+  trash_room_bytes: null as number | null,
 }
 const LARGE = {
   ...SMALL,
@@ -65,6 +67,8 @@ const LARGE = {
   share: 61,
   large: true,
   ends_at: NOW + 21 * 3600,
+  free_bytes: 1.2 * 1024 * GB,
+  trash_room_bytes: 88 * GB,
 }
 const SQUEEZED = { ...SMALL, id: 5, vault_name: 'recipes', vault_id: 6, bucket: 'studio-recipes', files: 6, changed: 6, deleted: 0, both: 0, kept_files: 3, kept_bytes: 2.1 * MB, not_here: 1, let_go: 2, started_at: NOW - 86_400 * 3, last_at: NOW - 86_400 * 3 }
 

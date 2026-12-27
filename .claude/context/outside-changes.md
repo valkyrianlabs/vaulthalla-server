@@ -41,6 +41,9 @@ follows its bucket at once.
 - **Deciding** (`ops::outside::decide`): one caller at a time per event (`Busy`, else Conflict), 20 s per call, then `left`. All of an event
   leaves out files saved here again since. What a decision replaces goes to the trash, and so does what was kept, for the trash's
   own time from then on. Using the trash itself counts as a decision (`reconcile`).
+- **What a decision lets go pushes nothing out of the trash**: it goes before what people deleted (`Held::decided`, `reserveOf`). An event
+  says before the click what of it fits (`trash::roomForDecided`, `trash_room_bytes`), and what keeping it longer takes and leaves
+  (`kept_bytes`, `free_bytes`).
 - **Telling**: `pressing()` (large, with an end, or let go) feeds health `system.storage.outside_changes`, `vh status` and the console's banner;
   `tick()` (every 30 s, `RetentionService`) sends the operator notice at once, at half the time and an hour before the end. No
   file's name in any of them. Small events are only on the Sync page.
@@ -49,6 +52,8 @@ follows its bucket at once.
 
 - Vaults with several buckets: an event belongs to the bucket the change came from.
 - Encrypted buckets (`opaque_v1`, every hybrid vault) have no outside changes: there this server puts back what is damaged.
+- A server that joined the vault (`vh vault join`) works through Vaulthalla: what it does comes through `vault_manifest::Applier`, never
+  through `follow()`, so there is no event and no alarm (test `ManifestApplyDb.WhatAnotherWriterDoesIsNoChangeMadeOutside`).
 - A file only the bucket had (`cache`) has nothing to keep: `not_here`.
 
 Tests: `core/tests/unit/test_outside_changes.cpp` (whole passes against `VersionedBucket`).

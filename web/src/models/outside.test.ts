@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { alarmKey, alarmText, fileNote, headline, isPressing, jab, keptText, missingText, untilText } from './outside.ts'
+import { alarmKey, alarmText, fileNote, headline, holdText, isPressing, jab, keptText, missingText, trashText, untilText } from './outside.ts'
 
 const size = (bytes: number) => `${bytes} B`
-const event = { id: 3, files: 14, changed: 9, deleted: 3, both: 2, large: false, share: 1.2, kept_files: 14, kept_bytes: 38, not_here: 0, not_fetched: 0, let_go: 0, ends_at: null, held: false, limit_bytes: 25, vault_name: 'documents' }
-const large = { ...event, id: 4, files: 512, deleted: 512, large: true, share: 61.4, ends_at: 90_000 }
+const event = { id: 3, files: 14, changed: 9, deleted: 3, both: 2, large: false, share: 1.2, kept_files: 14, kept_bytes: 38, not_here: 0, not_fetched: 0, let_go: 0, ends_at: null, held: false, limit_bytes: 25, can_hold: false, free_bytes: null, trash_room_bytes: null, vault_name: 'documents' }
+const large = { ...event, id: 4, files: 512, deleted: 512, large: true, share: 61.4, ends_at: 90_000, can_hold: true, free_bytes: 900 }
 
 test('a small event is told lightly, a large one never', () => {
   assert.equal(headline(event), '14 files changed in this bucket, and it wasn’t us.')
@@ -24,6 +24,14 @@ test('what is kept, until when, and what is not', () => {
   assert.match(fileNote({ state: 'not_fetched', now: 'server', what: 'both', in_between: 0 }), /could not be kept/)
   assert.match(fileNote({ state: 'let_go', now: 'bucket', what: 'changed', in_between: 0 }), /Your version had to make room/)
   assert.match(fileNote({ state: 'let_go', now: 'server', what: 'both', in_between: 0 }), /The bucket’s had to make room/)
+})
+
+test('how much room it takes, and what the trash can’t take, before anybody clicks', () => {
+  assert.equal(holdText(event, size), '')
+  assert.equal(holdText(large, size), 'Kept until you decide, they take 38 B on this server. It has 900 B free.')
+  assert.equal(trashText(large, size), '')
+  assert.match(trashText({ ...large, trash_room_bytes: 12 }, size), /only 12 B of the 38 B: if you keep the changes, the rest is gone\.$/)
+  assert.match(trashText({ ...large, trash_room_bytes: 0 }, size), /no room/)
 })
 
 test('the banner: only for what is pressing, and back when it changes', () => {

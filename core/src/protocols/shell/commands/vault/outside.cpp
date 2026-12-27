@@ -64,6 +64,11 @@ std::string format(const op::Event& e) {
     if (e.not_here) out += fmt::format("  Of {} only the bucket had the content.\n", count(e.not_here));
     if (e.not_fetched) out += fmt::format("  Of {} the bucket's version could not be kept.\n", count(e.not_fetched));
     if (e.let_go) out += fmt::format("  Of {} the kept version had to go, as the room was needed. The file stays as it is.\n", count(e.let_go));
+    if (e.trash_room_bytes)
+        out += *e.trash_room_bytes ? fmt::format("  Only {} of that fit into the trash: if you keep the changes, the rest is gone.\n", size(*e.trash_room_bytes))
+                                   : std::string("  The trash has no room for them: if you keep the changes, they are gone.\n");
+    if (e.free_bytes)
+        out += fmt::format("  Until you decide they take {} here. This server has {} free.\n", size(e.kept_bytes), size(*e.free_bytes));
     if (e.may_decide) {
         out += fmt::format("  Look:                 vh vault sync outside show {0}\n"
                            "  Keep the changes:     vh vault sync outside keep {0}\n", e.id);
@@ -110,7 +115,7 @@ std::string format(const op::Report& r, const op::Decision decision) {
         if (r.no_version) out += fmt::format("{} {} as {}, as this server has no other version.\n", count(r.no_version),
                                              r.no_version == 1 ? "stays" : "stay", r.no_version == 1 ? "it is" : "they are");
     }
-    if (decision == op::Decision::Keep && r.files) out += "What was kept of them waits in the trash.\n";
+    if (decision == op::Decision::Keep && r.files) out += "What was kept of them waits in the trash, as far as it fits there.\n";
     for (const auto& e : r.errors) out += "Not decided: " + e.path + ": " + e.error + "\n";
     if (r.failed > r.errors.size()) out += fmt::format("and {} more\n", r.failed - r.errors.size());
     return out;

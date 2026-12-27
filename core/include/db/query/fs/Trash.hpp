@@ -106,6 +106,7 @@ public:
         // only a version between the last one from here and what is there now.
         std::optional<uint64_t> outside{};
         bool in_between{false};
+        bool decided{false};                // it was kept for such a decision, and that was made
         std::string role;                   // of a linked server's vault held here: mirror | orphaned. Else ""
     };
     [[nodiscard]] static std::vector<Held> heldHere(std::optional<uint32_t> vaultId);
@@ -122,7 +123,8 @@ public:
     // here_bytes alone, of one vault or of all.
     [[nodiscard]] static uint64_t hereBytes(std::optional<uint32_t> vaultId);
     // The same without what no limit counts: what sync took away within trash::kSyncWindow, and what waits for a decision.
-    [[nodiscard]] static uint64_t countedBytes(std::optional<uint32_t> vaultId);
+    // `withDecided`: also what was kept for a decision that was made since. It goes before the rest.
+    [[nodiscard]] static uint64_t countedBytes(std::optional<uint32_t> vaultId, bool withDecided = true);
     // What waits for a decision about a change made outside Vaulthalla (sync/Outside.hpp): the rows of one vault, and what
     // their content takes here, in one vault or in all.
     [[nodiscard]] static std::unordered_set<uint32_t> undecided(uint32_t vaultId);

@@ -58,6 +58,17 @@ export const untilText = (e: Pick<OutsideEvent, 'ends_at' | 'held' | 'limit_byte
   : e.ends_at === null ? 'They stay until you decide, or until this server needs the room.'
   : `That is more than the ${size(e.limit_bytes)} this server keeps for such changes, so they can’t stay for good.`
 
+// Said before anybody clicks: the trash may not have room for what "Keep the changes" puts there.
+export const trashText = (e: Pick<OutsideEvent, 'trash_room_bytes' | 'kept_bytes' | 'kept_files'>, size: (bytes: number) => string) => {
+  if (e.trash_room_bytes === null || !e.kept_files) return ''
+  if (!e.trash_room_bytes) return 'The trash has no room for your versions: if you keep the changes, they are gone.'
+  return `The trash can take only ${size(e.trash_room_bytes)} of the ${size(e.kept_bytes)}: if you keep the changes, the rest is gone.`
+}
+export const holdText = (e: Pick<OutsideEvent, 'free_bytes' | 'kept_bytes' | 'ends_at' | 'can_hold'>, size: (bytes: number) => string) =>
+  e.ends_at !== null && e.can_hold && e.free_bytes !== null
+    ? `Kept until you decide, they take ${size(e.kept_bytes)} on this server. It has ${size(e.free_bytes)} free.`
+    : ''
+
 const JABS = [
   'Going around Vaulthalla works, but it’s a bit of a tightrope.',
   'The back door works, too. The front door has a safety net.',

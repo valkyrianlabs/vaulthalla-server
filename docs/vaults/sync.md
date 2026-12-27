@@ -179,11 +179,12 @@ vh vault sync outside show 7     # the files of event 7
 vh vault sync outside mine 7     # bring your versions back
 ```
 
-What a decision replaces goes to the [trash](/vaults/trash), and so do the versions that aren't needed any more.
+What a decision replaces goes to the [trash](/vaults/trash), and so do the versions that aren't needed any more. These versions leave the
+trash before anything that you deleted. When the trash can't take all of them, the page says so before you decide.
 
 - **How long.** What fits into the limit stays until you decide: 25 GB for all vaults together (`vaults.smart_versioning.limit_gb` in
   `config.yaml`). A larger change stays for 24 hours, without the versions in between, and the server says so at once, after half the time and an hour before
-  the end. **Keep until I decide** lifts that.
+  the end. **Keep until I decide** lifts that. The page says how much room that takes and how much the server has free.
 - **The space is not reserved.** It counts as free everywhere. When a vault needs the room or the disk runs low, the versions go,
   even within the first hour: first the ordinary trash, then versions in between, then the oldest changes. The page says for
   which files that happened. What is there then stays.

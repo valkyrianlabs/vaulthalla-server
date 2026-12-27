@@ -160,7 +160,8 @@ void checkSyncModels(Checker& c) {
     c.check(out::toJson(out::Event{.id = 5, .vault_id = 3, .vault_name = "films", .remote_id = 2, .remote_name = "main",
                                    .provider = "AWS", .bucket = "films-bucket", .started_at = 1760000000, .last_at = 1760000100,
                                    .files = 3, .changed = 1, .deleted = 1, .both = 1, .kept_files = 2, .kept_bytes = 90, .not_here = 1,
-                                   .share = 1.5, .ends_at = 1760086500, .limit_bytes = 1000, .can_hold = true, .may_decide = true}),
+                                   .share = 1.5, .ends_at = 1760086500, .limit_bytes = 1000, .can_hold = true, .may_decide = true,
+                                   .free_bytes = 5000, .trash_room_bytes = 40}),
             "OutsideEvent", "sync.outside.list");
     c.check(out::toJson(out::Event{}), "OutsideEvent", "sync.outside.list (nothing known)");
     c.check(out::toJson(out::Files{.total = 2, .offset = 0,

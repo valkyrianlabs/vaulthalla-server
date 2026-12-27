@@ -191,7 +191,11 @@ std::vector<WsModel> syncModels() {
          boolean("held").desc("Somebody asked to keep it until they decide (sync.outside.hold)."),
          uinteger("limit_bytes").desc("What this server keeps of such versions in all vaults together "
                                       "(vaults.smart_versioning.limit_gb)."),
-         boolean("can_hold"), boolean("may_decide")}));
+         boolean("can_hold"), boolean("may_decide"),
+         uinteger("free_bytes").nullable().desc("What this server's disk has free. null without can_hold."),
+         uinteger("trash_room_bytes").nullable().desc("What the trash can take of kept_bytes once somebody decides: the rest is gone "
+                                                      "then, and nothing else leaves the trash for it. null: all of it, or the "
+                                                      "caller may not decide.")}));
 
     const auto outsideVersion = [](std::string name) {
         return object(std::move(name), "", {uinteger("bytes"), syncTime("modified_at")}).nullable();

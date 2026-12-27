@@ -99,6 +99,8 @@ a day per path. What a person does (console, `vh`, Desktop, uploads) is never th
 - `content_facts` (`vault::facts`): per sealed generation a fingerprint of the plain content and the file's own modification
   date. The fingerprint is keyed BLAKE2b under a key from the vault key, over the generation and the content's BLAKE2b-256, so
   the database doesn't even show which files are equal. Rows without one (older contents) are "not known", never "different".
+  **Decided by Cooper 2026-12-26: keyed BLAKE2b, tied to the vault's key and bound to each sealed copy** (not HMAC-SHA-256, not
+  without a fingerprint). The decision covers this one use. The options are in vaulthalla-server#661.
 - `fs.replace.check` (`ops::replace`) answers what the window says. A client sends the digest of its file only where
   `comparable` says a content of that size is known; whether it is the same is told only to who may read the file. `older`
   compares the two files' own dates and is false when either isn't known. It never uses the time of an upload.

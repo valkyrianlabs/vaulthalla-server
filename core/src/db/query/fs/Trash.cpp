@@ -27,6 +27,9 @@ constexpr std::string_view kWaits = "t.deleted_at IS NULL AND t.emptied_at IS NU
 // Kept until somebody decides about it (sync/Outside.hpp): no time ends it and no limit counts it.
 constexpr auto kUndecided = sync::OutsideChange::kUndecided;
 
+// What was kept for such a decision, once that was made. It is worth less than what somebody deleted, and goes before it.
+const std::string kDecided = fmt::format("(t.outside IS NOT NULL AND NOT {})", kUndecided);
+
 // What sync took away or replaced here, within its own window (trash::kSyncWindow). Not of a linked server's vault, whose log
 // says what ends, and not what somebody decided about.
 const std::string kInSyncWindow = fmt::format(
@@ -278,17 +281,18 @@ std::vector<Trash::Held> Trash::heldHere(const std::optional<uint32_t> vaultId) 
                                  "            AND m.role IN ('mirror', 'orphaned')), ''), "
                                  "  rtrim(v.mount_point), "
                                  "  (SELECT oc.event_id FROM outside_change oc WHERE oc.id = t.outside AND {0}), "
-                                 "  NOT EXISTS (SELECT 1 FROM outside_change oc WHERE oc.id = t.outside AND t.id IN (oc.mine_kept, oc.theirs_kept)) "
+                                 "  NOT EXISTS (SELECT 1 FROM outside_change oc WHERE oc.id = t.outside AND t.id IN (oc.mine_kept, oc.theirs_kept)), {4} "
                                  "FROM files_trashed t JOIN recovery_blob b ON b.id = t.blob_id JOIN vault v ON v.id = t.vault_id "
                                  "WHERE {3} AND ($1::int IS NULL OR t.vault_id = $1) ORDER BY t.held_since, t.id",
                                  trash_detail::kUndecided, trash_detail::kNothingElseKeeps, trash_detail::kInSyncWindow,
-                                 trash_detail::kWaits),
+                                 trash_detail::kWaits, trash_detail::kDecided),
                      pqxx::params{vaultId}),
             [](const pqxx::row_ref r) {
                 return Held{.id = r[0].as<uint32_t>(), .vault_id = r[1].as<uint32_t>(), .blob_id = r[2].as<int64_t>(),
                             .storage_name = r[3].as<std::string>(), .alias = r[8].as<std::string>(), .bytes = r[4].as<uint64_t>(),
                             .shared = r[5].as<bool>(), .in_sync_window = r[6].as<bool>(),
                             .outside = r[9].as<std::optional<uint64_t>>(), .in_between = !r[9].is_null() && r[10].as<bool>(),
+                            .decided = r[11].as<bool>(),
                             .role = r[7].as<std::string>()};
             });
     });
@@ -331,13 +335,14 @@ uint64_t Trash::hereBytes(const std::optional<uint32_t> vaultId) {
     });
 }
 
-uint64_t Trash::countedBytes(const std::optional<uint32_t> vaultId) {
+uint64_t Trash::countedBytes(const std::optional<uint32_t> vaultId, const bool withDecided) {
     return Transactions::read("Trash::countedBytes", [&](pqxx::transaction_base& txn) {
         return txn.exec(fmt::format("SELECT COALESCE(sum(b.cipher_bytes), 0)::bigint FROM recovery_blob b "
                                     "WHERE ($1::int IS NULL OR b.vault_id = $1) AND {} AND EXISTS (SELECT 1 FROM files_trashed t "
-                                    "  WHERE t.blob_id = b.id AND {} AND NOT {} AND NOT {})", trash_detail::kNothingElseKeeps,
-                                    trash_detail::kWaits, trash_detail::kInSyncWindow, trash_detail::kUndecided),
-                        pqxx::params{vaultId}).one_field().as<uint64_t>();
+                                    "  WHERE t.blob_id = b.id AND {} AND NOT {} AND NOT {} AND ($2 OR NOT {}))",
+                                    trash_detail::kNothingElseKeeps, trash_detail::kWaits, trash_detail::kInSyncWindow,
+                                    trash_detail::kUndecided, trash_detail::kDecided),
+                        pqxx::params{vaultId, withDecided}).one_field().as<uint64_t>();
     });
 }
 

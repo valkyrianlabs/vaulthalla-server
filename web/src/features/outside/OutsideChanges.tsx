@@ -22,10 +22,12 @@ import {
   adviceText,
   fileNote,
   headline,
+  holdText,
   jab,
   keptText,
   kinds,
   missingText,
+  trashText,
   untilText,
   filesText,
   WHAT,
@@ -163,7 +165,7 @@ const Event = ({ event, named }: { event: OutsideEvent; named: boolean }) => {
       done -= same
       if (!went || done <= 0) return
       const n = filesText(done)
-      if (decision === 'keep') notify.success(`${n}: the change stays`, 'Your versions are in the trash now, in case you change your mind.')
+      if (decision === 'keep') notify.success(`${n}: the change stays`, event.trash_room_bytes === null ? 'Your versions are in the trash now, in case you change your mind.' : 'Of your versions, the trash keeps what fits.')
       else notify.success(`${n}: ${decision === 'mine' ? 'your version is back' : 'now the bucket’s version'}`, 'What it replaced is in the trash.')
     })
   const hold = () =>
@@ -174,6 +176,7 @@ const Event = ({ event, named }: { event: OutsideEvent; named: boolean }) => {
 
   const facts = [kinds(event), keptText(event, formatBytes), untilText(event, formatBytes)].filter(Boolean).join(' ')
   const aside = jab(event)
+  const room = [holdText(event, formatBytes), event.may_decide ? trashText(event, formatBytes) : ''].filter(Boolean)
   return (
     <li className="py-4 first:pt-1 last:pb-0">
       <p className="text-xs text-fg-subtle">
@@ -224,6 +227,7 @@ const Event = ({ event, named }: { event: OutsideEvent; named: boolean }) => {
           {open ? 'Hide the files' : event.may_decide && event.files > 1 ? 'Decide one by one' : 'Show the files'}
         </Button>
       </div>
+      {room.length ? <p className="mt-2 max-w-3xl text-sm text-fg-muted">{room.join(' ')}</p> : null}
       <InlineError error={error} className="mt-2" />
       {open ? <Files event={event} busy={busy !== null} onDecide={(decision, ids) => void decide(decision, ids)} /> : null}
     </li>

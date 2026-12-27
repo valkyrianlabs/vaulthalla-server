@@ -48,6 +48,10 @@ struct Event {
     bool held{};                                       // somebody asked to keep it until they decide
     uint64_t limit_bytes{};                            // vaults.smart_versioning.limit_gb
     bool can_hold{}, may_decide{};
+    std::optional<uint64_t> free_bytes{};              // on this server's disk; only with can_hold
+    // What the trash can take of kept_bytes once somebody decides: the rest is gone then, and nothing else leaves the trash for
+    // it. none: all of it, or the caller may not decide.
+    std::optional<uint64_t> trash_room_bytes{};
 };
 [[nodiscard]] std::vector<Event> list(const Actor& actor, std::optional<uint32_t> vaultId = std::nullopt);   // the newest first
 

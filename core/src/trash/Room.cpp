@@ -144,7 +144,8 @@ Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> v
         out.bytes += held.bytes;
         out.parts.push_back({std::move(held), elsewhere});
     }
-    std::ranges::stable_partition(out.parts, [](const Part& p) { return p.elsewhere; });
+    // Copies first. Then what somebody decided about: a large change in a bucket must not push out what people deleted.
+    std::ranges::stable_sort(out.parts, {}, [](const Part& p) { return p.elsewhere ? 0 : p.held.decided ? 1 : 2; });
     // Versions in between go first, the longest waiting before; then the events, the oldest before.
     std::ranges::stable_sort(out.undecided, {}, [](const Part& p) {
         return std::pair(!p.held.in_between, p.held.in_between ? uint64_t{0} : *p.held.outside);
@@ -297,6 +298,16 @@ std::optional<uintmax_t> largestThatFits(const storage::Engine& engine) {
     std::optional<uintmax_t> out;
     for (const auto& scope : room_detail::scopesOf(engine)) {
         out = out ? std::min(*out, scope.limit) : scope.limit;
+    }
+    return out;
+}
+
+std::optional<uintmax_t> roomForDecided(const storage::Engine& engine) {
+    std::optional<uintmax_t> out;
+    for (const auto& scope : room_detail::scopesOf(engine)) {
+        const auto ordinary = room_detail::Q::countedBytes(scope.vault, false);
+        const auto room = scope.limit - std::min<uintmax_t>(scope.limit, ordinary);
+        out = out ? std::min(*out, room) : room;
     }
     return out;
 }

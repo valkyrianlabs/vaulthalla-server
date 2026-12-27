@@ -568,6 +568,36 @@ TEST_F(OutsideChangesTest, TheOrdinaryTrashGoesFirst) {
     EXPECT_EQ(v.event().kept_files, 1u);
 }
 
+// "Keep the changes" of a large event: what the trash can't take is said before, and what people deleted stays.
+TEST_F(OutsideChangesTest, WhatADecisionLetsGoPushesNothingOutOfTheTrash) {
+    auto v = vault({{"/a.bin", kilobytes(900)}, {"/b.bin", kilobytes(900)}, {"/mine.bin", kilobytes(900)}, {"/later.bin", kilobytes(1000)}});
+    del(v.engine, "/mine.bin");   // the oldest in the trash
+    age(v.id(), "2 hours");
+    v.outside("/a.bin", "theirs");
+    v.outside("/b.bin", "theirs");
+    v.sync();
+    EXPECT_FALSE(v.event().trash_room_bytes) << "all of it fits";
+    server("24h", "2MB");
+    const auto e = v.event();
+    ASSERT_TRUE(e.trash_room_bytes);
+    EXPECT_GT(*e.trash_room_bytes, 1000u << 10);
+    EXPECT_LT(*e.trash_room_bytes, 1200u << 10) << "what the file that somebody deleted leaves";
+    EXPECT_NE(cli("vault sync outside").second.find("the rest is gone"), std::string::npos);
+
+    const auto content = [&](const std::string& path) {
+        const auto rows = db::query::fs::Trash::waitingAt(v.id(), path);
+        return !rows.empty() && rows.front()->blob_id;
+    };
+    EXPECT_EQ(v.decide(Decision::Keep).files, 2u);
+    trash::keepWithinLimits(*v.engine);
+    EXPECT_TRUE(content("/mine.bin")) << "somebody deleted it, and it waits its time";
+    EXPECT_EQ(v.trashed(), 2u) << "one of the two versions fits as well";
+    del(v.engine, "/later.bin");
+    trash::keepWithinLimits(*v.engine);
+    EXPECT_TRUE(content("/mine.bin") && content("/later.bin")) << "the other version made room";
+    EXPECT_EQ(v.trashed(), 2u);
+}
+
 // A version that is being read back stays, whoever needs the room: also when it is the restore itself.
 TEST_F(OutsideChangesTest, AVersionThatIsBeingBroughtBackStays) {
     auto v = vault({{"/a.bin", kilobytes(512)}});
@@ -605,6 +635,8 @@ TEST_F(OutsideChangesTest, WhatDoesNotFitEndsAfterADayAndSaysSoThreeTimes) {
     ASSERT_TRUE(e.ends_at);
     EXPECT_NEAR(static_cast<double>(*e.ends_at - std::time(nullptr)), 86400, 5);
     EXPECT_TRUE(e.can_hold);
+    EXPECT_TRUE(e.free_bytes.value_or(0)) << "whoever wants to keep them longer sees what is free";
+    EXPECT_FALSE(small.event().free_bytes);
 
     const auto notices = [&] {
         sync::outside::tick();
