@@ -1,0 +1,1 @@
+- web: show only a download button on download-only share links (#669)
