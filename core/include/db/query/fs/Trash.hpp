@@ -5,6 +5,7 @@
 
 #include <pqxx/transaction>
 
+#include <chrono>
 #include <cstdint>
 #include <map>
 #include <memory>

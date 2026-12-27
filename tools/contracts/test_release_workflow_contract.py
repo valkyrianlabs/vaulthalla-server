@@ -109,6 +109,13 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("--no-suite", sharded)
         self.assertIn("test: 'true'", _read(".github/workflows/build_and_test.yml"))
 
+    def test_pr_gate_compiles_what_changed_with_the_flags_of_the_package(self) -> None:
+        # v1.41.0 and the state of main on 2026-12-26 could not be packaged: GCC gives some warnings only at -O3.
+        # test_debian_rules_contract.py keeps the script's flags equal to debian/rules.
+        linux = _read(".github/workflows/build_and_test.yml").split("\n  linux:\n", 1)[1].split("\n  macos:\n", 1)[0]
+        self.assertIn("run: bash tools/dev/release-compile.sh --changed HEAD^1", linux)
+        self.assertRegex(linux, r"uses: actions/checkout@v4\n\s+with:\n\s+fetch-depth: 2\n")
+
     def test_publication_order_and_finalize_last(self) -> None:
         self.assertEqual(_needs(self.jobs["publish-debian"]), {"release-check", "release-artifacts", SIGN_JOB})
         self.assertEqual(_needs(self.jobs["github-release"]), {"release-check", "publish-debian", "sign"})
