@@ -101,7 +101,7 @@ struct Preview {
     struct Stop {
         std::string code, why;
     };
-    std::optional<Stop> stop;
+    std::optional<Stop> stop{};
     bool union_base{false};               // no usable base copy: nothing would be deleted
     uint64_t files_new{}, bytes_new{}, files_changed{}, files_deleted{};
     uint64_t moved{};                     // files, folders and links under another name or in another folder

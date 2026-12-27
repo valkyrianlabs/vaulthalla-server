@@ -11,6 +11,7 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/parity.hpp"
 #include "../helpers/remote_of.hpp"
+#include "../helpers/vault_buckets.hpp"
 #include "../helpers/versioned_bucket.hpp"
 
 #include "concurrency/ThreadPoolManager.hpp"
@@ -71,6 +72,36 @@ using test_support::versioned::Versioning;
 using test_support::versioned::VersionedBucket;
 using vh::test::bin::bytes;
 using vh::test::bin::str;
+
+// Two roots in a vault's bucket under this server's name that its database doesn't know. The second one changes the date of
+// the file `dated` only.
+void publishLater(const storage::CloudEngine& engine, const std::shared_ptr<VersionedBucket>& bucket,
+                  const vault::model::RemoteRef remote, const bool versionLog, const std::function<void(mf::Content&)>& change,
+                  const std::string& dated, const std::optional<mf::SealingKey>& newer = std::nullopt) {
+    static int ticks = 0;
+    const auto& uid = *engine.vault->uid;
+    const auto store = std::make_shared<storage::s3::ManifestStore>(
+        bucket, versionLog ? mf::WriteCapability::VersionLog : mf::WriteCapability::Conditional);
+    const auto lookup = [ours = sync::vault_manifest::keyLookupOf(engine.encryptionManager), &newer]
+                        (const uint32_t version) { return newer && version == newer->version ? newer->key : ours(version); };
+    bucket->setUsageRemote({});   // not this server's requests: its access gate says nothing about them
+    for (int round = 0; round < 2; ++round) {
+        const auto h = mf::load(*store, uid, lookup);
+        auto c = h.content;
+        c.producer.node_id = db::query::device::Devices::nodeId();
+        c.producer.vault_id = engine.vault->id;
+        if (round == 0) change(c);
+        else
+            for (auto& e : c.entries)
+                if (e.uid == dated) e.mtime = "2031-01-02T03:04:0" + std::to_string(++ticks % 10) + "Z";
+        const auto k = engine.encryptionManager->currentKey();
+        mf::PublisherCache cache;
+        mf::PublishOptions o;
+        o.now = mf::isoTime(std::time(nullptr));
+        (void)mf::publish(*store, uid, lookup, newer ? *newer : mf::SealingKey{k.version, k.key}, c, h.known(), cache, o);
+    }
+    bucket->setUsageRemote(remote);
+}
 
 class RestoredServerDb : public vh::test::db::Suite {
 protected:
@@ -227,27 +258,8 @@ protected:
     // date only), so the backup's database is two roots behind.
     // `newer`: the key was rotated before that, so both roots are sealed with one the backup doesn't have.
     void later(const std::function<void(mf::Content&)>& change, const std::optional<mf::SealingKey>& newer = std::nullopt) const {
-        v.bucket->setUsageRemote({});   // not this server's requests: its access gate says nothing about them
-        for (int round = 0; round < 2; ++round) {
-            const auto lookup = [ours = sync::vault_manifest::keyLookupOf(v.engine->encryptionManager), &newer]
-                                (const uint32_t version) { return newer && version == newer->version ? newer->key : ours(version); };
-            const auto h = mf::load(*store(), uid(), lookup);
-            auto c = h.content;
-            c.producer.node_id = db::query::device::Devices::nodeId();
-            c.producer.vault_id = id();
-            if (round == 0) change(c);
-            else
-                for (auto& e : c.entries)
-                    if (e.uid == top_) e.mtime = "2031-01-02T03:04:0" + std::to_string(++ticks_ % 10) + "Z";
-            const auto k = v.engine->encryptionManager->currentKey();
-            mf::PublisherCache cache;
-            mf::PublishOptions o;
-            o.now = mf::isoTime(std::time(nullptr));
-            (void)mf::publish(*store(), uid(), lookup, newer ? *newer : mf::SealingKey{k.version, k.key}, c, h.known(), cache, o);
-        }
-        v.bucket->setUsageRemote(remote());
+        publishLater(*v.engine, v.bucket, remote(), versionLog, change, top_, newer);
     }
-    mutable int ticks_ = 0;
 
     // A day's work: a new file, new content, a deletion the trash was emptied of, a rename, and /old.txt back from the trash.
     void aDayLater() const {
@@ -690,8 +702,8 @@ TEST_F(RestoredServerDb, ARecordOfAnEarlierDecisionIsNoSecondServer) {
 // takes it in without a question or an alert, whatever the vault's conflict setting is, and everything it did is on record.
 TEST_F(RestoredServerDb, WhatThisServerPublishedItselfIsTakenInWithoutAQuestion) {
     using Policy = sync::model::RemotePolicy::ConflictPolicy;
-    for (const auto [backblaze, policy] : {std::pair{false, Policy::KeepLocal}, std::pair{false, Policy::KeepRemote},
-                                           std::pair{false, Policy::KeepNewest}, std::pair{true, Policy::Ask}}) {
+    for (const auto& [backblaze, policy] : {std::pair{false, Policy::KeepLocal}, std::pair{false, Policy::KeepRemote},
+                                            std::pair{false, Policy::KeepNewest}, std::pair{true, Policy::Ask}}) {
         SCOPED_TRACE(static_cast<int>(policy));
         fresh(backblaze);
         v.engine->remote_policy()->conflict_policy = policy;
@@ -883,6 +895,69 @@ TEST_F(RestoredServerDb, OneAnswerCoversEveryVault) {
     const auto none = vr::catchUpAll(superUser, {});
     EXPECT_FALSE(of(none, first.id()));
     EXPECT_FALSE(of(none, second.id()));
+}
+
+// A vault with two buckets, both ahead of this server.
+class RestoredServerTwoBucketsDb : public test_buckets::VaultBucketsTest {};
+
+// The second bucket changes at the moment the first one's state is accepted (a trigger stands in for the pass that sees it):
+// nobody has decided about its new state, so it goes on waiting, and the first one's decision stands and is carried out.
+TEST_F(RestoredServerTwoBucketsDb, ABucketThatChangesDuringTheAnswerWaitsAndTheOtherGoesOn) {
+    const auto f = withTwo({"/a.txt", "/b.txt"});
+    const auto engine = f.engine();
+    const auto ref = [&](const std::string& name) { return vault::model::RemoteRef{.vault_id = f.vault, .id = f.remote(name).id}; };
+    const auto waits = [&](const std::string& name) {   // for the decision, or for the pass that carries it out
+        const auto r = Ahead::get(ref(name));
+        return r && r->waiting();
+    };
+    const auto decided = [&](const std::string& name) {
+        const auto r = Ahead::get(ref(name));
+        return r && r->accepted();
+    };
+    for (const auto* name : {"aws", "b2"}) {
+        const auto ofB = std::string(name) == "b2";
+        publishLater(*engine, ofB ? f.b : f.a, ref(name), ofB, [](mf::Content& c) {
+            for (auto& e : c.entries)
+                if (e.name == "a.txt") e.name = "renamed.txt";
+        }, "");
+    }
+    (void)f.engine();   // a start: what the buckets said before is forgotten
+    for (const auto* name : {"aws", "b2"}) {
+        (void)pass(f, name, false);
+        const auto found = Ahead::get(ref(name));
+        ASSERT_TRUE(found) << name;
+        EXPECT_FALSE(found->moved()) << name;
+    }
+    const auto sql = [](const std::string& text) {
+        db::Transactions::exec("RestoredServerTwoBucketsDb", [&](pqxx::work& txn) { txn.exec(text); });
+    };
+    sql("CREATE FUNCTION rs_meanwhile() RETURNS TRIGGER AS $$ BEGIN "
+        "  UPDATE remote_ahead SET seen = repeat('e', 64) WHERE vault_id = NEW.vault_id AND remote_id <> NEW.remote_id "
+        "    AND accepted_at IS NULL; RETURN NULL; END; $$ LANGUAGE plpgsql; "
+        "CREATE TRIGGER rs_meanwhile AFTER UPDATE OF accepted_at ON remote_ahead FOR EACH ROW "
+        "  WHEN (NEW.accepted_at IS NOT NULL) EXECUTE FUNCTION rs_meanwhile();");
+    const auto answer = vr::catchUpAll(superUser, {.confirm = true});
+    sql("DROP TRIGGER rs_meanwhile ON remote_ahead; DROP FUNCTION rs_meanwhile();");
+
+    EXPECT_TRUE(answer.started) << "the first bucket's pass was asked for";
+    ASSERT_EQ(answer.unasked.size(), 1u);
+    EXPECT_EQ(answer.unasked.front().vault_id, f.vault);
+    EXPECT_NE(answer.unasked.front().why.find("changed meanwhile"), std::string::npos) << answer.unasked.front().why;
+    EXPECT_TRUE(decided("aws"));
+    EXPECT_TRUE(waits("b2"));
+    EXPECT_FALSE(decided("b2")) << "nobody was asked about this state";
+
+    const auto puts = f.b->counters().put;
+    (void)pass(f, "aws");
+    EXPECT_TRUE(row(f, "/renamed.txt"));
+    EXPECT_FALSE(row(f, "/a.txt"));
+    EXPECT_FALSE(waits("aws"));
+    (void)pass(f, "b2", false);
+    EXPECT_EQ(f.b->counters().put, puts) << "nothing is written to a bucket that waits";
+    EXPECT_TRUE(waits("b2"));
+    EXPECT_TRUE(vr::catchUpAll(superUser, {.other_server_off = true, .confirm = true}).started);
+    (void)pass(f, "b2");
+    EXPECT_FALSE(waits("b2"));
 }
 
 }

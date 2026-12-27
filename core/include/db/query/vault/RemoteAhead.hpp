@@ -17,15 +17,15 @@ public:
     struct Row {
         uint32_t vault_id{}, remote_id{};
         std::string seen;                          // SHA-256 of the bucket's root
-        std::optional<std::string> etag;
-        std::optional<uint64_t> epoch;             // none: this server can't open the root
-        std::optional<uint32_t> key_version;       // the newer key it is sealed with, which this server doesn't hold
-        std::optional<std::string> published_at;   // ISO 8601, UTC, as the root says
-        std::optional<uint64_t> known_epoch;       // the last root this server remembers
-        std::optional<std::string> known_at;       // ISO 8601, UTC: when it recorded that one
+        std::optional<std::string> etag{};
+        std::optional<uint64_t> epoch{};           // none: this server can't open the root
+        std::optional<uint32_t> key_version{};     // the newer key it is sealed with, which this server doesn't hold
+        std::optional<std::string> published_at{}; // ISO 8601, UTC, as the root says
+        std::optional<uint64_t> known_epoch{};     // the last root this server remembers
+        std::optional<std::string> known_at{};     // ISO 8601, UTC: when it recorded that one
         std::time_t found_at{};
-        std::optional<std::time_t> moved_at, accepted_at, taken_at;
-        std::optional<std::string> accepted_by;
+        std::optional<std::time_t> moved_at{}, accepted_at{}, taken_at{};
+        std::optional<std::string> accepted_by{};
 
         [[nodiscard]] bool waiting() const noexcept { return !taken_at; }   // for the decision, or for the pass that acts on it
         [[nodiscard]] bool accepted() const noexcept { return accepted_at.has_value(); }
@@ -34,9 +34,9 @@ public:
 
     struct Found {
         std::string seen;
-        std::optional<std::string> etag;
-        std::optional<uint64_t> epoch;             // one of these two
-        std::optional<uint32_t> key_version;
+        std::optional<std::string> etag{};
+        std::optional<uint64_t> epoch{};           // one of these two
+        std::optional<uint32_t> key_version{};
         std::string published_at;                  // as the root says; empty: unknown
     };
     struct Noted {
