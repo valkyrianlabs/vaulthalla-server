@@ -23,6 +23,17 @@ std::string guideFill(std::string text, const std::map<std::string, std::string>
 
 json guideFactJson(const Fact& f) { return {{"text", f.text}, {"keys", f.keys}}; }
 
+std::map<std::string, std::string> guideTextValues(const Situation& now) {
+    return {
+        {"host", now.passkey_host.empty() ? "a name such as files.example.com" : now.passkey_host},
+        {"signin_days", std::to_string(now.config.auth.refresh_token_expiry_days)},
+        {"device_port", std::to_string(now.config.device_server.port)},
+        {"amount", now.warn_above.value_or(kSuggestedAmount)},
+        {"vault", now.vault_name},
+        {"your_vault", now.vaults == 1 ? "Yours is called “" + now.vault_name + "”. " : ""},
+    };
+}
+
 // What the administrator still has to do, whatever was answered.
 json guideOpen(const Situation& now) {
     json out = json::array();
@@ -124,15 +135,21 @@ std::string preselected(const Question& q, const Progress& progress, const Situa
     return set;
 }
 
+json renderQuestion(const Question& q, const Situation& now, const Progress& progress) {
+    const auto values = guideTextValues(now);
+    const auto [choice, words] = current(q, now);
+    json choices = json::array();
+    for (const auto& c : q.choices)
+        choices.push_back({{"id", c.id}, {"title", guideFill(c.title, values)}, {"text", guideFill(c.text, values)},
+                           {"unavailable", unavailable(q, c.id, now)}});
+    return {{"id", q.id}, {"name", q.name}, {"title", q.title}, {"text", guideFill(q.text, values)},
+            {"keep_in_mind", q.keep_in_mind}, {"applies", q.applies}, {"keys", q.keys}, {"choices", std::move(choices)},
+            {"recommended", q.recommended}, {"current", choice}, {"preselected", preselected(q, progress, now)},
+            {"answer", guideFill(words, values)}, {"answered", answered(q, progress, now)},
+            {"value", q.id == "cost_warning" ? json(values.at("amount")) : json(nullptr)}};
+}
+
 json render(const Situation& now, const Progress& progress) {
-    const std::map<std::string, std::string> values{
-        {"host", now.passkey_host.empty() ? "a name such as files.example.com" : now.passkey_host},
-        {"signin_days", std::to_string(now.config.auth.refresh_token_expiry_days)},
-        {"device_port", std::to_string(now.config.device_server.port)},
-        {"amount", now.warn_above.value_or(kSuggestedAmount)},
-        {"vault", now.vault_name},
-        {"your_vault", now.vaults == 1 ? "Yours is called “" + now.vault_name + "”. " : ""},
-    };
     json out{{"status", progress.status}, {"question", progress.question ? json(*progress.question) : json(nullptr)},
              {"vault_id", now.vault_id ? json(*now.vault_id) : json(nullptr)}, {"steps", json::array()},
              {"facts", json::array()}, {"open", guideOpen(now)}};
@@ -142,19 +159,8 @@ json render(const Situation& now, const Progress& progress) {
         for (const auto& f : step.facts) s["facts"].push_back(guideFactJson(f));
         for (const auto& q : questions()) {
             if (q.step != step.id) continue;
-            const auto [choice, words] = current(q, now);
-            const bool isAnswered = answered(q, progress, now);
-            done += isAnswered;
-            json choices = json::array();
-            for (const auto& c : q.choices)
-                choices.push_back({{"id", c.id}, {"title", guideFill(c.title, values)}, {"text", guideFill(c.text, values)},
-                                   {"unavailable", unavailable(q, c.id, now)}});
-            s["questions"].push_back({{"id", q.id}, {"name", q.name}, {"title", q.title}, {"text", guideFill(q.text, values)},
-                                      {"keep_in_mind", q.keep_in_mind}, {"applies", q.applies}, {"keys", q.keys},
-                                      {"choices", std::move(choices)}, {"recommended", q.recommended}, {"current", choice},
-                                      {"preselected", preselected(q, progress, now)},
-                                      {"answer", guideFill(words, values)}, {"answered", isAnswered},
-                                      {"value", q.id == "cost_warning" ? json(values.at("amount")) : json(nullptr)}});
+            done += answered(q, progress, now);
+            s["questions"].push_back(renderQuestion(q, now, progress));
         }
         out["steps"].push_back(std::move(s));
     }

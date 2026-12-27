@@ -1,0 +1,192 @@
+{
+ "topics": [
+  {
+   "id": "deleted",
+   "title": "Deleted files and vaults",
+   "text": "How long they can be brought back.",
+   "say": "deleted files and vaults"
+  },
+  {
+   "id": "access",
+   "title": "Who can get in",
+   "text": "Signing in, signing out, the Mac app.",
+   "say": "who can get in"
+  },
+  {
+   "id": "links",
+   "title": "Links and gifts",
+   "text": "Who may open what people send.",
+   "say": "links and gifts"
+  },
+  {
+   "id": "space",
+   "title": "Costs and disk space",
+   "text": "Prices, a warning, room for previews.",
+   "say": "costs and disk space"
+  },
+  {
+   "id": "safety",
+   "title": "Keys and earlier versions",
+   "text": "What is left when something breaks.",
+   "say": "keys and earlier versions"
+  },
+  {
+   "id": "vault",
+   "title": "Just one vault",
+   "text": "Its trash, its bucket, its versions.",
+   "say": "just one vault"
+  }
+ ],
+ "parts": [
+  {
+   "id": "trash",
+   "topic": "deleted",
+   "name": "Deleted files",
+   "say": "how long files are kept",
+   "words": "trash bin recycle keep time restore undelete replaced",
+   "server": true,
+   "vault": true,
+   "answer": ""
+  },
+  {
+   "id": "deleted_vaults",
+   "topic": "deleted",
+   "name": "Deleted vaults",
+   "say": "how long vaults are kept",
+   "words": "trash restore bring back keep time retention",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "second_step",
+   "topic": "access",
+   "name": "Second step at sign-in",
+   "say": "the second step at sign-in",
+   "words": "2fa mfa two factor login code app authenticator password",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "passkeys",
+   "topic": "access",
+   "name": "Passkeys",
+   "say": "passkeys",
+   "words": "login touch face id fingerprint security key yubikey webauthn",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "idle",
+   "topic": "access",
+   "name": "Sign out when idle",
+   "say": "when people are signed out",
+   "words": "logout log out session timeout inactive minutes",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "desktop",
+   "topic": "access",
+   "name": "Vaulthalla Desktop",
+   "say": "Vaulthalla Desktop",
+   "words": "mac app remote device port connect",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "links",
+   "topic": "links",
+   "name": "Links and gifts",
+   "say": "who may open links",
+   "words": "share public anonymous email guest send",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "prices",
+   "topic": "space",
+   "name": "Prices for buckets",
+   "say": "where prices come from",
+   "words": "cost bill catalog list provider aws cloudflare",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "cost_warning",
+   "topic": "space",
+   "name": "Cost warning",
+   "say": "the cost warning",
+   "words": "price budget money bill alert dollars month limit",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "previews",
+   "topic": "space",
+   "name": "Room for previews",
+   "say": "the room for previews",
+   "words": "cache thumbnails pictures videos disk space gb",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "history",
+   "topic": "space",
+   "name": "History",
+   "say": "how long the history is kept",
+   "words": "audit log record trail years",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "keys",
+   "topic": "safety",
+   "name": "Backup of your keys",
+   "say": "the backup of the keys",
+   "words": "key recovery export gpg 1password save",
+   "server": true,
+   "vault": false,
+   "answer": ""
+  },
+  {
+   "id": "versions",
+   "topic": "safety",
+   "name": "Earlier versions",
+   "say": "earlier versions",
+   "words": "version old previous keep undo changes",
+   "server": false,
+   "vault": true,
+   "answer": ""
+  },
+  {
+   "id": "conflicts",
+   "topic": "",
+   "name": "Who wins in a conflict",
+   "say": "who wins in a conflict",
+   "words": "sync bucket both sides changed newest local remote ask",
+   "server": false,
+   "vault": true,
+   "answer": ""
+  },
+  {
+   "id": "place",
+   "topic": "",
+   "name": "Where its files are",
+   "say": "where its files are",
+   "words": "storage bucket s3 r2 aws disk provider cloud add",
+   "server": false,
+   "vault": true,
+   "answer": ""
+  }
+ ]
+}

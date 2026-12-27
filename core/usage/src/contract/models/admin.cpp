@@ -578,6 +578,28 @@ std::vector<WsModel> adminSetupGuideModels() {
     return out;
 }
 
+// ---- changing one setting step by step (core/src/ops/SettingsChange.cpp) --------------------------------------------
+
+std::vector<WsModel> adminSettingsChangeModels() {
+    std::vector<WsModel> out;
+    out.push_back(model("SettingsChangeTopic", "What somebody can want to change; the first list.",
+                        {str("id").desc("\"vault\" begins with the vault, and offers what that vault has of its own."), str("title"),
+                         str("text"), str("say").desc("Its words in the sentence \"I'd like to change …\".")}));
+    out.push_back(model("SettingsChangePart", "One setting, for the whole server, for one vault, or both.",
+                        {str("id"), str("topic").desc("Empty: only under one vault."), str("name"), str("say"),
+                         str("words").desc("What people type for it, beside its name."), boolean("server"), boolean("vault"),
+                         str("answer").desc("What is in force on the whole server, in words; empty without one.")}));
+    out.push_back(model("SettingsChangeVault", "A vault, and what it has set of its own.",
+                        {uinteger("id"), str("name"),
+                         objectArray("parts", "", {str("id"), str("answer").desc("What is in force there, in words."),
+                                                   boolean("own").desc("False: it follows the server.")})}));
+    out.push_back(model("SettingsChanged", "A setting that was changed.",
+                        {str("part"), uinteger("vault_id").nullable(), str("from"), str("to"),
+                         str("undo").nullable().desc("For settings.change.undo; null where nothing can take it back, such as files "
+                                                     "that are gone for good.")}));
+    return out;
+}
+
 }
 
 std::vector<WsModel> adminModels() {
@@ -586,6 +608,7 @@ std::vector<WsModel> adminModels() {
     for (auto& m : adminSettingsModels()) out.push_back(std::move(m));
     out.push_back(adminEmailDeliveryRecord());
     for (auto& m : adminSetupGuideModels()) out.push_back(std::move(m));
+    for (auto& m : adminSettingsChangeModels()) out.push_back(std::move(m));
     return out;
 }
 

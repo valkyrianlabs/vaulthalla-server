@@ -80,6 +80,85 @@ std::vector<WsCommandUsage> setupGuideCommands() {
     return out;
 }
 
+std::vector<WsField> settingsChangeOf() {
+    return {str("part").gen(gen::constant("idle")).desc("A part's id (settings.change.get)."),
+            uinteger("vault_id").opt().nullable().desc("Only for this vault; absent for the whole server."), setupGuideOrigin()};
+}
+
+std::vector<WsField> settingsChangeTo() {
+    auto out = settingsChangeOf();
+    out.push_back(str("choice").gen(gen::constant("minutes_30")).desc("One of the question's choices' ids."));
+    out.push_back(str("value").opt().nullable().desc("cost_warning: the amount a month in US dollars (\"10\")."));
+    return out;
+}
+
+std::vector<WsConfirmation> settingsChangeConfirmations() {
+    return {{.code = "trash_keep_less",
+             .accept_field = "confirm",
+             .description = "Files in the trash would go sooner: says how many, and how much that is."}};
+}
+
+std::vector<WsCommandUsage> settingsChangeCommands() {
+    std::vector<WsCommandUsage> out;
+    out.push_back({
+        .command = "settings.change.get",
+        .description = "What can be changed step by step: topics, settings with what is set, and the vaults with their own. "
+                       "Super admins only.",
+        .payload = {setupGuideOrigin()},
+        .response = {objectArray("topics", "SettingsChangeTopic"), objectArray("parts", "SettingsChangePart"),
+                     objectArray("vaults", "SettingsChangeVault")},
+        .refusal_codes = {"denied", "invalid", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "settings.change.question",
+        .description = "The question about one setting, with its choices and what is set. Super admins only.",
+        .payload = settingsChangeOf(),
+        .response = {object("question", "SetupGuideQuestion")},
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    std::vector<WsField> review{str("part"), uinteger("vault_id").nullable(), str("from"), str("to"),
+                                boolean("same").desc("It is set already.")};
+    review.push_back(str("gone").nullable().desc("Less time in the trash: what that means for the files in it, in words. "
+                                                 "Whoever has read it saves with settings.change.save's confirm."));
+    review.push_back(strArray("effects").desc("What else happens because of it, in words."));
+    out.push_back({
+        .command = "settings.change.review",
+        .description = "What a change would do, before it is saved. Changes nothing. Super admins only.",
+        .payload = settingsChangeTo(),
+        .response = std::move(review),
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+    auto save = settingsChangeTo();
+    save.push_back(boolean("confirm").opt().nullable().desc("The person has read what goes for good."));
+    out.push_back({
+        .command = "settings.change.save",
+        .description = "Save one change. The same rights and confirmations as changing it on the Settings page or in the vault's "
+                       "settings. Super admins only.",
+        .payload = std::move(save),
+        .response = modelFields("SettingsChanged"),
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .confirmations = settingsChangeConfirmations(),
+        .response_model = "SettingsChanged",
+        .client_timeout = kDefaultTimeout,
+    });
+    out.push_back({
+        .command = "settings.change.undo",
+        .description = "Set again what was set before a save: only by whoever saved it, and only while nobody has changed it since. "
+                       "Super admins only.",
+        .payload = {str("undo").gen(gen::constant("00000000000000000000000000000000")).desc("What settings.change.save returned."),
+                    boolean("confirm").opt().nullable().desc("The person has read what goes for good.")},
+        .response = modelFields("SettingsChanged"),
+        .refusal_codes = {"denied", "invalid", "not_found", "conflict", "unauthorized"},
+        .confirmations = settingsChangeConfirmations(),
+        .response_model = "SettingsChanged",
+        .client_timeout = kDefaultTimeout,
+    });
+    return out;
+}
+
 }
 
 std::vector<WsCommandUsage> settingsCommands() {
@@ -116,6 +195,7 @@ std::vector<WsCommandUsage> settingsCommands() {
         .client_timeout = kDefaultTimeout,
     });
 
+    for (auto& c : settingsChangeCommands()) out.push_back(std::move(c));
     for (auto& c : setupGuideCommands()) out.push_back(std::move(c));
     return out;
 }

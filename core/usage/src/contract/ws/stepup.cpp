@@ -136,6 +136,9 @@ std::vector<WsStepUp> stepUpTable() {
          "How long the trash keeps files always asks, as in trash.server.set, and data.destroy when files in it would go"},
         {"setup.guide.recommended", "settings", false,
          "on a full-access paired device connected directly only to turn passkeys on (its own session confirms the rest)"},
+        {"settings.change.save", "settings", false,
+         "as setup.guide.answer for the whole server; for one vault only data.destroy, when files in its trash would go"},
+        {"settings.change.undo", "settings", false, "as settings.change.save, for the setting that comes back"},
         // data.destroy: target-bound, single use
         {"storage.vault.remove", "data.destroy", kTarget, ""},
         {"mirror.cancel", "data.destroy", kTarget, "with remove_copy on a mirror that has begun, or removing an orphaned copy"},

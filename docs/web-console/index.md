@@ -24,7 +24,8 @@ Find the page for a task, or the `vh` command that does the same.
 ::docs-table[Web console pages and their CLI equivalents]{kind="generic"}
 | Task | Web console | CLI |
 | --- | --- | --- |
-| Decide the settings of a new server | Setup guide (Settings → Open the setup guide) | `vh setup guide` |
+| Decide the settings of a new server | [Setup guide](/getting-started/web-console#setup-guide) | `vh setup guide` |
+| Change one setting, question by question | Settings → Change something step by step | `vh setup change` |
 | View runtime health | Health | `vh status` |
 | Browse files | Files | `vh fs ls`, and `/mnt/vaulthalla` on Linux |
 | Create vaults | Vaults → New vault | `vh vault create ...` |

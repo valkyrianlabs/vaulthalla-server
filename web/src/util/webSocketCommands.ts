@@ -624,6 +624,11 @@ export interface WebSocketCommandMap {
   'settings.update': { payload: Partial<Record<keyof Settings, SettingsSection>>; response: { settings: Settings } }
 
   // The first-time setup guide (super admins). `origin`: this console's address, which passkeys need.
+  'settings.change.get': WsContract['settings.change.get']
+  'settings.change.question': WsContract['settings.change.question']
+  'settings.change.review': WsContract['settings.change.review']
+  'settings.change.save': WsContract['settings.change.save']
+  'settings.change.undo': WsContract['settings.change.undo']
   'setup.guide.get': WsContract['setup.guide.get']
   'setup.guide.state': WsContract['setup.guide.state']
   'setup.guide.answer': WsContract['setup.guide.answer']

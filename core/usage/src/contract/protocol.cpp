@@ -155,6 +155,11 @@ std::vector<Capability> capabilities() {
                         "full-access paired device connected directly saves its answers on its own session, with no "
                         "approval; an answer that weakens the sign-in policy, changes passkeys or opens the device port "
                         "still answers step_up_required. Scoped devices are refused."},
+        {.name = "settings.change",
+         .since = "1.44.0",
+         .description = "Changing one setting step by step: settings.change.get, .question, .review, .save and .undo, for the "
+                        "whole server (the setup guide's questions) or one vault. Rights and confirmations are those of the "
+                        "setting that changes. Scoped devices are refused."},
         {.name = "sync.progress",
          .since = "1.44.0",
          .description = "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited "

@@ -18,6 +18,7 @@
 #include "protocols/ws/handler/fs/Storage.hpp"
 #include "protocols/ws/handler/rbac/Permissions.hpp"
 #include "protocols/ws/handler/Settings.hpp"
+#include "protocols/ws/handler/SettingsChange.hpp"
 #include "protocols/ws/handler/SetupGuide.hpp"
 #include "protocols/ws/handler/Audit.hpp"
 #include "protocols/ws/handler/Health.hpp"
@@ -527,6 +528,11 @@ void Handler::registerSettingsHandlers(const std::shared_ptr<Router>& r) {
     r->registerSessionOnlyHandler("settings.get", &handler::Settings::get);
     r->registerSessionOnlyHandler("settings.policy.get", &handler::Settings::policy);
     r->registerPayload("settings.update", &handler::Settings::update);
+    r->registerPayload("settings.change.get", &handler::SettingsChange::get);
+    r->registerPayload("settings.change.question", &handler::SettingsChange::question);
+    r->registerPayload("settings.change.review", &handler::SettingsChange::review);
+    r->registerPayload("settings.change.save", &handler::SettingsChange::save);
+    r->registerPayload("settings.change.undo", &handler::SettingsChange::undo);
     r->registerPayload("setup.guide.get", &handler::SetupGuide::get);
     r->registerSessionOnlyHandler("setup.guide.state", &handler::SetupGuide::state);
     r->registerPayload("setup.guide.answer", &handler::SetupGuide::answer);
