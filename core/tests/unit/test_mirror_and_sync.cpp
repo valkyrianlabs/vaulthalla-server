@@ -319,8 +319,16 @@ protected:
         v.remove("/removed");
         v.rename("/renamed", "/renamed-to");
         v.write("/new-here", "new here");
+        // An encrypted bucket is listed only where something asks for it, as here a new subscription to its events.
+        sync::Cloud::setEventHooks({.baselineNeeded = [](uint32_t) { return true; }, .baselineListed = {}, .indexFresh = {}});
         v.pass("after everything");
+        sync::Cloud::setEventHooks({});
         v.pass("nothing new");
+        for (const auto* line : {"here /gone = first /gone", "here /overwritten = first /overwritten"})
+            EXPECT_TRUE(std::ranges::contains(v.did, line)) << line;
+        for (const auto& key : {gone, over})
+            EXPECT_TRUE(v.bucket->current(key) && v.bucket->current(key)->body.size() != std::string("somebody else's bytes").size()) << "put back";
+        EXPECT_GT(db::query::sync::Event::bucketChanges(v.engine->onlyRemote().ref()).put_back, 0u) << "somebody did this in the bucket itself";
         return v.did;
     }
 };
@@ -356,6 +364,10 @@ TEST_F(MirrorAndSync, DoTheSameWithAServerThatJoined) {
         v.pass("nothing new, again");
         EXPECT_EQ(other.read().root.epoch, epoch) << "the servers don't answer each other's manifest for ever";
         EXPECT_FALSE(other.content.vault->sync_strategy) << "no server says it for the others";
+        EXPECT_TRUE(other.at("trashed").trashed) << "the shared manifest still has it, or the other server would empty its own trash";
+        const auto outside = db::query::sync::Event::bucketChanges(v.engine->onlyRemote().ref());
+        EXPECT_EQ(outside.followed + outside.put_back, 0u) << "it was done through Vaulthalla, not outside it";
+        EXPECT_FALSE(outside.last_at);
         EXPECT_FALSE(Rule::bucket(v.engine->onlyRemote().ref()).joined_at) << "that server's later manifests say nothing new";
         EXPECT_FALSE(std::ranges::contains(Rule::joinedVaults(), v.id()));
         db::Transactions::exec("MirrorAndSync::trash", [&](pqxx::work& txn) {

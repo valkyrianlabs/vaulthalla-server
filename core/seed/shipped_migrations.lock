@@ -164,5 +164,5 @@ current    33920ee9d843b8da76f62956ec56e144239d720f31e27e93807317c3d3ed96fc  209
 current    639d610cb59062dc3e2a8a33e0d1191cae13aea56cdf81d07cdc83f4e1190090  210_replaced_files.sql  unreleased
 current    c6ed53264af07c8e5ecb1bf62149824cae679c1f87bbf601745bf7452a1d48c2  211_bucket_vaults.sql  unreleased
 current    e33f102b03674218d50c21f81017447c52b385504e105a7e26c0c2fd80afea21  213_setup_guide.sql  unreleased
-current    483e14ddcf49f9dec77380d439d5c8d1d8dd9d49859ef4ed346fd0dda9e4b6e2  215_shared_vaults.sql  unreleased
+current    222ac82d2fc0783d3a8b3d90ed0f05c44fc7dea193026f9fc97fc5e87f1bc822  215_shared_vaults.sql  unreleased
 current    3d6a1ba2fe752621b948f52c0e4d821077d22250053a97bc4f6e0a6459787cbc  216_replace_unasked.sql  unreleased

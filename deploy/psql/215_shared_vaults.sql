@@ -2,9 +2,10 @@
 -- other's changes, also where the strategy is mirror. That makes the strategy sync a second name for it (at the end).
 --
 -- remote_manifest_state.joined_at   when another server was last found to have joined: said once, for a week
--- files_trashed.elsewhere           another server that writes to the same bucket deleted it. Both servers' manifests describe
---                                   it, so its cause stays 'deleted', but nobody here was asked: it waits as long as what sync
---                                   took away, and the limits on the trash don't count it meanwhile.
+-- files_trashed.elsewhere           another server that writes to the same bucket deleted it. It waits as long as what sync took
+--                                   away, and the limits on the trash don't count it meanwhile. Its cause can't be 'sync': the
+--                                   manifest leaves those rows out, and the other server would read that as an emptied trash. What it
+--                                   has in the bucket only could then no longer be restored.
 ALTER TABLE remote_manifest_state ADD COLUMN joined_at TIMESTAMPTZ DEFAULT NULL;
 ALTER TABLE files_trashed ADD COLUMN elsewhere BOOLEAN NOT NULL DEFAULT FALSE;
 
