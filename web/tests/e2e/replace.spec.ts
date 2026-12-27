@@ -245,17 +245,20 @@ test('who may not replace is offered to keep both; without a trash it says so', 
 })
 
 test('a vault without a trash warns that the file is gone for good', async ({ page }) => {
-  await start(page, { 'plan.txt': old }, { ...TRASH, kept: 'nothing', kept_seconds: 0, asks: false, may_keep_versions: false })
+  const { sent } = await start(page, { 'plan.txt': old }, { ...TRASH, kept: 'nothing', kept_seconds: 0, asks: false, may_keep_versions: false })
   await choose(page, [{ name: 'plan.txt', body: 'mine', modified: NOW }])
   await expect(dialog(page)).toContainText('This vault has no trash: the file here is gone for good once replaced.')
-  await expect(dialog(page)).not.toContainText('ask me again') // they said so already; this is the exception
+  await expect(dialog(page).getByRole('button', { name: 'Replace and don’t ask me again', exact: true })).toHaveCount(0)
   await shot(page, '16-replace-no-trash')
+  await dialog(page).getByRole('button', { name: 'Replace and don’t ask me again in this vault' }).click()
+  await uploaded(page)
+  expect(sent.filter(f => f.command === 'fs.replace.ask.set').map(f => f.payload)).toEqual([{ ask: false, vault_id: 5 }])
 })
 
 test('Replace and don’t ask me again replaces, and is remembered; the account can switch it back on', async ({ page }) => {
   const { sent, sessions } = await start(page, { 'plan.txt': old })
   await choose(page, [{ name: 'plan.txt', body: 'mine', modified: NOW }])
-  await dialog(page).getByRole('button', { name: 'Replace and don’t ask me again' }).click()
+  await dialog(page).getByRole('button', { name: 'Replace and don’t ask me again', exact: true }).click()
   await uploaded(page)
   expect(sessions[0].files[0]).toMatchObject({ path: '/plan.txt', if_match: '"g-plan.txt"' })
   expect(sent.filter(f => f.command === 'fs.replace.ask.set').map(f => f.payload)).toEqual([{ ask: false }])

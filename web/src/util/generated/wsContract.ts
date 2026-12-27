@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '93a722def868027fc5aad3e0458217949e7f9961cf508bfdecd946f28973e094'
+export const WS_CONTRACT_HASH = '01011df959b5b1bb911b5e56357bacc51adbd9d3d12cd9ac08dc8e5ad99eb5d3'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = 'dbe98a12f195f096049bcb951fb30161ec6eaf959bb73207c0e2128f5a4bef67'
@@ -6939,10 +6939,11 @@ export interface WsContract {
   /**
    * The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and
    * vault. Without the question the replaced content still goes to the trash; where it can't (the vault has
-   * none, or the file is too large for it), fs.replace.check still says to ask.
+   * none, or the file is too large for it), fs.replace.check still says to ask, until ask: false was sent
+   * with that vault_id as well. ask: true without a vault_id ends both.
    */
   'fs.replace.ask.set': {
-    payload: { ask: boolean }
+    payload: { ask: boolean; vault_id?: number | null }
     response: { ask: boolean }
   }
   /**

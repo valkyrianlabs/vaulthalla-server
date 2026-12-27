@@ -52,8 +52,8 @@ struct Report {
     std::string kept{};
     int64_t kept_seconds{};
     bool low_space{false};                        // trash: this server is low on disk space, so it may go earlier
-    // Whether to ask at all. Not where versions keep what is replaced; and not somebody who asked not to be (setAsks),
-    // as long as the trash can give it back.
+    // Whether to ask at all. Not where versions keep what is replaced; and not somebody who asked not to be (setAsks), as long as
+    // the trash can give it back, or they said the same for this vault (setAsksIn).
     bool ask{true};
     bool asks{true};                              // the caller's own choice (asks())
     bool may_keep_versions{false};                // off here, and the caller may switch local versioning on
@@ -64,7 +64,10 @@ struct Report {
 
 // Whether this person wants the question. Their own choice, for every client and vault.
 [[nodiscard]] bool asks(const Actor& actor);
-void setAsks(const Actor& actor, bool ask);
+void setAsks(const Actor& actor, bool ask);       // true also ends what setAsksIn said
+// For somebody who doesn't want the question: whether they are asked all the same in this vault when the trash can't keep what is
+// replaced. A vault that isn't there is no error: the answer must not tell which ones are.
+void setAsksIn(const Actor& actor, uint32_t vaultId, bool ask);
 
 [[nodiscard]] nlohmann::json toJson(const Report& report);
 

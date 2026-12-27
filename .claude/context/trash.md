@@ -110,7 +110,8 @@ a day per path. What a person does (console, `vh`, Desktop, uploads) is never th
 - An upload of more than 1000 files is checked in parts; the client keeps the free names of all parts apart and says the least.
 - Nobody is asked where versions keep the content, nor who said "don't ask me again" (`users.ask_before_replace`,
   `fs.replace.ask.*`; Cooper: no prompts that destroy the experience). That choice leans on the trash, so `Report::ask` is true
-  again where the trash can't keep something (off, or too large). Without a question the client acts as for "Replace" and
+  again where the trash can't keep something (off, or too large), until they say it for that vault as well
+  (`replace_unasked`, migration 216; `fs.replace.ask.set` with a `vault_id`). Wanting the question again ends both. Without a question the client acts as for "Replace" and
   writes what it did into the transfer's line (`doneText`).
 
 ## Size and low disk (`trash/Room.*`)
