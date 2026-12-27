@@ -421,6 +421,27 @@ class InTheMiddleOfASync(unittest.TestCase):
         self.assertFalse(sends("mirror", "ask", "209_trash_keeps.sql"))
 
 
+class WhatMigrationsPromise(unittest.TestCase):
+    def test_only_new_migrations_are_asked_and_a_broken_one_is_named(self):
+        asked = []
+
+        def count(query: str) -> int:
+            asked.append(query)
+            return 2 if "users" in query else 0
+        self.assertEqual(judge.broken_promises(["209_trash_keeps.sql", "213_setup_guide.sql"], count), [])
+        self.assertEqual(len(asked), 1)
+        self.assertEqual([x[:6] for x in judge.broken_promises(["210_replaced_files.sql"], count)], ["210: 2"])
+
+    def test_the_new_name_of_a_setting_explains_no_other_change(self):
+        was = {"policies": [{"name": "a", "policy": "keep_newest"}, {"name": "b", "policy": "keep_local"}]}
+        now = {"policies": [{"name": "a", "policy": "auto"}, {"name": "b", "policy": "auto"}]}
+        found = judge.compare_settings(was, now)
+        self.assertEqual([x for x in found if not judge.by_design(["211_bucket_vaults.sql"])(x)],
+                         [x for x in found if "keep_local" in x])
+        self.assertEqual(sum("keep_local" in x for x in found), 1)
+        self.assertFalse(any(judge.by_design(["210_replaced_files.sql"])(x) for x in found))
+
+
 class ADayUnderAPolicy(unittest.TestCase):
     def test_what_keep_remote_undid_is_not_expected_back(self):
         day = {p: {"kind": "f", "size": 3333, "sha256": p} for p in ("/new", "/changed", "/other")}

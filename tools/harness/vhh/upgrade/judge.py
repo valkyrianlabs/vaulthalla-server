@@ -97,7 +97,25 @@ BY_DESIGN = {
     "208_package_delivery.sql": (
         re.compile(r'^table permission: 140 rows, now 142$'),
         "208: lists two permissions, to send gifts through a linked server; no role gets them"),
+    "211_bucket_vaults.sql": (
+        re.compile(r"^policies: (no longer .*'keep_newest'|now .*'auto')"),
+        "211: the conflict setting keep_newest is called auto"),
 }
+
+# What a migration has to leave on a server that was in use, by the file that does it: a count of rows that break it.
+PROMISED = {
+    "210_replaced_files.sql": ("account(s) that nobody asks before an upload replaces a file",
+                               "SELECT count(*) FROM users WHERE NOT ask_before_replace"),
+    "211_bucket_vaults.sql": ("vault(s) turned into a hybrid one, or left with the old name of a conflict setting",
+                              "SELECT count(*) FROM rsync WHERE strategy = 'hybrid' OR conflict_policy = 'keep_newest'"),
+    "213_setup_guide.sql": ("setup guide that isn't merely offered",
+                            "SELECT 1 - count(*) FROM setup_guide WHERE status = 'offered' AND NOT fresh"),
+}
+
+
+def broken_promises(migrations: list[str], count) -> list[str]:
+    """`count` runs a statement and returns the number it gives."""
+    return [f"{m[:3]}: {n} {what}" for m in migrations if m in PROMISED for what, query in [PROMISED[m]] if (n := count(query))]
 
 
 def by_design(migrations: list[str]):

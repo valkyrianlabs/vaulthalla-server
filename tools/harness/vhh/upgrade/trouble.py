@@ -279,8 +279,7 @@ def late_restore(r) -> None:
     clear = [v for v in combos if v.layout == "transparent"]   # a sealed vault trusts its index alone
     restore(r, s, kept, before_start=PAUSE)
     mark = r.provider.mark()
-    world.relist(w, SERVER, clear)
-    for _ in range(2):
+    for _ in range(2):   # no listing: the old release refuses one while the bucket is read-only
         world.sync_all(w, SERVER, combos)
     r.same("late restore: with the buckets read-only before the start, the old release writes nothing to them", [
         f"{x['bucket']}/{x.get('key') or '-'}: {x.get('op') or x['method']}" for x in r.provider.since(mark)

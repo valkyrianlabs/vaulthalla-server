@@ -246,6 +246,9 @@ class Rehearsal:
         unit = s.unit()
         self.check(f"{server}: the service runs and has not restarted by itself",
                    unit.get("ActiveState") == "active" and unit.get("NRestarts") == "0", f"{unit}")
+        if folder is None:
+            self.same(f"{server}: the new migrations leave a server in use as they say", judge.broken_promises(
+                trouble.new_migrations(self), lambda query: int(s.sql(query))))
         return got
 
     def quiet_rounds(self, w: World, server: str, rounds: int = 2) -> list[dict]:

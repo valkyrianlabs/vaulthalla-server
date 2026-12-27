@@ -807,7 +807,8 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   and gets the same changes and rounds: a request only the upgraded server makes is a finding); `trash` (files deleted right
   before the upgrade, while no bucket answers, and after it, in every strategy × policy × layout, an archive tier, two
   buckets and a local vault: each waits its time here and in the bucket, comes back with its content, then goes from
-  everywhere, and the object of a name in use again stays); `busy` (apt stops the service in the middle of a large sync
+  everywhere, and the object of a name in use again stays; from 210 on, what a file held before it was written over comes
+  back beside it); `busy` (apt stops the service in the middle of a large sync
   over a slow line, `Provider.pace`: every file ends up on both sides, none is sent more than twice, no other object
   changes); `interrupted` (killed inside
   each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
@@ -820,7 +821,8 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   `faults` (damage planted on purpose, each of which has to be found).
 - **A difference that is right** is not silenced: `Rehearsal.same(..., allow=)` takes a function that returns *why* a finding
   is expected, and the report counts it under "explained". What a migration changes on purpose goes into `judge.BY_DESIGN`
-  under its file name, and counts only while that migration is among the new ones.
+  under its file name, and counts only while that migration is among the new ones. What a migration has to leave on a server
+  that was in use goes into `judge.PROMISED` (a count of rows that break it), asked after every upgrade.
 - **A deletion waits since migration 209**, so an object is not gone after a pass. A check that expects it gone empties the
   trash (`world.empty_trash`) or lets its time pass (`world.trash_waited`, which moves `held_since`, not the clock), and asks
   `world.keeps_trash(server)` first: the control and one side of a mixed pair run the old release.
