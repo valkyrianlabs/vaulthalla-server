@@ -109,17 +109,24 @@ price scrapers. Stop future announcements with `vh peer introduce 3 off`. See
 
 ## `vh peer proxy-mirror`
 
-::usage[vh peer proxy-mirror <peer> [--serve on|off] [--allow on|off]]
+::usage[vh peer proxy-mirror <peer> [--serve on|off] [--allow on|off] [--speed <size>|off] [--links] [--stop <link>] [--allow-link <link>]]
 
 Lets a server with a public address hand out the links and gifts of a linked one. Both have to agree: `--allow on` on the server that has
 the files, `--serve on` on the one with the public address, in any order. Each asks the other. Without options the command shows how it
-is now. See [Proxy Mirror](/mirroring/proxy-mirror).
+is now.
+
+On the server with the public address, `--links` lists what goes through it, and `--stop` ends one of them. On the one with the files,
+`--speed` limits how fast it sends. See [Proxy Mirror](/mirroring/proxy-mirror).
 
 ::docs-table[vh peer proxy-mirror]{kind="options" from="cli:peer proxy-mirror" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--serve` |  | `on\|off` |  | This server hands out that one's links, at its public addresses ([`sharing.public_urls`](/reference/configuration#sharing-keys)). |
 | `--allow` |  | `on\|off` |  | That server may hand out this one's links. |
+| `--speed` |  | `size\|off` |  | How fast this server sends through that one, a second and in all, such as `5MB`. |
+| `--links` |  | `flag` |  | List the links and gifts of that server which this one hands out, with their ids and what went through. |
+| `--stop` |  | `link` |  | End one of those links at this server, with what is being downloaded, until `--allow-link`. |
+| `--allow-link` |  | `link` |  | Let it work here again. |
 
 ## `vh peer publisher-key`
 

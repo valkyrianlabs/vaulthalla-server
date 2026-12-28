@@ -24,7 +24,9 @@ front, as a home server behind a router does. The visitor is a websocket client 
   9. links to browse a folder and to upload into one, on front's share page: the lists, a page of thumbnails at once, a file, and
      parts of an upload over several connections are home's own, and front's memory and disk stay as they were; home is killed in the
      middle of an upload, front says so, and the upload goes on when it is back;
- 10. unlinked: gone for good.
+ 10. what front's admin sees of all that, and counts; one link ended there stays ended, after a restart too, while another goes on;
+     two downloads at once share home's speed limit;
+ 11. unlinked: gone for good.
 
 Nothing secret is printed or kept: the drill's directory holds only its report.
 """
@@ -672,11 +674,11 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             moved = as_sender("package.update", {"id": gift, "through": {"node_id": None, "address": None}})
             new_token, new_via = _behind(moved.get("link", {"url_path": ""}))
             at_home = f"http://127.0.0.1:{home.inst.target.http_port}/download/package?t="
-            direct = Download(["curl", "-sS", at_home + new_token]).result()
+            there = Download(["curl", "-sS", at_home + new_token]).result()
             old = Download(["curl", "-sSf", at_home + their_token]).result()
             report.check("8: moved to home's own address it works again, with a new link", moved.get("link", {}).get("origin", "none") is None
                          and moved.get("package", {}).get("through", {}).get("problem") is None and new_via == ""
-                         and direct.sha256 == wanted[NAMES[0]] and old.code != 0, direct.facts())
+                         and there.sha256 == wanted[NAMES[0]] and old.code != 0, there.facts())
 
             say("9. a folder is browsed, and files are uploaded into one, on front's share page")
             pictures = home.inst.mount / "films" / "Bilder"
@@ -785,20 +787,74 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             report.check("9: with home back it goes on, and arrives whole", seen["finish"][0] == 200
                          and _sha256_in_vault(home, "Eingang/während home ausfiel.bin") == _sha256(sent), json.dumps(seen))
 
-            say("10. what front knows of it afterwards; unlinked")
+            say("10. what front's admin sees of it, ends, and home's speed limit")
+            made = world.share(vault, f"/{NAMES[0]}", "download", "share_download_only", ["metadata", "download"], target_type="file")
+            link_id, link_path = made["share"]["id"], made["url_path"]
+
+            def listed() -> str:
+                return front.vh("peer", "proxy-mirror", world.home_id, "--links").stdout
+
+            before = int(_sql(front, "SELECT coalesce(sum(bytes), 0) FROM share_traffic"))
+            whole = Download(world.curl(nginx.base() + link_path)).result()
+            table = _wait("the download in front's list", lambda: (text if link_id in (text := listed()) else None), timeout=30)
+            counted = _wait("it counted", lambda: (n if (n := int(_sql(front, "SELECT sum(bytes) FROM share_traffic")) - before) >= whole.bytes else None), timeout=30)
+            report.check("10: front lists what goes through it, with the names it asks home for",
+                         all(one["share"]["id"] in table for one in (made, browse, inbox)) and package["name"] in table and package["id"] in table, table[-1500:])
+            report.check("10: and counts it, to the byte", counted == whole.bytes and whole.sha256 == wanted[NAMES[0]], f"{counted} of {whole.bytes}")
+
+            running = Download(world.curl(nginx.base() + link_path, "--limit-rate", rate))
+            other = Download(world.curl(nginx.base() + path, "--limit-rate", rate))
+            _wait("both running", lambda: min(running.bytes, other.bytes) > 2 * MIB, timeout=60, every=0.1)
+            start = time.monotonic()
+            front.vh("peer", "proxy-mirror", world.home_id, "--stop", link_id)
+            running.result(60)
+            ended = time.monotonic() - start
+            report.check("10: a link ended at front ends its download within seconds, and no other", running.code != 0 and running.bytes < whole.bytes
+                         and ended < 10 and other.result().sha256 == direct.sha256, f"{running.facts()} after {ended:.1f} s; {other.facts()}")
+
+            def standing_of() -> str | None:
+                return world.as_console(lambda session: session.must("share.link.get", {"id": link_id}))["share"]["through"]["problem"]
+
+            status, _, _ = world.answer(nginx.base() + link_path)
+            report.check("10: it leads nowhere, and home says who ended it", status == 404 and _wait("home being told", lambda: standing_of() == "stopped", timeout=30),
+                         f"{status} {standing_of()}")
+            front.close()
+            front.inst.restart(kill=True)
+            _wait("the link back", lambda: _connected(front, world.home_id) and _connected(home, world.front_id), timeout=180)
+            world.as_console(lambda session: session.must("share.link.update", {"id": link_id, "name": "again"}))
+            status, _, _ = world.answer(nginx.base() + link_path)
+            report.check("10: it stays ended after a restart, whatever home does", status == 404 and standing_of() == "stopped", str(status))
+            front.vh("peer", "proxy-mirror", world.home_id, "--allow-link", link_id)
+            again = Download(world.curl(nginx.base() + link_path)).result()
+            report.check("10: allowed again, the same link works", again.sha256 == whole.sha256, again.facts())
+
+            limit = max(size_mib // 32, 2)
+            home.vh("peer", "proxy-mirror", world.front_id, "--speed", f"{limit}MiB")
+            two = [Download(world.curl(nginx.base(h2) + link_path, "--max-time", "18", h2=h2)) for h2 in (False, True)]
+            time.sleep(5)
+            at, start = sum(d.bytes for d in two), time.monotonic()
+            time.sleep(10)
+            speed = (sum(d.bytes for d in two) - at) / (time.monotonic() - start) / MIB
+            for d in two:
+                d.result()
+            measured["speed_limit"] = {"limit_mib_s": limit, "two_downloads_mib_s": round(speed, 2)}
+            report.check("10: two downloads share home's speed limit, within a tenth", abs(speed - limit) < limit / 10, f"{speed:.2f} of {limit} MiB/s")
+            home.vh("peer", "proxy-mirror", world.front_id, "--speed", "off")
+
+            say("11. what front knows of it afterwards; unlinked")
             logs = b"".join(f.read_bytes() for f in [front.inst.log_path, *front.inst.run_dir.glob("log/*"), nginx.dir / "logs/access.log"]
                             if f.is_file())
             known = [word for word in (token, browse["public_token"], inbox["public_token"], "Film", "Filme", "Oma", "oma@", "Bild", "Eingang") if word.encode() in logs]
-            report.check("10: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
-            report.check("10: front's database has no package, no share link and no file",
+            report.check("11: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
+            report.check("11: front's database has no package, no share link and no file",
                          _sql(front, "SELECT (SELECT count(*) FROM share_package) + (SELECT count(*) FROM share_link) + "
-                                     "(SELECT count(*) FROM files)") == "0")
+                                     "(SELECT count(*) FROM files) + (SELECT count(*) FROM vault WHERE name = 'films')") == "0")
             home.vh("peer", "unlink", world.front_id)
             _wait("front being told", lambda: not _live(front, world.home_id) or None, timeout=30)
             status, _, _ = world.answer(nginx.base() + path)
-            report.check("10: unlinked, there is nothing to be had", status == 404, str(status))
+            report.check("11: unlinked, there is nothing to be had", status == 404, str(status))
             for who, node in (("home", home), ("front", front)):
-                report.check(f"10: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
+                report.check(f"11: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
     except (DrillError, subprocess.SubprocessError, OSError, ValueError) as error:
         report.check("the drill ran to its end", False, f"{type(error).__name__}: {error}"[:1500])
     summary["checks"] = report.checks

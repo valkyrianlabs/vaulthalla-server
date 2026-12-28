@@ -7,9 +7,10 @@ them is [`../peers/link.md`](../peers/link.md).
 People see one name for it, **Proxy Mirror**. It is neither a mirrored vault ([`../peers/mirror.md`](../peers/mirror.md)) nor the `mirror`
 sync strategy: front holds no file, and no vault of home's appears there.
 
-Code: `peer/ProxyLane` (what they say to each other), `share/Through` (where a link can open),
+Code: `peer/ProxyLane` (what they say to each other), `share/Through` (where a link can open), `peer/ProxyLinks`, `ops/ProxyMirror` and
+`share/Traffic` (what front sees of it and can end),
 `protocols/proxy/Front` and `protocols/proxy/Home` (the two ends), `protocols/ws/handler/PeerProxy.cpp`,
-`http::handler::throughPage`, `http::Session::handle_peer_proxy` and `handle_resumable_part`, migrations 208, 218 and 220. Proof: `ProxyMirrorTest`, `ProxyMirrorLinksTest`, `ProxyLane`, and
+`http::handler::throughPage`, `http::Session::handle_peer_proxy` and `handle_resumable_part`, migrations 208, 218, 220 and 221. Proof: `ProxyMirrorTest`, `ProxyMirrorLinksTest`, `ProxyMirrorControlTest`, `ProxyLane`, and
 `vhh drill packages` with two real daemons behind the packaged nginx site.
 
 ## Given
@@ -53,8 +54,8 @@ a click and a step-up. "Not now" is stored as a no. When the end that asks withd
 the question can be put again.
 
 `peer.proxy.set {peer, serve?, allow?}` (`vh peer proxy-mirror`, **Linked servers**) sets the two own answers: super admin, step-up for a yes,
-audited, never on an API-only link. `peer.proxy.offer {serves, allows, addresses}` tells the other end: on every new link, after every change
-of the switches, and when `sharing.public_urls` changes. Switching off and unlinking end the downloads that are running, on both sides.
+audited, never on an API-only link. `peer.proxy.offer {serves, allows, addresses, stopped}` tells the other end: on every new link, after every
+change of the switches or of what is stopped, and when `sharing.public_urls` changes. Switching off and unlinking end the downloads that are running, on both sides.
 Two servers that are being linked can agree on it in the same step (`proxy` in `peer.pairing.approve` and `peer.link.start`).
 
 ## Where a link opens
@@ -186,6 +187,29 @@ moment and that the link still works; the download answers 503 with `Retry-After
 minutes for its answer: a file that is only in a bucket is fetched whole first. Everything else that doesn't open gets the one answer
 for it, `package_unavailable` or 404.
 
+## What front knows, and ending it there
+
+Front hands out links it can't see into, and its owner still has to be able to look and to say no. So every answer of home's to a visit and to
+a download says which link it is about: `link {id, kind, address, expires_at}`, home's id. Front has no other way to know, and gives nothing out
+without it. Four things rest on it:
+
+- **The list** (`peer.proxy.list`, super admins: "Shared through this server" on Shares, Gifts and Linked servers). Front keeps a row for each link
+  that came by (`proxy_link`): home's node id, the link's id, kind, address, end date, last use. No token, no name, no path. While somebody
+  looks, front asks each home that is connected for the links it has given out, with their names (`peer.proxy.links`), shows those and stores no
+  name. Nothing of it is in front's vaults, pickers, counts or `vh vault`.
+- **A stop** (`peer.proxy.stop`, audited `proxy.link.stop`) is front's alone. It is looked at again on every answer and every request of a page, so a
+  home that doesn't know about it, or doesn't care, changes nothing. It is a row by node id, not by `peer` row: it holds over a restart, and
+  over unlinking and linking again. What is running of that link ends (`front::cancelLink`), and a visitor is told `package_unavailable`, as for a
+  link that never was. Home hears of it in the next `peer.proxy.offer`, refuses that link itself from then on, writes it into its own audit trail, and
+  marks the link (`stopped`). Its owner can move it to another server; this front it can't be given to again while it is stopped there.
+- **Counting** (`share::traffic::Meter`, table `share_traffic`): bytes to and from visitors, by the hour, for each link of a linked server and in
+  one sum for this server's own links. In memory first and written every 10 seconds, so a crash loses that much. Kept for 40 days.
+- What a home says about its links is taken as it is: one that gives a stopped link another id gets it out again. Against a home like that there is
+  the switch, which ends everything of it.
+
+**The speed limit** is home's (`peer.proxy_speed`): what it sends through one front, for all downloads together. One `Pace` for each front hands out
+turns by the bytes taken, so two downloads share it evenly, and a change counts from the next piece on. Lists and previews don't wait.
+
 ## Limits
 
 | | |
@@ -215,6 +239,8 @@ every download link. The visitor's address goes to home, whose audit trail recor
 4. No header or text of home's reaches the visitor except the fields that are checked.
 5. An answer that ends early never looks complete, over HTTP/1.1 and HTTP/2.
 6. Front writes nothing of the content to its disk, and its memory doesn't grow with a download or with a slow visitor.
+7. A link that an admin of front has stopped gives nothing out there until an admin of front allows it, whatever home says.
+8. No name, token or path of home's is in front's database.
 
 ## Measured
 

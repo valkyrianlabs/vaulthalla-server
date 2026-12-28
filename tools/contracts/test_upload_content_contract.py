@@ -68,7 +68,7 @@ class UploadContentContractTests(unittest.TestCase):
         self.assertNotIn("std::string body", handler, "the body goes to the staging file, not a string")
 
     def test_the_router_routes_the_lane_before_upload_sessions(self) -> None:
-        route = _body(_code(ROUTER), "Response Router::route(")
+        route = _body(_code(ROUTER), "Response Router::answer(")
         content = route.find('"/upload/content"')
         sessions = route.find('starts_with("/upload")')
         self.assertGreaterEqual(content, 0)

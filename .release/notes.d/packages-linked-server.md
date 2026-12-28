@@ -12,4 +12,7 @@
   (`share.through_server`, for files and folders). The upgrade gives it to nobody. Super admins may do it anyway; others,
   including existing `admin` accounts, need a vault role that includes it. Ordinary gifts and links don't need it: whoever can
   share today still can.
+- **The public server stays in charge of what it hands out.** Its admins see every link and gift of a linked server that opens there, with how
+  much went through, on **Shares**, **Gifts** and **Linked servers**, and can stop one or all of them. A stop lasts until they allow it
+  again. The server with the files can limit how fast it sends through the public one.
 - **`vh share`** makes, lists, moves and ends links at the command line: `vh share create photos /trip.zip --through files.example.com`.

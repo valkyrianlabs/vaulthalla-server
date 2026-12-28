@@ -6,6 +6,11 @@
   /preview and /upload/sessions of that visitor are answered by the linked server. The bytes of an upload are fetched from the one with the public address
   (GET /peer/proxy/<request>); connections between the two are kept for the next request (#671)
 - A link that asks for an address says nothing about what it leads to before the address is confirmed: root_path is "/" and the label null until then (#671)
+- What goes through a Proxy Mirror, for super admins of the server with the public address: peer.proxy.list and peer.proxy.stop,
+  `vh peer proxy-mirror --links | --stop | --allow-link`, audited as proxy.link.stop and proxy.link.allow; peer.proxy.links and `stopped` in
+  peer.proxy.offer between the servers; problem code `stopped`. Migration 221: proxy_link, share_traffic, peer.proxy_speed and
+  .proxy_stopped (#671)
+- Speed limit for what a server sends through a linked one: `speed` in peer.proxy.set, `vh peer proxy-mirror --speed 5MB` (#671)
 - share.through.options: every address a link can have, and what is in the way; `through` in share.link.create, .update, package.create,
   .update and in their answers. A link that moves gets a new token (#671)
 - `vh share servers | create | list | move | end`, not offered to agents (#671)

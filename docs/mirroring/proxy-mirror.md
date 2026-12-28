@@ -142,6 +142,36 @@ holds for the whole vault and can't be set for single folders. Links and gifts w
 Naming the people who can open a link protects against one that was passed on. It doesn't protect against whoever runs the public server.
 :::
 
+## See And Stop What Goes Through
+
+On the public server, super admins see **Shared through this server** on **Shares**, **Gifts** and **Linked servers**: each link and gift that
+opens there for a linked server, with its address, when it was last used, what is running now, and how much went through. These
+links belong to the other server, so none of them is in a vault or on a list of your own.
+
+The public server keeps only what this takes: which server and which link, its kind, address and end date. What a link is called, it asks the
+other server while you look, and doesn't keep. Tokens, file names and folders are never written down.
+
+**Stop** ends one link here. Downloads that are running end within seconds, and whoever opens the link is told the same as for any link that
+doesn't work. It stays that way, over restarts too, until an admin of this server chooses **Allow**; nobody on the other server can undo it.
+There, the link is marked as stopped, and whoever sent it can move it to another server's address. **Stop all** ends everything of a linked
+server: it is the switch of the next section.
+
+```bash
+vh peer proxy-mirror <home> --links             # what goes through here, with the ids
+vh peer proxy-mirror <home> --stop <link>
+vh peer proxy-mirror <home> --allow-link <link>
+```
+
+## Limit The Speed
+
+On the server with the files, **Linked servers › Proxy Mirror › Speed limit** says how fast it sends through the public server, for
+all downloads together. Use it to keep some of your upload line for yourself. A change counts at once, also for what is running. Pages, lists
+and previews don't wait for it.
+
+```bash
+vh peer proxy-mirror <public> --speed 5MB       # a second; off: no limit
+```
+
 ## Switch It Off
 
 Switch it off under **Linked servers › Proxy Mirror**, on either server, or:
@@ -163,7 +193,7 @@ that address leads somewhere else.
 ## Limits
 
 The public server passes on up to 16 downloads at once for each linked server, 6 of them for one visitor. More get an answer to try
-again. The speed is that of the slowest part: usually the upload at home. Both servers need Vaulthalla 1.44 or later.
+again. The speed is that of the slowest part: usually the upload at home, or the [limit you set](#limit-the-speed). Both servers need Vaulthalla 1.44 or later.
 
 Related: [Sharing](/sharing), [Gifts](/sharing/gifts), [Linking Servers](/mirroring/linking-servers), [vh share](/cli/share),
 [vh peer](/cli/peer).
