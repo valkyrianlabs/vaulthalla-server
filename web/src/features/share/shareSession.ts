@@ -2,7 +2,8 @@
 
 import { create } from 'zustand'
 import { WsClient } from '@/lib/ws/client'
-import { errorMessage } from '@/lib/ws/errors'
+import { errorMessage, isWsError } from '@/lib/ws/errors'
+import { splitToken } from '@/features/share/shareLocation'
 import type { PublicShare, ShareStatus } from '@/models/linkShare'
 
 interface ShareSessionState {
@@ -30,6 +31,9 @@ export const useShareSession = create<ShareSessionState>(() => ({
 
 let openSeq = 0
 
+// The files are on a linked server that can't be reached right now. The link is good all the same.
+const isAway = (error: unknown) => isWsError(error, 'disconnected', 'timeout') || (isWsError(error) && error.code === 'proxy_away')
+
 // Who confirmed their address stays let in for as long as the tab is open, reloads included.
 const remembered = (publicToken: string) => `vh.share.${publicToken}`
 const recall = (publicToken: string) => {
@@ -52,12 +56,14 @@ export const shareApi = new WsClient({
   },
 })
 
-// `quiet` keeps the page as it is until the answer is there.
+// `publicToken` as it stands in the link: the token, and the linked server's node id when its files are there. `quiet` keeps the
+// page as it is until the answer is there.
 export const openShare = async (publicToken: string, { quiet = false } = {}) => {
   const seq = ++openSeq
+  const { token, via } = splitToken(publicToken)
   useShareSession.setState(quiet ? { publicToken, error: null } : { status: 'opening', publicToken, error: null })
   try {
-    const response = await shareApi.send('share.session.open', { public_token: publicToken, session_token: recall(publicToken) })
+    const response = await shareApi.send('share.session.open', { public_token: token, via, session_token: recall(publicToken) })
     if (seq !== openSeq) return
     useShareSession.setState({
       status: response.status,
@@ -65,13 +71,14 @@ export const openShare = async (publicToken: string, { quiet = false } = {}) => 
       sessionToken: response.session_token,
       share: response.share,
       error: null,
+      ...(response.status === 'ready' ? { challengeId: null } : {}),
     })
   } catch (error) {
     if (seq !== openSeq) return
     const message = errorMessage(error, 'This share link could not be opened')
     const lower = message.toLowerCase()
     useShareSession.setState({
-      status: lower.includes('revoked') ? 'revoked' : lower.includes('expired') ? 'expired' : 'error',
+      status: via && isAway(error) ? 'away' : lower.includes('revoked') ? 'revoked' : lower.includes('expired') ? 'expired' : 'error',
       error: message,
     })
   }
@@ -87,9 +94,11 @@ export const reopenShare = async (publicToken: string) => {
 
 export const startEmailChallenge = async (email: string) => {
   const { publicToken, sessionToken } = useShareSession.getState()
+  const { token, via } = splitToken(publicToken ?? '')
   const response = await shareApi.send('share.email.challenge.start', {
     email,
-    public_token: publicToken ?? undefined,
+    public_token: token || undefined,
+    via,
     session_token: sessionToken ?? undefined,
   })
   useShareSession.setState({
@@ -104,24 +113,22 @@ export const startEmailChallenge = async (email: string) => {
 
 export const confirmEmailChallenge = async (code: string) => {
   const { challengeId, sessionId, sessionToken, publicToken } = useShareSession.getState()
-  if (!challengeId || !sessionId || !sessionToken) throw new Error('Start the email check first')
+  if (!challengeId || !sessionId || !sessionToken || !publicToken) throw new Error('Start the email check first')
+  const { token, via } = splitToken(publicToken)
   const response = await shareApi.send('share.email.challenge.confirm', {
     challenge_id: challengeId,
     session_id: sessionId,
     session_token: sessionToken,
     code,
+    ...(via ? { public_token: token, via } : {}),
   })
-  useShareSession.setState({
-    status: response.status,
-    sessionId: response.session_id,
-    challengeId: response.verified ? null : challengeId,
-    error: null,
-    justConfirmed: response.verified,
-  })
-  if (!response.verified || !publicToken) return
+  if (!response.verified) return useShareSession.setState({ status: response.status, sessionId: response.session_id, error: null })
   try {
     sessionStorage.setItem(remembered(publicToken), sessionToken)
   } catch {
     // As above.
   }
+  // What it leads to is only said to somebody who is in, so the page asks again.
+  useShareSession.setState({ justConfirmed: true })
+  await openShare(publicToken, { quiet: true })
 }

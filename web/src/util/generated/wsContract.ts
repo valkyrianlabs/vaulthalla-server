@@ -6,7 +6,7 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '6aeef3237f65870da6d8179fc0e8feac51b1fab4de9e9d6ee88f5f0a98b285d2'
+export const WS_CONTRACT_HASH = '0af006eb26872839123d8ff3aa9d87e350e980fdc9191293f3dc9f7dc8065d38'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
 export const WS_MODELS_HASH = '78f7e2be71769b80ad6ecdbb40ad435cf7b09288330f5024ac0ffced3efce6bd'
@@ -9661,7 +9661,7 @@ export interface WsContract {
    * 5 per 15 minutes.
    */
   'package.public.code': {
-    payload: { token: string; email: string; via?: string; kind?: 'share_link' | null }
+    payload: { token: string; email: string; via?: string }
     response: { challenge_id: string; session_token: string }
   }
   /**
@@ -9669,14 +9669,7 @@ export interface WsContract {
    * last used. Rate limited per client address and token: 8 per 15 minutes.
    */
   'package.public.confirm': {
-    payload: {
-      token: string
-      session_token: string
-      challenge_id: string
-      code: string
-      via?: string
-      kind?: 'share_link' | null
-    }
+    payload: { token: string; session_token: string; challenge_id: string; code: string; via?: string }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -9684,7 +9677,7 @@ export interface WsContract {
    * package_unavailable. Rate limited per client address and token: 30 per 5 minutes.
    */
   'package.public.open': {
-    payload: { token: string; session_token?: string; via?: string; kind?: 'share_link' | null }
+    payload: { token: string; session_token?: string; via?: string }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -11073,24 +11066,32 @@ export interface WsContract {
     response: { offset: number; total: number; sha256: string; bytes_base64: string }
   }
   /**
-   * A visitor of the sender wants the download of a package of the receiver. The answer says what they get.
-   * When bytes belong to it, the receiver sends exactly those as PUT /peer/proxy/<request> on the sender's
-   * device listener, over a connection it opens, and lets it break where it can't go on.
+   * A visitor of the sender wants a download of the receiver's, or something the share page asks for (kind
+   * page: path is one of its own HTTP lanes, or /list and /metadata for fs.list and fs.metadata). The answer
+   * says what they get. When bytes belong to it, the receiver sends exactly those as PUT
+   * /peer/proxy/<request> on the sender's device listener, over a connection it opens, and lets it break
+   * where it can't go on. What a visitor uploads it gets there with GET, before it answers.
    */
   'peer.proxy.fetch': {
     payload: {
       request: string
-      method: 'GET' | 'HEAD'
-      token: string
+      method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE'
+      kind?: 'share_link' | 'page'
+      token?: string
+      session?: string
+      path?: string
+      params?: object
+      body?: string
+      length?: number
+      digest?: string
       range?: string
       if_range?: string
       if_match?: string
       if_none_match?: string
-      kind?: 'share_link'
       visitor: { address: string; user_agent: string }
     }
     response: {
-      head: {
+      head?: {
         status: number
         filename?: string
         content_type?: string
@@ -11098,7 +11099,10 @@ export interface WsContract {
         size?: number
         first?: number
         length?: number
+        shown?: boolean
+        pages?: number
       }
+      json?: { status: number; body: string; retry_after?: string; etag?: string }
     }
   }
   /**
@@ -11154,9 +11158,10 @@ export interface WsContract {
     }
   }
   /**
-   * What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with
-   * the visitor named. Answered only where a super admin of the receiver let the sender hand out its
-   * packages, and for packages given to it; anything else is package_unavailable.
+   * What the page of a package or a share link of the receiver asks first, for a visitor of the sender:
+   * package.public.<step>, or share.session.open and share.email.challenge.*, with the visitor named.
+   * Answered only where a super admin of the receiver let the sender hand out its links, and for links given
+   * to it; anything else is package_unavailable.
    */
   'peer.proxy.visit': {
     payload: {
@@ -11166,13 +11171,17 @@ export interface WsContract {
       email?: string
       challenge_id?: string
       code?: string
-      kind?: 'share_link'
+      session_id?: string
+      kind?: 'page'
       visitor: { address: string; user_agent: string }
     }
     response: {
-      status?: 'ready' | 'email_required'
+      status?: 'ready' | 'email_required' | 'challenge_created'
       challenge_id?: string
       session_token?: string
+      session_id?: string
+      verified?: boolean
+      share?: object
       package?: object
       download_token?: string
     }
@@ -12562,7 +12571,14 @@ export interface WsContract {
    * session_token default to the socket's pending session.
    */
   'share.email.challenge.confirm': {
-    payload: { challenge_id: string; code: string; session_id?: string | null; session_token?: string | null }
+    payload: {
+      challenge_id: string
+      code: string
+      session_id?: string | null
+      session_token?: string | null
+      public_token?: string | null
+      via?: string | null
+    }
     response: { status: 'ready' | 'email_required'; verified: boolean; session_id: string }
   }
   /**
@@ -12571,7 +12587,7 @@ export interface WsContract {
    * Refused once the session is verified.
    */
   'share.email.challenge.start': {
-    payload: { email: string; public_token?: string | null; session_token?: string | null }
+    payload: { email: string; public_token?: string | null; session_token?: string | null; via?: string | null }
     response: {
       status: 'challenge_created'
       share: WsModels['SharePublicLink']
@@ -12821,7 +12837,7 @@ export interface WsContract {
    * link.
    */
   'share.session.open': {
-    payload: { public_token: string; session_token?: string | null }
+    payload: { public_token: string; session_token?: string | null; via?: string | null }
     response: {
       status: 'ready' | 'email_required'
       share: WsModels['SharePublicLink']
@@ -15412,7 +15428,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'peer.mirror.keys': 60000,
   'peer.mirror.relink.prepare': 120000,
   'peer.prices.artifact': 35000,
-  'peer.proxy.fetch': 600000,
+  'peer.proxy.fetch': 21600000,
   'peer.proxy.visit': 30000,
   'pricing.budget.preflight': 60000,
   'recovery.costs': 60000,
@@ -15426,8 +15442,11 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   's3.gateway.buckets.createRemoteCache': 180000,
   's3.gateway.upstreamProfiles.update': 60000,
   'share.address.check': 30000,
+  'share.email.challenge.confirm': 40000,
+  'share.email.challenge.start': 40000,
   'share.fs.list': 30000,
   'share.preview.get': 30000,
+  'share.session.open': 40000,
   'share.upload.finish': 180000,
   'share.upload.start': 30000,
   'storage.apiKey.add': 60000,

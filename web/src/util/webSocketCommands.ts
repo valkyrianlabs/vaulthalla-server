@@ -1005,7 +1005,7 @@ export interface WebSocketCommandMap {
 
   // Public/share session commands
 
-  'share.session.open': { payload: { public_token: string; session_token?: string }; response: ShareSessionOpenResponse }
+  'share.session.open': { payload: { public_token: string; session_token?: string; via?: string }; response: ShareSessionOpenResponse }
 
   // Packages (design/sharing/packages.md; features/packages). The public three are the recipient's page, on `/ws/share`.
   'share.address.check': WsContract['share.address.check']
@@ -1048,12 +1048,12 @@ export interface WebSocketCommandMap {
   'lockbox.delete': WsContract['lockbox.delete']
 
   'share.email.challenge.start': {
-    payload: { email: string; public_token?: string; session_token?: string }
+    payload: { email: string; public_token?: string; session_token?: string; via?: string }
     response: ShareEmailChallengeStartResponse
   }
 
   'share.email.challenge.confirm': {
-    payload: { challenge_id: string; code: string; session_id?: string; session_token?: string }
+    payload: { challenge_id: string; code: string; session_id?: string; session_token?: string; public_token?: string; via?: string }
     response: ShareEmailChallengeConfirmResponse
   }
 

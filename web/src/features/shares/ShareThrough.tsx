@@ -27,13 +27,11 @@ export interface ThroughChoice {
 
 const HERE: Place = { node_id: null, address: null }
 
-// `current`: where the link opens now, for one that is changed. New ones start with what was chosen last. `ownOnly`: this kind of
-// link can't be given to a linked server.
-export const useShareThrough = ({ vaultId, current, ownOnly }: { vaultId: number; current?: Standing; ownOnly?: boolean }): ThroughChoice => {
+// `current`: where the link opens now, for one that is changed. New ones start with what was chosen last.
+export const useShareThrough = ({ vaultId, current }: { vaultId: number; current?: Standing }): ThroughChoice => {
   const servers = useWs('share.through.options', { vault_id: vaultId }, { staleTime: 15_000 }).data?.servers ?? []
   const [chosen, setChosen] = useState<string | null>(null)
-  const all = groupsOf(servers, window.location.host, current)
-  const groups = ownOnly ? all.filter(g => g.node_id === null) : all
+  const groups = groupsOf(servers, window.location.host, current)
   const entries = groups.flatMap(g => g.entries)
   const now = current && entries.find(e => e.node_id === current.node_id && e.address === current.address)
   const { node_id, address } = entries.find(e => e.key === chosen) ?? now ?? startsAt(groups, localStorage.getItem(LAST)) ?? HERE
@@ -49,20 +47,19 @@ export const useShareThrough = ({ vaultId, current, ownOnly }: { vaultId: number
   }
 }
 
-// Where the link opens, and whether it does. `only`: why a linked server isn't offered for this kind of link. `sent`: the link is
-// out, so moving it takes it away from whoever has it.
-export const ShareThrough = ({ id, at, only, sent = true }: { id: string; at: ThroughChoice; only?: string; sent?: boolean }) => {
+// Where the link opens, and whether it does. `sent`: the link is out, so moving it takes it away from whoever has it. `uploads`:
+// people put files in with it.
+export const ShareThrough = ({ id, at, uploads, sent = true }: { id: string; at: ThroughChoice; uploads?: boolean; sent?: boolean }) => {
   const { place, groups, current } = at
-  const linked = at.servers.some(s => s.node_id !== null)
   const stays = current && !at.moved
   return (
     <Field
       label="Share through"
       htmlFor={isChoice(groups) ? id : undefined}
       hint={
-        only && linked ? only
-        : place.node_id ? 'The files come from this server while they are downloaded, so it has to be on. The other one passes them on and keeps nothing, but whoever runs it could read them.'
-        : undefined
+        !place.node_id ? undefined
+        : uploads ? 'The files come to this server as they are sent, so it has to be on. The other one passes them on and keeps nothing, but whoever runs it could read them.'
+        : 'The files come from this server while they are downloaded, so it has to be on. The other one passes them on and keeps nothing, but whoever runs it could read them.'
       }>
       {isChoice(groups) ? (
         <Select id={id} value={`${place.node_id ?? ''} ${place.address ?? ''}`} onChange={e => at.choose(e.target.value)}>
@@ -93,7 +90,7 @@ export const ShareThrough = ({ id, at, only, sent = true }: { id: string; at: Th
       ) : (
         <AddressCheck place={place} />
       )}
-      {only ? null : <Fixes servers={at.servers} />}
+      <Fixes servers={at.servers} />
     </Field>
   )
 }

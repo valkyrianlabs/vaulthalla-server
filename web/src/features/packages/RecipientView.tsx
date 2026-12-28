@@ -33,7 +33,7 @@ const Tile = ({ icon: Icon }: { icon: React.ComponentType<React.SVGProps<SVGSVGE
 )
 
 // The page the recipient opens: who it is from, what is in it, one download. Nothing here opens a folder or a file.
-export const RecipientCard = ({ pack, single, onDownload, href, started, shareLink }: { pack: RecipientPackage; single?: boolean; onDownload?: () => void; href?: string; started?: boolean; shareLink?: boolean }) => {
+export const RecipientCard = ({ pack, single, onDownload, href, started }: { pack: RecipientPackage; single?: boolean; onDownload?: () => void; href?: string; started?: boolean }) => {
   const rest = pack.contents.slice(SHOWN)
   const button = (
     <>
@@ -43,7 +43,7 @@ export const RecipientCard = ({ pack, single, onDownload, href, started, shareLi
   )
   return (
     <article className="panel px-6 py-8 sm:px-10 sm:py-10">
-      <Tile icon={shareLink ? DownloadIcon : GiftIcon} />
+      <Tile icon={GiftIcon} />
       <div className="mt-5 text-center">
         {pack.recipient ? <p className="text-sm font-medium text-accent-text">For {pack.recipient}</p> : null}
         <h1 className="mt-1 text-2xl font-semibold tracking-tight text-balance break-words text-fg">{pack.name || `Your ${NAME.one}`}</h1>
@@ -100,7 +100,6 @@ export type Gate = { step: 'email' } | { step: 'code'; email: string }
 // Before the package is shown at all: an address on the sender's list, then the code sent to it.
 export const EmailGateCard = ({
   gate,
-  shareLink,
   busy,
   error,
   onEmail,
@@ -108,8 +107,6 @@ export const EmailGateCard = ({
   onBack,
 }: {
   gate: Gate
-  // A share link that is just a download, not a package.
-  shareLink?: boolean
   busy?: boolean
   error?: unknown
   onEmail: (email: string) => void
@@ -117,9 +114,9 @@ export const EmailGateCard = ({
   onBack: () => void
 }) => (
   <article className="panel px-6 py-8 sm:px-10 sm:py-10">
-    <Tile icon={gate.step === 'code' || shareLink ? EnvelopeIcon : GiftIcon} />
+    <Tile icon={gate.step === 'code' ? EnvelopeIcon : GiftIcon} />
     <div className="mt-5 text-center">
-      <h1 className="text-xl font-semibold tracking-tight text-fg">{gate.step === 'code' ? 'Check your email' : shareLink ? 'Confirm your email' : `Someone sent you a ${NAME.one}`}</h1>
+      <h1 className="text-xl font-semibold tracking-tight text-fg">{gate.step === 'code' ? 'Check your email' : `Someone sent you a ${NAME.one}`}</h1>
       <p className="mx-auto mt-2 max-w-sm text-sm text-pretty text-fg-subtle">
         {gate.step === 'email' ?
           'It opens only for the people its sender listed. Enter the email address you are listed with, and we’ll send you a code.'
@@ -146,7 +143,7 @@ export const EmailGateCard = ({
       )}
       <InlineError error={error} />
       <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy}>
-        {gate.step === 'email' ? 'Send me a code' : shareLink ? 'Confirm and download' : 'Open it'}
+        {gate.step === 'email' ? 'Send me a code' : 'Open it'}
       </Button>
       {gate.step === 'code' ? (
         <button type="button" onClick={onBack} className="w-full text-center text-xs text-fg-subtle hover:text-fg">

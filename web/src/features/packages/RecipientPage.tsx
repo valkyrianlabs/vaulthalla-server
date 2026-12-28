@@ -41,14 +41,7 @@ export const RecipientPage = () => {
   return <RecipientFrame className="min-h-dvh">{token ? <Opened key={hash} token={token} via={via} /> : <Over />}</RecipientFrame>
 }
 
-// A share link that is just a download, at a server that only hands it out: the same page, in a share link's words.
-export const SharedThroughServer = ({ token, via }: { token: string; via: string }) => (
-  <RecipientFrame className="min-h-dvh">
-    <Opened key={`${token}.${via}`} token={token} via={via} kind="share_link" />
-  </RecipientFrame>
-)
-
-const Opened = ({ token, via, kind }: { token: string; via?: string; kind?: 'share_link' }) => {
+const Opened = ({ token, via }: { token: string; via?: string }) => {
   const [ws] = useState(() => new WsClient({ path: '/ws/share' }))
   const [view, setView] = useState<View>({ step: 'opening' })
   const [started, setStarted] = useState(false)
@@ -58,12 +51,12 @@ const Opened = ({ token, via, kind }: { token: string; via?: string; kind?: 'sha
   const open = useCallback(async () => {
     try {
       const session = sessionStorage.getItem(remembered(token)) ?? undefined
-      const answer = await ws.send('package.public.open', { token, via, kind, ...(session ? { session_token: session } : {}) })
+      const answer = await ws.send('package.public.open', { token, via, ...(session ? { session_token: session } : {}) })
       setView(answer.package ? { step: 'ready', pack: answer.package } : { step: 'gate', gate: { step: 'email' } })
     } catch (err) {
       setView(isOver(err) ? { step: 'over' } : { step: 'failed', text: isAway(err) ? AWAY : errorMessage(err) })
     }
-  }, [token, via, kind, ws])
+  }, [token, via, ws])
 
   useEffect(() => {
     ws.connect()
@@ -86,21 +79,15 @@ const Opened = ({ token, via, kind }: { token: string; via?: string; kind?: 'sha
 
   const sendCode = (email: string) =>
     attempt(async () => {
-      const sent = await ws.send('package.public.code', { token, via, kind, email })
+      const sent = await ws.send('package.public.code', { token, via, email })
       setView({ step: 'gate', gate: { step: 'code', email }, challenge: { id: sent.challenge_id, session: sent.session_token } })
     })
 
   const confirm = (code: string, challenge: { id: string; session: string }) =>
     attempt(async () => {
-      const answer = await ws.send('package.public.confirm', { token, via, kind, session_token: challenge.session, challenge_id: challenge.id, code: code.replace(/\D/g, '') })
+      const answer = await ws.send('package.public.confirm', { token, via, session_token: challenge.session, challenge_id: challenge.id, code: code.replace(/\D/g, '') })
       sessionStorage.setItem(remembered(token), challenge.session)
-      if (!answer.package) return
-      setView({ step: 'ready', pack: answer.package })
-      // Whoever confirmed their address for a link that is just a download has pressed enough.
-      if (kind) {
-        setStarted(true)
-        window.location.assign(answer.package.download_path)
-      }
+      if (answer.package) setView({ step: 'ready', pack: answer.package })
     })
 
   switch (view.step) {
@@ -129,7 +116,6 @@ const Opened = ({ token, via, kind }: { token: string; via?: string; kind?: 'sha
       return (
         <EmailGateCard
           gate={view.gate}
-          shareLink={Boolean(kind)}
           busy={busy}
           error={error}
           onEmail={email => void sendCode(email)}
@@ -146,7 +132,6 @@ const Opened = ({ token, via, kind }: { token: string; via?: string; kind?: 'sha
       return (
         <RecipientCard
           pack={{ ...pack, contents, size: pack.size_bytes }}
-          shareLink={Boolean(kind)}
           single={contents.length === 1 && contents[0].kind === 'file' && contents[0].name === pack.filename}
           href={pack.download_path}
           started={started}

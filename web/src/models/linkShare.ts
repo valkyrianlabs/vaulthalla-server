@@ -7,7 +7,7 @@ export type ShareAccessMode = 'public' | 'email_validated'
 export type ShareOperation = 'metadata' | 'list' | 'preview' | 'download' | 'upload' | 'mkdir' | 'overwrite'
 export type ShareDuplicatePolicy = 'reject' | 'rename' | 'overwrite'
 
-export type ShareStatus = 'idle' | 'opening' | 'email_required' | 'ready' | 'expired' | 'revoked' | 'error'
+export type ShareStatus = 'idle' | 'opening' | 'email_required' | 'ready' | 'expired' | 'revoked' | 'away' | 'error'
 
 export interface SharePermissionOverridePayload {
   permission_id?: number

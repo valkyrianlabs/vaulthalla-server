@@ -11,6 +11,12 @@ export interface ShareLocation {
   path: string
 }
 
+// "<token>", or "<token>.<node id>" when the files are on a linked server of the one that has this page.
+export const splitToken = (token: string): { token: string; via?: string } => {
+  const [own, via] = token.split('.', 2)
+  return via ? { token: own, via } : { token: own }
+}
+
 const decode = (segment: string) => {
   try {
     return decodeURIComponent(segment)

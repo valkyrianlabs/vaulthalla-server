@@ -16,12 +16,13 @@ const ready = (over?: Record<string, unknown>): Answer => ({ data: { status: 're
 // false, and `ended` makes the link's own address answer 404. Only the question before a download (HEAD) is seen here: the
 // browser fetches the download itself past page.route.
 const visitor = async (page: Page, open: (frame: Frame) => Answer, server = { known: true, ended: false }) => {
-  const sent: string[] = [], asked: string[] = []
+  const sent: string[] = [], asked: string[] = [], frames: Frame[] = []
   await page.context().clearCookies()
   await page.routeWebSocket(url => url.pathname === '/ws/share', ws => {
     ws.onMessage(message => {
       const frame = JSON.parse(String(message)) as Frame
       sent.push(frame.command)
+      frames.push(frame)
       if (frame.command === 'share.email.challenge.start')
         return ws.send(reply(frame, { data: { status: 'challenge_created', challenge_id: 'c', session_id: 'a', session_token: SESSION, share: share({ access_mode: 'email_validated' }) } }))
       if (frame.command === 'share.email.challenge.confirm') return ws.send(reply(frame, { data: { status: 'ready', verified: true, session_id: 'a' } }))
@@ -37,7 +38,7 @@ const visitor = async (page: Page, open: (frame: Frame) => Answer, server = { kn
     asked.push(`${status} ${url.pathname}${url.search}`)
     return route.fulfill({ status, headers: { 'content-type': 'application/zip' }, body: '' })
   })
-  return { sent, asked, server }
+  return { sent, asked, frames, server }
 }
 const button = (page: Page) => page.locator('main').getByRole('button')
 const press = async (page: Page) => {
@@ -111,40 +112,22 @@ test('named people confirm their address, and the download starts by itself', as
   await expect(page.getByText(/sign in again/i)).toHaveCount(0)
 })
 
-test('a link at a linked server asks that one, confirms an address and starts the download', async ({ page }) => {
+// The files are on a linked server of the one with this page (Proxy Mirror): the same page, and everything it asks says so.
+test('a link at a linked server confirms an address there and starts the download', async ({ page }) => {
   const HOME = 'a0b1c2d3-home'
-  const sent: Frame[] = []
-  await page.context().clearCookies()
-  await page.routeWebSocket(url => url.pathname === '/ws/share', ws => {
-    ws.onMessage(message => {
-      const frame = JSON.parse(String(message)) as Frame
-      sent.push(frame)
-      const answers: Record<string, Answer> = {
-        'package.public.open': { data: { status: 'email_required' } },
-        'package.public.code': { data: { challenge_id: 'c', session_token: SESSION } },
-        'package.public.confirm': {
-          data: {
-            status: 'ready',
-            package: {
-              name: 'Tapes', recipient: '', sender: '', message: '', until: null, items: [{ name: 'Tapes', type: 'directory', files: 3, size_bytes: 118 }],
-              files: 3, size_bytes: 118, filename: 'Tapes.zip', download_path: `/download/link?via=${HOME}&t=${SESSION}`,
-            },
-          },
-        },
-      }
-      ws.send(reply(frame, answers[frame.command] ?? { error: 'not scripted', code: 'invalid' }))
-    })
-  })
-  await page.route(url => url.pathname.startsWith('/download'), route =>
-    route.fulfill({ status: 200, headers: { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="Tapes.zip"' }, body: 'PK' }))
+  const email = { access_mode: 'email_validated' }
+  const { asked, frames } = await visitor(page, frame =>
+    frame.payload?.session_token === SESSION ? { data: { status: 'ready', session_id: 'a', session_token: SESSION, share: share(email) } }
+    : { data: { status: 'email_required', session_id: 'a', session_token: 'vhss_new', share: share({ ...email, root_path: '/', public_label: null }) } })
   await page.goto(`/share#${TOKEN}.${HOME}`)
   await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
-  await expect(page.getByText('gift')).toHaveCount(0)
-  await page.getByLabel('Your email').fill('alex@example.com')
+  await expect(page.getByText('Tapes')).toHaveCount(0)
+  await page.getByLabel('Email').fill('alex@example.com')
   await page.getByRole('button', { name: 'Send me a code' }).click()
-  await page.getByLabel('Code', { exact: true }).fill('123456')
+  await page.getByLabel('Code').fill('123456')
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Confirm and download' }).click()])
-  expect(new URL(download.url()).search).toBe(`?via=${HOME}&t=${SESSION}`)
-  await expect(page.getByRole('link', { name: 'Download again' })).toBeVisible()
-  for (const frame of sent) expect(frame.payload).toMatchObject({ token: TOKEN, via: HOME, kind: 'share_link' })
+  expect(new URL(download.url()).search).toBe(`?t=${SESSION}&via=${HOME}`)
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Oma & Opa: Tapes 100% #1')
+  expect(asked).toEqual([`200 /download/link?t=${SESSION}&via=${HOME}`])
+  for (const frame of frames) expect(frame.payload).toMatchObject({ public_token: TOKEN, via: HOME })
 })

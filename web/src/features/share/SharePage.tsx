@@ -9,7 +9,7 @@ import { Field, Input } from '@/components/ui/Field'
 import { EmptyState, InlineError } from '@/components/ui/State'
 import { Spinner } from '@/components/ui/Spinner'
 import { Badge } from '@/components/ui/Badge'
-import { BanIcon, CircleCheckIcon, ClockIcon, EnvelopeIcon, LockIcon, UploadIcon, FolderOpenIcon, FileArrowUpIcon } from '@/components/ui/icons'
+import { BanIcon, CircleCheckIcon, ClockIcon, EnvelopeIcon, LockIcon, ServerIcon, UploadIcon, FolderOpenIcon, FileArrowUpIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import { FileBrowser } from '@/features/files/FileBrowser'
 import { shareSource } from '@/features/files/source'
@@ -21,12 +21,13 @@ import { confirmEmailChallenge, openShare, shareApi, startEmailChallenge, useSha
 import { shareOperations } from '@/util/shareOperations'
 import Logo from '@/public/vaulthalla-logo.png'
 
-import { parseShareHash, shareHash, type ShareLocation } from '@/features/share/shareLocation'
+import { parseShareHash, shareHash } from '@/features/share/shareLocation'
 import { recipientKind } from '@/features/share/recipient'
 
 // Loaded for a download link only: /share is close to its first-load budget.
 const DownloadOnly = dynamic(() => import('@/features/share/DownloadOnly').then(m => m.DownloadOnly))
-const SharedThroughServer = dynamic(() => import('@/features/packages/RecipientPage').then(m => m.SharedThroughServer), { ssr: false })
+
+const AWAY = 'The files are on another server, and it can’t be reached at the moment. Your link still works: try again in a little while.'
 
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener('hashchange', onChange)
@@ -40,13 +41,6 @@ const serverHash = (): string | null => null  // not hydrated yet: the fragment 
 export function SharePage() {
   const hash = useSyncExternalStore(subscribeHash, readHash, serverHash)
   const location = useMemo(() => (hash === null ? null : parseShareHash(hash)), [hash])
-  // "#<token>.<node id>": the files are on a linked server of this one, which only passes the download on.
-  const [token, via] = location?.token.split('.', 2) ?? []
-  if (token && via) return <SharedThroughServer token={token} via={via} />
-  return <Opened hash={hash} location={location} />
-}
-
-const Opened = ({ hash, location }: { hash: string | null; location: ShareLocation | null }) => {
   const token = location?.token ?? ''
   const path = location?.path ?? '/'
   const status = useShareSession(state => state.status)
@@ -96,6 +90,13 @@ const Opened = ({ hash, location }: { hash: string | null; location: ShareLocati
           <EmptyState icon={BanIcon} title="This link was revoked" description="Ask the person who shared it for a new link." />
         ) : status === 'expired' ? (
           <EmptyState icon={ClockIcon} title="This link has expired" description="Ask the person who shared it for a new link." />
+        ) : status === 'away' ? (
+          <EmptyState
+            icon={ServerIcon}
+            title="Not available right now"
+            description={AWAY}
+            action={<Button onClick={() => void openShare(token)}>Try again</Button>}
+          />
         ) : status === 'error' || !source ? (
           <EmptyState icon={LockIcon} title="This link can’t be opened" description={error ?? 'It may be mistyped, revoked or expired.'} />
         ) : kind === 'download' && share ? (

@@ -63,10 +63,8 @@ export const LinkForm = ({
   const before = link ? audienceOf(link) : null
   // People whose address the server never kept: they stay on the list unless it is changed.
   const unnamed = (link?.recipients ?? []).filter(r => !r.email).length
-  // A linked server hands out downloads and nothing else, so that is what a new link there starts as.
-  const [chosenPreset, setPreset] = useState<SharePreset | null>(link ? presetOf(link) : null)
-  const at = useShareThrough({ vaultId, current: link?.through, ownOnly: chosenPreset !== null && chosenPreset !== 'download' })
-  const preset = chosenPreset ?? (isDirectory && !at.place.node_id ? 'access' : 'download')
+  const [preset, setPreset] = useState<SharePreset>(link ? presetOf(link) : isDirectory ? 'access' : 'download')
+  const at = useShareThrough({ vaultId, current: link?.through })
   // Named people from the start where this server makes no other links.
   const { modes } = useSharingPolicy()
   const [chosen, setAudience] = useState<Audience | null>(before)
@@ -216,7 +214,7 @@ export const LinkForm = ({
         )}
       </div>
 
-      <ShareThrough id="share-through" at={at} only={preset === 'download' ? undefined : `A linked server can only hand out “${PRESETS.download.title}”, so this link opens at this server.`} />
+      <ShareThrough id="share-through" at={at} uploads={preset === 'upload'} />
 
       {preset === 'upload' ? null : (
         <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">

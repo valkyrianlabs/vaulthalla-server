@@ -32,6 +32,8 @@ test('a download needs no open page: the link does it, or the session that confi
   assert.equal(sessionlessUrl({ access_mode: 'public' }, 'vhs_a b', 'vhss_c'), '/download/link?t=vhs_a%20b')
   assert.equal(sessionlessUrl({ access_mode: 'email_validated' }, 'vhs_a', 'vhss_c d'), '/download/link?t=vhss_c%20d')
   assert.equal(sessionlessUrl({ access_mode: 'email_validated' }, 'vhs_a', null), null)
+  assert.equal(sessionlessUrl({ access_mode: 'public' }, 'vhs_a.home-1', 'vhss_c'), '/download/link?t=vhs_a&via=home-1')
+  assert.equal(sessionlessUrl({ access_mode: 'email_validated' }, 'vhs_a.home-1', 'vhss_c'), '/download/link?t=vhss_c&via=home-1')
 })
 
 test('a download link is listed as just the download', () => {

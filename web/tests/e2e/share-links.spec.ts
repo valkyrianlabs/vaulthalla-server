@@ -175,38 +175,38 @@ test('Share through lists every address of every server, and why one can’t be 
         servers(thisServer(), vps(), vps({ node_id: 'n-attic', peer: 4, name: 'attic', addresses: ['https://attic.example.com'], problem: 'away', message: 'attic isn’t connected to this server right now.' }), vps({ node_id: 'n-office', peer: 5, name: 'office', addresses: [], problem: 'off', message: 'office offers to hand out this server’s links.', fix: 'allow' }))
       : frame.command === 'share.address.check' ? OPENS
       : frame.command === 'peer.proxy.set' ? { data: { peer: {} } }
-      : frame.command === 'share.link.create' && (frame.payload?.through as { node_id: string | null }).node_id ? { data: { share: link({ link_type: 'download', through: atVps() }), public_token: TOKEN, origin: 'https://files.example.org', url_path: `/download/link?t=${TOKEN}&via=${HOME}`, public_url_path: `/share#${TOKEN}.${HOME}` } }
+      : frame.command === 'share.link.create' && (frame.payload?.through as { node_id: string | null }).node_id ? { data: { share: link({ through: atVps() }), public_token: TOKEN, origin: 'https://files.example.org', url_path: `/share#${TOKEN}.${HOME}`, public_url_path: `/share#${TOKEN}.${HOME}` } }
       : undefined,
   })
   await share(page, 'Films')
   const menu = page.getByLabel('Share through')
-  // An address people can reach, and the kind of link a linked server hands out.
+  // An address people can reach.
   await expect(menu).toHaveValue(key(VPS, 'https://files.example.com'))
   await expect(menu.locator('optgroup')).toHaveCount(4)
   await expect(menu.locator('optgroup').first()).toHaveAttribute('label', 'This server (home)')
   await expect(menu.locator('option')).toHaveText(['Only in your network', 'files.example.com', 'files.example.org', 'attic.example.com (not connected right now)', 'Not allowed yet'])
   await expect(menu.locator('option:disabled')).toHaveCount(2)
   await expect(page.getByText('Checked just now: links open at files.example.com.')).toBeVisible()
-  await expect(page.getByRole('radio', { name: 'Just the download' })).toBeChecked()
+  await expect(page.getByRole('radio', { name: 'Browse and download' })).toBeChecked()
   // Whoever may allow another server does it right here.
   await page.getByRole('button', { name: 'Allow it' }).click()
   await expect.poll(() => last(sent, 'peer.proxy.set')).toEqual({ peer: '5', allow: true })
 
   await menu.selectOption(key(VPS, 'https://files.example.org'))
   await page.getByRole('button', { name: 'Create link' }).click()
-  await expect(made(page)).toHaveText(`https://files.example.org/download/link?t=${TOKEN}&via=${HOME}`)
-  expect(last(sent, 'share.link.create')).toMatchObject({ link_type: 'download', through: { node_id: VPS, address: 'https://files.example.org' } })
+  await expect(made(page)).toHaveText(`https://files.example.org/share#${TOKEN}.${HOME}`)
+  expect(last(sent, 'share.link.create')).toMatchObject({ link_type: 'access', through: { node_id: VPS, address: 'https://files.example.org' } })
   expect(last(sent, 'share.address.check')).toEqual({ node_id: VPS, address: 'https://files.example.org' })
   // The next link starts where this one went.
   await page.getByRole('button', { name: 'Create another' }).click()
   await expect(menu).toHaveValue(key(VPS, 'https://files.example.org'))
 
-  await page.getByRole('radio', { name: 'Browse and download' }).click()
-  await expect(menu).toHaveCount(0)
-  await expect(page.getByText('A linked server can only hand out “Just the download”')).toBeVisible()
+  // Every kind of link goes through.
+  await page.getByRole('radio', { name: 'Let people upload' }).click()
+  await expect(page.getByText('The files come to this server as they are sent')).toBeVisible()
   await page.getByRole('button', { name: 'Create link' }).click()
-  await expect(made(page)).toContainText(`/share#${TOKEN}`)
-  expect(last(sent, 'share.link.create')).toMatchObject({ link_type: 'access', through: { node_id: null, address: null } })
+  await expect(made(page)).toContainText(`https://files.example.org/share#${TOKEN}`)
+  expect(last(sent, 'share.link.create')).toMatchObject({ link_type: 'upload', through: { node_id: VPS, address: 'https://files.example.org' } })
 })
 
 test('a link that doesn’t open is marked, and moving it to another address is a new link', async ({ page }) => {

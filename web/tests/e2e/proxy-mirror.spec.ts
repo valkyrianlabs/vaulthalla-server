@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { NOW, scriptWs, type Frame } from './helpers/scriptedWs'
-import { VPS, atVps, servers, standing, thisServer, vps } from './helpers/through'
+import { NOW, reply, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
+import { HOME, VPS, atVps, servers, standing, thisServer, vps } from './helpers/through'
 
 // Proxy Mirror (#671, design/sharing/proxy-mirror.md): links and gifts of one server at the address of a linked one, against scripted
 // answers. Needs no daemon (VAULTHALLA_E2E_OFFLINE=1). VAULTHALLA_E2E_SHOTS=<directory> saves the screens there at desktop and phone
@@ -133,4 +133,69 @@ test('what is in the way of a link is said in the list', async ({ page }) => {
   await expect(page.getByTitle(/isn’t a public address of vps any more/)).toHaveText('old address')
   await expect(page.getByText('not connected', { exact: true })).toBeVisible()
   await show(page, 'links')
+})
+
+// ---- the share page at a linked server: the files are at home, and it says so when they can't be had
+
+const TOKEN = 'vhs_5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10_abcdefghjkmnpqrstvwxyz'
+const shared = (over: Record<string, unknown> = {}) => ({
+  id: 's-1', target_type: 'directory', link_type: 'access', access_mode: 'public', allowed_ops: ['metadata', 'list', 'preview', 'download'],
+  effective_allowed_ops: ['metadata', 'list', 'preview', 'download'], public_label: 'Summer 1999', root_path: '/Summer 1999', expires_at: null, metadata: {}, ...over,
+})
+const AWAY: Answer = { error: 'The files are on another server, and it can’t be reached at the moment. The link still works: try again in a little while.', code: 'proxy_away' }
+const file = (id: number, name: string, size: number, mime: string) => ({ id, type: 'file', name, path: `/${name}`, size_bytes: size, mime_type: mime, updated_at: NOW - 86_400 * id })
+const LISTING = {
+  path: '/',
+  entry: { id: 10, type: 'directory', name: 'Summer 1999', path: '/' },
+  files: [{ id: 11, type: 'directory', name: 'Super 8', path: '/Super 8', file_count: 12, size_bytes: 41_000_000_000 }, file(12, 'at the lake.mkv', 18_400_000_000, 'video/x-matroska'), file(13, 'letters.pdf', 2_400_000, 'application/pdf'), file(14, 'songs.zip', 310_000_000, 'application/zip')],
+}
+
+const visit = async (page: Page, answers: (frame: Frame) => Answer | undefined) => {
+  const frames: Frame[] = []
+  await page.context().clearCookies()
+  await page.routeWebSocket(url => url.pathname === '/ws/share', ws => {
+    ws.onMessage(message => {
+      const frame = JSON.parse(String(message)) as Frame
+      frames.push(frame)
+      ws.send(reply(frame, answers(frame) ?? { error: 'not scripted', code: 'invalid' }))
+    })
+  })
+  await page.goto(`/share#${TOKEN}.${HOME}`)
+  return frames
+}
+const opens = (over?: Record<string, unknown>): Answer => ({ data: { status: 'ready', session_id: 'a', session_token: 'b', share: shared(over) } })
+
+test('a folder of a linked server is browsed on the same page, and never looks empty while it is away', async ({ page }) => {
+  let away = false
+  const frames = await visit(page, frame => (away ? AWAY : frame.command === 'share.session.open' ? opens() : frame.command === 'fs.list' ? { data: LISTING } : undefined))
+  await expect(page.getByText('at the lake.mkv')).toBeVisible()
+  expect(frames[0].payload).toEqual({ public_token: TOKEN, via: HOME })
+  await show(page, 'browse')
+
+  away = true
+  await page.getByText('Super 8').dblclick()
+  await expect(page.getByText('it can’t be reached at the moment')).toBeVisible()
+  await expect(page.getByText(/empty|nothing here|expired|revoked/i)).toHaveCount(0)
+  await expect(page).toHaveURL(new RegExp(`#${TOKEN}\\.${HOME}/Super%208$`))
+  away = false
+  await page.getByRole('button', { name: /try again|retry/i }).click()
+  await expect(page.getByText('at the lake.mkv')).toBeVisible()
+})
+
+test('a link whose server is away says that it still works', async ({ page }) => {
+  let away = true
+  await visit(page, frame => (away ? AWAY : frame.command === 'share.session.open' ? opens() : frame.command === 'fs.list' ? { data: LISTING } : undefined))
+  await expect(page.getByText('Not available right now')).toBeVisible()
+  await expect(page.getByText('Your link still works')).toBeVisible()
+  await show(page, 'away')
+  away = false
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(page.getByText('at the lake.mkv')).toBeVisible()
+})
+
+test('files are sent into a folder of a linked server', async ({ page }) => {
+  await visit(page, frame => (frame.command === 'share.session.open' ? opens({ link_type: 'upload', allowed_ops: ['upload'], effective_allowed_ops: ['upload'], public_label: 'For the family album' }) : undefined))
+  await expect(page.getByRole('heading', { name: 'Send files' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Choose files' })).toBeVisible()
+  await show(page, 'upload')
 })

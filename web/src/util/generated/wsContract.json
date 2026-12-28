@@ -72308,18 +72308,6 @@
           "types": [
             "string"
           ]
-        },
-        {
-          "description": "What the token opens: a share link that is just a download, shown as a package of one thing. Absent: a package.",
-          "enum": [
-            "share_link"
-          ],
-          "name": "kind",
-          "required": false,
-          "types": [
-            "string",
-            "null"
-          ]
         }
       ],
       "refusal_codes": [
@@ -72433,18 +72421,6 @@
           "types": [
             "string"
           ]
-        },
-        {
-          "description": "What the token opens: a share link that is just a download, shown as a package of one thing. Absent: a package.",
-          "enum": [
-            "share_link"
-          ],
-          "name": "kind",
-          "required": false,
-          "types": [
-            "string",
-            "null"
-          ]
         }
       ],
       "refusal_codes": [
@@ -72527,18 +72503,6 @@
           "required": false,
           "types": [
             "string"
-          ]
-        },
-        {
-          "description": "What the token opens: a share link that is just a download, shown as a package of one thing. Absent: a package.",
-          "enum": [
-            "share_link"
-          ],
-          "name": "kind",
-          "required": false,
-          "types": [
-            "string",
-            "null"
           ]
         }
       ],
@@ -85339,10 +85303,10 @@
     },
     {
       "auth": "peer",
-      "client_timeout_ms": 600000,
+      "client_timeout_ms": 21600000,
       "command": "peer.proxy.fetch",
       "confirmations": [],
-      "description": "A visitor of the sender wants the download of a package of the receiver. The answer says what they get. When bytes belong to it, the receiver sends exactly those as PUT /peer/proxy/<request> on the sender's device listener, over a connection it opens, and lets it break where it can't go on.",
+      "description": "A visitor of the sender wants a download of the receiver's, or something the share page asks for (kind page: path is one of its own HTTP lanes, or /list and /metadata for fs.list and fs.metadata). The answer says what they get. When bytes belong to it, the receiver sends exactly those as PUT /peer/proxy/<request> on the sender's device listener, over a connection it opens, and lets it break where it can't go on. What a visitor uploads it gets there with GET, before it answers.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -85364,7 +85328,10 @@
         {
           "enum": [
             "GET",
-            "HEAD"
+            "HEAD",
+            "POST",
+            "PUT",
+            "DELETE"
           ],
           "generator": {
             "kind": "const",
@@ -85379,6 +85346,19 @@
           ]
         },
         {
+          "description": "share_link: the address of a link that is just a download. Absent: a package.",
+          "enum": [
+            "share_link",
+            "page"
+          ],
+          "name": "kind",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Without kind page.",
           "generator": {
             "attrs": [
               "public_token"
@@ -85388,7 +85368,55 @@
             "scope": "any"
           },
           "name": "token",
-          "required": true,
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "kind page: the visitor's share session.",
+          "name": "session",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "path",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Of the query, as strings: entry, path, size, page, kind, variant, disposition, offset.",
+          "name": "params",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "JSON, at most 256 KiB.",
+          "name": "body",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Of the part of an upload.",
+          "minimum": 0,
+          "name": "length",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Its Content-Digest.",
+          "name": "digest",
+          "required": false,
           "types": [
             "string"
           ]
@@ -85416,17 +85444,6 @@
         },
         {
           "name": "if_none_match",
-          "required": false,
-          "types": [
-            "string"
-          ]
-        },
-        {
-          "description": "What the token opens: a share link that is just a download, absent: a package.",
-          "enum": [
-            "share_link"
-          ],
-          "name": "kind",
           "required": false,
           "types": [
             "string"
@@ -85530,10 +85547,65 @@
               "types": [
                 "integer"
               ]
+            },
+            {
+              "description": "The page shows it instead of saving it.",
+              "name": "shown",
+              "required": false,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "pages",
+              "required": false,
+              "types": [
+                "integer"
+              ]
             }
           ],
           "name": "head",
-          "required": true,
+          "required": false,
+          "types": [
+            "object"
+          ]
+        },
+        {
+          "description": "Instead of head: an answer of a few lines.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "status",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "name": "body",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "retry_after",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "etag",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            }
+          ],
+          "name": "json",
+          "required": false,
           "types": [
             "object"
           ]
@@ -85978,7 +86050,7 @@
       "client_timeout_ms": 30000,
       "command": "peer.proxy.visit",
       "confirmations": [],
-      "description": "What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with the visitor named. Answered only where a super admin of the receiver let the sender hand out its packages, and for packages given to it; anything else is package_unavailable.",
+      "description": "What the page of a package or a share link of the receiver asks first, for a visitor of the sender: package.public.<step>, or share.session.open and share.email.challenge.*, with the visitor named. Answered only where a super admin of the receiver let the sender hand out its links, and for links given to it; anything else is package_unavailable.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -86045,9 +86117,16 @@
           ]
         },
         {
-          "description": "What the token opens: a share link that is just a download, absent: a package.",
+          "name": "session_id",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "page: a share link. Absent: a package.",
           "enum": [
-            "share_link"
+            "page"
           ],
           "name": "kind",
           "required": false,
@@ -86106,7 +86185,8 @@
         {
           "enum": [
             "ready",
-            "email_required"
+            "email_required",
+            "challenge_created"
           ],
           "name": "status",
           "required": false,
@@ -86126,6 +86206,28 @@
           "required": false,
           "types": [
             "string"
+          ]
+        },
+        {
+          "name": "session_id",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "verified",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "SharePublicLink.",
+          "name": "share",
+          "required": false,
+          "types": [
+            "object"
           ]
         },
         {
@@ -97274,7 +97376,7 @@
     },
     {
       "auth": "public",
-      "client_timeout_ms": 15000,
+      "client_timeout_ms": 40000,
       "command": "share.email.challenge.confirm",
       "confirmations": [],
       "description": "Confirm an email code. When verified the socket switches to share mode (status ready); session_id and session_token default to the socket's pending session.",
@@ -97324,6 +97426,24 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "Only with via, and needed there, as the two above are.",
+          "name": "public_token",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The node id behind the token, when the link is a linked server's (Proxy Mirror): this one asks it, and so does everything the socket and its cookie ask from then on.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
@@ -97331,14 +97451,20 @@
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "package_unavailable",
+        "proxy_away",
+        "package_code_refused"
       ],
       "refusal_kinds": [
         "unauthorized",
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "package_unavailable",
+        "proxy_away",
+        "package_code_refused"
       ],
       "response": [
         {
@@ -97373,7 +97499,7 @@
     },
     {
       "auth": "public",
-      "client_timeout_ms": 15000,
+      "client_timeout_ms": 40000,
       "command": "share.email.challenge.start",
       "confirmations": [],
       "description": "Email-validated links: send a one-time code to a recipient email. Identifies the link by public_token (opens a pending session) or by session_token (the socket's pending session when neither is given). Refused once the session is verified.",
@@ -97392,6 +97518,7 @@
           ]
         },
         {
+          "description": "Needed with via.",
           "name": "public_token",
           "required": false,
           "types": [
@@ -97406,6 +97533,15 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "The node id behind the token, when the link is a linked server's (Proxy Mirror): this one asks it, and so does everything the socket and its cookie ask from then on.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
@@ -97413,14 +97549,20 @@
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "package_unavailable",
+        "proxy_away",
+        "share_email_unavailable"
       ],
       "refusal_kinds": [
         "unauthorized",
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "package_unavailable",
+        "proxy_away",
+        "share_email_unavailable"
       ],
       "response": [
         {
@@ -99535,7 +99677,7 @@
     },
     {
       "auth": "public",
-      "client_timeout_ms": 15000,
+      "client_timeout_ms": 40000,
       "command": "share.session.open",
       "confirmations": [],
       "description": "Open a share session from a public link token. A public link is ready at once (the socket switches to share mode); an email-validated link answers email_required with a pending session to verify through share.email.challenge.*. Reopening the socket's own ready share returns its session. With the session_token of an earlier visit it goes on with that session, if it is still open and belongs to this link.",
@@ -99566,6 +99708,15 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "The node id behind the token, when the link is a linked server's (Proxy Mirror): this one asks it, and so does everything the socket and its cookie ask from then on.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
@@ -99573,14 +99724,18 @@
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "package_unavailable",
+        "proxy_away"
       ],
       "refusal_kinds": [
         "unauthorized",
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "package_unavailable",
+        "proxy_away"
       ],
       "response": [
         {
@@ -99595,7 +99750,7 @@
           ]
         },
         {
-          "description": "The link's public view; effective_allowed_ops only when ready.",
+          "description": "The link's public view; effective_allowed_ops only when ready, and before that its root_path is \"/\" and its label null.",
           "model": "SharePublicLink",
           "name": "share",
           "required": true,
@@ -113916,5 +114071,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "6aeef3237f65870da6d8179fc0e8feac51b1fab4de9e9d6ee88f5f0a98b285d2"
+  "ws_hash": "0af006eb26872839123d8ff3aa9d87e350e980fdc9191293f3dc9f7dc8065d38"
 }
