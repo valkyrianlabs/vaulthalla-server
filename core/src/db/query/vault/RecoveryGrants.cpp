@@ -3,6 +3,7 @@
 #include "db/Transactions.hpp"
 #include "db/encoding/bytea.hpp"
 
+#include <nlohmann/json.hpp>
 #include <pqxx/pqxx>
 
 namespace vh::db::query::vault {
@@ -141,6 +142,18 @@ void RecoveryGrants::recordEnvelopes(const uint32_t vaultId, const uint32_t keyV
 void RecoveryGrants::noteStored(const ::vh::vault::model::RemoteRef bucket, const std::string& kid) {
     Transactions::exec("RecoveryGrants::noteStored", [&](pqxx::work& txn) {
         txn.exec(recovery_grants_detail::kNoteStored, pqxx::params{bucket.id, kid});
+    });
+}
+
+void RecoveryGrants::keepStored(const ::vh::vault::model::RemoteRef bucket, const std::vector<std::string>& kids) {
+    Transactions::exec("RecoveryGrants::keepStored", [&](pqxx::work& txn) {
+        txn.exec("DELETE FROM remote_key_envelope h WHERE h.remote_id = $1 AND NOT EXISTS "
+                 "(SELECT 1 FROM jsonb_array_elements_text($2::jsonb) AS k WHERE k = h.kid)",
+                 pqxx::params{bucket.id, nlohmann::json(kids).dump()});
+        txn.exec("DELETE FROM vault_key_envelope e USING vault_recovery_grant g WHERE e.vault_id = $1 AND e.envelope IS NULL "
+                 "AND g.grant_id = e.grant_id AND g.revoked_at IS NULL AND NOT EXISTS (SELECT 1 FROM remote_key_envelope h "
+                 "JOIN vault_remote r ON r.id = h.remote_id WHERE r.vault_id = e.vault_id AND h.kid = e.kid)",
+                 pqxx::params{bucket.vault_id});
     });
 }
 

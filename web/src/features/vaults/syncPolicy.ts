@@ -47,14 +47,6 @@ export const BUDGET_PRESETS: Record<FixedPreset, S3RequestBudget> = {
   },
 }
 
-export const PRESET_OPTIONS: { value: BudgetPreset; label: string; hint: string }[] = [
-  { value: 'conservative', label: 'Conservative', hint: 'Small, cheap runs. 1 GiB download cap.' },
-  { value: 'balanced', label: 'Balanced', hint: 'The default. 10 GiB download cap.' },
-  { value: 'bulk', label: 'Bulk', hint: 'Large migrations. 100 GiB download cap.' },
-  { value: 'unlimited', label: 'Unlimited', hint: 'No per-run request limits.' },
-  { value: 'custom', label: 'Custom', hint: 'Set each limit yourself.' },
-]
-
 export const BUDGET_FIELDS: { key: keyof S3RequestBudget; label: string; bytes?: boolean }[] = [
   { key: 'list_requests', label: 'LIST requests' },
   { key: 'head_requests', label: 'HEAD requests' },
@@ -65,20 +57,8 @@ export const BUDGET_FIELDS: { key: keyof S3RequestBudget; label: string; bytes?:
   { key: 'downloaded_bytes', label: 'Downloaded bytes', bytes: true },
 ]
 
-export const STRATEGY_OPTIONS: { value: SyncStrategy; label: string; hint: string }[] = [
-  { value: 'cache', label: 'Cache', hint: 'Fetch from the bucket on demand and keep a local cache.' },
-  { value: 'sync', label: 'Sync', hint: 'Two-way: keep the vault and the bucket in step.' },
-  { value: 'mirror', label: 'Mirror', hint: 'One-way: make the bucket match the vault.' },
-]
-
-// When a file changed on both sides since the last sync. Under Ask the file waits for a person (Sync Conflicts page or
-// `vh sync resolve`) while everything else keeps syncing.
-export const CONFLICT_OPTIONS: { value: ConflictPolicy; label: string; hint: string }[] = [
-  { value: 'keep_local', label: 'Keep local', hint: 'The vault’s copy wins: it is uploaded over the bucket’s.' },
-  { value: 'keep_remote', label: 'Keep remote', hint: 'The bucket’s copy wins: it is downloaded over the vault’s.' },
-  { value: 'keep_newest', label: 'Keep newest', hint: 'The most recently modified copy wins.' },
-  { value: 'ask', label: 'Ask', hint: 'Records a sync conflict and waits for a decision on the Sync Conflicts page; everything else keeps syncing.' },
-]
+// Only a bucket that holds the files under their own names can be changed by hand. A hybrid vault never has one.
+export const hasConflictPolicy = (strategy: string) => strategy !== 'hybrid'
 
 export const DEFAULT_INTERVAL_SECONDS = 300
 export const DEFAULT_INDEX_AGE_SECONDS = 24 * 60 * 60
@@ -130,6 +110,7 @@ export interface SyncFormValues {
   budget: Record<keyof S3RequestBudget, string>
   // Empty = no age limit.
   max_remote_index_age_seconds: string
+  list_every_seconds: string
 }
 
 const toText = (value: number | null) => (value === null ? '' : String(value))
@@ -137,14 +118,15 @@ const toText = (value: number | null) => (value === null ? '' : String(value))
 export const syncFormDefaults = (sync?: Partial<SyncPolicy> | null): SyncFormValues => {
   const budget = sync?.s3_request_budget ? normalizeBudget(sync.s3_request_budget) : BUDGET_PRESETS.balanced
   return {
-    strategy: sync?.strategy ?? 'cache',
-    conflict_policy: sync?.conflict_policy ?? 'ask',
+    strategy: sync?.strategy ?? 'hybrid',
+    conflict_policy: sync?.conflict_policy ?? 'auto',
     interval_seconds: parseIntervalSeconds(sync?.interval ?? DEFAULT_INTERVAL_SECONDS),
     enabled: sync?.enabled ?? true,
     preset: presetFor(budget),
     budget: Object.fromEntries(BUDGET_FIELDS.map(({ key }) => [key, toText(budget[key])])) as SyncFormValues['budget'],
     max_remote_index_age_seconds:
       sync && sync.max_remote_index_age_seconds === null ? '' : String(sync?.max_remote_index_age_seconds ?? DEFAULT_INDEX_AGE_SECONDS),
+    list_every_seconds: toText(sync?.list_every_seconds ?? null),
   }
 }
 
@@ -160,23 +142,16 @@ export const budgetFromForm = (values: Pick<SyncFormValues, 'preset' | 'budget'>
     ? (Object.fromEntries(BUDGET_FIELDS.map(({ key }) => [key, nullableCount(values.budget[key])])) as unknown as S3RequestBudget)
     : { ...BUDGET_PRESETS[values.preset] }
 
-// The ws `sync` object. Built field by field; never a spread of what the server sent.
-export const syncPayload = (values: SyncFormValues) => ({
+// The ws `sync` object. Built field by field; never a spread of what the server sent. `readable`: the bucket holds the files
+// under their own names.
+export const syncPayload = (values: SyncFormValues, readable: boolean) => ({
   strategy: values.strategy,
-  conflict_policy: values.conflict_policy,
+  ...(readable && hasConflictPolicy(values.strategy) ?
+    { conflict_policy: values.conflict_policy, list_every_seconds: nullableCount(values.list_every_seconds) }
+  : {}),
   interval: Math.max(1, Math.round(values.interval_seconds || DEFAULT_INTERVAL_SECONDS)),
   enabled: values.enabled,
   s3_request_budget: budgetFromForm(values),
   max_remote_index_age_seconds: nullableCount(values.max_remote_index_age_seconds),
 })
 
-export const INTERVAL_CHOICES = [
-  { value: 60, label: 'Every minute' },
-  { value: 300, label: 'Every 5 minutes' },
-  { value: 600, label: 'Every 10 minutes' },
-  { value: 900, label: 'Every 15 minutes' },
-  { value: 1800, label: 'Every 30 minutes' },
-  { value: 3600, label: 'Every hour' },
-  { value: 21600, label: 'Every 6 hours' },
-  { value: 86400, label: 'Every day' },
-]

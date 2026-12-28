@@ -48,9 +48,9 @@ import {
 } from '@/features/mirrors/model'
 import { MirrorStatus, RoleBadge, date } from '@/features/mirrors/parts'
 import { DETAIL_POLL_MS, LIST_POLL_MS, linkUpOf, useHeld, usePeers } from '@/features/mirrors/queries'
-import { HeldChanges } from '@/features/mirrors/HeldChanges'
 
 // The action dialogs load only when someone opens one.
+const HeldChanges = dynamic(() => import('@/features/mirrors/HeldChanges').then(m => m.HeldChanges), { ssr: false })
 const EndMirrorDialog = dynamic(() => import('@/features/mirrors/EndMirrorDialog'), { ssr: false })
 const SwitchDialog = dynamic(() => import('@/features/mirrors/SwitchDialog'), { ssr: false })
 const DetachDialog = dynamic(() => import('@/features/mirrors/DetachDialog'), { ssr: false })

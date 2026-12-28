@@ -356,6 +356,7 @@ void Local::processFutures() {
             ++failed;
             failures.emplace_back();
         }
+        betweenOperations();
     }
     futures.clear();
     // What waits (for room in the trash) isn't done and no failure: the next pass plans it again.

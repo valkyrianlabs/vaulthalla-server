@@ -18,7 +18,7 @@ export const UploadsPanel = () => {
           <SwitchRow
             id="ask-before-replace"
             label="Ask before an upload replaces a file"
-            hint="Without the question, the file that was there goes to the trash. You are still asked where the trash can’t keep it. Vaults that keep versions never ask."
+            hint="Without the question, the file that was there goes to the trash. Where the trash can’t keep it, you are asked once more in that vault. Vaults that keep versions never ask."
             checked={set.isPending ? set.variables.ask : ask}
             onCheckedChange={next => set.mutate({ ask: next })}
             disabled={set.isPending}

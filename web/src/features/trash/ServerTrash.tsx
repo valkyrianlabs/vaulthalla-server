@@ -79,9 +79,12 @@ export default function ServerTrash() {
               />
               <StatTile
                 label="Trash here"
-                value={formatBytes(s.here_bytes)}
+                value={formatBytes(s.here_bytes - (s.undecided_bytes ?? 0))}
                 hint={s.limit_bytes ? `of at most ${formatBytes(s.limit_bytes)}` : 'no size limit'}
               />
+              {s.undecided_bytes ?
+                <StatTile label="Waits for a decision" value={formatBytes(s.undecided_bytes)} hint="freed when the room is needed" />
+              : null}
               <StatTile label="Disk free" value={s.disk ? formatBytes(s.disk.free_bytes) : null} />
               <StatTile label="Trash in buckets" value={formatBytes(s.bucket_bytes)} hint={s.bucket_bytes ? 'your provider bills it' : undefined} />
               <StatTile label="Files in the trash" value={formatInt(s.files)} hint={`kept for ${keepText(s.keep_seconds)}`} />

@@ -102,7 +102,9 @@ std::optional<uint64_t> OpaqueChain::head(const uint32_t vaultId) {
 bool OpaqueChain::bucketOnlyFiles(const uint32_t vaultId) {
     return Transactions::exec("OpaqueChain::bucketOnlyFiles", [&](pqxx::work& txn) {
         return !txn.exec("SELECT 1 FROM vault v JOIN sync s ON s.vault_id = v.id JOIN rsync r ON r.sync_id = s.id "
-                         "WHERE v.id = $1 AND v.type = 's3' AND r.strategy = 'cache'",
+                         "WHERE v.id = $1 AND v.type = 's3' AND (r.strategy = 'cache' OR (r.strategy = 'hybrid' "
+                         "AND EXISTS (SELECT 1 FROM local_pin p JOIN fs_entry e ON e.id = p.entry_id "
+                         "WHERE e.vault_id = v.id AND p.cloud)))",
                          pqxx::params{vaultId}).empty();
     });
 }

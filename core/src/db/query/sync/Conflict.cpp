@@ -110,10 +110,22 @@ void attachReasons(pqxx::work& txn, std::vector<ConflictRecord>& records) {
 }
 
 void upsertBaselineTxn(pqxx::work& txn, const RemoteRef remote, const Baseline& b) {
+    // The object at the file's former name goes in a later step, or a later pass (sync_left, migration 211).
+    if (b.object_key) {
+        txn.exec("INSERT INTO sync_left (remote_id, object_key, etag) SELECT remote_id, object_key, remote_etag "
+                 "FROM sync_file_baseline WHERE file_id = $1 AND remote_id = $2 AND object_key <> $3 "
+                 "ON CONFLICT (remote_id, object_key) DO UPDATE SET etag = EXCLUDED.etag, since = CURRENT_TIMESTAMP",
+                 pqxx::params{b.file_id, remote.id, *b.object_key});
+        txn.exec("DELETE FROM sync_left WHERE remote_id = $1 AND object_key = $2", pqxx::params{remote.id, *b.object_key});
+        // Both sides have this content now, so what was on its way is there.
+        if (b.content_hash)
+            txn.exec("DELETE FROM sync_sent WHERE remote_id = $1 AND object_key = $2 AND content_hash IN ($3, 'vh-published', 'vh-removed')",
+                     pqxx::params{remote.id, *b.object_key, *b.content_hash});
+    }
     txn.exec(R"SQL(
         INSERT INTO sync_file_baseline (file_id, vault_id, content_hash, size_bytes, remote_etag, remote_size_bytes,
-                                        remote_content_hash, remote_id, synced_at)
-        SELECT $1, $2, $3, $4, $5, $6, $7, $8, NOW()
+                                        remote_content_hash, remote_id, object_key, synced_at)
+        SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, NOW()
         WHERE EXISTS (SELECT 1 FROM files WHERE fs_entry_id = $1)
         ON CONFLICT (file_id, remote_id) DO UPDATE SET
             content_hash = EXCLUDED.content_hash,
@@ -121,11 +133,12 @@ void upsertBaselineTxn(pqxx::work& txn, const RemoteRef remote, const Baseline& 
             remote_content_hash = EXCLUDED.remote_content_hash,
             remote_etag = EXCLUDED.remote_etag,
             remote_size_bytes = EXCLUDED.remote_size_bytes,
+            object_key = COALESCE(EXCLUDED.object_key, sync_file_baseline.object_key),
             synced_at = NOW()
     )SQL", pqxx::params{b.file_id, remote.vault_id, b.content_hash, static_cast<int64_t>(b.size_bytes), b.remote_etag,
                         b.remote_size_bytes ? std::make_optional(static_cast<int64_t>(*b.remote_size_bytes))
                                             : std::optional<int64_t>{},
-                        b.remote_content_hash, remote.id});
+                        b.remote_content_hash, remote.id, b.object_key});
 }
 
 void writeArtifact(pqxx::work& txn, const uint32_t conflictId, const vh::sync::model::Artifact& artifact,
@@ -164,7 +177,7 @@ void writeArtifact(pqxx::work& txn, const uint32_t conflictId, const vh::sync::m
 namespace {
 
 constexpr const char* kSelectBaseline =
-    "SELECT file_id, content_hash, size_bytes, remote_etag, remote_size_bytes, remote_content_hash "
+    "SELECT file_id, content_hash, size_bytes, remote_etag, remote_size_bytes, remote_content_hash, object_key "
     "FROM sync_file_baseline WHERE remote_id = $1";
 
 Baseline baselineFrom(const pqxx::row_ref row) {
@@ -174,6 +187,7 @@ Baseline baselineFrom(const pqxx::row_ref row) {
     b.size_bytes = static_cast<uint64_t>(row["size_bytes"].as<int64_t>());
     b.remote_etag = opt<std::string>(row["remote_etag"]);
     b.remote_content_hash = opt<std::string>(row["remote_content_hash"]);
+    b.object_key = opt<std::string>(row["object_key"]);
     if (const auto size = opt<int64_t>(row["remote_size_bytes"])) b.remote_size_bytes = static_cast<uint64_t>(*size);
     return b;
 }

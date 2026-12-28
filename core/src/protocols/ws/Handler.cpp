@@ -29,6 +29,7 @@
 #include "protocols/ws/handler/Meta.hpp"
 #include "protocols/ws/handler/Stats.hpp"
 #include "protocols/ws/handler/SyncConflicts.hpp"
+#include "protocols/ws/handler/OutsideChanges.hpp"
 #include "protocols/ws/handler/SyncProgress.hpp"
 #include "protocols/ws/handler/dashboard/Preferences.hpp"
 #include "protocols/ws/handler/rbac/roles/Admin.hpp"
@@ -347,6 +348,8 @@ void Handler::registerVaultKeyHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("vault.remote.list", &handler::VaultKeys::remoteList);
     r->registerPayload("vault.remote.set", &handler::VaultKeys::remoteSet);
     r->registerPayload("vault.remote.remove", &handler::VaultKeys::remoteRemove);
+    r->registerPayload("vault.remote.catch_up", &handler::VaultKeys::remoteCatchUp);
+    r->registerPayload("vault.remote.catch_up_all", &handler::VaultKeys::remoteCatchUpAll);
     // design/cloud/key-manager.md: the linked account's recovery key (confirm: a paired device only).
     r->registerPayload("cloud.key.status", &handler::VaultKeys::cloudKeyStatus);
     r->registerPayload("cloud.key.confirm", &handler::VaultKeys::cloudKeyConfirm);
@@ -411,6 +414,7 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.replace.ask.get", &handler::fs::Storage::replaceAsk);
     r->registerPayload("fs.replace.ask.set", &handler::fs::Storage::setReplaceAsk);
     r->registerPayload("fs.keep.set", &handler::fs::Local::keepSet);
+    r->registerPayload("fs.store.set", &handler::fs::Local::storeSet);
     r->registerPayload("fs.keep.clear", &handler::fs::Local::keepClear);
     r->registerPayload("fs.keep.show", &handler::fs::Local::keepShow);
     r->registerPayload("fs.free", &handler::fs::Local::free);
@@ -627,6 +631,14 @@ void Handler::registerSyncConflictHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("sync.progress.get", &handler::SyncProgress::get);
     r->registerPayload("sync.progress.subscribe", &handler::SyncProgress::subscribe);
     r->registerPayload("sync.progress.unsubscribe", &handler::SyncProgress::unsubscribe);
+    r->registerPayload("sync.hybrid.review", &handler::SyncProgress::hybridReview);
+    r->registerPayload("sync.hybrid.convert", &handler::SyncProgress::hybridConvert);
+    r->registerPayload("sync.bucket.get", &handler::SyncProgress::bucketGet);
+    r->registerPayload("sync.bucket.resend", &handler::SyncProgress::bucketResend);
+    r->registerPayload("sync.outside.list", &handler::OutsideChanges::list);
+    r->registerPayload("sync.outside.files", &handler::OutsideChanges::files);
+    r->registerPayload("sync.outside.decide", &handler::OutsideChanges::decide);
+    r->registerPayload("sync.outside.hold", &handler::OutsideChanges::hold);
     r->registerPayload("sync.parity.get", &handler::SyncProgress::parity);
     r->registerPayload("sync.parity.missing", &handler::SyncProgress::missing);
 }

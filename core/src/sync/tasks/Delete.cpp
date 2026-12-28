@@ -1,9 +1,13 @@
 #include "sync/tasks/Delete.hpp"
 
+#include "db/encoding/u8.hpp"
+#include "fs/model/Path.hpp"
 #include "log/Registry.hpp"
 #include "recovery/local/Backlog.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/Remote.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
 #include "sync/model/Event.hpp"
@@ -34,6 +38,18 @@ template <class... Ts>
 struct Overloaded : Ts... { using Ts::operator()...; };
 template <class... Ts>
 Overloaded(Ts...) -> Overloaded<Ts...>;
+
+// Under a readable name somebody may have saved another object since the plan was made, which stays: the index learns of it,
+// and the next pass decides. False: nothing is there any more.
+bool isStillThere(const Remote& remote, const File& planned) {
+    const auto key = vh::db::encoding::to_utf8_string(makeAbsolute(planned.path).u8string());
+    const auto head = remote.headObjectKeyStrict(key);
+    if (!head) return false;
+    if (s3::etag::unquoted(head->etag) == s3::etag::unquoted(*planned.remote_etag)) return true;
+    (void)remote.relearnObject(key);
+    throw vh::sync::model::SyncStalled(key + " changed in the bucket before it was deleted there; the next pass decides what "
+                                             "becomes of it");
+}
 
 } // namespace
 
@@ -102,6 +118,7 @@ void Delete::operator()() {
             std::visit(Overloaded{
                 [&](const std::shared_ptr<File>& f) {
                     if (!f) throw std::runtime_error("DeleteTask: null File");
+                    if (type == Type::REMOTE && !cloud->opaqueLayout() && f->remote_etag && !isStillThere(source(), *f)) return;
                     if (type != Type::LOCAL) replayBeforeRemoteDelete(f->path, cloud->objectKeyOf(*f));
 
                     if (type == Type::PURGE)      cloud->purge(f->path);

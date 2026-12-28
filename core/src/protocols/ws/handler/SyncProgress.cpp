@@ -1,6 +1,8 @@
 #include "protocols/ws/handler/SyncProgress.hpp"
 
 #include "ops/Error.hpp"
+#include "ops/Hybrid.hpp"
+#include "ops/BucketRule.hpp"
 #include "ops/SyncStatus.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/SyncNotifier.hpp"
@@ -51,6 +53,49 @@ json SyncProgress::subscribe(const json& payload, const std::shared_ptr<Session>
 json SyncProgress::unsubscribe(const json& payload, const std::shared_ptr<Session>& session) {
     SyncNotifier::instance()->unsubscribe(session, syncProgressId(payload, "vault_id"));
     return {{"subscribed", false}};
+}
+
+json SyncProgress::hybridReview(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::hybrid::toJson(ops::hybrid::review(syncProgressActor(session), syncProgressVault(payload)));
+}
+
+json SyncProgress::hybridConvert(const json& payload, const std::shared_ptr<Session>& session) {
+    if (!payload.contains("plan") || !payload.at("plan").is_string()) throw ops::Invalid("plan is required");
+    ops::hybrid::Ask ask{.plan = payload.at("plan").get<std::string>(), .cloud = {}, .archived_ok = false};
+    if (const auto it = payload.find("archived_ok"); it != payload.end() && !it->is_null()) {
+        if (!it->is_boolean()) throw ops::Invalid("archived_ok must be true or false");
+        ask.archived_ok = it->get<bool>();
+    }
+    if (const auto it = payload.find("entries"); it != payload.end() && !it->is_null()) {
+        if (!it->is_array()) throw ops::Invalid("entries must be a list");
+        for (const auto& entry : *it) {
+            const auto where = entry.is_object() ? entry.value("store", std::string{}) : std::string{};
+            if ((where != "disk" && where != "cloud") || !entry.contains("path") || !entry.at("path").is_string())
+                throw ops::Invalid("each entry has a path and store: disk or cloud");
+            ask.cloud[entry.at("path").get<std::string>()] = where == "cloud";
+        }
+    }
+    return ops::hybrid::toJson(ops::hybrid::convert(syncProgressActor(session), syncProgressVault(payload), ask));
+}
+
+json SyncProgress::bucketGet(const json& payload, const std::shared_ptr<Session>& session) {
+    uint64_t offset = 0;
+    if (const auto it = payload.find("offset"); it != payload.end() && !it->is_null()) {
+        if (!it->is_number_unsigned()) throw ops::Invalid("offset must be a whole number");
+        offset = it->get<uint64_t>();
+    }
+    return ops::bucket_rule::toJson(ops::bucket_rule::get(syncProgressActor(session), syncProgressVault(payload), offset,
+                                                          SyncNotifier::namesFor(session)));
+}
+
+json SyncProgress::bucketResend(const json& payload, const std::shared_ptr<Session>& session) {
+    std::optional<std::string> bucket;
+    if (const auto it = payload.find("bucket"); it != payload.end() && !it->is_null()) {
+        if (!it->is_string()) throw ops::Invalid("bucket must be a string");
+        bucket = it->get<std::string>();
+    }
+    return ops::bucket_rule::toJson(ops::bucket_rule::resend(syncProgressActor(session), syncProgressVault(payload), bucket,
+                                                             SyncNotifier::namesFor(session)));
 }
 
 json SyncProgress::parity(const json& payload, const std::shared_ptr<Session>& session) {

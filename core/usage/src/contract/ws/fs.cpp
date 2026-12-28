@@ -179,7 +179,8 @@ std::vector<WsCommandUsage> fsCommands() {
                      uinteger("kept_seconds").desc("trash: for how long."),
                      boolean("low_space").desc("This server is low on disk space, so it may leave the trash early."),
                      boolean("ask").desc("Ask before replacing. False: replace at once, because versions keep what is replaced, "
-                                         "or because the caller asked not to be asked and the trash can give it back."),
+                                         "or because the caller asked not to be asked and the trash can give it back, or said so "
+                                         "for this vault too."),
                      boolean("asks").desc("The caller's own choice (fs.replace.ask.set)."),
                      boolean("may_keep_versions").desc("Local versioning is off, and the caller may switch it on "
                                                        "(vault.recovery.update).")},
@@ -200,8 +201,10 @@ std::vector<WsCommandUsage> fsCommands() {
         .command = "fs.replace.ask.set",
         .description = "The caller's choice whether to be asked before an upload of theirs replaces a file, in every client and "
                        "vault. Without the question the replaced content still goes to the trash; where it can't (the vault has "
-                       "none, or the file is too large for it), fs.replace.check still says to ask.",
-        .payload = {boolean("ask").gen(gen::constant("true"))},
+                       "none, or the file is too large for it), fs.replace.check still says to ask, until ask: false was sent "
+                       "with that vault_id as well. ask: true without a vault_id ends both.",
+        .payload = {boolean("ask").gen(gen::constant("true")),
+                    vaultId().opt().nullable().desc("Only for this vault, and only where the trash can't keep what is replaced.")},
         .response = {boolean("ask")},
         .refusal_codes = {"unauthorized", "denied", "invalid"},
         .client_timeout = kDefaultTimeout,
@@ -215,9 +218,8 @@ std::vector<WsCommandUsage> fsCommands() {
 
     out.push_back({
         .command = "fs.keep.set",
-        .description = "Keep a file, or everything in a folder, of an S3 vault with the sync strategy cache on this server's "
-                       "disk, or (keep: false) let part of a kept folder go. The nearest setting above a file holds, and it "
-                       "stays with the entry through renames and moves. Without `apply` it only reports what would have to be "
+        .description = "Keep a file, or everything in a folder, of an S3 vault on this server's disk, or (keep: false) "
+                       "don't, below a folder that is kept. The nearest setting above a file holds, and it stays with the entry through renames and moves. Without `apply` it only reports what would have to be "
                        "downloaded, from where and at what price. Refused (fetch_no_space) when it doesn't fit. Archived "
                        "files are named, never restored. With `apply` the setting is made and a job downloads what is "
                        "missing: this answers at once, and fs.local.job.get says how far it is. A vault runs one such "
@@ -232,8 +234,8 @@ std::vector<WsCommandUsage> fsCommands() {
 
     out.push_back({
         .command = "fs.keep.clear",
-        .description = "Remove a path's own setting; the next one above it holds. Frees nothing. Needs vault Edit and Lookup "
-                       "on the path.",
+        .description = "Remove a path's own setting; the next one above it holds. Frees nothing. For the sync strategy cache. Needs "
+                       "vault Edit and Lookup on the path.",
         .payload = {vaultId(), vaultPath("path")},
         .response = {object("view", "FsKeepView")},
         .refusal_codes = localRefusals({}),
@@ -242,12 +244,36 @@ std::vector<WsCommandUsage> fsCommands() {
 
     out.push_back({
         .command = "fs.keep.show",
-        .description = "Whether a path is kept on this server's disk, by which setting, and how much of it is there. Needs "
-                       "Lookup on the path. No request goes to a bucket.",
+        .description = "Whether a path is kept on this server's disk, by which setting, or, in a hybrid vault, how it is stored; how "
+                       "much of it is on the disk, and why what is to go is still there. Needs Lookup on the path. No "
+                       "request goes to a bucket.",
         .payload = {vaultId(), vaultPath("path")},
         .response = {object("view", "FsKeepView")},
         .refusal_codes = localRefusals({}),
         .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "fs.store.set",
+        .description = "Store a file or folder at the top of a hybrid vault, with everything in it, on disk or in the cloud; on "
+                       "\"/\" it sets how what is added at the top later is stored. A deeper path is refused (invalid): it is "
+                       "stored as its top folder is. Without `apply` it only reports. cloud: once every bucket is proven to have "
+                       "a file, its copy leaves this server's disk by itself, in the background; where the bucket archives the "
+                       "files or will, it needs archived_ok, which is recorded with the setting. Refused (cloud_unavailable) while "
+                       "the vault's files have to stay on this server: fs.local.status says why. disk: `apply` starts a job that "
+                       "downloads what isn't here, as fs.keep.set does. Needs vault Edit and Lookup on the path, and vault sync "
+                       "Trigger to download. Audited fs.store.set.",
+        .payload = {vaultId(), vaultPath("path"), str("where").oneOf({"disk", "cloud"}), boolean("apply").opt().nullable(),
+                    boolean("archived_ok").opt().nullable()},
+        .response = {object("cloud", "FsStoreInCloud").nullable().desc("With where: cloud."),
+                     object("disk", "FsKeepSet").nullable().desc("With where: disk. Before the job; the job has the final one."),
+                     localJob()},
+        .refusal_codes = localRefusals({"cloud_unavailable", "conflict", "fetch_no_space", "local_job_running"}),
+        .confirmations = {{.code = "archived_only",
+                           .accept_field = "archived_ok",
+                           .description = "The bucket archives files there, or will: opening one then takes a paid restore that lasts "
+                                          "hours. Resend with archived_ok once the person accepts."}},
+        .client_timeout = 180s,
     });
 
     out.push_back({
@@ -258,8 +284,8 @@ std::vector<WsCommandUsage> fsCommands() {
                        "confirmed with the vault's name. With `apply` a job does it: this answers at once, and "
                        "fs.local.job.get says how far it is. A vault runs one such job at a time, fs.keep.set's included "
                        "(local_job_running). A single file that has to stay is refused (not_releasable) where the server's "
-                       "records say so already. For S3 vaults with the sync strategy cache. Needs vault Edit and Lookup on "
-                       "the path.",
+                       "records say so already. For S3 vaults with the sync strategy cache, and in hybrid ones for what is "
+                       "stored in the cloud. Needs vault Edit and Lookup on the path.",
         .payload = {vaultId(), vaultPath("path"), boolean("apply").opt().nullable(),
                     boolean("archived_ok").opt().nullable(),
                     str("confirm").opt().nullable().desc("The vault's name: with archived_ok and apply.")},
@@ -285,7 +311,7 @@ std::vector<WsCommandUsage> fsCommands() {
 
     out.push_back({
         .command = "fs.local.job.get",
-        .description = "The vault's job of fs.keep.set or fs.free (one that vh runs too): how far it is or how it ended. The "
+        .description = "The vault's job of fs.keep.set, fs.store.set or fs.free (one that vh runs too): how far it is or how it ended. The "
                        "last one stays until the next begins or the server restarts, which ends a running one: start it again "
                        "then. null: none, or one about a path the caller can't Lookup. File names in it that the caller can't "
                        "Lookup are left out.",

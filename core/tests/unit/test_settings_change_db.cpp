@@ -264,7 +264,7 @@ TEST_F(SettingsChangeDb, WhoWinsInAConflictIsAskedWhereItCanHappen) {
     const auto id = ops::vaults::create(superUser, {.name = "change_plain_" + tag(), .type = vault::model::VaultType::S3,
                                                     .s3 = ops::vaults::S3Spec{.api_key_id = key, .bucket = "change-plain-" + std::to_string(::getpid()),
                                                                               .encrypt_upstream = false},
-                                                    .sync = {.strategy = "sync", .conflict_policy = "keep_newest"},
+                                                    .sync = {.strategy = "mirror", .conflict_policy = "auto"},
                                                     .accept_waiver = true})->id;
     const auto now = vaultNow(id, "conflicts");
     EXPECT_EQ(now, json({{"id", "conflicts"}, {"answer", "The later one"}, {"own", true}}));

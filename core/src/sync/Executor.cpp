@@ -1,4 +1,5 @@
 #include "sync/Executor.hpp"
+#include "fs/model/File.hpp"
 #include "sync/Cloud.hpp"
 #include "sync/model/Action.hpp"
 #include "storage/CloudEngine.hpp"
@@ -6,6 +7,7 @@
 #include "trash/Room.hpp"
 #include "log/Registry.hpp"
 
+#include <algorithm>
 #include <exception>
 #include <utility>
 
@@ -36,7 +38,12 @@ void Executor::run(const std::shared_ptr<Cloud>& ctx, const std::vector<model::A
             bool first = true;
             for (const auto& a : plan) {
                 if (a.type != type) continue;
-                if (std::exchange(first, false) && type == model::ActionType::Download && !a.freeAfterDownload)
+                if (a.after_upload_of && std::ranges::none_of(ctx->completedActions, [&](const model::Action& done) {
+                        return done.type == model::ActionType::Upload && done.local->id == a.after_upload_of;
+                    }))
+                    continue;
+                if (std::exchange(first, false) && type == model::ActionType::Download && !a.freeAfterDownload &&
+                    ctx->opaque)   // (the plan of a readable bucket has looked at the room file by file)
                     vh::trash::requireRoomForSync(*ctx->cloudEngine());
                 const auto before = ctx->futures.size();
                 dispatch(ctx, a);
@@ -65,13 +72,18 @@ void Executor::run(const std::shared_ptr<Cloud>& ctx, const std::vector<model::A
 }
 
 void Executor::dispatch(const std::shared_ptr<Cloud>& ctx, const model::Action& action) {
+    using Type = model::ActionType;
+    if (!ctx->opaque && (action.type == Type::Download || action.type == Type::IndexRemoteOnly || action.type == Type::DeleteLocal)) {
+        ctx->follow(action);
+        return;
+    }
     switch (action.type) {
     case model::ActionType::EnsureDirectories:
         ctx->ensureDirectoriesFromRemote(); // extracted shared function
         return;
     case model::ActionType::Upload:
         if (action.relay) ctx->relay(action.local);
-        else ctx->upload(action.local, !action.remote);
+        else ctx->upload(action);
         return;
     case model::ActionType::Download:
         // if cache mode sets freeAfterDownload, forward it

@@ -50,12 +50,10 @@ std::shared_ptr<sync::model::RemotePolicy> changePolicy(const vault::model::Vaul
     return std::dynamic_pointer_cast<sync::model::RemotePolicy>(db::query::sync::Policy::getSync(v.id));
 }
 
-// Who wins matters only where files can change on both sides: a bucket others can write to, and a vault that takes that in.
+// Who wins matters only in a bucket whose files have readable names (.claude/context/bucket-rule.md), as ops::bucket_rule has it.
 bool changeHasConflicts(const vault::model::Vault& v) {
     const auto* s3 = changeBucketOf(v);
-    if (!s3 || s3->encrypt_upstream) return false;
-    const auto policy = changePolicy(v);
-    return policy && policy->strategy != sync::model::RemotePolicy::Strategy::Mirror;
+    return s3 && s3->storage_layout != vault::model::StorageLayout::OpaqueV1 && changePolicy(v);
 }
 
 // A vault held here as another server's copy is that server's to decide about.
@@ -104,7 +102,7 @@ VaultQuestion changeVaultTrash(const Actor& actor, const vault::model::Vault& v)
     const auto server = changeTime(keep.server_seconds).second;
     out.q.choices.insert(out.q.choices.begin(),
                          {kAsServer, "Like the whole server", "Now: " + server + ". It follows when that changes.", "Like the whole server: " + server});
-    if (keep.least_seconds > 0) out.no.emplace_back("off", "Its bucket can replace files too, so they stay for at least an hour.");
+    if (keep.least_seconds > 0) out.no.emplace_back("off", "A vault with a bucket keeps them for at least an hour.");
     if (!keep.setting) out.choice = kAsServer;
     else std::tie(out.choice, out.words) = changeTime(*keep.setting);
     return out;
@@ -124,15 +122,15 @@ VaultQuestion changeVaultVersions(const vault::model::Vault& v) {
 VaultQuestion changeVaultConflicts(const vault::model::Vault& v) {
     VaultQuestion out{.q = {.id = "conflicts", .step = "", .name = "Who wins in a conflict",
                             .title = "A file in “" + v.name + "” was changed here and in the bucket. Which one counts?",
-                            .text = "That is only about files changed on both sides since the last sync. Everything else goes across by itself.",
-                            .keep_in_mind = "The other one is replaced. Here it waits in the trash first, in the bucket it doesn’t.",
+                            .text = "That is about files changed on both sides since the last sync. What only one side changed goes across by itself.",
+                            .keep_in_mind = "The other one is replaced. The one here waits in the trash first. The one in the bucket may be gone for good.",
                             .applies = "Counts from the next sync",
-                            .choices = {{"keep_newest", "The later one", "Right for most. It judges by time alone.", "The later one"},
-                                        {"keep_local", "The one here", "For a bucket only Vaulthalla should write to.", "The one here"},
+                            .choices = {{"auto", "The later one", "Right for most. It judges by time alone.", "The later one"},
+                                        {"keep_local", "The one here", "For a bucket only Vaulthalla should write to. What others change there is put back.", "The one here"},
                                         {"keep_remote", "The one in the bucket", "For a bucket another program fills.", "The one in the bucket"},
                                         {"ask", "Ask me", "The file waits under Sync conflicts until somebody decides.", "Asks"}}}};
     switch (changePolicy(v)->conflict_policy) {
-        case Conflicts::KeepNewest: out.choice = "keep_newest"; break;
+        case Conflicts::Auto: out.choice = "auto"; break;
         case Conflicts::KeepLocal: out.choice = "keep_local"; break;
         case Conflicts::KeepRemote: out.choice = "keep_remote"; break;
         case Conflicts::Ask: out.choice = "ask"; break;

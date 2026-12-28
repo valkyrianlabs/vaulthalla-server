@@ -37,6 +37,10 @@ namespace {
         else params.append(std::optional<int64_t>{});
     }
 
+    void append_list_every(pqxx::params& params, const std::shared_ptr<RemotePolicy>& sync) {
+        params.append(sync->list_every ? std::make_optional<int64_t>(sync->list_every->count()) : std::nullopt);
+    }
+
     std::optional<std::string> optionalNonEmpty(const std::string& value) {
         if (value.empty()) return std::nullopt;
         return value;
@@ -201,6 +205,7 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
                                          to_string(rSync->strategy)};
                 append_s3_budget(sync_params, rSync->s3_request_budget);
                 append_remote_index_age(sync_params, rSync);
+                append_list_every(sync_params, rSync);
                 txn.exec(pqxx::prepped{"insert_sync_and_rsync"}, sync_params);
             }
         } else if (sync) {  // exists and sync is provided
@@ -225,6 +230,7 @@ unsigned int Vault::upsertVault(const VaultPtr& vault,
                 };
                 append_s3_budget(r, rsync->s3_request_budget);
                 append_remote_index_age(r, rsync);
+                append_list_every(r, rsync);
                 txn.exec(pqxx::prepped{"update_sync_and_rsync"}, r);
             }
         }
@@ -405,7 +411,8 @@ bool Vault::vaultRootExists(const unsigned int vaultId) {
     });
 }
 
-void Vault::updateVaultSync(const PolicyPtr& sync, const vh::vault::model::VaultType& type) {
+void Vault::updateVaultSync(const PolicyPtr& sync, const vh::vault::model::VaultType& type,
+                            const std::function<void(pqxx::work&)>& also) {
     if (!sync) throw std::invalid_argument("Sync cannot be null on vault sync update.");
     sync->interval = vh::sync::model::Policy::clampInterval(sync->interval);
     sync->rehash_config();
@@ -421,8 +428,10 @@ void Vault::updateVaultSync(const PolicyPtr& sync, const vh::vault::model::Vault
                            to_string(rsync->conflict_policy)};
             append_s3_budget(p, rsync->s3_request_budget);
             append_remote_index_age(p, rsync);
+            append_list_every(p, rsync);
             txn.exec(pqxx::prepped{"update_sync_and_rsync"}, p);
         } else throw std::runtime_error("Unsupported VaultType in updateVaultSync(): " + to_string(type));
+        if (also) also(txn);
     });
 }
 

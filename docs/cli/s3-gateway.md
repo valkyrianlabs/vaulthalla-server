@@ -365,8 +365,8 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 | Option | Aliases | Type | Default | Required | Summary |
 | --- | --- | --- | --- | --- | --- |
 | `--api-key` |  | `api-key` |  | yes | Upstream API key name or ID, enabled for provider administration. |
-| `--sync-strategy` | `--strategy` | `strategy` |  | no | Sync strategy of the vaults: cache, sync or mirror. |
-| `--on-sync-conflict` | `--conflict` | `policy` |  | no | Conflict policy: keep_local, keep_remote, keep_newest or ask. |
+| `--sync-strategy` | `--strategy` | `strategy` |  | no | Sync strategy of the vaults: hybrid (with encryption), cache or mirror. |
+| `--on-sync-conflict` | `--conflict` | `policy` |  | no | Conflict policy: auto, keep_local, keep_remote or ask. |
 | `--bucket-prefix` |  | `prefix` |  | no | Prefix of the upstream bucket's name (the upstream bucket is `<prefix>`<gateway bucket>); empty for none. |
 | `--description` |  | `text` |  | no | Profile description. |
 | `--versioning` |  | `off\|<N>d\|indefinite` |  | no | What every bucket created through the profile keeps on the provider: off (the default: only the latest version), `<N>`d (old versions for N days) or indefinite. Anything but off is Backblaze B2 only; new buckets only. |
@@ -382,8 +382,8 @@ An upstream profile is what a `CreateBucket` through the gateway creates in a pr
 ::docs-table[vh s3-gateway upstream update]{kind="options" from="cli:s3-gateway upstream update" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--sync-strategy` | `--strategy` | `strategy` |  | Sync strategy of the vaults: cache, sync or mirror. |
-| `--on-sync-conflict` | `--conflict` | `policy` |  | Conflict policy: keep_local, keep_remote, keep_newest or ask. |
+| `--sync-strategy` | `--strategy` | `strategy` |  | Sync strategy of the vaults: hybrid (with encryption), cache or mirror. |
+| `--on-sync-conflict` | `--conflict` | `policy` |  | Conflict policy: auto, keep_local, keep_remote or ask. |
 | `--bucket-prefix` |  | `prefix` |  | Prefix of the upstream bucket's name (the upstream bucket is `<prefix>`<gateway bucket>); empty for none. |
 | `--description` |  | `text` |  | Profile description. |
 | `--versioning` |  | `off\|<N>d\|indefinite` |  | What every bucket created through the profile keeps on the provider: off (the default: only the latest version), `<N>`d (old versions for N days) or indefinite. Anything but off is Backblaze B2 only; new buckets only. |

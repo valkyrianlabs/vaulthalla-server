@@ -3,6 +3,8 @@
 #include "sync/Fwd.hpp"
 #include "vault/model/RemoteRef.hpp"
 
+#include <chrono>
+#include <cstdint>
 #include <memory>
 #include <ctime>
 #include <optional>
@@ -32,6 +34,15 @@ public:
     [[nodiscard]] static std::optional<LastPass> lastPass(::vh::vault::model::RemoteRef remote);
     // When a remote's last successful pass ended.
     [[nodiscard]] static std::optional<std::time_t> lastSuccess(::vh::vault::model::RemoteRef remote);
+    // What somebody else did in the bucket, and what became of it: over the last days, and `held` by the last pass that got to its end.
+    struct BucketChanges {
+        uint32_t days{};
+        uint64_t put_back{}, followed{};
+        std::optional<std::time_t> last_at;
+        uint64_t held{};
+    };
+    [[nodiscard]] static BucketChanges bucketChanges(::vh::vault::model::RemoteRef remote,
+                                                     std::chrono::days within = std::chrono::days(30));
     static std::vector<EventPtr> getEvents(unsigned int vaultId, unsigned int limit, unsigned int offset);
     static std::vector<EventPtr> getEvents(unsigned int vaultId);
     static void heartbeat(const EventPtr& event);

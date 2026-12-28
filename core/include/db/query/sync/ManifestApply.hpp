@@ -97,7 +97,7 @@ public:
                                const vl::vaultfmt::manifest::SnapshotRecord& s, const vl::vaultfmt::manifest::Content& result);
     [[nodiscard]] static std::optional<int64_t> snapshotId(uint32_t vaultId, const std::string& uid);
 
-    // Vault settings the head changed (name unless another vault holds it, quota, sync strategy cache|sync); the
+    // Vault settings the head changed (name unless another vault holds it, quota; the sync strategy is each server's own); the
     // notes say what was not applied.
     [[nodiscard]] static std::vector<std::string> setVault(pqxx::work& txn, uint32_t vaultId,
                                                            const vl::vaultfmt::manifest::VaultInfo& ours,

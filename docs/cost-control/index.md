@@ -86,7 +86,7 @@ The web console exposes both cost-control concepts in different places:
 For a new S3/R2 vault:
 
 1. Start with upstream encryption enabled.
-2. Use `cache` strategy unless you know you need full two-way sync.
+2. Keep the `hybrid` strategy, or use `cache` for a bucket that others write to, unless you know you need full two-way sync.
 3. Keep the default balanced request budget or choose conservative for unknown buckets.
 4. Set a vault-level price budget in `report` or `warn` mode.
 5. Run `vh vault sync dry-run <vault>` before the first real sync.

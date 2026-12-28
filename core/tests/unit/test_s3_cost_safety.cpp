@@ -1495,8 +1495,8 @@ TEST(S3CostSafetyTest, WsVaultGetAndUpdateRoundTripS3SyncBudget) {
     EXPECT_EQ(42u, *persisted->s3_request_budget.max_get_requests);
     EXPECT_FALSE(persisted->s3_request_budget.max_downloaded_bytes.has_value());
     EXPECT_EQ(120, persisted->interval.count());
-    EXPECT_EQ(vh::sync::model::RemotePolicy::Strategy::Sync, persisted->strategy);
-    EXPECT_EQ(vh::sync::model::RemotePolicy::ConflictPolicy::KeepNewest, persisted->conflict_policy);
+    EXPECT_EQ(vh::sync::model::RemotePolicy::Strategy::Mirror, persisted->strategy);
+    EXPECT_EQ(vh::sync::model::RemotePolicy::ConflictPolicy::Auto, persisted->conflict_policy);
     ASSERT_TRUE(persisted->max_remote_index_age);
     EXPECT_EQ(60, persisted->max_remote_index_age->count());
 
@@ -2298,7 +2298,7 @@ TEST(S3CostSafetyTest, RemoteEncryptedDownloadCreatesBackingParentsAndDecrypts) 
     fake->download_payload = engine->encryptionManager->encrypt(plaintext, remote);
 
     auto task = std::make_shared<vh::sync::Cloud>(engine);
-    task->s3Map.emplace(remote->path.u8string(), remote);
+    task->arriving.push_back(remote);
     task->ensureDirectoriesFromRemote();
 
     const auto created = engine->downloadFile(engine->onlyRemote(), remote);
@@ -2552,11 +2552,12 @@ TEST(S3CostSafetyTest, PlannerIgnoresHttpUploadScratchOnEitherSide) {
     auto engine = makePlanningEngine();
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
     auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
 
     const auto localScratch = remoteFile("folder/.upload-http-local.part");
     const auto remoteScratch = remoteFile("folder/.upload-http-remote.part");
     const auto committed = remoteFile("folder/file.mov");
+    committed->size_bytes = 0;   // (nothing is on a disk here)
     cloud->localMap.emplace(localScratch->path.u8string(), localScratch);
     cloud->localMap.emplace(committed->path.u8string(), committed);
     cloud->s3Map.emplace(remoteScratch->path.u8string(), remoteScratch);
@@ -2571,19 +2572,26 @@ TEST(S3CostSafetyTest, PlannerIgnoresHttpUploadScratchOnEitherSide) {
     EXPECT_EQ(std::next(transfer), plan.end());
 }
 
-TEST(S3CostSafetyTest, PlannerPreflightsDownloadedByteBudgetBeforeBodyGets) {
+// What a pass may not download stays in the bucket and is listed; the rest of the pass goes on.
+TEST(S3CostSafetyTest, PlannerLeavesWhatIsOverTheDownloadBudget) {
+    const ScopedPathRoots paths(vh::test::uniqueTempRoot("vh_planner_budget"));
     auto engine = makePlanningEngine();
+    engine->paths = std::make_shared<vh::fs::model::Path>("planner-budget", "planner-budget");
+    std::filesystem::create_directories(engine->paths->backingVaultRoot);
+    std::filesystem::create_directories(engine->paths->cacheRoot);
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
     auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
     policy->s3_request_budget.max_downloaded_bytes = 41;
 
     const auto remote = remoteFile("remote-only.txt");
     cloud->s3Map.emplace(remote->path.u8string(), remote);
 
-    EXPECT_THROW(
-        (void)vh::sync::Planner::build(cloud, policy),
-        vh::storage::s3::RequestBudgetExceeded);
+    EXPECT_TRUE(std::ranges::none_of(vh::sync::Planner::build(cloud, policy), [](const auto& a) {
+        return a.type == vh::sync::model::ActionType::Download;
+    }));
+    ASSERT_EQ(cloud->notTaken.size(), 1u);
+    EXPECT_EQ(cloud->notTaken.front().why, vh::db::query::sync::BucketRule::Why::Budget);
 }
 
 TEST(S3CostSafetyTest, BudgetExceededStageMarksEventStalledWithoutGenericError) {
@@ -4173,6 +4181,7 @@ TEST(S3CostSafetyTest, StaleRemoteIndexAfterManifestRefreshFailureStallsWithoutG
     auto fake = std::make_shared<ManifestRaceS3Controller>();
     auto engine = makeDbBackedCloudEngine(vaultId, fake);
     std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync)->max_remote_index_age = std::chrono::seconds(60);
+    engine->remote_policy()->list_every = std::chrono::seconds(0);   // else the pass lists the bucket
 
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
     cloud->event = std::make_shared<vh::sync::model::Event>();
@@ -4412,7 +4421,7 @@ TEST(S3CostSafetyTest, PlannerBlocksArchiveBodyDownloads) {
     auto engine = makePlanningEngine();
     auto cloud = std::make_shared<vh::sync::Cloud>(engine);
     auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+    policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
 
     const auto remote = remoteFile("cold/remote-only.dat", "GLACIER");
     cloud->s3Map.emplace(remote->path.u8string(), remote);
@@ -4446,7 +4455,7 @@ TEST(S3CostSafetyTest, PlannerDownloadsAnArchivedObjectOnceItsRestoreHasFinished
         engine->setS3ControllerForTesting(fake);
         auto cloud = std::make_shared<vh::sync::Cloud>(engine);
         auto policy = std::static_pointer_cast<vh::sync::model::RemotePolicy>(engine->sync);
-        policy->strategy = vh::sync::model::RemotePolicy::Strategy::Sync;
+        policy->strategy = vh::sync::model::RemotePolicy::Strategy::Mirror;
         const auto remote = remoteFile("cold/tape.mkv", "DEEP_ARCHIVE");
         remote->remote_restore_status = "ongoing-request=\"true\"";
         cloud->s3Map.emplace(remote->path.u8string(), remote);

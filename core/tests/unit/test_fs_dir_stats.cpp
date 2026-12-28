@@ -280,7 +280,7 @@ TEST_F(FsDirStatsDbTest, FuseUnlinkKeepsFoldersAndRmdirRefusesANonEmptyOne) {
     const auto file = db::query::fs::File::getFileByPath(engine->vault->id, "/a/b/c/f.txt");
     ASSERT_TRUE(file);
     db::Transactions::exec("test::trash", [&](pqxx::work& txn) {
-        db::query::fs::File::markFileAsTrashed(txn, superUser->id, file->id, file->backing_path, {});
+        (void)db::query::fs::File::markFileAsTrashed(txn, superUser->id, file->id, file->backing_path, {});
     });
     ASSERT_TRUE(db::query::fs::Directory::getDirectoryIdByPath(engine->vault->id, "/a/b/c"));
     EXPECT_EQ(stats("/a"), (DirStats{0, 0, 2}));

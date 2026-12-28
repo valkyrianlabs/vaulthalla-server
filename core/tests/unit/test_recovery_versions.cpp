@@ -185,9 +185,9 @@ protected:
     static uint64_t blobsOf(const uint32_t vaultId) { return rq::Blob::usage(vaultId).blobs; }
 
     // The sync upload of one file, as a pass runs it (the replay goes first). True when it succeeded.
-    static bool upload(const Cloud& c, const std::string& path) {
+    static bool upload(const Cloud& c, const std::string& path, std::optional<storage::Over> over = std::nullopt) {
         sync::tasks::Upload task(c.engine, c.engine->onlyRemote(), row(c.engine, path),
-                                 std::make_shared<sync::model::ScopedOp>());
+                                 std::make_shared<sync::model::ScopedOp>(), std::nullopt, {}, {}, std::move(over));
         auto done = task.promise.get_future();
         task();
         return std::get<bool>(done.get());
@@ -531,7 +531,7 @@ TEST_F(RecoveryVersionsTest, ABrokenVersionAttachSkipsTheVersionButNeverTheWrite
 // (one check per vault, remembered until the policy changes); blobs a capture frees are unlinked after the content
 // lock is released (FUSE seal, createFile overwrite), never inside it.
 TEST_F(RecoveryVersionsTest, BacklogChecksAndBlobFreesStayOffTheHotPaths) {
-    const auto off = cloudVault(sync::model::RemotePolicy::Strategy::Sync, true, std::nullopt);
+    const auto off = cloudVault(sync::model::RemotePolicy::Strategy::Mirror, true, std::nullopt);
     const auto checksBefore = versions::counters().backlog_checks;
     for (int i = 0; i < 3; ++i) {
         write(off.engine, "/o" + std::to_string(i) + ".txt", "x");
@@ -616,7 +616,7 @@ TEST_F(RecoveryVersionsTest, ADeleteRacingASealKeepsTheGenerationTheRowDescribes
 // ---- the upstream backlog ----------------------------------------------------------------------------------------------
 
 TEST_F(RecoveryVersionsTest, AnOutageQueuesVersionsInOrderAndTheReplayKeepsIt) {
-    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
     write(c.engine, "/log.txt", "v1");
     ASSERT_TRUE(upload(c, "/log.txt"));
 
@@ -663,7 +663,7 @@ TEST_F(RecoveryVersionsTest, AnOutageQueuesVersionsInOrderAndTheReplayKeepsIt) {
 
 // A replay interrupted half way leaves the bucket's current object at one of the file's own earlier generations,
 // Vaulthalla's own write of its history. The next pass must finish the publication: before the fix it read that object
-// as a remote change, so `ask` recorded a spurious conflict and keep_remote / keep_newest (LastModified) downloaded the
+// as a remote change, so `ask` recorded a spurious conflict and keep_remote / auto (LastModified) downloaded the
 // stale generation over the live file. An already-synced file (g0 uploaded; g1 lands, g2 fails) and a new file (its
 // first upload replays g0, then g1 fails), with the remote index from the DB and from a full LIST (ETag, no hash).
 TEST_F(RecoveryVersionsTest, AnInterruptedReplayIsFinishedByTheNextPassUnderEveryPolicy) {
@@ -675,11 +675,11 @@ TEST_F(RecoveryVersionsTest, AnInterruptedReplayIsFinishedByTheNextPassUnderEver
         bool listed;    // the next pass lists the bucket instead of reading the index
     };
     for (const auto& [policy, fresh, listed] :
-         {Case{CP::Ask, false, false}, Case{CP::KeepNewest, true, false}, Case{CP::Ask, false, true},
+         {Case{CP::Ask, false, false}, Case{CP::Auto, true, false}, Case{CP::Ask, false, true},
           Case{CP::KeepRemote, true, false}, Case{CP::KeepRemote, true, true}, Case{CP::Ask, true, false}}) {
         SCOPED_TRACE(std::string(sync::model::to_string(policy)) + (fresh ? ", new file" : ", synced file") +
                      (listed ? ", listed" : ", indexed"));
-        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
         c.engine->remote_policy()->conflict_policy = policy;
         std::vector<std::string> expected;
         if (!fresh) {
@@ -731,7 +731,7 @@ TEST_F(RecoveryVersionsTest, TheUpstreamBacklogOfAKeyIsBoundedAndTheQuotaReaches
     };
 
     // keep_last 3: the backlog is the newest three; older ones were coalesced and pruned with their blobs.
-    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync, true, on(3));
+    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror, true, on(3));
     const auto coalescedBefore = versions::counters().coalesced;
     for (int i = 0; i < 10; ++i) write(c.engine, "/auto.txt", "save " + std::to_string(i));
     auto kept = versionsOf(c.engine, "/auto.txt");
@@ -744,7 +744,7 @@ TEST_F(RecoveryVersionsTest, TheUpstreamBacklogOfAKeyIsBoundedAndTheQuotaReaches
         << "three replays, then the current content";
 
     // No keep_last: the default cap; the coalesced versions stay as local versions, skipped, with the reason.
-    const auto d = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+    const auto d = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
     const auto writes = versions::kDefaultPendingCap + 8;
     for (unsigned i = 0; i < writes; ++i) write(d.engine, "/log.txt", "line " + std::to_string(i));
     kept = versionsOf(d.engine, "/log.txt");
@@ -771,7 +771,7 @@ TEST_F(RecoveryVersionsTest, TheUpstreamBacklogOfAKeyIsBoundedAndTheQuotaReaches
 // before its predecessors (and those were replayed on top of it later).
 TEST_F(RecoveryVersionsTest, KeepLocalResolutionAndRotationReplayTheBacklogFirst) {
     {
-        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
         c.engine->remote_policy()->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::Ask;
         write(c.engine, "/k.txt", "k0");
         ASSERT_EQ(planned(runPass(c), sync::model::ActionType::Upload), 1u);
@@ -789,7 +789,7 @@ TEST_F(RecoveryVersionsTest, KeepLocalResolutionAndRotationReplayTheBacklogFirst
         EXPECT_EQ(backlog::summary(c.engine->vault->id).pending_versions, 0u);
     }
     {
-        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
         write(c.engine, "/r.txt", "r1");
         ASSERT_TRUE(upload(c, "/r.txt"));
         write(c.engine, "/r.txt", "r2");
@@ -807,7 +807,7 @@ TEST_F(RecoveryVersionsTest, KeepLocalResolutionAndRotationReplayTheBacklogFirst
 TEST_F(RecoveryVersionsTest, AReplayedGenerationKeepsItsOwnKeyVersionAcrossARotation) {
     for (const bool encryptUpstream : {true, false}) {
         SCOPED_TRACE(encryptUpstream ? "encrypted upstream" : "plaintext upstream");
-        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync, encryptUpstream);
+        const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror, encryptUpstream);
         write(c.engine, "/rot.txt", "v1");
         ASSERT_TRUE(upload(c, "/rot.txt"));
         write(c.engine, "/rot.txt", "v2");                 // keeps v1 (old key, already upstream)
@@ -833,7 +833,7 @@ TEST_F(RecoveryVersionsTest, AReplayedGenerationKeepsItsOwnKeyVersionAcrossARota
 }
 
 TEST_F(RecoveryVersionsTest, ABucketWithoutHistorySkipsTheBacklog) {
-    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
     c.bucket->setVersioning(Versioning::Unversioned);
     setBucketVersioning(c, "unversioned", std::nullopt);
     write(c.engine, "/u.txt", "a");
@@ -847,7 +847,7 @@ TEST_F(RecoveryVersionsTest, ABucketWithoutHistorySkipsTheBacklog) {
     EXPECT_TRUE(versionsOf(c.engine, "/u.txt").at(1).blob_id) << "kept locally all the same";
 
     // Propagating (enabled, not settled yet) doesn't replay either; maintenance skips backlogs of unversioned buckets.
-    const auto p = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+    const auto p = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
     setBucketVersioning(p, "enabled", std::time(nullptr) + 600);
     EXPECT_FALSE(recovery::provider::bucketVersioningForVault(p.engine->vault->id).keepsHistory());
     write(p.engine, "/p.txt", "1");
@@ -862,8 +862,28 @@ TEST_F(RecoveryVersionsTest, ABucketWithoutHistorySkipsTheBacklog) {
 // object without replaying the backlog), or whose key is never written again, used to stay pending forever and keep
 // their blobs. Maintenance settles them: replayed into a bucket that keeps history (then deleted again, so the file
 // stays deleted), skipped 'orphaned' where there is no history to complete; rows of any other key are not touched.
+// Its bucket has readable names, so somebody else may write there: earlier versions never go over what they put.
+TEST_F(RecoveryVersionsTest, NoEarlierVersionGoesOverSomebodyElsesObject) {
+    using AT = sync::model::ActionType;
+    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
+    c.engine->remote_policy()->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::KeepLocal;
+    write(c.engine, "/i.txt", "g0");
+    ASSERT_EQ(planned(runPass(c), AT::Upload), 1u);
+    write(c.engine, "/i.txt", "g1");
+    write(c.engine, "/i.txt", "current");
+    (void)c.bucket->seed("i.txt", "theirs");
+    EXPECT_THROW((void)upload(c, "/i.txt", storage::Over{"the-one-before"}), sync::model::SyncStalled);
+    ASSERT_EQ(c.bucket->history("i.txt").size(), 2u) << "nothing was sent, no earlier version either";
+
+    // The next pass knows it is there, and what the vault's setting says is done.
+    (void)runPass(c);
+    (void)runPass(c);
+    EXPECT_EQ(readLocal(c.engine, "/i.txt"), "current");
+    EXPECT_EQ(c.bucket->history("i.txt").size(), 4u) << "g0, theirs, g1, current";
+}
+
 TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
-    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
     const auto vaultId = c.engine->vault->id;
     // Deletes the file and purges it upstream the way Local::removeTrashedFiles does (no replay first).
     const auto deleteAndPurge = [&](const std::string& path) {
@@ -883,8 +903,8 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
     };
 
     // o.txt: synced, then edited while the provider was down, then deleted and purged with the provider up. g1 and g2
-    // are pending (each retained when the next write replaced it); g3, retained by the delete, stays local (a sync
-    // vault's delete doesn't queue its last generation upstream).
+    // are pending (each retained when the next write replaced it), and so is g3, retained by the delete: the bucket follows
+    // the delete, and its history gets the file's last content before.
     write(c.engine, "/o.txt", "g0");
     ASSERT_EQ(planned(runPass(c), sync::model::ActionType::Upload), 1u);
     c.bucket->failNext(VersionedBucket::Op::Put, VersionedBucket::Failure::Transport, 1);
@@ -894,7 +914,7 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
     write(c.engine, "/o.txt", "g3");
     deleteAndPurge("/o.txt");
     ASSERT_EQ(history(c, "/o.txt"), (std::vector<std::string>{"g0", "<deleted>"}));
-    ASSERT_EQ(pendingOf("/o.txt"), 2u) << "g1 and g2 never reached the bucket";
+    ASSERT_EQ(pendingOf("/o.txt"), 3u) << "g1, g2 and g3 never reached the bucket";
 
     // never.txt: created, edited and deleted before any upload: the bucket never had its content (the purge's DELETE
     // only left a delete marker).
@@ -902,7 +922,7 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
     write(c.engine, "/never.txt", "n1");
     write(c.engine, "/never.txt", "n2");
     deleteAndPurge("/never.txt");
-    ASSERT_EQ(pendingOf("/never.txt"), 2u);
+    ASSERT_EQ(pendingOf("/never.txt"), 3u);
 
     // Keys a pass will still write or delete keep their rows: a live file, and a trashed file whose object is still
     // in the bucket (its upstream delete is pending).
@@ -929,25 +949,25 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
         if (g.upstream_key) {
             EXPECT_EQ(g.upstream_state, rq::UpstreamState::Sent) << g.id;
         }
-    EXPECT_EQ(history(c, "/o.txt"), (std::vector<std::string>{"g0", "<deleted>", "g1", "g2", "<deleted>"}));
+    EXPECT_EQ(history(c, "/o.txt"), (std::vector<std::string>{"g0", "<deleted>", "g1", "g2", "g3", "<deleted>"}));
     EXPECT_FALSE(c.bucket->current("o.txt")) << "never resurrected";
     EXPECT_FALSE(db::query::sync::RemoteObjectIndex::getFile(remoteOf(vaultId), "/o.txt"));
-    EXPECT_GE(report.backlog_replayed, 2u);
+    EXPECT_GE(report.backlog_replayed, 3u);
 
     // Never upstream: nothing to complete, nothing sent.
     EXPECT_EQ(pendingOf("/never.txt"), 0u);
     unsigned orphaned = 0;
     for (const auto& g : versionsOf(c.engine, "/never.txt"))
         orphaned += g.upstream_state == rq::UpstreamState::Skipped && g.upstream_error == std::optional<std::string>("orphaned");
-    EXPECT_EQ(orphaned, 2u);
+    EXPECT_EQ(orphaned, 3u);
     EXPECT_EQ(history(c, "/never.txt"), (std::vector<std::string>{"<deleted>"}));
-    EXPECT_GE(report.backlog_orphaned, 2u);
+    EXPECT_GE(report.backlog_orphaned, 3u);
 
     // Untouched: they are a pass's to replay.
     EXPECT_EQ(pendingOf("/live.txt"), liveBefore);
     EXPECT_EQ(pendingOf("/trashed.txt"), trashedBefore);
     const auto requests = c.bucket->counters();
-    EXPECT_EQ(requests.put, 2u) << "g1 and g2 only";
+    EXPECT_EQ(requests.put, 3u) << "g1, g2 and g3 only";
     EXPECT_EQ(requests.del, 1u);
     EXPECT_EQ(requests.head, 1u) << "the absence check of o.txt";
 
@@ -966,7 +986,7 @@ TEST_F(RecoveryVersionsTest, MaintenanceSettlesTheBacklogOfADeletedFile) {
 
 TEST_F(RecoveryVersionsTest, MaintenanceSkipsTheOrphanedBacklogOfABucketWithoutHistoryAndWaitsWhileItPropagates) {
     // Propagating (enabled, not settled): nothing yet, no request.
-    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
     write(c.engine, "/p.txt", "p0");
     ASSERT_TRUE(upload(c, "/p.txt"));
     c.bucket->failNext(VersionedBucket::Op::Put, VersionedBucket::Failure::Transport, 1);
@@ -1023,7 +1043,7 @@ TEST_F(RecoveryVersionsTest, SmartCacheReleasesBodiesTheProviderHoldsAndKeepsThe
 }
 
 TEST_F(RecoveryVersionsTest, ThePriceEstimateCountsTheReplays) {
-    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Sync);
+    const auto c = cloudVault(sync::model::RemotePolicy::Strategy::Mirror);
     write(c.engine, "/e.txt", "e1");
     ASSERT_TRUE(upload(c, "/e.txt"));
     write(c.engine, "/e.txt", "e2");

@@ -12,7 +12,7 @@ import { notify } from '@/components/ui/Toast'
 import { QueryState, EmptyState } from '@/components/ui/State'
 import { CopyIcon, EllipsisIcon, ArrowsRotateIcon, BanIcon, LinkIcon, CheckIcon } from '@/components/ui/icons'
 import { formatDate, formatInt, formatRelative } from '@/lib/format'
-import { describeOps, publicUrl, shareState, shareStateTone } from '@/features/shares/shareMeta'
+import { describeLink, publicUrl, shareState, shareStateTone } from '@/features/shares/shareMeta'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
 import { cn } from '@/util/cn'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
@@ -98,7 +98,7 @@ export const ShareLinkRow = ({ share, vaultName, onUrl }: { share: ShareLink; va
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 truncate font-medium text-fg">{share.public_label || share.name || share.root_path}</span>
           <Badge tone={shareStateTone[state]}>{state}</Badge>
-          <Badge tone="neutral">{describeOps(share.allowed_ops)}</Badge>
+          <Badge tone="neutral">{describeLink(share)}</Badge>
           {share.access_mode === 'email_validated' ? <Badge tone="info">email verified</Badge> : null}
         </div>
         <div className="mt-1 truncate text-xs text-fg-subtle">

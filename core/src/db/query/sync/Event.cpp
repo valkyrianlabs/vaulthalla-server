@@ -206,6 +206,23 @@ std::optional<std::time_t> Event::lastSuccess(const ::vh::vault::model::RemoteRe
     });
 }
 
+Event::BucketChanges Event::bucketChanges(const ::vh::vault::model::RemoteRef remote, const std::chrono::days within) {
+    return Transactions::exec("SyncQueries::bucketChanges", [&](pqxx::work& txn) {
+        const auto r = txn.exec("SELECT COALESCE(SUM(bucket_put_back), 0), COALESCE(SUM(bucket_followed), 0), "
+                                "       EXTRACT(EPOCH FROM MAX(timestamp_begin) "
+                                "           FILTER (WHERE bucket_put_back > 0 OR bucket_followed > 0))::bigint, "
+                                "       COALESCE((SELECT l.bucket_held FROM sync_event l WHERE l.vault_id = $1 "
+                                "           AND l.remote_id = $2 AND l.status IN ('success', 'stalled') "
+                                "           ORDER BY l.timestamp_begin DESC LIMIT 1), 0) "
+                                "FROM sync_event WHERE vault_id = $1 AND remote_id = $2 "
+                                "AND timestamp_begin > CURRENT_TIMESTAMP - make_interval(days => $3)",
+                                pqxx::params{remote.vault_id, remote.id, static_cast<int>(within.count())}).one_row();
+        return BucketChanges{.days = static_cast<uint32_t>(within.count()), .put_back = r[0].as<uint64_t>(),
+                             .followed = r[1].as<uint64_t>(), .last_at = r[2].as<std::optional<std::time_t>>(),
+                             .held = r[3].as<uint64_t>()};
+    });
+}
+
 void Event::heartbeat(const EventPtr& event) {
     requireRecordedEvent(event);
     Transactions::exec("SyncQueries::heartbeat", [&](pqxx::work& txn) {

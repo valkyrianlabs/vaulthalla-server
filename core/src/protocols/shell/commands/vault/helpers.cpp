@@ -218,6 +218,9 @@ ops::vaults::SyncPatch syncPatchFromOptions(const CommandCall& call) {
             patch.interval = db::encoding::parseSyncInterval(*v);
         if (const auto v = optVal(call, std::vector<std::string>{"max-remote-index-age", "remote-index-age"}))
             patch.max_remote_index_age = sync::model::remoteIndexAgeFromString(*v);
+        if (const auto v = optVal(call, "list-every"))
+            patch.list_every = *v == "auto" ? std::optional<std::chrono::seconds>{}
+                               : *v == "0" ? std::chrono::seconds(0) : db::encoding::parseSyncInterval(*v);
     } catch (const ops::Error&) {
         throw;
     } catch (const std::exception& e) {

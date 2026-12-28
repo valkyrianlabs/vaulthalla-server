@@ -310,13 +310,15 @@ TEST_F(BucketCapabilityDbTest, AnOpaqueVaultOnABackblazeLikeBucketPublishesAndAR
         EXPECT_EQ(state.own_epoch, 1u);
         EXPECT_FALSE(state.base_version_id) << "a first root has no base";
 
-        // Every later publish: the changed segments (none here), one root PUT and one ListObjectVersions.
+        // Every later publish: the changed segments (none here), one root PUT and one ListObjectVersions. The HEAD says that the last
+        // root is still there (storage::Remote::requireRoot); a provider with conditions checks that with the PUT.
         bucket->resetCounters();
         cloud->onlyRemote().publishRemoteIndexManifestWithRetry();
         auto c = bucket->counters();
         EXPECT_EQ(c.put, 1u);
         EXPECT_EQ(c.list, 1u);
-        EXPECT_EQ(c.get + c.head + c.del, 0u);
+        EXPECT_EQ(c.head, 1u);
+        EXPECT_EQ(c.get + c.del, 0u);
         const auto second = db::query::sync::Manifest::state(remoteOf(v->id));
         EXPECT_EQ(second.epoch, 2u);
         EXPECT_EQ(second.base_version_id, state.root_version_id);

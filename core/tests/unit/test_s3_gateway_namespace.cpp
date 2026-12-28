@@ -490,7 +490,7 @@ TEST_F(S3GatewayNamespaceDbTest, AnOpaqueVaultIsListedByItsFilesNeverByObjectNam
 // ── an S3 vault whose provider keys are paths ──────────────────────────────────────────────────────────────────
 
 TEST_F(S3GatewayNamespaceDbTest, AnObjectOnlyTheProviderHasIsStillListedWhereKeysArePaths) {
-    const auto c = cloudBucket(false, Strategy::Sync);
+    const auto c = cloudBucket(false, Strategy::Mirror);
     const auto& b = c.bucket;
     ASSERT_FALSE(c.vault.engine->opaqueLayout());
 

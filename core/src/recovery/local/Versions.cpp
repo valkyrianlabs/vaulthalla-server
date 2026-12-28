@@ -62,13 +62,11 @@ std::string vaultPathOf(const fs::model::File& f) {
     return p;
 }
 
-// A delete reaches the bucket only when the vault's sync policy removes remote leftovers (mirror + keep_local);
-// otherwise the object stays (or is fetched back) and there is nothing to keep in order upstream.
+// A delete reaches every bucket once the file has left the trash (.claude/context/bucket-rule.md).
 bool deletePropagatesUpstream(const storage::Engine& engine) {
     const auto* cloud = dynamic_cast<const storage::CloudEngine*>(&engine);
     if (!cloud) return false;
-    const auto policy = cloud->remote_policy();
-    return policy && policy->deleteRemoteLeftovers();
+    return cloud->remote_policy() != nullptr;
 }
 
 }

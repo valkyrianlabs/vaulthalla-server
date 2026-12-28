@@ -967,6 +967,22 @@ struct convert<VaultsOpaqueConfig> {
 };
 
 template<>
+struct convert<VaultsSmartVersioningConfig> {
+    static Node encode(const VaultsSmartVersioningConfig& rhs) {
+        Node node;
+        node["limit_gb"] = rhs.limit_gb;
+        return node;
+    }
+
+    static bool decode(const Node& node, VaultsSmartVersioningConfig& rhs) {
+        if (!node.IsMap()) return false;
+        rhs.limit_gb = node["limit_gb"].as<double>(rhs.limit_gb);
+        requireSmartVersioningLimit(rhs.limit_gb);
+        return true;
+    }
+};
+
+template<>
 struct convert<VaultsConfig> {
     static Node encode(const VaultsConfig& rhs) {
         Node node;
@@ -978,6 +994,7 @@ struct convert<VaultsConfig> {
         node["remote_attach"] = rhs.remote_attach;
         node["read_grants"] = rhs.read_grants;
         node["opaque"] = rhs.opaque;
+        node["smart_versioning"] = rhs.smart_versioning;
         return node;
     }
 
@@ -994,6 +1011,8 @@ struct convert<VaultsConfig> {
             YAML::convert<VaultsRemoteAttachConfig>::decode(node["remote_attach"], rhs.remote_attach);
         if (node["read_grants"]) YAML::convert<VaultsReadGrantsConfig>::decode(node["read_grants"], rhs.read_grants);
         if (node["opaque"]) YAML::convert<VaultsOpaqueConfig>::decode(node["opaque"], rhs.opaque);
+        if (node["smart_versioning"])
+            YAML::convert<VaultsSmartVersioningConfig>::decode(node["smart_versioning"], rhs.smart_versioning);
         return true;
     }
 };

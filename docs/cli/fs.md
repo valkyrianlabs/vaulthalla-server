@@ -28,6 +28,7 @@ vh fs tier clear|show <vault> <path> [--owner <user>]
 vh fs tier apply <vault> <path> [--yes] [--owner <user>]
 vh fs keep set <vault> <path> [--off] [--yes] [--owner <user>]
 vh fs keep clear|show <vault> <path> [--owner <user>]
+vh fs store <vault> [<path> [disk|cloud]] [--archived-ok] [--yes] [--owner <user>]
 vh fs free <vault> <path> [--archived-ok --confirm <vault>] [--yes] [--owner <user>]
 ```
 
@@ -42,7 +43,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | Code | Meaning |
 | --- | --- |
 | `0` | Done. |
-| `1` | `rm`: a folder that isn't empty, without `--recursive`. `restore`, `tier apply`, `keep set`: a request failed or was refused. `keep set`: it doesn't fit. `free`: it stopped early, or the file has to stay. |
+| `1` | `rm`: a folder that isn't empty, without `--recursive`. `restore`, `tier apply`, `keep set`, `store`: a request failed or was refused. `keep set`, `store`: it doesn't fit. `free`: it stopped early, or the file has to stay. |
 | `64` | Invalid arguments. |
 | `65` | A damaged or incomplete transfer. |
 | `66` | No such file (local or, where you can read, in the vault). |
@@ -69,6 +70,7 @@ that you can see, "permission denied" otherwise, the same as for a path that doe
 | `restore` | `<vault> <path>` |  | write | Make archived files readable again: report what is archived at the path, and request its restore with `--yes`. |
 | `tier` |  |  |  | Storage tiers by directory: keep part of an S3 vault in another storage class than the rest. |
 | `keep` |  |  |  | Choose what of an S3 vault always stays on this server's disk. |
+| `store` | `<vault> <path> <where>` |  | destructive | Choose how a file or folder at the top of a hybrid vault is stored: on disk or in the cloud. |
 | `free` | `<vault> <path>` |  | destructive | Delete the copies of a file, or of a folder's files, from this server's disk once it is proven that the vault's buckets can give them back. |
 
 ## `vh fs ls`
@@ -260,9 +262,10 @@ files ([restore](#vh-fs-restore) them first) and files over 5 GiB, which the pro
 | --- | --- | --- | --- | --- |
 | `set` | `<vault> <path>` |  | write | Keep a file, or everything in a folder, on this server's disk, whatever the vault's local limit says. |
 | `clear` | `<vault> <path>` |  | write | Remove a file's or folder's own setting: the next one above it holds again, and without one its files may be freed. |
-| `show` | `<vault> <path>` |  | read | Show whether a path is kept on this server's disk, by which setting, and how much of it is there now. |
+| `show` | `<vault> <path>` |  | read | Show whether a path is kept on this server's disk, by which setting, and how much of it is there now; in a hybrid vault, how it is stored. |
 
-These choose what of an S3 vault always stays on **this server's** disk. What Vaulthalla Desktop keeps downloaded on a Mac
+These choose what of a `cache` vault always stays on **this server's** disk. In a hybrid vault,
+[`vh fs store`](#vh-fs-store) does that. What Vaulthalla Desktop keeps downloaded on a Mac
 is set in Finder and has nothing to do with it. How keeping, freeing and the limit work together is in
 [What stays on this server's disk](/vaults/s3-r2-vaults#what-stays-on-this-servers-disk).
 
@@ -304,6 +307,32 @@ this server's records and sends no request.
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+## `vh fs store`
+
+::usage[vh fs store <vault> <path> <where> [--owner id|name] [--yes] [--archived-ok]]
+
+Chooses how a file or folder at the top of a [hybrid vault](/vaults/s3-r2-vaults#hybrid-vaults) is stored. Everything in a folder
+is stored as the folder is.
+
+- `vh fs store <vault>` lists everything at the top: how it is stored, and how much of it is on this server now.
+- `vh fs store <vault> <path>` shows one file or folder, and why files that are to leave are still here.
+- `vh fs store <vault> <path> cloud` shows what storing it in the cloud means: how much leaves this server, where the only copies
+  will be, and what reading them back costs. With `--yes` it does it. If the bucket archives the files, it asks for
+  `--archived-ok`. The command deletes nothing itself: files leave once every bucket is proven to have them.
+- `vh fs store <vault> <path> disk` downloads what isn't here, after showing the size, the price and the room there is. With
+  `--yes` it does it, for up to five minutes per run; run it again for the rest.
+- With the path `/` it sets how files and folders that are added at the top later are stored. What is there stays as it is.
+
+Needs the permission to edit the vault, and the vault's sync trigger permission to download. For [agents](/cli/agents) it counts
+as destructive, like `vh fs free`.
+
+::docs-table[vh fs store]{kind="options" from="cli:fs store" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` |  | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--yes` |  | `flag` |  | Set it; without it a command that would remove files from this server or download any only reports. |
+| `--archived-ok` |  | `flag` |  | Store it in the cloud though the bucket archives it, so that opening a file takes a paid restore that lasts hours. |
 
 ## `vh fs free`
 

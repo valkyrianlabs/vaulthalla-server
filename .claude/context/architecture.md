@@ -1871,7 +1871,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `enforceLimit` runs at the end of a maintenance pass (`sync::Cloud`), least recently used first (`file_local_use`, by
   `noteUse` in `openPlaintextReader` and the working copies). "Open" there is a working copy or a read stream
   (`WorkingCopies::isOpen || isStreaming`). Settings: `local_pin`, the nearest at or above a path
-  (`Pins`). Only `cache` + `opaque_v1`, no mirror or open opaque copy, local versioning off. Surfaces: `ops::fs::local`
+  (`Pins`); in a hybrid vault the top-level entry's. Only `opaque_v1`, no mirror or open opaque copy, local versioning off; in a
+  vault that isn't `cache` only what is stored in the cloud goes (`cloudRefusal`). Surfaces: `ops::fs::local`
   (`vh fs keep|free`, ws `fs.keep.*`, `fs.free`, `fs.local.*`), `ops::vaults::update` `local_limit`. Downloading and freeing
   are runs of `ops::fs::local::Jobs` (`FsLocalJobs.hpp`, the runtime service `LocalSpaceJobs`), one per vault: `vh` waits for
   its own, a ws request gets a job to ask about. A run holds no engine: every change of a vault's settings replaces it, so
@@ -1880,6 +1881,15 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `CloudEngine::presence` and the HEAD header `X-Vaulthalla-On-Server` say whether a read would download first;
   `storage::FetchRefused` why it can't (HTTP 507 `fetch_no_space`, 503 `fetch_budget`). A rename of a file without local
   bytes moves the row alone (`Filesystem::handleRename`), only under `opaque_v1`. Tests: `test_local_space.cpp`.
+- **Stored in the cloud only** (hybrid vaults, migration 211; `.claude/context/hybrid-vaults.md`): `vault::local_space::Mover`
+  (`vault/LocalSpaceMover.hpp`, the runtime service) is the only automatic caller besides the limit. It is woken by a pass, by
+  `Cloud::recordFinished` in the middle of one (uploads that are done are recorded and the manifest published while others
+  still go up) and by the setting itself; `ByHand` makes it wait for a person's run. Whatever plans or purges must treat a live
+  file without local bytes as "in the bucket": `Planner::isOnlyInTheBucket`. An object that vanished goes to `file_lost`
+  (`LocalSpace::recordLost`) and health. `RemoteObjectIndex::replaceFromListObjects` keeps the generation, content hash and key
+  version of an object whose ETag is unchanged: without them the next manifest names no generation, and `Decider` finds every
+  file `not_published`. `fs.store.set`, `store`/`leaving` in listings; `kept` stays absent outside `cache`, which is
+  what older Desktops go by. Tests: `test_hybrid_vaults.cpp`.
 - **Rotation with several remotes** (`sync/rotation/Runtime.cpp`; design "Key rotation"): a file's new generation goes to
   the first remote of `CloudEngine::storeOrder` before the row moves (`storeObject`), the others get it as something they
   lack. The rotation stays in progress while `vault::remotes::olderKeyUse` names any remote, whatever its state (index rows,
@@ -2099,6 +2109,23 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   service is to call `remote_access::set` with `system:<service>`). Status: `vault.remote.status` `access`; health
   `vault_remote_restricted` / `vault_remote_unavailable` (degraded). A detach deletes the row (`forget`). Tests
   `RemoteAccess*` (`test_remote_access.cpp`).
+- **A bucket that is ahead of this server** (`storage/BucketAhead.hpp`, `design/sync/restored-server.md`, migration 212
+  `remote_ahead`). A manifest root that names this node and vault and that the server doesn't remember publishing
+  (`OwnUnexplained`): the server was restored from an older backup, or a copy of its database runs elsewhere. Found by
+  `Service::applyRemote` / `bucketAhead`, which `storage::Remote` asks once per start before anything is written
+  (`requireKnownState` at the start of a pass, before the trash purge; `requireWrite` for every other write). While it waits
+  the access gate holds the remote read-only (`remote_access::hold`, in memory from the row; it can only tighten the mode an
+  operator set). Proven to be this server's own (`vault_manifest/PublishedRoots.hpp`: a list beside the logs, outside the
+  database and the documented backup, whose last sent root is the bucket's), it is accepted at once and the same pass goes on.
+  Otherwise passes stall with `bucket_ahead` and one answer covers the server: `ops::vault_remote::catchUpAll` (`vh vault
+  remote catch-up all`, ws `vault.remote.catch_up_all`, console Health › Storage `RestoredServer.tsx`; `catchUp` for one
+  vault). A decision is bound to one root hash (`accepted_at`); the next pass applies it like another
+  writer's (deletions wait in the trash, `trash.md`), and two-sided content changes stay conflicts
+  whatever the policy until none is open (`taken_at`, `Cloud::mergingAhead`). A bucket that changes meanwhile sets
+  `moved_at`, voids the decision and needs `other_server_off`. Vaults with readable names have no such check (the design says how the general rule recognises the server's own content).
+  A root sealed with a newer key than this server has (a backup from before a key rotation) is held the same way until the
+  key is imported (`Service::look`, `noteSealed`).
+  Tests `RestoredServerDb` (`test_restored_server.cpp`).
 - **Local-vault recovery envelopes** (attach-remote open question 2): `vault::envelopes::storeFor(vaultId)` returns a
   database-backed `ObjectStore` for a local vault (bytes in `vault_key_envelope.envelope`, written in the transaction
   that records the envelope; `KeyEnvelope::envelope`), so `ops::recovery_recipients::add`, rotation, salvage and

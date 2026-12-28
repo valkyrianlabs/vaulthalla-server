@@ -867,7 +867,7 @@ TEST_F(OpaquePublisherDbTest, AVaultWhoseFilesLiveOnlyInItsBucketIsRefusedAndNot
         EXPECT_EQ(e.code, std::string(vh::mirror::opaque::chain::kBucketOnlyFiles));
     }
     // The sync and mirror strategies keep the files here: publishable.
-    sql("UPDATE rsync SET strategy = 'sync' WHERE sync_id IN (SELECT id FROM sync WHERE vault_id = " + id + ")");
+    sql("UPDATE rsync SET strategy = 'mirror' WHERE sync_id IN (SELECT id FROM sync WHERE vault_id = " + id + ")");
     EXPECT_EQ(sync(h).state.state, "current");
     sql("DELETE FROM rsync WHERE sync_id IN (SELECT id FROM sync WHERE vault_id = " + id + ")");
     sql("UPDATE vault SET type = 'local' WHERE id = " + id);

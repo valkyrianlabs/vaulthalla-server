@@ -3,24 +3,31 @@
 #include "crypto/SecretKey.hpp"
 #include "crypto/id/ObjectUid.hpp"
 #include "db/Transactions.hpp"
+#include "db/encoding/u8.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/fs/DirectoryTier.hpp"
+#include "db/query/fs/File.hpp"
 #include "db/query/fs/Trash.hpp"
 #include "db/query/recovery/Policy.hpp"
+#include "db/query/sync/BucketRule.hpp"
+#include "db/query/sync/Conflict.hpp"
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/upstream/WriteIntent.hpp"
+#include "db/query/vault/RecoveryGrants.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
 #include "log/Registry.hpp"
 #include "recovery/Model.hpp"
 #include "runtime/Deps.hpp"
+#include "storage/BucketAhead.hpp"
 #include "storage/BucketCapability.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ObjectHeaders.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/ETagProof.hpp"
 #include "storage/s3/ManifestStore.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "sync/events/Subscriptions.hpp"
@@ -33,13 +40,17 @@
 #include "vault/model/S3Vault.hpp"
 
 #include <fmt/format.h>
+#include <vl/keykit/kev1.hpp>
 #include <vl/vaultfmt/ObjectKeys.hpp>
+#include <vl/vaultfmt/manifest/Objects.hpp>
 #include <vl/vaultfmt/manifest/Reader.hpp>
 #include <vl/vaultfmt/manifest/Store.hpp>
 
 #include <algorithm>
 #include <ctime>
 #include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace vh::storage {
 
@@ -62,6 +73,7 @@ Remote::Remote(const CloudEngine& engine, const std::size_t position, std::share
     applyLayout();
     remote_access::refresh(ref());        // the access gate as the database says (storage/RemoteAccess.hpp)
     remote_access::follow(ref(), state());
+    bucket_ahead::refresh(ref());
 }
 
 Remote::~Remote() = default;
@@ -100,7 +112,45 @@ bool Remote::allowsReads() const { return remote_access::allowsReads(remote_acce
 
 bool Remote::allowsWrites() const { return remote_access::allowsWrites(remote_access::mode(ref())); }
 
-void Remote::requireWrite(const std::string_view operation) const { remote_access::requireWrite(ref(), operation); }
+void Remote::requireWrite(const std::string_view operation) const {
+    remote_access::requireWrite(ref(), operation);
+    // Only a manifest says whose state a bucket holds, and a vault without a uid has none yet.
+    if (stateKnown_.load() || !usesManifestV2() || !engine_.vault->uid || !controller_ || !engine_.encryptionManager) return;
+    try {
+        if (manifestV2()->bucketAhead()) remote_access::requireWrite(ref(), operation);   // held now: refused
+    } catch (const vl::vaultfmt::manifest::ChainRejected&) {
+        // A root the chain rules refuse is the pass's to stop on; it isn't this server's own.
+    } catch (const s3::RootGone&) {
+        // So is a missing one (sync::Cloud::lookAtEncryptedBucket), and no publish writes a new one before that.
+    }
+    stateKnown_ = true;
+}
+
+void Remote::requireKnownState(const bool apply) const {
+    if (stateKnown_.load() || !usesManifestV2()) return;
+    try {
+        if (apply) (void)refreshRemoteIndexFromManifestIfChanged();
+        else requireWrite("sync");
+        stateKnown_ = true;
+    } catch (const remote_access::Restricted& e) {
+        throw sync::model::SyncStalled(std::string(bucket_ahead::kStop) + ": " + e.what());
+    } catch (const sync::model::SyncStalled&) {
+        throw;
+    } catch (const s3::RequestBudgetExceeded&) {
+        throw;
+    } catch (const std::exception& e) {
+        log::Registry::cloud()->debug("[CloudStorageEngine] Vault {}: the bucket's state was not checked yet: {}", vaultId(),
+                                      e.what());
+    }
+}
+
+std::optional<vh::sync::vault_manifest::AheadReport> Remote::previewAhead() const {
+    if (!usesManifestV2()) return std::nullopt;
+    auto report = manifestV2()->previewAhead();
+    stateKnown_ = !report;
+    if (!report) bucket_ahead::settleWaiting(ref());
+    return report;
+}
 
 void Remote::resolveStorageTier() {
     storageTier_.reset();
@@ -215,12 +265,53 @@ std::shared_ptr<vh::sync::vault_manifest::Service> Remote::manifestV2() const {
     std::scoped_lock lock(manifestV2Mutex_);
     if (!manifestV2_ || manifestV2Mode_ != mode) {
         if (!vault->uid) throw std::runtime_error("an opaque_v1 vault without a uid can't publish its manifest");
-        manifestV2_ = std::make_shared<vh::sync::vault_manifest::Service>(
-            ref(), *vault->uid, std::make_shared<vh::storage::s3::ManifestStore>(controller_, mode),
-            engine_.encryptionManager);
+        manifestStore_ = std::make_shared<s3::ManifestStore>(controller_, mode);
+        manifestStore_->watchRoot({.beforeWriting = [this](auto& store) { requireRoot(store); },
+                                   .missing = [this] {
+                                       if (rootExpected()) throw s3::RootGone("the bucket's manifest root is gone");
+                                   }});
+        manifestV2_ = std::make_shared<vh::sync::vault_manifest::Service>(ref(), *vault->uid, manifestStore_,
+                                                                          engine_.encryptionManager);
         manifestV2Mode_ = mode;
     }
     return manifestV2_;
+}
+
+void Remote::requireRoot(s3::ManifestStore& store) const {
+    namespace mf = vl::vaultfmt::manifest;
+    if (rootMayBeWritten_) return;
+    const auto known = db::query::sync::Manifest::state(ref());
+    if (!known.root_sha256) return;   // the vault's first
+    const auto read = store.rootRead();
+    if (!read && known.etag && store.headEtag(std::string(mf::kRootKey)) == known.etag) return;
+    const auto root = read ? *read : store.get(std::string(mf::kRootKey), std::nullopt);
+    if (!root && !known.etag) return;   // it starts over
+    if (root) try {
+            (void)mf::openRoot(root->bytes, *engine_.vault->uid, vh::sync::vault_manifest::keyLookupOf(engine_.encryptionManager));
+            return;
+        } catch (const vl::vaultfmt::vhf1::Error&) {
+        } catch (const mf::FormatError&) {
+        }
+    throw s3::RootGone("the bucket's manifest root is gone");
+}
+
+bool Remote::rootExpected() const {
+    if (rootMayBeWritten_) return false;
+    const auto known = db::query::sync::Manifest::state(ref());
+    return known.root_sha256 && known.etag;
+}
+
+bool Remote::manifestIsAnothers() const {
+    return manifestV2()->noRoot() && headObjectKeyStrict(std::string(vl::vaultfmt::manifest::kRootKey));
+}
+
+void Remote::writeRootAgain() const {
+    std::vector<std::string> envelopes;
+    for (const auto& o : [&] { (void)manifestV2(); return manifestStore_->list(std::string(vl::keykit::kev1::kObjectPrefix)); }())
+        envelopes.push_back(o.key.substr(vl::keykit::kev1::kObjectPrefix.size()));
+    db::query::vault::RecoveryGrants::keepStored(ref(), envelopes);
+    letRootBeWritten();
+    requestManifestPublish();
 }
 
 vl::vaultfmt::manifest::Content Remote::loadManifestFromBucket() const {
@@ -241,11 +332,29 @@ vl::vaultfmt::manifest::Content Remote::loadManifestFromBucket() const {
         .content;
 }
 
+void Remote::stalledOn(const vh::sync::vault_manifest::ApplyStopped& e) const {
+    if (std::string_view(e.code()) == bucket_ahead::kStop) stateKnown_ = false;   // every pass looks again
+    throw sync::model::SyncStalled(std::string(e.code()) + ": " + e.what());
+}
+
 void Remote::publishManifestV2(const bool onlyIfChanged) const {
+    if (db::query::sync::BucketRule::bucket(ref()).stopped_at) return;   // it isn't the vault's any more
     try {
-        if (onlyIfChanged) (void)manifestV2()->publishIfChanged();
-        else (void)manifestV2()->publish();
+        const auto manifest = manifestV2();
+        manifestStore_->publishBegins();
+        if (onlyIfChanged) (void)manifest->publishIfChanged();
+        else (void)manifest->publish();
         remoteIndexPublishPending_ = false;
+        if (rootMayBeWritten_.exchange(false)) try {   // a chain that goes on doesn't write the hint again
+                const auto hint = vl::vaultfmt::manifest::layoutHint(*engine_.vault->uid);
+                (void)manifestStore_->putOnce(std::string(vl::vaultfmt::manifest::kLayoutKey), {hint.begin(), hint.end()});
+            } catch (const vl::vaultfmt::manifest::PreconditionFailed&) {
+            }
+    } catch (const s3::RootGone&) {
+        remoteIndexPublishPending_ = true;
+        log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the bucket's manifest root is gone; nothing is written before "
+                                     "the next pass has looked at the bucket", vaultId());
+        return;
     } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
         throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what());
     } catch (const vl::vaultfmt::manifest::PublishConflict& e) {
@@ -268,7 +377,7 @@ void Remote::publishManifestV2(const bool onlyIfChanged) const {
         // Nothing was written; recorded and alerted once by the service. The vault waits for this server's upgrade.
         throw sync::model::SyncStalled(std::string(vh::sync::vault_manifest::kWriterFloorStop) + ": " + e.what());
     } catch (const vh::sync::vault_manifest::ApplyStopped& e) {
-        throw sync::model::SyncStalled(std::string("manifest_apply_stopped: ") + e.what());
+        stalledOn(e);
     }
     try {
         (void)manifestV2()->collectSharedOrphans(std::time(nullptr));
@@ -284,23 +393,37 @@ void Remote::publishManifestV2(const bool onlyIfChanged) const {
     }
 }
 
-bool Remote::refreshRemoteIndexFromManifestIfChanged() const {
+bool Remote::refreshRemoteIndexFromManifestIfChanged(const bool passBegins) const {
     using namespace object_headers;
     if (usesManifestV2()) {
         // The v2 manifest is verified (chain rules, operator alert on rollback or fork) and, when another writer's
         // root is the head, applied to the database (design/sync/manifest-applier.md): its index rows are written
         // there, so the pass reads its index as before (never the path-keyed manifest load below).
+        const auto known = db::query::sync::Manifest::state(ref());
+        manifestSeen_ = manifestGone_ = false;
+        manifestStartsOver_ = known.root_sha256 && !known.etag;
         try {
-            (void)manifestV2()->applyRemote();
+            const auto manifest = manifestV2();
+            (void)manifest->applyRemote();
+            manifestGone_ = known.root_sha256 && manifest->noRoot();
+            manifestSeen_ = known.root_sha256 && !manifestGone_;
+        } catch (const s3::RootGone&) {
+            manifestGone_ = true;
         } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
             throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what());
         } catch (const vh::sync::vault_manifest::ApplyStopped& e) {
-            throw sync::model::SyncStalled(std::string("manifest_apply_stopped: ") + e.what());
+            stalledOn(e);
         }
         return false;
     }
     const std::string manifestKey = sync::model::remote_manifest::INDEX_V1_KEY;
+    s3::Controller::resetLastHeadOutcome();
     const auto head = controller_->getHeadObject(manifestKey);
+    const auto localEtag = db::query::sync::RemoteObjectIndex::getManifestETag(ref(), manifestKey);
+    const auto answer = s3::Controller::lastHeadOutcome();
+    manifestSeen_ = head.has_value();
+    manifestGone_ = !head && localEtag && answer.performed && answer.transport_ok && answer.http_status == 404;
+    if (head) noteClock(*head);
     if (!head) {
         // Expected on a vault's first pass (nothing published yet); an outage reads the same and is logged by the HEAD.
         log::Registry::cloud()->debug("[CloudStorageEngine] No remote index manifest for vault {}", vaultId());
@@ -308,7 +431,6 @@ bool Remote::refreshRemoteIndexFromManifestIfChanged() const {
     }
 
     const auto remoteEtag = header_value(*head, "ETag");
-    const auto localEtag = db::query::sync::RemoteObjectIndex::getManifestETag(ref(), manifestKey);
     if (remoteEtag && localEtag && *remoteEtag == *localEtag &&
         db::query::sync::RemoteObjectIndex::count(ref()) > 0) {
         db::query::sync::RemoteObjectIndex::upsertManifestETag(ref(), manifestKey, remoteEtag);
@@ -320,6 +442,7 @@ bool Remote::refreshRemoteIndexFromManifestIfChanged() const {
     const std::string manifest(buffer.begin(), buffer.end());
     const auto metadata = sync::model::remote_manifest::inspectIndexV1Metadata(manifest, vaultId());
     const auto files = sync::model::remote_manifest::parseIndexV1(manifest, vaultId());
+    if (passBegins && localEtag) notePublishedSince(files);   // later the pass is ahead of the manifest itself
     db::query::sync::RemoteObjectIndex::replaceFromManifest(ref(), files);
     remoteIndexPublishPending_ = false;   // the index is the manifest's again
     db::query::sync::RemoteObjectIndex::upsertManifestState(
@@ -332,8 +455,35 @@ bool Remote::refreshRemoteIndexFromManifestIfChanged() const {
     return true;
 }
 
+void Remote::notePublishedSince(const std::vector<std::shared_ptr<vh::fs::model::File>>& files) const {
+    using Rule = db::query::sync::BucketRule;
+    std::unordered_map<std::string, const vh::fs::model::File*> there;
+    for (const auto& f : files) there.emplace(db::encoding::to_utf8_string(vh::fs::model::makeAbsolute(f->path).u8string()), f.get());
+    std::vector<std::pair<std::string, std::string>> later;
+    std::vector<std::string> gone;
+    std::unordered_set<std::string> known;
+    for (const auto& [_, base] : db::query::sync::Conflict::baselines(ref())) {
+        if (!base.object_key || !base.remote_etag) continue;
+        known.insert(*base.object_key);
+        const auto it = there.find(*base.object_key);
+        if (it == there.end()) gone.push_back(*base.object_key);
+        else if (it->second->remote_etag && s3::etag::unquoted(*it->second->remote_etag) != s3::etag::unquoted(*base.remote_etag))
+            later.emplace_back(*base.object_key, *it->second->remote_etag);
+    }
+    for (const auto& f : db::query::fs::File::listFilesInDir(vaultId())) {   // files this database never saw in the bucket
+        const auto key = db::encoding::to_utf8_string(vh::fs::model::makeAbsolute(f->path).u8string());
+        if (const auto it = there.find(key); it != there.end() && !known.contains(key) && it->second->remote_etag)
+            later.emplace_back(key, *it->second->remote_etag);
+    }
+    if (later.empty() && gone.empty()) return;
+    log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the bucket's index is newer than this database: this server put {} "
+                                 "object(s) there and deleted {} later than the database knows", vaultId(), later.size(), gone.size());
+    Rule::published(ref(), later, gone);
+}
+
 void Remote::publishRemoteIndexManifest(const std::optional<std::string>& expectedETag) const {
     using namespace object_headers;
+    if (usesManifestV2() && db::query::sync::BucketRule::bucket(ref()).stopped_at) return;   // not even asked
     requireWrite("manifest publish");
     if (usesManifestV2()) {
         publishManifestV2();
@@ -351,6 +501,9 @@ void Remote::publishRemoteIndexManifest(const std::optional<std::string>& expect
     const auto ifNoneMatch = !conditions || ifMatch
         ? std::optional<std::string>{}
         : std::make_optional<std::string>("*");
+
+    if (!conditions && expectedETag && !headObjectKeyStrict(sync::model::remote_manifest::INDEX_V1_KEY))
+        throw s3::ConditionalRequestFailed("the bucket's index is gone");   // as If-Match says elsewhere
 
     auto options = requestOptionsFor(s3::provider::RequestOperation::PutObject,
                                      sync::model::remote_manifest::INDEX_V1_KEY, {});
@@ -389,6 +542,13 @@ void Remote::publishRemoteIndexManifestWithRetry() const {
     auto expectedETag = db::query::sync::RemoteObjectIndex::getManifestETag(
         ref(),
         sync::model::remote_manifest::INDEX_V1_KEY);
+    // The index is what proves that this is the vault's bucket (sync::Cloud::requireSameBucket). One that disappeared is
+    // written again only after a pass has seen that the files are still there, and forgotten the old one.
+    const auto known = expectedETag.has_value();
+    const auto leaveIt = [&] {
+        log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the bucket's index is gone; it isn't written again before the "
+                                     "next pass has looked at the bucket", vaultId());
+    };
 
     for (int attempt = 1; attempt <= REMOTE_MANIFEST_PUBLISH_MAX_ATTEMPTS; ++attempt) {
         try {
@@ -403,6 +563,7 @@ void Remote::publishRemoteIndexManifestWithRetry() const {
                 REMOTE_MANIFEST_PUBLISH_MAX_ATTEMPTS);
 
             const auto head = controller_->getHeadObject(sync::model::remote_manifest::INDEX_V1_KEY);
+            if (!head && known) return leaveIt();
             expectedETag = head ? header_value(*head, "ETag") : std::nullopt;
             db::query::sync::RemoteObjectIndex::upsertManifestETag(
                 ref(),
@@ -547,10 +708,10 @@ void Remote::applyRemoteIndexMutation(const std::vector<sync::model::Action>& pl
 }
 
 std::unordered_map<std::u8string, std::shared_ptr<vh::fs::model::File>>
-Remote::getGroupedFilesFromS3(const std::filesystem::path& prefix) const {
+Remote::getGroupedFilesFromS3(const std::filesystem::path& prefix, std::vector<vh::fs::model::OddObject>* odd) const {
     // opaque_v1: the content objects (keyed /o/<uid>) of one whole-bucket listing; foreign objects are not files.
     if (engine_.opaqueLayout()) return vh::fs::model::groupEntriesByPath(listOpaqueBucket().objects);
-    auto files = vh::fs::model::filesFromS3XML(controller_->listObjects(prefix));
+    auto files = vh::fs::model::filesFromS3XML(controller_->listObjects(prefix), odd);
     // path_v0: an o/<uid> object is the bucket layout migration's (#373, vault/LayoutMigration.hpp), written before the
     // vault cuts over to opaque_v1, never a vault path: it is not a file of the path-keyed tree.
     std::erase_if(files, [](const std::shared_ptr<vh::fs::model::File>& f) {
@@ -591,12 +752,40 @@ std::string Remote::getRemoteContentHash(const std::filesystem::path& rel_path) 
     return "";
 }
 
+void Remote::noteClock(const std::unordered_map<std::string, std::string>& headers) const {
+    const auto date = object_headers::header_value(headers, "Date");
+    if (const auto at = date ? s3::parseHttpDate(*date) : std::nullopt) clockAhead_ = *at - std::time(nullptr);
+}
+
+std::shared_ptr<vh::fs::model::File> Remote::indexRowOf(const std::string& key, const ObjectHead& head) {
+    auto file = std::make_shared<vh::fs::model::File>(key, head.content_length.value_or(0),
+                                                      std::make_optional(head.last_modified.value_or(std::time(nullptr))));
+    if (!head.etag.empty()) file->remote_etag = head.etag;
+    if (!head.archive.storage_class.empty()) file->remote_storage_class = head.archive.storage_class;
+    file->remote_encrypted = head.encrypted;
+    if (head.encrypted && !head.iv_b64.empty()) {
+        file->encryption_iv = head.iv_b64;
+        file->encrypted_with_key_version = head.key_version;
+    }
+    file->content_hash = head.content_hash;
+    return file;
+}
+
+bool Remote::relearnObject(const std::string& key) const {
+    const auto head = headObjectKeyStrict(key);
+    if (head) db::query::sync::RemoteObjectIndex::upsertEventFile(ref(), indexRowOf(key, *head));
+    else db::query::sync::RemoteObjectIndex::deleteKey(ref(), key);
+    return head.has_value();
+}
+
 std::optional<Remote::ObjectHead> Remote::headObjectKey(const std::string& objectKey) const {
     using namespace object_headers;
     const auto head = controller_->getHeadObject(vh::fs::model::stripLeadingSlash(objectKey));
     if (!head) return std::nullopt;
+    noteClock(*head);
 
     ObjectHead out;
+    if (const auto at = header_value(*head, "Last-Modified")) out.last_modified = s3::parseHttpDate(*at);
     if (const auto etag = header_value(*head, "ETag")) out.etag = *etag;
     if (const auto length = header_value(*head, "Content-Length")) {
         try {
@@ -756,6 +945,7 @@ s3::S3RequestMetrics Remote::s3RequestMetrics() const {
 void Remote::setS3ControllerForTesting(std::shared_ptr<s3::Controller> controller) {
     controller_ = std::move(controller);
     if (controller_ && engine_.vault) controller_->setUsageRemote(ref());
+    stateKnown_ = false;
     applyLayout();
 }
 

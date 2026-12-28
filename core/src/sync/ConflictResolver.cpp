@@ -6,6 +6,7 @@
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
 #include "recovery/local/Backlog.hpp"
+#include "recovery/local/Versions.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/RemoteFetch.hpp"
@@ -15,6 +16,7 @@
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "sync/Planner.hpp"
+#include "sync/tasks/Baseline.hpp"
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -246,7 +248,7 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
             engine->onlyRemote().applyRemoteIndexMutation({action});
         }
         price.commit();
-        baseline = model::Baseline::afterUpload(*local);
+        baseline = tasks::at(*engine, model::Baseline::afterUpload(*local), local->path);
     } else {
         const auto expectedSourceId = storage::generationOf(*local).sourceId();
         const model::Action action{model::ActionType::Download, {local->path.u8string()}, local, remote};
@@ -268,14 +270,14 @@ void ConflictResolver::resolve(const std::shared_ptr<storage::CloudEngine>& engi
                 throw ConflictStale("the remote object no longer exists; the next sync closes this conflict");
             }
             try {
-                replaced = engine->replaceLocalContent(local->path, plaintext, expectedSourceId);
+                replaced = engine->replaceLocalContent(local->path, plaintext, expectedSourceId, recovery::local::Reason::Conflict);
             } catch (const fs::ContentConflict&) {
                 throw ConflictStale("the local copy changed (or is open for writing) while the remote version was "
                                     "being downloaded; nothing was replaced");
             }
         }
         price.commit();
-        if (replaced) baseline = model::Baseline::afterDownload(*replaced, *remote);
+        if (replaced) baseline = tasks::at(*engine, model::Baseline::afterDownload(*replaced, *remote), remote->path);
     }
 
     if (!db::query::sync::Conflict::finishResolution(conflict.id, resolutionFor(decision), baseline,

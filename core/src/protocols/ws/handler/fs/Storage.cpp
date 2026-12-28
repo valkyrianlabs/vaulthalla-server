@@ -372,7 +372,10 @@ json Storage::replaceAsk(const json&, const std::shared_ptr<Session>& session) {
 
 json Storage::setReplaceAsk(const json& payload, const std::shared_ptr<Session>& session) try {
     const auto ask = payload.at("ask").get<bool>();
-    vh::ops::replace::setAsks(session ? session->user : nullptr, ask);
+    const auto user = session ? session->user : nullptr;
+    if (const auto vault = payload.find("vault_id"); vault != payload.end() && !vault->is_null())
+        vh::ops::replace::setAsksIn(user, vault->get<uint32_t>(), ask);
+    else vh::ops::replace::setAsks(user, ask);
     return {{"ask", ask}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
@@ -462,8 +465,10 @@ json Storage::listDir(const json& payload, const std::shared_ptr<Session>& sessi
         for (std::size_t i = 0; i < entries.size(); ++i)
             if (!entries[i]->isDirectory() && !entries[i]->isSymlink() && missing.contains(entries[i]->id))
                 files[i]["contents_missing"] = true;
-    if (const vh::ops::fs::local::Listing local(vaultId); local.applies())
+    if (const vh::ops::fs::local::Listing local(vaultId); local.applies()) {
+        local.annotate(entryJson, *entry);
         for (std::size_t i = 0; i < entries.size(); ++i) local.annotate(files[i], *entries[i]);
+    }
     if (!vh::rbac::fs::visibility::seesWholeSubtree(user, entry)) {
         std::uintmax_t listedSize = 0;
         for (std::size_t i = 0; i < entries.size(); ++i) {

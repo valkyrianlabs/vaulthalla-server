@@ -1,5 +1,7 @@
 #include "json/Bounded.hpp"
 #include "protocols/shell/commands/vault.hpp"
+#include "ops/Hybrid.hpp"
+#include "ops/BucketRule.hpp"
 #include "ops/CloudStorage.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -22,12 +24,14 @@
 #include "db/query/sync/ManifestApply.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "CommandUsage.hpp"
+#include "protocols/shell/Table.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ScopedS3RequestBudget.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "fs/model/File.hpp"
+#include "fs/ops/file.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "ops/Upstream.hpp"
@@ -489,12 +493,16 @@ static CommandResult handle_vault_sync_reconcile(const CommandCall& call) {
     try {
         const ScopedS3RequestBudget s3Budget(remote, policy->s3_request_budget);
 
+        if (db::query::sync::BucketRule::bucket(remote.ref()).stopped_at)
+            return invalid("vault sync reconcile: syncing with this bucket stopped, as it isn't the one the vault knew. See "
+                           "vh vault sync bucket " + std::to_string(engine->vault->id));
         const auto listStartedAt = std::time(nullptr);
         const auto remoteMap = remote.getGroupedFilesFromS3();
         std::vector<std::shared_ptr<vh::fs::model::File>> files;
         files.reserve(remoteMap.size());
         for (const auto& [_, file] : remoteMap) files.push_back(file);
         db::query::sync::RemoteObjectIndex::replaceFromListObjects(remote.ref(), files);
+        db::query::sync::BucketRule::listed(remote.ref());
         remote.publishRemoteIndexManifestWithRetry();
         // A full listing: the event subscription's new baseline (older events are superseded by it).
         try {
@@ -654,6 +662,15 @@ static std::string manifestStatusString(const std::shared_ptr<vh::storage::Engin
     std::ostringstream out;
     out << "\nManifest:\n  root epoch: " << num(st["epoch"]) << " (last own: " << num(st["own_epoch"]) << ")\n";
     if (!st["applying_epoch"].is_null()) out << "  applying: epoch " << num(st["applying_epoch"]) << " (incomplete)\n";
+    if (const auto& a = st["ahead"]; !a.is_null())
+        out << "  the bucket is newer than this server: "
+            << (a["epoch"].is_null() ? std::string("sealed with a key this server doesn't have")
+                                     : "epoch " + std::to_string(a["epoch"].get<uint64_t>()))
+            << (a["published_at"].is_null() ? "" : " of " + a["published_at"].get<std::string>())
+            << (a["moved"].get<bool>() ? ", and another server keeps writing to it under this server's name" : "") << "\n"
+            << (a["accepted"].get<bool>() ? "    it is taken in by the next sync\n"
+                                          : "    nothing is written there until you decide: vh vault remote catch-up " +
+                                                std::to_string(remote.vault_id) + "\n");
     if (st["writers"].size() > 1) {
         // A replicated vault (experimental): each writer and its last root this server recorded.
         out << "  writers: " << st["writers"].size() << (st["behind"].get<bool>() ? " (this server is behind)" : "")
@@ -892,15 +909,146 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
     }
 }
 
+static CommandResult handle_vault_sync_bucket(const CommandCall& call) {
+    constexpr const auto* ERR = "vault sync bucket";
+    const auto usage = resolveUsage({"vault", "sync", "bucket"});
+    validatePositionals(call, usage);
+    const auto eLkp = resolveEngine(call, call.positionals[0], usage, ERR);
+    if (!eLkp || !eLkp.ptr) return invalid(eLkp.error);
+    const auto vaultId = eLkp.ptr->vault->id;
+    const auto id = std::to_string(vaultId);
+    const bool again = hasFlag(call, "upload-again");
+
+    namespace rule = vh::ops::bucket_rule;
+    rule::Status s;
+    try {
+        s = again ? rule::resend(call.user, vaultId) : rule::get(call.user, vaultId);
+    } catch (const ops::Error& e) {
+        return invalid("vault sync bucket: " + std::string(e.what()));
+    }
+    if (hasFlag(call, "json")) return ok(rule::toJson(s).dump(2));
+
+    const auto title = fmt::format("vault '{}' (ID {}), bucket {}", s.vault_name, s.vault_id, s.bucket);
+    const auto size = [](const uint64_t bytes) { return vh::fs::ops::bytesToSize(bytes); };
+    if (again) return ok(title + ": every file is being uploaded again. vh vault sync progress " + id + " shows how far it is");
+    if (s.state.stopped_at) {
+        std::string out = title + " isn't the bucket this vault knew: files that were there are gone, and Vaulthalla's own index with "
+                          "them. Syncing stopped " + db::encoding::timestampToString(*s.state.stopped_at) + ". Nothing was removed here.\n";
+        if (s.lost.files) {
+            out += fmt::format("\nLOST: {} file(s), {}, were only in this bucket. Uploading again doesn't bring them back. If the "
+                               "provider kept versions or you have another copy of the bucket, put them back there first:\n",
+                               s.lost.files, size(s.lost.bytes));
+            for (const auto& [path, bytes] : s.lost_first) out += "  " + path + " (" + size(bytes) + ")\n";
+            if (s.lost_first.size() < s.lost.files) out += fmt::format("  and {} more\n", s.lost.files - s.lost_first.size());
+        }
+        const auto cloud = std::dynamic_pointer_cast<CloudEngine>(eLkp.ptr);
+        const bool several = cloud && cloud->remotes().size() > 1;
+        return ok(out + fmt::format("\nTo upload every file to it again ({} file(s), {}):  vh vault sync bucket {} --upload-again\n"
+                                    "To disconnect the bucket:  {}", s.to_send.files, size(s.to_send.bytes), id,
+                                    several ? "vh vault remote remove " + id + " <remote>" : "vh vault detach-remote " + id));
+    }
+    std::string out = title + "\n";
+    if (s.readable) {
+        out += "\nWhat changes on one side, the other side follows. Where both changed: " + s.conflict_policy + "\n";
+        const auto every = s.list_every_seconds.value_or(0);
+        out += "Listed " + (every ? "every " + db::encoding::intervalToString(std::chrono::seconds(every)) : std::string("only by hand")) +
+               (s.state.listed_at ? ", last " + db::encoding::timestampToString(*s.state.listed_at) : std::string(", never so far")) + "\n";
+    } else {
+        out += "\nThe bucket is encrypted, so nobody can change a file there by hand. This server puts back what is missing or damaged.\n";
+    }
+    if (s.state.joined_at)
+        out += "Another server joined this vault " + db::encoding::timestampToString(*s.state.joined_at) + ". What is changed or deleted "
+               "there happens here, too; what it deletes goes to the trash. See which: vh vault sync info " + id + "\n";
+    if (const auto& u = s.state.unsent)
+        out += fmt::format("{} file(s) ({}) had never been sent to the bucket; they have been uploading since {}\n", u->files,
+                           size(u->bytes), db::encoding::timestampToString(u->at));
+    out += fmt::format("In the last {} days: {} change(s) made in the bucket were taken over, and {} file(s) were put back there\n",
+                       s.changes.days, s.changes.followed, s.changes.put_back);
+    if (s.conflicts) out += fmt::format("{} file(s) changed on both sides and wait for you: vh sync resolve --list --vault {}\n", s.conflicts, id);
+    if (!s.not_taken.total) return ok(out);
+    out += fmt::format("\n{} object(s), {}, are not taken over. They stay in the bucket as they are:\n", s.not_taken.total,
+                       size(s.not_taken.bytes));
+    Table table({{.header = "WHY"}, {.header = "SIZE", .align = Align::Right}, {.header = "SINCE"}, {.header = "NAME", .ellipsize_middle = true}});
+    for (const auto& n : s.not_taken.first)
+        table.add_row({n.why == "archived" ? "archived" : n.why == "no_space" ? "no space here" : n.why == "budget" ? "over the budget"
+                                                                                                                     : "no name for a file",
+                       size(n.bytes), db::encoding::timestampToString(n.since), n.key});
+    out += table.render();
+    if (s.not_taken.first.size() < s.not_taken.total)
+        out += fmt::format("and {} more\n", s.not_taken.total - s.not_taken.first.size());
+    return ok(out);
+}
+
+static CommandResult handle_vault_sync_hybrid(const CommandCall& call) {
+    constexpr const auto* ERR = "vault sync hybrid";
+    const auto usage = resolveUsage({"vault", "sync", "hybrid"});
+    validatePositionals(call, usage);
+    const auto eLkp = resolveEngine(call, call.positionals[0], usage, ERR);
+    if (!eLkp || !eLkp.ptr) return invalid(eLkp.error);
+    const auto vaultId = eLkp.ptr->vault->id;
+    const bool yes = hasFlag(call, "yes");
+
+    namespace hybrid = vh::ops::hybrid;
+    hybrid::Review r;
+    try {
+        r = hybrid::review(call.user, vaultId);
+        if (yes && r.from != "hybrid") {
+            if (r.refused) return invalid("vault sync hybrid: " + *r.refused);
+            const hybrid::Ask ask{.plan = r.plan, .cloud = {}, .archived_ok = hasFlag(call, "archived-ok")};
+            (void)hybrid::convert(call.user, vaultId, ask);
+        }
+    } catch (const ops::Error& e) {
+        return invalid("vault sync hybrid: " + std::string(e.what()));
+    }
+    if (hasFlag(call, "json")) return ok(hybrid::toJson(r).dump(2));
+
+    const auto title = fmt::format("vault '{}' (ID {})", r.vault_name, r.vault_id);
+    const auto id = std::to_string(vaultId);
+    if (r.from == "hybrid") return ok(title + " is hybrid: vh fs store " + id + " shows how each file and folder at its top is stored");
+    if (yes) return ok(title + " is hybrid now. No file was moved. vh fs store " + id + " shows how each file and folder at its top "
+                               "is stored, and changes it");
+    if (r.refused) return ok(title + " can't become hybrid now: " + *r.refused);
+
+    const auto count = [](const hybrid::Count& c) { return fmt::format("{} file(s), {}", c.files, vh::fs::ops::bytesToSize(c.bytes)); };
+    std::string out = title + " has the strategy " + r.from + ". As a hybrid vault each file and folder at its top is stored on disk "
+                      "or in the cloud as a whole. The change itself moves nothing:\n\n";
+    Table table({{.header = "STORED"}, {.header = "FILES", .align = Align::Right}, {.header = "ON DISK NOW", .align = Align::Right},
+                 {.header = "TO DOWNLOAD THE REST", .align = Align::Right}, {.header = "NAME", .ellipsize_middle = true}});
+    for (const auto& e : r.entries)
+        table.add_row({e.cloud ? "cloud" : "disk", count(e.files), count(e.here),
+                       e.here.files == e.files.files ? "-" : e.fetch_cost ? *e.fetch_cost + " " + r.currency : "price not known",
+                       e.path + (e.folder ? "/" : "")});
+    out += r.entries.empty() ? "  The vault is empty.\n" : table.render();
+    if (r.hidden) out += fmt::format("\n{} more that you can't see are proposed the same way.\n", r.hidden);
+    out += "\nWhat has no file on this server now is proposed as stored in the cloud, anything else as stored on disk. Files of the "
+           "latter that aren't here now stay in the bucket until somebody opens them (vh fs store " + id + " <path> disk --yes "
+           "downloads them all).\n";
+    if (!r.settings.empty()) {
+        out += "\nThese settings end, as only files and folders at the top have one:\n";
+        for (const auto& s : r.settings) out += "  " + s.path + ": " + (s.keep ? "kept on this server" : "may be freed") + "\n";
+    }
+    if (r.limit) out += "\nThe limit of " + vh::fs::ops::bytesToSize(*r.limit) + " for this server's disk ends.\n";
+    const bool archives = std::ranges::any_of(r.entries, [](const auto& e) { return e.cloud && e.archives; });
+    if (archives) {
+        out += "\nThe bucket archives files that would be stored there only. Opening one takes a restore first:\n";
+        for (const auto& line : r.archived_conditions) out += "  " + line + "\n";
+    }
+    out += "\nNothing was changed. To go ahead: vh vault sync hybrid " + id + " --yes" + (archives ? " --archived-ok" : "");
+    return ok(out);
+}
+
 static bool isVaultSyncMatch(const std::string& cmd, const std::string_view input) {
     return isCommandMatch({"vault", "sync", cmd}, input);
 }
 
 CommandResult commands::vault::handle_sync(const CommandCall& call) {
     const auto [arg, subcall] = descend(call);
+    if (isVaultSyncMatch("outside", arg)) return handle_vault_sync_outside(subcall);   // alone it lists
     if (call.positionals.size() == 1) return handle_vault_sync(call);
     if (isVaultSyncMatch("update", arg)) return handle_vault_sync_update(subcall);
     if (isVaultSyncMatch("reconcile", arg)) return handle_vault_sync_reconcile(subcall);
+    if (isVaultSyncMatch("hybrid", arg)) return handle_vault_sync_hybrid(subcall);
+    if (isVaultSyncMatch("bucket", arg)) return handle_vault_sync_bucket(subcall);
     if (isVaultSyncMatch("inventory", arg)) return handle_vault_sync_inventory(subcall);
     if (isVaultSyncMatch("events", arg)) return handle_vault_sync_events(subcall);
     if (isVaultSyncMatch("info", arg)) return handle_vault_sync_info(subcall);

@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from vhh.upgrade import features, judge, record, world
+from vhh.upgrade import features, full, judge, plan, record, trash, world
 from vhh.upgrade.machines import OWNER, MachineError, Server
 from vhh.upgrade.world import MIGRATIONS, STATE, World
 
@@ -95,6 +95,12 @@ CREATE EVENT TRIGGER vhh_hold ON ddl_command_start EXECUTE FUNCTION public.vhh_h
 RELEASE = "DROP EVENT TRIGGER IF EXISTS vhh_hold; DROP FUNCTION IF EXISTS public.vhh_hold();"
 
 
+def sends_new_files(v: plan.Vault, new_migrations: list[str]) -> bool:
+    """Whether a file written on the server reaches the bucket. A `mirror` sent it only with keep_local until migration 211,
+    which makes both sides hold everything."""
+    return v.strategy != "mirror" or v.policy == "keep_local" or any(m.startswith("211_") for m in new_migrations)
+
+
 def killed_in(r, w: World, n: int, name: str) -> None:
     """apt upgrade runs; the daemon it starts is held at a statement of the n-th new migration and killed there."""
     s = w.servers[SERVER]
@@ -165,16 +171,8 @@ def power_cut_after_start(r, w: World) -> None:
 def no_room(r, w: World) -> None:
     """Less space than the package needs while apt works, then room again."""
     s = w.servers[SERVER]
-    ballast = s.path("/ballast")
-
-    def leave(mib: int) -> None:
-        ballast.unlink(missing_ok=True)
-        os.sync()
-        free = s.disk.free_bytes()
-        with open(ballast, "wb") as f:
-            os.posix_fallocate(f.fileno(), 0, max(1, free - (mib << 20)))
     s.publish_packages(r.new)
-    leave(60)
+    full.leave(s, 60)
     cp = s.apt("upgrade", check=False, timeout=900)
     r.fact("no room: apt", {"exit": cp.returncode, "end": (cp.stdout + cp.stderr)[-500:], "package": s.version(),
                             "service": s.unit().get("ActiveState")})
@@ -183,7 +181,7 @@ def no_room(r, w: World) -> None:
         keys = ["others/Rules", "others/Shared"]
         want = {k: v for k, v in r.expected(w, SERVER).items() if k in keys}
         r.same("no room on the disk: the files open meanwhile", judge.against_plan(want, record.files(w, SERVER, keys=keys)))
-    ballast.unlink()
+    s.path("/ballast").unlink()
     finish_installing(r, w, "no room on the disk")
 
 
@@ -206,6 +204,9 @@ def unreachable(r, w: World) -> None:
 
 # ---------------------------------------------------------------------------------------------------- the way back
 
+SKIPPED = re.compile(r"Skipping vault (.+) \(ID: \d+\) after engine initialization failed: (.+)")
+
+
 def way_back(r) -> None:
     """A backup taken as the documentation says, the upgrade, then the old release again: once by installing the old
     package over the upgraded server, once by a full restore of the backup."""
@@ -226,11 +227,18 @@ def way_back(r) -> None:
     running = unit.get("ActiveState") == "active" and s.vh("version", check=False).returncode == 0
     r.fact("downgrade: the old release runs on the upgraded database", running)
     if running:   # then it has to be right; refusing to start would be a clear answer too
+        left_out = {n: why for n, why in SKIPPED.findall(s.journal(lines=4000))}
+        r.fact("downgrade: vaults the old release leaves closed", left_out)
+        r.same("back on the old package: it leaves closed only the vaults whose setting has a name it doesn't know", [
+            f"{n}: {why}" for n, why in left_out.items()
+            if "Unknown conflict policy: auto" not in why or w.plan(f"{SERVER}/{n}").policy != "keep_newest"])
+        closed = frozenset(f"{SERVER}/{n}" for n in left_out)
         mark = r.provider.mark()
-        world.sync_all(w, SERVER)
+        world.sync_all(w, SERVER, [v for v in w.of(SERVER) if v.key() not in closed])
         now = r.take(w, SERVER, "after the downgrade")
         unlike = {f.split(" was ")[0] for f in judge.compare_gateway(before["gateway"], now["gateway"])}
-        r.compare(w, SERVER, upgraded, now, "back on the old package", allow=lambda f: "as the old release listed it before"
+        r.compare(w, SERVER, upgraded, now, "back on the old package", closed=closed,
+                  allow=lambda f: "as the old release listed it before"
                   if f.startswith("gateway ") and ": etag was " in f and f.split(" was ")[0] not in unlike else None)
         r.same("back on the old package: published vaults transferred and deleted nothing but today's file",
                judge.unasked_transfers(r.provider.since(mark), r.publishing(w)))
@@ -255,8 +263,10 @@ def way_back(r) -> None:
 
 
 def late_restore(r) -> None:
-    """The backup restored after a day's work has reached the buckets, which no restore takes back: what the old server
-    then does with what it no longer knows. Every combination of strategy, policy and layout."""
+    """Back on the old release, with the backup from before the upgrade, after a day's work has reached the buckets. No
+    restore takes that back, so docs/vaults/backup-and-recovery.md has every bucket read-only before the services start: the
+    old release has to write nothing then. What it does without that step is recorded and not judged: it is out already.
+    Every combination of strategy, policy and layout."""
     w = r.thaw(SERVER)
     s = w.servers[SERVER]
     combos = [v for v in w.of(SERVER) if "/drift" in v.dirs]
@@ -268,9 +278,19 @@ def late_restore(r) -> None:
     day, held = r.expected(w, SERVER), r.provider.inventory()
     cp = install_old(r, s)
     r.check("late restore: the old package installs over the new one", cp.returncode == 0, (cp.stdout + cp.stderr)[-400:])
+    clear = [v for v in combos if v.layout == "transparent"]   # a sealed vault trusts its index alone
+    restore(r, s, kept, before_start=PAUSE)
+    mark = r.provider.mark()
+    for _ in range(2):   # no listing: the old release refuses one while the bucket is read-only
+        world.sync_all(w, SERVER, combos)
+    r.same("late restore: with the buckets read-only before the start, the old release writes nothing to them", [
+        f"{x['bucket']}/{x.get('key') or '-'}: {x.get('op') or x['method']}" for x in r.provider.since(mark)
+        if x["bucket"] in {v.bucket for v in combos} and x["method"] not in ("GET", "HEAD")])
+    r.same("late restore: and every version of every object is there", judge.compare_objects(
+        held, r.provider.inventory(), only={v.bucket for v in combos}))
     restore(r, s, kept)
     mark = r.provider.mark()
-    world.relist(w, SERVER, [v for v in combos if v.layout == "transparent"])   # a sealed vault trusts its index alone
+    world.relist(w, SERVER, clear)
     for _ in range(3):
         last = world.sync_all(w, SERVER, combos)
     now, files = r.provider.inventory(), record.files(w, SERVER, keys=[v.key() for v in combos])
@@ -282,10 +302,10 @@ def late_restore(r) -> None:
         told[v.name], gone = judge.after_a_late_restore(v.layout, did[v.key()], day[v.key()], files[v.key()], held[v.bucket],
                                                         now[v.bucket])
         lost += [f"{v.name}{x}" for x in gone]
-    r.fact("late restore: what became of the day's work", told)
-    r.same("late restore: no version of any object is destroyed", [f for f in judge.compare_objects(
+    r.fact("late restore: without that step: what became of the day's work", told)
+    r.fact("late restore: without that step: versions destroyed", [f for f in judge.compare_objects(
         held, now, only={v.bucket for v in combos}, bookkeeping=False) if "gone" in f])
-    r.same("late restore: what reached a bucket after the backup is still current there or on the server", lost)
+    r.fact("late restore: without that step: neither current in the bucket nor on the server", lost)
 
 
 PAUSE = ("INSERT INTO vault_remote_access (vault_id, remote_id, access, reason, set_by) SELECT vault_id, id, 'read_only', "
@@ -298,8 +318,8 @@ OWN_LIST = "/var/log/vaulthalla/published-roots"   # what a server published, be
 
 def restored(r) -> None:
     """The new release restored from its own backup after a day's work has reached the buckets, step by step as
-    docs/vaults/backup-and-recovery.md says ("Buckets That Have Moved On"): every bucket read-only before the start, clear
-    vaults let the newer files in under cache + ask. Encrypted ones, first as on new hardware, where nothing proves that no
+    docs/vaults/backup-and-recovery.md says ("Buckets That Have Moved On"): every bucket read-only before the start, then
+    clear vaults get theirs back and let the newer files in. Encrypted ones, first as on new hardware, where nothing proves that no
     second server is running: one question for all of them. Then the same backup once more on the machine it was made on,
     whose own list settles it: no question. Nothing of the day may be lost, and nothing written to a bucket before its vault
     was dealt with."""
@@ -315,7 +335,22 @@ def restored(r) -> None:
     did = {v.key(): features.a_day(w, v, "late") for v in combos}
     for _ in range(3):
         world.sync_all(w, SERVER, combos)
+    # A deleted file leaves a readable bucket with the trash: in every second clear vault that has happened by the restore.
+    emptied = {v.key() for v in clear[::2]}
+    world.empty_trash(w, [v for v in clear if v.key() in emptied])
     day, held = r.expected(w, SERVER), r.provider.inventory()
+    seen = record.files(w, SERVER, keys=[v.key() for v in combos])
+    planned = copy.deepcopy(day)
+    undone = {v.key(): judge.undone_by_policy(day[v.key()], seen[v.key()], did[v.key()]) for v in combos}
+    r.same("only keep_remote undoes a change made on the server", [
+        f"{v.name}: {sorted(undone[v.key()])}" for v in combos
+        if undone[v.key()] - (set() if v.policy != "keep_remote" else {"changed", *(["new"] * (v.strategy == "mirror"))})])
+    pending = new_migrations(r)
+    unsent = {v.key() + p for v in combos if not sends_new_files(v, pending) for p in (did[v.key()]["new"], "/late")}
+
+    def never_sent(finding: str) -> str | None:
+        return "a mirror without keep_local never sent the new file, so no bucket has it" if (
+            finding.split(": ")[0] in unsent) else None
     r.check("the server keeps its own list of what it published", bool(list(s.path(OWN_LIST).glob("*"))))
     restore(r, s, kept, before_start=PAUSE, new_hardware=True)
 
@@ -351,8 +386,9 @@ def restored(r) -> None:
             set(plans) == {v.name for v in sealed} and all(plans.values()) and not report["started"]
             and not report["second_server"] and not report["unasked"], str(report)[:600])
     r.same("it counts the day's work: one file new, one changed, one deleted, one moved", [
-        f"{name}: {p}" for name, p in plans.items()
-        if [p.get(k) for k in ("files_new", "files_changed", "files_deleted", "moved")] != [1, 1, 1, 1]])
+        f"{v.name}: {plans[v.name]}" for v in sealed
+        if [plans[v.name].get(k) for k in ("files_new", "files_changed", "files_deleted", "moved")] != [
+            int("new" not in undone[v.key()]), int("changed" not in undone[v.key()]), 1, 1]])
     r.same("the report writes nothing", writes(mark, sealed_buckets))
     s.vh("vault", "remote", "catch-up", "all", "--confirm", "all")
     for _ in range(2):
@@ -361,15 +397,19 @@ def restored(r) -> None:
     r.check("and nothing waits any more", waits() == 0, f"{waits()} bucket(s)")
     keys = [v.key() for v in sealed]
     r.same("and hold exactly what they held at the end of the day", judge.against_plan(
-        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)))
+        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)), allow=never_sent)
 
-    # Clear vaults: the documented detour over cache + ask, then their own settings again.
+    # Clear vaults: since migration 211 they take in by themselves what this server had sent there. Before, the documented
+    # detour over cache + ask, then their own settings again.
+    knows = any(m.startswith("211_") for m in pending)
     for v in clear:
-        s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", "cache", "--on-sync-conflict", "ask")
+        if not knows:
+            s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", "cache", "--on-sync-conflict", "ask")
         s.vh("vault", "remote", "access", str(w.id(v)), "--set", "full")
-    world.sync_all(w, SERVER, clear)
-    for v in clear:
-        s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", v.strategy, "--on-sync-conflict", v.policy)
+    if not knows:
+        world.sync_all(w, SERVER, clear)
+        for v in clear:
+            s.vh("vault", "sync", "set", str(w.id(v)), "--sync-strategy", v.strategy, "--on-sync-conflict", v.policy)
     for _ in range(3):
         ended = world.sync_all(w, SERVER, clear)
     r.fact("how the last round of the clear vaults ended", {e["vault"]: f"{e['status']} {e.get('error') or ''}".strip()
@@ -377,16 +417,28 @@ def restored(r) -> None:
     now, files = r.provider.inventory(), record.files(w, SERVER, keys=[v.key() for v in combos])
     lost, told = [], {}
     for v in combos:
-        told[v.name], gone = judge.after_a_late_restore(v.layout, did[v.key()], day[v.key()], files[v.key()], held[v.bucket],
+        told[v.name], gone = judge.after_a_late_restore(v.layout, did[v.key()], planned[v.key()], files[v.key()], held[v.bucket],
                                                         now[v.bucket])
         lost += [f"{v.name}{x}" for x in gone]
     r.fact("what became of the day's work", told)
     r.same("no version of any object is destroyed", [f for f in judge.compare_objects(
         held, now, only={v.bucket for v in combos}, bookkeeping=False) if "gone" in f])
     r.same("what reached a bucket after the backup is still current there or on the server", lost)
-    r.same("a clear vault holds the day's files, and what was deleted since is back", [
-        f for f in judge.against_plan({v.key(): day[v.key()] for v in clear}, {v.key(): files[v.key()] for v in clear})
-        if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))])
+    found = judge.against_plan({v.key(): day[v.key()] for v in clear}, {v.key(): files[v.key()] for v in clear})
+    if knows:
+        waited = {v.key() + did[v.key()]["deleted"] for v in clear} - {k + did[k]["deleted"] for k in emptied}
+
+        def in_trash_then(finding: str) -> str | None:
+            return "deleted after the backup, and still in the trash and in the bucket: it is back" if (
+                finding.split(": ")[0] in waited) else None
+        r.same("a clear vault holds exactly the day's files, without a question", found,
+               allow=lambda f: in_trash_then(f) or never_sent(f))
+        r.same("and what was deleted since, and had left the bucket, is in its trash", [
+            v.key() for v in clear if v.key() in emptied and did[v.key()]["deleted"] not in trash.listed(w, v)])
+    else:
+        r.same("a clear vault holds the day's files, and what was deleted since is back", [
+            f for f in found if not any(p in f for v in clear for p in (did[v.key()]["deleted"], did[v.key()]["moved"]))],
+            allow=never_sent)
 
     # The same backup again, on the machine that published the newer state: its list outlived the database.
     restore(r, s, kept, before_start=PAUSE)
@@ -397,7 +449,7 @@ def restored(r) -> None:
     r.check("nobody is asked anything", waits() == 0, f"{waits()} bucket(s)")
     world.sync_all(w, SERVER, sealed)
     r.same("and holds the day's work again", judge.against_plan(
-        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)))
+        {k: day[k] for k in keys}, record.files(w, SERVER, keys=keys)), allow=never_sent)
     r.same("still no version of any object is destroyed", [f for f in judge.compare_objects(
         held, r.provider.inventory(), only=sealed_buckets, bookkeeping=False) if "gone" in f])
 

@@ -26,8 +26,8 @@ from vhh.upgrade import judge, plan, record
 from vhh.upgrade.agent import blob
 from vhh.upgrade.machines import OWNER, MachineError, Server
 from vhh.upgrade.plan import Vault
-from vhh.upgrade.world import (GATEWAY_PORT, PASSWORD, PEOPLE, STATE, World, add_provider_key, adopt_id, empty_trash,
-                               install, keeps_trash, settle, sync_all, wait)
+from vhh.upgrade.world import (GATEWAY_PORT, PASSWORD, PEOPLE, QUIET_DAYS, STATE, World, add_provider_key, adopt_id,
+                               empty_trash, install, keeps_trash, last_upload, settle, sync_all, unfinished, wait)
 
 
 def body(seed: str, size: int) -> bytes:
@@ -433,6 +433,29 @@ def drift_contents(v: Vault, seeded: Vault, round_: int = 1) -> dict[str, set[st
     return out
 
 
+def follow(v: Vault, round_: int = 1) -> None:
+    """The plan after the sync rounds that follow drift_here and drift_there, by the rule of migration 211 (docs/vaults/sync.md,
+    "When The Bucket Changes"): the side that alone changed a file is followed, a file changed on both goes by the setting,
+    and an object nobody knows is taken in. keep_local puts back what only the bucket changed. An encrypted bucket decides
+    nothing: its server's changes are all there is."""
+    if v.layout != "transparent":
+        return
+    for k in range(2):
+        took = {"new there"} | ({"remote"} if v.policy != "keep_local" else set()) | (
+            {"both"} if v.policy in ("keep_remote", "keep_newest") else set())
+        for side in took:
+            v.write(f"/drift/{side} {k}.txt", 600 + k, f"{v.name}:{side}:{k}:there{round_}")
+        if v.policy != "keep_local":
+            v.remove(f"/drift/gone there {k}.txt")
+
+
+def drift_conflicts(vaults: list[Vault]) -> Counter:
+    """What conflict_list says after those rounds: only a file that both sides changed is one."""
+    stands = {"keep_local": "kept_local", "keep_remote": "kept_remote", "keep_newest": "kept_remote", "ask": "unresolved"}
+    return Counter((v.name, f"/drift/both {k}.txt", stands[v.policy]) for v in vaults if v.layout == "transparent"
+                   for k in range(2))
+
+
 def conflict_list(w: World, server: str) -> Counter:
     """(vault, path, how it stands) of every conflict on record, counted."""
     rows = json.loads(w.servers[server].sql(
@@ -568,10 +591,12 @@ def after_use(w: World, r, server: str = "others") -> None:
            judge.against_plan(expected, record.files(w, server, keys=list(expected))))
     r.fact("requests of opening every freed file", judge.tally(w.provider.since(mark)))
 
-    # A day's work everywhere, then the buckets and the files against the plan.
+    # Some days on which nobody adds anything, a day's work everywhere, then the buckets and the files against the plan.
     works = [v for v in w.of(server) if "/drift" not in v.dirs or v.publishes]
+    last_upload(s, QUIET_DAYS)
     did = {v.key(): a_day(w, v, "after") for v in works}
     mark = w.provider.mark()
+    r.same("after some quiet days every vault still syncs", unfinished(sync_all(w, server, works)))
     settle(w, server, works)
     r.fact("requests of a day's work", judge.tally(w.provider.since(mark)))
     r.same("adding, changing, moving and deleting works in every vault",

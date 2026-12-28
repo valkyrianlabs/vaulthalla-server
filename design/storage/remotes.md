@@ -67,7 +67,7 @@ every bucket). Per bucket from the start: protection locks (`BucketIdentity`) an
 | Two remotes changed the same file outside Vaulthalla (transparent vaults, after the first version) | Each pass resolves its remote against the local vault under the conflict policy, in pass order. The second pass sees the first's result as the local side |
 | A remote is unreachable | Its pass fails and reports; the others carry on. Its backlog is its own |
 | Provider differences | Reported per remote: events (AWS, R2 only), conditional writes (not B2), provider versioning (not R2). A feature that needs a capability is offered per remote |
-| Deleting under the one-way `mirror` strategy | Applies to each remote: each bucket is made to match the vault |
+| Putting back what is missing or damaged | Applies to each remote: each encrypted bucket is made to hold the vault's files |
 | Cost | Estimates, budgets, usage and the price guard are per remote |
 | File recovery | The vault's recovery policy stays one policy. Provider versioning mode and retention move to the remote, because they are facts about a bucket |
 

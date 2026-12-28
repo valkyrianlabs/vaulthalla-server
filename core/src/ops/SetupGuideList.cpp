@@ -41,7 +41,7 @@ Question guideTrash() {
                .text = "When someone deletes or replaces a file, the old one waits in the trash first. Until it’s gone from there, "
                        "you can bring it back.",
                .keep_in_mind = "When the trash is full or the disk runs low, the oldest files go first, even before their time is "
-                               "up. If a vault’s sync can replace files, it keeps them for at least an hour.",
+                               "up. A vault with a bucket keeps them for at least an hour.",
                .applies = "Works at once, also for what is in the trash already",
                .keys = {"trash.keep"},
                .choices = {{"hours_2", "2 hours", "For a quick undo. Takes up the least room.", "2 hours"},

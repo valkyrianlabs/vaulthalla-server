@@ -592,10 +592,11 @@ def parser() -> argparse.ArgumentParser:
                                      "teardown (#554); sync = live sync progress and copies "
                                      "watched during an upload over a slow line that fails once (design/sync/progress.md); "
                                      "packages = a server without a public address sends a package through a linked one "
-                                     "(design/sharing/linked-delivery.md); "
+                                     "(design/sharing/linked-delivery.md); hybrid = files that leave this disk once an "
+                                     "archive has them, with the daemon killed meanwhile; "
                                      "upgrade = real servers upgraded with apt from a released package to --build's .debs, "
                                      "and nothing lost, changed or transferred")
-    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "upgrade"))
+    p.add_argument("kind", choices=("recover", "migrate", "mirror", "peers", "opaque", "sync", "packages", "hybrid", "upgrade"))
     p.add_argument("--build", required=True, help="a Meson build directory; for upgrade: the folder with the new .deb files")
     p.add_argument("--files", type=int, default=2000)
     p.add_argument("--s3", choices=("fake", "r2"), default="fake")
@@ -604,8 +605,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--from", dest="old", help="drill upgrade: the released version to start from, e.g. 1.43.0")
     p.add_argument("--packages", help="drill upgrade: folder with <version>/ and common/ .deb files")
     p.add_argument("--scale", type=float, help="drill upgrade: share of the real number of files (default 1)")
-    p.add_argument("--stages", help="drill upgrade: comma-separated (home-first, public-first, home-back, others, trash, interrupted, "
-                                    "way-back, late-restore, restored, faults); default all")
+    p.add_argument("--stages", help="drill upgrade: comma-separated (home-first, public-first, home-back, others, trash, busy, "
+                                    "full-disk, interrupted, way-back, late-restore, restored, faults); default all")
     p.add_argument("--worlds", help="drill upgrade: keep the seeded worlds in this folder and use them again")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--size-mib", type=int, default=256, help="packages: how much is downloaded")

@@ -386,7 +386,7 @@ protected:
     }
 };
 
-// One upload fails (its local copy is gone): the pass is an ERROR, the upload that succeeded is still recorded, so
+// One upload fails (the provider refuses it): the pass is an ERROR, the upload that succeeded is still recorded, so
 // the next pass plans only the failure; the task backs off from the interval and is back to it after a success.
 TEST_F(SyncPassSchedulingDb, AFailedUploadIsRetriedAloneAndTheTaskBacksOff) {
     const auto v = vault();
@@ -400,11 +400,10 @@ TEST_F(SyncPassSchedulingDb, AFailedUploadIsRetriedAloneAndTheTaskBacksOff) {
 
     write(v, "/a.txt", "alpha");
     write(v, "/b.txt", "bravo");
-    const auto b = db::query::fs::File::getFileByPath(v.id(), "/b.txt");
-    ASSERT_TRUE(b);
-    const auto saved = std::filesystem::temp_directory_path() / ("vh_sps_b_" + vh::test::uniqueTag('s'));
-    std::filesystem::copy_file(b->backing_path, saved);
-    ASSERT_TRUE(std::filesystem::remove(b->backing_path));
+    const auto refused = keyOf(v, "/b.txt");
+    v.bucket->beforePut = [refused](const std::string& key) {
+        if (key == refused) throw std::runtime_error("upload refused (test)");
+    };
 
     before = system_clock::now();
     (*task)();
@@ -422,8 +421,7 @@ TEST_F(SyncPassSchedulingDb, AFailedUploadIsRetriedAloneAndTheTaskBacksOff) {
     EXPECT_EQ(task->consecutiveFailures, 2u);
     expectRescheduled(task, before, 2 * interval);
 
-    std::filesystem::copy_file(saved, b->backing_path);
-    std::filesystem::remove(saved);
+    v.bucket->beforePut = nullptr;
     before = system_clock::now();
     (*task)();
     EXPECT_EQ(task->event->status, Status::SUCCESS) << task->event->error_message;
@@ -489,7 +487,7 @@ TEST_F(SyncPassSchedulingDb, APlanLargerThanThePutBudgetConvergesWithoutUploadin
     for (const auto& key : keys) EXPECT_EQ(v.bucket->history(key).size(), 1u) << key;
 }
 
-// The pass stops in a later phase (here: the GET budget refuses the download that follows the uploads), by an
+// The pass stops in a later phase (here: in the download that follows the uploads), by an
 // exception out of Executor::run: the uploads it completed are recorded all the same and not planned again.
 TEST_F(SyncPassSchedulingDb, APassStoppedAfterItsUploadsRecordsThem) {
     const auto v = vault();
@@ -510,9 +508,11 @@ TEST_F(SyncPassSchedulingDb, APassStoppedAfterItsUploadsRecordsThem) {
     remote->remote_etag = v.bucket->current("remote.txt")->etag;
     db::query::sync::RemoteObjectIndex::upsertFile(remoteOf(v.id()), remote, "manifest");
 
-    v.engine->remote_policy()->s3_request_budget.max_get_requests = 0;
+    v.bucket->beforeGet = [](const std::string& key) {
+        if (key == "remote.txt") throw sync::model::SyncStalled("no more GET requests (test)");
+    };
     (*task)();
-    v.engine->remote_policy()->s3_request_budget.max_get_requests.reset();
+    v.bucket->beforeGet = nullptr;
     EXPECT_EQ(task->event->status, Status::STALLED) << task->event->error_message;
     EXPECT_NE(task->event->stall_reason.find("GET"), std::string::npos) << task->event->stall_reason;
     EXPECT_TRUE(task->event->error_message.empty()) << "refused operations are not errors: " << task->event->error_message;
@@ -560,7 +560,8 @@ TEST_F(SyncPassSchedulingDb, AnUnchangedMirroredVaultPlansNothingAfterAPass) {
 
 // What a pass sends to the bucket, request by request, for the vault of one bucket whose catalogue is keyed by remote: the
 // first pass, a pass with nothing to do, and one with an overwrite and a purge. The list is what 1.40.0 sent (recorded
-// there), before migration 203.
+// there), before migration 203, and since migration 212 one look more at the root in the first pass after a start, before
+// anything is written (storage/BucketAhead.hpp).
 TEST_F(SyncPassSchedulingDb, APassSendsTheRequestsItSentBeforeRemotes) {
     using Op = test_support::versioned::VersionedBucket::Op;
     const auto v = test_support::versioned::makeCloudVault(superUser, "sps", Versioning::Enabled, true);
@@ -581,8 +582,8 @@ TEST_F(SyncPassSchedulingDb, APassSendsTheRequestsItSentBeforeRemotes) {
     using Requests = std::vector<std::string>;
 
     write(v, "/a.txt", "alpha");
-    EXPECT_EQ(pass(), (Requests{"GET .vaulthalla/", "LIST ", "PUT o/", "GET .vaulthalla/", "PUT .vaulthalla/seg/",
-                                "PUT .vaulthalla/", "PUT .vaulthalla/", "LIST .vaulthalla/seg/"}));
+    EXPECT_EQ(pass(), (Requests{"GET .vaulthalla/", "GET .vaulthalla/", "LIST ", "PUT o/", "GET .vaulthalla/",
+                                "PUT .vaulthalla/seg/", "PUT .vaulthalla/", "PUT .vaulthalla/", "LIST .vaulthalla/seg/"}));
     EXPECT_EQ(pass(), (Requests{"HEAD .vaulthalla/"}));
     write(v, "/b.txt", "bravo");
     EXPECT_EQ(pass(), (Requests{"HEAD .vaulthalla/", "PUT o/", "PUT .vaulthalla/seg/", "PUT .vaulthalla/"}));

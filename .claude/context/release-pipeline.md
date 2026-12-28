@@ -67,7 +67,7 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
 
 - **Build modes (2026-10-04):** the PR gate compiles and runs the C++ suite at **-O0** (`buildtype=debug`, the meson
   default) with `-Werror`, then compiles the changed units once more as the package does (`release-compile.sh --changed`,
-  a minute or two on the heavy runner; everything would be about eight for every push of every PR); release packages are
+  a minute or two on the heavy runner; everything takes 14, measured on #663); release packages are
   the only full **-O3** build (`debian/rules`: `optimization=3`,
   `-Dwerror=true`, `hardening=+all`, dpkg's `-O2` stripped, no LTO). A release never rebuilds or reruns the suite;
   `tools/dev/check_build_flags.py` checks the package's compile lines (-O3, hardening, -Werror, no diagnostics).

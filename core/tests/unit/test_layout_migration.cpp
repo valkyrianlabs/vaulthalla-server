@@ -89,7 +89,7 @@ protected:
 
     // An encrypting cloud vault on path_v0 (this binary's default for new encrypting vaults), its key exported (the
     // recovery material the migration requires), on a versioned bucket unless told otherwise.
-    static Vault legacyVault(const Versioning mode = Versioning::Enabled, const Strategy strategy = Strategy::Sync,
+    static Vault legacyVault(const Versioning mode = Versioning::Enabled, const Strategy strategy = Strategy::Mirror,
                              const bool localVersioning = false) {
         auto v = test_support::versioned::makeCloudVault(superUser, "lm", mode, false, strategy);
         const auto id = v.id();
@@ -758,7 +758,7 @@ TEST_F(LayoutMigrationTest, LayoutMigrationOntoABackblazeLikeBucketPublishesTheM
 // The pending upstream backlog (local versioning): a generation never uploaded is replayed into o/<uid> between the
 // history and the current content; one the bucket already holds is carried with its version and marked sent.
 TEST_F(LayoutMigrationTest, LayoutMigrationReplaysTheBacklog) {
-    auto v = legacyVault(Versioning::Enabled, Strategy::Sync, /*localVersioning=*/true);
+    auto v = legacyVault(Versioning::Enabled, Strategy::Mirror, /*localVersioning=*/true);
     write(v, "/k.txt", "k1");
     (void)pass(v);
     write(v, "/k.txt", "k2");   // k1 retained: pending, but already a version of the key

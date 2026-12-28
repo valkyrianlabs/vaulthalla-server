@@ -168,8 +168,7 @@ void add(Tally& tally, const uint64_t bytes) {
 }
 
 // What needs somebody first, then what is on its way.
-constexpr std::array<std::string_view, 10> kReasons{"lost", "conflict", "failed", "unavailable", "archived", "not_sent",
-                                                    "sending", "waiting", "incoming", "in_use"};
+constexpr std::array<std::string_view, 9> kReasons{"lost", "conflict", "failed", "unavailable", "archived", "sending", "waiting", "incoming", "in_use"};
 
 }
 
@@ -282,6 +281,10 @@ json toJson(const VaultHead& vault, const std::vector<RemoteParity>& remotes) {
         entry["listed_at"] = orNull(r.listed_at);
         entry["last_success_at"] = orNull(r.last_success_at);
         entry["surveyed_at"] = r.surveyed_at;
+        entry["bucket_changes"] = nullptr;
+        if (const auto& c = r.bucket_changes)
+            entry["bucket_changes"] = {{"days", c->days}, {"put_back", c->put_back}, {"followed", c->followed},
+                                       {"last_at", orNull(c->last_at)}, {"held", c->held}};
         out["remotes"].push_back(std::move(entry));
     }
     return out;
@@ -424,7 +427,9 @@ json Viewer::parity() const {
         RemoteParity out{.remote = headOf(*remote), .all = {}, .held = {}, .listed = {}, .checksum = {}, .records = {},
                          .missing = {}, .listed_at = table->listed_at,
                          .last_success_at = db::query::sync::Event::lastSuccess(remote->ref()),
-                         .surveyed_at = table->computed_at};
+                         .surveyed_at = table->computed_at, .bucket_changes = {}};
+        if (whole_)
+            out.bucket_changes = db::query::sync::Event::bucketChanges(remote->ref());
         std::unordered_map<std::string_view, Tally> missing;
         for (const auto& row : table->rows) {
             if (!whole_ && (hidden || !visibility.sees("file", row.file_id, row.parent_id, row.path))) continue;

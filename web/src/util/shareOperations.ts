@@ -1,4 +1,4 @@
-import { ShareLink, ShareOperation, ShareStatus } from '@/models/linkShare'
+import type { ShareLink, ShareOperation, ShareStatus } from '@/models/linkShare'
 
 type ShareOperationSource = {
   allowed_ops?: ShareLink['allowed_ops']

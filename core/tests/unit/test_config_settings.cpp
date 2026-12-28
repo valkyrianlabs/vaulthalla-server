@@ -50,8 +50,8 @@ TEST_F(ConfigSettingsTest, MissingSectionsKeepTheDefaults) {
     EXPECT_TRUE(cfg.sharing.enabled);
     EXPECT_TRUE(cfg.sharing.enable_anonymous);
     EXPECT_TRUE(cfg.sharing.enable_email_validated);
-    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "cache");
-    EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "ask");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "hybrid");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "auto");
     EXPECT_EQ(cfg.websocket.max_connections, 1024u);
     EXPECT_EQ(cfg.http_preview.max_connections, 512u);
     EXPECT_TRUE(deprecations.empty());
@@ -93,7 +93,7 @@ sharing:
 )", &deprecations);
     EXPECT_FALSE(cfg.sharing.enable_email_validated);
     EXPECT_TRUE(cfg.sharing.enable_anonymous);
-    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "sync");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "mirror") << "sync is its old name";
     EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "keep_remote");
     ASSERT_EQ(deprecations.size(), 3u);
     EXPECT_TRUE(mentions(deprecations, "sharing.enable_public_links is deprecated: rename it to sharing.enable_email_validated"));
@@ -127,13 +127,14 @@ TEST_F(ConfigSettingsTest, InvalidLegacyValueIsReportedNotFatal) {
     std::vector<std::string> deprecations;
     config::Config cfg;
     ASSERT_NO_THROW(cfg = load("s3_gateway:\n  default_remote_conflict_policy: keep_both\n", &deprecations));
-    EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "ask");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "auto");
     ASSERT_EQ(deprecations.size(), 1u);
     EXPECT_TRUE(mentions(deprecations, "'keep_both' is not valid"));
 }
 
 TEST_F(ConfigSettingsTest, InvalidNewValueRefusesToLoad) {
     EXPECT_THROW((void)load("vaults:\n  s3:\n    default_remote_sync_strategy: smart\n"), std::invalid_argument);
+    EXPECT_EQ(load("vaults:\n  s3:\n    default_remote_sync_strategy: sync\n").vaults.s3.default_remote_sync_strategy, "mirror");
     EXPECT_THROW((void)load("vaults:\n  s3:\n    default_remote_conflict_policy: overwrite\n"), std::invalid_argument);
 }
 
@@ -276,7 +277,7 @@ TEST(ConfigSettingsSerialization, JsonRoundTripAndLegacyAliases) {
     legacy["sharing"].erase("enable_email_validated");
     legacy["sharing"]["enable_public_links"] = false;
     const config::Config fromLegacy(legacy);
-    EXPECT_EQ(fromLegacy.vaults.s3.default_remote_sync_strategy, "sync");
+    EXPECT_EQ(fromLegacy.vaults.s3.default_remote_sync_strategy, "mirror") << "sync is its old name";
     EXPECT_FALSE(fromLegacy.sharing.enable_email_validated);
 
     // ...and lose to them when both are sent.
@@ -284,7 +285,7 @@ TEST(ConfigSettingsSerialization, JsonRoundTripAndLegacyAliases) {
     both["s3_gateway"]["default_remote_sync_strategy"] = "sync";
     both["sharing"]["enable_public_links"] = true;
     const config::Config fromBoth(both);
-    EXPECT_EQ(fromBoth.vaults.s3.default_remote_sync_strategy, "cache");
+    EXPECT_EQ(fromBoth.vaults.s3.default_remote_sync_strategy, "hybrid");
     EXPECT_FALSE(fromBoth.sharing.enable_email_validated);
 }
 
@@ -378,8 +379,8 @@ TEST(ShippedConfig, UsesTheNewKeysWithTheirDefaults) {
     EXPECT_TRUE(cfg.sharing.enabled);
     EXPECT_TRUE(cfg.sharing.enable_anonymous);
     EXPECT_TRUE(cfg.sharing.enable_email_validated);
-    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "cache");
-    EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "ask");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "hybrid");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "auto");
     EXPECT_EQ(cfg.websocket.max_connections, 1024u);
     EXPECT_EQ(cfg.http_preview.max_connections, 512u);
     EXPECT_EQ(cfg.stats_snapshots.retention_days, 30u);
