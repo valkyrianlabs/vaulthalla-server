@@ -15,4 +15,8 @@
 - **The public server stays in charge of what it hands out.** Its admins see every link and gift of a linked server that opens there, with how
   much went through, on **Shares**, **Gifts** and **Linked servers**, and can stop one or all of them. A stop lasts until they allow it
   again. The server with the files can limit how fast it sends through the public one.
+- **A quota for what a server hands out for others**, for one with a traffic allowance: under **Settings › Sharing**, or
+  `sharing.enable_max_share_bandwidth` in `config.yaml`. Off by default. A download that doesn't fit is refused before it starts, with a page that
+  says what it needs, what is left, when there is room again and what to tell the administrator. What has started always ends, and the
+  server's own links are never refused.
 - **`vh share`** makes, lists, moves and ends links at the command line: `vh share create photos /trip.zip --through files.example.com`.

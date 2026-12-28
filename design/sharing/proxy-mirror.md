@@ -210,6 +210,42 @@ without it. Four things rest on it:
 **The speed limit** is home's (`peer.proxy_speed`): what it sends through one front, for all downloads together. One `Pace` for each front hands out
 turns by the bytes taken, so two downloads share it evenly, and a change counts from the next piece on. Lists and previews don't wait.
 
+## The quota
+
+`sharing.enable_max_share_bandwidth` (off by default) with `max_share_bandwidth_volume` in `max_share_bandwidth_period`, at front. It bounds what
+front does for others, because its provider bounds or bills front's traffic. Everything a visitor gets or sends counts, front's own links too: the
+allowance is one. Only what is handed out for linked servers is refused. A volume of 0 is no setting; the switch is the one way to have no
+limit. Switched off, there is no check, no promise, no warning and no notice, but the counting goes on, so that it knows where it stands when
+it is switched on.
+
+**The window** (`share::quota::standing`) is made of the hours of `share_traffic`, and an hour counts until its last minute is out of the window. So a
+day is 24 to 25 hours, never less, and the time that front names for "there should be room" is when an hour falls out that frees enough.
+
+**Refused before it starts, and what starts also ends.** Front has to know the length before it commits to anything, and before home counts a
+download. So while the quota is on it asks home `HEAD` first (`peer.proxy.fetch`), puts the length aside (`quota::take`) and only then asks `GET`. An
+upload says its size when it begins (`POST /upload/sessions`): all its files are put aside together, and its parts use that up. What has
+been put aside is not free for anybody else, so two that fit only one by one can't both start. The rest of the rules:
+
+- A download that broke off keeps its bytes for 30 minutes, the time after which a sender hears that it was interrupted. Whoever asks for the same
+  thing of the same link goes on with it: from the same address, or in the middle of the file from another one, when the connection before
+  it has moved nothing for 10 seconds (a laptop that changed networks).
+- What was on its way when it broke is sent again. So a resume may take 32 MiB more than was put aside, 256 MiB for one download in all.
+- One that nobody took a byte of keeps nothing.
+- Lists, thumbnails and previews are counted and never refused: a page that shows half a folder helps nobody.
+- Lowering the quota ends nothing that runs. A stop does.
+- The promises are in memory. A restart of front forgets them, not the traffic; the resumes after it are asked like anybody new.
+
+**Said in the visitor's face.** `503`, with everything in one header, so that a `HEAD` says it too: `X-Vaulthalla-Quota: needs=…; left=…; volume=…;
+period=1d; reference=XXXX-XXXX[; upload=1][; room=<unix time>]`, and `Retry-After` when there will be room. The page shows it in full, with a text to
+copy for front's administrator. A program gets the same as text. A browser at a bare `/download/link` is sent to the link's page, which
+asks again and says it. Only who the link opens for hears any number: home has answered the `HEAD` before front looks at the quota.
+
+**Who else hears of it.** Front: `proxy.quota.refused` in the audit trail and a line in the log, with the reference; its super admins and
+operator emails at 80 %, at 100 % and for refusals, each link once an hour (`notifications/ShareQuota`). Home: `peer.proxy.refused`; the
+link's maker is told once an hour at most (`share.download.refused`, and an email), and the link shows it until something begins again
+(`transfers.refused`, table `share_refusal`). Before that, whoever picks front under **Share through** is warned when the thing is bigger than
+what is left (`share.through.room`, which asks front with `peer.proxy.room`).
+
 ## Limits
 
 | | |
@@ -241,6 +277,8 @@ every download link. The visitor's address goes to home, whose audit trail recor
 6. Front writes nothing of the content to its disk, and its memory doesn't grow with a download or with a slow visitor.
 7. A link that an admin of front has stopped gives nothing out there until an admin of front allows it, whatever home says.
 8. No name, token or path of home's is in front's database.
+9. With the quota on, front hands out no download or upload for a linked server that it hasn't put the bytes aside for first, and one that has
+   started is never ended by the quota.
 
 ## Measured
 

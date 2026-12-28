@@ -11,6 +11,10 @@
   peer.proxy.offer between the servers; problem code `stopped`. Migration 221: proxy_link, share_traffic, peer.proxy_speed and
   .proxy_stopped (#671)
 - Speed limit for what a server sends through a linked one: `speed` in peer.proxy.set, `vh peer proxy-mirror --speed 5MB` (#671)
+- A quota for what a server hands out for linked ones: `sharing.enable_max_share_bandwidth` (off), `sharing.max_share_bandwidth_volume` and
+  `sharing.max_share_bandwidth_period`; refused before the first byte with 503, `X-Vaulthalla-Quota` and `Retry-After`, audited as
+  proxy.quota.refused. share.through.room, `quota` in peer.proxy.list, peer.proxy.room and peer.proxy.refused between the servers, events
+  share.quota.noticed and share.download.refused, `transfers.refused`, migration 222 (share_refusal) (#671)
 - share.through.options: every address a link can have, and what is in the way; `through` in share.link.create, .update, package.create,
   .update and in their answers. A link that moves gets a new token (#671)
 - `vh share servers | create | list | move | end`, not offered to agents (#671)

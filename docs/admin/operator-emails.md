@@ -92,6 +92,8 @@ version with an **Email** page.
 | Security alerts | `operator_emails.recipients.security` | Admin role create, update and delete events, sent from both the shell command path and the websocket handler path after the database mutation succeeds. |
 | Account security notices (multi-factor sign-in) | `operator_emails.recipients.security`, plus a copy to the account's own address when it has one | A recovery-code sign-in, an MFA reset, ten failed second factors in a row, a passkey suspended as a possible clone, and the MFA policy weakened (security recipients only). |
 | Downloads of share links and gifts | The account that made the link, when it has an address | A download is complete, or has been interrupted for half an hour. At most 20 a day for one link; each link has a switch for it. See [See Whether It Arrived](/sharing#see-whether-it-arrived). |
+| Links refused by a linked server's quota | The account that made the link, when it has an address | A download or an upload didn't start, because the [public server's quota](/mirroring/proxy-mirror#a-quota-on-the-public-server) had no room for it. Once an hour at most for one link. |
+| This server's own quota for links | Alert recipients | Four fifths of it are used, all of it is, or something of a linked server was refused. |
 
 The account alone is told when one of its factors is added, renamed or removed, or new recovery codes are saved. Account notices need `security_alerts.enabled`; the [audit trail](/admin/audit-trail) records every one of these events either way.
 

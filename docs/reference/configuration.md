@@ -338,6 +338,9 @@ Sharing settings decide which share links can be created and opened:
 | `sharing.enable_anonymous` | `true` | Public links: anyone with the URL. |
 | `sharing.enable_email_validated` | `true` | Links whose recipients verify an invited email address. |
 | `sharing.public_urls` | `[]` | Where other people reach this server, such as `https://files.example.com`. A list, up to 16; links and gifts start with the first, and a link can be given any other. Without one they have the address you use when you make them. See [Where Links Open](/sharing#where-links-open). |
+| `sharing.enable_max_share_bandwidth` | `false` | Refuse what this server hands out for [linked servers](/mirroring/proxy-mirror#a-quota-on-the-public-server) once links and gifts have used up the volume below. Its own links are counted, and never refused. |
+| `sharing.max_share_bandwidth_period` | `1d` | `1d`, `1w` or `1m`: the last 24 hours, 7 days or 30 days. `m` is a month here, not a minute. |
+| `sharing.max_share_bandwidth_volume` | `3T` | What visitors may download and upload in that time, such as `50G`. `0` is refused: switch the quota off instead. |
 
 Turning a switch off also stops links of that kind that were already handed out; turning it back on restores them. `enable_email_validated` was called `enable_public_links` before; the old name is still read, with a deprecation warning, and the new name wins if both are set. See [Sharing](/sharing#turning-sharing-off).
 

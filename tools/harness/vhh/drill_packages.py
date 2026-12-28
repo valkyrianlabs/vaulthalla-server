@@ -26,7 +26,9 @@ front, as a home server behind a router does. The visitor is a websocket client 
      middle of an upload, front says so, and the upload goes on when it is back;
  10. what front's admin sees of all that, and counts; one link ended there stays ended, after a restart too, while another goes on;
      two downloads at once share home's speed limit;
- 11. unlinked: gone for good.
+ 11. front has a quota for links: a download that has no room is refused before it starts, with the numbers, for a program and for a
+     browser; one that had started ends, although it broke off in between; home hears of it;
+ 12. unlinked: gone for good.
 
 Nothing secret is printed or kept: the drill's directory holds only its report.
 """
@@ -841,20 +843,61 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             report.check("10: two downloads share home's speed limit, within a tenth", abs(speed - limit) < limit / 10, f"{speed:.2f} of {limit} MiB/s")
             home.vh("peer", "proxy-mirror", world.front_id, "--speed", "off")
 
-            say("11. what front knows of it afterwards; unlinked")
+            say("11. front's quota: refused before it starts, and what has started ends")
+            taken = int(_sql(front, "SELECT sum(bytes) FROM share_traffic"))
+            volume = taken // MIB + 1 + whole.bytes // MIB * 3 // 2
+            config = front.inst.run_dir / "config.yaml"
+            config.write_text(config.read_text().replace("sharing: {", (
+                f"sharing: {{enable_max_share_bandwidth: true, max_share_bandwidth_volume: {volume}MiB, max_share_bandwidth_period: 1d, ")))
+            front.close()
+            front.inst.restart(kill=True)
+            _wait("the link back", lambda: _connected(front, world.home_id) and _connected(home, world.front_id), timeout=180)
+            saved = private / "quota.bin"
+            command = world.curl(nginx.base() + link_path, "-o", str(saved), "--limit-rate", rate)
+            broken = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _wait("a third of it", lambda: saved.exists() and saved.stat().st_size > whole.bytes // 3, timeout=300, every=0.1)
+            cp = subprocess.run(world.curl(nginx.base() + link_path, "-D", "-"), capture_output=True, text=True, errors="replace", timeout=90)
+            head, _, text = cp.stdout.replace("\r\n", "\n").partition("\n\n")
+            said = dict(part.split("=") for part in (re.search(r"(?mi)^x-vaulthalla-quota: (.*)$", head) or [None, ""])[1].split("; ") if "=" in part)
+            report.check("11: a second that has no room is refused before it starts, with all the numbers", " 503" in head.split("\n")[0]
+                         and re.search(r"(?mi)^retry-after: \d+$", head) is not None and int(said.get("needs", 0)) == whole.bytes
+                         and int(said.get("volume", 0)) == volume * MIB and 0 < int(said.get("left", 0)) < whole.bytes and "room" in said
+                         and said.get("reference", "?") in text and "sharing.max_share_bandwidth_volume" in text, head + "\n" + text)
+            question = subprocess.run(world.curl(nginx.base() + link_path, "-I"), capture_output=True, text=True, timeout=90).stdout
+            browser = subprocess.run(world.curl(nginx.base() + link_path, "-i", "-H", "Accept: text/html,application/xhtml+xml"), capture_output=True, text=True, timeout=90).stdout
+            report.check("11: a question without a body says it too, and a browser is sent to the link's page",
+                         said.get("reference", "?") in question and " 303" in browser.split("\n")[0] and "/share#" in browser and world.home_id in browser, browser[:600])
+            broken.kill()
+            broken.wait()
+            had = saved.stat().st_size
+            resumed = subprocess.run(world.curl(nginx.base() + link_path, "-o", str(saved), "-C", "-"), capture_output=True, text=True, timeout=600)
+            report.check("11: one that had started and broke off goes on to its end", resumed.returncode == 0 and _sha256(saved) == whole.sha256,
+                         f"curl {resumed.returncode}: {had} + {saved.stat().st_size - had} of {whole.bytes} {resumed.stderr.strip()}")
+            log = front.inst.log_path.read_text(errors="replace") + "".join(f.read_text(errors="replace") for f in front.inst.run_dir.glob("log/*") if f.is_file())
+            seen = world.as_console(lambda session: session.must("share.link.get", {"id": link_id}))["share"]["transfers"]
+            # One that was running already says nothing about room for whoever was refused.
+            report.check("11: the reference is in front's log, and home shows the refusal until another download starts",
+                         said.get("reference", "?") in log and (seen["refused"] or {}).get("reference") == said.get("reference"), json.dumps(seen)[:900])
+            again = subprocess.run(world.curl(nginx.base() + link_path, "-I"), capture_output=True, text=True, timeout=90).stdout
+            report.check("11: the next one is refused, and home hears why", " 503" in again.split("\n")[0] and _wait("home being told", lambda: world.as_console(
+                lambda session: session.must("share.link.get", {"id": link_id}))["share"]["transfers"]["refused"], timeout=30)["needs"] == whole.bytes, again[:400])
+            table = listed()
+            report.check("11: front's list has the quota", "quota" in table.lower(), table[:600])
+
+            say("12. what front knows of it afterwards; unlinked")
             logs = b"".join(f.read_bytes() for f in [front.inst.log_path, *front.inst.run_dir.glob("log/*"), nginx.dir / "logs/access.log"]
                             if f.is_file())
             known = [word for word in (token, browse["public_token"], inbox["public_token"], "Film", "Filme", "Oma", "oma@", "Bild", "Eingang") if word.encode() in logs]
-            report.check("11: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
-            report.check("11: front's database has no package, no share link and no file",
+            report.check("12: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
+            report.check("12: front's database has no package, no share link and no file",
                          _sql(front, "SELECT (SELECT count(*) FROM share_package) + (SELECT count(*) FROM share_link) + "
                                      "(SELECT count(*) FROM files) + (SELECT count(*) FROM vault WHERE name = 'films')") == "0")
             home.vh("peer", "unlink", world.front_id)
             _wait("front being told", lambda: not _live(front, world.home_id) or None, timeout=30)
             status, _, _ = world.answer(nginx.base() + path)
-            report.check("11: unlinked, there is nothing to be had", status == 404, str(status))
+            report.check("12: unlinked, there is nothing to be had", status == 404, str(status))
             for who, node in (("home", home), ("front", front)):
-                report.check(f"11: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
+                report.check(f"12: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
     except (DrillError, subprocess.SubprocessError, OSError, ValueError) as error:
         report.check("the drill ran to its end", False, f"{type(error).__name__}: {error}"[:1500])
     summary["checks"] = report.checks

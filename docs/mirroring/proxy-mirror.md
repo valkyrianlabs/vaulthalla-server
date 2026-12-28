@@ -100,7 +100,7 @@ and an upload goes on by itself when the page is still open.
 
 :::callout[It passes the public server's line twice]{variant="info"}
 Every file comes in from your server and goes out to whoever opens the link. A download of 100 GB is 200 GB of traffic for the public server,
-which matters where its provider counts traffic.
+which matters where its provider counts traffic. It can [set a quota](#a-quota-on-the-public-server).
 :::
 
 ## Who May Share This Way
@@ -161,6 +161,41 @@ vh peer proxy-mirror <home> --links             # what goes through here, with t
 vh peer proxy-mirror <home> --stop <link>
 vh peer proxy-mirror <home> --allow-link <link>
 ```
+
+## A Quota On The Public Server
+
+A rented server often comes with a traffic allowance. So that linked servers can't use it up in a day, its admin can set a quota under
+**Settings › Sharing › Quota for links of linked servers**, or in `config.yaml`:
+
+```yaml
+sharing:
+  enable_max_share_bandwidth: true
+  max_share_bandwidth_volume: 3T     # a size such as 50G
+  max_share_bandwidth_period: 1d     # 1d, 1w, or 1m for a month (30 days)
+```
+
+It is off by default. The period is the time before now, counted in whole hours, not the calendar's day.
+
+- **What counts:** everything visitors download and upload, through links and gifts of linked servers and of the public server itself.
+  A file passes that server twice, so enter half of an allowance that counts both directions.
+- **What is refused:** only what belongs to linked servers. The public server's own links always go on.
+- **Refused before it starts:** the size is compared with what is left before the first byte, and then put aside. So whatever starts also
+  ends. One that breaks off keeps its place for half an hour, and asks only for what is missing.
+
+Whoever opens such a link reads what the download needs, what is left, from about when there is room again, and a text to copy for the
+administrator of that server, with a reference. A program gets the same as text, with status 503. The reference is in the
+[audit log](/admin/audit-trail) of that server and in its log.
+
+The admins of the public server are told when four fifths of the quota are used, when all of it is, and when something was refused. Whoever made
+the link is told too, and the link is marked. When you give a link or a gift to a server that hasn't enough left for it, **Share through**
+says so beforehand.
+
+:::callout[Bigger than the whole quota]{variant="warning"}
+Something bigger than the quota can never be downloaded there, however long you wait. Raise the quota above your largest gift, or choose a
+longer period.
+:::
+
+What was put aside for downloads that are under way is forgotten when the public server restarts. What went through is not.
 
 ## Limit The Speed
 

@@ -136,6 +136,9 @@ this may show up among its vaults. The share page is the same one there: with `v
 afterwards follows (`ws::Session::through`, `http/handler/Content.cpp` `throughPage`), run at home as that visitor (`access::ShareVisitorScope`).
 **What goes out through front is counted and can be ended there** (`peer/ProxyLinks`, `ops/ProxyMirror`, `share/Traffic`): every new answer of home's that
 hands something out needs `link` in it, every new way to hand it out needs the stop looked at and `traffic::add`; own links are counted in `Router::route`.
+**The quota** (`share/Quota`, `sharing.*max_share_bandwidth*`, off by default) refuses at front only, before the first byte, and only for linked
+servers. Whatever sends or takes bytes for a linked server's visitor in `Front.cpp` has to go through `take`, and give its `Hold` what passed;
+whatever is said about a refusal has its numbers from `quota::Shortage`, in the header `X-Vaulthalla-Quota` too.
 **Anything new that page asks for needs a line in `proxy_lane::askOf`, and a new parameter one in `passesOn`**, or it works at home only. Two answers of its own on each server's `peer` row (`proxy_serve`, `proxy_allow`; NULL is "nobody has
 answered", and a yes at the other end makes it a request: `ws/handler/PeerProxy.cpp`), and a right of the sender beside the one to share
 (`share.through_server`, vl-rbac `SharePermissions::ThroughServer`; in no built-in vault role, granted to nobody by the upgrade), asked for

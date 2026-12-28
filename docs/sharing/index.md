@@ -108,6 +108,7 @@ reachable from outside, see [Let Only Links Through](/https#let-only-links-throu
 
 **It has none, but a linked server does.** That one can hand out your links and gifts: a [Proxy Mirror](/mirroring/proxy-mirror). Its addresses
 are under **Share through** too, and one of them is already chosen when your own server has no public address. Every kind of link can go through it.
+It may have [a quota](/mirroring/proxy-mirror#a-quota-on-the-public-server); the menu says when what you share doesn't fit.
 
 **Neither.** The link has the address you are using at the moment. In a home network, only people in it can open the link; the dialog
 says so.
