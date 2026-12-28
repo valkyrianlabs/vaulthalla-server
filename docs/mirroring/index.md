@@ -160,6 +160,4 @@ Let a linked server with a public address hand out the links and gifts of a serv
 
 :::
 
-:::
-
 Command reference: [vh peer](/cli/peer) and [vh mirror](/cli/mirror).
