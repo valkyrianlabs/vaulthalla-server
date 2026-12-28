@@ -172,6 +172,10 @@ public:
         db::query::share::VaultRole::loadAudience(links);
     }
 
+    std::unordered_map<std::string, transfers::Summary> downloadsOf(const std::vector<std::string>& ids) override {
+        return transfers::Tracker::instance()->summaries(ids);
+    }
+
     void upsertRecipientVaultRoleAssignment(
         const std::string& shareId,
         const uint32_t vaultId,
@@ -932,6 +936,10 @@ std::vector<std::shared_ptr<Link>> Manager::listLinksForVault(
     auto links = store_->listLinksForVault(vaultId, params);
     store_->loadAudience(links);
     return links;
+}
+
+std::unordered_map<std::string, transfers::Summary> Manager::downloadsOf(const std::vector<std::string>& ids) {
+    return store_->downloadsOf(ids);
 }
 
 std::shared_ptr<Link> Manager::updateLink(const rbac::Actor& actor, UpdateLinkRequest request) {

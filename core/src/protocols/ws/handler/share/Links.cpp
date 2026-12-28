@@ -317,16 +317,16 @@ void rejectImmutableUpdateFields(const json& payload) {
     const auto front = vh::share::packages::front(*link.front);
     return Links::managementJson(link, transfers, &front, !vh::share::packages::mayStillGoThrough(link));
 }
-[[nodiscard]] json safeLinkJson(const vh::share::Link& link) {
-    return safeLinkJson(link, vh::share::transfers::Tracker::instance()->summaries({link.id})[link.id]);
+[[nodiscard]] json safeLinkJson(const vh::share::Link& link, vh::share::Manager& manager) {
+    return safeLinkJson(link, manager.downloadsOf({link.id})[link.id]);
 }
 
-[[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links) {
+[[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links, vh::share::Manager& manager) {
     auto out = json::array();
     std::vector<std::string> ids;
     for (const auto& link : links)
         if (link) ids.push_back(link->id);
-    auto transfers = vh::share::transfers::Tracker::instance()->summaries(ids);
+    auto transfers = manager.downloadsOf(ids);
     for (const auto& link : links)
         if (link) out.push_back(safeLinkJson(*link, transfers[link->id]));
     return out;
@@ -377,7 +377,7 @@ json Links::create(const json& payload, const std::shared_ptr<Session>& session)
         .recipients = parseRecipientAssignments(body, "recipient_role_assignments")
     });
     json out{
-        {"share", safeLinkJson(*result.link)},
+        {"share", safeLinkJson(*result.link, *mgr)},
         {"public_token", result.public_token}
     };
     addAddress(out, *result.link, result.public_token);
@@ -393,7 +393,7 @@ json Links::get(const json& payload, const std::shared_ptr<Session>& session) tr
     const auto actor = actorFromSession(session);
     auto mgr = manager();
     const auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
-    return {{"share", safeLinkJson(*link)}};
+    return {{"share", safeLinkJson(*link, *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -405,11 +405,11 @@ json Links::list(const json& payload, const std::shared_ptr<Session>& session) t
     const auto params = listParamsFromPayload(body);
     if (body.contains("vault_id") && !body.at("vault_id").is_null()) {
         const auto vaultId = body.at("vault_id").get<uint32_t>();
-        json out{{"shares", safeLinksJson(mgr->listLinksForVault(actor, vaultId, params))}};
+        json out{{"shares", safeLinksJson(mgr->listLinksForVault(actor, vaultId, params), *mgr)}};
         auth::identity::addWarnings(out, auth::identity::shareWarnings(vaultId));
         return out;
     }
-    return {{"shares", safeLinksJson(mgr->listLinksForUser(actor, params))}};
+    return {{"shares", safeLinksJson(mgr->listLinksForUser(actor, params), *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -434,7 +434,7 @@ json Links::update(const json& payload, const std::shared_ptr<Session>& session)
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
         .recipients = std::move(recipients)
     });
-    return {{"share", safeLinkJson(*saved)}};
+    return {{"share", safeLinkJson(*saved, *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -457,7 +457,7 @@ json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& ses
     if (const auto now = mgr->getLinkForManagement(actor, requiredString(body, "id")); now->front) (void)vh::share::packages::address(*now);
     auto result = mgr->rotateLinkToken(actor, requiredString(body, "id"));
     json out{
-        {"share", safeLinkJson(*result.link)},
+        {"share", safeLinkJson(*result.link, *mgr)},
         {"public_token", result.public_token}
     };
     addAddress(out, *result.link, result.public_token);
