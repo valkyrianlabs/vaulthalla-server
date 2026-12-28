@@ -945,6 +945,9 @@ static CommandResult handle_vault_sync_bucket(const CommandCall& call) {
     } else {
         out += "\nThe bucket is encrypted, so nobody can change a file there by hand. This server puts back what is missing or damaged.\n";
     }
+    if (s.state.joined_at)
+        out += "Another server joined this vault " + db::encoding::timestampToString(*s.state.joined_at) + ". What is changed or deleted "
+               "there happens here, too; what it deletes goes to the trash. See which: vh vault sync info " + id + "\n";
     if (const auto& u = s.state.unsent)
         out += fmt::format("{} file(s) ({}) had never been sent to the bucket; they have been uploading since {}\n", u->files,
                            size(u->bytes), db::encoding::timestampToString(u->at));

@@ -18,7 +18,7 @@ name or id; a name owned by another user needs `--owner`.
 ```bash
 vh vault create docs --local --desc "Team documents" --quota 50G --on-sync-conflict keep_both
 vh vault create archive --s3 --api-key r2-main --bucket vaulthalla-archive --encrypt
-vh vault update archive --sync-strategy sync --interval 15m
+vh vault update archive --sync-strategy mirror --interval 15m
 vh vault info archive
 ```
 
@@ -132,7 +132,7 @@ While this server has no [pricing source](/reference/configuration#pricing-sourc
 | `--api-key` |  | `name\|id` |  | no | S3 Vault Options | Name or ID of the API key to access the S3 bucket. |  |
 | `--bucket` |  | `name` |  | no | S3 Vault Options | Name of the S3 bucket. |  |
 | `--storage-tier` | `--storage-class` | `tier` |  | no | S3 Vault Options | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |  |
-| `--sync-strategy` | `--strategy` | `hybrid\|cache\|sync\|mirror` |  | no | S3 Vault Options | Sync strategy for S3 vaults. hybrid: each file and folder at the top is stored on disk or in the cloud (vh fs store); new vaults are hybrid unless config.yaml says otherwise (vaults.s3.default_remote_sync_strategy), and cache without upstream encryption. |  |
+| `--sync-strategy` | `--strategy` | `hybrid\|cache\|mirror` |  | no | S3 Vault Options | Sync strategy for S3 vaults. hybrid: each file and folder at the top is stored on disk or in the cloud (vh fs store); new vaults are hybrid unless config.yaml says otherwise (vaults.s3.default_remote_sync_strategy), and cache without upstream encryption. mirror: every file is on this server and in the bucket; formerly also called sync, which is still accepted. |  |
 | `--encrypt` |  | `flag` | yes | no | S3 Vault Options | Enable upstream encryption for S3 vaults. This is the default. |  |
 | `--no-encrypt` |  | `flag` |  | no | S3 Vault Options | Disable upstream encryption for S3 vaults. |  |
 | `--accept-overwrite-waiver` |  | `flag` |  | no | S3 Vault Options | Acknowledge the risks of enabling encryption on an upstream s3 bucket with existing files. |  |
@@ -326,7 +326,7 @@ Lists pending, purging and purged vaults whose key is still kept.
 | `--bucket` |  | `name` |  | S3 Vault Options | Name of the S3 bucket. |  |
 | `--storage-tier` | `--storage-class` | `tier` |  | S3 Vault Options | Storage tier for files uploaded from now on ('none' or 'default' clears it), such as `glacier_ir` or `deep_archive`. Files in `glacier` and `deep_archive` need a paid restore before they can be read. See [Storage tiers](/vaults/s3-r2-vaults#storage-tiers). |  |
 | `--local-limit` |  | `size\|off` |  | S3 Vault Options | How much of the vault may stay on this server's disk ('off', the default, removes the limit). See [A limit for this server's disk](/vaults/s3-r2-vaults#a-limit-for-this-servers-disk). |  |
-| `--sync-strategy` | `--strategy` | `hybrid\|cache\|sync\|mirror` |  | S3 Vault Options | Sync strategy for S3 vaults. hybrid: each file and folder at the top is stored on disk or in the cloud (vh fs store); new vaults are hybrid unless config.yaml says otherwise (vaults.s3.default_remote_sync_strategy), and cache without upstream encryption. |  |
+| `--sync-strategy` | `--strategy` | `hybrid\|cache\|mirror` |  | S3 Vault Options | Sync strategy for S3 vaults. hybrid: each file and folder at the top is stored on disk or in the cloud (vh fs store); new vaults are hybrid unless config.yaml says otherwise (vaults.s3.default_remote_sync_strategy), and cache without upstream encryption. mirror: every file is on this server and in the bucket; formerly also called sync, which is still accepted. |  |
 | `--encrypt` |  | `flag` |  | S3 Vault Options | Enable upstream encryption for the S3 vault. |  |
 | `--no-encrypt` |  | `flag` |  | S3 Vault Options | Disable upstream encryption for S3 vaults. |  |
 | `--accept-overwrite-waiver` |  | `flag` |  | S3 Vault Options | Acknowledge the risks of enabling encryption on an upstream s3 bucket with existing files. |  |
@@ -1003,7 +1003,7 @@ versions of an event that is larger than the server's limit until somebody decid
 | `--on-sync-conflict` (Local vaults) | `--conflict` | `overwrite\|keep_both\|ask` |  | Local Vault Options | Conflict resolution strategy for local vaults. | `--on-sync-conflict (Local Vault Options)` |
 | `--on-sync-conflict` (S3 vaults) | `--conflict` | `auto\|keep_local\|keep_remote\|ask` |  | S3 Vault Options | Conflict resolution strategy for S3 vaults (new vaults default to vaults.s3.default_remote_conflict_policy in config.yaml): what happens to a file that changed here and in the bucket. auto: the newer one wins, formerly keep_newest. It applies to buckets whose files have readable names; in an encrypted one nobody changes a file by hand, and hybrid has no such setting. | `--on-sync-conflict (S3 Vault Options)` |
 | `--list-every` |  | `duration` |  | S3 Vault Options | How often the bucket is listed, to notice what was changed there by hand (1h, 1d, or auto: hourly up to 100,000 objects, daily above). 0 lists it only on request. Not needed while event-driven sync works. |  |
-| `--sync-strategy` | `--strategy` | `hybrid\|cache\|sync\|mirror` |  | S3 Vault Options | Sync strategy for S3 vaults. hybrid: each file and folder at the top is stored on disk or in the cloud (vh fs store); new vaults are hybrid unless config.yaml says otherwise (vaults.s3.default_remote_sync_strategy), and cache without upstream encryption. |  |
+| `--sync-strategy` | `--strategy` | `hybrid\|cache\|mirror` |  | S3 Vault Options | Sync strategy for S3 vaults. hybrid: each file and folder at the top is stored on disk or in the cloud (vh fs store); new vaults are hybrid unless config.yaml says otherwise (vaults.s3.default_remote_sync_strategy), and cache without upstream encryption. mirror: every file is on this server and in the bucket; formerly also called sync, which is still accepted. |  |
 | `--s3-budget-preset` | `--budget-preset` | `conservative\|balanced\|bulk\|unlimited` |  | S3 Vault Options | Apply an S3 budget preset. Individual budget flags override preset fields. |  |
 | `--max-remote-index-age` | `--remote-index-age` | `duration` |  | S3 Vault Options | Maximum age for trusting the local S3 remote index when manifest refresh fails; use 'unlimited' to clear. |  |
 | `--s3-budget-list` |  | `count` |  | S3 Vault Options | Maximum LIST requests per S3 sync run; use 'unlimited' to clear. |  |

@@ -22,7 +22,8 @@ WsField vaultSyncPatch() {
                                       alt({"string"}).desc("Interval text: \"15m\", \"1h 30m\", \"1d\".")})
                        .desc("How often the vault syncs (clamped to the minimum)."),
                    boolean("enabled").opt(),
-                   str("strategy").opt().oneOf({"hybrid", "cache", "sync", "mirror"}).desc("S3 vaults only."),
+                   str("strategy").opt().oneOf({"hybrid", "cache", "mirror", "sync"})
+                       .desc("S3 vaults only. sync: before 1.44, the same as mirror; read as that."),
                    str("conflict_policy")
                        .opt()
                        .oneOf({"overwrite", "keep_both", "ask", "auto", "keep_local", "keep_remote", "keep_newest"})

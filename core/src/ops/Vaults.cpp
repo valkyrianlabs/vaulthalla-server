@@ -154,7 +154,7 @@ void refuseSoleWriterOnReplica(const unsigned int vaultId, const SyncPatch& patc
     }
     if (alone)
         sync::replicas::refuseIfReplicated(vaultId, "the sync strategy " + *patch.strategy,
-                                           "use sync or cache; " + *patch.strategy + " replaces what the other writers put there");
+                                           "use mirror or cache: with " + *patch.strategy + " one server alone decides what is in the bucket");
 }
 
 void applySync(sync::model::Policy& policy, const VaultType type, const SyncPatch& patch) {

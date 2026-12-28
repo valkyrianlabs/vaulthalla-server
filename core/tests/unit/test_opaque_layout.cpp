@@ -277,7 +277,7 @@ protected:
 
     // An encrypting cloud vault made opaque_v1 before it holds anything (opaque_v1 is internal: test mode only).
     static Vault opaqueVault(const bool localVersioning = false,
-                             const sync::model::RemotePolicy::Strategy strategy = sync::model::RemotePolicy::Strategy::Sync) {
+                             const sync::model::RemotePolicy::Strategy strategy = sync::model::RemotePolicy::Strategy::Mirror) {
         auto v = test_support::versioned::makeCloudVault(superUser, "ol", Versioning::Enabled, true, strategy);
         v.engine->remote_policy()->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::KeepLocal;
         db::Transactions::exec("OpaqueLayoutTest::bucketVersioning", [&](pqxx::work& txn) {

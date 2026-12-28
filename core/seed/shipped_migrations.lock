@@ -166,4 +166,5 @@ current    c6ed53264af07c8e5ecb1bf62149824cae679c1f87bbf601745bf7452a1d48c2  211
 current    8fcfb4e5938c56b6509078d20de98faa49befb65929a11c26afafe63282b885d  212_remote_ahead.sql  unreleased
 current    e33f102b03674218d50c21f81017447c52b385504e105a7e26c0c2fd80afea21  213_setup_guide.sql  unreleased
 current    ef9161e5373386cee641359742212ef29cfd735a7727019da8c968221340d861  214_outside_changes.sql  unreleased
+current    222ac82d2fc0783d3a8b3d90ed0f05c44fc7dea193026f9fc97fc5e87f1bc822  215_shared_vaults.sql  unreleased
 current    3d6a1ba2fe752621b948f52c0e4d821077d22250053a97bc4f6e0a6459787cbc  216_replace_unasked.sql  unreleased

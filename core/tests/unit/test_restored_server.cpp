@@ -737,7 +737,7 @@ TEST_F(RestoredServerDb, WhatThisServerPublishedItselfIsTakenInWithoutAQuestion)
 // The same for the vault types that decide what is on this disk. In the hybrid vault /Docs is stored in the cloud only, so
 // neither the restored file nor its newer content is here; what is in the bucket is still the newer state, and no damage.
 TEST_F(RestoredServerDb, EveryVaultTypeTakesTheNewerStateIn) {
-    for (const auto strategy : {Strategy::Mirror, Strategy::Sync, Strategy::Hybrid}) {
+    for (const auto strategy : {Strategy::Mirror, Strategy::Hybrid}) {
         for (const bool edited : {false, true}) {
             SCOPED_TRACE(to_string(strategy) + (edited ? ", edited here since" : ""));
             fresh(false, strategy);

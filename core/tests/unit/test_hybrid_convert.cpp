@@ -75,7 +75,7 @@ TEST_F(HybridConvertTest, AMirrorBecomesHybridAndNothingMoves) {
         (void)cli("fs keep clear " + f.id() + " /photos");
         strategy(f, how);
         const auto review = reviewOf(f);
-        EXPECT_EQ(review.at("from"), how);
+        EXPECT_EQ(review.at("from"), "mirror");
         EXPECT_FALSE(review.at("asks").get<bool>()) << review.dump();
         EXPECT_EQ(review.at("entries").size(), 3u);
         for (const auto& e : review.at("entries")) EXPECT_EQ(e.at("store"), "disk") << e.dump();

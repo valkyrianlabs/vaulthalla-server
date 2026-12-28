@@ -93,7 +93,7 @@ S3/R2 vaults have one sync strategy. These are the strategies of one vault's syn
 | --- | --- | --- |
 | `hybrid` | You want to choose by folder what is on this server and what is in the cloud only. | Always encrypted. See [Hybrid Vaults](/vaults/s3-r2-vaults#hybrid-vaults). |
 | `cache` | You want a local working cache over a bucket. | The bucket has every file, and this server what was used here. A file is fetched when it is opened. |
-| `sync`, `mirror` | Every file should be on this server and in the bucket. | Both do the same since 1.44. |
+| `mirror` | Every file should be on this server and in the bucket. | Before 1.44 there was also `sync`, which does the same. The name is still accepted, and such vaults are shown as `mirror`. |
 
 Choose the strategy before connecting Vaulthalla to a bucket with existing data. Use dry-run and request budgets to understand planned work. Local vaults have no strategy; their only sync setting is the conflict policy below.
 

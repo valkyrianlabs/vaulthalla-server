@@ -22,6 +22,14 @@ std::vector<BucketRule::Finding> bucketRuleFindings(const char* name, const std:
     });
 }
 
+std::vector<uint32_t> bucketRuleVaults(const char* name, const std::string& sql) {
+    return Transactions::exec(name, [&](pqxx::work& txn) {
+        std::vector<uint32_t> out;
+        for (const auto& r : txn.exec(sql)) out.push_back(r[0].as<uint32_t>());
+        return out;
+    });
+}
+
 }
 
 void BucketRule::sending(const RemoteRef remote, const std::string& key, const std::string& contentHash, const std::string& etag) {
@@ -132,12 +140,16 @@ BucketRule::Bucket BucketRule::bucket(const RemoteRef remote) {
     return Transactions::exec("BucketRule::bucket", [&](pqxx::work& txn) {
         Bucket out;
         const auto res = txn.exec("SELECT EXTRACT(EPOCH FROM listed_at)::bigint, EXTRACT(EPOCH FROM stopped_at)::bigint, "
-                                  "unsent_files, unsent_bytes, EXTRACT(EPOCH FROM unsent_at)::bigint FROM vault_remote WHERE id = $1",
+                                  "unsent_files, unsent_bytes, EXTRACT(EPOCH FROM unsent_at)::bigint, "
+                                  "(SELECT EXTRACT(EPOCH FROM max(m.joined_at))::bigint FROM remote_manifest_state m "
+                                  " WHERE m.remote_id = r.id AND m.joined_at > CURRENT_TIMESTAMP - INTERVAL '7 days') "
+                                  "FROM vault_remote r WHERE id = $1",
                                   pqxx::params{remote.id});
         if (res.empty()) return out;
         const auto r = res[0];
         out.listed_at = bucketRuleTime(r[0]);
         out.stopped_at = bucketRuleTime(r[1]);
+        out.joined_at = bucketRuleTime(r[5]);
         if (const auto at = bucketRuleTime(r[4]))
             out.unsent = Bucket::Unsent{.files = r[2].as<uint64_t>(0), .bytes = r[3].as<uint64_t>(0), .at = *at};
         return out;
@@ -187,13 +199,15 @@ uint64_t BucketRule::filesOf(const uint32_t vaultId) {
 }
 
 std::vector<uint32_t> BucketRule::stoppedVaults() {
-    return Transactions::exec("BucketRule::stoppedVaults", [&](pqxx::work& txn) {
-        std::vector<uint32_t> out;
-        for (const auto& r : txn.exec("SELECT DISTINCT r.vault_id FROM vault_remote r JOIN vault v ON v.id = r.vault_id "
-                                      "WHERE r.stopped_at IS NOT NULL AND v.deleted_at IS NULL ORDER BY 1"))
-            out.push_back(r[0].as<uint32_t>());
-        return out;
-    });
+    return bucketRuleVaults("BucketRule::stoppedVaults",
+        "SELECT DISTINCT r.vault_id FROM vault_remote r JOIN vault v ON v.id = r.vault_id "
+        "WHERE r.stopped_at IS NOT NULL AND v.deleted_at IS NULL ORDER BY 1");
+}
+
+std::vector<uint32_t> BucketRule::joinedVaults() {
+    return bucketRuleVaults("BucketRule::joinedVaults",
+        "SELECT DISTINCT m.vault_id FROM remote_manifest_state m JOIN vault v ON v.id = m.vault_id "
+        "WHERE m.joined_at > CURRENT_TIMESTAMP - INTERVAL '7 days' AND v.deleted_at IS NULL ORDER BY 1");
 }
 
 std::vector<BucketRule::Finding> BucketRule::toldUnsent() {

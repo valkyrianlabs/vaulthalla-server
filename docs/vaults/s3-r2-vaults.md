@@ -132,7 +132,7 @@ for example `--sync-strategy cache --on-sync-conflict keep_local`.
 | `--api-key` | `name\|id` | | Upstream provider credential. |
 | `--bucket` | `name` | | Upstream S3/R2 bucket name. |
 | `--storage-tier`, `--storage-class` | `class` | | The storage class new files are uploaded with, such as `standard`, `glacier_ir`, `deep_archive` or `infrequent_access`. See [Storage tiers](#storage-tiers). |
-| `--sync-strategy` | `hybrid\|cache\|sync\|mirror` | `vaults.s3.default_remote_sync_strategy` (`hybrid`; without upstream encryption `cache`) | How the vault and the bucket stay aligned. See [Sync strategies](#sync-strategies). |
+| `--sync-strategy` | `hybrid\|cache\|mirror` | `vaults.s3.default_remote_sync_strategy` (`hybrid`; without upstream encryption `cache`) | How the vault and the bucket stay aligned. See [Sync strategies](#sync-strategies). |
 | `--on-sync-conflict` | `auto\|keep_local\|keep_remote\|ask` | `vaults.s3.default_remote_conflict_policy` (`auto`) | For a file that changed here and in the bucket, in a vault with `--no-encrypt`. See [Conflict setting](/vaults/sync#conflict-setting). |
 | `--encrypt` | `flag` | | Encrypt upstream object bodies before upload. |
 | `--no-encrypt` | `flag` | | Store upstream object bodies without Vaulthalla encryption. |
@@ -398,8 +398,7 @@ with it, the export carries the old key too.
 ### What A Vault Needs, And What It Can't Do Yet
 
 The vault must be encrypted with opaque object names, and be this server's alone: no replicas, no event-driven sync, no read
-grants, no provider versioning as its recovery mode, and not in managed storage. A `mirror` vault must not be
-[waiting for you](/vaults/sync#a-mirror-that-waits-for-you). The new bucket must be empty and used by no other vault.
+grants, no provider versioning as its recovery mode, and not in managed storage. The new bucket must be empty and used by no other vault.
 
 A vault with several buckets can't, for now:
 
@@ -529,7 +528,7 @@ every vault using it probe again.
 | --- | --- |
 | `hybrid` | Each file and folder at the top of the vault is stored on this server's disk and in the bucket, or in the cloud only, [as you choose](#hybrid-vaults). The default for new vaults. |
 | `cache` | The bucket has every file, and this server's disk what was used here. Bodies are fetched as needed, and can be [freed again](#what-stays-on-this-servers-disk). |
-| `sync`, `mirror` | Every file is on this server and in the bucket. Both do the same. |
+| `mirror` | Every file is on this server and in the bucket. `sync` is its old name. |
 
 These are the S3/R2 sync strategies, set per vault. See [Sync](/vaults/sync#sync-strategies) before enabling one on an existing upstream bucket.
 
@@ -586,20 +585,20 @@ vh vault sync hybrid finance --yes  # do it
 
 In the console it is **Change to hybrid** on the vault's **Sync & cost** tab. The change moves no file, in either direction.
 
-- **From `mirror` or `sync`**: everything is stored on disk, as it was.
+- **From `mirror`**: everything is stored on disk, as it was.
 - **From `cache`**: you see for each file and folder at the top how much of it is here. What has nothing here is proposed as
   stored in the cloud, everything else as stored on disk. A file of the latter that isn't here stays in the bucket until
   somebody opens it. **Keep on server** settings below the top level and the limit for this server's disk end, and are listed first.
 - The conflict policy ends. Open conflicts have to be decided before.
 
-Back to `mirror` or `sync` (`vh vault sync set <vault> --sync-strategy mirror`) needs every file on this server's disk. If some
+Back to `mirror` (`vh vault sync set <vault> --sync-strategy mirror`) needs every file on this server's disk. If some
 aren't, the change is refused and names the folders, the size, the cost of downloading them and the room there is. Back to
 `cache` is always possible; what was stored on disk is then kept on this server.
 
 ## What Stays On This Server's Disk
 
 This is about vaults with the sync strategy `cache`. In a [hybrid](#hybrid-vaults) vault you choose by folder, and with `mirror`
-and `sync` every file stays here.
+every file stays here.
 
 A file that was written or opened here stays on this server's disk, and nothing removes it by itself. When the vault grows larger
 than the disk, you can free files that are safely in its buckets, by hand or with a limit, and choose what always stays. All of

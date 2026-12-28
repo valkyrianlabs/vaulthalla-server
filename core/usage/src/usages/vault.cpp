@@ -30,8 +30,10 @@ static const Optional syncStrategyOpt = Optional::Multi("sync_strategy",
                                                         "folder at the top is stored on disk or in the cloud (vh fs "
                                                         "store); new vaults are hybrid unless config.yaml says "
                                                         "otherwise (vaults.s3.default_remote_sync_strategy), and "
-                                                        "cache without upstream encryption",
-                                                        {"sync-strategy", "strategy"}, {"hybrid", "cache", "sync", "mirror"})
+                                                        "cache without upstream encryption. mirror: every file is on "
+                                                        "this server and in the bucket; formerly also called sync, which "
+                                                        "is still accepted",
+                                                        {"sync-strategy", "strategy"}, {"hybrid", "cache", "mirror"})
                                         .withLiteralValues();
 static const Optional s3ConflictOpt = Optional::Multi("s3_conflict",
                                                       "Conflict resolution strategy for S3 vaults (new vaults default "
@@ -308,7 +310,7 @@ static std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& p
     cmd->examples = {
         {"vh vault update 42 --desc \"Updated Description\" --quota 20G",
          "Update the description and quota of the vault with ID 42."},
-        {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy sync "
+        {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy mirror "
          "--on-sync-conflict keep_remote",
          "Update multiple properties of the vault named 'myvault' owned by 'alice'."},
         {"vh vault update 42 --owner bob",
@@ -1536,7 +1538,7 @@ static std::shared_ptr<CommandUsage> sync_set(const std::weak_ptr<CommandUsage>&
          }}
     };
     cmd->examples = {
-        {"vh vault sync set 42 --sync-strategy sync --on-sync-conflict keep_remote",
+        {"vh vault sync set 42 --sync-strategy mirror --on-sync-conflict keep_remote",
          "Set sync configuration for the vault with ID 42."},
         {"vh vault sync set myvault --sync-strategy cache --s3-budget-get 10 --owner alice",
          "Set sync configuration and a GET request budget for the vault named 'myvault' owned by 'alice'."}
@@ -1568,7 +1570,7 @@ static std::shared_ptr<CommandUsage> sync_hybrid(const std::weak_ptr<CommandUsag
                        "the top, the limit for this server's disk. The change moves no file: what has none "
                        "of its files on this server is stored in the cloud, anything else on disk. It needs upstream encryption "
                        "and a bucket that no other server writes to. vh vault sync set --sync-strategy leaves it again: to mirror "
-                       "or sync once every file is on this server's disk.";
+                       "once every file is on this server's disk.";
     cmd->positionals = {vaultPos};
     cmd->optional = {owner};
     cmd->optional_flags = {
@@ -1774,7 +1776,7 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         {"vh vault sync events 42 --file s3-events.json", "Ingest S3 event notifications into the remote index."},
         {"vh vault sync hybrid 42", "Show what would change if vault 42 became hybrid."},
         {"vh vault sync bucket 42", "Show what isn't the same in the bucket, and why."},
-        {"vh vault sync set 42 --sync-strategy sync --on-sync-conflict keep_remote",
+        {"vh vault sync set 42 --sync-strategy mirror --on-sync-conflict keep_remote",
          "Set sync configuration for the vault with ID 42."},
         {"vh vault sync update 42 --sync-strategy cache", "Update the sync strategy for the vault with ID 42."}
     };

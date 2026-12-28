@@ -610,7 +610,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addFilesLostFinding(card, vh::db::query::fs::LocalSpace::lost());
     addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
     using BucketRule = vh::db::query::sync::BucketRule;
-    addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent());
+    addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent(), BucketRule::joinedVaults());
     addOutsideChangesFinding(card, vh::sync::outside::pressing());
     addLowDiskFinding(card, vh::trash::diskState());
 
@@ -1467,7 +1467,7 @@ void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vaul
 
 void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& stopped,
                        const std::vector<vh::db::query::sync::BucketRule::Finding>& held,
-                       const std::vector<vh::db::query::sync::BucketRule::Finding>& neverSent) {
+                       const std::vector<vh::db::query::sync::BucketRule::Finding>& neverSent, const std::vector<uint32_t>& joined) {
     const auto listed = [](const std::vector<std::string>& parts) {
         std::string out;
         for (std::size_t i = 0; i < parts.size(); ++i) out += (i == 0 ? "" : i + 1 == parts.size() ? " and " : ", ") + parts[i];
@@ -1499,6 +1499,14 @@ void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& 
                             ::vh::fs::ops::bytesToSize(v.bytes) + ")");
         dashboardOverviewAddIssue(card, "system.storage.never_sent", "warning",
                                   "Files were never sent to their bucket. They are being uploaded now. " + listed(parts) + ".", "vaults");
+    }
+    if (!joined.empty()) {
+        parts.clear();
+        for (const auto v : joined) parts.push_back(std::to_string(v));
+        dashboardOverviewAddIssue(card, "system.storage.server_joined", "warning",
+                                  std::string("Another server joined ") + (parts.size() == 1 ? "vault " : "vaults ") + listed(parts) +
+                                      ". What is changed or deleted there happens here, too; what it deletes goes to the trash. vh vault "
+                                      "sync info <vault> names the servers.", "vaults");
     }
 }
 

@@ -378,15 +378,17 @@ namespace vh::storage {
         Filesystem::remove(vaultPathToFusePath(rel_path), userId, authorize, byProgram);
     }
 
-    void Engine::removeLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, true); }
+    void Engine::removeLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, TakeAs::Sync); }
+
+    void Engine::trashAsElsewhere(const fs::path &rel_path) const { takeAwayLocally(rel_path, TakeAs::Elsewhere); }
 
     bool Engine::removeLocally(const fs::path &rel_path, const std::string &sourceId) const {
-        return takeAwayLocally(rel_path, true, sourceId);
+        return takeAwayLocally(rel_path, TakeAs::Sync, sourceId);
     }
 
-    void Engine::discardLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, false); }
+    void Engine::discardLocally(const fs::path &rel_path) const { takeAwayLocally(rel_path, TakeAs::PastTheTrash); }
 
-    bool Engine::takeAwayLocally(const fs::path &rel_path, const bool toTrash,
+    bool Engine::takeAwayLocally(const fs::path &rel_path, const TakeAs as,
                                  const std::optional<std::string> &sourceId) const {
         const auto path = rel_path.string().front() != '/' ? fs::path("/" / rel_path) : rel_path;
         const auto found = db::query::fs::File::getFileByPath(vault->id, path);
@@ -403,7 +405,9 @@ namespace vh::storage {
             auto kept = vh::recovery::local::versions::retain(*this, *file, vh::recovery::local::Reason::Delete,
                                                               {.actor = std::nullopt, .upstream = false});
             std::optional<vh::trash::Hold> hold;
-            if (toTrash) hold.emplace(vh::trash::Hold::stage(*this, *file, {.cause = "sync"}));
+            if (as != TakeAs::PastTheTrash)
+                hold.emplace(vh::trash::Hold::stage(*this, *file, {.cause = as == TakeAs::Sync ? "sync" : "deleted",
+                                                                   .elsewhere = as == TakeAs::Elsewhere}));
             vh::db::Transactions::exec("Engine::removeLocally", [&](pqxx::work& txn) {
                 kept.attach(txn);
                 if (hold) hold->trash(txn, vault->owner_id);

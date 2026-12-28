@@ -44,6 +44,7 @@ struct Keep {
 struct How {
     std::string_view cause{"deleted"};       // deleted | replaced | sync
     bool by_program{false};                  // the mounted drive or the S3 gateway: nobody was asked
+    bool elsewhere{false};                   // deleted by another server that writes to the same bucket: waits as with "sync"
 };
 
 // The trash takes no room of its own for the file's content: a snapshot or an earlier version keeps it, or will.

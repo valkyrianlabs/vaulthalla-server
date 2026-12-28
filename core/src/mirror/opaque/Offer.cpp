@@ -160,8 +160,7 @@ void checkVault(const uint32_t vaultId, const vh::peer::Record& peer) {
         throw ops::Refused(std::string(chain::kBucketOnlyFiles),
                            "files of " + name + " may be in its bucket only (sync strategy cache, or hybrid with something "
                                                "stored in the cloud): an opaque copy is published from the files this "
-                                               "server holds, so store everything on disk or use the strategy sync or "
-                                               "mirror first");
+                                               "server holds, so store everything on disk or use the strategy mirror first");
     checkPeer(peer);
 }
 

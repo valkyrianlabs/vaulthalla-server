@@ -618,7 +618,7 @@ TEST_F(VaultRecoverDb, RestoresTheVaultOnANodeThatNeverHeldItFromTheKit) {
 
     // The vault rotates and syncs afterwards.
     const auto cloud = std::static_pointer_cast<storage::CloudEngine>(engine);
-    cloud->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    cloud->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     Origin b{.engine = cloud, .bucket = o.bucket, .bucketName = o.bucketName, .id = *r.vault_id, .name = o.name, .uid = o.uid, .seed = o.seed,
              .files = o.files};
     write(b, "/after-restore.txt", bytes("written on the new node"));
@@ -734,7 +734,7 @@ TEST_F(VaultRecoverDb, OnABackblazeLikeBucketTheRestoreTakesTheCanonicalHeadAndP
 
     // Files read back; the vault rotates, enrolls another recipient and syncs on the version_log bucket.
     for (const auto& [path, content] : o.files) EXPECT_EQ(readFile(engine, path), content) << path;
-    cloud->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    cloud->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     Origin b{.engine = cloud, .bucket = o.bucket, .bucketName = o.bucketName, .id = *r.vault_id, .name = o.name,
              .uid = o.uid, .seed = vl::keykit::RecoverySeed::generate().text(), .files = o.files};
     write(b, "/after-restore.txt", bytes("written on the new node"));
@@ -1504,7 +1504,7 @@ TEST_F(VaultRecoverFromCloud, VersionsOfTwoNodesRestoreCanonicallyEachUnderItsOw
     auto r = restoreFromCloud(o);
     ASSERT_TRUE(r.written) << r.report.dump(2);
     const auto engine = std::static_pointer_cast<storage::CloudEngine>(runtime::Deps::get().storageManager->getEngine(*r.vault_id));
-    engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     Origin b{.engine = engine, .bucket = o.bucket, .bucketName = o.bucketName, .id = *r.vault_id, .name = o.name,
              .uid = o.uid, .seed = o.seed, .files = o.files};
     rotate(b);

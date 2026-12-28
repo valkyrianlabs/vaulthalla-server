@@ -93,7 +93,7 @@ sharing:
 )", &deprecations);
     EXPECT_FALSE(cfg.sharing.enable_email_validated);
     EXPECT_TRUE(cfg.sharing.enable_anonymous);
-    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "sync");
+    EXPECT_EQ(cfg.vaults.s3.default_remote_sync_strategy, "mirror") << "sync is its old name";
     EXPECT_EQ(cfg.vaults.s3.default_remote_conflict_policy, "keep_remote");
     ASSERT_EQ(deprecations.size(), 3u);
     EXPECT_TRUE(mentions(deprecations, "sharing.enable_public_links is deprecated: rename it to sharing.enable_email_validated"));
@@ -134,6 +134,7 @@ TEST_F(ConfigSettingsTest, InvalidLegacyValueIsReportedNotFatal) {
 
 TEST_F(ConfigSettingsTest, InvalidNewValueRefusesToLoad) {
     EXPECT_THROW((void)load("vaults:\n  s3:\n    default_remote_sync_strategy: smart\n"), std::invalid_argument);
+    EXPECT_EQ(load("vaults:\n  s3:\n    default_remote_sync_strategy: sync\n").vaults.s3.default_remote_sync_strategy, "mirror");
     EXPECT_THROW((void)load("vaults:\n  s3:\n    default_remote_conflict_policy: overwrite\n"), std::invalid_argument);
 }
 
@@ -276,7 +277,7 @@ TEST(ConfigSettingsSerialization, JsonRoundTripAndLegacyAliases) {
     legacy["sharing"].erase("enable_email_validated");
     legacy["sharing"]["enable_public_links"] = false;
     const config::Config fromLegacy(legacy);
-    EXPECT_EQ(fromLegacy.vaults.s3.default_remote_sync_strategy, "sync");
+    EXPECT_EQ(fromLegacy.vaults.s3.default_remote_sync_strategy, "mirror") << "sync is its old name";
     EXPECT_FALSE(fromLegacy.sharing.enable_email_validated);
 
     // ...and lose to them when both are sent.

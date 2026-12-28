@@ -197,12 +197,6 @@ export default function UpstreamProfileDialog({
               </Field>
             : null}
           </div>
-          {strategy === 'mirror' ?
-            <p className="text-fg-subtle text-xs">
-              A mirror removes bucket objects the vault doesn’t hold. A CreateBucket only ever uses a
-              bucket it created, or one of yours that is empty.
-            </p>
-          : null}
           <Field
             label="Upstream bucket prefix"
             htmlFor="gw-profile-prefix"

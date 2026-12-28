@@ -406,7 +406,7 @@ test('a mirror becomes hybrid without a list: everything is on disk already', as
 
 test('a vault that can’t be hybrid says why', async ({ page }) => {
   const s = server({
-    vault: { sync: sync('sync', { conflict_policy: 'ask' }) },
+    vault: { sync: sync('mirror', { conflict_policy: 'ask' }) },
     review: { refused: { code: 'hybrid_conflicts', text: 'vault Studio has 2 open sync conflict(s), and a hybrid vault has none: decide them first' }, entries: [] },
   })
   await open(page, s, '/vaults/5/sync')

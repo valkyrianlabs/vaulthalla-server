@@ -358,7 +358,6 @@ export const SECTIONS: SectionDef[] = [
               options: [
                 { value: 'hybrid', label: 'Hybrid' },
                 { value: 'cache', label: 'Cache' },
-                { value: 'sync', label: 'Sync' },
                 { value: 'mirror', label: 'Mirror' },
               ],
             },

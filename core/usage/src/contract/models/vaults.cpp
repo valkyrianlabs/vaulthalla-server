@@ -124,7 +124,7 @@ std::vector<WsModel> vaultModels() {
          str("at").desc("ISO-8601 UTC."),
          str("stopped").nullable().desc("The reason the last apply stopped at its root (the pass stalls; alerted once): "
                                         "manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete, "
-                                        "manifest_mirror_shared, manifest_writer_floor (the root was written by a "
+                                        "manifest_hybrid_shared, manifest_writer_floor (the root was written by a "
                                         "newer Vaulthalla: upgrade this server; a refused publish records it too); "
                                         "null when it did not stop.")}));
 
@@ -201,7 +201,8 @@ std::vector<WsModel> vaultModels() {
          vaultModelTimestamp("last_success_at"),
          vaultModelTimestamp("created_at"),
          vaultModelTimestamp("updated_at"),
-         str("strategy").oneOf({"hybrid", "cache", "sync", "mirror"}),
+         str("strategy").oneOf({"hybrid", "cache", "mirror", "sync"})
+             .desc("sync: only servers before 1.44 send it. It does the same as mirror."),
          str("conflict_policy").oneOf({"auto", "keep_local", "keep_remote", "ask", "keep_newest"})
              .desc("For a file that changed here and in the bucket; auto: the newer one wins; before 1.44 it was called keep_newest. Without a "
                    "meaning for an encrypted bucket."),

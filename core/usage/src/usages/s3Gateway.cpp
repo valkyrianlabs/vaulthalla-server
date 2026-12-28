@@ -437,7 +437,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
     const auto profilePos = Positional::Alias("profile", "Upstream profile name or ID", "profile");
     const auto settings = [] {
         return std::vector<Optional>{
-            Optional::ManyToOne("sync_strategy", "Sync strategy of the vaults: hybrid (with encryption), cache, sync or mirror",
+            Optional::ManyToOne("sync_strategy", "Sync strategy of the vaults: hybrid (with encryption), cache or mirror",
                                 {"sync-strategy", "strategy"}, "strategy"),
             Optional::ManyToOne("on_sync_conflict", "Conflict policy: auto (the newer one), keep_local, keep_remote or ask",
                                 {"on-sync-conflict", "conflict"}, "policy"),
@@ -500,7 +500,7 @@ std::shared_ptr<CommandUsage> upstream(const std::weak_ptr<CommandUsage>& parent
                                                    {"api-key"}, "api-key"));
     update->optional_flags = encryptFlags();
     update->description = "Change an upstream profile. Buckets already created from it follow a changed sync strategy or conflict policy unless their credential or the server says otherwise.";
-    update->examples = {{"vh s3-gateway upstream update vl-b2 --sync-strategy sync",
+    update->examples = {{"vh s3-gateway upstream update vl-b2 --sync-strategy mirror",
                          "Change the sync strategy; buckets already created from the profile follow, unless their "
                          "credential or the server says otherwise."}};
 

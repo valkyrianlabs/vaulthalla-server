@@ -33,7 +33,7 @@ const std::string kDecided = fmt::format("(t.outside IS NOT NULL AND NOT {})", k
 // What sync took away or replaced here, within its own window (trash::kSyncWindow). Not of a linked server's vault, whose log
 // says what ends, and not what somebody decided about.
 const std::string kInSyncWindow = fmt::format(
-    "(t.cause IS NOT DISTINCT FROM 'sync' AND NOT EXISTS (SELECT 1 FROM outside_change d WHERE d.id = t.outside AND d.decision IN ('keep', 'mine', 'theirs')) "
+    "((t.cause IS NOT DISTINCT FROM 'sync' OR t.elsewhere) AND NOT EXISTS (SELECT 1 FROM outside_change d WHERE d.id = t.outside AND d.decision IN ('keep', 'mine', 'theirs')) "
     "AND t.held_since > CURRENT_TIMESTAMP - make_interval(secs => {}) AND NOT EXISTS (SELECT 1 FROM mirror_vault m "
     "  WHERE m.vault_id = t.vault_id AND m.role IN ('mirror', 'orphaned')))", vh::trash::kSyncWindow.count());
 

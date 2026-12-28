@@ -69,6 +69,7 @@ public:
         std::optional<int64_t> blob_id{};       // its content, held on this server (recovery_blob)
         std::string_view cause{"deleted"};      // deleted | replaced | sync
         bool by_program{false};                 // the mounted drive or the S3 gateway, which can't ask anybody
+        bool elsewhere{false};                  // another server that writes to the same bucket deleted it
     };
     // In the caller's transaction. Only trash::Hold calls it: that is what keeps the content. `backingPath` is what the
     // trash row records; the caller removes the bytes once the transaction has committed. The row's id. Throws when the file is gone.

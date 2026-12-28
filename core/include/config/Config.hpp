@@ -389,7 +389,7 @@ void validateTrash(const TrashConfig& c);
 // vaults.s3.*: defaults for S3/R2 (remote) vaults, used when a vault is created without an explicit sync strategy
 // or conflict policy. Lowercase spellings of sync::model::RemotePolicy (validated here, parsed by ops::vaults).
 struct VaultsS3Config {
-    // hybrid | cache | sync | mirror. Where it is hybrid, a vault without upstream encryption gets cache.
+    // hybrid | cache | mirror (sync is read as mirror). Where it is hybrid, a vault without upstream encryption gets cache.
     std::string default_remote_sync_strategy = "hybrid";  // @fact config:vaults.s3.default_remote_sync_strategy
     // auto | keep_local | keep_remote | ask; keep_newest is read as auto
     std::string default_remote_conflict_policy = "auto";  // @fact config:vaults.s3.default_remote_conflict_policy

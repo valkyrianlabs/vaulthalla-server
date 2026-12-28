@@ -304,7 +304,7 @@ protected:
         f.bucket = std::make_shared<FakeBucket>();
         f.engine->setS3ControllerForTesting(f.bucket);
         const auto rp = f.engine->remote_policy();
-        rp->strategy = sync::model::RemotePolicy::Strategy::Sync;
+        rp->strategy = sync::model::RemotePolicy::Strategy::Mirror;
         rp->conflict_policy = policy;
         return f;
     }

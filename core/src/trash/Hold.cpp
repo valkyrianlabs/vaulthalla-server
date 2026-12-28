@@ -153,7 +153,7 @@ Hold Hold::stage(const storage::Engine& engine, const fs::model::File& file, con
     h.ends_ = fs::isUploadStagingName(file.name);
     h.copy_ = mirror::access::held(engine.vault->id);
     if (h.ends_ || file.size_bytes == 0) return h;
-    const bool bySync = how.cause == "sync" && !h.copy_;   // its room isn't the trash's to give (Room.hpp)
+    const bool bySync = (how.cause == "sync" || how.elsewhere) && !h.copy_;   // its room isn't the trash's to give (Room.hpp)
     if (!h.copy_ && !bySync && keepOf(engine).time.count() == 0) return h;
 
     const auto bytes = hold_detail::bytesHere(file);
@@ -189,7 +189,8 @@ void Hold::trash(pqxx::work& txn, const std::optional<uint32_t> user) {
         db::query::fs::File::deleteFile(txn, user, file_);
         return;
     }
-    db::query::fs::File::Trashing row{.blob_id = std::nullopt, .cause = how_.cause, .by_program = how_.by_program};
+    db::query::fs::File::Trashing row{.blob_id = std::nullopt, .cause = how_.cause, .by_program = how_.by_program,
+                                       .elsewhere = how_.elsewhere};
     if (capture_) row.blob_id = capture_->attach(txn);
     if (resealed_)
         txn.exec("UPDATE files SET encryption_iv = $2, encrypted_with_key_version = $3, content_hash = NULL WHERE fs_entry_id = $1",

@@ -96,7 +96,7 @@ protected:
     };
 
     static Vault vault(const std::map<std::string, std::string>& files = {}, const Setting setting = Setting::Auto,
-                       const Strategy strategy = Strategy::Sync) {
+                       const Strategy strategy = Strategy::Mirror) {
         const auto v = test_support::versioned::makeCloudVault(superUser, "os", test_support::versioned::Versioning::Enabled, false,
                                                                strategy);
         const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(v.engine->vault);
@@ -261,7 +261,7 @@ TEST_F(OutsideChangesTest, AnEncryptedBucketsVersionIsKeptAsItIsSealed) {
     for (const bool hereLater : {false, true}) {
         SCOPED_TRACE(hereLater);
         const auto made = test_support::versioned::makeCloudVault(superUser, "os", test_support::versioned::Versioning::Enabled, false,
-                                                                  Strategy::Sync);
+                                                                  Strategy::Mirror);
         ASSERT_TRUE(made.engine->s3Vault()->encrypt_upstream);
         made.bucket->md5Etags = true;
         const Vault v{.engine = made.engine, .bucket = made.bucket};

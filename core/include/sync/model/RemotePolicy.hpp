@@ -30,8 +30,9 @@ enum class S3BudgetPreset {
 [[nodiscard]] std::optional<std::chrono::seconds> remoteIndexAgeFromString(const std::string& str);
 
 struct RemotePolicy final : public Policy {
-    // Hybrid: its top-level entries may be stored in the cloud only (vault/LocalSpace.hpp).
-    enum class Strategy { Cache, Sync, Mirror, Hybrid };
+    // Hybrid: its top-level entries may be stored in the cloud only (vault/LocalSpace.hpp). Mirror was once a second one, "sync",
+    // which did the same: that name is still read everywhere, and never written.
+    enum class Strategy { Cache, Mirror, Hybrid };
 
     enum class ConflictPolicy {
         KeepLocal,
@@ -57,10 +58,8 @@ struct RemotePolicy final : public Policy {
     void rehash_config() override;
     [[nodiscard]] bool resolve_conflict(const std::shared_ptr<Conflict>& conflict) const override;
 
-    // Whether this server alone may write to the bucket: another one that does would lose its changes.
-    [[nodiscard]] static bool soleWriter(Strategy strategy) {
-        return strategy == Strategy::Mirror || strategy == Strategy::Hybrid;
-    }
+    // Whether this server alone may write to the bucket: no other one can join the vault (vh vault join).
+    [[nodiscard]] static bool soleWriter(Strategy strategy) { return strategy == Strategy::Hybrid; }
     [[nodiscard]] bool soleWriter() const { return soleWriter(strategy); }
 
     [[nodiscard]] std::optional<ActionType> decideForBoth(const std::shared_ptr<fs::model::File>& L, const std::shared_ptr<fs::model::File>& R) const;

@@ -167,7 +167,7 @@ export const OPAQUE_MIRROR_COPY = {
     vault_unavailable: 'The vault has no permanent id on this server yet, so it can’t be offered.',
     opaque_already_held: 'That server already holds this vault, as a mirror or an opaque copy, or has an offer of it open.',
     legacy_content: 'The vault still holds files in an older format. An opaque copy holds only the current format: let the format conversion finish first.',
-    opaque_bucket_only_files: 'Some of the vault’s files may be in its bucket only. In a hybrid vault, store everything on disk first; switch the sync strategy Cache to Sync or Mirror.',
+    opaque_bucket_only_files: 'Some of the vault’s files may be in its bucket only. In a hybrid vault, store everything on disk first; change the sync strategy from Cache to Mirror.',
     peer_not_linked: 'That server is no longer linked. Link it again first.',
     peer_link_down: 'The link to that server is down. Offer the copy once it is connected again.',
     opaque_not_supported: 'That server runs a version that can’t hold opaque copies. Upgrade it first.',

@@ -275,7 +275,7 @@ Outcome remove(const Ctx& c, const mf::Op& op) {
     }
     if (!inSync(*cur)) return Outcome::Kept;   // an edit not yet uploaded beats the delete; the next publish carries it
     if (op.kind == mf::OpKind::Trash) {
-        fs::Filesystem::remove(c.fuse(cur->path), c.owner);
+        c.engine->trashAsElsewhere(cur->path);
         return Outcome::Applied;
     }
     return deleteFile(c, *cur, op.uid);
@@ -513,7 +513,7 @@ std::size_t finishDeferred(const db::query::RemoteRef remote, const ApplyOptions
             } else if (unchanged && row.op == "delete") {
                 (void)d::deleteFile(c, *cur, row.uid);
             } else if (unchanged && row.op == "trash") {
-                fs::Filesystem::remove(c.fuse(cur->path), c.owner);
+                c.engine->trashAsElsewhere(cur->path);
                 if (row.target) db::Transactions::exec("ManifestApply::adoptTrashRecord", [&](pqxx::work& txn) {
                     d::Q::adoptTrashRecord(txn, vaultId, *row.target);
                 });
@@ -543,7 +543,7 @@ ApplyReport apply(const db::query::RemoteRef remote, const vl::vaultfmt::manifes
     if (shared) {
         const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(c.engine);
         if (cloud && cloud->remote_policy()->soleWriter())
-            d::stop(vaultId, head, "manifest_mirror_shared",
+            d::stop(vaultId, head, "manifest_hybrid_shared",
                     fmt::format("the root of epoch {} names {} writers, and this vault syncs with the {} strategy, where "
                                 "this server alone decides what is in the bucket: another writer's objects would go",
                                 head.acceptance.epoch, head.root.writers->size(), to_string(cloud->remote_policy()->strategy)));

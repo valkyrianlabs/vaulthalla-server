@@ -199,6 +199,7 @@ protected:
         named.prev = h.acceptance.root_sha256;
         named.producer.node_id = "another-node";
         named.writers = std::vector<std::string>{db::query::device::Devices::nodeId(), "another-node"};
+        named.vault->sync_strategy.reset();   // each server's own, so none says it for the others
         const auto k = v.engine->encryptionManager->currentKey();
         (void)v.bucket->seed(std::string(mf::kRootKey), mf::sealRoot(named, uid(), {k.version, k.key}));
         const auto r = service->applyRemote();
@@ -1047,18 +1048,12 @@ TEST_F(ManifestApplyDb, AnotherWritersEnvelopeKidsAreCarriedForTheGrantsThisServ
     EXPECT_EQ(listed(head().content), listed(first.published.content)) << "stable from one publish to the next";
 }
 
-// A mirror and a hybrid vault delete remote objects their database doesn't hold: with another writer they refuse the
-// head (the pass stalls), and the operator is alerted once for that root. The last apply's stop is in the status. A
-// server from before hybrid vaults can still join the bucket of one, as it doesn't know the word.
-class ManifestApplyAlone : public ManifestApplyDb,
-                           public ::testing::WithParamInterface<sync::model::RemotePolicy::Strategy> {};
-
-INSTANTIATE_TEST_SUITE_P(Strategies, ManifestApplyAlone, ::testing::Values(sync::model::RemotePolicy::Strategy::Mirror,
-                                                                           sync::model::RemotePolicy::Strategy::Hybrid));
-
-TEST_P(ManifestApplyAlone, ItRefusesASharedHeadAndAlertsOnce) {
+// A hybrid vault's server alone decides what is in the bucket: with another writer it refuses the head (the pass stalls), and
+// the operator is alerted once for that root. The last apply's stop is in the status. A server from before hybrid vaults can
+// still join the bucket of one, as it doesn't know the word.
+TEST_F(ManifestApplyDb, AHybridVaultRefusesASharedHeadAndAlertsOnce) {
     seed();
-    v.engine->remote_policy()->strategy = GetParam();
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Hybrid;
     (void)notifications::OperatorNotificationBus::instance().drain(512);
     const auto h = head();
     auto named = h.root;
@@ -1075,7 +1070,7 @@ TEST_P(ManifestApplyAlone, ItRefusesASharedHeadAndAlertsOnce) {
         if (n.eventKey == "manifest_apply_stopped") ++alerts;
     EXPECT_EQ(alerts, 1u) << "once per root";
     const auto st = db::query::sync::ManifestApply::status(remoteOf(id()));
-    EXPECT_EQ(st["last_apply"]["stopped"], "manifest_mirror_shared");
+    EXPECT_EQ(st["last_apply"]["stopped"], "manifest_hybrid_shared");
     EXPECT_EQ(db::query::sync::Manifest::state(remoteOf(id())).epoch, h.acceptance.epoch);
 }
 
@@ -1401,7 +1396,7 @@ TEST_F(ManifestApplyDb, ADownloadKeepsTheMtimeTheManifestGaveTheFile) {
     (void)publishAs(theirs);
     ASSERT_TRUE(service->applyRemote());
     EXPECT_EQ(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")->updated_at, 1767323045);
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     (void)test_support::versioned::runSyncPass(v.engine, {.purgeTrash = false, .downloads = true, .expectOk = true});
     EXPECT_EQ(readAllOf(v.engine, "/Docs/report.pdf"), "theirs, dated in January");
     EXPECT_EQ(db::query::fs::File::getFileByPath(id(), "/Docs/report.pdf")->updated_at, 1767323045) << "downloaded";
@@ -1572,6 +1567,7 @@ TEST_F(ManifestApplyDb, ARemovalOrALeaveIsPublishedOnceAndClearedByTheRootThatSh
     EXPECT_EQ(head().root.writers, std::vector<std::string>{self});
     EXPECT_FALSE(db::query::sync::Manifest::state(remoteOf(id())).writers_change) << "shown by the recorded root: cleared";
     EXPECT_FALSE(sync::replicas::replicated(id())) << "solo again";
+    EXPECT_TRUE(service->publishIfChanged()) << "and says its strategy again";
     EXPECT_FALSE(service->publishIfChanged());
 
     fresh();
@@ -1611,15 +1607,15 @@ TEST_F(ManifestApplyDb, AFourthWriterIsRefusedByThePublish) {
 }
 
 // What a replicated vault refuses (design/cloud/mirrors.md, as amended): every path that mints a key version, the
-// mirror strategy, a local-only recovery recipient, a layout migration; and once solo again, a rotation works.
+// hybrid strategy, a local-only recovery recipient, a layout migration; and once solo again, a rotation works.
 TEST_F(ManifestApplyDb, AReplicatedVaultRefusesWhatWouldMakeTheReplicasDiffer) {
     seed();
     share();
     EXPECT_EQ(refusalCode([&] { v.engine->encryptionManager->prepare_key_rotation(); }), "vault_replicated");
     EXPECT_EQ(refusalCode([&] { (void)vault::EncryptionManager::mintSalvageKey(id(), 9, false); }), "vault_replicated");
-    ops::vaults::SyncPatch mirror;
-    mirror.strategy = "mirror";
-    EXPECT_EQ(refusalCode([&] { (void)ops::vaults::updateSync(superUser, id(), mirror); }), "vault_replicated");
+    ops::vaults::SyncPatch patch;
+    patch.strategy = "hybrid";
+    EXPECT_EQ(refusalCode([&] { (void)ops::vaults::updateSync(superUser, id(), patch); }), "vault_replicated");
     const auto pk = vl::keykit::RecoverySeed::generate().x25519PublicKey();
     std::string hex;
     for (const auto b : pk) hex += fmt::format("{:02x}", b);

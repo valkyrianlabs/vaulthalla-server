@@ -158,8 +158,8 @@ void File::deleteFile(pqxx::work& txn, const std::optional<unsigned int> userId,
     const auto sizeBytes = row["size_bytes"].as<std::uint64_t>();
 
     txn.exec(pqxx::prepped{"mark_file_trashed"},
-             pqxx::params{userId, to_utf8_string(file->backing_path.u8string()), nullptr, "deleted", false, file->vault_id,
-                          path});
+             pqxx::params{userId, to_utf8_string(file->backing_path.u8string()), nullptr, "deleted", false, false,
+                          file->vault_id, path});
 
     updateParentStats(txn, parentId, sizeBytes);
 
@@ -273,7 +273,7 @@ uint32_t File::markFileAsTrashed(pqxx::work& txn, const std::optional<unsigned i
 
     const auto id = txn.exec(pqxx::prepped{"mark_file_trashed_by_id"},
                              pqxx::params{userId, to_utf8_string(backingPath.u8string()), how.blob_id, std::string(how.cause),
-                                          how.by_program, fsId}).one_field().as<uint32_t>();
+                                          how.by_program, how.elsewhere, fsId}).one_field().as<uint32_t>();
 
     updateParentStats(txn, parentId, sizeBytes);
     return id;

@@ -14,7 +14,6 @@ export const PRESET_OPTIONS: { value: BudgetPreset; label: string; hint: string 
 export const STRATEGY_OPTIONS: { value: SyncStrategy; label: string; hint: string }[] = [
   { value: 'hybrid', label: 'Hybrid', hint: 'You choose what is stored on disk and in the bucket, and what in the cloud only.' },
   { value: 'cache', label: 'Cache', hint: 'Fetch from the bucket on demand and keep a local cache.' },
-  { value: 'sync', label: 'Sync', hint: 'Everything is on this server and in the bucket, and each follows the other.' },
   { value: 'mirror', label: 'Mirror', hint: 'Everything is on this server and in the bucket.' },
 ]
 

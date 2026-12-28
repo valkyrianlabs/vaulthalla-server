@@ -42,7 +42,7 @@ export const VaultSync = () => {
         {vault.type === 's3' ? (
           <>
             <OutsideChanges vaultId={vault.id} />
-            {isReadable(vault) ? <BucketStatus vault={vault} /> : null}
+            <BucketStatus vault={vault} readable={isReadable(vault)} />
             {/* Both show nothing on a server without the sync.progress capability. */}
             <SyncProgress vaultId={vault.id} />
             <Copies vaultId={vault.id} />
