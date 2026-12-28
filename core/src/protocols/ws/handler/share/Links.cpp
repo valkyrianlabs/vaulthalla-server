@@ -318,17 +318,17 @@ void rejectImmutableUpdateFields(const json& payload) {
                                 vh::share::through::Servers& known) {
     return Links::managementJson(link, transfers, vh::share::through::standing(vh::share::packages::placeOf(link), link, known));
 }
-[[nodiscard]] json safeLinkJson(const vh::share::Link& link) {
+[[nodiscard]] json safeLinkJson(const vh::share::Link& link, vh::share::Manager& manager) {
     vh::share::through::Servers known;
-    return safeLinkJson(link, vh::share::transfers::Tracker::instance()->summaries({link.id})[link.id], known);
+    return safeLinkJson(link, manager.downloadsOf({link.id})[link.id], known);
 }
 
-[[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links) {
+[[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links, vh::share::Manager& manager) {
     auto out = json::array();
     std::vector<std::string> ids;
     for (const auto& link : links)
         if (link) ids.push_back(link->id);
-    auto transfers = vh::share::transfers::Tracker::instance()->summaries(ids);
+    auto transfers = manager.downloadsOf(ids);
     vh::share::through::Servers known;
     for (const auto& link : links)
         if (link) out.push_back(safeLinkJson(*link, transfers[link->id], known));
@@ -364,8 +364,8 @@ void addAddress(json& out, const vh::share::Link& link, const std::string& token
         out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + token + (address.home.empty() ? "" : "&via=" + address.home);
 }
 
-[[nodiscard]] json withNewToken(const vh::share::RotateLinkTokenResult& result) {
-    json out{{"share", safeLinkJson(*result.link)}, {"public_token", result.public_token}};
+[[nodiscard]] json withNewToken(const vh::share::RotateLinkTokenResult& result, vh::share::Manager& manager) {
+    json out{{"share", safeLinkJson(*result.link, manager)}, {"public_token", result.public_token}};
     addAddress(out, *result.link, result.public_token);
     // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
     auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
@@ -395,7 +395,7 @@ json Links::createFor(const json& payload, const UserPtr& user) try {
         .recipients = parseRecipientAssignments(body, "recipient_role_assignments")
     });
     json out{
-        {"share", safeLinkJson(*result.link)},
+        {"share", safeLinkJson(*result.link, *mgr)},
         {"public_token", result.public_token}
     };
     addAddress(out, *result.link, result.public_token);
@@ -411,7 +411,7 @@ json Links::getFor(const json& payload, const UserPtr& user) try {
     const auto actor = actorOf(user);
     auto mgr = manager();
     const auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
-    return {{"share", safeLinkJson(*link)}};
+    return {{"share", safeLinkJson(*link, *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -423,11 +423,11 @@ json Links::listFor(const json& payload, const UserPtr& user) try {
     const auto params = listParamsFromPayload(body);
     if (body.contains("vault_id") && !body.at("vault_id").is_null()) {
         const auto vaultId = body.at("vault_id").get<uint32_t>();
-        json out{{"shares", safeLinksJson(mgr->listLinksForVault(actor, vaultId, params))}};
+        json out{{"shares", safeLinksJson(mgr->listLinksForVault(actor, vaultId, params), *mgr)}};
         auth::identity::addWarnings(out, auth::identity::shareWarnings(vaultId));
         return out;
     }
-    return {{"shares", safeLinksJson(mgr->listLinksForUser(actor, params))}};
+    return {{"shares", safeLinksJson(mgr->listLinksForUser(actor, params), *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -452,9 +452,9 @@ json Links::updateFor(const json& payload, const UserPtr& user) try {
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
         .recipients = std::move(recipients)
     });
-    if (!moved) return {{"share", safeLinkJson(*saved)}};
+    if (!moved) return {{"share", safeLinkJson(*saved, *mgr)}};
     // The one that is out stops working, and only a new one is known here to give out.
-    return withNewToken(mgr->rotateLinkToken(actor, saved->id));
+    return withNewToken(mgr->rotateLinkToken(actor, saved->id), *mgr);
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -482,7 +482,7 @@ json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& ses
     auto mgr = manager();
     // Its address first: a link that can't be given out must not replace one that works.
     if (const auto now = mgr->getLinkForManagement(actor, requiredString(body, "id")); now->front) (void)vh::share::packages::address(*now);
-    return withNewToken(mgr->rotateLinkToken(actor, requiredString(body, "id")));
+    return withNewToken(mgr->rotateLinkToken(actor, requiredString(body, "id")), *mgr);
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
