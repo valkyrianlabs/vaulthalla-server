@@ -32,8 +32,8 @@ struct Status {
     db::query::sync::Event::BucketChanges changes;
     uint64_t conflicts{};                     // open ones
     // Once syncing with the bucket stopped: what sending everything again sends, and the files that were in it alone.
-    db::query::sync::BucketRule::Files to_send, lost;
-    std::vector<std::pair<std::string, uint64_t>> lost_first;   // up to kNamed, by path
+    db::query::sync::BucketRule::Files to_send{}, lost{};
+    std::vector<std::pair<std::string, uint64_t>> lost_first{}; // up to kNamed, by path
     bool names_hidden{};
 };
 
