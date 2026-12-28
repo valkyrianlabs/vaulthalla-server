@@ -13,6 +13,8 @@
 #include "rbac/permission/Permission.hpp"
 #include "share/Link.hpp"
 #include "share/Manager.hpp"
+#include "share/Packages.hpp"
+#include "share/Transfers.hpp"
 #include "share/Types.hpp"
 
 #include <algorithm>
@@ -245,6 +247,7 @@ void applyMutableFields(vh::share::Link& link, const json& payload) {
     applyStringArrayIfPresent(link.allowed_extensions, payload, "allowed_extensions");
     applyStringArrayIfPresent(link.blocked_extensions, payload, "blocked_extensions");
     applyMetadataIfPresent(link.metadata, payload);
+    if (payload.contains("notify") && !payload.at("notify").is_null()) link.notify = payload.at("notify").get<bool>();
 }
 
 [[nodiscard]] vh::share::Link linkFromCreatePayload(const json& payload) {
@@ -308,20 +311,57 @@ void rejectImmutableUpdateFields(const json& payload) {
     return params;
 }
 
-[[nodiscard]] json safeLinkJson(const vh::share::Link& link) { return Links::managementJson(link); }
+// The linked server a link opens at, and whether it still does: its maker may have lost the right to send files that way.
+[[nodiscard]] json safeLinkJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers) {
+    if (!link.front) return Links::managementJson(link, transfers);
+    const auto front = vh::share::packages::front(*link.front);
+    return Links::managementJson(link, transfers, &front, !vh::share::packages::mayStillGoThrough(link));
+}
+[[nodiscard]] json safeLinkJson(const vh::share::Link& link, vh::share::Manager& manager) {
+    return safeLinkJson(link, manager.downloadsOf({link.id})[link.id]);
+}
 
-[[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links) {
+[[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links, vh::share::Manager& manager) {
     auto out = json::array();
+    std::vector<std::string> ids;
     for (const auto& link : links)
-        if (link) out.push_back(safeLinkJson(*link));
+        if (link) ids.push_back(link->id);
+    auto transfers = manager.downloadsOf(ids);
+    for (const auto& link : links)
+        if (link) out.push_back(safeLinkJson(*link, transfers[link->id]));
     return out;
 }
+
+// `via`: the linked server the link is to open at. That one passes on a download and nothing else, so a link that is more than
+// that stays here.
+void applyFront(vh::share::Link& link, const json& payload, const std::shared_ptr<vh::rbac::identities::User>& user) {
+    const auto was = link.front;
+    if (payload.contains("via")) link.front = parseOptionalString(payload, "via");
+    if (!link.front) return;
+    if (link.link_type != vh::share::LinkType::Download)
+        throw ops::Invalid("Only a link that is just a download can open at a linked server. Let this one open here (via: null).");
+    if (link.front != was) vh::share::packages::requireMayGive(user, link.vault_id, *link.front);
 }
 
-json Links::managementJson(const vh::share::Link& link) {
+// The link's address, in the parts a client puts together: `origin` + `url_path`.
+void addAddress(json& out, const vh::share::Link& link, const std::string& token) {
+    const auto address = vh::share::packages::address(link);
+    out["origin"] = address.origin;
+    out["url_path"] = link.path(token, address.home);
+    out["public_url_path"] = std::string(vh::share::kPublicSharePath) + token + (address.home.empty() ? "" : "." + address.home);
+    if (link.allowsDirectDownload())
+        out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + token + (address.home.empty() ? "" : "&via=" + address.home);
+}
+}
+
+json Links::managementJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers,
+                           const vh::share::packages::Front* via, const bool viaDenied) {
     auto out = link.toManagementJson();
     out.erase("token_lookup_id");
     out.erase("token_hash");
+    out["via"] = via ? json{{"node_id", via->node_id}, {"name", via->name}, {"url", via->url}} : json(nullptr);
+    out["via_denied"] = viaDenied;
+    out["transfers"] = vh::share::transfers::toJson(transfers);
     return out;
 }
 
@@ -329,19 +369,18 @@ json Links::create(const json& payload, const std::shared_ptr<Session>& session)
     const auto& body = objectPayload(payload);
     const auto actor = actorFromSession(session);
     auto mgr = manager();
+    auto link = linkFromCreatePayload(body);
+    applyFront(link, body, session->user);
     auto result = mgr->createLink(actor, {
-        .link = linkFromCreatePayload(body),
+        .link = std::move(link),
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
         .recipients = parseRecipientAssignments(body, "recipient_role_assignments")
     });
     json out{
-        {"share", safeLinkJson(*result.link)},
-        {"public_token", result.public_token},
-        {"public_url_path", result.public_url_path},
-        {"url_path", result.url_path}
+        {"share", safeLinkJson(*result.link, *mgr)},
+        {"public_token", result.public_token}
     };
-    if (result.link->allowsDirectDownload())
-        out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + result.public_token;
+    addAddress(out, *result.link, result.public_token);
     // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
     auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
     return out;
@@ -354,7 +393,7 @@ json Links::get(const json& payload, const std::shared_ptr<Session>& session) tr
     const auto actor = actorFromSession(session);
     auto mgr = manager();
     const auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
-    return {{"share", safeLinkJson(*link)}};
+    return {{"share", safeLinkJson(*link, *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -366,11 +405,11 @@ json Links::list(const json& payload, const std::shared_ptr<Session>& session) t
     const auto params = listParamsFromPayload(body);
     if (body.contains("vault_id") && !body.at("vault_id").is_null()) {
         const auto vaultId = body.at("vault_id").get<uint32_t>();
-        json out{{"shares", safeLinksJson(mgr->listLinksForVault(actor, vaultId, params))}};
+        json out{{"shares", safeLinksJson(mgr->listLinksForVault(actor, vaultId, params), *mgr)}};
         auth::identity::addWarnings(out, auth::identity::shareWarnings(vaultId));
         return out;
     }
-    return {{"shares", safeLinksJson(mgr->listLinksForUser(actor, params))}};
+    return {{"shares", safeLinksJson(mgr->listLinksForUser(actor, params), *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -384,6 +423,7 @@ json Links::update(const json& payload, const std::shared_ptr<Session>& session)
     auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
     auto updated = std::make_shared<vh::share::Link>(*link);
     applyMutableFields(*updated, body);
+    applyFront(*updated, body, session->user);
 
     std::optional<std::vector<vh::share::RecipientRoleAssignmentRequest>> recipients;
     if (body.contains("recipient_role_assignments"))
@@ -394,7 +434,7 @@ json Links::update(const json& payload, const std::shared_ptr<Session>& session)
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
         .recipients = std::move(recipients)
     });
-    return {{"share", safeLinkJson(*saved)}};
+    return {{"share", safeLinkJson(*saved, *mgr)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
@@ -413,15 +453,14 @@ json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& ses
     const auto& body = objectPayload(payload);
     const auto actor = actorFromSession(session);
     auto mgr = manager();
+    // Its address first: a link that can't be given out must not replace one that works.
+    if (const auto now = mgr->getLinkForManagement(actor, requiredString(body, "id")); now->front) (void)vh::share::packages::address(*now);
     auto result = mgr->rotateLinkToken(actor, requiredString(body, "id"));
     json out{
-        {"share", safeLinkJson(*result.link)},
-        {"public_token", result.public_token},
-        {"public_url_path", result.public_url_path},
-        {"url_path", result.url_path}
+        {"share", safeLinkJson(*result.link, *mgr)},
+        {"public_token", result.public_token}
     };
-    if (result.link->allowsDirectDownload())
-        out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + result.public_token;
+    addAddress(out, *result.link, result.public_token);
     // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
     auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
     return out;

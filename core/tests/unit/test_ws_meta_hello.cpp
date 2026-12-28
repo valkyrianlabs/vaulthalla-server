@@ -82,7 +82,8 @@ TEST(WsMetaHello, AnswersTheWireShape) {
 
     std::vector<std::string> keys;
     for (const auto& [key, _] : reply.items()) keys.push_back(key);
-    EXPECT_EQ(keys, (std::vector<std::string>{"capabilities", "commands", "contract", "protocol", "server"}));
+    EXPECT_EQ(keys, (std::vector<std::string>{"capabilities", "commands", "console_url", "contract", "protocol", "server"}));
+    EXPECT_EQ(reply.at("console_url"), nullptr) << "nobody is signed in on it";
     EXPECT_EQ(reply.at("server"), (json{{"name", "vaulthalla"}, {"version", VH_VERSION}}));
     EXPECT_EQ(reply.at("protocol"), (json{{"version", contract::kProtocolMin},
                                           {"min", contract::kProtocolMin},

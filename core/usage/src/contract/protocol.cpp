@@ -174,6 +174,11 @@ std::vector<Capability> capabilities() {
          .description = "Changing one setting step by step: settings.change.get, .question, .review, .save and .undo, for the "
                         "whole server (the setup guide's questions) or one vault. Rights and confirmations are those of the "
                         "setting that changes. Scoped devices are refused."},
+        {.name = "share.transfers",
+         .since = "1.44.0",
+         .description = "What became of downloads through share links and packages (design/sharing/transfers.md): share.transfer.list, "
+                        "share.transfer.notices with the unsolicited share.transfer.noticed event, `transfers` and `notify` of "
+                        "ShareLink and Package."},
         {.name = "sync.progress",
          .since = "1.44.0",
          .description = "Live sync progress and parity: sync.progress.get, .subscribe and .unsubscribe with the unsolicited "

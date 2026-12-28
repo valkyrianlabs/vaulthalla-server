@@ -51,7 +51,9 @@ std::vector<WsModel> packageModels() {
          str("created_at").desc("ISO-8601 UTC."),
          str("packed_at").desc("ISO-8601 UTC: when its contents were last written down."),
          str("owner").desc("Name of the account that made it."),
-         boolean("mine")}));
+         boolean("mine"),
+         boolean("notify").desc("Whether its sender is told when a download is complete or stays interrupted."),
+         object("transfers", "ShareTransfers")}));
 
     out.push_back(model("PackageForRecipient",
         "A package as the person it is for sees it: nothing about the vault, and nothing outside the package.",

@@ -40,7 +40,7 @@ private:
 };
 
 struct Finish {
-    std::promise<std::pair<uint64_t, bool>> promise;
+    std::promise<std::pair<uint64_t, model::preview::StreamEnd::Why>> promise;
 };
 
 struct Harness {
@@ -87,8 +87,8 @@ model::preview::StreamResponse streamOf(const std::shared_ptr<PatternReader>& re
     res.reader = reader;
     res.length = reader->size();
     if (finish)
-        res.onFinish = [finish](const uint64_t sent, const bool complete) {
-            finish->promise.set_value({sent, complete});
+        res.onFinish = [finish](const model::preview::StreamEnd& end) {
+            finish->promise.set_value({end.sent, end.why});
         };
     return res;
 }
@@ -124,9 +124,9 @@ TEST_F(HttpSessionTest, StreamsTheWholeBodyWithExactFraming) {
     bool pattern = true;
     for (std::size_t i = 0; i < body.size(); i += 4097) pattern &= static_cast<uint8_t>(body[i]) == static_cast<uint8_t>(i * 31u);
     EXPECT_TRUE(pattern);
-    const auto [sent, complete] = finish.promise.get_future().get();
+    const auto [sent, why] = finish.promise.get_future().get();
     EXPECT_EQ(sent, 8ull << 20);
-    EXPECT_TRUE(complete);
+    EXPECT_EQ(why, model::preview::StreamEnd::Why::Sent);
 }
 
 TEST_F(HttpSessionTest, ClientDisconnectStopsReadingPromptly) {
@@ -144,8 +144,8 @@ TEST_F(HttpSessionTest, ClientDisconnectStopsReadingPromptly) {
 
     auto fut = finish.promise.get_future();
     ASSERT_EQ(fut.wait_for(10s), std::future_status::ready);
-    const auto [sent, complete] = fut.get();
-    EXPECT_FALSE(complete);
+    const auto [sent, why] = fut.get();
+    EXPECT_EQ(why, model::preview::StreamEnd::Why::Left);
     EXPECT_LT(sent, 1ull << 30);
     const auto readsAtFinish = reader->reads.load();
     std::this_thread::sleep_for(200ms);
@@ -163,7 +163,7 @@ TEST_F(HttpSessionTest, StalledClientIsDroppedAfterTheWriteDeadline) {
     // Never read: socket buffers fill, writes stall, the deadline fires.
     auto fut = finish.promise.get_future();
     ASSERT_EQ(fut.wait_for(15s), std::future_status::ready);
-    EXPECT_FALSE(fut.get().second);
+    EXPECT_EQ(fut.get().second, model::preview::StreamEnd::Why::Stalled);
 }
 
 TEST_F(HttpSessionTest, IdleKeepAliveConnectionsAreClosed) {

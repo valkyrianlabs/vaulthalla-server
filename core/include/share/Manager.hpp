@@ -9,6 +9,7 @@
 #include "share/Principal.hpp"
 #include "share/Scope.hpp"
 #include "share/Session.hpp"
+#include "share/Transfers.hpp"
 #include "share/Upload.hpp"
 #include "share/Fwd.hpp"
 
@@ -19,6 +20,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace vh::share {
@@ -146,6 +148,8 @@ public:
     virtual bool isPackageRecipient(const std::string&, const std::vector<uint8_t>&) { return false; }
     // Fills in who the links are for (Link::recipients, Link::vault_role_id).
     virtual void loadAudience(const std::vector<std::shared_ptr<Link>>&) {}
+    // What became of the links' downloads, by link id.
+    virtual std::unordered_map<std::string, transfers::Summary> downloadsOf(const std::vector<std::string>&) { return {}; }
     // The address of a recipient of whom only the hash was kept.
     virtual void rememberRecipient(const std::string& /*shareId*/, const std::string& /*email*/, const std::vector<uint8_t>&) {}
 
@@ -372,6 +376,8 @@ public:
         uint32_t vaultId,
         const db::model::ListQueryParams& params
     );
+    // What became of the downloads of links the caller got from here, by link id.
+    [[nodiscard]] std::unordered_map<std::string, transfers::Summary> downloadsOf(const std::vector<std::string>& ids);
     [[nodiscard]] std::shared_ptr<Link> updateLink(const rbac::Actor& actor, UpdateLinkRequest request);
     void revokeLink(const rbac::Actor& actor, const std::string& id);
     [[nodiscard]] RotateLinkTokenResult rotateLinkToken(const rbac::Actor& actor, const std::string& id);

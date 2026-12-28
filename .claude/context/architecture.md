@@ -1596,7 +1596,8 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
 - **A running share download** asks `access::shareDownloadGuard` before every chunk: it looks at the database only when
   `rbac::policyEpoch()` moved, and ends the response when the link was revoked, disabled or rotated or sharing is off (so
   every such change bumps the epoch *after* its last write). It also extends the visitor's share session to a day ahead,
-  within the link's expiry. A continuation (range not from 0) within a day of the last byte isn't counted again; direct
+  within the link's expiry. A continuation (range not from 0) isn't counted again while its record allows it
+  (`Tracker::goesOn`, limits in `design/sharing/transfers.md`); direct
   links are recognised by token, address and browser (`Caller::shareClient`), not by their share session, which is renewed.
 - **Text saves** (`handler/Text.cpp`): human only (shares 403), TextDocument plans only, `If-Match` required (428
   without, 412 + current ETag on mismatch), UTF-8 without NUL, ≤ `preview.text.max_edit_bytes` (413). Re-seals through

@@ -42,6 +42,8 @@ One ZIP file with everything in it, under the folders and names you picked. If t
 
 A download that breaks off goes on where it stopped, in the browser's downloads. That works for a week after the last time they were there, and as long as the gift is active.
 
+Their page says what to do when a download stops, and how to check that all of it arrived. You see how far they are under **Downloads** in the list, and you're told when it's complete: see [See Whether It Arrived](/sharing#see-whether-it-arrived).
+
 ## What is in it stays the same
 
 The contents are written down when you create the gift.
@@ -81,7 +83,7 @@ If you don't name people, everyone the link is passed on to can download the fil
 
 ## If nobody can reach your server
 
-A gift's link normally has your server's own address, so whoever gets it has to be able to reach your server. If yours is at home behind a router, a [linked server with a public address](/mirroring/gifts-through-a-server) can hand out your gifts. Choose it under **Link opens at** when you wrap one up. The files stay on your server and are sent while they are downloaded. You need a [permission of its own](/mirroring/gifts-through-a-server#who-may-send-through-it) for this, because whoever runs the other server could read what passes through it.
+A gift's link normally has your server's own [public address](/sharing#where-links-open), so whoever gets it has to be able to reach your server. If yours is at home behind a router, a [linked server with a public address](/mirroring/gifts-through-a-server) can hand out your gifts. It is already chosen under **Link opens at** when your server has no public address. Next to the link, the server says whether it opens there. The files stay on your server and are sent while they are downloaded. You need a [permission of its own](/mirroring/gifts-through-a-server#who-may-send-through-it) for this, because whoever runs the other server could read what passes through it.
 
 ## Pause, extend, end
 

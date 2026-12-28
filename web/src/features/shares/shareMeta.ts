@@ -89,5 +89,3 @@ export const describeAudience = (share: Pick<ShareLink, 'access_mode' | 'recipie
   if (!first) return all.length === 1 ? 'One named person' : `${all.length || 'No'} named people`
   return all.length > 1 ? `${first} and ${all.length - 1} more` : first
 }
-
-export const publicUrl = (path: string) => (typeof window === 'undefined' ? path : new URL(path, window.location.origin).toString())

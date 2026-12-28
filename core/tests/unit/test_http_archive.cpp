@@ -582,7 +582,7 @@ model::preview::StreamResponse zipResponse(const request& req, std::vector<archi
     }
     res.reader = archive::stream(std::move(members), std::move(open));
     if (finished)
-        res.onFinish = [finished](const uint64_t sent, const bool complete) { finished->set_value({sent, complete}); };
+        res.onFinish = [finished](const model::preview::StreamEnd& end) { finished->set_value({end.sent, end.complete()}); };
     return res;
 }
 

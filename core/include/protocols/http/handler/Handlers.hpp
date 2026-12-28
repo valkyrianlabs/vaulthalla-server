@@ -13,7 +13,7 @@ namespace vh::protocols::http::handler {
 
 // GET|HEAD /download/link       ?t=<public share token>: the shared file, or the shared folder as a ZIP, as an
 //                               attachment. No cookie and no page; a refusal is one line of text.
-[[nodiscard]] model::preview::Response directLink(request&& req);
+[[nodiscard]] model::preview::Response directLink(request&& req, const std::optional<std::string>& front = std::nullopt);
 
 // GET|HEAD /download/package    ?t=<token>: a package (share/Packages.hpp) as one ZIP, or the one file it is. The token is
 //                               the package's public one, or the session of a visitor who confirmed their address. With

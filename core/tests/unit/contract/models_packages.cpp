@@ -5,6 +5,7 @@
 #include "fs/model/File.hpp"
 #include "protocols/ws/handler/share/Packages.hpp"
 #include "share/Packages.hpp"
+#include "share/Transfers.hpp"
 
 namespace vh::test_contract_models_packages {
 
@@ -41,10 +42,11 @@ void checkPackageModels(Checker& c) {
     const std::vector<share::PackageItem> items{{.name = "films", .directory = true, .files = 2, .size_bytes = 7},
                                                 {.name = "notes.txt", .files = 1, .size_bytes = 5}};
     c.check(Packages::packageJson({.package = pm::package(true), .items = items, .missing = 1, .owner = "alex",
-                                   .via = share::packages::Front{.node_id = "a-node", .name = "front", .url = "https://files.example.com"}, .mine = true}),
+                                   .via = share::packages::Front{.node_id = "a-node", .name = "front", .url = "https://files.example.com"}, .mine = true},
+                                  {.complete = 1, .latest = share::Transfer{}}),
             "Package", "package.get (its sender, sent)");
     c.check(Packages::packageJson({.package = pm::package(false), .items = items, .owner = "alex",
-                                   .via = share::packages::Front{.node_id = "a-node", .name = "front", .url = {}}}), "Package",
+                                   .via = share::packages::Front{.node_id = "a-node", .name = "front", .url = {}}}, {}), "Package",
             "package.list packages[] (somebody else's, a draft)");
 
     auto film = std::make_shared<fs::model::File>();

@@ -9,15 +9,18 @@
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
 #include "protocols/packages/Front.hpp"
+#include "share/Address.hpp"
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
+#include "share/Transfers.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ContentChecksum.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -48,6 +51,48 @@ void sayPresence(Response& res, const Presence presence) {
     return target.share ? target.share->downloadEvent : std::string_view{};
 }
 
+[[nodiscard]] share::Transfer::Reason reasonOf(const model::preview::StreamEnd::Why why) {
+    using Why = model::preview::StreamEnd::Why;
+    using Reason = share::Transfer::Reason;
+    switch (why) {
+        case Why::Sent: return Reason::None;
+        case Why::Left: return Reason::Left;
+        case Why::Stalled: return Reason::Stalled;
+        case Why::Refused: return Reason::LinkClosed;
+        case Why::Stopping: return Reason::ServerStopped;
+        case Why::Failed: return Reason::Unreadable;
+    }
+    return Reason::Left;
+}
+
+// A share's download, as its record knows it (share/Transfers.hpp).
+[[nodiscard]] share::transfers::Request transferOf(const access::Target& target, const ServeSpec& spec, std::string name) {
+    return {.principal = target.share->principal, .client = target.share->client, .event = std::string(downloadEvent(target)),
+            .entry_id = target.entry ? std::make_optional(target.entry->id) : std::nullopt, .path = target.vaultPath,
+            .name = std::move(name), .etag = spec.etag, .size = spec.size};
+}
+
+// Whether a request from `offset` on goes on with a download on record; empty: it asks for the beginning, so it doesn't.
+[[nodiscard]] std::function<bool()> goingOn(const share::transfers::Request& transfer, const uint64_t offset) {
+    if (offset == 0) return {};
+    return [&transfer, offset] { return share::transfers::Tracker::instance()->goesOn(transfer, offset); };
+}
+
+// Keeps count of what goes out. A record that can't be kept is no reason not to send it.
+[[nodiscard]] std::function<void(model::preview::StreamResponse&)> counted(share::transfers::Request transfer) {
+    return [transfer = std::move(transfer)](model::preview::StreamResponse& res) {
+        std::shared_ptr<share::transfers::Tracker::Connection> connection;
+        try {
+            connection = share::transfers::Tracker::instance()->begin(transfer, res.offset, res.length);
+        } catch (const std::exception& e) {
+            log::Registry::http()->warn("[HttpAccess] A download of share {} is not on record: {}", transfer.principal->share_id, e.what());
+        }
+        if (!connection) return;
+        res.onSent = [connection](const uint64_t sent) { connection->sent(sent); };
+        res.onFinish = [connection](const model::preview::StreamEnd& end) { connection->ended(end.sent, reasonOf(end.why)); };
+    };
+}
+
 // `members` of the target's vault as one ZIP. No file byte is read until the body is pulled. HEAD stops here, with the
 // exact length (STORE + known plaintext sizes) and the same refusals as GET.
 [[nodiscard]] model::preview::Response zip(const request& req, const access::Caller& caller, const access::Target& target,
@@ -72,13 +117,15 @@ void sayPresence(Response& res, const Presence presence) {
     spec.contentDisposition = contentDisposition(false, filename);
     spec.cacheControl = "no-store";
     spec.extraHeaders.emplace_back("X-Content-Type-Options", "nosniff");
-    spec.admit = [&](const bool startsAtZero) {
+    const auto transfer = target.share ? transferOf(target, spec, filename) : share::transfers::Request{};
+    spec.admit = [&](const uint64_t offset) {
         if (target.share)
-            return access::recordShareAccess(target, downloadEvent(target), true, std::nullopt, !startsAtZero);
+            return access::recordShareAccess(target, downloadEvent(target), true, std::nullopt, goingOn(transfer, offset));
         access::recordHumanAccess(caller, target, "download.archive");
         return true;
     };
-    spec.mayContinue = access::shareDownloadGuard(target, downloadEvent(target));
+    if (target.share) spec.follow = counted(transfer);
+    spec.mayContinue = access::shareDownloadGuard(target);
     spec.openRange = [&](const uint64_t offset, const uint64_t length) {
         const auto open = [engine = target.engine](const archive::Member& member) {
             return std::shared_ptr<storage::PlaintextReader>(engine->openPlaintextReader(member.file));
@@ -137,14 +184,18 @@ void sayPresence(Response& res, const Presence presence) {
     spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
         return engine->openPlaintextReader(file);
     };
-    if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved, downloadEvent(resolved));
-    spec.admit = [resolved, caller, inlineDisposition](const bool startsAtZero) {
+    if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved);
+    const bool follows = resolved.share && !inlineDisposition;
+    const auto transfer = follows ? transferOf(resolved, spec, file->name) : share::transfers::Request{};
+    spec.admit = [&](const uint64_t offset) {
         if (resolved.share)
             return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : downloadEvent(resolved),
-                                             true, resolved.file->size_bytes, !inlineDisposition && !startsAtZero);
+                                             true, resolved.file->size_bytes,
+                                             follows ? goingOn(transfer, offset) : std::function<bool()>{});
         access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
         return true;
     };
+    if (follows) spec.follow = counted(transfer);
     auto response = serve(req, std::move(spec));
     if (req.method() == verb::head && !resolved.share)
         std::visit([&](auto& res) { sayPresence(res, presence); }, response);
@@ -228,32 +279,6 @@ template <typename Answer>
 
 namespace {
 
-// The link opens on its page. Somebody who was sent the download's address, before its sender restricted it to addresses,
-// comes out there.
-[[nodiscard]] model::preview::Response toItsPage(const request& req, const std::string& token) {
-    auto response = plainText(req, status::see_other, "This link opens on a page of its own.\n");
-    std::get<string_response>(response).set(field::location, std::string(share::kPublicSharePath) + token);
-    return response;
-}
-
-}
-
-model::preview::Response directLink(request&& req) {
-    return tokenLink(std::move(req), "/download/link", [&](const std::string& token) -> model::preview::Response {
-        access::Caller caller;
-        try {
-            caller = access::authenticateDirectLink(req, token);
-        } catch (const access::OpensOnItsPage&) {
-            return toItsPage(req, token);
-        }
-        const auto resolved = access::resolve(caller, {{"share", "1"}, {"path", "/"}}, access::Need::Download,
-                                              access::Expect::Any);
-        return resolved.file ? serveFile(req, caller, resolved, false) : directory(req, caller, resolved);
-    });
-}
-
-namespace {
-
 constexpr std::string_view kServerAway =
     "The files are on another server, and it can't be reached at the moment. The link still works: try again in a little while.\n";
 constexpr std::string_view kServerBusy =
@@ -265,23 +290,57 @@ constexpr std::string_view kServerBusy =
     return response;
 }
 
-// A package of a linked server. What it is and whether it may be had is that server's to say; the header is written here.
-[[nodiscard]] model::preview::Response passedOn(const request& req, const std::string& server, const std::string& token) {
+// The link opens on its page, at this server or, for a linked one's, with that server's node id behind the token. Somebody who
+// was sent the download's address, before its sender restricted it to people they name, comes out there.
+[[nodiscard]] model::preview::Response toItsPage(const request& req, const std::string& token, const std::string& server = {}) {
+    auto response = plainText(req, status::see_other, "This link opens on a page of its own.\n");
+    std::get<string_response>(response).set(
+        field::location, std::string(share::kPublicSharePath) + token + (server.empty() ? "" : "." + server));
+    return response;
+}
+
+// A number that `share::address::check` sent out over the address it asks: that this server knows the answer is what it proves.
+[[nodiscard]] model::preview::Response theAnswer(const request& req, const std::string& answer) {
+    model::preview::StreamResponse res;
+    res.version(req.version());
+    res.keep_alive(false);
+    res.result(status::ok);
+    res.set(field::etag, answer);
+    res.set(field::cache_control, "no-store");
+    res.set(field::content_type, "text/plain");
+    res.set(field::content_disposition, contentDisposition(false, "check"));
+    res.headOnly = true;
+    return res;
+}
+
+[[nodiscard]] bool isPlainNodeId(const std::string& text) {
+    return !text.empty() && text.size() <= 64 && std::ranges::all_of(text, [](const char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '-';
+    });
+}
+
+// A package of a linked server, or a share link that is just a download. What it is and whether it may be had is that server's
+// to say; the header is written here.
+[[nodiscard]] model::preview::Response passedOn(const request& req, const std::string& server, const std::string& token,
+                                                const bool shareLink) {
     const auto text = [&](const field name) { return std::string(req[name]); };
     packages::front::Answer answer;
     try {
-        answer = packages::front::fetch(server, {.token = token, .head = req.method() == verb::head, .range = text(field::range),
+        answer = packages::front::fetch(server, {.token = token, .share_link = shareLink, .head = req.method() == verb::head, .range = text(field::range),
                                                  .if_range = text(field::if_range), .if_match = text(field::if_match),
                                                  .if_none_match = text(field::if_none_match),
                                                  .visitor = {.address = access::visitorAddress(req), .user_agent = text(field::user_agent)}});
     } catch (const packages::front::Refused& e) {
-        log::Registry::http()->debug("[/download/package] {}", e.what());
+        log::Registry::http()->debug("[a linked server's link] {}", e.what());
         if (e.why == packages::front::Trouble::Unavailable) throw access::LinkUnavailable(e.what());
         return tryLater(req, e.why == packages::front::Trouble::Busy ? kServerBusy : kServerAway);
     }
     const auto& head = answer.head;
     switch (head.status) {
-        case 404: throw access::LinkUnavailable("the linked server has no such package");
+        case 404: throw access::LinkUnavailable("the linked server has no such link");
+        case 303:
+            if (!shareLink || !isPlainNodeId(server)) throw access::LinkUnavailable("not a page of the linked server's");
+            return toItsPage(req, token, server);
         case 409: return plainText(req, status::conflict, kLinkArchived);
         case 412: return jsonError(req, status::precondition_failed, "changed", "The content has changed since");
         case 429: throw access::TooManyRequests("This link is being opened too often; try again in a minute");
@@ -317,16 +376,55 @@ constexpr std::string_view kServerBusy =
     return res;
 }
 
+// What a linked server passes on ends when the link isn't that server's any more.
+[[nodiscard]] model::preview::Response passing(model::preview::Response response, const std::string& id, const std::optional<std::string>& front) {
+    if (auto* stream = front ? std::get_if<model::preview::StreamResponse>(&response) : nullptr)
+        stream->mayContinue = [link = std::move(stream->mayContinue), server = share::packages::frontGuard(id, *front)] {
+            return (!link || link()) && server();
+        };
+    return response;
+}
+
+// Never from one linked server through this one to a third.
+[[nodiscard]] std::optional<std::string> linkedServer(const request& req, const std::optional<std::string>& front) {
+    const auto params = access::parseQuery(std::string(req.target()));
+    const auto via = params.find("via");
+    if (via == params.end() || front) return std::nullopt;
+    return via->second;
+}
+void refuseOnDeviceListener() {
+    if (access::DevicePrincipalScope::current()) throw access::LinkUnavailable("links are not handed out on the device listener");
+}
+
+}
+
+model::preview::Response directLink(request&& req, const std::optional<std::string>& front) {
+    const auto via = linkedServer(req, front);
+    return tokenLink(std::move(req), "/download/link", [&](const std::string& token) -> model::preview::Response {
+        if (via) {
+            refuseOnDeviceListener();
+            return passedOn(req, *via, token, true);
+        }
+        if (const auto answer = share::address::answerTo(token)) return theAnswer(req, *answer);
+        access::Caller caller;
+        try {
+            caller = access::authenticateDirectLink(req, token, front);
+        } catch (const access::OpensOnItsPage&) {
+            return toItsPage(req, token);
+        }
+        const auto resolved = access::resolve(caller, {{"share", "1"}, {"path", "/"}}, access::Need::Download,
+                                              access::Expect::Any);
+        return passing(resolved.file ? serveFile(req, caller, resolved, false) : directory(req, caller, resolved),
+                       resolved.share->principal->share_id, front);
+    });
 }
 
 model::preview::Response package(request&& req, const std::optional<std::string>& front) {
-    const auto params = access::parseQuery(std::string(req.target()));
-    const auto via = params.find("via");
+    const auto via = linkedServer(req, front);
     return tokenLink(std::move(req), "/download/package", [&](const std::string& token) {
-        // Never from one linked server through this one to a third.
-        if (via != params.end() && !front) {
-            if (access::DevicePrincipalScope::current()) throw access::LinkUnavailable("packages are not handed out on the device listener");
-            return passedOn(req, via->second, token);
+        if (via) {
+            refuseOnDeviceListener();
+            return passedOn(req, *via, token, false);
         }
         auto target = access::authenticatePackage(req, token);
         share::packages::Visit visit;
@@ -336,23 +434,15 @@ model::preview::Response package(request&& req, const std::optional<std::string>
         } catch (const ops::Refused& e) {
             throw access::LinkUnavailable(e.what());
         }
-        const auto passing = [&](model::preview::Response response) {
-            if (auto* stream = front ? std::get_if<model::preview::StreamResponse>(&response) : nullptr)
-                stream->mayContinue = [link = std::move(stream->mayContinue),
-                                       server = share::packages::frontGuard(target.share->principal->share_id, *front)] {
-                    return (!link || link()) && server();
-                };
-            return response;
-        };
         auto filename = visit.contents.filename(*visit.package->link->name);
         if (const auto* only = visit.contents.single()) {
             // Under the name it was packed with.
             target.file = std::make_shared<fs::model::File>(*only->file);
             target.file->name = std::move(filename);
             target.entry = target.file;
-            return passing(serveFile(req, {}, target, false));
+            return passing(serveFile(req, {}, target, false), target.share->principal->share_id, front);
         }
-        return passing(zip(req, {}, target, archive::plan(visit.contents), std::move(filename)));
+        return passing(zip(req, {}, target, archive::plan(visit.contents), std::move(filename)), target.share->principal->share_id, front);
     });
 }
 

@@ -102,7 +102,9 @@ std::shared_ptr<vh::share::Link> Link::create(const std::shared_ptr<vh::share::L
             link_query_detail::pg_array(link->blocked_mime_types),
             link_query_detail::pg_array(link->allowed_extensions),
             link_query_detail::pg_array(link->blocked_extensions),
-            link->metadata.empty() ? "{}" : link->metadata
+            link->metadata.empty() ? "{}" : link->metadata,
+            link->front,
+            link->notify
         };
         const auto res = txn.exec(pqxx::prepped{"share_link_insert"}, p);
         return std::make_shared<vh::share::Link>(res.one_row_ref());
@@ -185,7 +187,9 @@ std::shared_ptr<vh::share::Link> Link::update(const std::shared_ptr<vh::share::L
             link_query_detail::pg_array(link->blocked_mime_types),
             link_query_detail::pg_array(link->allowed_extensions),
             link_query_detail::pg_array(link->blocked_extensions),
-            link->metadata.empty() ? "{}" : link->metadata
+            link->metadata.empty() ? "{}" : link->metadata,
+            link->front,
+            link->notify
         };
         const auto res = txn.exec(pqxx::prepped{"share_link_update"}, p);
         link_query_detail::expect_row(res, "update");

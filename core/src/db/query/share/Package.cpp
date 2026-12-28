@@ -89,12 +89,13 @@ Package::Ptr Package::create(const vh::share::Package& package, const std::vecto
     const auto& link = *package.link;
     return Transactions::exec("share::Package::create", [&](pqxx::work& txn) {
         const auto id = txn.exec("INSERT INTO share_link (token_lookup_id, token_hash, created_by, vault_id, root_entry_id, "
-                                 "  root_path, target_type, link_type, access_mode, allowed_ops, name, expires_at, disabled_at) "
-                                 "VALUES ($1, $2, $3, $4, $5, '/', 'package', 'access', $6, 0, $7, $8, $9) RETURNING id::text",
+                                 "  root_path, target_type, link_type, access_mode, allowed_ops, name, expires_at, disabled_at, notify) "
+                                 "VALUES ($1, $2, $3, $4, $5, '/', 'package', 'access', $6, 0, $7, $8, $9, $10) RETURNING id::text",
                                  pqxx::params{link.token_lookup_id, vh::db::encoding::to_hex_bytea(link.token_hash),
                                               link.created_by, link.vault_id, link.root_entry_id,
                                               vh::share::to_string(link.access_mode), link.name,
-                                              package_detail::timeText(link.expires_at), package_detail::timeText(link.disabled_at)})
+                                              package_detail::timeText(link.expires_at), package_detail::timeText(link.disabled_at),
+                                              link.notify})
                             .one_field_ref()
                             .as<std::string>();
         txn.exec(pqxx::prepped{"share_package_insert"},
@@ -115,10 +116,10 @@ Package::Ptr Package::update(const std::string& id, const std::function<void(vh:
         change(*found);
         const auto& package = *found;
         const auto& link = *package.link;
-        txn.exec("UPDATE share_link SET updated_by = $2, access_mode = $3, name = $4, expires_at = $5, disabled_at = $6 "
+        txn.exec("UPDATE share_link SET updated_by = $2, access_mode = $3, name = $4, expires_at = $5, disabled_at = $6, notify = $7 "
                  "WHERE id = $1",
                  pqxx::params{link.id, link.updated_by, vh::share::to_string(link.access_mode), link.name,
-                              package_detail::timeText(link.expires_at), package_detail::timeText(link.disabled_at)});
+                              package_detail::timeText(link.expires_at), package_detail::timeText(link.disabled_at), link.notify});
         txn.exec(pqxx::prepped{"share_package_update"},
                  pqxx::params{link.id, package.recipient, package.sender, package.message, package_detail::lines(package.emails),
                               package.published_at.has_value(), package.front});

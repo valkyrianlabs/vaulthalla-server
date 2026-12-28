@@ -3,6 +3,7 @@
 #include "config/util.hpp"
 #include "cloud/Client.hpp"
 #include <vl/webauthn/RelyingParty.hpp>
+#include "peer/PackageLane.hpp"
 #include "platform/Mount.hpp"
 #include "units/Size.hpp"
 
@@ -165,6 +166,13 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (auto node = root["services"]) YAML::convert<ServicesConfig>::decode(node, cfg.services);
         if (auto node = root["stats_snapshots"]) YAML::convert<StatsSnapshotsConfig>::decode(node, cfg.stats_snapshots);
         if (auto node = root["sharing"]) YAML::convert<SharingConfig>::decode(node, cfg.sharing);
+        // A typo in it must not keep the server from starting: links have the address their maker uses then, as without one.
+        if (auto& url = cfg.sharing.public_url) try {
+                url = publicUrl(*url);
+            } catch (const std::invalid_argument& e) {
+                noteDeprecation(deprecations, std::string(e.what()) + "; '" + *url + "' is ignored");
+                url.reset();
+            }
         if (auto node = root["lockbox"]) {
             YAML::convert<LockboxConfig>::decode(node, cfg.lockbox);
             try {
@@ -1118,8 +1126,16 @@ Config& Config::operator=(Config&&) noexcept = default;
         j = {
             {"enabled", c.enabled},
             {"enable_anonymous", c.enable_anonymous},
-            {"enable_email_validated", c.enable_email_validated}
+            {"enable_email_validated", c.enable_email_validated},
+            {"public_url", c.public_url}
         };
+    }
+
+    std::optional<std::string> publicUrl(const std::string& text) {
+        if (text.find_first_not_of(" \t") == std::string::npos) return std::nullopt;
+        auto url = vh::peer::package_lane::publicAddress(text);
+        if (!url) throw std::invalid_argument("sharing.public_url: use an address like https://files.example.com, with nothing behind it");
+        return url;
     }
 
     void from_json(const nlohmann::json &j, SharingConfig &c) {
@@ -1128,6 +1144,9 @@ Config& Config::operator=(Config&&) noexcept = default;
         // enable_public_links: the pre-#164 name; the new key wins when both are present.
         c.enable_email_validated = j.contains("enable_email_validated") ? j.at("enable_email_validated").get<bool>()
                                                                         : j.value("enable_public_links", true);
+        // Absent: from a client that doesn't know it, so it stays as it is.
+        if (const auto url = j.find("public_url"); url != j.end())
+            c.public_url = url->is_null() ? std::nullopt : publicUrl(url->get<std::string>());
     }
 
     void to_json(nlohmann::json &j, const VaultsS3Config &c) {

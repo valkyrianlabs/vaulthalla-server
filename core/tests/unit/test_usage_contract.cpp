@@ -417,9 +417,11 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         // design/sharing/packages.md: share::packages and the recipient's page.
         {"share_email_unavailable", {"package.create", "package.update", "package.resume", "package.public.code", "peer.package.visit"}},
         {"package_unavailable", {"package.public.open", "package.public.code", "package.public.confirm", "peer.package.visit", "peer.package.fetch"}},
-        {"package_server_away", {"package.public.open", "package.public.code", "package.public.confirm"}},
-        {"package_server_unavailable", {"package.create", "package.update", "package.link", "package.link.replace"}},
-        {"package_server_denied", {"package.create", "package.update", "package.resume", "package.link", "package.link.replace"}},
+        {"package_server_away", {"package.public.open", "package.public.code", "package.public.confirm", "share.address.check"}},
+        {"package_server_unavailable", {"package.create", "package.update", "package.link", "package.link.replace", "share.link.create",
+                                        "share.link.update", "share.link.rotate_token"}},
+        {"package_server_denied", {"package.create", "package.update", "package.resume", "package.link", "package.link.replace",
+                                   "share.link.create", "share.link.update", "share.link.rotate_token"}},
         {"package_busy", {"peer.package.visit", "peer.package.fetch"}},
         {"package_code_refused", {"package.public.confirm", "peer.package.visit"}},
         // design/core/lockbox.md: lockbox::Manager's own refusals (ops Refused).

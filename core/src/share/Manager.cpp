@@ -172,6 +172,10 @@ public:
         db::query::share::VaultRole::loadAudience(links);
     }
 
+    std::unordered_map<std::string, transfers::Summary> downloadsOf(const std::vector<std::string>& ids) override {
+        return transfers::Tracker::instance()->summaries(ids);
+    }
+
     void upsertRecipientVaultRoleAssignment(
         const std::string& shareId,
         const uint32_t vaultId,
@@ -934,6 +938,10 @@ std::vector<std::shared_ptr<Link>> Manager::listLinksForVault(
     return links;
 }
 
+std::unordered_map<std::string, transfers::Summary> Manager::downloadsOf(const std::vector<std::string>& ids) {
+    return store_->downloadsOf(ids);
+}
+
 std::shared_ptr<Link> Manager::updateLink(const rbac::Actor& actor, UpdateLinkRequest request) {
     if (!request.link) throw std::invalid_argument("Share link update payload is required");
     auto existing = requirePtr(store_->getLink(request.link->id), "Share link not found");
@@ -1011,6 +1019,7 @@ RotateLinkTokenResult Manager::rotateLinkToken(const rbac::Actor& actor, const s
     store_->revokeSessionsForShare(link->id);
     rbac::bumpPolicyEpoch();  // as in revokeLink()
     auto rotated = requirePtr(store_->getLink(link->id), "Share link not found after token rotation");
+    store_->loadAudience({rotated});
     store_->appendAuditEvent(audit);
 
     return {
@@ -1148,7 +1157,6 @@ ConfirmEmailChallengeResult Manager::confirmEmailChallenge(ConfirmEmailChallenge
     auto loadedChallenge = store_->getEmailChallenge(request.challenge_id);
     if (!loadedChallenge) throw ops::NotFound("Share email challenge not found");
 
-    if (request.session_id.empty() && request.kind == LinkKind::Share) throw std::invalid_argument("Share session id is required");
     if (request.session_token.empty()) throw std::invalid_argument("Share session token is required");
 
     auto loadedSession = sessionFromToken(*store_, request.session_token, now(options_));

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '72ff4d1bd3caf82cd4c5a8d88f445f81f67475991e3444bf50f14faeaa00f5f0'
+export const WS_CONTRACT_HASH = '3bf14ccda48b9ea3d23dd06100dafc1ea1574871c3c18d052d51cef69846be8c'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '5f219b0741c51bbf006b776ebd706e1bdc3d3b8fd8300158ee31692b31fb8b59'
+export const WS_MODELS_HASH = '7735368c9a8910c22bd6f0d5fa11c9d5e738bf327e2c654816c0f0290d1a83c4'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -46,6 +46,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'packages.v1',
   'settings.change',
   'setup.guide',
+  'share.transfers',
   'sync.bucket_rule',
   'sync.outside',
   'sync.progress',
@@ -1688,6 +1689,8 @@ export interface WsModels {
     packed_at: string
     owner: string
     mine: boolean
+    notify: boolean
+    transfers: WsModels['ShareTransfers']
   }
   /**
    * A package as the person it is for sees it: nothing about the vault, and nothing outside the package.
@@ -2965,6 +2968,10 @@ export interface WsModels {
     blocked_mime_types: string[]
     allowed_extensions: string[]
     blocked_extensions: string[]
+    via: { node_id: string; name: string; url: string | null } | null
+    via_denied: boolean
+    notify: boolean
+    transfers: WsModels['ShareTransfers']
     metadata: object
   }
   /**
@@ -2984,6 +2991,43 @@ export interface WsModels {
     effective_allowed_ops?: number
   }
   /**
+   * One download through a share link or a package, over however many connections and visits it takes.
+   */
+  'ShareTransfer': {
+    id: number
+    share_id: string
+    name: string
+    email: string | null
+    user_agent: string | null
+    size_bytes: number
+    sent_bytes: number
+    speed: number | null
+    state: 'running' | 'interrupted' | 'complete'
+    reason: 'left' | 'stalled' | 'link_closed' | 'server_stopped' | 'unreadable' | null
+    resumes: number
+    started_at: number
+    moved_at: number
+    ended_at: number | null
+  }
+  /**
+   * What whoever made a link is told about a download of it.
+   */
+  'ShareTransferNotice': {
+    id: number
+    kind: 'complete' | 'interrupted'
+    at: number
+    share_id: string
+    share_name: string
+    package: boolean
+    vault_id: number
+    transfer: WsModels['ShareTransfer']
+  }
+  /**
+   * What became of the downloads of a share link or a package, in short (design/sharing/transfers.md). A
+   * download that was interrupted and went on is one.
+   */
+  'ShareTransfers': { running: number; interrupted: number; complete: number; latest: WsModels['ShareTransfer'] | null }
+  /**
    * The file a finished share upload created, as the share sees it:
    * protocols::ws::handler::share::Upload::uploadedFileJson.
    */
@@ -2992,7 +3036,7 @@ export interface WsModels {
    * sharing.*: the share-link switches (Config.cpp to_json(SharingConfig)). enabled gates every link;
    * enable_anonymous gates access_mode public, enable_email_validated access_mode email_validated.
    */
-  'SharingConfig': { enabled: boolean; enable_anonymous: boolean; enable_email_validated: boolean }
+  'SharingConfig': { enabled: boolean; enable_anonymous: boolean; enable_email_validated: boolean; public_url?: string | null }
   /**
    * stats_snapshots.* (Config.cpp to_json(StatsSnapshotsConfig)).
    */
@@ -7573,6 +7617,7 @@ export interface WsContract {
       capabilities: string[]
       commands: string[]
       contract: { contract_version: number; contract_hash: string; ws_hash: string; models_hash: string }
+      console_url: string | null
     }
   }
   /**
@@ -9522,6 +9567,7 @@ export interface WsContract {
       until?: string | number | null
       emails?: string[]
       via?: string | null
+      notify?: boolean
       draft?: boolean
     }
     response: { package: WsModels['Package']; link: { origin: string | null; url_path: string } | null }
@@ -9593,7 +9639,8 @@ export interface WsContract {
     payload: Record<string, never>
     response: {
       email: { available: boolean; reason: 'not_configured' | 'disabled' | null }
-      servers: { node_id: string; name: string; url: string | null }[]
+      origin: string | null
+      servers: { node_id: string; name: string; url: string | null; share_links: boolean }[]
       server_vaults: number[]
     }
   }
@@ -9610,7 +9657,7 @@ export interface WsContract {
    * 5 per 15 minutes.
    */
   'package.public.code': {
-    payload: { token: string; email: string; via?: string }
+    payload: { token: string; email: string; via?: string; kind?: 'share_link' | null }
     response: { challenge_id: string; session_token: string }
   }
   /**
@@ -9618,7 +9665,14 @@ export interface WsContract {
    * last used. Rate limited per client address and token: 8 per 15 minutes.
    */
   'package.public.confirm': {
-    payload: { token: string; session_token: string; challenge_id: string; code: string; via?: string }
+    payload: {
+      token: string
+      session_token: string
+      challenge_id: string
+      code: string
+      via?: string
+      kind?: 'share_link' | null
+    }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -9626,7 +9680,7 @@ export interface WsContract {
    * package_unavailable. Rate limited per client address and token: 30 per 5 minutes.
    */
   'package.public.open': {
-    payload: { token: string; session_token?: string; via?: string }
+    payload: { token: string; session_token?: string; via?: string; kind?: 'share_link' | null }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -9651,6 +9705,7 @@ export interface WsContract {
       until?: string | number | null
       emails?: string[]
       via?: string | null
+      notify?: boolean
       draft?: boolean
     }
     response: { package: WsModels['Package']; link: { origin: string | null; url_path: string } | null }
@@ -10765,6 +10820,7 @@ export interface WsContract {
       if_range?: string
       if_match?: string
       if_none_match?: string
+      kind?: 'share_link'
       visitor: { address: string; user_agent: string }
     }
     response: {
@@ -10800,6 +10856,7 @@ export interface WsContract {
       email?: string
       challenge_id?: string
       code?: string
+      kind?: 'share_link'
       visitor: { address: string; user_agent: string }
     }
     response: {
@@ -12381,6 +12438,18 @@ export interface WsContract {
     response: { status: 'new' | 'offered' | 'started' | 'later' | 'dismissed' | 'finished'; question: string | null }
   }
   /**
+   * Whether links open at their address: this server asks it over the internet for a number only it can
+   * answer. For share links and packages alike. An answer holds for half a minute.
+   */
+  'share.address.check': {
+    payload: { via?: string | null }
+    response: {
+      state: 'opens' | 'opens_inside' | 'no_address' | 'no_name' | 'no_answer' | 'certificate' | 'elsewhere' | 'away'
+      origin: string | null
+      message: string
+    }
+  }
+  /**
    * Share sessions: drop a download transfer.
    */
   'share.download.cancel': {
@@ -12480,6 +12549,8 @@ export interface WsContract {
       allowed_extensions?: string[] | null
       blocked_extensions?: string[] | null
       metadata?: object | string
+      via?: string | null
+      notify?: boolean
       public_role_assignment?: {
         vault_role_id?: number | null
         vault_role_name?: string | null
@@ -12526,6 +12597,7 @@ export interface WsContract {
     response: {
       share: WsModels['ShareLink']
       public_token: string
+      origin: string | null
       url_path: string
       public_url_path: string
       direct_url_path?: string
@@ -12570,6 +12642,7 @@ export interface WsContract {
     response: {
       share: WsModels['ShareLink']
       public_token: string
+      origin: string | null
       url_path: string
       public_url_path: string
       direct_url_path?: string
@@ -12600,6 +12673,8 @@ export interface WsContract {
       allowed_extensions?: string[] | null
       blocked_extensions?: string[] | null
       metadata?: object | string
+      via?: string | null
+      notify?: boolean
       public_role_assignment?: {
         vault_role_id?: number | null
         vault_role_name?: string | null
@@ -12675,6 +12750,25 @@ export interface WsContract {
       session_id: string
       session_token: string
     }
+  }
+  /**
+   * The downloads of a share link or a package: those that run, then the latest first. For whoever may see
+   * the link.
+   */
+  'share.transfer.list': {
+    payload: { share_id: string; limit?: number }
+    response: { transfers: WsModels['ShareTransfer'][]; notify: boolean }
+  }
+  /**
+   * What you were told about downloads of your own links and packages since a point in time, oldest first:
+   * that one is complete, or has been interrupted for half an hour. A session that is signed in when it
+   * happens gets the unsolicited frame {"command": "share.transfer.noticed", "data": {"notice":
+   * ShareTransferNotice}} (no requestId). Links whose `notify` is off say nothing, and no link more than 20
+   * times a day.
+   */
+  'share.transfer.notices': {
+    payload: { since: number; limit?: number }
+    response: { notices: WsModels['ShareTransferNotice'][]; now: number }
   }
   /**
    * Share sessions: abort an upload.
@@ -14874,6 +14968,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'setup.guide.recommended',
   'setup.guide.state',
   'setup.guide.update',
+  'share.address.check',
   'share.download.cancel',
   'share.download.chunk',
   'share.download.start',
@@ -14889,6 +14984,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'share.link.update',
   'share.preview.get',
   'share.session.open',
+  'share.transfer.list',
+  'share.transfer.notices',
   'share.upload.cancel',
   'share.upload.finish',
   'share.upload.start',
@@ -15230,6 +15327,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   's3.gateway.buckets.createLocal': 60000,
   's3.gateway.buckets.createRemoteCache': 180000,
   's3.gateway.upstreamProfiles.update': 60000,
+  'share.address.check': 30000,
   'share.fs.list': 30000,
   'share.preview.get': 30000,
   'share.upload.finish': 180000,

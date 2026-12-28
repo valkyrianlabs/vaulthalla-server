@@ -273,6 +273,7 @@ void Connection::initPrepared() {
     initPreparedShareVaultRoles();
     initPreparedShareStats();
     initPreparedSharePackages();
+    initPreparedShareTransfers();
 
     // Lockbox
     initPreparedLockbox();

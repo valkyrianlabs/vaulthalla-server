@@ -14,16 +14,27 @@ import { notify } from '@/components/ui/Toast'
 import { QueryState, EmptyState } from '@/components/ui/State'
 import { CopyIcon, EllipsisIcon, ArrowsRotateIcon, BanIcon, LinkIcon, CheckIcon, PenIcon } from '@/components/ui/icons'
 import { formatDate, formatInt, formatRelative } from '@/lib/format'
-import { describeAudience, describeLink, presetOf, publicUrl, shareState, shareStateTone, whatTheySee } from '@/features/shares/shareMeta'
+import { describeAudience, describeLink, presetOf, shareState, shareStateTone, whatTheySee } from '@/features/shares/shareMeta'
+import { AddressCheck } from '@/features/shares/OpensAt'
+import { addressOf, hostOf } from '@/features/shares/linkAddress'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
 import { cn } from '@/util/cn'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
+import { TransferLine } from '@/features/transfers/TransferLine'
+import { anyRunning } from '@/features/transfers/model'
 
 const LinkForm = dynamic(() => import('@/features/shares/LinkForm').then(m => m.LinkForm), { ssr: false })
 
+interface NewUrl {
+  url: string
+  sees: string
+  // The linked server it opens at; '' is this one.
+  via: string
+}
+
 // The link's one address, shown right after create or rotate (the server never returns it again), and what happens when
 // somebody opens it.
-export const OneTimeUrl = ({ url, sees, onDismiss }: { url: string; sees?: string; onDismiss?: () => void }) => {
+export const OneTimeUrl = ({ url, sees, via, onDismiss }: NewUrl & { onDismiss?: () => void }) => {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {
@@ -54,7 +65,8 @@ export const OneTimeUrl = ({ url, sees, onDismiss }: { url: string; sees?: strin
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      {sees ? <p className="mt-2.5 text-[13px] text-fg-muted">{sees}</p> : null}
+      <AddressCheck via={via} className="mt-2.5" />
+      <p className="mt-2 text-[13px] text-fg-muted">{sees}</p>
       <p className="mt-2 text-xs text-fg-subtle">
         <a href={url} target="_blank" rel="noreferrer" className="text-accent-text hover:underline">
           Open it as they do
@@ -63,11 +75,6 @@ export const OneTimeUrl = ({ url, sees, onDismiss }: { url: string; sees?: strin
       </p>
     </div>
   )
-}
-
-interface NewUrl {
-  url: string
-  sees: string
 }
 
 const seesOf = (share: ShareLink) =>
@@ -83,7 +90,7 @@ export const useShareActions = (onUrl: (made: NewUrl) => void) => {
     if (!ok) return
     try {
       const res = await api.send('share.link.rotate_token', { id: share.id })
-      onUrl({ url: publicUrl(res.url_path), sees: seesOf(share) })
+      onUrl({ url: addressOf(res), sees: seesOf(share), via: res.share.via?.node_id ?? '' })
       await invalidate('share.link.list')
       notify.success('Link replaced')
     } catch (error) {
@@ -108,13 +115,15 @@ export const useShareActions = (onUrl: (made: NewUrl) => void) => {
   return { rotate, revoke }
 }
 
+const count = (n: number, what: string) => `${formatInt(n)} ${what}${n === 1 ? '' : 's'}`
+
 const usesOf = (share: ShareLink) => {
   const downloads = share.download_count ?? 0
   return [
-    `${formatInt(share.access_count ?? 0)} opens`,
-    share.link_type === 'upload' ? `${formatInt(share.upload_count ?? 0)} uploads`
+    count(share.access_count ?? 0, 'open'),
+    share.link_type === 'upload' ? count(share.upload_count ?? 0, 'upload')
     : share.max_downloads ? `${formatInt(downloads)} of ${formatInt(share.max_downloads)} downloads`
-    : `${formatInt(downloads)} downloads`,
+    : count(downloads, 'download'),
   ].join(' · ')
 }
 
@@ -128,6 +137,11 @@ export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: Sha
           <span className="min-w-0 truncate font-medium text-fg">{share.public_label || share.name || share.root_path}</span>
           <Badge tone={shareStateTone[state]}>{state}</Badge>
           <Badge tone="neutral">{describeLink(share)}</Badge>
+          {state === 'active' && share.via && (share.via_denied || !share.via.url) ? (
+            <Badge tone="warn" title={share.via_denied ? `Its maker may not send files of this vault through ${share.via.name} any more` : `${share.via.name} doesn’t hand it out at the moment`}>
+              doesn’t open
+            </Badge>
+          ) : null}
         </div>
         <div className="mt-1 truncate text-xs text-fg-subtle">
           {vaultName ? `${vaultName} · ` : ''}
@@ -136,9 +150,11 @@ export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: Sha
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-fg-faint tabular">
           <span title={(share.recipients ?? []).flatMap(r => r.email ?? []).join(', ') || undefined}>{describeAudience(share)}</span>
           <span>{usesOf(share)}</span>
+          {share.via ? <span>Opens at {share.via.url ? hostOf(share.via.url) : share.via.name}</span> : null}
           <span>{share.expires_at ? `Until ${formatDate(share.expires_at)}` : 'No end date'}</span>
           <span>Last used {formatRelative(share.last_accessed_at, 'never')}</span>
         </div>
+        <TransferLine id={share.id} name={share.public_label || share.name || share.root_path} transfers={share.transfers} className="mt-1.5" />
       </div>
       {state === 'revoked' ? null : (
         <DropdownMenu
@@ -184,7 +200,9 @@ export const ShareLinkList = ({
   vaultNames?: Map<number, string>
   emptyText?: string
 }) => {
-  const query = useWs('share.link.list', vaultId ? { vault_id: vaultId, limit: 500 } : { limit: 500 })
+  const query = useWs('share.link.list', vaultId ? { vault_id: vaultId, limit: 500 } : { limit: 500 }, {
+    refetchInterval: q => (anyRunning((q.state.data?.shares ?? []).map(s => s.transfers)) ? 4_000 : 30_000),
+  })
   const [made, setMade] = useState<NewUrl | null>(null)
   const [changing, setChanging] = useState<ShareLink | null>(null)
   return (

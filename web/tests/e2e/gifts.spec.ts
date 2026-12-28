@@ -23,7 +23,8 @@ const VAULT = { id: 4, name: 'Family', slug: 'family', type: 'local', is_active:
 const pack = (over: Record<string, unknown> = {}) => ({
   id: '5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10', vault_id: 4, name: 'Films from the old tapes', recipient: 'Alex', sender: 'Cooper', message: 'Enjoy!', state: 'active',
   until: '2099-01-31T12:00:00Z', emails: [], items: [{ name: 'Films', type: 'directory', files: 2, size_bytes: 118 * GB }], files: 2, size_bytes: 118 * GB, missing: 0, changed: 0, moved: 0, opens: 3, downloads: 1,
-  last_download_at: '2026-12-01T12:00:00Z', created_at: '2026-11-01T12:00:00Z', packed_at: '2026-11-01T12:00:00Z', via: null, via_denied: false, owner: 'e2e-user', mine: true, ...over,
+  last_download_at: '2026-12-01T12:00:00Z', created_at: '2026-11-01T12:00:00Z', packed_at: '2026-11-01T12:00:00Z', via: null, via_denied: false, owner: 'e2e-user', mine: true,
+  notify: true, transfers: { running: 0, interrupted: 0, complete: 0, latest: null }, ...over,
 })
 
 // The answer of package.get.
@@ -153,7 +154,7 @@ test('changing the words of a sent one leaves its contents alone; other picks pa
   expect(last(sent, 'package.update')?.picks).toEqual([{ entry_id: 10, include: true }, { entry_id: 30, include: true }])
 })
 
-test('its link can open at a linked server, which is remembered for the next one', async ({ page }) => {
+test('its link opens at a linked server where this one has no public address, and the last choice is remembered', async ({ page }) => {
   const sent = await console_(page, frame =>
     frame.command === 'package.options' ? { data: { email: { available: true, reason: null }, server_vaults: [4], servers: [VPS] } }
     : frame.command === 'package.create' ? { data: { package: pack({ via: VPS }), link: THERE } }
@@ -165,8 +166,8 @@ test('its link can open at a linked server, which is remembered for the next one
     await page.getByLabel('Title', { exact: true }).fill('Films')
   }
   await wrap()
-  await expect(page.getByLabel('Link opens at')).toHaveValue('')
-  await page.getByLabel('Link opens at').selectOption({ label: 'vps (files.example.com)' })
+  await expect(page.getByLabel('Link opens at')).toHaveValue(VPS.node_id)
+  await expect(page.getByLabel('Link opens at').locator('option:checked')).toHaveText('vps (files.example.com)')
   await expect(page.getByText('keeps nothing, but whoever runs it could read them')).toBeVisible()
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect(page.getByText(`https://files.example.com/gift#${TOKEN}.${HOME}`)).toBeVisible()
@@ -176,6 +177,8 @@ test('its link can open at a linked server, which is remembered for the next one
   await page.getByLabel('Link opens at').selectOption('')
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect.poll(() => last(sent, 'package.create')?.via).toBeNull()
+  await wrap()
+  await expect(page.getByLabel('Link opens at')).toHaveValue('')
 })
 
 test('a server that stopped handing out is said, and no link that leads nowhere is offered', async ({ page }) => {
@@ -227,7 +230,7 @@ test('whoever loses the right to send through a linked server is told, and can l
   await page.goto(`/gifts/${pack().id}?step=wrap`)
   await expect(page.getByLabel('Link opens at')).toHaveValue(VPS.node_id)
   await expect(page.getByLabel('Link opens at').locator('option')).toHaveText([/^This server/, 'vps (not allowed any more)'])
-  await expect(page.getByText('ask an admin for the permission “Send gifts through a linked server”')).toBeVisible()
+  await expect(page.getByText('ask an admin for the permission “Send files through a linked server”')).toBeVisible()
   await page.getByLabel('Link opens at').selectOption('')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect.poll(() => last(sent, 'package.update')).toMatchObject({ via: null })

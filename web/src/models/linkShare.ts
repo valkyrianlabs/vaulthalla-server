@@ -1,4 +1,5 @@
 import type { IPreviewPlan } from '@/models/file'
+import type { WsModels } from '@/util/generated/wsContract'
 
 export type ShareTargetType = 'file' | 'directory'
 export type ShareLinkType = 'download' | 'upload' | 'access'
@@ -77,6 +78,13 @@ export interface ShareLink {
   recipients?: { email: string | null; vault_role_id: number }[]
   // The role a public link's visitors get.
   vault_role_id?: number | null
+  // The linked server whose address it has; no url: it doesn't hand it out at the moment. Null: this server's.
+  via?: { node_id: string; name: string; url: string | null } | null
+  // Its maker may not send files that way any more, so it doesn't open.
+  via_denied?: boolean
+  // Whether its maker is told what became of downloads, and what did.
+  notify?: boolean
+  transfers?: WsModels['ShareTransfers']
 }
 
 export interface PublicShare {
@@ -117,6 +125,9 @@ export interface ShareLinkCreatePayload {
   metadata?: Record<string, unknown>
   public_role_assignment?: ShareRoleAssignmentPayload | null
   recipient_role_assignments?: ShareRecipientRoleAssignmentPayload[]
+  // The linked server it opens at, by node id; null: this one.
+  via?: string | null
+  notify?: boolean
 }
 
 export type ShareLinkUpdatePayload = Partial<Omit<ShareLinkCreatePayload, 'vault_id' | 'root_entry_id' | 'root_path' | 'target_type'>> & {
@@ -126,7 +137,8 @@ export type ShareLinkUpdatePayload = Partial<Omit<ShareLinkCreatePayload, 'vault
 export interface ShareLinkTokenResponse {
   share: ShareLink
   public_token: string
-  // The address to send, behind the server's.
+  // The address to send: `origin` (a linked server's, or this one's public address; null: none is set) and what follows.
+  origin?: string | null
   url_path: string
   // The link's page.
   public_url_path: string

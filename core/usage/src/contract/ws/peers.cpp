@@ -496,6 +496,10 @@ std::vector<WsCommandUsage> peerCommands() {
         return object("visitor", "", {str("address"), str("user_agent")}).gen(gen::constant("{\"address\":\"203.0.113.7\",\"user_agent\":\"\"}"))
             .desc("Who came to the sender, in its words: for limits and the audit trail.");
     };
+    const auto pcPackageKind = [] {
+        return str("kind").opt().oneOf({"share_link"}).desc("What the token opens: a share link that is just a download, asked only of a "
+                                                            "server whose peer.hello names the feature share_links. Absent: a package.");
+    };
     out.push_back({
         .command = "peer.package.offer",
         .description = "The address the sender hands the receiver's packages out at, or null. Said on every new link to a server "
@@ -515,7 +519,7 @@ std::vector<WsCommandUsage> peerCommands() {
         .auth = "peer",
         .payload = {str("step").oneOf({"open", "code", "confirm"}).gen(gen::constant("open")),
                     str("token").gen(gen::ref("package", {"public_token"})), str("session_token").opt(), str("email").opt(),
-                    str("challenge_id").opt(), str("code").opt(), pcVisitor()},
+                    str("challenge_id").opt(), str("code").opt(), pcPackageKind(), pcVisitor()},
         .response = {str("status").oneOf({"ready", "email_required"}).opt(), str("challenge_id").opt(), str("session_token").opt(),
                      object("package", "").opt().desc("PackageForRecipient without its download_path."),
                      str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request.")},
@@ -531,9 +535,10 @@ std::vector<WsCommandUsage> peerCommands() {
         .auth = "peer",
         .payload = {str("request").gen(gen::constant("00112233445566778899aabbccddeeff")).desc("32 hex digits, random, for one body."),
                     str("method").oneOf({"GET", "HEAD"}).gen(gen::constant("HEAD")), str("token").gen(gen::ref("package", {"public_token"})),
-                    str("range").opt(), str("if_range").opt(), str("if_match").opt(), str("if_none_match").opt(), pcVisitor()},
+                    str("range").opt(), str("if_range").opt(), str("if_match").opt(), str("if_none_match").opt(), pcPackageKind(),
+                    pcVisitor()},
         .response = {object("head", "",
-                            {uinteger("status").desc("200, 206, 304, 404, 409 (archived), 412, 416, 429 or 503."),
+                            {uinteger("status").desc("200, 206, 303 (a share link whose page asks for an address first), 304, 404, 409 (archived), 412, 416, 429 or 503."),
                              str("filename").opt(), str("content_type").opt(), str("etag").opt(),
                              uinteger("size").opt().desc("Of the whole download."), uinteger("first").opt(), uinteger("length").opt()})},
         .refusal_codes = {"invalid", "package_busy", "package_unavailable"},

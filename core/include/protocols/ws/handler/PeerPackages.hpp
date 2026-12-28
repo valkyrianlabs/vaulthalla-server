@@ -23,6 +23,9 @@ struct PeerPackages {
     static void visit(nlohmann::json&& msg, const std::shared_ptr<Session>& session);
     static void fetch(nlohmann::json&& msg, const std::shared_ptr<Session>& session);
 
+    // share.address.check: asks the address over the internet, which takes as long as it takes.
+    static void checkAddress(nlohmann::json&& msg, const std::shared_ptr<Session>& session);
+
     // package.public.<step> for a package that is at a linked server when the payload names one (`via`), else `here`.
     [[nodiscard]] static Router::Handler visitorCommand(const std::string& command, Router::RawPayloadHandler here);
 };

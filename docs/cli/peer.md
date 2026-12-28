@@ -113,7 +113,7 @@ price scrapers. Stop future announcements with `vh peer introduce 3 off`. See
 
 Lets a server with a public address hand out the gifts of a linked one. On the public server, `--serve https://files.example.com`
 hands out the linked server's gifts at that address. On the server that has the files, `--send on` allows it. Without options the
-command shows how it is now. See [Gifts Through A Linked Server](/mirroring/gifts-through-a-server).
+command shows how it is now. See [Links And Gifts Through A Linked Server](/mirroring/gifts-through-a-server).
 
 ::docs-table[vh peer packages]{kind="options" from="cli:peer packages" complete}
 | Option | Aliases | Type | Default | Summary |

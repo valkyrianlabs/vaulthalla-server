@@ -339,7 +339,13 @@ struct SharingConfig {
     bool enabled = true;  // @fact config:sharing.enabled
     bool enable_anonymous = true;  // @fact config:sharing.enable_anonymous
     bool enable_email_validated = true;  // @fact config:sharing.enable_email_validated
+    // Where other people reach this server, for the links it hands out (share/Address.hpp): "https://host[:port]", nothing
+    // behind it. None: links have the address their maker uses. Anything else is refused as a change, and ignored in
+    // config.yaml with a line in the log.
+    std::optional<std::string> public_url{};  // @fact config:sharing.public_url default=null
 };
+// Throws std::invalid_argument for what is no such address. Empty: none.
+[[nodiscard]] std::optional<std::string> publicUrl(const std::string& text);
 
 // lockbox.* (design/core/lockbox.md "Permissions and settings"), read by lockbox::ManagerOptions::fromConfig.
 // enabled gates creating lockboxes and the public page (open, submit); existing ones can still be listed, collected,

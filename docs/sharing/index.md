@@ -47,6 +47,7 @@ Naming people needs [operator email](/admin/operator-emails) set up first.
 | Who can open it? | **Anyone with the link** or **Only people I name** | See [Who Can Open It](#who-can-open-it). |
 | Stops working | A date and time, or never | Starts with 30 days from now. Move the date, or choose **Never** for a link that works until you revoke it. Links made through the share API without a date never end. |
 | Number of downloads | A number, or no limit | See [Download Counting And Limits](#download-counting-and-limits). |
+| Link opens at | This server, or a linked server that hands out its links | See [Where Links Open](#where-links-open). |
 | More options | The name on the page, and the role | The role fits what you chose. Another one can allow less. |
 | Upload limits (share API only) | Maximum upload size, file count, MIME types and extensions | Checked when an upload begins. Share uploads only create files; they never replace an existing one. |
 
@@ -86,6 +87,40 @@ The operation bits are:
 | `upload` | Upload files into the shared folder. |
 | `mkdir` | Create folders. |
 | `overwrite` | Replace existing files. |
+
+## Where Links Open
+
+A link starts with an address. Whoever you send it to has to be able to reach it.
+
+**Your server has a public address.** Set it once, under **Settings › Sharing › Public address** (super admins) or in
+[`config.yaml`](/reference/configuration):
+
+```yaml
+sharing:
+  public_url: https://files.example.com
+```
+
+Every link and gift then starts with it, wherever you make it: in the web console at an address in your network, or in Vaulthalla
+Desktop. If only links should be reachable from outside, see [Let Only Links Through](/https#let-only-links-through).
+
+**It has none, but a linked server does.** That one can hand out your links and gifts; you choose it under **Link opens at**. It is
+already chosen when your own server has no public address. A linked server hands out gifts and links that are **Just the download**,
+not links to browse or to upload. See [Links And Gifts Through A Linked Server](/mirroring/gifts-through-a-server).
+
+**Neither.** The link has the address you are using at the moment. In a home network, only people in it can open the link; the dialog
+says so.
+
+Before you copy a link, the server asks its address over the internet and says whether the link opens there:
+
+::docs-table[What the check says]{kind="generic"}
+| It says | What that means |
+| --- | --- |
+| Links open at the address | The address leads to this server. |
+| Links open there from inside your network | In your network, the name leads to a private address. The server can't see whether it also works from outside. Try a link with a phone that isn't on your Wi-Fi. |
+| The server can't reach its own address | Nothing answers, or your router doesn't let the server reach itself from inside, which is common. Try a link with a phone that isn't on your Wi-Fi. |
+| Something else answers | A router's page or another site, or a proxy that doesn't pass on `/download/link`. |
+| The certificate isn't valid | Browsers warn people before the link opens. |
+| The linked server isn't connected | Links open again once the two servers reach each other. |
 
 ## Turning Sharing Off
 
@@ -163,11 +198,37 @@ curl -C - -o recordings.zip 'https://vault.example.com/download/link?t=vhs_…'
 
 - **Browse and download links** tie a download to the visitor's open page. While it stays connected, a download continues too. Once the connection was lost (the page was closed, the computer slept, the server restarted), **Resume** is refused and the browser starts over. For something large, choose **Just the download** or a [gift](/sharing/gifts).
 - **Same content only.** Each answer carries an `ETag` that changes when anything in the ZIP changes: a file's content, a name, a time, an item added or removed. Browsers send it back, and get the whole new ZIP instead of a mix of two. `curl -C -` doesn't check: add `-H 'If-Match: "…"'` with the `ETag` of the first answer, or compare the size.
-- **Not counted again.** Continuing within a day of the last byte belongs to the same download, for `max_downloads` too. The recipient's address and browser have to be the same.
+- **Not counted again.** Continuing belongs to the same download, for `max_downloads` too, as long as the link works. From another network it has to be the same browser, or the same confirmed address, and go on about where the download stopped.
+- **Not without end.** What is sent a second time is limited: to the size of the download, or for a small one to ten times that, up to 256 MB. That is far more than interruptions cost. Beyond it, asking again counts as another download.
 - **It may pause near the end.** A ZIP holds a checksum of every file in it. The server remembers those of the files it has sent, across restarts for files from 67 MB. Whatever it doesn't know, it reads again while the rest is being sent, and the download waits if that takes longer. For a vault whose files are only in a bucket, that means downloading them from the bucket again.
 - **Revoking ends it.** Revoking, disabling or rotating a link, or switching sharing off, also stops the downloads that are running, within seconds. A link that merely expires lets them finish, but an interrupted one can't be continued then.
 
 Rights are looked up when a download starts and each time it continues.
+
+## See Whether It Arrived
+
+**Shares** and **Gifts** show under each link how far its latest download is: how much of it and how fast while it runs, where and when
+it stopped, or that it's complete. Select that line for all of a link's downloads, with who it was (the address they confirmed, or
+their browser) and why it stopped.
+
+::docs-table[States of a download]{kind="terms"}
+| State | Meaning |
+| --- | --- |
+| Downloading | It's running now. |
+| Interrupted | Nobody took anything for half a minute. It goes on where it stopped as soon as they come back, as long as the link works. |
+| Complete | Every byte was sent, over however many connections and interruptions. What was sent twice counts once. |
+
+You are told when a download is complete, and when one has been interrupted for half an hour: in the web console, in Vaulthalla
+Desktop, and by email if your account has an address and [operator emails](/admin/operator-emails) are on. To switch that off for a
+link, clear **Tell me when it was downloaded** when you make or change it.
+
+- On a link for anyone, two people behind the same router with the same browser are shown as one. Name people to tell them apart.
+- "Complete" says that everything was sent. For something large, the page of a gift or link tells the recipient how to check the file
+  they have: its exact size, and a test of the ZIP.
+- Starts, interruptions and ends are in the [audit trail](/admin/audit-trail) as `share.transfer.`, with the bytes sent.
+- Files that people view or play on a link's page aren't downloads.
+
+The server keeps the latest 500 downloads of a link, for as long as the link is in the list.
 
 ## Download Counting And Limits
 

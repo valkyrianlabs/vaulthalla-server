@@ -1061,12 +1061,14 @@ bool Session::write_response(model::preview::Response&& response, const bool hea
 
 bool Session::write_stream(model::preview::StreamResponse&& response) {
     namespace bhttp = boost::beast::http;
-    auto onFinish = std::move(response.onFinish);
+    using Why = model::preview::StreamEnd::Why;
+    const auto onFinish = std::move(response.onFinish);
+    const auto onSent = std::move(response.onSent);
     const auto mayContinue = std::move(response.mayContinue);
-    const auto finish = [&onFinish](const uint64_t sent, const bool complete) {
+    const auto finish = [&onFinish](const uint64_t sent, const Why why) {
         if (!onFinish) return;
         try {
-            onFinish(sent, complete);
+            onFinish({.sent = sent, .why = why});
         } catch (const std::exception& e) {
             log::Registry::http()->warn("[Session] Stream completion hook failed: {}", e.what());
         }
@@ -1093,25 +1095,26 @@ bool Session::write_stream(model::preview::StreamResponse&& response) {
     if (!hasBody) {
         if (headOnly) bhttp::write_header(*stream_, serializer, ec);
         else bhttp::write(*stream_, serializer, ec);
-        finish(0, !ec);
+        finish(0, ec ? Why::Left : Why::Sent);
         return !ec;
     }
 
     bhttp::write_header(*stream_, serializer, ec);
     if (ec) {
-        finish(0, false);
+        finish(0, Why::Left);
         return false;
     }
 
     std::vector<uint8_t> chunk(static_cast<std::size_t>(std::min<uint64_t>(kStreamChunkBytes, length)));
     uint64_t sent = 0;
-    bool failed = false;
-    const auto ended = [&] { return stopping() || (mayContinue && !mayContinue()); };
+    auto why = Why::Sent;
+    const auto refused = [&] { return mayContinue && !mayContinue(); };
+    const auto ended = [&] { return stopping() || refused(); };
     reader->interruptWith(ended);
     try {
         while (sent < length) {
             if (ended()) {
-                failed = true;
+                why = stopping() ? Why::Stopping : Why::Refused;
                 break;
             }
             const auto want = static_cast<std::size_t>(std::min<uint64_t>(chunk.size(), length - sent));
@@ -1124,22 +1127,23 @@ bool Session::write_stream(model::preview::StreamResponse&& response) {
             bhttp::write(*stream_, serializer, ec);
             if (ec == bhttp::error::need_buffer) ec = {};
             if (ec) {
-                failed = true;  // client went away or stalled past the deadline: stop reading/decrypting
+                // Client went away or stalled past the deadline: stop reading/decrypting.
+                why = ec == boost::asio::error::timed_out ? Why::Stalled : Why::Left;
                 break;
             }
             sent += n;
+            if (onSent) onSent(sent);
         }
     } catch (const std::exception& e) {
         // The status line is already out: the only honest signal left is a truncated body + closed connection.
         log::Registry::http()->warn("[Session] Aborting stream after {} of {} bytes: {}", sent, length, e.what());
-        failed = true;
+        why = stopping() ? Why::Stopping : refused() ? Why::Refused : Why::Failed;
     }
     std::fill(chunk.begin(), chunk.end(), uint8_t{0});
     reader->interruptWith({});
 
-    const bool complete = !failed && sent == length;
-    finish(sent, complete);
-    return complete;
+    finish(sent, why);
+    return why == Why::Sent;
 }
 
 void Session::do_close() {

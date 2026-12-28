@@ -50,9 +50,11 @@ struct ServeSpec {
     std::function<std::shared_ptr<storage::PlaintextReader>(uint64_t offset, uint64_t length)> openRange;
     // Called once for a GET that will send body bytes, with whether the response starts at byte 0. Return false to
     // refuse (403 max_downloads_reached).
-    std::function<bool(bool startsAtZero)> admit;
-    std::function<void(uint64_t sent, bool complete)> onFinish;
+    std::function<bool(uint64_t offset)> admit;
+    std::function<void(const model::preview::StreamEnd& end)> onFinish;
     std::function<bool()> mayContinue;       // model::preview::StreamResponse::mayContinue
+    // Bytes will go out, with these: gets the finished response, to follow them (onSent, onFinish).
+    std::function<void(model::preview::StreamResponse&)> follow;
 };
 
 [[nodiscard]] model::preview::Response serve(const request& req, ServeSpec spec);

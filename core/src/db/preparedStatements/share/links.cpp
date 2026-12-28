@@ -6,13 +6,13 @@ void vh::db::Connection::initPreparedShareLinks() const {
             token_lookup_id, token_hash, created_by, vault_id, root_entry_id, root_path,
             target_type, link_type, access_mode, allowed_ops, name, public_label, description,
             expires_at, max_downloads, max_upload_files, max_upload_size_bytes, max_upload_total_bytes,
-            duplicate_policy, allowed_mime_types, blocked_mime_types, allowed_extensions, blocked_extensions, metadata
+            duplicate_policy, allowed_mime_types, blocked_mime_types, allowed_extensions, blocked_extensions, metadata, via_node_id, notify
         )
         VALUES (
             $1, $2, $3, $4, $5, $6,
             $7, $8, $9, $10, $11, $12, $13,
             $14, $15, $16, $17, $18,
-            $19, $20, $21, $22, $23, $24::jsonb
+            $19, $20, $21, $22, $23, $24::jsonb, $25, $26
         )
         RETURNING *
     )SQL");
@@ -50,7 +50,9 @@ void vh::db::Connection::initPreparedShareLinks() const {
             blocked_mime_types = $18,
             allowed_extensions = $19,
             blocked_extensions = $20,
-            metadata = $21::jsonb
+            metadata = $21::jsonb,
+            via_node_id = $22,
+            notify = $23
         WHERE id = $1
         RETURNING *
     )SQL");

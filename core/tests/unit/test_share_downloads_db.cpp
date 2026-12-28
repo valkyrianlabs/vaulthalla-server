@@ -7,7 +7,9 @@
 #include "config/Registry.hpp"
 #include "db/query/fs/Cache.hpp"
 #include "db/query/fs/Entry.hpp"
+#include "db/query/share/AuditEvent.hpp"
 #include "db/query/share/Link.hpp"
+#include "db/model/ListQueryParams.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/File.hpp"
@@ -19,9 +21,11 @@
 #include "protocols/http/Router.hpp"
 #include "rbac/Actor.hpp"
 #include "rbac/PolicyEpoch.hpp"
+#include "share/AuditEvent.hpp"
 #include "share/Manager.hpp"
 #include "share/TargetResolver.hpp"
 #include "share/Token.hpp"
+#include "share/Transfers.hpp"
 #include "storage/ContentChecksum.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
@@ -214,6 +218,8 @@ TEST_F(ShareDownloadDbTest, ARunningDownloadEndsWithItsLink) {
     const auto old = guardOf(created.public_token);
     ASSERT_TRUE(old());
     const auto rotated = manager->rotateLinkToken(admin, id);
+    EXPECT_EQ(rotated.link->vault_role_id, manager->getLinkForManagement(admin, id)->vault_role_id);
+    EXPECT_TRUE(rotated.link->vault_role_id) << "the answer says who it is for, as the list does";
     EXPECT_FALSE(old());
 
     const auto last = guardOf(rotated.public_token);
@@ -237,6 +243,307 @@ TEST_F(ShareDownloadDbTest, ADownloadKeepsItsVisitorsSessionForADay) {
     const auto again = guardOf(created.public_token);
     ASSERT_TRUE(again());
     EXPECT_NEAR(static_cast<double>(left()), 24 * 3600, 60);
+}
+
+// Whether what was given really arrived (share/Transfers.hpp, #673).
+class ShareTransferDbTest : public ShareDownloadDbTest {
+protected:
+    using Transfer = share::Transfer;
+    using Tracker = share::transfers::Tracker;
+    using Why = model::preview::StreamEnd::Why;
+
+    std::shared_ptr<Tracker> tracker = Tracker::instance();
+    std::vector<std::pair<std::string, Transfer::State>> told;
+
+    void SetUp() override {
+        ShareDownloadDbTest::SetUp();
+        if (IsSkipped()) return;
+        tracker->forgetForTesting();
+        tracker->setSinkForTesting([this](const Transfer& t) { told.emplace_back(t.name, *t.notice); });
+    }
+    void TearDown() override {
+        tracker->setSinkForTesting({});
+        tracker->forgetForTesting();
+        ShareDownloadDbTest::TearDown();
+    }
+
+    // A visitor who asks for `range` and takes `atMost` bytes of it.
+    static std::string take(const std::string& token, const std::string& range = {}, const uint64_t atMost = std::numeric_limits<uint64_t>::max(),
+                            const std::optional<Why> end = {}, const std::string& address = "192.0.2.1") {
+        Headers headers;
+        if (!range.empty()) headers.emplace_back(field::range, "bytes=" + range);
+        request req{verb::get, "/download/link?t=" + token, 11};
+        req.set(field::user_agent, "download-test");
+        req.set("X-Real-IP", address);
+        for (const auto& [name, value] : headers) req.set(name, value);
+        auto response = Router::route(std::move(req));
+        auto* stream = std::get_if<model::preview::StreamResponse>(&response);
+        if (!stream || !stream->reader) return "refused";
+        std::vector<uint8_t> buffer(static_cast<std::size_t>(std::min(stream->length, atMost)));
+        std::size_t done = 0;
+        while (done < buffer.size()) {
+            done += stream->reader->read(stream->offset + done, std::span(buffer).subspan(done, std::min<std::size_t>(40, buffer.size() - done)));
+            if (stream->onSent) stream->onSent(done);
+        }
+        stream->onFinish({.sent = done, .why = end.value_or(done == stream->length ? Why::Sent : Why::Left)});
+        return "sent";
+    }
+    [[nodiscard]] static uint64_t sizeOf(const std::string& token) {
+        return std::get<model::preview::StreamResponse>(ask(token, {}, verb::head)).length;
+    }
+    [[nodiscard]] Transfer only(const std::string& id) const {
+        const auto all = tracker->ofLink(id, 10);
+        EXPECT_EQ(all.size(), 1u);
+        return all.empty() ? Transfer{} : all.front();
+    }
+    // Later: as if so much time had gone by without anybody asking.
+    void later(const std::chrono::seconds by) const { tracker->tick(Tracker::Clock::now() + by); }
+    // The entries about downloads in the audit trail, oldest first: what, how many bytes, and why.
+    [[nodiscard]] static std::vector<std::string> trail(const std::string& id) {
+        std::vector<std::string> out;
+        for (const auto& event : db::query::share::AuditEvent::listForShare(id, {}))
+            if (event->event_type.starts_with("share.download"))
+                out.insert(out.begin(), event->event_type.substr(15) + " " + std::to_string(event->bytes_transferred.value_or(0)) + " " +
+                                            event->error_code.value_or("-"));
+        return out;
+    }
+};
+
+TEST_F(ShareTransferDbTest, OneGo) {
+    const auto created = createLink("/films");
+    const auto size = sizeOf(created.public_token);
+    EXPECT_TRUE(tracker->ofLink(created.link->id, 10).empty());  // a HEAD fetches nothing
+
+    ASSERT_EQ(take(created.public_token), "sent");
+    const auto t = only(created.link->id);
+    EXPECT_EQ(t.state, Transfer::State::Complete);
+    EXPECT_EQ(t.sent.size(), size);
+    EXPECT_EQ(t.name, "films.zip");
+    EXPECT_EQ(t.resumes, 0u);
+    EXPECT_FALSE(t.email);
+    later(std::chrono::seconds(0));
+    EXPECT_EQ(told, (std::vector<std::pair<std::string, Transfer::State>>{{"films.zip", Transfer::State::Complete}}));
+    EXPECT_EQ(trail(created.link->id), (std::vector<std::string>{"http 0 -", "http.complete " + std::to_string(size) + " -"}));
+
+    // The same browser asks once more right away: programs do. It isn't another download, and nobody is told twice.
+    ASSERT_EQ(take(created.public_token, {}, 10), "sent");
+    later(std::chrono::hours(1));
+    EXPECT_EQ(only(created.link->id).state, Transfer::State::Complete);
+    EXPECT_EQ(told.size(), 1u);
+    const auto summary = tracker->summaries({created.link->id})[created.link->id];
+    EXPECT_EQ(summary.complete, 1u);
+    ASSERT_TRUE(summary.latest);
+    EXPECT_EQ(summary.latest->id, t.id);
+}
+
+TEST_F(ShareTransferDbTest, InterruptedAndResumed) {
+    const auto created = createLink("/films");
+    const auto& id = created.link->id;
+    const auto size = sizeOf(created.public_token);
+    ASSERT_EQ(take(created.public_token, {}, 100), "sent");
+    EXPECT_EQ(only(id).state, Transfer::State::Running);  // it may go on any moment
+    later(std::chrono::seconds(31));
+    auto t = only(id);
+    EXPECT_EQ(t.state, Transfer::State::Interrupted);
+    EXPECT_EQ(t.reason, Transfer::Reason::Left);
+    EXPECT_EQ(t.sent.size(), 100u);
+
+    // They have less than was sent, and ask for what they lack. It doesn't count twice.
+    ASSERT_EQ(take(created.public_token, "80-", 40), "sent");
+    t = only(id);
+    EXPECT_EQ(t.state, Transfer::State::Running);
+    EXPECT_EQ(t.sent.text(), "0-120");
+    EXPECT_EQ(t.resumes, 1u);
+    ASSERT_EQ(take(created.public_token, "120-"), "sent");
+    t = only(id);
+    EXPECT_EQ(t.state, Transfer::State::Complete);
+    EXPECT_EQ(t.sent.size(), size);
+    EXPECT_EQ(t.resumes, 1u);
+    EXPECT_EQ(trail(id), (std::vector<std::string>{"http 0 -", "http.interrupted 100 left", "http.resumed 80 -",
+                                                  "http.complete " + std::to_string(size) + " -"}));
+    EXPECT_EQ(db::query::share::Link::get(id)->download_count, 1u);
+}
+
+TEST_F(ShareTransferDbTest, OverSeveralConnections) {
+    const auto created = createLink("/films");
+    const auto& id = created.link->id;
+    const auto last = std::to_string(sizeOf(created.public_token) - 1);
+    ASSERT_EQ(take(created.public_token, "100-" + last), "sent");
+    EXPECT_NE(only(id).state, Transfer::State::Complete);
+    ASSERT_EQ(take(created.public_token, "50-149"), "sent");  // part of it for the second time
+    EXPECT_NE(only(id).state, Transfer::State::Complete);
+    ASSERT_EQ(take(created.public_token, "0-49"), "sent");
+    EXPECT_EQ(only(id).state, Transfer::State::Complete);
+
+    // All of it went out, and the end was never taken: that isn't complete.
+    const auto other = createLink("/films/extras");
+    ASSERT_EQ(take(other.public_token, {}, std::numeric_limits<uint64_t>::max(), Why::Left), "sent");
+    later(std::chrono::seconds(31));
+    EXPECT_EQ(only(other.link->id).state, Transfer::State::Interrupted);
+}
+
+TEST_F(ShareTransferDbTest, ResumedAfterARestart) {
+    const auto created = createLink("/films", 1);
+    const auto& id = created.link->id;
+    ASSERT_EQ(take(created.public_token, {}, 60), "sent");
+    later(std::chrono::seconds(7));  // written down
+    ASSERT_EQ(take(created.public_token, "60-", 60), "sent");
+
+    // The server is gone without a word, and what it knew with it. They have 120 bytes, it has 60 on record.
+    tracker->forgetForTesting();
+    access::clearCachesForTesting();
+    tracker->recover();
+    auto t = only(id);
+    EXPECT_EQ(t.state, Transfer::State::Interrupted);
+    EXPECT_EQ(t.reason, Transfer::Reason::ServerStopped);
+
+    // They go on: with the one download the link allows, although this server never saw them.
+    ASSERT_EQ(take(created.public_token, "120-"), "sent");
+    t = only(id);
+    EXPECT_EQ(t.state, Transfer::State::Complete);
+    EXPECT_EQ(t.resumes, 1u);
+    EXPECT_EQ(db::query::share::Link::get(id)->download_count, 1u);
+    EXPECT_EQ(take(created.public_token), "refused");  // from the start would be another one, and going on allowed none
+}
+
+// A range that starts later than the first byte goes on with a download, and isn't one more way to get the file again and again.
+TEST_F(ShareTransferDbTest, WhatWasSentIsNotHandedOutForever) {
+    // How often `range` is answered, half an hour apart, on a link that allows one download and has had it.
+    const auto times = [&](const std::string& token, const std::string& range, const uint64_t atMost) {
+        for (unsigned n = 0; n < 100; ++n) {
+            access::clearCachesForTesting();
+            if (take(token, range, atMost) == "refused") return n;
+        }
+        return 100u;
+    };
+    constexpr auto all = std::numeric_limits<uint64_t>::max();
+    const auto whole = createLink("/films", 1);
+    const auto size = sizeOf(whole.public_token);
+    ASSERT_EQ(take(whole.public_token), "sent");
+    EXPECT_EQ(times(whole.public_token, "1-", all), 10u);  // small: a break may cost all of it more than once
+    EXPECT_EQ(only(whole.link->id).state, Transfer::State::Complete);
+    EXPECT_EQ(db::query::share::Link::get(whole.link->id)->download_count, 1u);
+
+    // Nor by stopping one byte before the end, nor while another connection is kept open.
+    const auto almost = createLink("/films", 1);
+    ASSERT_EQ(take(almost.public_token, {}, size - 1), "sent");
+    EXPECT_EQ(times(almost.public_token, "1-", size - 2), 10u);
+    const auto held = createLink("/films", 1);
+    request req{verb::get, "/download/link?t=" + held.public_token, 11};
+    req.set(field::user_agent, "download-test");
+    req.set("X-Real-IP", "192.0.2.1");
+    const auto open = Router::route(std::move(req));
+    std::get<model::preview::StreamResponse>(open).onSent(1);
+    EXPECT_EQ(times(held.public_token, "1-", all), 11u);  // the first of them brings what nobody had yet
+    EXPECT_LE(only(held.link->id).served, 11 * size);
+
+    // The very end can be asked for again, for a day: what a proxy had taken, and they never got.
+    const auto ended = createLink("/films", 1);
+    ASSERT_EQ(take(ended.public_token), "sent");
+    later(std::chrono::seconds(0));
+    sql("UPDATE share_transfer SET ended_at = now() - interval '23 hours' WHERE share_id = $1 RETURNING ''", ended.link->id);
+    EXPECT_EQ(take(ended.public_token, std::to_string(size - 20) + "-"), "sent");
+    later(std::chrono::seconds(0));
+    sql("UPDATE share_transfer SET ended_at = now() - interval '25 hours' WHERE share_id = $1 RETURNING ''", ended.link->id);
+    EXPECT_EQ(times(ended.public_token, std::to_string(size - 20) + "-", all), 0u);
+
+    // A large one: once more, and no further.
+    static_assert(Tracker::freeAgain(300ULL << 30U) == 300ULL << 30U);
+    static_assert(Tracker::freeAgain(100ULL << 20U) == 256ULL << 20U);
+    static_assert(Tracker::freeAgain(1000) == 10'000);
+}
+
+// A bad line: it breaks every few bytes, each time with more on its way than arrived. That is one download to the end.
+TEST_F(ShareTransferDbTest, ABadLineGetsThere) {
+    const auto created = createLink("/films", 1);
+    const auto size = sizeOf(created.public_token);
+    ASSERT_EQ(take(created.public_token, {}, 60), "sent");
+    for (uint64_t has = 30; has < size; has += 30) {
+        later(std::chrono::seconds(31));
+        access::clearCachesForTesting();
+        ASSERT_EQ(take(created.public_token, std::to_string(has) + "-", 60), "sent") << has << " of " << size;
+    }
+    EXPECT_EQ(only(created.link->id).state, Transfer::State::Complete);
+    EXPECT_EQ(db::query::share::Link::get(created.link->id)->download_count, 1u);
+}
+
+TEST_F(ShareTransferDbTest, InterruptedForGood) {
+    const auto created = createLink("/films");
+    const auto& id = created.link->id;
+    ASSERT_EQ(take(created.public_token, {}, 100, Why::Stalled), "sent");
+    later(std::chrono::seconds(31));
+    EXPECT_TRUE(told.empty());
+    const auto age = [&](const std::string& ended) {
+        sql("UPDATE share_transfer SET started_at = now() - interval '2 hours', moved_at = now() - interval '" + ended +
+            "', ended_at = now() - interval '" + ended + "' WHERE share_id = $1 RETURNING ''", id);
+    };
+    age("20 minutes");
+    later(std::chrono::minutes(2));
+    EXPECT_TRUE(told.empty());
+    age("40 minutes");
+    sql("UPDATE share_link SET notify = false WHERE id = $1 RETURNING ''", id);
+    later(std::chrono::minutes(4));
+    EXPECT_TRUE(told.empty());  // switched off
+    sql("UPDATE share_link SET notify = true WHERE id = $1 RETURNING ''", id);
+    later(std::chrono::minutes(6));
+    later(std::chrono::minutes(8));
+    EXPECT_EQ(told, (std::vector<std::pair<std::string, Transfer::State>>{{"films.zip", Transfer::State::Interrupted}}));  // once
+    auto notices = tracker->noticesFor(sharer->id, std::time(nullptr) - 60, 100);
+    std::erase_if(notices, [&](const Transfer& t) { return t.share_id != id; });  // other tests', of the same person
+    ASSERT_EQ(notices.size(), 1u);
+    EXPECT_EQ(notices.front().share_id, id);
+    EXPECT_EQ(notices.front().link_name, "For Alex");
+    EXPECT_EQ(notices.front().vault_id, engine->vault->id);
+    EXPECT_TRUE(tracker->noticesFor(superUser->id, 0, 10).empty());  // somebody else's
+    EXPECT_EQ(only(id).reason, Transfer::Reason::Stalled);
+}
+
+TEST_F(ShareTransferDbTest, FromAnotherAddress) {
+    const auto created = createLink("/films");
+    ASSERT_EQ(take(created.public_token, {}, 100), "sent");
+    later(std::chrono::seconds(31));
+    // At home it broke off, and at work it goes on: one download.
+    ASSERT_EQ(take(created.public_token, "100-", std::numeric_limits<uint64_t>::max(), {}, "198.51.100.7"), "sent");
+    EXPECT_EQ(only(created.link->id).state, Transfer::State::Complete);
+    // Somebody else, from the start: another one.
+    ASSERT_EQ(take(created.public_token, {}, 10, {}, "203.0.113.9"), "sent");
+    EXPECT_EQ(tracker->ofLink(created.link->id, 10).size(), 2u);
+}
+
+// What broke off belongs to whoever had it. Somebody else with the same browser can't take it over by asking from anywhere.
+TEST_F(ShareTransferDbTest, NobodyTakesOverWhatIsNotTheirs) {
+    constexpr auto all = std::numeric_limits<uint64_t>::max();
+    const auto created = createLink("/films", 1);
+    const auto& token = created.public_token;
+    ASSERT_EQ(take(token, {}, 200), "sent");
+    later(std::chrono::seconds(31));
+    access::clearCachesForTesting();
+    for (const auto* range : {"1-", "50-", "99-", "201-", "250-"})
+        EXPECT_EQ(take(token, range, all, {}, "203.0.113.9"), "refused") << range;
+    // The one it belongs to goes on, with less than was sent, and breaks off again.
+    ASSERT_EQ(take(token, "180-", 40), "sent");
+    later(std::chrono::seconds(62));
+    access::clearCachesForTesting();
+    // From elsewhere, about where it stopped: that is them again.
+    ASSERT_EQ(take(token, "190-", all, {}, "198.51.100.7"), "sent");
+    const auto t = only(created.link->id);
+    EXPECT_EQ(t.state, Transfer::State::Complete);
+    EXPECT_EQ(t.resumes, 2u);
+    EXPECT_EQ(db::query::share::Link::get(created.link->id)->download_count, 1u);
+}
+
+TEST_F(ShareTransferDbTest, EndedWithItsLink) {
+    const auto created = createLink("/films");
+    ASSERT_EQ(take(created.public_token, {}, 100, Why::Refused), "sent");
+    const auto t = only(created.link->id);
+    EXPECT_EQ(t.state, Transfer::State::Interrupted);
+    EXPECT_EQ(t.reason, Transfer::Reason::LinkClosed);
+
+    // A server that stops says so of what still runs.
+    const auto other = createLink("/films/extras");
+    ASSERT_EQ(take(other.public_token, {}, 20), "sent");
+    tracker->settleAll();
+    EXPECT_EQ(only(other.link->id).reason, Transfer::Reason::ServerStopped);
 }
 
 // What a download of a large file learned survives a restart of the daemon, sealed.

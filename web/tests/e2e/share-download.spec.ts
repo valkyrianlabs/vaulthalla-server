@@ -110,3 +110,41 @@ test('named people confirm their address, and the download starts by itself', as
   await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
   await expect(page.getByText(/sign in again/i)).toHaveCount(0)
 })
+
+test('a link at a linked server asks that one, confirms an address and starts the download', async ({ page }) => {
+  const HOME = 'a0b1c2d3-home'
+  const sent: Frame[] = []
+  await page.context().clearCookies()
+  await page.routeWebSocket(url => url.pathname === '/ws/share', ws => {
+    ws.onMessage(message => {
+      const frame = JSON.parse(String(message)) as Frame
+      sent.push(frame)
+      const answers: Record<string, Answer> = {
+        'package.public.open': { data: { status: 'email_required' } },
+        'package.public.code': { data: { challenge_id: 'c', session_token: SESSION } },
+        'package.public.confirm': {
+          data: {
+            status: 'ready',
+            package: {
+              name: 'Tapes', recipient: '', sender: '', message: '', until: null, items: [{ name: 'Tapes', type: 'directory', files: 3, size_bytes: 118 }],
+              files: 3, size_bytes: 118, filename: 'Tapes.zip', download_path: `/download/link?via=${HOME}&t=${SESSION}`,
+            },
+          },
+        },
+      }
+      ws.send(reply(frame, answers[frame.command] ?? { error: 'not scripted', code: 'invalid' }))
+    })
+  })
+  await page.route(url => url.pathname.startsWith('/download'), route =>
+    route.fulfill({ status: 200, headers: { 'content-type': 'application/zip', 'content-disposition': 'attachment; filename="Tapes.zip"' }, body: 'PK' }))
+  await page.goto(`/share#${TOKEN}.${HOME}`)
+  await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
+  await expect(page.getByText('gift')).toHaveCount(0)
+  await page.getByLabel('Your email').fill('alex@example.com')
+  await page.getByRole('button', { name: 'Send me a code' }).click()
+  await page.getByLabel('Code', { exact: true }).fill('123456')
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Confirm and download' }).click()])
+  expect(new URL(download.url()).search).toBe(`?via=${HOME}&t=${SESSION}`)
+  await expect(page.getByRole('link', { name: 'Download again' })).toBeVisible()
+  for (const frame of sent) expect(frame.payload).toMatchObject({ token: TOKEN, via: HOME, kind: 'share_link' })
+})

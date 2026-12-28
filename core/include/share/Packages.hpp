@@ -29,12 +29,14 @@ struct Changes {
     std::optional<std::vector<PackagePick>> picks{};    // packs again, with what the picked folders hold now
     std::optional<std::optional<std::string>> front{};  // the linked server that hands it out, by node id; null: this one
     std::optional<bool> draft{};                        // false: from now on its link works; a sent one stays sent
+    std::optional<bool> notify{};                       // whether its sender is told what became of downloads
 };
 
 // A linked server that can hand out this one's packages (design/sharing/linked-delivery.md).
 struct Front {
     std::string node_id, name;
     std::optional<std::string> url;  // where; none: it doesn't at the moment
+    bool share_links{true};          // share links too; false: it is connected, and its version can't
 };
 // The ones a package can be given to now: switched on on both sides.
 [[nodiscard]] std::vector<Front> fronts();
@@ -90,8 +92,8 @@ void remove(const UserPtr& user, const std::string& id);
 // while the linked server it was given to doesn't hand out packages, and kServerDeniedCode when its sender may not send
 // through one any more.
 struct Address {
-    std::optional<std::string> origin;  // none: this server's own
-    std::string suffix;                 // through a front: this server's node id, so that the front knows whom to ask
+    std::optional<std::string> origin;  // none: this server's own, and nobody set one (address::own)
+    std::string home;                   // through a front: this server's node id, so that the front knows whom to ask
 };
 [[nodiscard]] Address address(const Package& package);
 // A new token: the link that is out there stops working at once.
@@ -103,6 +105,17 @@ struct EmailOption {
     std::string reason{};  // "not_configured" | "disabled"
 };
 [[nodiscard]] EmailOption emailOption();
+
+// --- A share link at a linked server --------------------------------------------------------------------------------
+// One that is just a download can be given to one as well (Link::front, design/sharing/links.md), under the rules above.
+
+// Whether `user` may give a link of this vault to that server now. Throws what create() would for a package.
+void requireMayGive(const UserPtr& user, uint32_t vaultId, const std::string& nodeId);
+// Where the link opens; the suffix is for Link::path. Throws as for a package.
+[[nodiscard]] Address address(const Link& link);
+// Whether its maker may still send files of its vault that way.
+[[nodiscard]] bool mayStillGoThrough(const Link& link);
+void requireFront(const Link& link, const std::optional<std::string>& front);
 
 // --- What a visitor gets ------------------------------------------------------------------------------------------
 
@@ -116,7 +129,7 @@ struct Visit {
 // Refuses a visitor who came by another server than the one the package was given to: `front` is that server's node id, none
 // for a visitor of this one, who gets in either way. It also takes that its sender may still send through a linked server.
 void requireFront(const std::string& id, const std::optional<std::string>& front);
-// The same for a download that goes on: false once the package isn't that server's to hand out any more.
+// The same for a download that goes on: false once the package, or the share link, isn't that server's to hand out any more.
 [[nodiscard]] std::function<bool()> frontGuard(const std::string& id, const std::string& front);
 
 // The one answer to a link that doesn't open a package: unknown, paused, over, ended, or empty by now. code

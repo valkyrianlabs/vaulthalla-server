@@ -239,6 +239,7 @@ sharing:
   enabled: true                # Master switch for all share links
   enable_anonymous: true       # Links anyone with the URL can open
   enable_email_validated: true # Links that require the recipient to verify an invited email address
+  # public_url: https://files.example.com   # Where other people reach this server: links start with it
 
 # Lockbox: one-time links that ask an outside person for credentials. Their browser seals what they type to a key only
 # you hold; the server keeps the sealed result in memory until you collect it, and can never read it.

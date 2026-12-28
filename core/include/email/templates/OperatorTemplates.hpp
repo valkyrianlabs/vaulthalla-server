@@ -104,6 +104,7 @@ struct AccountSecurityEmailContext {
     std::vector<std::pair<std::string, std::string>> facts;
     std::optional<std::string> advice;  // what the reader should do if it wasn't them
     std::optional<std::string> baseUrl;
+    std::string heading = "Vaulthalla account security";
 };
 
 [[nodiscard]] std::string escapeHtml(std::string_view value);

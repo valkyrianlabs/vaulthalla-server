@@ -21,11 +21,12 @@ import { confirmEmailChallenge, openShare, shareApi, startEmailChallenge, useSha
 import { shareOperations } from '@/util/shareOperations'
 import Logo from '@/public/vaulthalla-logo.png'
 
-import { parseShareHash, shareHash } from '@/features/share/shareLocation'
+import { parseShareHash, shareHash, type ShareLocation } from '@/features/share/shareLocation'
 import { recipientKind } from '@/features/share/recipient'
 
 // Loaded for a download link only: /share is close to its first-load budget.
 const DownloadOnly = dynamic(() => import('@/features/share/DownloadOnly').then(m => m.DownloadOnly))
+const SharedThroughServer = dynamic(() => import('@/features/packages/RecipientPage').then(m => m.SharedThroughServer), { ssr: false })
 
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener('hashchange', onChange)
@@ -39,6 +40,13 @@ const serverHash = (): string | null => null  // not hydrated yet: the fragment 
 export function SharePage() {
   const hash = useSyncExternalStore(subscribeHash, readHash, serverHash)
   const location = useMemo(() => (hash === null ? null : parseShareHash(hash)), [hash])
+  // "#<token>.<node id>": the files are on a linked server of this one, which only passes the download on.
+  const [token, via] = location?.token.split('.', 2) ?? []
+  if (token && via) return <SharedThroughServer token={token} via={via} />
+  return <Opened hash={hash} location={location} />
+}
+
+const Opened = ({ hash, location }: { hash: string | null; location: ShareLocation | null }) => {
   const token = location?.token ?? ''
   const path = location?.path ?? '/'
   const status = useShareSession(state => state.status)
@@ -66,7 +74,7 @@ export function SharePage() {
         </div>
         {share?.expires_at ? (
           <Badge tone="neutral" className="hidden sm:inline-flex">
-            <ClockIcon className="size-3" aria-hidden /> Expires {formatDateTime(share.expires_at)}
+            <ClockIcon className="mr-0.5 inline size-3 align-[-1px]" aria-hidden /> Expires {formatDateTime(share.expires_at)}
           </Badge>
         ) : null}
         <TransfersButton />

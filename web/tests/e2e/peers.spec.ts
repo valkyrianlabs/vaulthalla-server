@@ -263,8 +263,8 @@ test.describe.serial('linked servers', () => {
     await expect(page.getByRole('row', { name: /prices/ }).getByRole('button', { name: 'Gifts' })).toHaveCount(0)
     const vps = page.getByRole('row', { name: /vps/ })
     await vps.getByRole('button', { name: 'Gifts' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Gifts through vps' })
-    await dialog.getByRole('switch', { name: 'Let vps hand out gifts of this server' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Links and gifts through vps' })
+    await dialog.getByRole('switch', { name: 'Let vps hand out links and gifts of this server' }).click()
     await expect(dialog.getByText('It has to be switched on there too.')).toBeVisible()
     await dialog.getByRole('button', { name: 'Save' }).click()
     await confirmStepUp(page, 'Change who hands out whose packages with this linked server')
@@ -273,7 +273,7 @@ test.describe.serial('linked servers', () => {
 
     await vps.getByRole('button', { name: 'Gifts on' }).click()
     await expect(dialog.getByText('It hands them out at https://files.example.com.')).toBeVisible()
-    await dialog.getByRole('switch', { name: 'Hand out gifts of vps here' }).click()
+    await dialog.getByRole('switch', { name: 'Hand out links and gifts of vps here' }).click()
     await dialog.getByLabel('Public address of this server').fill('https://here.example.com')
     await dialog.getByRole('button', { name: 'Save' }).click()
     await expect(dialog).toHaveCount(0)
@@ -517,14 +517,14 @@ test('introduction consent is per peer and can be withdrawn on a narrow screen',
   })
   await page.goto('/linked-servers')
   await page.getByRole('button', { name: 'Introductions', exact: true }).click()
-  await page.getByLabel('This server’s address and port').fill('local.example.org:36972')
-  await page.getByRole('button', { name: 'Allow introductions' }).click()
+  await page.getByLabel('This server’s device address').fill('local.example.org:36972')
+  await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('button', { name: 'Introductions on' })).toBeVisible()
   await expect(page.getByTestId('peer-unlink-3')).toBeInViewport()
   await page.getByRole('button', { name: 'Introductions on' }).click()
   await page.getByRole('button', { name: 'Turn off' }).click()
   await expect(page.getByRole('button', { name: 'Introductions', exact: true })).toBeVisible()
-  expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toEqual([
+  expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toMatchObject([
     { peer: '3', address: 'local.example.org:36972' }, { peer: '3', address: '' },
   ])
   expect(count(sent, 'peer.link.start')).toBe(0)

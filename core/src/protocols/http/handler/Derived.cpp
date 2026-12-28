@@ -107,7 +107,7 @@ model::preview::Response derived(request&& req) {
         spec.open = [engine, artifact]() -> std::shared_ptr<storage::PlaintextReader> {
             return preview::cache::Store::open(engine, artifact);
         };
-        spec.admit = [target, caller, kind, capability](bool) {
+        spec.admit = [target, caller, kind, capability](uint64_t) {
             const bool download = *capability == preview::contract::Capability::Download;
             if (target.share) return access::recordShareAccess(target, "share.derived.http", download, std::nullopt);
             access::recordHumanAccess(caller, target, "derived." + kind);
