@@ -25,13 +25,13 @@ A media server on **another machine** reads the same vault over the S3 gateway, 
 
 ## How The Mount Serves A Film
 
-Opening a file to read it copies nothing. The mount reads the encrypted file in place, in chunks of 64 KiB, and each chunk is authenticated before any byte of it is handed out. So:
+Opening a file to read it copies nothing. The mount reads the encrypted file in place, in chunks of 65.5 kB, and each chunk is authenticated before any byte of it is handed out. So:
 
 - the first byte comes at once, whatever the file's size, and a seek anywhere costs the same as a read;
 - a file whose index is at its end, as in many MP4 files straight from a camera or a capture device, opens as fast as any other: the jump to the end is one more read;
 - a library scan reads only what the scanner asks for, typically a few megabytes at the start and end of each film;
 - nothing is written to the server's disk for a reader, and what it reads is not kept in the kernel's cache;
-- an open film costs the server about 130 KiB of memory, whatever the film's size: the mount reads nothing ahead and caches nothing, so there is no cache to size;
+- an open film costs the server about 133 kB of memory, whatever the film's size: the mount reads nothing ahead and caches nothing, so there is no cache to size;
 - every read is checked against the reader's permissions, so taking a role away ends playback at the next read.
 
 Opening a file to **write** it is different: the mount decrypts the whole file into a private working copy first, as it always did. Programs that only read never pay for that. A file that is still in the format older versions stored (see [Content Format And Conversion](/vaults/encryption#content-format-and-conversion)) also gets a working copy when read, because it can only be verified whole. The server converts such files in the background, except in an S3 vault that still needs `vh vault migrate-layout`; `vh vault format status all` shows what is left and why.
@@ -43,11 +43,11 @@ Opening a file to **write** it is different: the mount decrypts the whole file i
 | Time to the first byte | 6 min 17 s | 1 ms |
 | Decrypted to answer `ffprobe` | 51.5 GB (the whole file) | 2.7 MB |
 | Space used on the server's disk meanwhile | 51.5 GB | none |
-| Seek to the middle or the end, then read 1 MiB | 60 to 70 ms, after the wait above | 2 to 5 ms (up to 30 ms on a busy machine) |
-| Sequential read | 150 MiB/s, after the wait above | 270 to 570 MiB/s |
+| Seek to the middle or the end, then read 1 MB | 60 to 70 ms, after the wait above | 2 to 5 ms (up to 30 ms on a busy machine) |
+| Sequential read | 157 MB/s, after the wait above | 283 to 598 MB/s |
 | Four films at 120 Mbit/s each, jumping every 5 s | each starts after 6 min 36 s | all four at full rate from the first second |
 
-The numbers are from a test machine with generated media (HEVC 1440x1080 at 80 Mbit/s with FLAC in MKV). With the server held to four CPU cores, the four films together took about a sixth of one core, and the server used under 140 MiB of memory.
+The numbers are from a test machine with generated media (HEVC 1440x1080 at 80 Mbit/s with FLAC in MKV). With the server held to four CPU cores, the four films together took about a sixth of one core, and the server used under 147 MB of memory.
 
 A whole library costs a scan little. Jellyfin 12.4 scanned 70 film folders (54 GB, each film with an `.nfo`, a poster and a fanart file beside it) in under a minute and read 1 GB of them to do so; 47 MP4 recordings took 8 seconds. A later scan with nothing changed read 12 MB.
 
@@ -179,7 +179,7 @@ When the media server runs somewhere else, a second VM for instance that also ru
 
 This needs a Vaulthalla newer than 1.42.0. Older servers built every answer in memory, and what rclone asks for by default, the rest of the film, can exhaust it.
 
-The gateway sends a film as it reads it, 256 KiB at a time, whatever the film's size, and stops reading the moment the client closes the connection, which `rclone` does at every seek. A film in the current content format is authenticated chunk by chunk as it is sent, as on the mount.
+The gateway sends a film as it reads it, 262 kB at a time, whatever the film's size, and stops reading the moment the client closes the connection, which `rclone` does at every seek. A film in the current content format is authenticated chunk by chunk as it is sent, as on the mount.
 
 ### On The Vaulthalla Server
 
@@ -290,19 +290,19 @@ Measured with rclone 1.60 and one 50 GB film, on a server with 8 GB of memory si
 | First byte of a film just opened | 0.3 s |
 | `ffprobe` of the film | 0.3 s |
 | A seek to a random position (24 of them) | 30 ms median, 62 ms the slowest |
-| Reading from the start | 290 MiB/s |
+| Reading from the start | 304 MB/s |
 | Four viewers at 120 Mbit/s, each jumping every 5 seconds | none fell behind; the slowest single read took 0.16 s |
 | A new request while four viewers play | 17 ms median, 0.14 s the slowest |
-| Server memory, four viewers | 71 MiB in all |
+| Server memory, four viewers | 74 MB in all |
 ::
 
-Through an HTTPS proxy set up like the managed web server's S3 endpoint, the same run read from the start at 226 MiB/s and was otherwise the same within a few milliseconds per request.
+Through an HTTPS proxy set up like the managed web server's S3 endpoint, the same run read from the start at 237 MB/s and was otherwise the same within a few milliseconds per request.
 
-- **Leave rclone's read settings at their defaults.** With them a film being played is one request, which the gateway answers for as long as the player reads on and drops when it seeks. `--vfs-read-chunk-size 16M --vfs-read-chunk-size-limit 16M`, the usual advice for S3 servers that answer large ranges badly, turns that into a request for every 16 MiB, and each request has to be signed, checked and looked up: reading from the start fell from 290 to 200 MiB/s and `ffprobe` took more than twice as long. The server's memory is the same either way.
+- **Leave rclone's read settings at their defaults.** With them a film being played is one request, which the gateway answers for as long as the player reads on and drops when it seeks. `--vfs-read-chunk-size 16M --vfs-read-chunk-size-limit 16M`, the usual advice for S3 servers that answer large ranges badly, turns that into a request for every 16.8 MB, and each request has to be signed, checked and looked up: reading from the start fell from 304 to 210 MB/s and `ffprobe` took more than twice as long. The server's memory is the same either way.
 - **`--use-server-modtime`** takes a file's time from the listing. Without it rclone asks once more for every file it lists with its time, so a library scan costs a request per film on top of the listing.
 - **No `--vfs-cache-mode`.** With the default (`off`), nothing that is read is stored on the media server's machine. `full` would keep copies of what was played on its disk, which is what this setup avoids.
 - **A new film appears within five minutes.** rclone cannot be told of changes by an S3 server; it lists a folder again once its listing is older than `--dir-cache-time` (5 minutes by default).
-- **A paused player costs the server nothing.** The gateway closes a connection that has taken no data for 60 seconds, and rclone asks again from the same position when playback resumes (0.3 s for the next 64 MiB, measured after a pause of 75 seconds). rclone's log then has a line `low level retry 1/10: unexpected EOF`, which is this and nothing else.
+- **A paused player costs the server nothing.** The gateway closes a connection that has taken no data for 60 seconds, and rclone asks again from the same position when playback resumes (0.3 s for the next 67 MB, measured after a pause of 75 seconds). rclone's log then has a line `low level retry 1/10: unexpected EOF`, which is this and nothing else.
 - **About sixteen films at once.** A film being played holds one of the gateway's connections, of which it serves at least 16 at a time; further requests wait for one to end.
 - **The library can change while it is mounted.** The bucket lists the vault as it is at each listing, so a film added, renamed, moved, replaced or deleted in the vault (through its mount, the web console or a sync) is right in rclone's next listing of that folder, at most `--dir-cache-time` later. A film that is still being copied in is listed as an empty file and gets its size in the first listing after the copy is complete; a film being replaced stays the old film until then. A part-written film is never played.
 

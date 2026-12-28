@@ -76,6 +76,8 @@ Decimal ceilDecimal(const Decimal& value) {
 Decimal normalizeQuantity(const Decimal& value, const std::string& billingUnit) {
     if (billingUnit == "gb") return value / kGb;
     if (billingUnit == "gib") return value / kGib;
+    if (billingUnit == "tb") return value / kTb;
+    if (billingUnit == "tib") return value / kTib;
     if (billingUnit == "gb_month") return value / kGb / kBillingMonthHours;
     if (billingUnit == "gib_month") return value / kGib / kBillingMonthHours;
     if (billingUnit == "tb_month") return value / kTb / kBillingMonthHours;
@@ -92,6 +94,7 @@ Decimal applyRounding(const Decimal& value, const std::string& roundingRule) {
         roundingRule == "ceil_to_gb" ||
         roundingRule == "ceil_to_gib" ||
         roundingRule == "ceil_to_tb" ||
+        roundingRule == "ceil_to_tib" ||
         roundingRule == "ceil_to_provider_unit")
         return ceilDecimal(value);
     return value;
@@ -213,7 +216,8 @@ Decimal applyEgressInclusion(
     if (stringValue(meter, "meter_type") != "egress_bytes" || !multiple)
         return quantity;
     const auto included = storageGbMonthForEgress * *multiple;
-    const auto billable = quantity > included ? quantity - included : Decimal("0");
+    const auto free = normalizeQuantity(included * kGb, billingUnit(meter));
+    const auto billable = quantity > free ? quantity - free : Decimal("0");
     if (included > Decimal("0"))
         notes.push_back("included egress applied: " + formatDecimal(included) + " GB");
     return billable;
@@ -303,12 +307,12 @@ void appendEarlyDeletePenalties(
 
     auto rate = firstTierRate(storageMeter);
     const auto rateUnit = firstTierRateUnit(storageMeter);
-    if (rateUnit == "tb_month" || rateUnit == "tib_month")
-        rate /= Decimal("1000");
+    if (rateUnit == "tb_month") rate /= Decimal("1000");
+    if (rateUnit == "tib_month") rate /= Decimal("1024");
 
     Decimal quantity("0");
     std::string unit;
-    if (rateUnit == "gib_month") {
+    if (rateUnit == "gib_month" || rateUnit == "tib_month") {
         quantity = (gbDays * kGb / kGib) / kBillingMonthDays;
         unit = "gib_month";
     } else {
@@ -322,7 +326,7 @@ void appendEarlyDeletePenalties(
         quantity,
         unit,
         rate,
-        rateUnit,
+        unit,
         cost,
         {"early delete gb-days converted to remaining storage charge"}));
 }

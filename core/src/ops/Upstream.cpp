@@ -28,6 +28,7 @@
 #include "storage/upstream/Provisioner.hpp"
 #include "storage/upstream/model/Subscription.hpp"
 #include "sync/model/RemoteManifest.hpp"
+#include "units/Size.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/model/APIKey.hpp"
 
@@ -428,7 +429,7 @@ bool authFailure(const padmin::ProviderError& e) {
 std::string reportSummary(const AdmissionReport& r) {
     std::string out = "Adopt bucket '" + r.bucket.name + "' into a new vault? Nothing in it is deleted, overwritten or "
                       "converted. Scanned " + std::to_string(r.objects_scanned) + (r.truncated ? "+" : "") +
-                      " objects (" + std::to_string(r.bytes_scanned) + " bytes)";
+                      " objects (" + units::sizeText(r.bytes_scanned) + ")";
     if (r.sampled)
         out += "; of " + std::to_string(r.sampled) + " sampled, " + std::to_string(r.sampled_vaulthalla_encrypted) +
                " are Vaulthalla-encrypted and " + std::to_string(r.sampled_plaintext) +

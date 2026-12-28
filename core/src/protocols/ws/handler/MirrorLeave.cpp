@@ -10,6 +10,7 @@
 #include "storage/PlaintextReader.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/ws/Session.hpp"
+#include "units/Size.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -114,8 +115,8 @@ json MirrorLeave::heldGet(const json& payload, const std::shared_ptr<Session>& s
     const auto content = ::vh::ops::mirrors::heldContent(leaveActorOf(session), payload.at("id").get<uint64_t>());
     // Inline, bounded: a larger version is fetched with `vh mirror save` (streamed).
     if (content.size > kHeldInlineMax)
-        throw ops::Refused("too_large", "this version is " + std::to_string(content.size) +
-                                            " bytes: fetch it with vh mirror save " + std::to_string(content.held.id));
+        throw ops::Refused("too_large", "this version is " + units::sizeText(content.size) +
+                                            ": fetch it with vh mirror save " + std::to_string(content.held.id));
     const auto bytes = storage::readAll(*content.reader, kHeldInlineMax);
     return {{"held", ::vh::ops::mirrors::toJson(content.held)}, {"name", content.name}, {"size", content.size},
             {"content_b64", protocols::shell::transfer::encode(bytes)}};

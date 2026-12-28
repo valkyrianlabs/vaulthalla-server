@@ -37,6 +37,7 @@
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "sync/Controller.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -168,17 +169,6 @@ std::string utc(const std::time_t t) {
     return buf;
 }
 
-std::string humanSize(const uintmax_t bytes) {
-    static constexpr const char* kUnits[] = {"B", "KiB", "MiB", "GiB", "TiB"};
-    double v = static_cast<double>(bytes);
-    std::size_t u = 0;
-    while (v >= 1024.0 && u + 1 < std::size(kUnits)) { v /= 1024.0; ++u; }
-    char buf[32];
-    if (u == 0) std::snprintf(buf, sizeof(buf), "%ju B", bytes);
-    else std::snprintf(buf, sizeof(buf), "%.1f %s", v, kUnits[u]);
-    return buf;
-}
-
 // ---------------------------------------------------------------------------------------------------------- ls ----
 
 CommandResult handleLs(const CommandCall& call) {
@@ -232,7 +222,7 @@ CommandResult handleLs(const CommandCall& call) {
     };
     for (const auto& e : entries) {
         std::vector<std::string> row{e->isDirectory() ? "dir" : e->isSymlink() ? "link" : isMissing(e) ? "missing" : "file",
-                                     e->isDirectory() ? "-" : humanSize(e->size_bytes), utc(e->updated_at)};
+                                     e->isDirectory() ? "-" : units::sizeText(e->size_bytes), utc(e->updated_at)};
         if (local.applies()) row.push_back(local.word(*e).empty() ? "-" : local.word(*e));
         if (local.byEntry()) row.push_back(e->isSymlink() ? "-" : local.inCloud(*e) ? "cloud" : "disk");
         row.push_back(e->name + (e->isDirectory() ? "/" : ""));
@@ -468,7 +458,7 @@ CommandResult handlePut(const CommandCall& call) {
     }
     log::Registry::audit()->info("vh fs put: {} {} vault {} {} ({} bytes)", user->name(),
                                  existing ? "replaced" : "created", ref->vault->id, log::file(storedId, vaultPath), size);
-    return {0, "stored " + humanSize(size) + " at " + vaultPath + "\n", ""};
+    return {0, "stored " + units::sizeText(size) + " at " + vaultPath + "\n", ""};
 }
 
 // ------------------------------------------------------------------------------------------------ rm, mkdir, mv ----
@@ -600,7 +590,7 @@ CommandResult handleMv(const CommandCall& call) {
 
 std::string files(const uint64_t n) { return std::to_string(n) + (n == 1 ? " file" : " files"); }
 
-std::string groupText(const ::vh::ops::fs::RestoreGroup& g) { return files(g.files) + " (" + humanSize(g.bytes) + ")"; }
+std::string groupText(const ::vh::ops::fs::RestoreGroup& g) { return files(g.files) + " (" + units::sizeText(g.bytes) + ")"; }
 
 std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::fs::RestoreAsk& ask) {
     const auto path = ask.path.string() + (r.remote ? " in remote " + *r.remote : std::string{});
@@ -625,7 +615,7 @@ std::string restoreText(const ::vh::ops::fs::RestoreReport& r, const ::vh::ops::
         if (!wanted.files) return path + ":\n" + (out.empty() ? "  no files\n" : out) + "Nothing to restore.\n";
         const auto batch = std::min<uint64_t>(wanted.files, ::vh::ops::fs::kMaxRestoresPerCall);
         out += "A restore would send " + std::to_string(batch) + " request" + (batch == 1 ? "" : "s") + " now" +
-               (batch < wanted.files ? " (run it again for the rest)" : "") + " and retrieve " + humanSize(wanted.bytes) +
+               (batch < wanted.files ? " (run it again for the rest)" : "") + " and retrieve " + units::sizeText(wanted.bytes) +
                " in total with the " + (ask.bulk ? "bulk" : "standard") + " retrieval tier.\n";
         for (const auto& tier : r.tiers)
             if (tier.wire_class && r.archived.contains(*tier.wire_class) && !tier.immediate_read)
@@ -805,7 +795,7 @@ CommandResult handleTier(const CommandCall& call) {
 
 namespace local_ops = ::vh::ops::fs::local;
 
-std::string countText(const local_ops::Count& c) { return files(c.files) + " (" + humanSize(c.bytes) + ")"; }
+std::string countText(const local_ops::Count& c) { return files(c.files) + " (" + units::sizeText(c.bytes) + ")"; }
 
 std::string staysText(const std::vector<local_ops::StayGroup>& stays) {
     std::string out;
@@ -885,7 +875,7 @@ std::string keepText(const local_ops::KeepView& v) {
 std::string keepReportText(const local_ops::KeepReport& r) {
     std::string out;
     if (r.wanted.files) {
-        out += "  to download:          " + countText(r.wanted) + "; " + humanSize(r.free_space) + " free for this vault\n";
+        out += "  to download:          " + countText(r.wanted) + "; " + units::sizeText(r.free_space) + " free for this vault\n";
         for (const auto& s : r.sources)
             out += "    from bucket " + s.bucket + ": " + countText(s.part) +
                    (s.cost ? ", about " + *s.cost + " " + r.currency + " at list prices" : std::string(", price not known")) + "\n";
@@ -946,7 +936,7 @@ std::string storedText(const uint32_t vaultId, const local_ops::Status& status, 
         if (e.lost.files) note = files(e.lost.files) + " lost";
         else if (e.cloud && e.on_disk.files) note = "leaving";
         else if (!e.cloud && e.on_disk.files < e.files.files) note = files(e.files.files - e.on_disk.files) + " in the bucket";
-        table.add_row({e.cloud ? "cloud" : "disk", humanSize(e.files.bytes), humanSize(e.on_disk.bytes), note.empty() ? "-" : note,
+        table.add_row({e.cloud ? "cloud" : "disk", units::sizeText(e.files.bytes), units::sizeText(e.on_disk.bytes), note.empty() ? "-" : note,
                        e.path.string() + (e.folder ? "/" : "")});
     }
     return out + "\n" + table.render();
@@ -958,7 +948,7 @@ std::string freeText(const local_ops::FreeReport& r, const std::string& path, co
         out += "  would be freed:         " + countText(r.goes) + "\n";
         if (r.read_back.files)
             out += "    of those, " + countText(r.read_back) + " aren't proven by a recorded checksum. They are compared with "
-                   "this disk first, and downloaded once where that proves nothing: at most " + humanSize(r.read_back.bytes) +
+                   "this disk first, and downloaded once where that proves nothing: at most " + units::sizeText(r.read_back.bytes) +
                    " per bucket" + (r.read_back_cost ? ", about " + *r.read_back_cost + " " + r.currency + " at list prices"
                                                      : std::string(", price not known")) + "\n";
     } else {

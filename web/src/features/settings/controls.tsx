@@ -97,7 +97,7 @@ export const isDecimal = (value: string) => /^\d+(\.\d{1,8})?$/.test(value.trim(
 
 type Unit = { label: string; factor: number }
 
-// A quantity stored in a base unit (bytes, seconds, …) and edited in the largest unit that divides it evenly.
+// A quantity stored in a base unit (seconds, …) and edited in the largest unit that divides it evenly. Sizes: SizeInput.
 export const ScaledInput = ({
   id,
   value,
@@ -156,11 +156,6 @@ export const ScaledInput = ({
   )
 }
 
-export const BYTE_UNITS: Unit[] = [
-  { label: 'MB', factor: 1024 ** 2 },
-  { label: 'GB', factor: 1024 ** 3 },
-  { label: 'TB', factor: 1024 ** 4 },
-]
 export const SECOND_UNITS: Unit[] = [
   { label: 'seconds', factor: 1 },
   { label: 'minutes', factor: 60 },

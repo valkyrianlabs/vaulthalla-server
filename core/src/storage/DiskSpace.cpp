@@ -1,7 +1,7 @@
 #include "storage/DiskSpace.hpp"
 
 #include "config/Registry.hpp"
-#include "fs/ops/file.hpp"
+#include "units/Size.hpp"
 
 #include <paths.h>
 
@@ -92,7 +92,7 @@ bool fitsStaged(const uintmax_t bytes) {
 
 std::string whyFull(const Space& space) {
     return fmt::format("this server's disk has {} free, and keeps {} free (disk.keep_free)",
-                       vh::fs::ops::bytesToSize(space.free), vh::fs::ops::bytesToSize(space.kept));
+                       units::sizeText(space.free), units::sizeText(space.kept));
 }
 
 Full::Full(const Space& space)

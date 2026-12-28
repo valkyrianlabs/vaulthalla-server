@@ -1,7 +1,10 @@
 #include "storage/s3/pricing/PriceBotModels.hpp"
 
+#include <algorithm>
+#include <array>
 #include <nlohmann/json.hpp>
 #include <stdexcept>
+#include <string_view>
 
 namespace vh::storage::s3::pricing {
 namespace {
@@ -10,6 +13,37 @@ std::string optionalStringField(const nlohmann::json& payload, const char* key) 
     const auto it = payload.find(key);
     if (it == payload.end() || !it->is_string()) return {};
     return it->get<std::string>();
+}
+
+// What a provider's GB is, from its own documentation (read 2026-12-28):
+//   AWS S3               2^30: "(1 GB / 1,073,741,824 bytes)", https://aws.amazon.com/s3/faqs/
+//   Wasabi               2^30, 1 TB is 2^40: https://docs.wasabi.com/docs/does-wasabi-use-base-2-or-base-10-in-billing-calculations
+//   DigitalOcean Spaces  2^30: https://docs.digitalocean.com/products/spaces/details/pricing/
+//   Storj                10^9, 1 TB is 1,000 GB: https://storj.dev/dcs/pricing/simplified
+//   Backblaze B2 and Cloudflare R2 don't say. They stay at 10^9, which never estimates too little.
+// The catalog says gib for DigitalOcean and gb or tb for all others, so the first two are put right here. It stays right when
+// the catalog says gib or tib for them itself.
+constexpr std::array<std::string_view, 2> kBinaryBillers{"aws-s3", "wasabi"};
+
+void billInBinary(nlohmann::json& unit) {
+    if (!unit.is_string()) return;
+    const auto name = unit.get<std::string>();
+    if (name == "gb" || name == "gb_month" || name == "tb" || name == "tb_month") unit = name.substr(0, 1) + "i" + name.substr(1);
+}
+
+void billInBinary(nlohmann::json& profile, const std::string& provider) {
+    if (!std::ranges::contains(kBinaryBillers, provider)) return;
+    const auto meters = profile.find("meters");
+    if (meters == profile.end() || !meters->is_object()) return;
+    for (auto& meter : *meters) {
+        if (!meter.is_object()) continue;
+        for (const auto* key : {"billing_unit", "free_tier_unit"})
+            if (const auto it = meter.find(key); it != meter.end()) billInBinary(*it);
+        const auto tiers = meter.find("tiers");
+        if (tiers == meter.end() || !tiers->is_array()) continue;
+        for (auto& tier : *tiers)
+            if (tier.is_object() && tier.contains("rate_unit")) billInBinary(tier["rate_unit"]);
+    }
 }
 
 } // namespace
@@ -45,6 +79,7 @@ RatingProfile RatingProfile::parse(const nlohmann::json& payload) {
 
     if (payload.contains("provider") && payload.at("provider").is_object())
         profile.provider_id = payload.at("provider").value("id", "");
+    if (profile.raw.is_object()) billInBinary(profile.raw, profile.provider_id);
 
     if (payload.contains("scope") && payload.at("scope").is_object()) {
         const auto& scope = payload.at("scope");

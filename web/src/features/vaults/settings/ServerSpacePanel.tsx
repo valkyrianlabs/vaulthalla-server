@@ -7,14 +7,14 @@ import { useCan } from '@/lib/permissions'
 import { formatBytes, formatDateTime, formatRelative } from '@/lib/format'
 import { isWsError } from '@/lib/ws/errors'
 import { Button } from '@/components/ui/Button'
-import { Field, Input, Select } from '@/components/ui/Field'
+import { Field, Select } from '@/components/ui/Field'
+import { SizeInput } from '@/components/ui/SizeInput'
 import { Panel } from '@/components/ui/Panel'
 import { Spinner } from '@/components/ui/Spinner'
 import { Meter } from '@/components/ui/Stat'
 import { InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { JobProgress, Stays, useLocalJob } from '@/features/files/server/JobProgress'
-import { quotaBytes, quotaDefaults, type QuotaUnit } from '@/features/vaults/fields'
 import { withConfirmation } from '@/features/credentials/upstream/hooks'
 import { VAULT_EDIT } from '@/features/vaults/hooks'
 import type { VaultDetail } from '@/features/vaults/model'
@@ -171,19 +171,11 @@ const Hybrid = ({ vault, hybrid, canEdit }: { vault: VaultDetail; hybrid: NonNul
 
 const Limit = ({ vault, status, canEdit }: { vault: VaultDetail; status: LocalStatus; canEdit: boolean }) => {
   const ids = useId()
-  const initial = quotaDefaults(status.limit_bytes)
-  const [amount, setAmount] = useState(initial.quota_amount)
-  const [unit, setUnit] = useState<QuotaUnit>(initial.quota_unit)
+  const [bytes, setBytes] = useState(status.limit_bytes)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
-  const { quota_amount, quota_unit } = initial
-  useEffect(() => {
-    setAmount(quota_amount)
-    setUnit(quota_unit)
-  }, [quota_amount, quota_unit])
-
-  const bytes = quotaBytes({ quota_amount: amount, quota_unit: unit })
-  const changed = amount.trim() !== quota_amount || (Boolean(amount.trim()) && unit !== quota_unit)
+  useEffect(() => setBytes(status.limit_bytes), [status.limit_bytes])
+  const changed = bytes !== status.limit_bytes
 
   const save = async (limit: number | null) => {
     setBusy(true)
@@ -212,23 +204,16 @@ const Limit = ({ vault, status, canEdit }: { vault: VaultDetail; status: LocalSt
         label="Limit"
         htmlFor={`${ids}-limit`}
         hint="The most this vault may take on this server’s disk. Above it, the files that weren’t opened for the longest time leave the disk. Kept files never do.">
-        <div className="flex flex-wrap items-center gap-2">
-          <Input
+        <div className="flex flex-wrap items-start gap-2">
+          <SizeInput
             id={`${ids}-limit`}
-            inputMode="decimal"
+            className="w-60"
+            unitLabel="Limit unit"
             placeholder="No limit"
             disabled={!canEdit || busy}
-            className="tabular w-32"
-            value={amount}
-            onChange={e => setAmount(e.target.value)}
+            value={bytes}
+            onChange={setBytes}
           />
-          <div className="w-24 shrink-0">
-            <Select aria-label="Limit unit" disabled={!canEdit || busy} value={unit} onChange={e => setUnit(e.target.value as QuotaUnit)}>
-              <option value="MiB">MiB</option>
-              <option value="GiB">GiB</option>
-              <option value="TiB">TiB</option>
-            </Select>
-          </div>
           {canEdit ?
             <Button type="submit" variant="primary" disabled={!changed} loading={busy}>
               {status.limit_bytes === null ? 'Set limit' : 'Change limit'}

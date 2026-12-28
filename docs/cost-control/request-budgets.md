@@ -40,12 +40,15 @@ vh vault sync set <vault> --s3-budget-preset unlimited
 ```
 
 ::docs-table[Request budget presets]{kind="generic"}
-| Preset | Use for |
-| --- | --- |
-| `conservative` | Unknown buckets, exploratory imports, or first sync tests. |
-| `balanced` | Normal small-to-medium vaults. |
-| `bulk` | Planned high-volume imports or maintenance windows. |
-| `unlimited` | Controlled one-off work where cost is bounded outside Vaulthalla. |
+| Preset | Downloads per sync | Use for |
+| --- | --- | --- |
+| `conservative` | 1 GB | Unknown buckets, exploratory imports, or first sync tests. |
+| `balanced` | 10 GB | Normal small-to-medium vaults. |
+| `bulk` | 100 GB | Planned high-volume imports or maintenance windows. |
+| `unlimited` | No limit | Controlled one-off work where cost is bounded outside Vaulthalla. |
+
+A vault that got its preset before sizes counted in 1000 keeps the limit it has, to the byte: `balanced` is then 10.7 GB. Choosing the preset
+again sets it to 10 GB.
 
 ## Custom Limits
 
@@ -59,7 +62,7 @@ vh vault sync set archive \
   --s3-budget-put 1000 \
   --s3-budget-copy 100 \
   --s3-budget-delete 1000 \
-  --s3-budget-download-bytes 10G
+  --s3-budget-download-bytes 10GB
 ```
 
 Clear a specific field with values such as `unlimited`, `none`, or `null`:
@@ -79,7 +82,7 @@ vh vault sync set archive --s3-budget-get unlimited
 | `--s3-budget-put` | Single-request uploads and manifest writes during a sync pass. |
 | `--s3-budget-copy` | Provider-side object copy operations. |
 | `--s3-budget-delete` | Remote delete operations. |
-| `--s3-budget-download-bytes` | Body download traffic. |
+| `--s3-budget-download-bytes` | What a sync pass may download: a size such as `10GB`, or a number of bytes. |
 
 Each multipart sync upload gets a limit based on its size. The limit covers starting the upload, writing each part, completing the object, and the retries: six, and one more for every 100 parts. Sync includes those requests in its usage totals, failed ones too, and accounts for the retries when checking a monetary budget.
 

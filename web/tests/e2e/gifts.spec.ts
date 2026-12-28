@@ -4,7 +4,7 @@ import { NOW, reply, scriptWs, type Answer, type Frame } from './helpers/scripte
 // Packages (design/sharing/packages.md; "gifts" in the console), against scripted answers of package.* and fs.search:
 // picking, wrapping up, the list, and the recipient's page. Needs no daemon (VAULTHALLA_E2E_OFFLINE=1).
 
-const GB = 2 ** 30
+const GB = 1e9
 const TOKEN = 'vhs_5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10_abcdefghjkmnpqrstvwxyz'
 const ODD = 'Oma’s “film” #1 – 100% & more + 🎄.mkv'
 

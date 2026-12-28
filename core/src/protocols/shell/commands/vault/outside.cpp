@@ -8,9 +8,9 @@
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "db/encoding/timestamp.hpp"
-#include "fs/ops/file.hpp"
 #include "ops/Outside.hpp"
 #include "CommandUsage.hpp"
+#include "units/Size.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -30,7 +30,7 @@ namespace vh::protocols::shell::commands::outside_cli {
 namespace op = vh::ops::outside;
 
 std::string count(const uint64_t n, const char* unit = "file") { return fmt::format("{} {}{}", n, unit, n == 1 ? "" : "s"); }
-std::string size(const uint64_t bytes) { return vh::fs::ops::bytesToSize(bytes); }
+std::string size(const uint64_t bytes) { return units::sizeText(bytes); }
 
 uint64_t idFrom(const std::string& text, const char* what) {
     uint64_t id = 0;

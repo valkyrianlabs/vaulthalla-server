@@ -9,7 +9,6 @@
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Config.hpp"
@@ -32,6 +31,7 @@
 #include "trash/Purge.hpp"
 #include "trash/Restore.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "vault/Content.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -62,7 +62,7 @@ namespace pricing = vh::storage::s3::pricing;
 
 constexpr int64_t kDay = 24 * 3600;
 
-std::string size(const uint64_t bytes) { return vh::fs::ops::bytesToSize(bytes); }
+std::string size(const uint64_t bytes) { return units::sizeText(bytes); }
 std::string filesText(const uint64_t n) { return fmt::format("{} file{}", n, n == 1 ? "" : "s"); }
 
 EnginePtr engineFor(const Actor& actor, const uint32_t vaultId) {
@@ -335,7 +335,7 @@ Keep setMaxBytes(const Actor& actor, const uint32_t vaultId, const std::optional
     const auto engine = d::engineFor(actor, vaultId);
     if (!d::may(actor, vaultId, d::ConfigPerm::Edit)) throw Denied("you do not have permission to change this vault's settings");
     vh::mirror::access::refuseIfHeld(vaultId, "trash.keep.set");
-    if (bytes && (*bytes < (1ULL << 20) || *bytes > (1ULL << 53)))
+    if (bytes && (*bytes < units::kMB || *bytes > (1ULL << 53)))
         throw Invalid("a vault's trash can be limited to 1 MB or more. To have no trash, turn it off");
     auto setting = d::Q::setting(vaultId);
     if (bytes && vh::trash::overLimit(vaultId, *bytes) && (!setting.max_bytes || *bytes < *setting.max_bytes)) {
@@ -620,7 +620,7 @@ EmptyReport empty(const Actor& actor, const uint32_t vaultId, const EmptyAsk& as
         throw NeedsConfirmation(EMPTY_CONFIRM,
                                 (rows.size() == 1 ? "Delete " + rows.front()->path.generic_string() + " for good"
                                                   : fmt::format("Delete {} files ({}) for good", rows.size(),
-                                                                vh::fs::ops::bytesToSize(total))) +
+                                                                units::sizeText(total))) +
                                     ", here and in the vault's buckets? They can't be brought back from the trash after that." +
                                     d::earlyDeletion(*engine, rows));
     auth::stepup::require(auth::stepup::Family::DataDestroy, "trash.empty:" + std::to_string(vaultId));

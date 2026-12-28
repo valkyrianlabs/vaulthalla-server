@@ -1,4 +1,5 @@
 #include "recovery/cost/Estimator.hpp"
+#include "units/Size.hpp"
 
 #include <boost/multiprecision/cpp_dec_float.hpp>
 #include <nlohmann/json.hpp>
@@ -49,6 +50,8 @@ std::string costDecText(const CostDec& v, const int digits = 6) {
     return text;
 }
 
+std::string costDecSize(const CostDec& v) { return units::sizeText(v > 0 ? static_cast<uint64_t>(v + CostDec{"0.5"}) : 0); }
+
 uint64_t costToU64(const CostDec& v) {
     if (v <= kCostZero) return 0;
     using boost::multiprecision::floor;
@@ -79,7 +82,7 @@ std::optional<std::string> costJsonString(const nlohmann::json& obj, const char*
 struct CostRates {
     std::string currency;
     CostDec storage_byte_month{"0"};       // per byte-month, first volume tier
-    std::string storage_rate_text;         // as the profile states it, e.g. "0.023 per gb_month"
+    std::string storage_rate_text;         // as the profile states it, e.g. "0.023 USD per GiB and month"
     std::optional<CostDec> egress_per_gb, retrieval_per_gb;
     std::optional<CostDec> get_request, put_request, copy_request, head_request;
     unsigned int min_days{0};
@@ -195,7 +198,9 @@ std::optional<CostRates> costRatesFrom(const storage::s3::pricing::RatingProfile
         reason = "the price profile's storage rate unit '" + unit + "' is not one Vaulthalla prices";
         return std::nullopt;
     }
-    r.storage_rate_text = costDecText(rate, 10) + " " + r.currency + " per " + unit;
+    // As on the provider's price list, with what its GB is.
+    r.storage_rate_text = costDecText(rate, 10) + " " + r.currency + " per " +
+                          (unit == "gb_month" ? "GB" : unit == "gib_month" ? "GiB" : unit == "tb_month" ? "TB" : "TiB") + " and month";
 
     r.egress_per_gb = costPerGb(costMeterOfType(raw, "egress_bytes"));
     r.retrieval_per_gb = costPerGb(costMeterOfType(raw, "retrieval_bytes"));
@@ -437,14 +442,14 @@ CostReport estimate(const Inputs& in) {
         out.assumptions.push_back({.kind = "observed",
                                    .text = "Measured over " + std::to_string(days) + " UTC day(s) (" + first.value_or("") +
                                            " to " + last.value_or("") + "): " +
-                                           costDecText(total / daysDec, 0) + " bytes/day overwritten or deleted, " +
+                                           costDecSize(total / daysDec) + " a day overwritten or deleted, " +
                                            costDecText(CostDec(rewrites) / daysDec, 2) + " metadata rewrites/day, " +
                                            costDecText(CostDec(sum.deleted_objects) / daysDec, 2) + " deletes/day, " +
                                            costDecText(CostDec(manifestPuts) / daysDec, 2) + " index manifest publishes/day."});
         if (rewrites > 0)
             out.assumptions.push_back({.kind = "observed",
                                        .text = "Each metadata rewrite keeps a full noncurrent copy, sized at the average "
-                                               "current object (" + costDecText(avgObject, 0) + " bytes)."});
+                                               "current object (" + costDecSize(avgObject) + ")."});
     } else {
         range.basis = "illustrative";
         range.ranged = true;
@@ -461,8 +466,8 @@ CostReport estimate(const Inputs& in) {
         range.high = make(kIllustrativeHigh);
         out.assumptions.push_back({.kind = "illustrative",
                                    .text = "Nothing measured yet: 1 %, 5 % and 20 % of the current " +
-                                           std::to_string(in.current_bytes) +
-                                           " bytes rewritten per month (low, expected, high), no deletes, and " +
+                                           units::sizeText(in.current_bytes) +
+                                           " rewritten per month (low, expected, high), no deletes, and " +
                                            std::to_string(kIllustrativeManifestPublishesPerDay) +
                                            " index manifest publishes per day."});
     }
@@ -483,21 +488,21 @@ CostReport estimate(const Inputs& in) {
                                                std::to_string(rates->min_days) + " days."});
         if (rates->min_size > 0)
             out.assumptions.push_back({.kind = "provider_rule",
-                                       .text = "Minimum billable object size " + std::to_string(rates->min_size) +
-                                               " bytes per version."});
+                                       .text = "Minimum billable object size " + units::sizeText(rates->min_size) +
+                                               " per version."});
         out.assumptions.push_back({.kind = "provider_rule",
                                    .text = "Delete markers bill as their key name's bytes and stay until removed: they "
                                            "accumulate."});
         out.assumptions.push_back({.kind = "observed",
-                                   .text = "Average key name: " + costDecText(shape.key_bytes, 0) + " bytes."});
+                                   .text = "Average key name: " + costDecSize(shape.key_bytes) + "."});
         out.assumptions.push_back({.kind = "provider_rule",
                                    .text = "Versioning adds no request charges for writes; lifecycle expirations and "
                                            "DELETE requests are free."});
     }
     out.assumptions.push_back({.kind = "illustrative",
                                .text = "The index manifest (.vaulthalla/index-v1.json, about " +
-                                       costDecText(shape.manifest_bytes, 0) +
-                                       " bytes) is republished every sync pass; Vaulthalla's lifecycle rule expires its "
+                                       costDecSize(shape.manifest_bytes) +
+                                       ") is republished every sync pass; Vaulthalla's lifecycle rule expires its "
                                        "old versions after 1 day (billed about 2 days each)."});
     out.assumptions.push_back({.kind = "illustrative",
                                .text = "1 month = 730 hours (365/12 days); 12 months = 365 days."});
@@ -562,7 +567,7 @@ CostReport estimate(const Inputs& in) {
             sc.notes.push_back("shorter than the storage class's " + std::to_string(rates->min_days) +
                                "-day minimum: each version still bills " + std::to_string(rates->min_days) + " days");
         if (rates && rates->min_size > 0)
-            sc.notes.push_back("each version bills at least " + std::to_string(rates->min_size) + " bytes");
+            sc.notes.push_back("each version bills at least " + units::sizeText(rates->min_size));
         out.scenarios.push_back(std::move(sc));
     }
 
@@ -633,7 +638,7 @@ CostReport estimate(const Inputs& in) {
                 if (in.history.versions > 0 && in.history.bytes > 0)
                     avgVersion = CostDec(in.history.bytes) / CostDec(in.history.versions);
                 perObject += *rates->retrieval_per_gb * avgVersion / kCostGb;
-                why += " + retrieval of an average version (" + costDecText(avgVersion, 0) + " bytes)";
+                why += " + retrieval of an average version (" + costDecSize(avgVersion) + ")";
             }
             out.recovery_per_object.expected = costMoney(rates, perObject);
             out.recovery_per_object.reason = why;

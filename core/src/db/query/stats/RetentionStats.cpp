@@ -64,7 +64,7 @@ void applyRetentionStatsConfig(RetentionModel& stats) {
     stats.syncEventMaxEntries = config.sync.event_audit_max_entries;
     stats.auditLogRetentionDays = static_cast<std::uint64_t>(config.auditing.trail.retention_days.count());
     stats.cacheExpiryDays = config.caching.thumbnails.expiry_days;
-    stats.cacheMaxSizeBytes = static_cast<std::uint64_t>(config.caching.max_size_mb) * 1024ull * 1024ull;
+    stats.cacheMaxSizeBytes = config.caching.max_size_bytes;
 }
 
 pqxx::params retentionStatsQueryParams(const RetentionModel& stats) {

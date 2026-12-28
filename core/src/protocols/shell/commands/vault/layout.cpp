@@ -6,9 +6,9 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "CommandUsage.hpp"
 
-#include "fs/ops/file.hpp"
 #include "ops/Error.hpp"
 #include "ops/VaultLayout.hpp"
+#include "units/Size.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
@@ -74,7 +74,7 @@ std::string statusText(const vlops::Status& s) {
         const auto e = lm::estimateFromJson(*m.estimate);
         out += fmt::format("  estimate:      {} LIST, {} HEAD, {} GET, {} PUT, {} DELETE; {} down, {} up{}\n",
                            e.list_requests, e.head_requests, e.get_requests, e.put_requests, e.delete_requests,
-                           vh::fs::ops::bytesToSize(e.download_bytes), vh::fs::ops::bytesToSize(e.upload_bytes),
+                           units::sizeText(e.download_bytes), units::sizeText(e.upload_bytes),
                            e.estimated_cost ? " (" + *e.estimated_cost + ")" : std::string(" (unpriced)"));
     }
     if (m.last_error) out += "  last error:    " + *m.last_error + "\n";
@@ -92,11 +92,11 @@ std::string cleanupText(const vlops::CleanupAnswer& a, const std::string& vaultN
     if (a.started)
         out += fmt::format("Cleanup confirmed: {} legacy version(s) and marker(s) ({}) are deleted by version id in the "
                            "background. vh vault migrate-layout {} --status follows it.\n",
-                           p.deletable, vh::fs::ops::bytesToSize(p.deletable_bytes), vaultName);
+                           p.deletable, units::sizeText(p.deletable_bytes), vaultName);
     else
         out += fmt::format("Dry run (nothing deleted): {} legacy version(s) and marker(s), {}, would be deleted by "
                            "version id; {} stay.\n",
-                           p.deletable, vh::fs::ops::bytesToSize(p.deletable_bytes), p.kept.size());
+                           p.deletable, units::sizeText(p.deletable_bytes), p.kept.size());
     if (p.oldest) out += fmt::format("  oldest {}, newest {}\n", when(p.oldest), when(p.newest));
     if (a.cleanup_after) out += fmt::format("  allowed from {}\n", when(a.cleanup_after));
     if (!p.kept.empty()) {

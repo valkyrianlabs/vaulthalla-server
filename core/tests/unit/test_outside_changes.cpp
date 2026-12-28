@@ -120,10 +120,10 @@ protected:
         c.vaults.smart_versioning.limit_gb = gigabytes;
         config::Registry::save(c);
     }
-    static constexpr double kKilobyte = 1.0 / (1 << 20);
+    static constexpr double kKilobyte = 1024 / 1e9;   // of limit_gb
     static std::string kilobytes(const std::size_t n, const char c = 'x') { return std::string(n << 10, c); }
     // Of a disk of 100 GB (disk()), what is always kept free, and below what it is low.
-    static constexpr uint64_t kReserve = 5ULL << 30, kLow = 10ULL << 30;
+    static constexpr uint64_t kReserve = 5'000'000'000, kLow = 10ULL << 30;
     static uint32_t keptOf(const Vault& v, const std::string& path) {
         for (const auto& e : Changes::openEvents(v.id()))
             for (const auto& r : Changes::openChanges(e.id))
@@ -263,6 +263,7 @@ TEST_F(OutsideChangesTest, AnEncryptedBucketsVersionIsKeptAsItIsSealed) {
         const auto made = test_support::versioned::makeCloudVault(superUser, "os", test_support::versioned::Versioning::Enabled, false,
                                                                   Strategy::Mirror);
         ASSERT_TRUE(made.engine->s3Vault()->encrypt_upstream);
+        made.engine->remote_policy()->conflict_policy = Setting::Auto;   // not what an earlier suite left as the default
         made.bucket->md5Etags = true;
         const Vault v{.engine = made.engine, .bucket = made.bucket};
         v.write("/a.txt", "first");
@@ -577,7 +578,7 @@ TEST_F(OutsideChangesTest, WhatADecisionLetsGoPushesNothingOutOfTheTrash) {
     v.outside("/b.bin", "theirs");
     v.sync();
     EXPECT_FALSE(v.event().trash_room_bytes) << "all of it fits";
-    server("24h", "2MB");
+    server("24h", "2MiB");
     const auto e = v.event();
     ASSERT_TRUE(e.trash_room_bytes);
     EXPECT_GT(*e.trash_room_bytes, 1000u << 10);

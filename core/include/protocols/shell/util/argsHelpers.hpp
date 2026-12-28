@@ -63,7 +63,6 @@ namespace vh::protocols::shell {
 
     std::optional<unsigned int> parseUInt(const std::string &sv);
 
-    uintmax_t parseSize(const std::string &s);
 
     [[nodiscard]] bool hasFlag(const CommandCall &c, const std::string &key);
 

@@ -501,10 +501,10 @@ TEST_F(PreviewConfigTest, MissingSectionKeepsEveryDefault) {
     EXPECT_EQ(p.derive.helper_dir, fs::path("/usr/lib/vaulthalla/helpers"));
     EXPECT_EQ(p.derive.max_concurrency, 2u);
     EXPECT_EQ(p.derive.max_queue, 64u);
-    EXPECT_EQ(p.derive.max_ram_mb, 2048u);
+    EXPECT_EQ(p.derive.max_ram_bytes, 2 * units::kGiB);
     EXPECT_EQ(p.derive.max_cpu_seconds, 300u);
     EXPECT_EQ(p.derive.wall_timeout_seconds, 600u);
-    EXPECT_EQ(p.derive.max_output_mb, 512u);
+    EXPECT_EQ(p.derive.max_output_bytes, 512 * units::kMiB);
     EXPECT_EQ(p.derive.failure_ttl_hours, 24u);
     EXPECT_EQ(p.text.max_edit_bytes, 2u * 1024u * 1024u);
     EXPECT_EQ(p.max_render_pixels, 64'000'000u);
@@ -525,7 +525,7 @@ TEST_F(PreviewConfigTest, PartialSectionOverridesOnlyTheGivenKeys) {
     EXPECT_EQ(p.media.remote, config::PreviewRemoteMode::Hydrate);
     EXPECT_EQ(p.media.hwaccel, config::PreviewHwaccel::Vaapi);
     EXPECT_EQ(p.derive.helper_dir, fs::path("/opt/vh/helpers"));
-    EXPECT_EQ(p.derive.max_ram_mb, 4096u);
+    EXPECT_EQ(p.derive.max_ram_bytes, 4 * units::kGiB);
     EXPECT_EQ(p.derive.max_concurrency, 1u);   // clamped
     EXPECT_EQ(p.derive.max_queue, 64u);
     EXPECT_EQ(p.text.max_edit_bytes, 2u * 1024u * 1024u);
@@ -551,7 +551,7 @@ TEST_F(PreviewConfigTest, ShippedDefaultConfigLoadsWithDefaults) {
     const auto shipped = fs::path(VH_TEST_ASSETS_DIR).parent_path().parent_path() / "deploy/config/config.yaml";
     const auto cfg = config::loadConfig(shipped.string());
     EXPECT_EQ(cfg.preview.derive.helper_dir, fs::path("/usr/lib/vaulthalla/helpers"));
-    EXPECT_EQ(cfg.preview.derive.max_output_mb, 512u);
+    EXPECT_EQ(cfg.preview.derive.max_output_bytes, 512 * units::kMiB);
 }
 
 TEST_F(PreviewConfigTest, ShippedCommentedDefaultsMatchTheBuiltInDefaults) {
@@ -573,10 +573,10 @@ TEST_F(PreviewConfigTest, ShippedCommentedDefaultsMatchTheBuiltInDefaults) {
 
 TEST_F(PreviewConfigTest, JsonRoundTripAndLimitsFromConfig) {
     config::Config cfg;
-    cfg.preview.derive.max_ram_mb = 1024;
+    cfg.preview.derive.max_ram_bytes = units::kGiB;
     cfg.preview.derive.max_cpu_seconds = 42;
     cfg.preview.derive.wall_timeout_seconds = 7;
-    cfg.preview.derive.max_output_mb = 3;
+    cfg.preview.derive.max_output_bytes = 3 * units::kMB;
     cfg.preview.media.remote = config::PreviewRemoteMode::Off;
     nlohmann::json j = cfg.preview;
     config::PreviewConfig back;
@@ -593,7 +593,7 @@ TEST_F(PreviewConfigTest, JsonRoundTripAndLimitsFromConfig) {
     EXPECT_EQ(limits.maxAddressSpaceBytes, 1024ull << 20);
     EXPECT_EQ(limits.maxCpuSeconds, 42u);
     EXPECT_EQ(limits.wallTimeout, std::chrono::seconds(7));
-    EXPECT_EQ(limits.maxOutputBytes, 3ull << 20);
+    EXPECT_EQ(limits.maxOutputBytes, 3 * units::kMB);
 }
 
 }

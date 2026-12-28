@@ -9,7 +9,7 @@ import { NOW, OFFLINE, scriptWs, type Answer, type Frame } from './helpers/scrip
 
 test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1')
 
-const GB = 1024 ** 3
+const GB = 1e9
 const iso = (secondsAgo: number) => new Date((NOW - secondsAgo) * 1000).toISOString()
 
 const shot = async (page: Page, name: string) => {
@@ -130,7 +130,7 @@ test('what was not taken over is listed with its reason, and what never was in t
     },
   }))
   const panel = page.getByTestId('bucket-status')
-  await expect(panel).toContainText('212 files (4.00 GB) were never sent to the bucket. They are being uploaded now.')
+  await expect(panel).toContainText('212 files (4 GB) were never sent to the bucket. They are being uploaded now.')
   await expect(panel).toContainText('2 files changed here and in the bucket, and wait for you.')
   await expect(panel.getByRole('link', { name: 'Decide' })).toHaveAttribute('href', '/sync-conflicts')
   await expect(panel).toContainText('Not taken over from the bucket: 4')

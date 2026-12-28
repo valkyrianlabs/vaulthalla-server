@@ -687,15 +687,15 @@ TEST_F(LocalSpaceTest, ALimitIsForVaultsThatCanFree) {
     const auto f = two();
     const auto update = [&](const std::string& limit) { return cli("vault update " + f.id() + " --local-limit " + limit); };
     ASSERT_EQ(update("700G").first, 0);
-    EXPECT_EQ(Settings::limit(f.vault), 700ull << 30);
+    EXPECT_EQ(Settings::limit(f.vault), 700'000'000'000ull);
     EXPECT_EQ(audited("vault.local_limit.set", f), 1u);
     const auto shown = WsVaults::get({{"id", f.vault}}, test::parity::ws(superUser)).at("vault");
-    EXPECT_EQ(shown.at("local_limit_bytes"), 700ull << 30);
+    EXPECT_EQ(shown.at("local_limit_bytes"), 700'000'000'000ull);
     EXPECT_NE(cli("vault info " + f.id()).second.find("Local Limit"), std::string::npos);
     EXPECT_NE(update("0").first, 0);
     EXPECT_NE(update("much").first, 0);
     (void)WsVaults::update({{"id", f.vault}, {"description", "x"}}, test::parity::ws(superUser));
-    EXPECT_EQ(Settings::limit(f.vault), 700ull << 30) << "absent changes nothing";
+    EXPECT_EQ(Settings::limit(f.vault), 700'000'000'000ull) << "absent changes nothing";
     (void)WsVaults::update({{"id", f.vault}, {"local_limit_bytes", nullptr}}, test::parity::ws(superUser));
     EXPECT_FALSE(Settings::limit(f.vault));
     strategy(f, "mirror");

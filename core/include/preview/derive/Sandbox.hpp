@@ -23,7 +23,7 @@ struct Limits {
     uint64_t maxThreads = 64;
 };
 
-// preview.derive.{max_ram_mb, max_cpu_seconds, wall_timeout_seconds, max_output_mb}.
+// preview.derive.{max_ram, max_cpu_seconds, wall_timeout_seconds, max_output}.
 [[nodiscard]] Limits limitsFromConfig();
 
 }

@@ -15,6 +15,7 @@
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
 #include "sync/ConflictResolver.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/Content.hpp"
@@ -40,20 +41,6 @@ using Decision = conflicts::Decision;
 
 constexpr uint64_t kDiffMaxBytes = 256 * 1024;
 constexpr std::size_t kDiffMaxLines = 2000;
-
-std::string humanBytes(const uint64_t bytes) {
-    static constexpr const char* units[] = {"B", "KiB", "MiB", "GiB", "TiB"};
-    double value = static_cast<double>(bytes);
-    std::size_t unit = 0;
-    while (value >= 1024.0 && unit + 1 < std::size(units)) {
-        value /= 1024.0;
-        ++unit;
-    }
-    std::ostringstream out;
-    if (unit == 0) out << bytes << " B";
-    else out << std::fixed << std::setprecision(1) << value << ' ' << units[unit];
-    return out.str();
-}
 
 std::string when(const std::optional<std::time_t>& t) {
     return t && *t ? db::encoding::timestampToString(*t) : std::string{"-"};
@@ -125,8 +112,8 @@ std::string renderList(const std::vector<conflicts::ConflictView>& list) {
         for (const auto* v : items) {
             const auto& r = v->record;
             table.add_row({std::to_string(r.id), r.path,
-                           humanBytes(r.local.size_bytes) + ", " + when(r.local.modified_at),
-                           humanBytes(r.remote.size_bytes) + ", " + when(r.remote.modified_at), reasonsText(*v),
+                           units::sizeText(r.local.size_bytes) + ", " + when(r.local.modified_at),
+                           units::sizeText(r.remote.size_bytes) + ", " + when(r.remote.modified_at), reasonsText(*v),
                            v->can_overwrite ? "yes" : "no"});
         }
         out << table.render() << "\n";
@@ -161,7 +148,7 @@ std::string sideBySide(const conflicts::ConflictView& v) {
         {"Local (this host)", Align::Left, 8, 44, false, true},
         {"Remote (bucket)", Align::Left, 8, 44, false, true}
     });
-    table.add_row({"Size", humanBytes(r.local.size_bytes), humanBytes(r.remote.size_bytes)});
+    table.add_row({"Size", units::sizeText(r.local.size_bytes), units::sizeText(r.remote.size_bytes)});
     table.add_row({"Modified", when(r.local.modified_at), when(r.remote.modified_at)});
     table.add_row({"Hash", shortHash(r.local.content_hash), shortHash(r.remote.content_hash)});
     table.add_row({"Type", r.local.mime_type.value_or("-"), r.remote.mime_type.value_or("-")});
@@ -223,7 +210,7 @@ std::string lineDiff(const std::vector<std::string>& a, const std::vector<std::s
 std::string diffFor(const CommandCall& call, const conflicts::ConflictView& v) {
     const auto& r = v.record;
     if (r.local.size_bytes > kDiffMaxBytes || r.remote.size_bytes > vh::vault::content::newSealedSize(kDiffMaxBytes))
-        return "Too large for a text diff (limit " + humanBytes(kDiffMaxBytes) + " per side).\n";
+        return "Too large for a text diff (limit " + units::sizeText(kDiffMaxBytes) + " per side).\n";
     const auto target = conflicts::previewTarget(call.user, r.id);
     std::vector<uint8_t> localBytes;
     {
@@ -306,7 +293,7 @@ CommandResult interactive(const CommandCall& call, const std::optional<uint32_t>
                 numbered.push_back(v);
                 if (v->can_overwrite) resolvable.push_back(v->record.id);
                 out << "  " << numbered.size() << ") #" << v->record.id << "  " << v->record.path << "  local "
-                    << humanBytes(v->record.local.size_bytes) << " / remote " << humanBytes(v->record.remote.size_bytes)
+                    << units::sizeText(v->record.local.size_bytes) << " / remote " << units::sizeText(v->record.remote.size_bytes)
                     << (v->can_overwrite ? "" : "  (no Overwrite)") << "\n";
             }
             vaults.emplace_back(vault.first, std::move(resolvable));

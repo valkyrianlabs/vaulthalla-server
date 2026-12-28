@@ -12,7 +12,7 @@ import { errorText, isAbort } from '@/features/files/preview/http'
 import type { FsSource } from '@/features/files/source'
 
 // Paging through a folder must not download one film after the other: more than this is asked for.
-const WITHOUT_ASKING = 100 * 1024 * 1024
+const WITHOUT_ASKING = 100_000_000
 
 // In the place of the preview while the server gets the file from a bucket.
 const GetFirst = ({ source, entry, onReady }: { source: FsSource; entry: Entry; onReady: () => void }) => {

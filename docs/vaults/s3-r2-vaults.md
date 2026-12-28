@@ -672,7 +672,7 @@ A file that is kept but was freed earlier, for example moved into a kept folder,
 ### A Limit For This Server's Disk
 
 ```bash
-vh vault update finance --local-limit 700G
+vh vault update finance --local-limit 700GB
 vh vault update finance --local-limit off
 ```
 
@@ -818,8 +818,8 @@ vh fs restore tapes /1987
 
 ```text
 /1987:
-  archived in DEEP_ARCHIVE: 12 files (48.2 GiB)
-A restore would send 12 requests now and retrieve 48.2 GiB in total with the standard retrieval tier.
+  archived in DEEP_ARCHIVE: 12 files (48.2 GB)
+A restore would send 12 requests now and retrieve 48.2 GB in total with the standard retrieval tier.
   DEEP_ARCHIVE files are readable after up to 12 hours, for 7 days.
 The provider bills each request, the data retrieved and, until it expires, the readable copy at the S3 Standard rate.
 The cost is unknown: Vaulthalla has no prices for restores.

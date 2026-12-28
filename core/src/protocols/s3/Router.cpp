@@ -18,6 +18,7 @@
 #include "storage/s3/pricing/GatewayPriceEstimate.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
+#include "units/Size.hpp"
 
 #include <boost/multiprecision/cpp_dec_float.hpp>
 #include <boost/uuid/random_generator.hpp>
@@ -669,9 +670,7 @@ Decimal requestCost(const uint64_t count, const std::string& unitCost) {
 }
 
 Decimal byteGbCost(const uint64_t bytes, const std::string& gbCost) {
-    if (bytes == 0) return Decimal("0");
-    constexpr uint64_t gib = 1024ull * 1024ull * 1024ull;
-    return (Decimal(bytes) / Decimal(gib)) * syntheticCostDecimal(gbCost);
+    return Decimal(bytes) / Decimal(units::kGB) * syntheticCostDecimal(gbCost);
 }
 
 storage::s3::pricing::PriceEstimateReport estimateSyntheticLocalGatewayUsage(const GatewayUsage& usage) {

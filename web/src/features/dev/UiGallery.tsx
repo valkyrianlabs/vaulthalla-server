@@ -19,6 +19,7 @@ import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
 import { WsError } from '@/lib/ws/errors'
 import { DownloadIcon, FolderIcon, PenIcon, PlusIcon, TrashIcon, EllipsisIcon } from '@/components/ui/icons'
+import { formatBytes } from '@/lib/format'
 
 const rows = [
   { id: 1, name: 'Admin Default Vault', type: 'local', used: 0.42 },
@@ -93,7 +94,7 @@ export function UiGallery() {
             <Kbd>⌘</Kbd><Kbd>K</Kbd>
           </div>
           <StatGrid className="mt-4">
-            <StatTile label="Used" value="3.07 KB" hint="0.0% of 10 GB" />
+            <StatTile label="Used" value={formatBytes(3070)} hint="0.0% of 10 GB" />
             <StatTile label="Pending" value="0" />
             <StatTile label="Failed 24h" value="2" tone="danger" />
             <StatTile label="Hit ratio" value={null} />

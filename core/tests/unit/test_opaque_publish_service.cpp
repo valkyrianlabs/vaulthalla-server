@@ -158,7 +158,7 @@ protected:
         service = std::make_shared<PublishService>(
             backend, [this] { return now; }, [] { return 0.0; },
             [this](std::function<void()> job) {
-                if (queue) queued.push_back([this, job = std::move(job)] { job(); });
+                if (queue) queued.push_back([job = std::move(job)] { job(); });
                 else job();
                 return true;
             });

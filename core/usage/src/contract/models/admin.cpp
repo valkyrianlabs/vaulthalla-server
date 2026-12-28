@@ -208,7 +208,7 @@ std::vector<WsModel> adminSettingsModels() {
          object("synthetic_local_request_cost_usd", "S3GatewaySyntheticLocalRequestCostConfig")}));
     out.push_back(model("S3GatewayMultipartConfig",
         "s3_gateway.multipart.* (Config.cpp to_json(S3GatewayMultipartConfig)).",
-        {uinteger("min_part_size_mb"), uinteger("abort_after_days")}));
+        {uinteger("min_part_size_mb"), uinteger("min_part_size_bytes").opt(), uinteger("abort_after_days")}));
     out.push_back(model("S3GatewaySyntheticLocalRequestCostConfig",
         "s3_gateway.synthetic_local_request_cost_usd.*: USD decimal strings per request kind and per GB "
         "(Config.cpp to_json(S3GatewaySyntheticLocalRequestCostConfig)).",
@@ -216,7 +216,9 @@ std::vector<WsModel> adminSettingsModels() {
          str("uploaded_gb")}));
 
     out.push_back(model("CachingConfig", "caching.* (Config.cpp to_json(CachingConfig)).",
-        {object("thumbnails", "ThumbnailsConfig"), uinteger("max_size_mb")}));
+        {object("thumbnails", "ThumbnailsConfig"),
+         uinteger("max_size_mb").desc("max_size_bytes in units of 1024 * 1024, for older clients. The bytes count when both are sent."),
+         uinteger("max_size_bytes").opt()}));
     out.push_back(model("ThumbnailsConfig", "caching.thumbnails.* (Config.cpp to_json(ThumbnailsConfig)).",
         {strArray("formats"), WsField{.name = "sizes", .types = {"array"}, .items = "integer"},
          uinteger("expiry_days")}));
@@ -231,7 +233,8 @@ std::vector<WsModel> adminSettingsModels() {
     out.push_back(model("PreviewDeriveConfig",
         "preview.derive.* (Config.cpp to_json(PreviewDeriveConfig)). helper_dir is read-only through the API.",
         {str("helper_dir"), uinteger("max_concurrency"), uinteger("max_queue"), uinteger("max_ram_mb"),
-         uinteger("max_cpu_seconds"), uinteger("wall_timeout_seconds"), uinteger("max_output_mb"),
+         uinteger("max_ram_bytes").opt(),
+         uinteger("max_cpu_seconds"), uinteger("wall_timeout_seconds"), uinteger("max_output_mb"), uinteger("max_output_bytes").opt(),
          uinteger("failure_ttl_hours")}));
     out.push_back(model("PreviewTextConfig", "preview.text.* (Config.cpp to_json(PreviewTextConfig)).",
         {uinteger("max_edit_bytes")}));
@@ -357,7 +360,7 @@ std::vector<WsModel> adminSettingsModels() {
     out.push_back(model("VaultsSmartVersioningConfig",
         "vaults.smart_versioning.*: what the server keeps of files changed in their buckets without Vaulthalla, until somebody "
         "decides (Config.cpp to_json(VaultsConfig)).",
-        {number("limit_gb").desc("Of all vaults together, in GiB. 0: nothing is kept for a decision.")}));
+        {number("limit_gb").desc("Of all vaults together, in GB. 0: nothing is kept for a decision.")}));
     out.push_back(model("VaultsS3Config",
         "vaults.s3.*: defaults for new S3/R2 vaults (Config.cpp to_json(VaultsS3Config)).",
         {str("default_remote_sync_strategy").desc("hybrid | cache | sync | mirror."),
@@ -440,10 +443,12 @@ std::vector<WsModel> adminSettingsModels() {
          str("syslog_facility").oneOf({"auth", "authpriv", "local0", "local1", "local2", "local3", "local4",
                                        "local5", "local6", "local7"})}));
     out.push_back(model("AuditLogConfig",
-        "auditing.audit_log.* (Config.cpp to_json(AuditLogConfig)). Sizes are \"<n>MB\"/\"<n>GB\", the interval "
-        "\"<n>h\"/\"<n>d\".",
-        {uinteger("retention_days"), str("rotate_max_size"), str("rotate_interval"),
+        "auditing.audit_log.* (Config.cpp to_json(AuditLogConfig)). The sizes are there as text (50MB, 1GiB) for older clients, "
+        "and in bytes, which count when both are sent. The interval is \"<n>h\"/\"<n>d\".",
+        {uinteger("retention_days"), str("rotate_max_size"),
+         uinteger("rotate_max_size_bytes").opt(), str("rotate_interval"),
          str("compression").oneOf({"none", "gzip", "zstd"}), str("max_retained_logs_size"),
+         uinteger("max_retained_logs_size_bytes").opt(),
          boolean("strict_retention")}));
     out.push_back(model("EncryptionWaiverConfig",
         "auditing.encryption_waivers.* (Config.cpp to_json(EncryptionWaiverConfig)).", {uinteger("retention_days")}));

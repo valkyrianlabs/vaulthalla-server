@@ -38,7 +38,7 @@ The S3 gateway is a separate protocol surface, not a third vault type: use it wh
 Local:
 
 ```bash
-vh vault create docs --local --desc "Team documents" --quota 50G
+vh vault create docs --local --desc "Team documents" --quota 50GB
 ```
 
 S3/R2, in an existing bucket:

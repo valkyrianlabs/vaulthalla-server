@@ -8,7 +8,6 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "fs/ops/file.hpp"
 #include "log/Redact.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
@@ -23,12 +22,14 @@
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "vault/Content.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
 
 #include <algorithm>
+#include <cmath>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -39,7 +40,7 @@ namespace outside_detail {
 
 thread_local Recording* current = nullptr;
 
-std::string size(const uint64_t bytes) { return vh::fs::ops::bytesToSize(bytes); }
+std::string size(const uint64_t bytes) { return units::sizeText(bytes); }
 
 Changes::Version versionOf(const fs::model::File& f) { return {.bytes = f.size_bytes, .at = f.updated_at}; }
 
@@ -65,7 +66,7 @@ std::string pathOf(const fs::model::File& f) { return fs::model::makeAbsolute(f.
 }
 
 uint64_t limitBytes() {
-    return static_cast<uint64_t>(config::Registry::get().vaults.smart_versioning.limit_gb * static_cast<double>(uint64_t{1} << 30));
+    return static_cast<uint64_t>(std::llround(config::Registry::get().vaults.smart_versioning.limit_gb * static_cast<double>(units::kGB)));
 }
 
 bool keeps(const storage::CloudEngine& engine) {

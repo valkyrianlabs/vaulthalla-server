@@ -71,13 +71,13 @@ TEST(SetupGuideShell, ReadsNumbersAndLetters) {
 TEST(SetupGuideShell, EnterKeepsAValueTheGuideDoesNotOffer) {
     guide::Situation now;
     now.vaults = 1;
-    now.config.caching.max_size_mb = 5000;
+    now.config.caching.max_size_bytes = 10 * units::kGiB;
     const auto g = guide::render(now, {.status = "started"});
     const auto q = shown::questionOf(g, "previews");
     EXPECT_EQ(shown::parse(q, "").kind, Kind::Skip);
     EXPECT_EQ(shown::parse(q, "1").choice, "gb_2");
     EXPECT_NE(shown::ask(g, "previews").find("Enter to leave it as it is"), std::string::npos);
-    EXPECT_NE(shown::page(g, "previews").find("Set now: 5000 MB"), std::string::npos);
+    EXPECT_NE(shown::page(g, "previews").find("Set now: 10.7 GB"), std::string::npos);
     // The keys have no value of their own: a choice is needed.
     EXPECT_EQ(shown::parse(shown::questionOf(g, "keys"), "").kind, Kind::Unknown);
 }

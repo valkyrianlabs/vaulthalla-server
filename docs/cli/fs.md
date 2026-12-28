@@ -103,7 +103,7 @@ output, and `vh` refuses to write them to a terminal unless you pass `-o -`.
 A `put` stores nothing unless the whole file arrives, and a replacement fails if the file changed while uploading.
 
 It takes files up to [`transfer.max_file_bytes`](/reference/configuration#resumable-uploads), by default as large as the
-vault format holds (just under 64 GiB). While a file is being stored, the server's data disk needs room for it twice.
+vault format holds (68.7 GB). While a file is being stored, the server's data disk needs room for it twice.
 
 ::docs-table[vh fs put]{kind="options" from="cli:fs put" complete}
 | Option | Aliases | Type | Default | Summary |
@@ -246,7 +246,7 @@ aren't downloaded.
 
 One run rewrites up to 1,000 files, or as many as it gets to in five minutes, while the vault's sync waits. Run it again
 for the rest: a file that is done isn't copied twice, also after a run that was stopped. Skipped and counted are archived
-files ([restore](#vh-fs-restore) them first) and files over 5 GiB, which the provider can't copy in one request.
+files ([restore](#vh-fs-restore) them first) and files over 5.37 GB, which the provider can't copy in one request.
 
 ::docs-table[vh fs tier apply]{kind="options" from="cli:fs tier apply" complete}
 | Option | Aliases | Type | Default | Summary |

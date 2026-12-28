@@ -13,6 +13,7 @@
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "runtime/Deps.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
 
@@ -53,8 +54,8 @@ CommandResult runMirrorOp(const std::string& prefix, Op&& op, Format&& format) {
 }
 
 std::string offerLine(const mirrors::Offer& o) {
-    return fmt::format("offer {}  vault \"{}\" ({} file(s), {} bytes) from linked server {}  {} ({}){}\n", o.id, o.name,
-                       o.file_count, o.size_bytes, o.peer_id, o.state, mirrors::toJson(o).value("step", ""),
+    return fmt::format("offer {}  vault \"{}\" ({} file(s), {}) from linked server {}  {} ({}){}\n", o.id, o.name,
+                       o.file_count, units::sizeText(o.size_bytes), o.peer_id, o.state, mirrors::toJson(o).value("step", ""),
                        o.reason ? " " + *o.reason : std::string());
 }
 
@@ -428,20 +429,20 @@ std::string detachPreviewText(const ::vh::mirror::leave::Preview& p) {
     else {
         out += fmt::format("  {} file(s) whose contents are not here (they stay listed, marked missing; opening one "
                            "fails):\n", p.missing.size());
-        for (const auto& m : p.missing) out += fmt::format("    {}  ({} bytes)\n", m.path, m.size_bytes);
+        for (const auto& m : p.missing) out += fmt::format("    {}  ({})\n", m.path, units::sizeText(m.size_bytes));
     }
     return out;
 }
 
 std::string copyText(const ::vh::mirror::copy::Job& j) {
-    std::string out = fmt::format("copy {} of vault {} into \"{}\"{}: {}, {} of {} entries, {} of {} bytes{}\n", j.id,
+    std::string out = fmt::format("copy {} of vault {} into \"{}\"{}: {}, {} of {} entries, {} of {}{}\n", j.id,
                                   j.source_vault_id ? std::to_string(*j.source_vault_id) : std::string("(removed)"),
                                   j.name, j.vault_id ? fmt::format(" (vault {})", *j.vault_id) : std::string(), j.state,
-                                  j.entries_done, j.entries_total, j.bytes_done, j.bytes_total,
+                                  j.entries_done, j.entries_total, units::sizeText(j.bytes_done), units::sizeText(j.bytes_total),
                                   j.error ? ": " + *j.error : std::string());
     if (!j.skipped.empty()) {
         out += fmt::format("  {} file(s) left out:\n", j.skipped.size());
-        for (const auto& s : j.skipped) out += fmt::format("    {}  ({} bytes, {})\n", s.path, s.size_bytes, s.reason);
+        for (const auto& s : j.skipped) out += fmt::format("    {}  ({}, {})\n", s.path, units::sizeText(s.size_bytes), s.reason);
     }
     return out;
 }
@@ -522,7 +523,12 @@ CommandResult handleVersions(const CommandCall& call) {
     try {
         if (const auto n = number("keep-last")) req.keep_last = static_cast<unsigned int>(std::min<uint64_t>(*n, 100000));
         if (const auto n = number("max-age-days")) req.max_age_days = static_cast<unsigned int>(std::min<uint64_t>(*n, 100000));
-        req.quota_bytes = number("quota-bytes");
+        for (const auto* flag : {"quota", "quota-bytes"})
+            if (const auto v = optVal(call, flag)) {
+                const auto size = units::parseSize(*v);
+                if (!size) throw ops::Invalid(std::string("--") + flag + " is a size such as 500MB or 20GB (0: no limit)");
+                req.quota_bytes = size->bytes;
+            }
     } catch (const ops::Error& e) {
         return invalid(std::string("mirror versions: ") + e.what());
     }
@@ -537,7 +543,7 @@ CommandResult handleVersions(const CommandCall& call) {
                                                                  : std::string("no count limit"),
                                               s.policy.max_age_days ? fmt::format(", for {} days", *s.policy.max_age_days)
                                                                     : std::string(),
-                                              s.policy.quota_bytes ? fmt::format(", at most {} bytes", *s.policy.quota_bytes)
+                                              s.policy.quota_bytes ? ", at most " + units::sizeText(*s.policy.quota_bytes)
                                                                    : std::string());
                        });
 }
@@ -924,9 +930,9 @@ std::string opaqueLinkText(const opaque_mirrors::OpaqueLink& l) {
     std::string out = fmt::format("link {}  \"{}\"  {} {}  {}{}\n", l.id, l.display_name,
                                   l.side == "core" ? "offered to" : "offered by", peer, l.state,
                                   l.reason ? " (" + *l.reason + ")" : std::string());
-    out += fmt::format("  vault {} uid {}, {} bytes when offered, keep {} manifest generation(s){}\n",
+    out += fmt::format("  vault {} uid {}, {} when offered, keep {} manifest generation(s){}\n",
                        l.vault_id ? std::to_string(*l.vault_id) : std::string("-"), j.value("vault_uid", std::string()),
-                       l.size_bytes, l.retention, l.retention_override ? " (this offer's)" : "");
+                       units::sizeText(l.size_bytes), l.retention, l.retention_override ? " (this offer's)" : "");
     out += fmt::format("  key owner: node {}, key fingerprint {}\n", l.owner_node_id, l.owner_key_fingerprint);
     if (l.state == "pending")
         out += fmt::format("  it would hold ciphertext, sizes, hashes, the display name and the key owner's node id and "
@@ -1213,9 +1219,9 @@ CommandResult handleOpaque(const CommandCall& call) {
                 if (list.empty()) return "Linked server " + server + " shows no orphaned opaque copies.\n";
                 std::string text = "Orphaned opaque copies on linked server " + server + ":\n";
                 for (const auto& o : list) {
-                    text += fmt::format("  copy {}  \"{}\"  {} bytes, {} object(s), {} manifest generation(s), former key "
+                    text += fmt::format("  copy {}  \"{}\"  {}, {} object(s), {} manifest generation(s), former key "
                                         "owner {}; {}\n",
-                                        o.copy, o.display_name, o.size_bytes, o.objects, o.generations, o.owner_node_id,
+                                        o.copy, o.display_name, units::sizeText(o.size_bytes), o.objects, o.generations, o.owner_node_id,
                                         o.kit_claimable
                                             ? fmt::format("claim it over the link: vh vault recover --from-orphan {}:{} "
                                                           "--kit <file> (or --export <file>)",

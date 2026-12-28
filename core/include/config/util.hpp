@@ -1,6 +1,7 @@
 #pragma once
 
 #include "log/Rotator.hpp"
+#include "units/Size.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -61,35 +62,22 @@ inline std::chrono::hours parseHoursFromDayOrHour(const std::string& str) {
     return std::chrono::hours(hours);
 }
 
-inline uintmax_t parseMbOrGbToByte(const std::string& str) {
-    if (str.empty()) throw std::invalid_argument("Size string cannot be empty");
-
-    if (str.size() > 2 && (str.substr(str.size() - 2) == "GB" || str.substr(str.size() - 2) == "gb")) {
-        const auto gb = std::stoull(str.substr(0, str.size() - 2));
-        return gb * 1024 * 1024 * 1024;
-    }
-
-    if (str.size() > 1 && (str.back() == 'G' || str.back() == 'g')) {
-        const auto gb = std::stoull(str.substr(0, str.size() - 1));
-        return gb * 1024 * 1024 * 1024;
-    }
-
-    if (str.size() > 2 && (str.substr(str.size() - 2) == "MB" || str.substr(str.size() - 2) == "mb")) {
-        const auto mb = std::stoull(str.substr(0, str.size() - 2));
-        return mb * 1024 * 1024;
-    }
-
-    if (str.size() > 1 && (str.back() == 'M' || str.back() == 'm')) {
-        const auto mb = std::stoull(str.substr(0, str.size() - 1));
-        return mb * 1024 * 1024;
-    }
-
-    // Assume MB if no suffix
-    const auto mb = std::stoull(str);
-    return mb * 1024 * 1024;
+// auditing.audit_log.rotate_max_size and max_retained_logs_size, the old names of rotate_size and max_total_size: M or G, both
+// counted in 1024, and M without a unit.
+inline uint64_t parseOldSize(const std::string& str) {
+    const auto digits = static_cast<std::size_t>(std::ranges::find_if_not(str, [](const unsigned char c) {
+        return std::isdigit(c) != 0; }) - str.begin());
+    const bool gb = digits < str.size() && std::tolower(static_cast<unsigned char>(str[digits])) == 'g';
+    return std::stoull(str.substr(0, digits)) * (gb ? units::kGiB : units::kMiB);
 }
 
-// A part of a disk: a share of it ("5%") or a size ("200GB", "1.5TB" is "1536GB"). Neither: none ("off").
+// A size setting; one without a unit is refused: 10240 of what isn't said. Throws std::invalid_argument.
+inline uint64_t sizeSetting(const std::string& key, const std::string& text) {
+    if (const auto size = units::parseSize(text); size && (size->unitGiven || !size->bytes)) return size->bytes;
+    throw std::invalid_argument(key + ": '" + text + "' is no size: give a number with a unit, such as 500MB or 50GB");
+}
+
+// A part of a disk: a share of it ("5%") or a size ("200GB", "1.5TB"). Neither: none ("off").
 struct DiskShare {
     unsigned int percent{};
     uint64_t bytes{};
@@ -104,30 +92,19 @@ struct DiskShare {
 // Throws std::invalid_argument, also for a number without a unit: 50 of what isn't said.
 inline DiskShare parseDiskShare(const std::string& text) {
     if (text == "off" || text == "0") return {};
-    const auto digits = static_cast<std::size_t>(std::ranges::find_if_not(text, [](const unsigned char c) {
-        return std::isdigit(c) != 0; }) - text.begin());
-    auto unit = text.substr(digits);
-    std::ranges::transform(unit, unit.begin(), [](const unsigned char c) { return static_cast<char>(std::toupper(c)); });
-    const int shift = unit == "MB" || unit == "M" ? 20 : unit == "GB" || unit == "G" ? 30 : unit == "TB" || unit == "T" ? 40 : 0;
-    if (digits && digits <= 9) {
-        const auto n = std::stoull(text.substr(0, digits));
-        if (unit == "%" && n >= 1 && n <= 100) return {.percent = static_cast<unsigned int>(n), .bytes = 0};
-        if (shift && n >= 1 && n <= (1ULL << (53 - shift))) return {.percent = 0, .bytes = n << shift};
-    }
+    if (text.ends_with('%') && text.size() <= 4 && std::ranges::all_of(text.substr(0, text.size() - 1), [](const unsigned char c) {
+            return std::isdigit(c) != 0; }) && text.size() > 1)
+        if (const auto n = std::stoul(text); n >= 1 && n <= 100) return {.percent = static_cast<unsigned int>(n), .bytes = 0};
+    // Up to 2^53, which a JSON number holds.
+    if (const auto size = units::parseSize(text); size && size->unitGiven && size->bytes >= units::kMB && size->bytes <= (1ULL << 53))
+        return {.percent = 0, .bytes = size->bytes};
     throw std::invalid_argument("'" + text + "' is no part of a disk: give a share (5%), a size (200GB) or off");
 }
 
 inline std::string diskShareToString(const DiskShare& s) {
     if (s.none()) return "off";
     if (s.percent) return std::to_string(s.percent) + "%";
-    for (const auto& [shift, unit] : {std::pair{40, "TB"}, std::pair{30, "GB"}})
-        if (s.bytes % (1ULL << shift) == 0) return std::to_string(s.bytes >> shift) + unit;
-    return std::to_string(s.bytes >> 20) + "MB";
-}
-
-inline std::string bytesToMbOrGbStr(const uintmax_t bytes) {
-    if (bytes % (1024 * 1024 * 1024) == 0) return std::to_string(bytes / (1024 * 1024 * 1024)) + "GB";
-    return std::to_string(bytes / (1024 * 1024)) + "MB";
+    return units::exactSize(s.bytes);
 }
 
 inline std::string hoursToDayOrHourStr(const std::chrono::hours& hours) {

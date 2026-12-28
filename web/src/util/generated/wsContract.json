@@ -990,7 +990,7 @@
       "name": "AuditEvent"
     },
     {
-      "description": "auditing.audit_log.* (Config.cpp to_json(AuditLogConfig)). Sizes are \"<n>MB\"/\"<n>GB\", the interval \"<n>h\"/\"<n>d\".",
+      "description": "auditing.audit_log.* (Config.cpp to_json(AuditLogConfig)). The sizes are there as text (50MB, 1GiB) for older clients, and in bytes, which count when both are sent. The interval is \"<n>h\"/\"<n>d\".",
       "fields": [
         {
           "minimum": 0,
@@ -1005,6 +1005,14 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "rotate_max_size_bytes",
+          "required": false,
+          "types": [
+            "integer"
           ]
         },
         {
@@ -1031,6 +1039,14 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "max_retained_logs_size_bytes",
+          "required": false,
+          "types": [
+            "integer"
           ]
         },
         {
@@ -1478,9 +1494,18 @@
           ]
         },
         {
+          "description": "max_size_bytes in units of 1024 * 1024, for older clients. The bytes count when both are sent.",
           "minimum": 0,
           "name": "max_size_mb",
           "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "max_size_bytes",
+          "required": false,
           "types": [
             "integer"
           ]
@@ -11889,6 +11914,14 @@
         },
         {
           "minimum": 0,
+          "name": "max_ram_bytes",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
           "name": "max_cpu_seconds",
           "required": true,
           "types": [
@@ -11907,6 +11940,14 @@
           "minimum": 0,
           "name": "max_output_mb",
           "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "max_output_bytes",
+          "required": false,
           "types": [
             "integer"
           ]
@@ -17569,6 +17610,14 @@
           "minimum": 0,
           "name": "min_part_size_mb",
           "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "min_part_size_bytes",
+          "required": false,
           "types": [
             "integer"
           ]
@@ -35588,7 +35637,7 @@
       "description": "vaults.smart_versioning.*: what the server keeps of files changed in their buckets without Vaulthalla, until somebody decides (Config.cpp to_json(VaultsConfig)).",
       "fields": [
         {
-          "description": "Of all vaults together, in GiB. 0: nothing is kept for a decision.",
+          "description": "Of all vaults together, in GB. 0: nothing is kept for a decision.",
           "name": "limit_gb",
           "required": true,
           "types": [
@@ -35691,7 +35740,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "311285adf80a2533fc321e029be37830ba43f88b37fb6a2b7611a81de835dfd3",
+  "models_hash": "b3c5a1869d42eb28ea5a894829527ee05cf82ca32918d29feb478e60e451e4cb",
   "protocol": {
     "min": 1,
     "version": 1
@@ -103472,7 +103521,7 @@
         {
           "accept_field": "confirm",
           "code": "outside_upload",
-          "description": "Bringing the versions back sends 1 GiB or 1000 files and more to the bucket again. The message has the amount and its list price."
+          "description": "Bringing the versions back sends 1 GB or 1000 files and more to the bucket again. The message has the amount and its list price."
         }
       ],
       "description": "Decide which version of an event's files stays. What a decision replaces, and what was kept and isn't needed any more, goes to the trash. Needs Overwrite on each file; the result has what went wrong per file, and those stay open. Works for about 20 seconds and in the order of ids: while result.left isn't 0, send it again, with only the last so many of ids. Audited sync.outside.decide.",
@@ -112562,5 +112611,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "08e3deb980d9e794e4e03c297efe1012d617ff88a502d06d0692dd50d83289a5"
+  "ws_hash": "1045ea982cc519853b3f4ebc0709f01a71af52c9480b7ef5115cadc75128045d"
 }

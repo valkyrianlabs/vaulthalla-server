@@ -4,6 +4,7 @@
 #include "ops/Audit.hpp"
 #include "ops/Error.hpp"
 #include "protocols/ws/Session.hpp"
+#include "units/Size.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -68,7 +69,7 @@ json Audit::exportEvents(const json& payload, const std::shared_ptr<Session>& se
             ndjson.push_back('\n');
         });
     if (truncated)
-        throw ops::Invalid("this export is over 32 MiB; narrow since_us/until_us or use `vh audit export`");
+        throw ops::Invalid("this export is over " + units::sizeText(kExportMaxBytes) + "; narrow since_us/until_us or use `vh audit export`");
     return {{"ndjson", std::move(ndjson)}, {"events", count}};
 }
 

@@ -33,7 +33,7 @@ const std::vector<std::string> kReference{
     // Addresses, ports, connections
     "websocket_server.enabled", "websocket_server.host", "websocket_server.port", "websocket_server.max_connections",
     "websocket_server.allowed_origins", "http_preview_server.enabled", "http_preview_server.host",
-    "http_preview_server.port", "http_preview_server.max_connections", "http_preview_server.max_preview_size_mb",
+    "http_preview_server.port", "http_preview_server.max_connections", "http_preview_server.max_preview_size",
     "device_server.enabled", "device_server.port", "device_server.max_connections",
     "device_server.advertise.interfaces", "device_server.advertise.include_ipv6",
     "device_server.advertise.exclude_interfaces", "device_server.advertise.hostnames",
@@ -46,10 +46,10 @@ const std::vector<std::string> kReference{
     "transfer.max_parts_in_flight", "transfer.max_session_files", "transfer.commit_workers",
     "transfer.session_max_age_hours",
     // S3 gateway, once it is on
-    "s3_gateway.host", "s3_gateway.port", "s3_gateway.max_connections", "s3_gateway.max_body_size_mb",
+    "s3_gateway.host", "s3_gateway.port", "s3_gateway.max_connections", "s3_gateway.max_body_size",
     "s3_gateway.require_sigv4", "s3_gateway.allow_path_style", "s3_gateway.allow_virtual_hosted_style",
     "s3_gateway.default_bucket_mode", "s3_gateway.default_api_exclusive", "s3_gateway.default_upstream_profile",
-    "s3_gateway.reapply_upstream_profile_changes", "s3_gateway.multipart.min_part_size_mb",
+    "s3_gateway.reapply_upstream_profile_changes", "s3_gateway.multipart.min_part_size",
     "s3_gateway.multipart.abort_after_days", "s3_gateway.synthetic_local_request_cost_usd.list",
     "s3_gateway.synthetic_local_request_cost_usd.head", "s3_gateway.synthetic_local_request_cost_usd.get",
     "s3_gateway.synthetic_local_request_cost_usd.put", "s3_gateway.synthetic_local_request_cost_usd.delete",
@@ -78,14 +78,14 @@ const std::vector<std::string> kReference{
     // Previews, fine tuning
     "caching.thumbnails.formats", "caching.thumbnails.sizes", "caching.thumbnails.expiry_days",
     "preview.max_render_pixels", "preview.media.integrity", "preview.media.hwaccel", "preview.derive.helper_dir",
-    "preview.derive.max_concurrency", "preview.derive.max_queue", "preview.derive.max_ram_mb",
-    "preview.derive.max_cpu_seconds", "preview.derive.wall_timeout_seconds", "preview.derive.max_output_mb",
+    "preview.derive.max_concurrency", "preview.derive.max_queue", "preview.derive.max_ram",
+    "preview.derive.max_cpu_seconds", "preview.derive.wall_timeout_seconds", "preview.derive.max_output",
     "preview.derive.failure_ttl_hours", "preview.text.max_edit_bytes",
     // Statistics, logs, history
     "stats_snapshots.enabled", "stats_snapshots.runtime_interval_seconds",
     "stats_snapshots.gauge_observation_interval_seconds", "stats_snapshots.vault_interval_seconds",
     "stats_snapshots.rollup_5m_retention_days", "auditing.audit_log.retention_days",
-    "auditing.audit_log.rotate_max_size", "auditing.audit_log.rotate_interval", "auditing.audit_log.compression",
+    "auditing.audit_log.rotate_size", "auditing.audit_log.rotate_interval", "auditing.audit_log.compression",
     "auditing.audit_log.strict_retention", "auditing.trail.head_interval_minutes", "auditing.trail.syslog",
     "auditing.trail.syslog_facility", "auditing.encryption_waivers.retention_days",
     "logging.log_levels.console_log_level", "logging.log_levels.file_log_level",
@@ -328,7 +328,7 @@ TEST(SetupGuide, AValueOfItsOwnIsAnsweredAndStays) {
     now.vaults = 2;
     now.config.trash.keep = std::chrono::hours(12);
     now.config.vaults.retention_window = std::chrono::hours(6);
-    now.config.caching.max_size_mb = 5000;
+    now.config.caching.max_size_bytes = 5 * units::kGB;
     now.config.services.connection_lifecycle_manager.idle_timeout_minutes = 45;
     now.config.auditing.trail.retention_days = std::chrono::days(400);
     for (const auto* id : {"trash", "deleted_vaults", "previews", "idle", "history", "versions"}) {
