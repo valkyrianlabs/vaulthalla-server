@@ -30,14 +30,14 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from vhh.drill import Report
-from vhh.upgrade import features, judge, plan, record, trash, trouble, world
+from vhh.upgrade import busy, features, full, judge, plan, record, trash, trouble, world
 from vhh.upgrade.bucket import Provider
 from vhh.upgrade.machines import Lab, MachineError, Server, base_image, deb_field
 from vhh.upgrade.world import World
 
 PACKAGES = Path("/var/cache/vhh-upgrade/packages")   # <version>/*.deb and common/*.deb (what vaulthalla depends on)
 PAIR_STAGES = ("home-first", "public-first", "home-back")
-OTHERS_STAGES = ("others", "trash", "interrupted", "way-back", "late-restore", "restored", "faults")
+OTHERS_STAGES = ("others", "trash", "busy", "full-disk", "interrupted", "way-back", "late-restore", "restored", "faults")
 STAGES = PAIR_STAGES + OTHERS_STAGES
 
 
@@ -205,20 +205,22 @@ class Rehearsal:
         return got
 
     def compare(self, w: World, server: str, before: dict, after: dict, when: str, *,
-                allow=lambda finding: None) -> None:
-        """Everything about one server against what it was, and against the plan."""
+                allow=lambda finding: None, closed: frozenset[str] = frozenset()) -> None:
+        """Everything about one server against what it was, and against the plan. `closed`: vaults this release doesn't open."""
+        def seen(files: dict) -> dict:
+            return {k: x for k, x in files.items() if k not in closed}
         by_design = judge.by_design(trouble.new_migrations(self))
 
         def explained(finding: str) -> str | None:
             return allow(finding) or by_design(finding)
         self.same(f"{server} {when}: every file, folder and link is there with its content, size, time, mode and owner",
-                  judge.compare_files(before["files"], after["files"], unread=self.unread(w)))
+                  judge.compare_files(seen(before["files"]), seen(after["files"]), unread=self.unread(w)))
         self.same(f"{server} {when}: the files hold what the plan put there",
-                  judge.against_plan(self.expected(w, server), after["files"], unread=self.unread(w)))
+                  judge.against_plan(seen(self.expected(w, server)), after["files"], unread=self.unread(w)))
         self.same(f"{server} {when}: the database holds as many rows of everything",
                   judge.compare_database(before["database"], after["database"], record.RESTLESS), allow=explained)
         self.same(f"{server} {when}: vaults, limits, roles, buckets and devices are set as they were",
-                  judge.compare_settings(before["settings"], after["settings"]))
+                  judge.compare_settings(before["settings"], after["settings"]), allow=explained)
         if before["rights"]:
             self.same(f"{server} {when}: every account may do exactly what it could",
                       judge.compare_rights(before["rights"], after["rights"]))
@@ -246,6 +248,9 @@ class Rehearsal:
         unit = s.unit()
         self.check(f"{server}: the service runs and has not restarted by itself",
                    unit.get("ActiveState") == "active" and unit.get("NRestarts") == "0", f"{unit}")
+        if folder is None:
+            self.same(f"{server}: the new migrations leave a server in use as they say", judge.broken_promises(
+                trouble.new_migrations(self), lambda query: int(s.sql(query))))
         return got
 
     def quiet_rounds(self, w: World, server: str, rounds: int = 2) -> list[dict]:
@@ -341,6 +346,9 @@ class Rehearsal:
         news = next(v for v in w.of("public") if v.mirrored and v is not site)
         local, archive = next(v for v in w.of("home") if v.strategy is None), next(v for v in w.of("home") if v.strategy)
         conflicts = {n: features.conflicts(w, n) for n in w.servers}
+        for s in w.servers.values():
+            if self.new_version in s.version():
+                world.last_upload(s, world.QUIET_DAYS)   # some days on which nobody added anything came before this one
         mark, gone = self.provider.mark(), {}
         for n, path in enumerate(site.daily):
             features.write(w, site, path, 950 + n * 37 + day, f"feed-{n}:day-{day}")
@@ -353,8 +361,8 @@ class Rehearsal:
             features.change(w, v, {"do": "move", "path": moved, "to": moved + ".moved"})
             v.move(moved, moved + ".moved")
             features.write(w, v, changed, 4321, f"{v.name}:changed:{day}")
-        for n in w.servers:
-            world.sync_all(w, n)
+        ended = [e for n in w.servers for e in world.sync_all(w, n)]
+        self.same(f"{when}: every bucket got its sync round", world.unfinished(ended))
         world.wait("the copies at home", lambda: world.mirrors_level(w), 300, 1.0)
         requests = self.provider.since(mark)
         self.fact(f"requests of a day's changes {when}", judge.tally(requests))
@@ -431,6 +439,8 @@ class Rehearsal:
             world.relist(w, "others", combos)
             for _ in range(3):
                 world.sync_all(w, "others")
+            if branch == "upgraded":
+                self.kept_for_a_day(w, combos)
             if world.keeps_trash(s):   # an older release deletes at once what now waits: let its time pass
                 held, gone = self.provider.inventory(), [f"drift/gone here {n}.txt" for n in range(2)]
                 self.same(f"what was deleted waits in its clear bucket ({branch})", [
@@ -448,21 +458,50 @@ class Rehearsal:
         for what in ("quiet", "requests"):
             extra, missing = judge.beyond_control(a[what], b[what])
             name = "with nothing changed" if what == "quiet" else "after changes on both sides"
-            self.same(f"{name}: the upgraded server transfers and deletes nothing the old release would not", extra)
-            self.same(f"{name}: and leaves out nothing the old release would do", missing)
-        self.same("every combination ends with the same files as on the old release",
-                  judge.compare_files(a["files"], b["files"], fields=("kind", "size", "sha256", "target")))
+            more, less = judge.since_211(b["combos"]) if what == "requests" else (lambda _: None, lambda _: None)
+            self.same(f"{name}: the upgraded server transfers and deletes nothing the old release would not", extra, allow=more)
+            self.same(f"{name}: and leaves out nothing the old release would do", missing, allow=less)
+        for v in b["combos"]:
+            features.follow(v)
         seeded = {v.key(): v for v in plan.others(min(self.scale, 1.0))}
         odd = {k: judge.nobodys_content(r["files"], {v.key(): features.drift_contents(v, seeded[v.key()]) for v in r["combos"]})
                for k, r in runs.items()}
         self.fact("files with content nobody wrote, on the old release", odd["control"])
+        self.same("every file is as the side left it that changed it, or as the conflict setting says",
+                  judge.against_plan(plan.expected(b["combos"]), b["files"]))
         self.same("every file changed on either side holds what somebody wrote", odd["upgraded"])
-        self.same("every combination ends with the same objects in the clear buckets",
-                  judge.compare_outcome(a["objects"], b["objects"]))
-        self.same("the same conflicts are open", [f"only one of them: {c}" for c in
-                                                 sorted((a["conflicts"] - b["conflicts"]) | (b["conflicts"] - a["conflicts"]))])
+        clear = [v for v in b["combos"] if v.layout == "transparent"]
+        undecided = {f"{v.bucket}/drift/both {k}.txt: other content" for v in clear if v.policy == "ask" for k in range(2)}
+        self.same("every readable bucket holds exactly those files, and its own version of what waits for a decision",
+                  sorted(undecided ^ set(self.published(b["w"], clear))))
+        sealed = [{v.bucket: r["objects"][v.bucket] for v in r["combos"] if v not in clear and v.layout != "transparent"}
+                  for r in (a, b)]
+        self.same("every encrypted bucket holds as many objects as on the old release", judge.compare_outcome(*sealed))
+        want = features.drift_conflicts(b["combos"])
+        self.same("only files that both sides changed are conflicts", [
+            *(f"{c}: no conflict" for c in (want - b["conflicts"]).elements()),
+            *(f"{c}: only one side changed it" for c in (b["conflicts"] - want).elements())])
         self.fact("open conflicts", sorted(map(str, b["conflicts"].elements())))
         self.use_others(b["w"])
+
+    def kept_for_a_day(self, w: World, combos: list[plan.Vault]) -> None:
+        """What a bucket made the server delete or replace waits in the trash, and for a day at least: nobody was asked."""
+        s, missing = w.servers["others"], []
+        for v in combos:
+            if v.layout != "transparent" or v.policy == "keep_local":
+                continue
+            gone, over = trash.listed(w, v), trash.listed(w, v, earlier=True)
+            for k in range(2):
+                if f"/drift/gone there {k}.txt" not in gone:
+                    missing.append(f"{v.name}/drift/gone there {k}.txt: deleted in the bucket, and not in the trash here")
+                if f"/drift/remote {k}.txt" not in over:
+                    missing.append(f"{v.name}/drift/remote {k}.txt: replaced from the bucket, and not in the trash here")
+        self.same("what the buckets deleted or replaced here waits in the trash", missing)
+        world.trash_waited(s, 20 * 3600)
+        world.sync_all(w, "others", combos)
+        self.same("and is still there after 20 hours", [f"{v.name}/drift/gone there {k}.txt: gone" for v in combos if
+                  v.layout == "transparent" and v.policy != "keep_local" for k in range(2)
+                  if f"/drift/gone there {k}.txt" not in trash.listed(w, v)])
 
     def use_others(self, w: World) -> None:
         """What people set up before the upgrade, used after it."""
@@ -471,6 +510,12 @@ class Rehearsal:
     # ------------------------------------------------------------------------------------------ interruptions, way back
     def trash(self) -> None:
         trash.over_an_upgrade(self)
+
+    def busy(self) -> None:
+        busy.in_the_middle(self)
+
+    def full_disk(self) -> None:
+        full.nearly_full(self)
 
     def interrupted(self) -> None:
         trouble.interruptions(self)
@@ -500,7 +545,8 @@ class Rehearsal:
                 first = name.removesuffix("-first")
                 self.pair(first, "public" if first == "home" else "home")
             else:
-                {"others": self.others, "trash": self.trash, "interrupted": self.interrupted, "way-back": self.way_back,
+                {"others": self.others, "trash": self.trash, "busy": self.busy, "full-disk": self.full_disk,
+                 "interrupted": self.interrupted, "way-back": self.way_back,
                  "late-restore": self.late_restore, "restored": self.restored,
                  "home-back": self.home_back, "faults": self.faults}[name]()
         except Exception as e:  # noqa: BLE001 - one stage that breaks must not hide the others

@@ -107,6 +107,8 @@ def thaw(lab: Lab, provider: Provider, where: Path, *, start: bool = True) -> Wo
     if start:
         with ThreadPoolExecutor(2) as pool:
             list(pool.map(lambda s: (s.start(), s.wait_ready()), w.servers.values()))
+        for s in w.servers.values():
+            last_upload(s, 3600)   # however long ago the world was seeded
     return w
 
 
@@ -311,6 +313,23 @@ def trash_waited(s: Server, seconds: int) -> None:
     stays right, as certificates, sessions and archive restores need it."""
     s.sql(f"UPDATE files_trashed SET held_since = CURRENT_TIMESTAMP - make_interval(secs => {seconds}) "
           "WHERE deleted_at IS NULL AND emptied_at IS NULL")
+
+
+def last_upload(s: Server, seconds: int) -> None:
+    """The last object was sent to each bucket this long ago, and its index last checked then. Releases up to 1.43 stopped an
+    encrypted vault for good once that was more than a day (`max_remote_index_age`), so a stage says which it wants."""
+    for table, column in (("remote_object_index", "indexed_at"), ("remote_manifest_state", "updated_at")):
+        s.sql(f"UPDATE {table} t SET {column} = t.{column} + (LOCALTIMESTAMP - make_interval(secs => {seconds}) - x.last) FROM "
+              f"(SELECT vault_id, max({column}) AS last FROM {table} GROUP BY 1) x WHERE x.vault_id = t.vault_id")
+
+
+QUIET_DAYS = 3 * 86400
+
+
+def unfinished(ended: list[dict]) -> list[str]:
+    """The sync rounds (sync_all) that did not do their work, with what they said."""
+    return [f"{e['vault']}: {e['status']}: {e.get('stall') or e.get('error') or 'no reason given'}" for e in ended
+            if e["status"] in ("stalled", "error")]
 
 
 def empty_trash(w: World, vaults: list[Vault]) -> None:
