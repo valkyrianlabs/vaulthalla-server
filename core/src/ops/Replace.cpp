@@ -7,6 +7,7 @@
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/RecoveryAccess.hpp"
+#include "ops/Vaults.hpp"
 #include "rbac/identities/User.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "recovery/local/Versions.hpp"
@@ -199,6 +200,17 @@ void setAsks(const Actor& actor, const bool ask) {
 void setAsksIn(const Actor& actor, const uint32_t vaultId, const bool ask) {
     requireActor(actor);
     vh::db::query::identities::User::setAsksBeforeLosing(actor->id, vaultId, ask);
+}
+
+std::vector<Unasked> unaskedIn(const Actor& actor) {
+    requireActor(actor);
+    const auto said = vh::db::query::identities::User::vaultsUnasked(actor->id);
+    std::vector<Unasked> out;
+    if (said.empty()) return out;
+    for (const auto& v : vaults::listAccessible(actor))
+        if (said.contains(v.vault->id)) out.push_back({.vault_id = v.vault->id, .vault_name = v.vault->name});
+    std::ranges::sort(out, {}, &Unasked::vault_name);
+    return out;
 }
 
 nlohmann::json toJson(const Report& report) {

@@ -112,8 +112,10 @@ a day per path. What a person does (console, `vh`, Desktop, uploads) is never th
 - Nobody is asked where versions keep the content, nor who said "don't ask me again" (`users.ask_before_replace`,
   `fs.replace.ask.*`; Cooper: no prompts that destroy the experience). That choice leans on the trash, so `Report::ask` is true
   again where the trash can't keep something (off, or too large), until they say it for that vault as well
-  (`replace_unasked`, migration 216; `fs.replace.ask.set` with a `vault_id`). Wanting the question again ends both. Without a question the client acts as for "Replace" and
-  writes what it did into the transfer's line (`doneText`).
+  (`replace_unasked`, migration 216; `fs.replace.ask.set` with a `vault_id`). When the trash can keep things again, the mark is
+  ignored, not deleted. Wanting the question again ends both; `fs.replace.ask.get` lists the vaults (those the person can open),
+  so each can be switched back on alone. Without a question the client acts as for "Replace" and writes what it did into the
+  transfer's line (`doneText`).
 
 ## Size and low disk (`trash/Room.*`)
 

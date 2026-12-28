@@ -40,7 +40,9 @@ TEST(SettingsChange, TheListLeadsToEverythingTheGuideAsks) {
     for (const auto& p : change::parts()) {
         EXPECT_TRUE(ids.insert(p.id).second) << p.id;
         EXPECT_TRUE(p.server || p.vault) << p.id;
-        if (p.server) EXPECT_NO_THROW((void)ops::setup_guide::question(p.id)) << p.id;
+        if (p.server) {
+            EXPECT_NO_THROW((void)ops::setup_guide::question(p.id)) << p.id;
+        }
         const bool listed = std::ranges::any_of(change::topics(), [&](const auto& t) { return t.id == p.topic; });
         EXPECT_TRUE(listed || (p.topic.empty() && p.vault)) << p.id;
         EXPECT_EQ(change::search(p.id).size(), 1u) << p.id;

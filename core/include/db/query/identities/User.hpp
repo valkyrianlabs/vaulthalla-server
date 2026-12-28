@@ -2,7 +2,9 @@
 
 #include "rbac/identities/Fwd.hpp"
 
+#include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 
 namespace vh::db::query::identities {
@@ -34,6 +36,7 @@ public:
     // The same in one vault, where the trash can't keep what is replaced (replace_unasked). No such vault: nothing happens.
     [[nodiscard]] static bool asksBeforeLosing(unsigned int userId, unsigned int vaultId);
     static void setAsksBeforeLosing(unsigned int userId, unsigned int vaultId, bool ask);
+    [[nodiscard]] static std::set<uint32_t> vaultsUnasked(unsigned int userId);
 };
 
 }

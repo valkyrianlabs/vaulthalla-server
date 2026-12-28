@@ -88,8 +88,8 @@ std::pair<std::string, std::string> changeTime(const int64_t seconds) {
 // The question for one vault, and what it has now. Its choices say themselves why one of them can't be taken.
 struct VaultQuestion {
     guide::Question q;
-    std::string choice, words;                             // what is set
-    std::vector<std::pair<std::string, std::string>> no;   // choice -> why not
+    std::string choice{}, words{};                          // what is set
+    std::vector<std::pair<std::string, std::string>> no{};  // choice -> why not
 };
 
 VaultQuestion changeVaultTrash(const Actor& actor, const vault::model::Vault& v) {
