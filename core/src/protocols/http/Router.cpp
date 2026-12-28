@@ -16,6 +16,7 @@
 #include "protocols/http/upload/Resumable.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
+#include "share/Traffic.hpp"
 #include "stats/model/CacheStats.hpp"
 #include "rbac/identities/User.hpp"
 
@@ -141,10 +142,22 @@ void Router::setRouteOverrideForTesting(std::function<Response(request&&)> handl
 
 Response Router::route(request&& req) {
     if (const auto& handler = routeOverride()) return handler(std::move(req));
-    const std::string_view target(req.target().data(), req.target().size());
 
     // A share page that was opened with a linked server's link: nothing of it is answered here.
     if (const auto through = access::throughOf(req)) return handler::throughPage(req, *through);
+    if (!access::isOwnShare(req)) return answer(std::move(req));
+
+    const bool head = req.method() == verb::head;
+    auto response = answer(std::move(req));
+    std::visit([&](auto& res) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(res)>, StreamResponse>) res.onSent = share::traffic::counting({}, std::move(res.onSent));
+        else if (!head) share::traffic::add({}, res.payload_size().value_or(0));
+    }, response);
+    return response;
+}
+
+Response Router::answer(request&& req) {
+    const std::string_view target(req.target().data(), req.target().size());
 
     // Resumable uploads (/upload/sessions) before the legacy session lane, whose /upload/<id> routes it would shadow.
     if (upload::resumable::isRoute(target)) return upload::resumable::handle(std::move(req));

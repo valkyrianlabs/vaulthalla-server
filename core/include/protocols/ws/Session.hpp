@@ -71,6 +71,7 @@ struct PeerHooks {
 struct Through {
     std::string server{};  // its node id
     std::string token{};
+    std::string link{};    // which of its links
 };
 
 class Session : public std::enable_shared_from_this<Session> {

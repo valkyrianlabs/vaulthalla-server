@@ -127,6 +127,12 @@ struct SessionOver final : std::runtime_error { using std::runtime_error::runtim
 // Ends every download of this linked server's packages: the link was cut, or it is switched off.
 void cancel(uint32_t peerId);
 void cancelAll();
+// And everything under way of one of its links: an admin here has ended it (peer::proxy_links).
+void cancelLink(uint32_t peerId, const std::string& linkId);
+// How many downloads and uploads are under way, by link.
+[[nodiscard]] std::map<std::string, unsigned> runningLinks(uint32_t peerId);
+// The links this server was given by that one, with their names; nullopt when it can't be asked. Blocks.
+[[nodiscard]] std::optional<std::vector<peer::proxy_lane::LinkInfo>> links(uint32_t peerId);
 // Tests: downloads under way for a linked server.
 [[nodiscard]] unsigned running(uint32_t peerId);
 

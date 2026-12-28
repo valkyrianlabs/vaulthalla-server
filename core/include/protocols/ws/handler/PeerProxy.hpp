@@ -19,6 +19,13 @@ struct PeerProxy {
     // peer.proxy.set: the two switches of a linked server.
     static nlohmann::json set(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
 
+    // peer.proxy.list and peer.proxy.stop: what goes through this server for linked ones, for its admins. The first asks those for
+    // the names, on a thread of its own.
+    static void list(nlohmann::json&& msg, const std::shared_ptr<Session>& session);
+    static nlohmann::json stop(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
+
+    // peer.proxy.links
+    static nlohmann::json links(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
     // peer.proxy.offer
     static nlohmann::json offer(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
     // peer.proxy.visit and peer.proxy.fetch: answered from a thread of their own. They read a database, send emails and

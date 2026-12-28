@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -38,6 +39,14 @@ inline constexpr unsigned kLittleAtOnce = 48;
 // session. A few lines of JSON are the answer itself ({json: {status, body, retry_after?, etag?}}), and the bytes of an upload are
 // fetched from `front` before it.
 void fetch(const peer::Principal& front, const nlohmann::json& payload, const std::function<void(nlohmann::json)>& answer);
+
+// peer.proxy.links: {links}, what this server has given that one to hand out, for its admins to see. With their names, which it
+// shows and doesn't keep.
+[[nodiscard]] nlohmann::json links(const peer::Principal& front);
+
+// How fast everything together may be sent through this linked server; none: no limit. Counts for what runs already. Lists and
+// previews don't wait for it.
+void setSpeed(uint32_t peerId, std::optional<uint64_t> bytesPerSecond);
 
 // Ends every download sent through this linked server: the link was cut, or it is switched off.
 void cancel(uint32_t peerId);

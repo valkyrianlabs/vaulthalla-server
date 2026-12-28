@@ -75,7 +75,34 @@ std::vector<WsField> pcProxyFields() {
             boolean("peer_allows").nullable().desc("What it last said about the first: this server may."),
             strArray("addresses").desc("Its public addresses, while it hands out this server's links."),
             strArray("asks", {"serve", "allow"}).desc("Which of this server's two it waits for an answer to: it has said yes and nobody here "
-                                                      "has said anything. Answered with peer.proxy.set, true or false.")};
+                                                      "has said anything. Answered with peer.proxy.set, true or false."),
+            uinteger("speed").nullable().desc("How fast this server sends through that one: bytes a second, for everything together. null: no limit.")};
+}
+
+// How much went through, of a server or of one link.
+void pcVolume(std::vector<WsField>& fields) {
+    fields.push_back(uinteger("period_bytes").desc("To and from visitors, in the last `period`."));
+    fields.push_back(uinteger("month_bytes").desc("In the last 30 days."));
+}
+
+std::vector<WsField> pcProxyLinkFields() {
+    std::vector<WsField> f{str("id").desc("The other server's."), str("kind").oneOf({"download", "upload", "access", "package"}),
+                           str("name").nullable().desc("What it is called there, asked just now and not kept here. null: it has none, or that server doesn't answer."),
+                           str("address").nullable().desc("The address it was given. null: this server's first."), integer("expires_at").nullable(),
+                           integer("used_at").nullable().desc("When something was last downloaded or uploaded with it."),
+                           uinteger("running").desc("Downloads and uploads under way."),
+                           integer("stopped_at").nullable().desc("An admin of this server has ended it here."), str("stopped_by").nullable()};
+    pcVolume(f);
+    return f;
+}
+
+std::vector<WsField> pcProxyServerFields() {
+    std::vector<WsField> f{integer("peer").nullable().desc("null: it isn't linked any more, and links of it are still ended here."), str("node_id"),
+                           str("name"), boolean("connected"), boolean("serving").desc("This server hands out its links."),
+                           boolean("answered").desc("links is what it says it has given out. false: what this server remembers of those that came by."),
+                           uinteger("running"), objectArray("links", "", pcProxyLinkFields())};
+    pcVolume(f);
+    return f;
 }
 
 // `proxy` of approving or starting a link.
@@ -288,13 +315,43 @@ std::vector<WsCommandUsage> peerCommands() {
                     boolean("serve").opt().nullable().desc("This server hands out that one's links, at its own public addresses "
                                                            "(sharing.public_urls; without one: proxy_no_address)."),
                     boolean("allow").opt().nullable().desc("That server may hand out this one's links, where whoever shares picks it. "
-                                                           "Whoever controls it could read what passes.")},
+                                                           "Whoever controls it could read what passes."),
+                    uinteger("speed").opt().nullable().desc("How fast this server sends through that one: bytes a second, for everything "
+                                                            "together, from the next bytes on. At least 16000; 0: no limit.")},
         .response = {pcPeerObject(false)},
         .refusal_codes = [] {
             auto codes = pcPeerRefusals();
             codes.emplace_back("proxy_no_address");
             return codes;
         }(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.proxy.list",
+        .description = "What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other servers, "
+                       "which are in no vault and on no list of its own. Asks those servers for the names, so it can take some seconds.",
+        .input = "none",
+        .response = {str("period").desc("What period_bytes covers, such as 1d."), objectArray("servers", "", pcProxyServerFields()),
+                     object("own", "", [] {
+                         std::vector<WsField> f;
+                         pcVolume(f);
+                         return f;
+                     }()).desc("This server's own links and gifts.")},
+        .refusal_codes = {"conflict", "denied", "invalid", "proxy_away"},
+        .client_timeout = std::chrono::seconds(30),
+    });
+
+    out.push_back({
+        .command = "peer.proxy.stop",
+        .description = "End a link or a gift of a linked server at this one, or allow it again. What runs of it ends within seconds, and whoever "
+                       "opens it is told what they are told about any link that doesn't open. It stays so until a super admin of this "
+                       "server allows it again; the server it belongs to is told, and its owner can move the link. A whole server: "
+                       "peer.proxy.set with serve false.",
+        .payload = {str("server").gen(gen::ref("peer", {"id"})).desc("As peer; or the node id of a server that was linked."),
+                    str("link_id").gen(gen::ref("proxy_link", {"id"})), boolean("stopped").gen(gen::constant("true"))},
+        .response = {boolean("stopped")},
+        .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -525,9 +582,27 @@ std::vector<WsCommandUsage> peerCommands() {
         .auth = "peer",
         .payload = {boolean("serves").nullable().gen(gen::constant("true")).desc("It hands out the receiver's links; null: nobody there has answered."),
                     boolean("allows").nullable().gen(gen::constant("null")).desc("The receiver may hand out the sender's."),
-                    strArray("addresses").opt().desc("Its public addresses, at most 16, when it serves.")},
+                    strArray("addresses").opt().desc("Its public addresses, at most 16, when it serves."),
+                    strArray("stopped").opt().desc("Ids of the receiver's links that an admin there has ended, at most 1000.")},
         .response = {boolean("noted")},
         .refusal_codes = pcWireRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    // Which link an answer is about: the sender has no other way to know, and refuses the ones its admins have ended.
+    const auto pcLinkInfo = [](const std::string& name) {
+        return object(name, "", {str("id"), str("kind").oneOf({"download", "upload", "access", "package"}), str("address").nullable(),
+                                 integer("expires_at").nullable()});
+    };
+    out.push_back({
+        .command = "peer.proxy.links",
+        .description = "Which links and gifts of the receiver the sender was given to hand out, for the sender's admins to look at. The names "
+                       "are to be shown, not kept.",
+        .auth = "peer",
+        .input = "none",
+        .response = {objectArray("links", "", {str("id"), str("kind").oneOf({"download", "upload", "access", "package"}), str("name").opt(),
+                                               str("address").nullable(), integer("expires_at").nullable()}).desc("At most 1000, the newest first.")},
+        .refusal_codes = {"invalid", "package_unavailable"},
         .client_timeout = kDefaultTimeout,
     });
 
@@ -546,7 +621,8 @@ std::vector<WsCommandUsage> peerCommands() {
                      str("session_token").opt(), str("session_id").opt(), boolean("verified").opt(),
                      object("share", "").opt().desc("SharePublicLink."),
                      object("package", "").opt().desc("PackageForRecipient without its download_path."),
-                     str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request.")},
+                     str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request."),
+                     pcLinkInfo("link")},
         .refusal_codes = {"invalid", "conflict", "proxy_busy", "package_code_refused", "package_unavailable", "share_email_unavailable"},
         .client_timeout = std::chrono::seconds(30),
     });
@@ -577,7 +653,8 @@ std::vector<WsCommandUsage> peerCommands() {
                          .opt(),
                      object("json", "", {uinteger("status"), str("body"), str("retry_after").opt(), str("etag").opt()})
                          .opt()
-                         .desc("Instead of head: an answer of a few lines.")},
+                         .desc("Instead of head: an answer of a few lines."),
+                     pcLinkInfo("link").opt().desc("With a head of 200 or 206, except with kind page.")},
         .refusal_codes = {"invalid", "proxy_busy", "package_unavailable"},
         .client_timeout = std::chrono::hours(6),
     });

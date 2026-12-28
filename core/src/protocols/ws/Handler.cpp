@@ -152,7 +152,10 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.list", &handler::Peers::list);
     r->registerPayload("peer.get", &handler::Peers::get);
     r->registerPayload("peer.proxy.set", &handler::PeerProxy::set);
+    r->registerHandler("peer.proxy.list", &handler::PeerProxy::list);
+    r->registerPayload("peer.proxy.stop", &handler::PeerProxy::stop);
     r->registerPayload("peer.proxy.offer", &handler::PeerProxy::offer);
+    r->registerPayload("peer.proxy.links", &handler::PeerProxy::links);
     r->registerHandler("peer.proxy.visit", &handler::PeerProxy::visit);
     r->registerHandler("peer.proxy.fetch", &handler::PeerProxy::fetch);
     r->registerPayload("peer.introduction.set", &handler::Peers::introduce);

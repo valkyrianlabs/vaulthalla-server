@@ -410,7 +410,7 @@ std::vector<std::string> peerWireSet() {
     return {"peer.hello",        "peer.ping",          "peer.endpoints",   "peer.identity.rotate", "peer.unlinked",
             "peer.prices.artifact",
             // handing out each other's packages
-            "peer.proxy.offer", "peer.proxy.visit", "peer.proxy.fetch",
+            "peer.proxy.offer", "peer.proxy.visit", "peer.proxy.fetch", "peer.proxy.links",
             // starting a mirror (mirror phase 2 wave 3, piece A)
             "peer.mirror.offer", "peer.mirror.answer", "peer.mirror.keys", "peer.mirror.begin",    "peer.mirror.grant",
             "peer.mirror.cancel",
@@ -500,7 +500,7 @@ TEST(PeerRouting, ScopedRelayedShareAndAgentCallersNeverManageLinks) {
     std::vector<std::string> management;
     for (const auto& c : contract::ws::commands())
         if (c.command.starts_with("peer.") && c.auth == "human") management.push_back(c.command);
-    ASSERT_EQ(management.size(), 17u);
+    ASSERT_EQ(management.size(), 19u);
     EXPECT_NE(std::ranges::find(management, std::string("peer.introduction.set")), management.end());
     EXPECT_NE(std::ranges::find(management, std::string("peer.proxy.set")), management.end());
     EXPECT_EQ(std::ranges::find(management, std::string("peer.status")), management.end()) << "the switch is gone";

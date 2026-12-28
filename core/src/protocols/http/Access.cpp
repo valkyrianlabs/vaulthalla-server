@@ -465,6 +465,15 @@ std::shared_ptr<const ws::Through> throughOf(const Request& req) {
     }
 }
 
+bool isOwnShare(const Request& req) {
+    if (DevicePrincipalScope::current() || shareVisitor) return false;
+    const std::string_view target(req.target().data(), req.target().size());
+    const auto params = parseQuery(target);
+    const auto path = target.substr(0, target.find('?'));
+    if (path == "/download/link" || path == "/download/package") return !params.contains("via");
+    return isShareLane(params);
+}
+
 std::string visitorAddress(const Request& req) {
     // This listener sits behind the node's own proxy on loopback, which names the client.
     return ws::cookie_policy::clientAddress("127.0.0.1", headerText(req, "X-Real-IP"), headerText(req, "X-Forwarded-For"));

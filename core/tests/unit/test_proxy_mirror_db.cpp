@@ -9,8 +9,10 @@
 #include "db/query/peer/Peer.hpp"
 #include "ops/FsRestore.hpp"
 #include "ops/Peers.hpp"
+#include "ops/ProxyMirror.hpp"
 #include "peer/Links.hpp"
 #include "peer/ProxyLane.hpp"
+#include "peer/ProxyLinks.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/http/handler/Handlers.hpp"
@@ -25,6 +27,7 @@
 #include "share/Address.hpp"
 #include "share/Link.hpp"
 #include "share/Through.hpp"
+#include "share/Traffic.hpp"
 #include "share/Transfers.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "usage/include/UsageManager.hpp"
@@ -129,6 +132,8 @@ protected:
         (void)Peers::setProxyOffer(frontRow.id, true, std::nullopt, {kAddress, kSecond});
         refresh();
         share::through::setReachForTesting([this](uint32_t) { return reach; });
+        peer::proxy_links::forgetForTesting();
+        share::traffic::Meter::instance()->forgetForTesting();
         front::setPatienceForTesting(5s);
         front::resetLimitsForTesting();
         front::setRequestForTesting([this](const uint32_t peerId, const std::string& command, json payload, std::chrono::milliseconds) {
@@ -170,6 +175,7 @@ protected:
             };
             try {
                 if (command == lane::kVisit) reply(home::visit(frontCaller, payload));
+                else if (command == lane::kLinks) reply(home::links(frontCaller));
                 else home::fetch(frontCaller, payload, reply);
             } catch (...) {
                 if (!answered) promise->set_value({.ok = false, .data = {}, .code = protocols::ws::core::describeCurrentError().data.value("code", "")});
@@ -1052,7 +1058,7 @@ TEST_F(ProxyMirrorTest, OnlyASuperAdminSwitchesItOn) {
     withPublicAddresses({kAddress});
     const auto set = ops::peers::setProxy(superUser, homeRow.node_id, {.serve = true});
     EXPECT_EQ(json(set)["proxy_mirror"], (json{{"serve", true}, {"allow", false}, {"peer_serves", nullptr}, {"peer_allows", nullptr},
-                                               {"addresses", json::array()}, {"asks", json::array()}}));
+                                               {"addresses", json::array()}, {"asks", json::array()}, {"speed", nullptr}}));
     // Left out: as it was.
     EXPECT_TRUE(ops::peers::setProxy(superUser, homeRow.node_id, {.allow = true}).proxy.serving());
     auto lowTrust = db::query::peer::NewPeer{.node_id = "api-" + vh::test::uniqueTag('a'), .name = "prices", .spki_sha256 = std::string(64, '8')};
@@ -1695,6 +1701,218 @@ TEST_F(ProxyMirrorLinksTest, TheAddressIsAskedBeforeALinkIsSent) {
     withPublicAddresses({});
     EXPECT_EQ(check(std::nullopt, real).state, State::NoAddress);
     share::address::setFetchForTesting({});
+}
+
+// ---- what the server with the public address sees of it, and what it can end
+
+class ProxyMirrorControlTest : public ProxyMirrorLinksTest {
+protected:
+    void SetUp() override {
+        ProxyMirrorLinksTest::SetUp();
+        if (IsSkipped()) return;
+        (void)sql("DELETE FROM share_traffic WHERE $1 = ''", "");  // home is the same server in every test
+    }
+    // What front would tell home in its next offer.
+    void tellHome() const {
+        (void)Peers::setProxyOffer(frontRow.id, true, std::nullopt, {kAddress, kSecond}, peer::proxy_links::stoppedOf(homeRow.node_id));
+    }
+    [[nodiscard]] static json overview() {
+        const auto out = ops::proxy_mirror::toJson(ops::proxy_mirror::list(superUser));
+        EXPECT_EQ(problemsOf("peer.proxy.list", out), "");
+        return out;
+    }
+    [[nodiscard]] json fromHome(const json& all) const {
+        for (const auto& server : all["servers"])
+            if (server["node_id"] == homeRow.node_id) return server;
+        return nullptr;
+    }
+    [[nodiscard]] json lineOf(const std::string& id) const {
+        const auto server = fromHome(overview());
+        if (server.is_object())
+            for (const auto& link : server["links"])
+                if (link["id"] == id) return link;
+        return nullptr;
+    }
+    void stop(const std::string& id, const bool stopped = true) const { ops::proxy_mirror::setStopped(superUser, homeRow.node_id, id, stopped); }
+};
+
+TEST_F(ProxyMirrorControlTest, AnAdminSeesWhatGoesThroughAndNothingIsKeptOfIt) {
+    const auto film = make("/films/a.mkv", {{"name", "The first film"}});
+    const auto folder = make("/films", browse({{"name", "All of them"}}));
+    const auto gift = sendThroughFront({"+/films"}, {.name = "Christmas 1999", .recipient = "Oma"});
+    const std::string id = film["share"]["id"];
+    EXPECT_THROW((void)ops::proxy_mirror::list(sender), ops::Denied);
+
+    // Before anybody came with one: home says what it has given out, and what it is called.
+    auto line = lineOf(id);
+    EXPECT_EQ(line["name"], "The first film");
+    EXPECT_EQ(line["kind"], "download");
+    EXPECT_EQ(line["address"], kAddress);
+    EXPECT_EQ(line["used_at"], nullptr);
+    EXPECT_EQ(line["period_bytes"], 0);
+    EXPECT_EQ(lineOf(folder["share"]["id"])["kind"], "access");
+    EXPECT_EQ(lineOf(gift.id)["kind"], "package");
+    EXPECT_EQ(lineOf(gift.id)["name"], "Christmas 1999");
+
+    EXPECT_EQ(download(film["url_path"]).first, status::ok);
+    EXPECT_EQ(download(film["url_path"], {{field::range, "bytes=6-"}}).first, status::partial_content);
+    line = lineOf(id);
+    EXPECT_EQ(line["period_bytes"], std::string("first film").size() + std::string("film").size()) << "what went out, twice";
+    EXPECT_EQ(line["month_bytes"], line["period_bytes"]);
+    EXPECT_TRUE(line["used_at"].is_number());
+    const auto server = fromHome(overview());
+    EXPECT_EQ(server["period_bytes"], line["period_bytes"]);
+    EXPECT_EQ(server["answered"], true);
+
+    // It is all this server has of them, and it is on none of its own lists.
+    const auto kept = sql("SELECT coalesce(string_agg(row_to_json(p)::text, ' '), '') FROM proxy_link p WHERE p.node_id = $1", homeRow.node_id);
+    for (const auto& word : std::vector<std::string>{"first film", "The first", "Christmas", "films", "Oma", film["public_token"].get<std::string>()})
+        EXPECT_EQ(kept.find(word), std::string::npos) << word;
+
+    // With home away they are still there to be ended, without their names. One that home ended since is gone as soon as it says so.
+    away = true;
+    EXPECT_EQ(lineOf(id)["name"], nullptr);
+    EXPECT_EQ(fromHome(overview())["answered"], false);
+    away = false;
+    (void)Links::revoke({{"id", folder["share"]["id"]}}, sessionOf(sender));
+    EXPECT_EQ(lineOf(folder["share"]["id"]), nullptr);
+}
+
+TEST_F(ProxyMirrorControlTest, AnEndedLinkStaysEnded) {
+    write("/big.bin", std::string(kBig, 'x'));
+    const auto made = make("/big.bin");
+    const std::string id = made["share"]["id"], token = made["public_token"];
+    auto running = streamOf(get(made["url_path"]));
+    std::vector<uint8_t> buffer(64 * 1024);
+    uint64_t got = running.reader->read(0, buffer);
+    waitFor([&] { return lineOf(id)["running"] == 1; }, "it is seen running");
+
+    EXPECT_THROW(ops::proxy_mirror::setStopped(sender, homeRow.node_id, id, true), ops::Denied);
+    EXPECT_THROW(stop("00000000-0000-4000-8000-000000000000"), ops::NotFound);
+    stop(id);
+    EXPECT_THROW(for (;;) got += running.reader->read(got, buffer), std::runtime_error) << "what runs ends";
+    EXPECT_LT(got, kBig);
+    running.reader.reset();
+
+    // Home hasn't heard of it, or doesn't care: the visitor gets nothing, and what they get for any link that isn't one.
+    const auto unknown = download("/download/link?via=" + homeRow.node_id + "&t=" + std::string(token.rbegin(), token.rend()));
+    EXPECT_EQ(download(made["url_path"]), unknown);
+    const auto visitor = browser(token);
+    EXPECT_EQ(refusal([&] { (void)enter(visitor, "open", json::object()); }), lane::kUnavailable);
+    // Nor after a restart.
+    peer::proxy_links::forgetForTesting();
+    EXPECT_EQ(download(made["url_path"]).first, status::not_found);
+    const auto line = lineOf(id);
+    EXPECT_EQ(line["stopped_by"], superUser->name());
+    EXPECT_TRUE(line["stopped_at"].is_number());
+
+    // Home is told, and refuses it itself. Its sender sees why, and gets it going again at another server.
+    tellHome();
+    EXPECT_THROW((void)home::visit(frontCaller, {{"kind", "page"}, {"step", "open"}, {"token", token}, {"visitor", {{"address", "203.0.113.7"}, {"user_agent", ""}}}}),
+                 ops::Refused);
+    const auto seen = Links::get({{"id", id}}, sessionOf(sender));
+    EXPECT_EQ(seen["share"]["through"]["problem"], "stopped") << seen.dump();
+    EXPECT_TRUE(seen["share"]["through"]["message"].get<std::string>().starts_with("An admin of front")) << seen.dump();
+    const auto moved = Links::update({{"id", id}, {"through", json::object()}}, sessionOf(sender));
+    EXPECT_EQ(moved["share"]["through"]["problem"], nullptr);
+    EXPECT_EQ(download(moved["url_path"]).first, status::ok);
+    // It can't be given to the same server again: only an admin there can allow it.
+    const json there{{"id", id}, {"through", {{"node_id", frontRow.node_id}}}};
+    EXPECT_EQ(refusal([&] { (void)Links::update(there, sessionOf(sender)); }), "proxy_unavailable");
+    EXPECT_EQ(download(moved["url_path"]).first, status::ok) << "it stays where it was";
+    stop(id, false);
+    tellHome();
+    const auto back = Links::update(there, sessionOf(sender));
+    EXPECT_EQ(download(back["url_path"]).first, status::ok);
+}
+
+TEST_F(ProxyMirrorControlTest, AnEndedLinkClosesItsPageAndItsUploads) {
+    const auto made = make("/films", browse());
+    const auto visitor = opened(made["public_token"]);
+    EXPECT_FALSE(namesIn(list(visitor, "/")).empty());
+    stop(made["share"]["id"]);
+    EXPECT_THROW((void)list(visitor, "/"), front::SessionOver) << "the page opens the link again, and hears that it isn't available";
+    EXPECT_EQ(download("/download?share=1&path=/a.mkv").first, status::unauthorized);
+    EXPECT_EQ(refusal([&] { (void)enter(visitor, "open", json::object()); }), lane::kUnavailable);
+
+    // Another link of the same server goes on, and a gift is ended like a link.
+    const auto other = make("/films/a.mkv");
+    EXPECT_EQ(download(other["url_path"]).first, status::ok);
+    const auto gift = sendThroughFront({"+/films"});
+    EXPECT_EQ(refusalOf("open", {{"token", gift.token}}), "");
+    stop(gift.id);
+    EXPECT_EQ(refusalOf("open", {{"token", gift.token}}), lane::kUnavailable);
+    EXPECT_EQ(open(via(gift.token)).code, status::not_found);
+    // Moved here it opens again, and a move back that is refused leaves it that way.
+    tellHome();
+    (void)packages::update(sender, gift.id, {.place = share::through::Place{}});
+    const auto key = packages::token(sender, gift.id);
+    EXPECT_EQ(refusal([&] { (void)packages::update(sender, gift.id, {.place = share::through::Place{.server = frontRow.node_id, .address = {}}}); }), "proxy_unavailable");
+    EXPECT_EQ(packages::token(sender, gift.id), key);
+    EXPECT_EQ(open(key).code, status::ok);
+}
+
+// The trail of the server that has the link says who ended it, once.
+TEST_F(ProxyMirrorControlTest, HomeWritesDownWhatWasEndedThere) {
+    const auto made = make("/films/a.mkv");
+    const std::string id = made["share"]["id"];
+    const auto connection = protocols::ws::Session::peerForTesting(std::make_shared<peer::Principal>(frontCaller));
+    const auto offer = [&](const json& stopped) {
+        ops::peers::proxyOfferReceived(connection, {{"serves", true}, {"allows", nullptr}, {"addresses", {kAddress}}, {"stopped", stopped}});
+        return Peers::byId(frontRow.id)->proxy.stopped;
+    };
+    EXPECT_EQ(offer(json{id}), std::vector<std::string>{id});
+    EXPECT_EQ(offer(json{id}), std::vector<std::string>{id});
+    EXPECT_TRUE(offer(json::array()).empty());
+    EXPECT_THROW((void)offer(json{"' OR 1=1"}), ops::Invalid);
+}
+
+TEST_F(ProxyMirrorControlTest, OwnLinksAreCountedApart) {
+    const auto own = make("/films/a.mkv", {{"through", nullptr}});
+    // As the listener sends it, which says how far it is.
+    auto stream = streamOf(get(own["url_path"]));
+    ASSERT_TRUE(stream.onSent);
+    stream.onSent(4);
+    stream.onSent(10);
+    stream.onSent(10);
+    EXPECT_EQ(overview()["own"]["period_bytes"], 10);
+    (void)get(own["url_path"], {}, verb::head);
+    EXPECT_EQ(overview()["own"]["period_bytes"], 10);
+    EXPECT_EQ(fromHome(overview())["period_bytes"], 0);
+    // It is written down, by the hour.
+    EXPECT_EQ(sql("SELECT sum(bytes)::text FROM share_traffic WHERE node_id = $1", ""), "10");
+}
+
+// One limit for everything together: two downloads share it, and a change counts for what runs.
+TEST_F(ProxyMirrorControlTest, TwoDownloadsShareTheSpeed) {
+    constexpr uint64_t kSpeed = 4'000'000;
+    write("/big.bin", std::string(kBig, 'x'));
+    const auto made = make("/big.bin");
+    EXPECT_THROW((void)ops::peers::setProxy(superUser, frontRow.node_id, {.speed = 10}), ops::Invalid);
+    EXPECT_EQ(ops::peers::setProxy(superUser, frontRow.node_id, {.speed = kSpeed}).proxy.speed, kSpeed);
+    const auto fetch = [&] {
+        auto stream = streamOf(get(made["url_path"]));
+        std::vector<uint8_t> buffer(256 * 1024);
+        uint64_t got = 0;
+        while (got < kBig) got += stream.reader->read(got, buffer);
+    };
+    const auto start = std::chrono::steady_clock::now();
+    auto one = std::async(std::launch::async, fetch), two = std::async(std::launch::async, fetch);
+    one.get();
+    two.get();
+    const auto took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    const auto should = 2.0 * static_cast<double>(kBig) / static_cast<double>(kSpeed);
+    EXPECT_GT(took, should * 0.9);
+    EXPECT_LT(took, should * 1.25) << "a loaded machine is slower, not faster";
+
+    // At 100 KB a second this one would take half a minute.
+    (void)ops::peers::setProxy(superUser, frontRow.node_id, {.speed = 100'000});
+    auto slow = std::async(std::launch::async, fetch);
+    std::this_thread::sleep_for(300ms);
+    EXPECT_EQ(slow.wait_for(0ms), std::future_status::timeout);
+    EXPECT_EQ(ops::peers::setProxy(superUser, frontRow.node_id, {.speed = 0}).proxy.speed, std::nullopt);
+    EXPECT_EQ(slow.wait_for(10s), std::future_status::ready);
+    slow.get();
 }
 
 }

@@ -37,7 +37,8 @@ ReachOf& reachHook() {
 }
 
 [[nodiscard]] Server from(const vh::peer::Record& row) {
-    Server out{.node_id = row.node_id, .peer_id = row.id, .name = row.name, .addresses = row.proxy.addresses};
+    Server out{.node_id = row.node_id, .peer_id = row.id, .name = row.name, .addresses = row.proxy.addresses,
+               .stopped = row.proxy.stopped};
     const auto& proxy = row.proxy;
     if (row.revoked() || row.api_only) {
         trouble(out, kUnlinked, "This server isn't linked with " + row.name + " any more, so the link doesn't open there.");
@@ -62,6 +63,11 @@ ReachOf& reachHook() {
 }
 
 [[nodiscard]] std::string hostOf(const std::string& address) { return address.substr(address.find("//") + 2); }
+
+[[nodiscard]] bool endedAt(const Server& where, const std::string& linkId) { return std::ranges::find(where.stopped, linkId) != where.stopped.end(); }
+[[nodiscard]] std::string endedText(const std::string& name) {
+    return "An admin of " + name + " has ended this link there, so it doesn't open. Let it open at another server, or ask them.";
+}
 
 [[nodiscard]] std::string deniedText(const std::string& name) {
     return "Sharing files of this vault through " + name + " takes the permission \"Share through a linked server\". Ask an admin.";
@@ -108,10 +114,12 @@ nlohmann::json toJson(const Option& o) {
             {"addresses", o.addresses}, {"problem", some(o.problem)}, {"message", some(o.message)}, {"fix", some(o.fix)}};
 }
 
-Place pick(const UserPtr& user, const uint32_t vaultId, const Place& wanted) {
+Place pick(const UserPtr& user, const uint32_t vaultId, const Place& wanted, const std::string& linkId) {
     if (wanted.server) packages::requireMaySendThrough(user, vaultId);
     const auto where = wanted.server ? server(*wanted.server) : thisServer();
     if (!where.takesLinks()) throw ops::Refused("proxy_unavailable", where.message);
+    // Before anything is changed: moving a link ends the address it has now.
+    if (wanted.server && detail::endedAt(where, linkId)) throw ops::Refused("proxy_unavailable", detail::endedText(where.name));
     if (!wanted.address)
         return {.server = wanted.server, .address = where.addresses.empty() ? std::nullopt : std::make_optional(where.addresses.front())};
     if (std::ranges::find(where.addresses, *wanted.address) == where.addresses.end())
@@ -146,7 +154,10 @@ Standing standing(const Place& place, const Link& link, Servers& known) {
                  .address = place.address ? place.address : where.addresses.empty() ? std::nullopt : std::make_optional(where.addresses.front()),
                  .problem = where.problem, .message = where.message};
     if (!out.problem.empty() && out.problem != kAway) return out;
-    if (place.server && !packages::mayStillGoThrough(link)) {
+    if (place.server && detail::endedAt(where, link.id)) {
+        out.problem = kStopped;
+        out.message = detail::endedText(where.name);
+    } else if (place.server && !packages::mayStillGoThrough(link)) {
         out.problem = kDenied;
         out.message = "Its sender may not share files of this vault through " + where.name + " any more, so the link doesn't open there. "
                       "Move it to this server, or ask an admin.";

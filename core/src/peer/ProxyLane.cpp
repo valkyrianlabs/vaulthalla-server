@@ -129,6 +129,36 @@ std::optional<Head> headFrom(const nlohmann::json& j) {
     return (head.status == 200 ? whole : within) ? std::make_optional(head) : std::nullopt;
 }
 
+bool isLinkId(const std::string_view text) {
+    if (text.size() != 36) return false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? text[i] != '-' : !((text[i] >= '0' && text[i] <= '9') || (text[i] >= 'a' && text[i] <= 'f'))) return false;
+    }
+    return true;
+}
+
+nlohmann::json toJson(const LinkInfo& link) {
+    nlohmann::json out{{"id", link.id}, {"kind", link.kind}, {"address", link.address}, {"expires_at", nullptr}};
+    if (link.expires_at) out["expires_at"] = static_cast<int64_t>(*link.expires_at);
+    if (!link.name.empty()) out["name"] = link.name;
+    return out;
+}
+
+std::optional<LinkInfo> linkFrom(const nlohmann::json& j) {
+    if (!j.is_object()) return std::nullopt;
+    LinkInfo link{.id = lane_detail::text(j, "id"), .kind = lane_detail::text(j, "kind"), .name = lane_detail::text(j, "name")};
+    constexpr std::array<std::string_view, 4> kinds{"download", "upload", "access", "package"};
+    if (!isLinkId(link.id) || std::ranges::find(kinds, link.kind) == kinds.end()) return std::nullopt;
+    // It is shown to somebody: one line, and not a long one.
+    if (link.name.size() > 1024 || std::ranges::any_of(link.name, [](const char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; }))
+        link.name.clear();
+    if (const auto it = j.find("address"); it != j.end() && it->is_string()) link.address = publicAddress(it->get_ref<const std::string&>());
+    if (const auto it = j.find("expires_at"); it != j.end() && it->is_number_integer() && it->get<int64_t>() > 0)
+        link.expires_at = static_cast<std::time_t>(std::min<int64_t>(it->get<int64_t>(), 253'402'300'799));  // the last second of 9999
+    return link;
+}
+
 std::optional<Ask> askOf(const std::string_view method, const std::string_view path) {
     const bool get = method == "GET", head = method == "HEAD", post = method == "POST";
     if (path == "/download" || path == "/download/content") return get || head ? std::make_optional(Ask::Bytes) : std::nullopt;

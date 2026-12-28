@@ -28,7 +28,7 @@ std::atomic<std::chrono::steady_clock::rep> lastRecordedProbe{0};
 constexpr const char* kPeerColumns = R"SQL(
     id, node_id, name, spki_sha256, next_spki_sha256, rotate_counter, attest_public_keys::text AS attest_public_keys,
     wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, price_pair_permissions, price_pair_radius, proxy_serve, proxy_allow, proxy_peer_serves, proxy_peer_allows,
-    proxy_addresses::text AS proxy_addresses, approved_by, compared_by, peer_protocol, product_version,
+    proxy_addresses::text AS proxy_addresses, proxy_stopped::text AS proxy_stopped, proxy_speed, approved_by, compared_by, peer_protocol, product_version,
     EXTRACT(EPOCH FROM linked_at)::BIGINT AS linked_at, EXTRACT(EPOCH FROM last_seen_at)::BIGINT AS last_seen_at,
     EXTRACT(EPOCH FROM revoked_at)::BIGINT AS revoked_at
 )SQL";
@@ -69,6 +69,8 @@ Record peerFromRow(const pqxx::row_ref row) {
     r.proxy.peer_serves = row["proxy_peer_serves"].as<std::optional<bool>>();
     r.proxy.peer_allows = row["proxy_peer_allows"].as<std::optional<bool>>();
     r.proxy.addresses = json::parse(row["proxy_addresses"].as<std::string>()).get<std::vector<std::string>>();
+    r.proxy.stopped = json::parse(row["proxy_stopped"].as<std::string>()).get<std::vector<std::string>>();
+    r.proxy.speed = row["proxy_speed"].as<std::optional<uint64_t>>();
     r.sharing = row["sharing"].as<std::string>();
     if (!row["approved_by"].is_null()) r.approved_by = row["approved_by"].as<uint32_t>();
     r.compared_by = row["compared_by"].as<std::string>();
@@ -187,24 +189,33 @@ void Peers::setIntroduction(uint32_t id, const std::optional<std::string>& addre
 
 Record Peers::setProxy(const uint32_t id, const vh::peer::ProxySwitches& switches) {
     return Transactions::exec("Peers::setProxy", [&](pqxx::work& txn) {
-        if (!txn.exec("UPDATE peer SET proxy_serve = COALESCE($2::boolean, proxy_serve), proxy_allow = COALESCE($3::boolean, proxy_allow) "
-                      "WHERE id = $1 AND revoked_at IS NULL", pqxx::params{id, switches.serve, switches.allow}).affected_rows())
+        if (!txn.exec("UPDATE peer SET proxy_serve = COALESCE($2::boolean, proxy_serve), proxy_allow = COALESCE($3::boolean, proxy_allow), "
+                      "proxy_speed = CASE WHEN $4::bigint IS NULL THEN proxy_speed ELSE NULLIF($4::bigint, 0) END "
+                      "WHERE id = $1 AND revoked_at IS NULL", pqxx::params{id, switches.serve, switches.allow, switches.speed}).affected_rows())
             throw ops::Conflict("this server is no longer linked");
         return *onePeer(txn.exec(selectPeers("WHERE id = $1"), id));
     });
 }
 
 std::optional<Peers::ProxyOffer> Peers::setProxyOffer(const uint32_t id, const std::optional<bool>& serves, const std::optional<bool>& allows,
-                                                      const std::vector<std::string>& addresses) {
+                                                      const std::vector<std::string>& addresses, const std::vector<std::string>& stopped) {
     return Transactions::exec("Peers::setProxyOffer", [&](pqxx::work& txn) -> std::optional<ProxyOffer> {
         auto before = onePeer(txn.exec(selectPeers("WHERE id = $1 AND revoked_at IS NULL FOR UPDATE"), id));
         if (!before) return std::nullopt;
         txn.exec("UPDATE peer SET "
                  "proxy_allow = CASE WHEN $2::boolean AND proxy_peer_serves IS NOT TRUE AND NOT proxy_allow THEN NULL ELSE proxy_allow END, "
                  "proxy_serve = CASE WHEN $3::boolean AND proxy_peer_allows IS NOT TRUE AND NOT proxy_serve THEN NULL ELSE proxy_serve END, "
-                 "proxy_peer_serves = $2, proxy_peer_allows = $3, proxy_addresses = $4::jsonb WHERE id = $1",
-                 pqxx::params{id, serves, allows, json(addresses).dump()});
+                 "proxy_peer_serves = $2, proxy_peer_allows = $3, proxy_addresses = $4::jsonb, "
+                 "proxy_stopped = $5::jsonb WHERE id = $1",
+                 pqxx::params{id, serves, allows, json(addresses).dump(), json(stopped).dump()});
         return ProxyOffer{.before = std::move(*before), .now = *onePeer(txn.exec(selectPeers("WHERE id = $1"), id))};
+    });
+}
+
+bool Peers::proxyStopped(const std::string& nodeId, const std::string& linkId) {
+    return Transactions::read("Peers::proxyStopped", [&](pqxx::transaction_base& txn) {
+        return !txn.exec("SELECT 1 FROM peer WHERE node_id = $1 AND revoked_at IS NULL AND jsonb_exists(proxy_stopped, $2) LIMIT 1",
+                         pqxx::params{nodeId, linkId}).empty();
     });
 }
 

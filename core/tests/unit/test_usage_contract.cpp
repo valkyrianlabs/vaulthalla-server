@@ -419,9 +419,9 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         // design/sharing/packages.md: share::packages and the recipient's page.
         {"share_email_unavailable", {"package.create", "package.update", "package.resume", "package.public.code", "peer.proxy.visit",
                                      "share.email.challenge.start"}},
-        {"package_unavailable", {"package.public.open", "package.public.code", "package.public.confirm", "peer.proxy.visit", "peer.proxy.fetch",
+        {"package_unavailable", {"package.public.open", "package.public.code", "package.public.confirm", "peer.proxy.visit", "peer.proxy.fetch", "peer.proxy.links",
                                  "share.session.open", "share.email.challenge.start", "share.email.challenge.confirm"}},
-        {"proxy_away", {"package.public.open", "package.public.code", "package.public.confirm", "share.address.check",
+        {"proxy_away", {"package.public.open", "package.public.code", "package.public.confirm", "share.address.check", "peer.proxy.list",
                         "share.session.open", "share.email.challenge.start", "share.email.challenge.confirm"}},
         {"proxy_unavailable", {"package.create", "package.update", "package.link", "package.link.replace", "share.link.create",
                                         "share.link.update", "share.link.rotate_token"}},

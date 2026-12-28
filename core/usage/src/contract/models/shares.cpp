@@ -80,7 +80,7 @@ std::vector<WsModel> shareModels() {
          str("address").nullable().desc("https://host[:port]. null: this server has no public address, so it is whatever its maker uses."),
          str("problem")
              .nullable()
-             .oneOf({"unlinked", "update", "off", "asked", "declined", "no_address", "denied", "address_gone", "away"})
+             .oneOf({"unlinked", "update", "off", "asked", "declined", "no_address", "stopped", "denied", "address_gone", "away"})
              .desc("null: nothing. away: that server isn't connected right now, and the link opens again as soon as it is. address_gone: "
                    "the address isn't one of that server's any more. The others as in share.through.options; with them it doesn't open "
                    "there, and moving it (`through` of share.link.update, package.update) is the way out."),

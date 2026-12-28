@@ -1,8 +1,10 @@
 #include "protocols/proxy/Home.hpp"
 
 #include "db/query/peer/Peer.hpp"
+#include "db/query/peer/ProxyLink.hpp"
 #include "auth/session/Manager.hpp"
 #include "db/query/share/Link.hpp"
+#include "db/query/share/Session.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
@@ -24,6 +26,7 @@
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
 #include "share/RateLimiter.hpp"
+#include "share/Session.hpp"
 #include "share/Token.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/curl/Http.hpp"
@@ -32,6 +35,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <condition_variable>
 #include <list>
 #include <map>
 #include <mutex>
@@ -98,7 +102,7 @@ enum class Kind { Package, Link, Page };
 // The other server limits its visitors, and names them. These limits hold whatever it says: per package for everybody who
 // comes through it, and per address it names. A limiter forgets what it hasn't seen for longest when it is full, so each kind
 // of count has its own, and only packages there are get counted: made-up links and addresses can't push out a real count.
-void requireRate(const std::string& step, const std::string& token, const Visitor& visitor) {
+std::shared_ptr<vh::share::Link> requireRate(const std::string& step, const std::string& token, const Visitor& visitor) {
     using vh::share::RateLimitPolicy;
     using namespace std::chrono_literals;
     static vh::share::RateLimiter packages, visitors;
@@ -117,6 +121,27 @@ void requireRate(const std::string& step, const std::string& token, const Visito
     const auto package = step + '|' + link->id;
     if (!packages.check(package, all).allowed || !visitors.check(package + '|' + visitor.address, one).allowed)
         throw ops::Refused(std::string(lane::kBusy), "Too many tries. Try again later.");
+    return link;
+}
+
+// What the other server is told about a link of this one that it hands out.
+[[nodiscard]] json linkJson(const vh::share::Link& link) {
+    const bool package = link.target_type == vh::share::TargetType::Package;
+    return lane::toJson(lane::LinkInfo{.id = link.id, .kind = package ? "package" : vh::share::to_string(link.link_type),
+                                       .address = link.address, .expires_at = link.expires_at});
+}
+// The link a download is asked for with: by its own token, or by the session that confirmed an address for it.
+[[nodiscard]] json linkOf(const std::string& token) {
+    std::shared_ptr<vh::share::Link> link;
+    vh::share::ParsedToken parsed;
+    try {
+        parsed = vh::share::Token::parse(token);
+    } catch (const std::invalid_argument&) {
+        return nullptr;  // not a link: a number of share::address::check
+    }
+    if (parsed.kind == vh::share::TokenKind::PublicShare) link = db::query::share::Link::getByLookupId(parsed.lookup_id);
+    else if (const auto session = db::query::share::Session::getByLookupId(parsed.lookup_id)) link = db::query::share::Link::get(session->share_id);
+    return link ? linkJson(*link) : json(nullptr);
 }
 
 // ---- the answer a visitor of this server would get, as the other one needs it
@@ -181,6 +206,61 @@ template <class Name>
         case 400: case 401: case 403: case 404: case 410: return {.status = 404};
         default: return {.status = 503};
     }
+}
+
+// ---- how fast
+
+// One for each linked server, shared by everything big that is sent through it: whoever wants to send more waits until what the
+// others took before is through. A change of the limit counts from the next piece on.
+class Pace {
+public:
+    using Clock = std::chrono::steady_clock;
+
+    // As it is in the database, for the first one since this server started.
+    void start(const uint64_t bytesPerSecond) {
+        std::scoped_lock lock(mutex_);
+        if (!std::exchange(known_, true)) rate_ = bytesPerSecond;
+    }
+    void limit(const uint64_t bytesPerSecond) {
+        std::scoped_lock lock(mutex_);
+        known_ = true;
+        rate_ = bytesPerSecond;
+        next_ = {};
+        changed_.notify_all();
+    }
+    // How much to read at once, so that a low limit still moves something every second.
+    [[nodiscard]] std::size_t piece(const std::size_t wanted) {
+        std::scoped_lock lock(mutex_);
+        return rate_ == 0 ? wanted : std::min(wanted, static_cast<std::size_t>(std::max<uint64_t>(rate_ / 4, 4096)));
+    }
+    // Waits for the turn of `bytes`, or until `stop` says so.
+    void take(const std::size_t bytes, const std::function<bool()>& stop) {
+        std::unique_lock lock(mutex_);
+        if (rate_ == 0) return;
+        const auto now = Clock::now();
+        // What nobody used in the last moment isn't made up for.
+        const auto start = std::max(next_, now - std::chrono::milliseconds(100));
+        next_ = start + std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(static_cast<double>(bytes) / static_cast<double>(rate_)));
+        const auto mine = next_;
+        while (rate_ != 0 && Clock::now() < mine && next_ >= mine && !stop())
+            changed_.wait_until(lock, std::min(mine, Clock::now() + std::chrono::milliseconds(200)));
+    }
+
+private:
+    std::mutex mutex_;
+    std::condition_variable changed_;
+    bool known_{false};
+    uint64_t rate_{0};
+    Clock::time_point next_{};
+};
+
+[[nodiscard]] std::shared_ptr<Pace> pace(const uint32_t peerId) {
+    static std::mutex mutex;
+    static auto& all = *new std::map<uint32_t, std::shared_ptr<Pace>>;
+    std::scoped_lock lock(mutex);
+    auto& one = all[peerId];
+    if (!one) one = std::make_shared<Pace>();
+    return one;
 }
 
 // ---- downloads under way
@@ -490,8 +570,12 @@ nlohmann::json visit(const peer::Principal& front, const nlohmann::json& payload
     const auto step = detail::text(payload, "step", 16);
     if (step != "open" && step != "code" && step != "confirm") throw ops::Invalid("step is open, code or confirm");
     const auto visitor = detail::visitorFrom(payload);
-    detail::requireRate(step, detail::text(payload, "token", 256), visitor);
-    if (kind == detail::Kind::Page) return detail::visitPage(row, step, payload, visitor);
+    const auto link = detail::requireRate(step, detail::text(payload, "token", 256), visitor);
+    if (kind == detail::Kind::Page) {
+        auto answer = detail::visitPage(row, step, payload, visitor);
+        answer["link"] = detail::linkJson(*link);
+        return answer;
+    }
     if (kind != detail::Kind::Package) throw ops::Invalid("kind is not valid");
 
     const auto some = [](const std::string& text) { return text.empty() ? std::nullopt : std::make_optional(text); };
@@ -503,6 +587,7 @@ nlohmann::json visit(const peer::Principal& front, const nlohmann::json& payload
         answer["download_token"] = path.substr(path.find('=') + 1);
         package->erase("download_path");
     }
+    answer["link"] = detail::linkJson(*link);
     return answer;
 }
 
@@ -528,6 +613,7 @@ void deliver(const vh::peer::Record& front, const std::string& request, const la
         return here.has_value();
     };
     stream.reader->interruptWith(cutShort(sending));
+    const auto speed = sending->little ? nullptr : pace(front.id);
     const object::RawRequest put{
         .method = "PUT",
         .target = lane::target(request),
@@ -539,11 +625,12 @@ void deliver(const vh::peer::Record& front, const std::string& request, const la
             if (stream.onSent) stream.onSent(sent);
             std::size_t n = 0;
             try {
-                n = stream.reader->read(stream.offset + sent, out);
+                n = stream.reader->read(stream.offset + sent, speed ? out.first(speed->piece(out.size())) : out);
             } catch (...) {
                 if (!ended()) here = Why::Failed;
                 throw;
             }
+            if (speed) speed->take(n, [&] { return sending->cancelled.load(); });
             sent += n;
             return n;
         },
@@ -565,9 +652,11 @@ void deliver(const vh::peer::Record& front, const std::string& request, const la
 
 // Says what the visitor gets, then sends the bytes that belong to it.
 void answerWith(const vh::peer::Record& front, const std::string& request, http::model::preview::Response response, const lane::Head& head,
-                const std::shared_ptr<Sending>& sending, const std::function<void(json)>& answer) {
+                const std::shared_ptr<Sending>& sending, const std::function<void(json)>& answer, json link = nullptr) {
     auto* stream = std::get_if<http::model::preview::StreamResponse>(&response);
-    answer({{"head", lane::toJson(head)}});
+    json said{{"head", lane::toJson(head)}};
+    if (!link.is_null()) said["link"] = std::move(link);
+    answer(std::move(said));
     if (stream && head.delivers() && !stream->headOnly && stream->reader && head.length > 0) return deliver(front, request, head, *stream, sending);
     if (stream && stream->onFinish) stream->onFinish({.sent = 0, .why = http::model::preview::StreamEnd::Why::Sent});
 }
@@ -646,6 +735,7 @@ void fetch(const peer::Principal& front, const nlohmann::json& payload, const st
     // On the list first, then looked at: whatever ends it from here on finds it there, a switch or a link that goes meanwhile too.
     const auto sending = detail::sendings().start(front.peer_id, little);
     const auto row = detail::requireFront(front);
+    detail::pace(row.id)->start(row.proxy.speed.value_or(0));
     if (!sending) throw ops::Refused(std::string(detail::lane::kBusy), "Too many downloads at once");
     if (const auto links = vh::peer::linkService(); links && links->transfers().stopping()) sending->cancelled.store(true);
     // A file that is only in a bucket is fetched on this thread, and that ends with the download too.
@@ -677,8 +767,23 @@ void fetch(const peer::Principal& front, const nlohmann::json& payload, const st
                     : shareLink ? http::handler::directLink(std::move(req), row.node_id)
                                 : http::handler::package(std::move(req), row.node_id);
     const auto head = detail::headOf(response);
-    detail::answerWith(row, request, std::move(response), head, sending, answer);
+    detail::answerWith(row, request, std::move(response), head, sending, answer, head.delivers() ? detail::linkOf(token) : nlohmann::json(nullptr));
 }
+
+nlohmann::json links(const peer::Principal& front) {
+    const auto row = detail::requireFront(front);
+    auto out = nlohmann::json::array();
+    std::size_t size = 0;
+    for (const auto& link : db::query::peer::ProxyLink::givenTo(row.node_id, detail::lane::kMaxLinks)) {
+        auto item = detail::lane::toJson(link);
+        // It goes into one frame. Whoever has given out more than fit has the oldest without their names.
+        if ((size += item.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace).size()) > detail::lane::kMaxInline) break;
+        out.push_back(std::move(item));
+    }
+    return {{"links", std::move(out)}};
+}
+
+void setSpeed(const uint32_t peerId, const std::optional<uint64_t> bytesPerSecond) { detail::pace(peerId)->limit(bytesPerSecond.value_or(0)); }
 
 void cancel(const uint32_t peerId) {
     detail::sendings().cancel(peerId);

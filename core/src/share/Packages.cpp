@@ -141,6 +141,7 @@ void requireSendThrough(const UserPtr& user, const EnginePtr& engine) {
 [[nodiscard]] bool isAt(const std::string& id, const std::string& front) {
     const auto link = db::query::share::Link::get(id);
     if (!link) return false;
+    if (db::query::peer::Peers::proxyStopped(front, id)) return false;
     if (link->target_type != TargetType::Package) return link->front == front && stillGoesThrough(*link, true);
     const auto package = Query::get(id);
     return package && package->front == front && stillGoesThrough(*package->link, true);
@@ -475,7 +476,7 @@ PackagePtr update(const UserPtr& user, const std::string& id, const Changes& ask
     const auto now = std::time(nullptr);
     // Where it is already is left alone, so that another change doesn't fail because that server is away.
     if (changes.place && !changes.place->address && changes.place->server == package->front) changes.place.reset();
-    if (changes.place && *changes.place != placeOf(*package)) changes.place = through::pick(user, link.vault_id, *changes.place);
+    if (changes.place && *changes.place != placeOf(*package)) changes.place = through::pick(user, link.vault_id, *changes.place, id);
     const auto planned = packages_detail::apply(*package, changes, now);
     const auto mode = link.access_mode;
     packages_detail::requireAllowed(mode, engine);
@@ -626,7 +627,8 @@ void requireMaySendThrough(const UserPtr& user, const uint32_t vaultId) {
 bool mayStillGoThrough(const Link& link) { return packages_detail::stillGoesThrough(link, false); }
 
 void requireFront(const Link& link, const std::optional<std::string>& front) {
-    if (front && (link.front != front || !packages_detail::stillGoesThrough(link, true))) refuseUnavailable();
+    if (front && (link.front != front || !packages_detail::stillGoesThrough(link, true) || db::query::peer::Peers::proxyStopped(*front, link.id)))
+        refuseUnavailable();
 }
 
 void requireFront(const std::string& id, const std::optional<std::string>& front) {

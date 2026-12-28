@@ -34,6 +34,7 @@ inline constexpr std::string_view kOff = "off";                  // an admin of 
 inline constexpr std::string_view kAsked = "asked";              // allowed here, and nobody has answered there yet
 inline constexpr std::string_view kDeclined = "declined";        // switched off there
 inline constexpr std::string_view kNoAddress = "no_address";     // it has no public address
+inline constexpr std::string_view kStopped = "stopped";          // an admin of that server has ended this link there
 inline constexpr std::string_view kDenied = "denied";            // the sender may not share this vault's files that way
 inline constexpr std::string_view kAddressGone = "address_gone"; // the address isn't one of that server's any more
 inline constexpr std::string_view kAway = "away";                // all is well, and it isn't connected right now
@@ -45,6 +46,7 @@ struct Server {
     std::string name{};
     std::vector<std::string> addresses{};  // the first one is its default. This server's own can be empty: only in its network
     std::string problem{}, message{};      // both empty: links can be given to it
+    std::vector<std::string> stopped{};    // links of this server that an admin there has ended
     // A server that is away can still be given a link: it opens as soon as it is back.
     [[nodiscard]] bool takesLinks() const noexcept { return problem.empty() || problem == kAway; }
 };
@@ -68,8 +70,9 @@ struct Option : Server {
 [[nodiscard]] nlohmann::json toJson(const Option& option);
 
 // What `user` picked for a link of this vault, checked, with its address filled in. Throws ops::Refused "proxy_denied" or
-// "proxy_unavailable" with the reason, ops::Invalid for an address that isn't one of that server's.
-[[nodiscard]] Place pick(const UserPtr& user, uint32_t vaultId, const Place& wanted);
+// "proxy_unavailable" with the reason, ops::Invalid for an address that isn't one of that server's. `linkId`: a link that exists, which an
+// admin there may have ended.
+[[nodiscard]] Place pick(const UserPtr& user, uint32_t vaultId, const Place& wanted, const std::string& linkId = {});
 
 // `through` of a request that makes or changes a link: {node_id, address}, null or left out in each. None: it says nothing about it.
 [[nodiscard]] std::optional<Place> placeFrom(const nlohmann::json& payload);

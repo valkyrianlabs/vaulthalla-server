@@ -3,6 +3,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
+#include <ctime>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -10,9 +11,9 @@
 // Proxy Mirror: how links and packages of this server are handed out at an address of a linked one (design/sharing/proxy-mirror.md), and what
 // the two say to each other. `home` has the files and decides everything; `front` has the public address. On the link:
 //
-//   peer.proxy.offer {serves, allows, addresses}   both ways: what an admin of the sender said about the two switches, and
-//                                 its public addresses when it hands the other's links out. On every new link, and when it
-//                                 changes.
+//   peer.proxy.offer {serves, allows, addresses, stopped}   both ways: what an admin of the sender said about the two switches,
+//                                 and, when it hands the other's links out, its public addresses and which of those links an admin
+//                                 there has ended. On every new link, and when it changes.
 //   peer.proxy.visit {step, token, …, visitor}   front -> home: what a page asks first: open, a code, the code back
 //                                 (package.public.*; with kind "page" the share page's own three, share.session.*), for
 //                                 somebody who came to front.
@@ -21,6 +22,10 @@
 //                                 it is a few lines. When bytes belong to it, home sends them on a connection of their own,
 //                                 which it dials: PUT /peer/proxy/<request> on front's device listener, the body and nothing
 //                                 else. What a visitor uploads comes the same way round: home asks for it with GET.
+//   peer.proxy.links {}           front -> home: which links front was given, with their names, for an admin of front who looks.
+//
+// Home's answers to a visit and a fetch say which link it was (LinkInfo): front has no other way to know, and refuses the ones an
+// admin of its own has ended.
 //
 // Home dials because it may accept no connection at all. The request number is random, good for one body, and only from
 // the server it was given to while its visitor waits.
@@ -30,6 +35,7 @@ inline constexpr std::string_view kPrefix = "/peer/proxy/";
 inline constexpr std::string_view kOffer = "peer.proxy.offer";
 inline constexpr std::string_view kVisit = "peer.proxy.visit";
 inline constexpr std::string_view kFetch = "peer.proxy.fetch";
+inline constexpr std::string_view kLinks = "peer.proxy.links";
 // `kind` in front's questions. Without one: a package.
 inline constexpr std::string_view kShareLink = "share_link";  // the bare address of a link that is just a download
 inline constexpr std::string_view kPage = "page";             // the share page: a session of a link's visitor
@@ -64,6 +70,20 @@ struct Head {
 [[nodiscard]] nlohmann::json toJson(const Head& head);
 // nullopt for anything home would not say.
 [[nodiscard]] std::optional<Head> headFrom(const nlohmann::json& j);
+
+// What front knows of a link of home's: enough to show it to its admins and to end it.
+struct LinkInfo {
+    std::string id{};    // home's
+    std::string kind{};  // download, upload, access, package
+    std::optional<std::string> address{};
+    std::optional<std::time_t> expires_at{};
+    std::string name{};  // only in the answer to peer.proxy.links
+};
+[[nodiscard]] nlohmann::json toJson(const LinkInfo& link);
+// nullopt for anything home would not say.
+[[nodiscard]] std::optional<LinkInfo> linkFrom(const nlohmann::json& j);
+inline constexpr unsigned kMaxLinks = 1000;    // of an answer to peer.proxy.links, and of the ended ones in an offer
+[[nodiscard]] bool isLinkId(std::string_view text);
 
 // What the share page may ask home for, and nothing else: `path` as its own server has it, without its query.
 enum class Ask {

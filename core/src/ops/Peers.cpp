@@ -366,7 +366,9 @@ Record setProxy(const Actor& actor, const std::string& ref, const vh::peer::Prox
     if (row.revoked()) throw Conflict("that server is no longer linked");
     const auto before = row.proxy;
     const auto serve = changes.serve ? changes.serve : before.serve, allow = changes.allow ? changes.allow : before.allow;
-    if (serve == before.serve && allow == before.allow) return row;
+    const auto speed = changes.speed ? *changes.speed : before.speed.value_or(0);
+    if (speed != 0 && speed < kSlowestProxy) throw Invalid("the speed limit is at least 16 KB a second, or 0 for none");
+    if (serve == before.serve && allow == before.allow && speed == before.speed.value_or(0)) return row;
     const bool serves = serve.value_or(false) && !before.serving(), allows = allow.value_or(false) && !before.allowed();
     if (serves) requireProxyFits(changes);
     if (serves || allows)
@@ -377,9 +379,10 @@ Record setProxy(const Actor& actor, const std::string& ref, const vh::peer::Prox
     const auto& now = row.proxy;
     if (!now.serving()) protocols::proxy::front::cancel(row.id);
     if (!now.allowed()) protocols::proxy::home::cancel(row.id);
+    protocols::proxy::home::setSpeed(row.id, now.speed);
     if (const auto service = vh::peer::linkService()) service->offerProxy(row.id);
     audit::record({.action = "peer.proxy.set", .actor_id = actor->id, .actor = actor->name(),
-                   .details = {{"peer", row.id}, {"serve", now.serving()}, {"allow", now.allowed()}}},
+                   .details = {{"peer", row.id}, {"serve", now.serving()}, {"allow", now.allowed()}, {"speed", static_cast<int64_t>(speed)}}},
                   fmt::format("[peer] {}: Proxy Mirror with linked server {}: its links are {} here, this server's {} there", actor->name(),
                               row.id, now.serving() ? "handed out" : "not handed out", now.allowed() ? "may be handed out" : "stay out of reach"));
     return row;
@@ -546,6 +549,21 @@ void identityRotateReceived(const std::shared_ptr<protocols::ws::Session>& sessi
 namespace {
 
 // For the super admins who are signed in, wherever they are in the console: the list of linked servers has it for the others.
+// The trail here says as well that links of this server were ended over there, or allowed again.
+void recordStopped(const Record& row, const std::vector<std::string>& before, const std::vector<std::string>& now) {
+    const auto changed = [&](const std::vector<std::string>& from, const std::vector<std::string>& to, const bool stopped) {
+        for (const auto& id : to) {
+            if (std::ranges::find(from, id) != from.end()) continue;
+            audit::record({.action = stopped ? "proxy.link.stop" : "proxy.link.allow", .outcome = audit::Outcome::Info,
+                           .details = {{"peer", row.id}, {"node_id", row.node_id}, {"link", id}, {"by", "peer"}}},
+                          fmt::format("[peer] An admin of linked server {} ('{}') {} this server's link {} there", row.id, row.name,
+                                      stopped ? "ended" : "allowed again", id));
+        }
+    };
+    changed(before, now, true);
+    changed(now, before, false);
+}
+
 void tellAdminsOfProxyRequest(const Record& row) {
     const auto& sessions = runtime::Deps::get().sessionManager;
     if (!sessions) return;
@@ -576,9 +594,18 @@ void proxyOfferReceived(const std::shared_ptr<protocols::ws::Session>& session, 
             if (std::ranges::find(addresses, *address) == addresses.end()) addresses.push_back(*address);
         }
     }
-    const auto offer = Peers::setProxyOffer(principal.peer_id, serves, allows, addresses);
+    std::vector<std::string> stopped;
+    if (const auto it = payload.find("stopped"); serves.value_or(false) && it != payload.end()) {
+        if (!it->is_array() || it->size() > vh::peer::proxy_lane::kMaxLinks) throw Invalid("stopped is a list of at most 1000");
+        for (const auto& id : *it) {
+            if (!id.is_string() || !vh::peer::proxy_lane::isLinkId(id.get_ref<const std::string&>())) throw Invalid("stopped holds something that is not a link's id");
+            stopped.push_back(id.get<std::string>());
+        }
+    }
+    const auto offer = Peers::setProxyOffer(principal.peer_id, serves, allows, addresses, stopped);
     if (!offer) return;
     const auto &was = offer->before.proxy, &now = offer->now.proxy;
+    recordStopped(offer->now, was.stopped, now.stopped);
     if ((now.asksToServe() && !was.asksToServe()) || (now.asksForServing() && !was.asksForServing())) tellAdminsOfProxyRequest(offer->now);
 }
 

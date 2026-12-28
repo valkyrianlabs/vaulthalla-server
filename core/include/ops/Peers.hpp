@@ -91,6 +91,8 @@ struct Linked {
 // `serve` takes a public address (sharing.public_urls), else ops::Refused proxy_no_address. Audited peer.proxy.set.
 [[nodiscard]] vh::peer::Record setProxy(const Actor& actor, const std::string& ref, const vh::peer::ProxySwitches& changes);
 inline constexpr const char* kProxyNoAddress = "proxy_no_address";
+// The least a speed limit can be, in bytes a second: below that a page would take minutes.
+inline constexpr uint64_t kSlowestProxy = 16'000;
 [[nodiscard]] vh::peer::Record rename(const Actor& actor, const std::string& ref, const std::string& name);
 // Revokes the row, closes its connections at once, and tells the peer (peer.unlinked) when it is connected.
 // Audited peer.unlink.

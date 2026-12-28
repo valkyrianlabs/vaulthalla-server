@@ -6,6 +6,7 @@
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
 #include "ops/Peers.hpp"
+#include "ops/ProxyMirror.hpp"
 #include "peer/Links.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/shell/Router.hpp"
@@ -15,6 +16,7 @@
 #include "protocols/shell/util/runOp.hpp"
 #include "rbac/role/Vault.hpp"
 #include "runtime/Deps.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
 
@@ -351,8 +353,31 @@ std::string proxyText(const vh::peer::ProxyMirror& p) {
     };
     std::string at;
     for (const auto& address : p.addresses) at += (at.empty() ? ", at " : ", ") + address;
-    return fmt::format("  proxy mirror  this server hands out its links: {}\n                it hands out this server's links: {}\n",
-                       direction(true, p.serve, p.peer_allows, "on"), direction(false, p.allow, p.peer_serves, "on" + at));
+    return fmt::format("  proxy mirror  this server hands out its links: {}\n                it hands out this server's links: {}\n{}",
+                       direction(true, p.serve, p.peer_allows, "on"), direction(false, p.allow, p.peer_serves, "on" + at),
+                       p.speed ? "                as fast as " + units::rateText(*p.speed) + "\n" : std::string{});
+}
+
+// `vh peer proxy-mirror <server> --links`
+CommandResult listProxyLinks(const CommandCall& call, const std::string& ref) {
+    return runOp("peer proxy-mirror", [&] {
+        const auto wanted = peers::get(call.user, ref).record.node_id;
+        auto all = ops::proxy_mirror::list(call.user);
+        std::erase_if(all.servers, [&](const auto& server) { return server.node_id != wanted; });
+        return all;
+    }, [](const ops::proxy_mirror::Overview& all) {
+        if (all.servers.empty()) return std::string("This server hands out no links for it. Switch it on with --serve on.\n");
+        const auto& server = all.servers.front();
+        const auto day = [](const std::optional<std::time_t>& time) { return time ? clock(*time) : std::string("-"); };
+        Table table({{.header = "Link"}, {.header = "Kind"}, {.header = "Name"}, {.header = "Until"}, {.header = "Last used"}, {.header = "Running"},
+                     {.header = "Today"}, {.header = "30 days"}, {.header = "State"}});
+        for (const auto& l : server.links)
+            table.add_row({l.info.id, l.info.kind, l.info.name.empty() ? "?" : l.info.name, day(l.info.expires_at), day(l.used_at), std::to_string(l.running),
+                           units::sizeText(l.volume.period), units::sizeText(l.volume.month),
+                           l.stopped_at ? "ended here by " + l.stopped_by : "works"});
+        return fmt::format("{}: {} today, {} in 30 days{}\n", server.name, units::sizeText(server.volume.period), units::sizeText(server.volume.month),
+                           server.answered ? "" : ". It doesn't answer: these are the links that came by") + table.render();
+    });
 }
 
 CommandResult handleInfo(const CommandCall& call) {
@@ -390,9 +415,22 @@ CommandResult handleProxyMirror(const CommandCall& call) {
             if (*value != "on" && *value != "off") return invalid(std::string("peer proxy-mirror: --") + name + " is on or off");
             *into = *value == "on";
         }
+    if (const auto value = optVal(call, "speed")) {
+        const auto size = units::parseSize(*value);
+        if (*value != "off" && !size) return invalid("peer proxy-mirror: --speed is a size such as 5MB, or off");
+        changes.speed = *value == "off" ? 0 : size->bytes;
+    }
+    if (hasFlag(call, "links")) return listProxyLinks(call, call.positionals.at(0));
+    const auto stop = optVal(call, "stop"), allow = optVal(call, "allow-link");
+    if (stop && allow) return invalid("peer proxy-mirror: use --stop or --allow-link, not both");
+    if (const auto& link = stop ? stop : allow)
+        return runOp("peer proxy-mirror", [&] {
+            ops::proxy_mirror::setStopped(call.user, call.positionals.at(0), *link, stop.has_value());
+            return *link;
+        }, [&](const std::string& id) { return stop ? "Link " + id + " is ended here.\n" : "Link " + id + " works here again.\n"; });
     return runOp("peer proxy-mirror", [&] {
         const auto& ref = call.positionals.at(0);
-        return changes.serve || changes.allow ? peers::setProxy(call.user, ref, changes) : peers::get(call.user, ref).record;
+        return changes.serve || changes.allow || changes.speed ? peers::setProxy(call.user, ref, changes) : peers::get(call.user, ref).record;
     }, [](const Record& r) { return fmt::format("Linked server {}: \"{}\"\n{}", r.id, r.name, proxyText(r.proxy)); });
 }
 

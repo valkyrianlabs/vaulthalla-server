@@ -73,10 +73,13 @@ inline bool apiCommand(std::string_view command) {
 struct ProxySwitches {
     std::optional<bool> serve{};  // this server hands out that one's links
     std::optional<bool> allow{};  // that one may hand out this server's
+    // How fast this server sends through that one: bytes a second, for everything together. 0 in a change: no limit.
+    std::optional<uint64_t> speed{};
 };
 struct ProxyMirror : ProxySwitches {
     std::optional<bool> peer_serves{}, peer_allows{};  // the same two of the other server, as it last said
     std::vector<std::string> addresses{};              // and its public addresses
+    std::vector<std::string> stopped{};                // ids of this server's links that an admin there has ended
 
     [[nodiscard]] bool serving() const noexcept { return serve.value_or(false); }
     [[nodiscard]] bool allowed() const noexcept { return allow.value_or(false); }

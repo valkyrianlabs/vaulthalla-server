@@ -157,10 +157,16 @@ std::shared_ptr<CommandUsage> proxyMirror(const std::weak_ptr<CommandUsage>& par
     cmd->positionals = {peerPos};
     cmd->optional = {Optional::ManyToOne("serve", "This server hands out that one's links, at its public addresses (sharing.public_urls)",
                                          {"serve"}, "on|off"),
-                     Optional::ManyToOne("allow", "That server may hand out this one's links", {"allow"}, "on|off")};
+                     Optional::ManyToOne("allow", "That server may hand out this one's links", {"allow"}, "on|off"),
+                     Optional::ManyToOne("speed", "How fast this server sends through that one, a second and for everything together, such as 5MB",
+                                         {"speed"}, "size|off"),
+                     Optional::ManyToOne("stop", "End one of that server's links here, by its id (see --links)", {"stop"}, "link"),
+                     Optional::ManyToOne("allow_link", "Allow a link again that was ended here", {"allow-link"}, "link")};
+    cmd->optional_flags = {Flag::WithAliases("links", "List that server's links and gifts that go through this one, and how much of each", {"links"})};
     cmd->examples = {{"vh peer proxy-mirror 1", "Show who hands out whose links."},
                      {"vh peer proxy-mirror home --serve on", "On the server with the public address."},
-                     {"vh peer proxy-mirror vps --allow on", "On the server with the files."}};
+                     {"vh peer proxy-mirror vps --allow on --speed 5MB", "On the server with the files."},
+                     {"vh peer proxy-mirror home --links", "On the server with the public address: what goes through it."}};
     return cmd;
 }
 

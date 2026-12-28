@@ -179,7 +179,7 @@ json toJson(const ProxyMirror& p) {
     if (p.asksToServe()) asks.push_back("allow");
     if (p.asksForServing()) asks.push_back("serve");
     return {{"serve", p.serve}, {"allow", p.allow}, {"peer_serves", p.peer_serves}, {"peer_allows", p.peer_allows},
-            {"addresses", p.addresses}, {"asks", std::move(asks)}};
+            {"addresses", p.addresses}, {"asks", std::move(asks)}, {"speed", p.speed}};
 }
 
 void to_json(json& j, const Record& r) {

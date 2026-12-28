@@ -17,6 +17,7 @@
 #include "peer/Keys.hpp"
 #include "peer/ObjectClient.hpp"
 #include "peer/ProxyLane.hpp"
+#include "peer/ProxyLinks.hpp"
 #include "peer/PriceArtifact.hpp"
 #include "protocols/SessionLifetimes.hpp"
 #include "protocols/device/Endpoints.hpp"
@@ -1509,7 +1510,8 @@ void LinkService::offerProxy(const uint32_t peerId) {
         // Its addresses are nobody's business until it hands something out for that server.
         const auto addresses = row->proxy.serving() ? config::Registry::get().sharing.public_urls : std::vector<std::string>{};
         (void)conn->rpc->call(*conn->session, std::string(proxy_lane::kOffer),
-                              {{"serves", row->proxy.serve}, {"allows", row->proxy.allow}, {"addresses", addresses}},
+                              {{"serves", row->proxy.serve}, {"allows", row->proxy.allow}, {"addresses", addresses},
+                               {"stopped", proxy_links::stoppedOf(row->node_id)}},
                               kRequestTimeout, [](std::optional<json>) {});
     } catch (const std::exception& e) {
         log::Registry::runtime()->warn("[PeerLinks] Could not tell linked server {} about the Proxy Mirror: {}", peerId, e.what());

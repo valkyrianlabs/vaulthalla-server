@@ -127,6 +127,9 @@ private:
 // the link is this server's own, or the request is nobody's.
 [[nodiscard]] std::shared_ptr<const ws::Through> throughOf(const Request& req);
 
+// Whether a visitor of one of this server's own links asks, who came to this server for it.
+[[nodiscard]] bool isOwnShare(const Request& req);
+
 // Who is asking for a link, as this node's own proxy names them.
 [[nodiscard]] std::string visitorAddress(const Request& req);
 

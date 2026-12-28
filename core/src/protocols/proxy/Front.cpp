@@ -6,11 +6,13 @@
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
 #include "peer/Peer.hpp"
+#include "peer/ProxyLinks.hpp"
 #include "protocols/http/handler/Common.hpp"
 #include "protocols/ws/Session.hpp"
 #include "auth/session/Manager.hpp"
 #include "runtime/Deps.hpp"
 #include "share/RateLimiter.hpp"
+#include "share/Traffic.hpp"
 #include "storage/PlaintextReader.hpp"
 
 #include <boost/asio/ip/address.hpp>
@@ -29,8 +31,10 @@ namespace vh::protocols::proxy::front {
 namespace front_detail {
 
 namespace lane = vh::peer::proxy_lane;
+namespace proxy_links = vh::peer::proxy_links;
 using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
+using Party = vh::share::traffic::Party;
 
 constexpr auto kLook = std::chrono::milliseconds(200);  // how often a waiting reader looks whether it should stop
 constexpr std::chrono::seconds kAsk{30};                // home may be sending an email meanwhile
@@ -54,6 +58,20 @@ public:
     explicit Passage(const uint32_t peerId) : peerId_(peerId) {}
 
     [[nodiscard]] uint32_t peerId() const noexcept { return peerId_; }
+    // Which link it is of, once that is known.
+    void belongsTo(const std::string& link) {
+        std::scoped_lock lock(mutex_);
+        link_ = link;
+    }
+    // Empty: none under way.
+    [[nodiscard]] std::string running() {
+        std::scoped_lock lock(mutex_);
+        return arrived_ && !left_ && !finished_ && !cancelled_ ? link_ : std::string{};
+    }
+    [[nodiscard]] std::string link() {
+        std::scoped_lock lock(mutex_);
+        return link_;
+    }
 
     // ---- the visitor's thread
 
@@ -162,6 +180,7 @@ private:
     const uint32_t peerId_;
     std::mutex mutex_;
     std::condition_variable cv_;
+    std::string link_{};
     uint64_t length_{0};
     std::vector<uint8_t> buffer_;
     std::size_t held_{0}, taken_{0};
@@ -172,17 +191,23 @@ private:
 // for home's answer. Whoever is first closes it, and then nobody reads any more.
 class Handover {
 public:
-    Handover(const uint32_t peerId, const uint64_t length, Pull pull) : peerId_(peerId), length_(length), pull_(std::move(pull)) {}
+    Handover(const uint32_t peerId, Party party, const uint64_t length, Pull pull)
+        : peerId_(peerId), party_(std::move(party)), length_(length), pull_(std::move(pull)) {}
 
     [[nodiscard]] uint32_t peerId() const noexcept { return peerId_; }
+    [[nodiscard]] const std::string& link() const noexcept { return party_.link; }
     [[nodiscard]] uint64_t length() const noexcept { return length_; }
 
     // Home's connection.
     std::size_t read(const std::span<uint8_t> out) {
         std::scoped_lock lock(mutex_);
-        if (closed_) throw std::runtime_error("the upload was ended");
-        return pull_(std::span<char>(reinterpret_cast<char*>(out.data()), out.size()));
+        if (closed_ || cancelled_.load()) throw std::runtime_error("the upload was ended");
+        const auto n = pull_(std::span<char>(reinterpret_cast<char*>(out.data()), out.size()));
+        vh::share::traffic::add(party_, n);
+        return n;
     }
+    // From any thread, without waiting: nothing more is read.
+    void cancel() noexcept { cancelled_.store(true); }
     // The visitor's thread, before it goes on: what is being read just now is waited for.
     void close() {
         std::scoped_lock lock(mutex_);
@@ -191,7 +216,9 @@ public:
 
 private:
     const uint32_t peerId_;
+    const Party party_;
     const uint64_t length_;
+    std::atomic<bool> cancelled_{false};
     std::mutex mutex_;
     Pull pull_;
     bool closed_{false};
@@ -250,6 +277,8 @@ public:
     }
     void offer(const std::string& request, std::shared_ptr<Handover> handover) {
         std::scoped_lock lock(mutex_);
+        std::erase_if(uploads_, [](const auto& item) { return item.expired(); });
+        uploads_.push_back(handover);
         handovers_.emplace(request, std::move(handover));
     }
     [[nodiscard]] std::shared_ptr<Handover> claimUpload(const std::string& request, const uint32_t peerId) {
@@ -270,15 +299,22 @@ public:
         return passage;
     }
 
-    // Of one linked server, or of all.
-    void cancel(const std::optional<uint32_t> peerId) {
-        std::vector<std::shared_ptr<Passage>> mine;
-        {
-            std::scoped_lock lock(mutex_);
-            for (const auto& item : running_)
-                if (auto passage = item.lock(); passage && (!peerId || passage->peerId() == *peerId)) mine.push_back(std::move(passage));
-        }
-        for (const auto& passage : mine) passage->cancel();
+    // Of one linked server, or of all; with a link, only what is of that one.
+    void cancel(const std::optional<uint32_t> peerId, const std::optional<std::string>& link = std::nullopt) {
+        const auto [passages, uploads] = under(peerId);
+        for (const auto& passage : passages)
+            if (!link || passage->link() == *link) passage->cancel();
+        for (const auto& upload : uploads)
+            if (!link || upload->link() == *link) upload->cancel();
+    }
+    // How many downloads and uploads of each link of a server are under way.
+    [[nodiscard]] std::map<std::string, unsigned> links(const uint32_t peerId) {
+        std::map<std::string, unsigned> out;
+        const auto [passages, uploads] = under(peerId);
+        for (const auto& passage : passages)
+            if (const auto link = passage->running(); !link.empty()) ++out[link];
+        for (const auto& upload : uploads) ++out[upload->link()];
+        return out;
     }
 
     [[nodiscard]] unsigned downloads(const uint32_t peerId) const {
@@ -315,6 +351,18 @@ private:
         [[nodiscard]] Taken& places(const Kind kind) { return kind == Kind::Little ? little : downloads; }
     };
 
+    [[nodiscard]] std::pair<std::vector<std::shared_ptr<Passage>>, std::vector<std::shared_ptr<Handover>>> under(const std::optional<uint32_t> peerId) {
+        std::pair<std::vector<std::shared_ptr<Passage>>, std::vector<std::shared_ptr<Handover>>> out;
+        const auto pick = [&](const auto& from, auto& to) {
+            for (const auto& item : from)
+                if (auto one = item.lock(); one && (!peerId || one->peerId() == *peerId)) to.push_back(std::move(one));
+        };
+        std::scoped_lock lock(mutex_);
+        pick(running_, out.first);
+        pick(uploads_, out.second);
+        return out;
+    }
+
     void leave(const Kind kind, const uint32_t peerId, const std::string& address) {
         std::scoped_lock lock(mutex_);
         auto& taken = servers_[peerId].places(kind);
@@ -329,6 +377,7 @@ private:
     std::map<std::string, std::shared_ptr<Passage>> waiting_;
     std::map<std::string, std::shared_ptr<Handover>> handovers_;
     std::vector<std::weak_ptr<Passage>> running_;
+    std::vector<std::weak_ptr<Handover>> uploads_;
 };
 
 // Never destroyed: the link service's destructor cancels once more while the process exits.
@@ -424,8 +473,8 @@ const Steps& shareSteps() {
 // A visitor's reader. It holds their place, and going away is what tells home's connection that they left.
 class PassageReader final : public storage::PlaintextReader {
 public:
-    PassageReader(std::shared_ptr<Passage> passage, const lane::Head& head, std::unique_ptr<Desk::Place> place)
-        : passage_(std::move(passage)), next_(head.first), end_(head.first + head.length), place_(std::move(place)) {}
+    PassageReader(std::shared_ptr<Passage> passage, Party party, const lane::Head& head, std::unique_ptr<Desk::Place> place)
+        : passage_(std::move(passage)), party_(std::move(party)), next_(head.first), end_(head.first + head.length), place_(std::move(place)) {}
     ~PassageReader() override { passage_->leave(); }
 
     [[nodiscard]] uint64_t size() const override { return end_; }
@@ -434,6 +483,7 @@ public:
         if (offset != next_) throw std::logic_error("a passing download can only be read in order");
         if (offset >= end_ || out.empty()) return 0;
         const auto n = passage_->take(out, stop_);
+        vh::share::traffic::add(party_, n);
         next_ += n;
         return n;
     }
@@ -441,6 +491,7 @@ public:
 
 private:
     std::shared_ptr<Passage> passage_;
+    const Party party_;
     uint64_t next_;
     uint64_t end_;
     std::unique_ptr<Desk::Place> place_;
@@ -560,6 +611,26 @@ constexpr std::array kKnownRefusals{
                                       "The link still works: try again in a little while.");
 }
 
+// Which link home's answer is about. Every link is refused that an admin here has ended, whatever home does about it.
+[[nodiscard]] std::string admit(const vh::peer::Record& row, const json& answer) {
+    const auto link = answer.is_object() && answer.contains("link") ? lane::linkFrom(answer.at("link")) : std::nullopt;
+    if (!link) {
+        log::Registry::http()->warn("[Proxy Mirror] Linked server {} didn't say which link it answered for", row.id);
+        away();
+    }
+    vh::peer::proxy_links::seen(row.node_id, *link);
+    if (vh::peer::proxy_links::stopped(row.node_id, link->id)) throw Refused(Trouble::Unavailable, "an admin here has ended this link");
+    return link->id;
+}
+[[nodiscard]] std::string admitVisitor(const vh::peer::Record& row, const json& answer) {
+    try {
+        return admit(row, answer);
+    } catch (const Refused& e) {
+        if (e.why == Trouble::Unavailable) throw ops::Refused(std::string(lane::kUnavailable), std::string(kKnownRefusals[0].text));
+        throw unreachable();
+    }
+}
+
 // One question of a page, within the limits. Throws in this server's own words whatever stands in the way.
 [[nodiscard]] json visit(const vh::peer::Record& row, json question, const Visitor& visitor) {
     question["visitor"] = visitorJson(visitor);
@@ -639,11 +710,19 @@ Answer fetch(const std::string& server, const Wanted& wanted) {
         detail::away();
     }
     Answer answer{.head = *head};
-    if (wanted.head || !head->delivers() || head->length == 0) return answer;
+    if (!head->delivers()) return answer;
+    // The answer to a question about the address itself (share::address::check) is of no link, and has no bytes.
+    if (head->length == 0 && !reply->data.contains("link")) return answer;
+    const auto link = detail::admit(*row, reply->data);
+    if (wanted.head || head->length == 0) return answer;
+    // Looked at once more behind that: whoever ends it from here on finds it.
+    expected.passage->belongsTo(link);
+    if (detail::proxy_links::stopped(row->node_id, link)) throw Refused(Trouble::Unavailable, "an admin here has ended this link");
+    detail::proxy_links::used(row->node_id, link);
 
     const auto until = detail::Clock::now() + std::chrono::milliseconds(detail::patienceMs.load());
     if (!expected.passage->waitForHome(until, head->length)) detail::away();
-    answer.body = std::make_shared<detail::PassageReader>(std::move(expected.passage), *head, std::move(place));
+    answer.body = std::make_shared<detail::PassageReader>(std::move(expected.passage), detail::Party{row->node_id, link}, *head, std::move(place));
     return answer;
 }
 
@@ -651,6 +730,7 @@ nlohmann::json ask(const std::string& server, const std::string_view step, const
     const auto row = detail::served(server);
     if (!row) throw ops::Refused(std::string(detail::lane::kUnavailable), std::string(detail::kKnownRefusals[0].text));
     const auto data = detail::visit(*row, detail::question(detail::packageSteps(), step, payload), visitor);
+    (void)detail::admitVisitor(*row, data);
     try {
         if (step == "code")
             return {{"challenge_id", detail::line(data, "challenge_id", 64)}, {"session_token", detail::line(data, "session_token", 256)}};
@@ -676,6 +756,7 @@ nlohmann::json enter(const std::string& server, const std::string_view step, con
     auto question = detail::question(detail::shareSteps(), step, payload);
     question["kind"] = detail::lane::kPage;
     const auto data = detail::visit(*row, std::move(question), {.address = session->recordedClientAddress(), .user_agent = session->userAgent});
+    auto link = detail::admitVisitor(*row, data);
     try {
         const auto status = detail::line(data, "status", 32);
         const bool ready = status == "ready";
@@ -691,7 +772,7 @@ nlohmann::json enter(const std::string& server, const std::string_view step, con
             out["session_token"] = token;
         }
         if (step == "code") out["challenge_id"] = detail::line(data, "challenge_id", 64);
-        session->setThrough({.server = server, .token = std::move(token)}, ready);
+        session->setThrough({.server = server, .token = std::move(token), .link = std::move(link)}, ready);
         if (const auto& manager = runtime::Deps::get().sessionManager) manager->cache(session);
         return out;
     } catch (const std::exception& e) {
@@ -706,6 +787,11 @@ PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
     if (!ask) throw Refused(Trouble::Unavailable, "a share page has no such thing");
     const auto row = detail::served(through.server);
     if (!row) throw Refused(Trouble::Unavailable, "that server's links aren't handed out here");
+    const detail::Party party{row->node_id, through.link};
+    const auto stopped = [&] {
+        if (detail::proxy_links::stopped(party.node, party.link)) throw Refused(Trouble::Unavailable, "an admin here has ended this link");
+    };
+    stopped();
     const auto from = detail::countedAs(wanted.visitor.address);
     if (!detail::asks().check("page|" + from, detail::kPageAsks).allowed) throw Refused(Trouble::Busy, "too many requests from this address");
     // The page sends several parts of an upload at once, and pictures by the dozen: those take turns.
@@ -730,16 +816,24 @@ PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
     if (*ask == lane::Ask::Part) {
         question["length"] = wanted.length;
         if (!wanted.digest.empty()) question["digest"] = detail::plain(wanted.digest, 256);
-        handover = std::make_shared<detail::Handover>(row->id, wanted.length, wanted.upload);
+        handover = std::make_shared<detail::Handover>(row->id, party, wanted.length, wanted.upload);
         detail::desk().offer(expected.request, handover);
     } else if (wanted.method != "HEAD") {
+        expected.passage->belongsTo(party.link);
         detail::desk().expect(expected.request, expected.passage);
     }
+    // Looked at once more behind that: whoever ends it from here on finds it.
+    stopped();
+    if (*ask != lane::Ask::Little) detail::proxy_links::used(party.node, party.link);
     const auto reply = detail::send(row->id, lane::kFetch, std::move(question), handover ? kPart : std::chrono::duration_cast<std::chrono::milliseconds>(kSilence));
     if (!reply) detail::away();
     if (!reply->ok) detail::refusedBy(*reply);
     try {
-        if (const auto lines = reply->data.find("json"); lines != reply->data.end()) return detail::linesFrom(*lines);
+        if (const auto lines = reply->data.find("json"); lines != reply->data.end()) {
+            auto out = detail::linesFrom(*lines);
+            share::traffic::add(party, out.json.size());
+            return out;
+        }
     } catch (const std::exception& e) {
         log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one ({})", row->id, e.what());
         detail::away();
@@ -752,7 +846,7 @@ PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
     PageAnswer out{.status = head->status, .bytes = Answer{.head = *head}};
     if (wanted.method == "HEAD" || !head->delivers() || head->length == 0) return out;
     if (!expected.passage->waitForHome(detail::Clock::now() + std::chrono::milliseconds(detail::patienceMs.load()), head->length)) detail::away();
-    out.bytes->body = std::make_shared<detail::PassageReader>(std::move(expected.passage), *head, std::move(place));
+    out.bytes->body = std::make_shared<detail::PassageReader>(std::move(expected.passage), party, *head, std::move(place));
     return out;
 }
 
@@ -823,7 +917,20 @@ http::model::preview::Response receive(const http::request& req, const peer::Pri
 
 void cancel(const uint32_t peerId) { detail::desk().cancel(peerId); }
 void cancelAll() { detail::desk().cancel(std::nullopt); }
+void cancelLink(const uint32_t peerId, const std::string& linkId) { detail::desk().cancel(peerId, linkId); }
 unsigned running(const uint32_t peerId) { return detail::desk().downloads(peerId); }
+std::map<std::string, unsigned> runningLinks(const uint32_t peerId) { return detail::desk().links(peerId); }
+
+std::optional<std::vector<peer::proxy_lane::LinkInfo>> links(const uint32_t peerId) {
+    const auto reply = detail::send(peerId, detail::lane::kLinks, nlohmann::json::object(), std::chrono::seconds(8));
+    if (!reply || !reply->ok || !reply->data.is_object()) return std::nullopt;
+    const auto given = reply->data.find("links");
+    if (given == reply->data.end() || !given->is_array()) return std::nullopt;
+    std::vector<peer::proxy_lane::LinkInfo> out;
+    for (const auto& item : *given)
+        if (auto link = detail::lane::linkFrom(item); link && out.size() < detail::lane::kMaxLinks) out.push_back(std::move(*link));
+    return out;
+}
 
 void setRequestForTesting(Request request) { detail::request() = std::move(request); }
 void resetLimitsForTesting() { detail::asks().reset(); }

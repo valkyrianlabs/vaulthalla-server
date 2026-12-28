@@ -41,6 +41,9 @@ namespace vh::protocols::http {
 
         static model::preview::Response route(request &&req);
 
+        // `route` for a request that is this server's own to answer, before anything is counted.
+        static model::preview::Response answer(request &&req);
+
         static model::preview::Response handlePreview(request &&req);
 
         static model::preview::Response handleDownload(request &&req);

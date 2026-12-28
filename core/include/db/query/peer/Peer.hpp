@@ -61,7 +61,9 @@ public:
         vh::peer::Record before, now;
     };
     static std::optional<ProxyOffer> setProxyOffer(uint32_t id, const std::optional<bool>& serves, const std::optional<bool>& allows,
-                                                   const std::vector<std::string>& addresses);
+                                                   const std::vector<std::string>& addresses, const std::vector<std::string>& stopped = {});
+    // Whether the linked server with this node id said that an admin there has ended this link.
+    [[nodiscard]] static bool proxyStopped(const std::string& nodeId, const std::string& linkId);
     // The newest row of a node, live or not: what a server that is unlinked by now was called.
     [[nodiscard]] static std::optional<Record> latestByNodeId(const std::string& nodeId);
     [[nodiscard]] static Record insert(const NewPeer& p);

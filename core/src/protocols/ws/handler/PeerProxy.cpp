@@ -2,6 +2,7 @@
 
 #include "ops/Error.hpp"
 #include "ops/Peers.hpp"
+#include "ops/ProxyMirror.hpp"
 #include "peer/Links.hpp"
 #include "peer/ProxyLane.hpp"
 #include "peer/Peer.hpp"
@@ -32,7 +33,7 @@ struct Threads {
     std::string_view busy;  // the code of a refusal
     std::atomic<int> count{0};
 };
-Threads forServers{vh::peer::proxy_lane::kBusy}, forVisitors{"conflict"}, forAddresses{"conflict"};
+Threads forServers{vh::peer::proxy_lane::kBusy}, forVisitors{"conflict"}, forAddresses{"conflict"}, forAdmins{"conflict"};
 
 // Runs `work` on a thread of the link service, which joins them when it stops, and answers `msg` with what it returns or
 // refuses with. `work` gets the answer to send early, when it goes on after it.
@@ -85,7 +86,12 @@ vh::peer::ProxySwitches PeerProxy::switchesFrom(const nlohmann::json& payload) {
         if (!it->is_boolean()) throw ops::Invalid(std::string(field) + " is true or false");
         return it->get<bool>();
     };
-    return {.serve = flag("serve"), .allow = flag("allow")};
+    std::optional<uint64_t> speed;
+    if (const auto it = payload.find("speed"); it != payload.end() && !it->is_null()) {
+        if (!it->is_number_integer() || it->get<int64_t>() < 0) throw ops::Invalid("speed is a number of bytes a second, 0 for no limit");
+        speed = it->get<uint64_t>();
+    }
+    return {.serve = flag("serve"), .allow = flag("allow"), .speed = speed};
 }
 
 nlohmann::json PeerProxy::set(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
@@ -97,6 +103,29 @@ nlohmann::json PeerProxy::set(const nlohmann::json& payload, const std::shared_p
 nlohmann::json PeerProxy::offer(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
     ops::peers::proxyOfferReceived(session, payload);
     return {{"noted", true}};
+}
+
+void PeerProxy::list(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
+    pp::answerLater(pp::forAdmins, "peer.proxy.list", std::move(msg), session, [session](const nlohmann::json&, const pp::Answer& answer) {
+        answer(ops::proxy_mirror::toJson(ops::proxy_mirror::list(session->user)));
+    });
+}
+
+nlohmann::json PeerProxy::stop(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
+    if (!session || !session->user) throw ops::Denied("not authenticated");
+    const auto text = [&](const char* field) {
+        const auto it = payload.find(field);
+        if (it == payload.end() || !it->is_string()) throw ops::Invalid(std::string(field) + " is required (a string)");
+        return it->get<std::string>();
+    };
+    const auto stopped = payload.find("stopped");
+    if (stopped == payload.end() || !stopped->is_boolean()) throw ops::Invalid("stopped is true or false");
+    ops::proxy_mirror::setStopped(session->user, text("server"), text("link_id"), stopped->get<bool>());
+    return {{"stopped", *stopped}};
+}
+
+nlohmann::json PeerProxy::links(const nlohmann::json&, const std::shared_ptr<Session>& session) {
+    return protocols::proxy::home::links(*pp::linkedServer(session));
 }
 
 void PeerProxy::visit(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {

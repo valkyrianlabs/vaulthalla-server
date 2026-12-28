@@ -344,7 +344,7 @@ bool applyPlace(vh::share::Link& link, const json& payload, const std::shared_pt
     // Where it is already is left alone, so that another change doesn't fail because that server is away.
     if (wanted && !link.id.empty() && (*wanted == was || (!wanted->address && wanted->server == was.server))) wanted.reset();
     if (wanted) {
-        const auto place = through::pick(user, link.vault_id, *wanted);
+        const auto place = through::pick(user, link.vault_id, *wanted, link.id);
         link.front = place.server;
         link.address = place.address;
     }

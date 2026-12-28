@@ -23,6 +23,7 @@
 #include "device/Peer.hpp"
 #include "peer/Peer.hpp"
 #include "rbac/identities/User.hpp"
+#include "share/Traffic.hpp"
 #include "log/AuditOrigin.hpp"
 #include "storage/PlaintextReader.hpp"
 
@@ -1025,6 +1026,7 @@ bool Session::handle_resumable_part(
     };
     if (begun.refusal) return closeWith(std::move(*begun.refusal));
 
+    const bool shared = access::isOwnShare(req);
     std::chrono::nanoseconds receive{0};
     try {
         std::array<char, kReadBufferBytes> storage{};
@@ -1038,6 +1040,7 @@ bool Session::handle_resumable_part(
 
             const auto used = storage.size() - parser.get().body().size;
             if (used > 0) begun.part.write(storage.data(), used);
+            if (shared) share::traffic::add({}, used);
 
             if (ec == boost::beast::http::error::need_buffer) {
                 ec = {};
