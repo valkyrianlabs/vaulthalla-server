@@ -18,7 +18,7 @@ targets = [
 ]
 
 [release]
-branch = "main"
+branch = "fix/1.43.1"
 # Fast guardrails `vlr cut` runs before tagging. The C++ test suite is gated by PR CI (-O0); release CI builds the
 # -O3 package once and validates the artifacts.
 test_command = ["bash", "tools/dev/verify.sh", "release", "packaging", "lifecycle", "shell"]
