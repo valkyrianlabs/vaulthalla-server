@@ -113,6 +113,8 @@ See [Mirroring A Vault](/mirroring/mirroring-a-vault).
   its super admins can use the vault, and only within the vault role the core gives the linked server.
 - **It is not the `mirror` sync strategy.** The `mirror` [sync strategy](/vaults/sync) keeps an S3/R2 vault in step with
   its bucket; it has nothing to do with linked servers.
+- **It is not a Proxy Mirror.** A [Proxy Mirror](/mirroring/proxy-mirror) only passes on the links and gifts of a linked server and stores
+  nothing.
 
 ## Who May Do What
 
@@ -152,8 +154,10 @@ Mirror a vault again with a server that still holds it, and resolve how the two 
 Keep an encrypted copy of a vault on a linked server that holds no usable keys, and recover from it.
 :::
 
-:::card[Links And Gifts Through A Linked Server]{href="/mirroring/gifts-through-a-server" linkScope="title"}
-Let a linked server with a public address hand out the gifts of a server that nobody can reach from outside.
+:::card[Proxy Mirror]{href="/mirroring/proxy-mirror" linkScope="title"}
+Let a linked server with a public address hand out the links and gifts of a server that nobody can reach from outside.
+:::
+
 :::
 
 :::

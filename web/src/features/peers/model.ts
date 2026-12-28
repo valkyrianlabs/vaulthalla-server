@@ -78,9 +78,8 @@ export const directionText = (name: string, which: 'allow' | 'serve', mine: bool
 // What a linked server's row says about it.
 export const proxyLabel = (now: LinkedPeer['proxy_mirror']) => {
   const on = Boolean((now?.serve && now.peer_allows) || (now?.allow && now.peer_serves))
-  if (now?.asks.length) return 'Proxy Mirror: answer'
   if (on) return 'Proxy Mirror on'
-  return now?.serve || now?.allow ? 'Proxy Mirror: waiting' : 'Proxy Mirror'
+  return now?.serve || now?.allow ? 'Proxy Mirror asked' : 'Proxy Mirror'
 }
 
 // The version a peer runs: the live hello's when connected, else what it last told this server.

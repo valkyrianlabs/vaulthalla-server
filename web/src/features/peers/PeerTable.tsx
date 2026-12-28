@@ -120,7 +120,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
                   {p.introduction_address || p.price_pair_permissions ? 'Introductions on' : 'Introductions'}
                 </Button>
                 {p.api_only ? null : (
-                  <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setProxying(p)}>
+                  <Button size="sm" variant="ghost" className="h-auto min-h-7 px-0 text-left text-xs whitespace-normal" onClick={() => setProxying(p)}>
                     {proxyLabel(p.proxy_mirror)}
                   </Button>
                 )}

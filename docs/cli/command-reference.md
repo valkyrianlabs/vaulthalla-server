@@ -39,6 +39,7 @@ data (`destructive`); agents and paired devices are limited by it. A namespace h
 | `sync` |  |  | [vh sync](/cli/sync): Resolve sync conflicts. |
 | `resolve` |  | destructive | [vh resolve](/cli/sync#vh-resolve): Shortcut for `vh sync resolve`. |
 | `fs` | `files` |  | [vh fs](/cli/fs): Read and write vault files without a mount, over the control socket. |
+| `share` |  |  | [vh share](/cli/share): Links to files and folders, for people without an account: make them, see them, let them open at another address, and end them. |
 | `trash` |  |  | [vh trash](/cli/trash): Deleted and replaced files, which wait in their vault's trash for a while: see them, bring them back, delete them for good, and set how long they wait. |
 | `recovery` |  |  | [vh recovery](/cli/recovery): Find and restore earlier versions of files: local snapshots, local versions and provider (S3) object versions. |
 | `snapshot` | `snapshots` |  | [vh snapshot](/cli/recovery#snapshots): Explicit, named local recovery points of files and directory trees. |

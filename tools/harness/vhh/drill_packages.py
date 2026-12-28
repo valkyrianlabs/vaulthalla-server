@@ -1,5 +1,5 @@
-"""The package delivery drill (design/sharing/proxy-mirror.md): a server without a public address sends a package through a
-linked one that has it.
+"""The Proxy Mirror drill (design/sharing/proxy-mirror.md): a server without a public address shares through a linked one that
+has it.
 
     sudo tools/harness/vhh.sh drill packages --build build [--size-mib 256] [--keep] [--out report.json]
 
@@ -7,7 +7,7 @@ Two independent private instances: `home` holds the files, `front` stands behind
 (deploy/nginx/vaulthalla.conf; its ports, certificate and log paths changed, and a second port with HTTP/2). Only home dials
 front, as a home server behind a router does. The visitor is a websocket client and curl, and only ever talks to that nginx.
 
-  1. the switches: a link alone hands out nothing; each side switches it on, home learns the address;
+  1. the switches: a link alone hands out nothing; one side asks, the other answers, home learns the addresses;
   2. a package of --size-mib with awkward names is sent through front: its link has front's address, the page answers there;
   3. the whole download over HTTP/1.1 and over HTTP/2 is what home itself gives, byte for byte, and unpacks to the files in
      the vault. Meanwhile front and its nginx are watched: their memory stays flat, nothing is written to disk, nothing of it
@@ -19,7 +19,8 @@ front, as a home server behind a router does. The visitor is a websocket client 
   7. one that asks for a code: home makes it and sends it with its own operator email (a stand-in provider on loopback here),
      the visitor types it in at front;
   8. a sender with an ordinary role may give a gift only home's own address; with the permission to send through a linked server
-     it goes through front; when that is taken away, a running download fails, the link stops, and the gift can be moved home;
+     it goes through front; when that is taken away, a running download fails, the link stops, and the gift can be moved home, where it
+     has a new link;
   9. unlinked: gone for good.
 
 Nothing secret is printed or kept: the drill's directory holds only its report.
@@ -154,9 +155,9 @@ class Mailbox:
 class Nginx:
     """The packaged site in front of `front`, on loopback ports of its own."""
 
-    def __init__(self, directory: Path, front: Instance, web_port: int):
+    def __init__(self, directory: Path, front: Instance, web_port: int, ports: tuple[int, int]):
         self.dir = directory
-        self.port, self.h2_port, plain = _free_port(), _free_port(), _free_port()
+        (self.port, self.h2_port), plain = ports, _free_port()
         for d in ("logs", "temp"):
             (directory / d).mkdir(parents=True)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
@@ -194,7 +195,7 @@ class Nginx:
 
 
 class World:
-    """Home and front, linked, front behind its nginx; packages still switched off."""
+    """Home and front, linked, front behind its nginx, whose two addresses it knows; Proxy Mirror still switched off."""
 
     def __init__(self, build: Path, private: Path, run_id: str, web_port: int = 9, home_config: str = ""):
         self.build, self.private, self.run_id, self.web_port, self.home_config = build, private, run_id, web_port, home_config
@@ -212,7 +213,10 @@ class World:
 
     def __enter__(self) -> "World":
         try:
-            self.home, self.front = self._node("home", self.home_config), self._node("front")
+            ports = _free_port(), _free_port()
+            addresses = ", ".join(f'"https://localhost:{port}"' for port in ports)
+            self.home = self._node("home", self.home_config)
+            self.front = self._node("front", f"sharing: {{public_urls: [{addresses}]}}\n")
             _, port = _identity(self.front)
             self.front_id = _window(self.front)["node_id"]
             code, attempt, text = _link(self.home, f"127.0.0.1:{port}")
@@ -222,7 +226,7 @@ class World:
             self.home_id = request["node_id"]
             self.front.vh("peer", "approve", request["request_id"], "--code", attempt["code"])
             _wait("the link", lambda: _connected(self.home, self.front_id) and _connected(self.front, self.home_id))
-            self.nginx = Nginx(self.private / "nginx", self.front.inst, self.web_port)
+            self.nginx = Nginx(self.private / "nginx", self.front.inst, self.web_port, ports)
             return self
         except BaseException:
             self.__exit__()
@@ -254,12 +258,20 @@ class World:
         return asyncio.run(signed_in())
 
     def switch_on(self) -> None:
-        self.front.vh("peer", "packages", self.home_id, "--serve", self.nginx.base())
-        self.home.vh("peer", "packages", self.front_id, "--send", "on")
-        _wait("home knowing front's address", lambda: self.offered() == self.nginx.base(), timeout=30, every=0.3)
+        self.front.vh("peer", "proxy-mirror", self.home_id, "--serve", "on")
+        self.home.vh("peer", "proxy-mirror", self.front_id, "--allow", "on")
+        _wait("home knowing front's addresses", lambda: self.offered() == [self.nginx.base(), self.nginx.base(True)], timeout=30, every=0.3)
 
-    def offered(self) -> str | None:
-        return (_live(self.home, self.front_id) or {}).get("packages", {}).get("offer_url")
+    def offered(self) -> list[str]:
+        """Front's addresses that home's links can have now."""
+        standing = self.standing()
+        return standing["addresses"] if standing["peer_serves"] else []
+
+    def standing(self) -> dict:
+        return (_live(self.home, self.front_id) or {}).get("proxy_mirror", {"peer_serves": None, "addresses": [], "asks": []})
+
+    def through(self, h2: bool = False) -> dict:
+        return {"node_id": self.front_id, "address": self.nginx.base(h2)}
 
     def fill(self, size_mib: int) -> int:
         """A vault with a folder of awkward names at home, of `size_mib` in all; its id."""
@@ -284,7 +296,7 @@ class World:
     def send(self, vault: int, paths: list[str], name: str, **more) -> dict:
         """A package through front; the answer of package.create."""
         payload = {"vault_id": vault, "name": name, "recipient": "Oma", "sender": "Alex", "message": "Viel Spaß! 🎄", "draft": False,
-                   "via": self.front_id, "picks": [{"entry_id": self.entry(vault, p), "include": True} for p in paths], **more}
+                   "through": self.through(), "picks": [{"entry_id": self.entry(vault, p), "include": True} for p in paths], **more}
         return self.as_console(lambda session: session.must("package.create", payload))
 
     def set_up_email(self, mailbox: Mailbox) -> None:
@@ -399,14 +411,20 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
                         and all(result[k]["storage_writes_kib"] < 4096 for k in ("front", "nginx")))
 
             say("1. the switches")
-            options = world.as_console(lambda session: session.must("package.options", {}))
-            report.check("1: a link alone hands out nothing", options.get("servers") == [], json.dumps(options))
-            refused = front.vh("peer", "packages", world.home_id, "--serve", "http://localhost", check=False)
-            report.check("1: only an https address is taken", refused.returncode != 0, (refused.stdout + refused.stderr)[-200:])
+            def servers() -> list[tuple]:
+                answer = world.as_console(lambda session: session.must("share.through.options", {}))
+                return [(s["node_id"], s["addresses"], s["problem"]) for s in answer["servers"]]
+
+            report.check("1: a link alone hands out nothing", servers() == [(None, [], None), (world.front_id, [], "off")], json.dumps(servers()))
+            refused = home.vh("peer", "proxy-mirror", world.front_id, "--serve", "on", check=False)
+            report.check("1: a server without a public address can't hand out links", refused.returncode != 0,
+                         (refused.stdout + refused.stderr)[-200:])
+            front.vh("peer", "proxy-mirror", world.home_id, "--serve", "on")
+            _wait("front's question at home", lambda: world.standing()["asks"] == ["allow"], timeout=30, every=0.3)
             world.switch_on()
-            options = world.as_console(lambda session: session.must("package.options", {}))
-            report.check("1: switched on on both, home offers front with its address",
-                         [(s["node_id"], s["url"]) for s in options["servers"]] == [(world.front_id, nginx.base())], json.dumps(options))
+            both = [nginx.base(), nginx.base(True)]
+            report.check("1: switched on on both, home offers front with its two addresses",
+                         servers() == [(None, [], None), (world.front_id, both, None)], json.dumps(servers()))
 
             say(f"2. {size_mib} MiB of files with awkward names, sent through front")
             vault = world.fill(size_mib)
@@ -485,14 +503,14 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             film_path = world.visit("package.public.open", {"token": film_token, "via": film_via})["data"]["package"]["download_path"]
             running = Download(world.curl(nginx.base(True) + film_path, "--limit-rate", rate, h2=True))
             _wait("it running", lambda: running.bytes > 2 * MIB, timeout=60, every=0.1)
-            front.vh("peer", "packages", world.home_id, "--serve", "off")
+            front.vh("peer", "proxy-mirror", world.home_id, "--serve", "off")
             running.result(120)
             report.check("6: over HTTP/2 it fails too", running.code != 0, running.facts())
             status, _, _ = world.answer(nginx.base() + film_path)
             page = world.visit("package.public.open", {"token": token, "via": world.home_id})
             report.check("6: the links lead nowhere", status == 404 and page.get("data", {}).get("code") == "package_unavailable",
                          json.dumps([status, page.get("data")]))
-            _wait("home being told", lambda: world.offered() is None, timeout=30, every=0.3)
+            _wait("home being told", lambda: not world.offered(), timeout=30, every=0.3)
             again = world.as_console(lambda session: session.send("package.link", {"id": package["id"]}))
             report.check("6: home gives out no link that leads nowhere", again["data"].get("code") == "proxy_unavailable",
                          json.dumps(again["data"].get("code")))
@@ -539,22 +557,26 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
 
             wrap = {"vault_id": vault, "name": "From somebody else", "draft": False,
                     "picks": [{"entry_id": world.entry(vault, f"/{NAMES[0]}"), "include": True}]}
+            def problem() -> str | None:
+                servers = as_sender("share.through.options", {"vault_id": vault}).get("servers", [])
+                return next((s["problem"] for s in servers if s["node_id"] == world.front_id), "missing")
+
             role("power_user")
-            offered = as_sender("package.options", {})
-            refused = as_sender("package.create", {**wrap, "via": world.front_id})
-            report.check("8: without the permission home offers no server and refuses one",
-                         offered.get("server_vaults") == [] and refused.get("code") == "proxy_denied", json.dumps([offered, refused]))
+            offered = problem()
+            refused = as_sender("package.create", {**wrap, "through": world.through()})
+            report.check("8: without the permission the menu says so and home refuses it",
+                         offered == "denied" and refused.get("code") == "proxy_denied", json.dumps([offered, refused]))
             own = as_sender("package.create", wrap)
             report.check("8: an ordinary gift is made as ever, with home's own address",
                          own.get("link", {}).get("origin", "none") is None, json.dumps(own.get("link", {}).get("origin", "none")))
             role("gift_sender")
-            offered = as_sender("package.options", {})
-            made = as_sender("package.create", {**wrap, "via": world.front_id})
+            offered = problem()
+            made = as_sender("package.create", {**wrap, "through": world.through()})
             their_token, their_via = _behind(made.get("link", {"url_path": ""}))
             their = {"token": their_token, "via": their_via}
             their_path = world.visit("package.public.open", their)["data"].get("package", {}).get("download_path", "/download/package")
             whole = Download(world.curl(nginx.base() + their_path)).result()
-            report.check("8: with it the gift goes through front", offered.get("server_vaults") == [vault]
+            report.check("8: with it the gift goes through front", offered is None
                          and made.get("link", {}).get("origin") == nginx.base() and whole.sha256 == wanted[NAMES[0]], whole.facts())
             running = Download(world.curl(nginx.base() + their_path, "--limit-rate", rate))
             _wait("it running", lambda: running.bytes > 2 * MIB, timeout=60, every=0.1)
@@ -568,12 +590,16 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             gift = made.get("package", {}).get("id", "")
             seen = as_sender("package.get", {"id": gift}).get("package", {})
             again = as_sender("package.link", {"id": gift})
-            report.check("8: its sender is told, and gets no link", seen.get("via_denied") is True
-                         and again.get("code") == "proxy_denied", json.dumps([seen.get("via_denied"), again.get("code")]))
-            moved = as_sender("package.update", {"id": gift, "via": None})
-            direct = Download(["curl", "-sS", f"http://127.0.0.1:{home.inst.target.http_port}/download/package?t={their_token}"]).result()
-            report.check("8: moved to home's own address it works again", moved.get("link", {}).get("origin", "none") is None
-                         and moved.get("package", {}).get("via_denied") is False and direct.sha256 == wanted[NAMES[0]], direct.facts())
+            report.check("8: its sender is told, and gets no link", seen.get("through", {}).get("problem") == "denied"
+                         and again.get("code") == "proxy_denied", json.dumps([seen.get("through"), again.get("code")]))
+            moved = as_sender("package.update", {"id": gift, "through": {"node_id": None, "address": None}})
+            new_token, new_via = _behind(moved.get("link", {"url_path": ""}))
+            at_home = f"http://127.0.0.1:{home.inst.target.http_port}/download/package?t="
+            direct = Download(["curl", "-sS", at_home + new_token]).result()
+            old = Download(["curl", "-sSf", at_home + their_token]).result()
+            report.check("8: moved to home's own address it works again, with a new link", moved.get("link", {}).get("origin", "none") is None
+                         and moved.get("package", {}).get("through", {}).get("problem") is None and new_via == ""
+                         and direct.sha256 == wanted[NAMES[0]] and old.code != 0, direct.facts())
 
             say("9. what front knows of it afterwards; unlinked")
             logs = b"".join(f.read_bytes() for f in [front.inst.log_path, *front.inst.run_dir.glob("log/*"), nginx.dir / "logs/access.log"]

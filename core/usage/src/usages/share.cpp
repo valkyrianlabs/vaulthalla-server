@@ -22,7 +22,7 @@ const auto jsonOut = Flag::Alias("json_output", "Print the result as JSON (the w
 const auto yes = Flag::Alias("yes", "Don't ask: confirm the action (for scripts)", "yes");
 
 const auto through = Optional::Single("through", "Where it opens: here, a linked server's name, or one public address of either "
-                                                 "(`vh share servers` lists them)", "through", "server");
+                                                 "(`vh share servers` lists them)", "through", "server", "here");
 
 std::shared_ptr<CommandUsage> servers(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = node(parent);
@@ -48,10 +48,10 @@ std::shared_ptr<CommandUsage> create(const std::weak_ptr<CommandUsage>& parent) 
     cmd->positionals = {vaultPos, Positional::Same("path", "The file or folder (starting at /)", contract::gen::path("/{a}{a}{a}{9}"))};
     cmd->optional = {owner, through,
                      Optional::Single("type", "download: only the download, a folder as one ZIP file. browse: a page to look through it. "
-                                              "upload: people put files into the folder. Left out: download", "type", "type"),
-                     Optional::Single("expires", "When it stops working: 12h, 7d or never. Left out: 30d", "expires", "time"),
+                                              "upload: people put files into the folder", "type", "type", "download"),
+                     Optional::Single("expires", "When it stops working: 12h, 7d or never", "expires", "time", "30d"),
                      Optional::Single("email", "Only for these people, separated by commas", "email", "addresses"),
-                     Optional::Single("name", "What people see it called. Left out: the file's name", "name", "text"),
+                     Optional::Single("name", "What people see it called, instead of the file's name", "name", "text"),
                      Optional::Single("max_downloads", "How often it can be downloaded", "max-downloads", "number")};
     cmd->optional_flags = {jsonOut};
     cmd->examples = {{"vh share create photos /trip.zip", "A link to one file that works for 30 days."},

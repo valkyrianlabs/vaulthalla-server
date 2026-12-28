@@ -293,7 +293,7 @@ const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void })
             ['State', <Badge key="s" tone={STATE[p.state].tone} dot>{STATE[p.state].label}</Badge>],
             ['Active until', untilText(p) || '—'],
             ['Who can open it', p.emails.length ? `${p.emails.join(', ')}, with a code by email` : 'Anyone with the link'],
-            ...(p.through.address || p.through.node_id ? [['Link opens at', p.through.address ? `${hostOf(p.through.address)}${p.through.node_id ? ` (${p.through.name})` : ''}` : p.through.name] as [React.ReactNode, React.ReactNode]] : []),
+            ...(p.through.address || p.through.node_id ? [['Opens at', p.through.address ? `${hostOf(p.through.address)}${p.through.node_id ? ` (${p.through.name})` : ''}` : p.through.name] as [React.ReactNode, React.ReactNode]] : []),
             ...(p.mine ? [] : [['Sent by', p.owner] as [React.ReactNode, React.ReactNode]]),
             ['Downloads', p.downloads ? `${formatInt(p.downloads)}, last ${formatRelative(p.lastDownload)}` : `None yet${p.opens ? `, opened ${formatInt(p.opens)} times` : ''}`],
             ...(p.transfers.latest ? [['Latest download', <TransferLine key="t" id={p.id} name={p.name} transfers={p.transfers} />] as [React.ReactNode, React.ReactNode]] : []),

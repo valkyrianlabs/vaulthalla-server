@@ -43,12 +43,13 @@ don't open.
 An address has two parts: `origin` and `url_path`. The server says both. `origin` is, in this order (`share/Address.hpp`,
 `share::packages::address`):
 
-1. The linked server's that the link was given to ([`proxy-mirror.md`](proxy-mirror.md)). Only for "Just the download".
-2. `sharing.public_url`: where other people reach this server. One setting for every link and gift, whoever makes it and from where.
+1. The address of the linked server that the link was given to ([`proxy-mirror.md`](proxy-mirror.md)). Only for "Just the download".
+2. The address its maker chose from `sharing.public_urls`, else the first of them: where other people reach this server. One list for every
+   link and gift, whoever makes it and from where. A link remembers its address (`address`, migration 220), so the list can change.
 3. Nothing. The client then uses the address it talks to the server at, and says that the link reaches no further.
 
-A new link starts at the first of these that people can reach: this server's own public address, else the linked server's, else here.
-What somebody chose last wins over both.
+**Share through** is the menu of all of them, for links and gifts alike. A new link starts at the first that people can reach: this server's
+own first public address, else a linked server's, else here. What somebody chose last wins over both.
 
 **The check.** A setting can be wrong, a router or a certificate can stand in the way, and nobody notices until the person who got the
 link complains. So `share.address.check` asks the address, over the internet and as a stranger would: `HEAD /download/link?t=<a random

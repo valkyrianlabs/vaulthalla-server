@@ -277,7 +277,7 @@ test.describe.serial('linked servers', () => {
     await expect(dialog.getByText('vps is asked as soon as you save.')).toBeVisible()
     await dialog.getByRole('button', { name: 'Save' }).click()
     await confirmStepUp(page, 'Let one of the two servers hand out the other’s links')
-    await expect(vps.getByRole('button', { name: 'Proxy Mirror: waiting' })).toBeVisible()
+    await expect(vps.getByRole('button', { name: 'Proxy Mirror asked' })).toBeVisible()
     expect(asked()).toEqual({ peer: '3', allow: true })
 
     // The other end said yes, and asks for the other direction.

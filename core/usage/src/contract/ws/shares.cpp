@@ -333,7 +333,7 @@ std::vector<WsCommandUsage> metaCommands() {
                      strArray("commands").desc("Every ws command this daemon registers, sorted."),
                      contractIdentity("contract").desc("What meta.contract.get answers."),
                      str("console_url").nullable().desc("https://host[:port] of the web console: email.base_url, else the first https address "
-                                                        "passkeys are used at (auth.webauthn.origins), else sharing.public_url. null: none "
+                                                        "passkeys are used at (auth.webauthn.origins), else the first of sharing.public_urls. null: none "
                                                         "is set, or nobody is signed in on this connection.")},
         .refusal_codes = {"invalid", "protocol_unsupported"},
         .client_timeout = kDefaultTimeout,

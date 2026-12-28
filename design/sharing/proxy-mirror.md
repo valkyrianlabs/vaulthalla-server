@@ -1,20 +1,25 @@
-# Packages handed out by a linked server
+# Proxy Mirror
 
-How a package ([`packages.md`](packages.md)), or a share link that is just a download ([`links.md`](links.md)), of a server that
-accepts no connection from the internet (**home**) opens at the address of a linked one that does (**front**), and what each of them may see and do. The link between them is
-[`../peers/link.md`](../peers/link.md).
+How a package ([`packages.md`](packages.md)) or a share link ([`links.md`](links.md)) of a server that accepts no connection from the
+internet (**home**) opens at the address of a linked one that does (**front**), and what each of them may see and do. The link between
+them is [`../peers/link.md`](../peers/link.md).
 
-Code: `peer/ProxyLane` (what they say to each other), `protocols/proxy/Front` and `protocols/proxy/Home` (the two ends),
-`protocols/ws/handler/PeerProxy.cpp`, `http::Session::handle_peer_proxy`, migrations 208 and 218. Proof: `PackageDeliveryTest`,
-`ShareLinkDeliveryTest`, `ProxyLane`, and `vhh drill packages` with two real daemons behind the packaged nginx site.
+People see one name for it, **Proxy Mirror**. It is neither a mirrored vault ([`../peers/mirror.md`](../peers/mirror.md)) nor the `mirror`
+sync strategy: front holds no file, and no vault of home's appears there.
+
+Code: `peer/ProxyLane` (what they say to each other), `share/Through` (where a link can open),
+`protocols/proxy/Front` and `protocols/proxy/Home` (the two ends), `protocols/ws/handler/PeerProxy.cpp`,
+`http::Session::handle_peer_proxy`, migrations 208, 218 and 220. Proof: `ProxyMirrorTest`, `ProxyMirrorLinksTest`, `ProxyLane`, and
+`vhh drill packages` with two real daemons behind the packaged nginx site.
 
 ## Given
 
-- Only packages, and share links that are just a download. No console, no sign-in, no API passes, and no link to browse or upload.
+- Packages, and share links that are just a download. No console, no sign-in, no API passes. (Links to browse and to upload follow.)
 - Nothing of the content on front's disk, in its logs or caches. Bounded memory for each download; the slowest end sets the
   pace.
-- Off by default. A super admin switches it on on both servers, and it applies only to the packages whose sender chose it.
+- Off by default. Both servers have to agree, and it applies only to the links whose maker chose it.
 - Home makes every decision, and is the only one that dials.
+- Any two linked servers, either way round and both ways at once, Linux or macOS.
 
 ## What front can see
 
@@ -28,26 +33,46 @@ front. A package that front must not be able to read doesn't belong on it.
 A front that can't read what passes would have to forward the visitor's TLS unopened, by server name. That needs a certificate
 for a public name on home and a router in front of front's web server. It isn't built; nothing here stands in its way.
 
-## The switches
+## The switch
 
-Three columns of the `peer` row:
+One setting for the pair, seen from both ends. Each server keeps two answers of its own on its `peer` row, and what the other end last
+said about its two:
 
-| | Where | Meaning |
+| Column | Meaning | Its risk |
 | --- | --- | --- |
-| `packages_serve_url` | front | It hands out this linked server's packages, at this address. |
-| `packages_send` | home | This linked server may hand out home's packages. |
-| `packages_offer_url` | home | What front said about the first (`peer.proxy.offer`: on every new link, and when it changes). |
+| `proxy_serve` | This server hands out that one's links | This one's traffic and its good name |
+| `proxy_allow` | That server may hand out this one's links | Whoever runs that server can read what passes |
+| `proxy_peer_serves`, `proxy_peer_allows` | What the other end answered | |
+| `proxy_addresses` | The other end's public addresses, in its order | |
 
-`peer.proxy.set` (`vh peer packages`, **Linked servers**) sets the first two: super admin, step-up to open something,
-audited, never on an API-only link. Switching off and unlinking end the downloads that are running, on both sides. A new link
-starts with both off.
+A direction is on when home allows it and front serves. Neither end can answer for the other, because each answer takes a risk of its
+own. So there are three states, not two: yes, no, and nobody has answered (NULL). Yes at one end and NULL at the other is a **request**: the
+other end's super admins see a card on **Linked servers** and a notice wherever they are in the console (`peer.proxy.asked`), and answer with
+a click and a step-up. "Not now" is stored as a no. When the end that asks withdraws and asks anew, that no is taken back to NULL, so that
+the question can be put again.
 
-Once both are on, a package's sender may choose where its link opens, if they have the right to. The choice is stored with the
-package as front's node id (`share_package.front_node_id`), so it survives linking the same server again. While front doesn't offer to hand out
-packages, home gives out no link for it (`proxy_unavailable`) and the console says why. Home's own address keeps
-working for those who can reach it.
+`peer.proxy.set {peer, serve?, allow?}` (`vh peer proxy-mirror`, **Linked servers**) sets the two own answers: super admin, step-up for a yes,
+audited, never on an API-only link. `peer.proxy.offer {serves, allows, addresses}` tells the other end: on every new link, after every change
+of the switches, and when `sharing.public_urls` changes. Switching off and unlinking end the downloads that are running, on both sides.
+Two servers that are being linked can agree on it in the same step (`proxy` in `peer.pairing.approve` and `peer.link.start`).
 
-## Who may send this way
+## Where a link opens
+
+A server has a list of public addresses (`sharing.public_urls`, the first is the default). **Share through** is one menu of all addresses a
+link can have, grouped by server: this one's own, then each linked server's that hands out this one's links. `share.through.options` gives it,
+with a reason for every one that can't be used (`share/Through.hpp` has the list). The console, Desktop and `vh share servers` show the same.
+
+A link remembers the server by its node id (`share_link.via_node_id`, `share_package.front_node_id`; it survives linking the same server
+again) and the address (`address`). So the order or the length of a list can change without changing what was sent. When an address was taken
+off the list, its links are marked (`address_gone`), and go on opening for as long as the address leads there.
+
+**Moving a link makes a new one.** Its token changes, so the one that is out stops working everywhere. Leaving the old token alive would mean
+that a server a link was taken away from could still open it at home's own address.
+
+While front doesn't hand out home's links, home gives out no address for one (`proxy_unavailable`) and the console says why.
+Home's own address keeps working for those who can reach it.
+
+## Who may share this way
 
 Sharing by link hands files to a recipient. This also passes them, decrypted, through another machine's memory, so it takes a
 permission of its own on top: `vault.fs.files.share.through_server` and `vault.fs.directories.share.through_server`
@@ -56,15 +81,15 @@ permission of its own on top: `vault.fs.files.share.through_server` and `vault.f
 - **Who has it:** super admins, `admin` accounts made since it exists, and whoever has a vault role that includes it. It is in no
   built-in vault role, and migration 208 gives it to nobody. Only the shapes with every right over a vault have it
   (`role::vault::Base::Full`, `VaultGlobals::Full`).
-- **Home asks for it** when a package is given to front or its files, its recipients or its time are changed there
+- **Home asks for it** when a link or a package is given to front, or its files, its recipients or its time are changed there
   (`proxy_denied`), and again on every question and download that comes from front, of the package's sender. A download
   that is running ends too, within seconds (`share::packages::frontGuard`).
-- **Losing it** stops the sender's links at front at once. Home's own address keeps working, and the sender may move the package
-  there (`via: null`), which takes nothing but the ordinary right. The console says so (`via_denied`), and gives out no link that
+- **Losing it** stops the sender's links at front at once. Home's own address keeps working, and the sender may move the link
+  there, which takes nothing but the ordinary right. The console says so (problem `denied`), and gives out no address that
   leads nowhere. With the right back, the old link works again.
-- The console offers front only for the vaults in `package.options`' `server_vaults`.
+- The menu says so before anybody tries: `share.through.options` with the vault.
 
-## The link
+## The address
 
 `https://<front>/gift#<token>.<home's node id>`. The page is front's own. Everything behind `#` stays in the browser, which sends
 the two parts over `/ws/share` as `token` and `via`. The download is `/download/package?via=<node id>&t=<token>`: a path the
@@ -72,18 +97,14 @@ packaged nginx site already streams without buffering or logging its query.
 
 ## Share links
 
-A share link of the type `download` can be given to front as well (`share_link.via_node_id`, migration 218; `via` in
-`share.link.create` and `.update`), under every rule on this page: the switches, the permission, `via_denied`, `frontGuard`. It
-opens at `https://<front>/download/link?t=<token>&via=<node id>`, or, for people its sender names, at `/share#<token>.<node id>`,
+A share link of the type `download` can be given to front as well (`through` in `share.link.create` and `.update`), under every
+rule on this page: the switch, the permission, `frontGuard`. It opens at `https://<front>/download/link?t=<token>&via=<node id>`, or, for people its sender names, at `/share#<token>.<node id>`,
 where the page asks for their address with the same three questions.
 
 Both messages carry `kind: "share_link"` then, and home answers with `http::handler::directLink` instead of `package`. A share link's
-key opens no package and the other way round. A front says that it knows them in `peer.hello` (feature `share_links`); one that is
-connected and doesn't is offered for packages only. A public link that was changed to ask for an address answers `303`, and front
+key opens no package and the other way round. A server says that it knows all of this in `peer.hello` (feature `proxy_mirror`); one
+that is connected and doesn't is listed with the reason `update`. A public link that was changed to ask for an address answers `303`, and front
 sends the visitor to its own `/share#<token>.<node id>`; home can't name another place.
-
-Links to browse and to upload stay with home. They need far more of it than one file's bytes (listings, previews, uploads with
-their own state), and each of those would be another thing that front can ask for.
 
 `share.address.check` goes the same way: home makes up a number, asks front's address for `/download/link?t=<number>&via=<itself>`,
 and gets back the answer only it knows (`share/Address.hpp`).

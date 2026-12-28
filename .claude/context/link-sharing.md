@@ -89,12 +89,15 @@ generates a fresh plaintext pepper). Restore without the master key: the operato
 
 ## Where links open (#670)
 
-`share/Address.{hpp,cpp}`: `own()` is `sharing.public_url` (validated by `config::publicUrl`; a bad one in config.yaml is logged and
-ignored), `console()` is for `meta.hello`'s `console_url`, `check()` is `share.address.check`: a one-time number asked for at the address
-as `/download/link?t=`, answered by `http::handler::directLink` before it looks for a link. `share::packages::address(Link|Package)` gives
-`origin` and the node id for `Link::path`. A share link of type download can be given to a linked server (`Link::front`, column
-`share_link.via_node_id`, wire `via`); not named `front_node_id`, because `share_package`'s is read in the same row. In the console,
-`features/shares/OpensAt.tsx` and `linkAddress.ts` serve share links and gifts.
+`share/Address.{hpp,cpp}`: `sharing.public_urls` is a list, the first is the default (validated by `config::publicUrls`; a bad one in
+config.yaml is logged and ignored), `console()` is for `meta.hello`'s `console_url`, `check()` is `share.address.check`: a one-time number
+asked for at the address as `/download/link?t=`, answered by `http::handler::directLink` before it looks for a link.
+`share::packages::address(Link|Package)` gives `origin` and the node id for `Link::path`. `share/Through.{hpp,cpp}` is the one place that says
+where a link can open and why it can't (`share.through.options`, the `through` of a link or package): console, `vh share` and Desktop show
+its reasons and add none. A link keeps its server (`Link::front`, column `share_link.via_node_id`) and its address (`share_link.address`,
+migration 220). Another server or address means a new token (`Links::updateFor`, `Package::update`). In the console,
+`features/shares/{linkAddress.ts,ShareThrough.tsx}` serve share links and gifts. `vh share` calls the same `Links::*For` as the console, and
+is kept from agents (`mcp::exclusions`).
 
 ## Whether it arrived (#673)
 
@@ -124,13 +127,15 @@ is only the key. What must stay true:
   applies the changes to the locked row, not to what was read before (`Query::update`); picks are resolved by entry and by place
   (`picksNow`), so a replaced file that was left out stays out; the polled list never runs the identity gate (`listsSharing`).
 
-`design/sharing/proxy-mirror.md`: a linked server with a public address hands out packages of one that has none (migration 208;
-`peer/ProxyLane`, `protocols/proxy/{Front,Home}`). The home server decides everything and is the only one that dials; the front
-passes bytes through one 256 KiB buffer, builds the response header itself, and can ask for nothing but a package that was given to
-it (`share::packages::requireFront`). Share links that are just a download go the same way (`kind: share_link`). Two switches on the `peer` row, one on each server (`peer.proxy.set`), and a right of the sender beside the one to share
+**Proxy Mirror** (`design/sharing/proxy-mirror.md`; never just "mirror", which is a vault's copy or a sync strategy): a linked server with a
+public address hands out links and packages of one that has none (`peer/ProxyLane`, `protocols/proxy/{Front,Home}`). The home server decides
+everything and is the only one that dials; the front passes bytes through one 256 KiB buffer, builds the response header itself, and can ask
+for nothing but a link that was given to it (`share::packages::requireFront`). It holds no vault, account or file of home's, and nothing of
+this may show up among its vaults. Two answers of its own on each server's `peer` row (`proxy_serve`, `proxy_allow`; NULL is "nobody has
+answered", and a yes at the other end makes it a request: `ws/handler/PeerProxy.cpp`), and a right of the sender beside the one to share
 (`share.through_server`, vl-rbac `SharePermissions::ThroughServer`; in no built-in vault role, granted to nobody by the upgrade), asked for
-when a package is given to front and on everything front asks (`stillGoesThrough`, `frontGuard`). Proof with two real
-daemons and the packaged nginx: `sudo tools/harness/vhh.sh drill packages --build build`.
+when a link is given to front and on everything front asks (`stillGoesThrough`, `frontGuard`). Proof with two real daemons and the packaged
+nginx: `sudo tools/harness/vhh.sh drill packages --build build`.
 
 ## Open items (verified 2026-09-30)
 

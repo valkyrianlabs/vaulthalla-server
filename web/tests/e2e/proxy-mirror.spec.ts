@@ -130,7 +130,7 @@ test('what is in the way of a link is said in the list', async ({ page }) => {
     : undefined, { superAdmin: true })
   await page.goto('/shares')
   await expect(page.getByText('Opens at home.example.com', { exact: true })).toBeVisible()
-  await expect(page.getByText('old address')).toHaveAttribute('title', /isn’t a public address of vps any more/)
+  await expect(page.getByTitle(/isn’t a public address of vps any more/)).toHaveText('old address')
   await expect(page.getByText('not connected', { exact: true })).toBeVisible()
   await show(page, 'links')
 })
