@@ -274,7 +274,7 @@ void checkSettings(Checker& c) {
     cfg.email.provider = config::EmailProviderKind::Ses;
     cfg.email.reply_to = "Ops <ops@example.com>";
     cfg.email.base_url = "https://vault.example.com";
-    cfg.sharing.public_url = "https://files.example.com";
+    cfg.sharing.public_urls = {"https://files.example.com"};
     cfg.email.ses.endpoint = "https://email.us-east-1.example.com";
     cfg.email.ses.auth = aws::AuthMode::RolesAnywhere;
     cfg.email.ses.roles_anywhere = aws::RolesAnywhere{

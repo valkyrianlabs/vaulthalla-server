@@ -148,7 +148,14 @@ json Sessions::publicLinkJson(const vh::share::Link& link, const std::optional<u
     auto out = link.toPublicJson();
     out.erase("token_lookup_id");
     out.erase("token_hash");
-    if (effectiveAllowedOps) out["effective_allowed_ops"] = *effectiveAllowedOps;
+    if (effectiveAllowedOps) {
+        out["effective_allowed_ops"] = *effectiveAllowedOps;
+        return out;
+    }
+    // Somebody who still has to confirm their address: what it leads to isn't their business yet.
+    out["root_path"] = "/";
+    out["public_label"] = nullptr;
+    out["metadata"] = json::object();
     return out;
 }
 

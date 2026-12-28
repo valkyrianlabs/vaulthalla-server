@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '3bf14ccda48b9ea3d23dd06100dafc1ea1574871c3c18d052d51cef69846be8c'
+export const WS_CONTRACT_HASH = '4ec0994f19d772cf731626f03edf68ef40772234014770083f034c7c3a6111d7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '7735368c9a8910c22bd6f0d5fa11c9d5e738bf327e2c654816c0f0290d1a83c4'
+export const WS_MODELS_HASH = '8ac41034900a111726ef0455e947d3799c87fed956d90038910fbf40612b4c07'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -1674,8 +1674,7 @@ export interface WsModels {
     state: 'draft' | 'active' | 'paused' | 'expired' | 'ended'
     until: string | null
     emails: string[]
-    via: { node_id: string; name: string; url: string | null } | null
-    via_denied: boolean
+    through: WsModels['ShareThrough']
     items: { name: string; type: 'file' | 'directory'; files: number; size_bytes: number }[]
     files: number
     size_bytes: number
@@ -2968,8 +2967,7 @@ export interface WsModels {
     blocked_mime_types: string[]
     allowed_extensions: string[]
     blocked_extensions: string[]
-    via: { node_id: string; name: string; url: string | null } | null
-    via_denied: boolean
+    through: WsModels['ShareThrough']
     notify: boolean
     transfers: WsModels['ShareTransfers']
     metadata: object
@@ -2989,6 +2987,37 @@ export interface WsModels {
     expires_at: string | null
     metadata: object
     effective_allowed_ops?: number
+  }
+  /**
+   * What a server's quota leaves for the links of linked servers it hands out
+   * (sharing.max_share_bandwidth_volume in the last period). What starts has its bytes put aside, so `left`
+   * is free for something new.
+   */
+  'ShareQuota': { volume: number; left: number; period: '1d' | '1w' | '1m' }
+  /**
+   * A download or an upload that never began: the linked server the link opens at (`through`) has a quota for
+   * links and gifts, and no room for it. `through.name` is whose administrator can help.
+   */
+  'ShareRefusal': {
+    at: number
+    upload: boolean
+    needs: number
+    left: number
+    volume: number
+    period: '1d' | '1w' | '1m'
+    room: number | null
+    reference: string
+  }
+  /**
+   * Where a share link or a package opens, and what is in the way (share::through::Standing,
+   * design/sharing/proxy-mirror.md).
+   */
+  'ShareThrough': {
+    node_id: string | null
+    name: string
+    address: string | null
+    problem: 'unlinked' | 'update' | 'off' | 'asked' | 'declined' | 'no_address' | 'stopped' | 'denied' | 'address_gone' | 'away' | null
+    message: string | null
   }
   /**
    * One download through a share link or a package, over however many connections and visits it takes.
@@ -3026,7 +3055,13 @@ export interface WsModels {
    * What became of the downloads of a share link or a package, in short (design/sharing/transfers.md). A
    * download that was interrupted and went on is one.
    */
-  'ShareTransfers': { running: number; interrupted: number; complete: number; latest: WsModels['ShareTransfer'] | null }
+  'ShareTransfers': {
+    running: number
+    interrupted: number
+    complete: number
+    latest: WsModels['ShareTransfer'] | null
+    refused: WsModels['ShareRefusal'] | null
+  }
   /**
    * The file a finished share upload created, as the share sees it:
    * protocols::ws::handler::share::Upload::uploadedFileJson.
@@ -3036,7 +3071,15 @@ export interface WsModels {
    * sharing.*: the share-link switches (Config.cpp to_json(SharingConfig)). enabled gates every link;
    * enable_anonymous gates access_mode public, enable_email_validated access_mode email_validated.
    */
-  'SharingConfig': { enabled: boolean; enable_anonymous: boolean; enable_email_validated: boolean; public_url?: string | null }
+  'SharingConfig': {
+    enabled: boolean
+    enable_anonymous: boolean
+    enable_email_validated: boolean
+    public_urls?: string[]
+    enable_max_share_bandwidth?: boolean
+    max_share_bandwidth_period?: '1d' | '1w' | '1m'
+    max_share_bandwidth_volume_bytes?: number
+  }
   /**
    * stats_snapshots.* (Config.cpp to_json(StatsSnapshotsConfig)).
    */
@@ -9566,7 +9609,7 @@ export interface WsContract {
       message?: string
       until?: string | number | null
       emails?: string[]
-      via?: string | null
+      through?: { node_id?: string | null; address?: string | null } | null
       notify?: boolean
       draft?: boolean
     }
@@ -9632,17 +9675,12 @@ export interface WsContract {
     response: { packages: WsModels['Package'][] }
   }
   /**
-   * What can be done for a package: whether this server can confirm an address by email, and which linked
-   * servers can hand one out.
+   * What can be done for a package: whether this server can confirm an address by email. Where it can open:
+   * share.through.options.
    */
   'package.options': {
     payload: Record<string, never>
-    response: {
-      email: { available: boolean; reason: 'not_configured' | 'disabled' | null }
-      origin: string | null
-      servers: { node_id: string; name: string; url: string | null; share_links: boolean }[]
-      server_vaults: number[]
-    }
+    response: { email: { available: boolean; reason: 'not_configured' | 'disabled' | null } }
   }
   /**
    * Its link stops working, downloads that run included, until its sender resumes it (package.resume).
@@ -9657,7 +9695,7 @@ export interface WsContract {
    * 5 per 15 minutes.
    */
   'package.public.code': {
-    payload: { token: string; email: string; via?: string; kind?: 'share_link' | null }
+    payload: { token: string; email: string; via?: string }
     response: { challenge_id: string; session_token: string }
   }
   /**
@@ -9665,14 +9703,7 @@ export interface WsContract {
    * last used. Rate limited per client address and token: 8 per 15 minutes.
    */
   'package.public.confirm': {
-    payload: {
-      token: string
-      session_token: string
-      challenge_id: string
-      code: string
-      via?: string
-      kind?: 'share_link' | null
-    }
+    payload: { token: string; session_token: string; challenge_id: string; code: string; via?: string }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -9680,7 +9711,7 @@ export interface WsContract {
    * package_unavailable. Rate limited per client address and token: 30 per 5 minutes.
    */
   'package.public.open': {
-    payload: { token: string; session_token?: string; via?: string; kind?: 'share_link' | null }
+    payload: { token: string; session_token?: string; via?: string }
     response: { status: 'ready' | 'email_required'; package?: WsModels['PackageForRecipient'] }
   }
   /**
@@ -9704,7 +9735,7 @@ export interface WsContract {
       message?: string
       until?: string | number | null
       emails?: string[]
-      via?: string | null
+      through?: { node_id?: string | null; address?: string | null } | null
       notify?: boolean
       draft?: boolean
     }
@@ -9741,7 +9772,15 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
-        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
+        proxy_mirror?: {
+          serve: boolean | null
+          allow: boolean | null
+          peer_serves: boolean | null
+          peer_allows: boolean | null
+          addresses: string[]
+          asks: ('serve' | 'allow')[]
+          speed: number | null
+        }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -9810,7 +9849,15 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
-        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
+        proxy_mirror?: {
+          serve: boolean | null
+          allow: boolean | null
+          peer_serves: boolean | null
+          peer_allows: boolean | null
+          addresses: string[]
+          asks: ('serve' | 'allow')[]
+          speed: number | null
+        }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -9856,6 +9903,7 @@ export interface WsContract {
       endpoints: { host: string; port: number; kind?: string | null }[]
       expect_spki?: string | null
       trust?: 'api' | 'full' | 'upgrade'
+      proxy?: { serve?: boolean | null; allow?: boolean | null } | null
     }
     response: {
       link: {
@@ -9915,7 +9963,15 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
-        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
+        proxy_mirror?: {
+          serve: boolean | null
+          allow: boolean | null
+          peer_serves: boolean | null
+          peer_allows: boolean | null
+          addresses: string[]
+          asks: ('serve' | 'allow')[]
+          speed: number | null
+        }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -10807,101 +10863,6 @@ export interface WsContract {
     response: { state: 'recorded' }
   }
   /**
-   * A visitor of the sender wants the download of a package of the receiver. The answer says what they get.
-   * When bytes belong to it, the receiver sends exactly those as PUT /peer/package/<request> on the sender's
-   * device listener, over a connection it opens, and lets it break where it can't go on.
-   */
-  'peer.package.fetch': {
-    payload: {
-      request: string
-      method: 'GET' | 'HEAD'
-      token: string
-      range?: string
-      if_range?: string
-      if_match?: string
-      if_none_match?: string
-      kind?: 'share_link'
-      visitor: { address: string; user_agent: string }
-    }
-    response: {
-      head: {
-        status: number
-        filename?: string
-        content_type?: string
-        etag?: string
-        size?: number
-        first?: number
-        length?: number
-      }
-    }
-  }
-  /**
-   * The address the sender hands the receiver's packages out at, or null. Said on every new link to a server
-   * whose peer.hello names the feature packages, and when it changes.
-   */
-  'peer.package.offer': {
-    payload: { url: string | null }
-    response: { noted: boolean }
-  }
-  /**
-   * What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with
-   * the visitor named. Answered only where a super admin of the receiver let the sender hand out its
-   * packages, and for packages given to it; anything else is package_unavailable.
-   */
-  'peer.package.visit': {
-    payload: {
-      step: 'open' | 'code' | 'confirm'
-      token: string
-      session_token?: string
-      email?: string
-      challenge_id?: string
-      code?: string
-      kind?: 'share_link'
-      visitor: { address: string; user_agent: string }
-    }
-    response: {
-      status?: 'ready' | 'email_required'
-      challenge_id?: string
-      session_token?: string
-      package?: object
-      download_token?: string
-    }
-  }
-  /**
-   * Who hands out whose packages (package.*): one server has the files, the other a public address. Absent
-   * members are left alone. Switching one off ends the downloads that run through it. Not for an API-only
-   * link.
-   */
-  'peer.packages.set': {
-    payload: { peer: string; serve_url?: string | null; send?: boolean }
-    response: {
-      peer: {
-        id: number
-        node_id: string
-        name: string
-        spki_sha256: string
-        next_spki_sha256: string | null
-        attest_public_keys: string[]
-        wrap_public_key: string
-        endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
-        api_only?: boolean
-        introduction_address?: string | null
-        price_pair_permissions?: number
-        price_pair_radius?: number
-        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
-        sharing: 'identities' | 'full'
-        approved_by: number | null
-        compared_by: 'person' | 'desktop' | 'price_policy'
-        peer_protocol: number
-        product_version: string
-        linked_at: number
-        last_seen_at: number | null
-        revoked_at: number | null
-        revoked: boolean
-      }
-    }
-  }
-  /**
    * Reveal nonce_a; it must match the commitment (else the request is deleted: invalid). The request is then
    * shown to the window's owner with three codes; the code is UInt64BE(digest[0..8]) mod 10^6 of
    * SHA-256("vh/peer/sas/v1" ‖ spki_B ‖ spki_A ‖ nonce_A ‖ nonce_B ‖ SHA-256(card_A) ‖ SHA-256(card_B)). The
@@ -10962,7 +10923,13 @@ export interface WsContract {
    * step-up in the console; none on a full-access device's session or `vh`.
    */
   'peer.pairing.approve': {
-    payload: { request_id: string; code: string; expect_spki?: string | null; trust?: 'api' | 'full' | 'upgrade' }
+    payload: {
+      request_id: string
+      code: string
+      expect_spki?: string | null
+      trust?: 'api' | 'full' | 'upgrade'
+      proxy?: { serve?: boolean | null; allow?: boolean | null } | null
+    }
     response: {
       peer: {
         id: number
@@ -10977,7 +10944,15 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
-        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
+        proxy_mirror?: {
+          serve: boolean | null
+          allow: boolean | null
+          peer_serves: boolean | null
+          peer_allows: boolean | null
+          addresses: string[]
+          asks: ('serve' | 'allow')[]
+          speed: number | null
+        }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -11129,6 +11104,230 @@ export interface WsContract {
     response: { offset: number; total: number; sha256: string; bytes_base64: string }
   }
   /**
+   * A visitor of the sender wants a download of the receiver's, or something the share page asks for (kind
+   * page: path is one of its own HTTP lanes, or /list and /metadata for fs.list and fs.metadata). The answer
+   * says what they get. When bytes belong to it, the receiver sends exactly those as PUT
+   * /peer/proxy/<request> on the sender's device listener, over a connection it opens, and lets it break
+   * where it can't go on. What a visitor uploads it gets there with GET, before it answers.
+   */
+  'peer.proxy.fetch': {
+    payload: {
+      request: string
+      method: 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE'
+      kind?: 'share_link' | 'page'
+      token?: string
+      session?: string
+      path?: string
+      params?: object
+      body?: string
+      length?: number
+      digest?: string
+      range?: string
+      if_range?: string
+      if_match?: string
+      if_none_match?: string
+      visitor: { address: string; user_agent: string }
+    }
+    response: {
+      head?: {
+        status: number
+        filename?: string
+        content_type?: string
+        etag?: string
+        size?: number
+        first?: number
+        length?: number
+        shown?: boolean
+        pages?: number
+      }
+      json?: { status: number; body: string; retry_after?: string; etag?: string }
+      link?: {
+        id: string
+        kind: 'download' | 'upload' | 'access' | 'package'
+        address: string | null
+        expires_at: number | null
+      }
+    }
+  }
+  /**
+   * Which links and gifts of the receiver the sender was given to hand out, for the sender's admins to look
+   * at. The names are to be shown, not kept.
+   */
+  'peer.proxy.links': {
+    payload: null
+    response: {
+      links: {
+        id: string
+        kind: 'download' | 'upload' | 'access' | 'package'
+        name?: string
+        address: string | null
+        expires_at: number | null
+      }[]
+    }
+  }
+  /**
+   * What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other
+   * servers, which are in no vault and on no list of its own. Asks those servers for the names, so it can
+   * take some seconds. Where there is a quota, they get the unsolicited frame {"command":
+   * "share.quota.noticed", "data": {"kind": "filling" (80 %) | "full" | "refused", "volume", "left",
+   * "period"}} (no requestId); refused has peer, server (its name), link_id, upload, needs, room and
+   * reference as well.
+   */
+  'peer.proxy.list': {
+    payload: null
+    response: {
+      period: '1d' | '1w' | '1m'
+      quota: { volume: number; used: number; reserved: number; left: number } | null
+      servers: {
+        peer: number | null
+        node_id: string
+        name: string
+        connected: boolean
+        serving: boolean
+        answered: boolean
+        running: number
+        links: {
+          id: string
+          kind: 'download' | 'upload' | 'access' | 'package'
+          name: string | null
+          address: string | null
+          expires_at: number | null
+          used_at: number | null
+          running: number
+          stopped_at: number | null
+          stopped_by: string | null
+          period_bytes: number
+          month_bytes: number
+        }[]
+        period_bytes: number
+        month_bytes: number
+      }[]
+      own: { period_bytes: number; month_bytes: number }
+    }
+  }
+  /**
+   * What an admin of the sender said about the Proxy Mirror with the receiver. Said on every new link to a
+   * server whose peer.hello names the feature proxy_mirror, and when it changes.
+   */
+  'peer.proxy.offer': {
+    payload: { serves: boolean | null; allows: boolean | null; addresses?: string[]; stopped?: string[] }
+    response: { noted: boolean }
+  }
+  /**
+   * The sender hands out the receiver's links, has a quota for that, and had no room for a download or an
+   * upload of this one: nothing of it began.
+   */
+  'peer.proxy.refused': {
+    payload: {
+      link_id: string
+      upload: boolean
+      needs: number
+      left: number
+      volume: number
+      period: '1d' | '1w' | '1m'
+      room?: number | null
+      reference: string
+    }
+    response: { noted: boolean }
+  }
+  /**
+   * What the receiver's quota for links leaves, asked by a server whose links it hands out.
+   */
+  'peer.proxy.room': {
+    payload: null
+    response: { quota: WsModels['ShareQuota'] | null }
+  }
+  /**
+   * Proxy Mirror: whether one of two linked servers hands out the other's share links and gifts at its public
+   * address. One has the files, the other passes them on and stores nothing. true asks the other server when
+   * nobody there has agreed, and answers it when it asked; false declines, and ends what runs that way.
+   * Absent or null: left alone. Not for an API-only link. When another server asks, super admins who are
+   * signed in get the unsolicited frame {"command": "peer.proxy.asked", "data": {"peer": id, "name": string,
+   * "asks": ["serve", "allow"]}} (no requestId).
+   */
+  'peer.proxy.set': {
+    payload: { peer: string; serve?: boolean | null; allow?: boolean | null; speed?: number | null }
+    response: {
+      peer: {
+        id: number
+        node_id: string
+        name: string
+        spki_sha256: string
+        next_spki_sha256: string | null
+        attest_public_keys: string[]
+        wrap_public_key: string
+        endpoints: { host: string; port: number; kind: 'loopback' | 'lan' | 'vpn' | 'wan' | 'passthrough' | 'manual' }[]
+        api_only?: boolean
+        introduction_address?: string | null
+        price_pair_permissions?: number
+        price_pair_radius?: number
+        proxy_mirror?: {
+          serve: boolean | null
+          allow: boolean | null
+          peer_serves: boolean | null
+          peer_allows: boolean | null
+          addresses: string[]
+          asks: ('serve' | 'allow')[]
+          speed: number | null
+        }
+        sharing: 'identities' | 'full'
+        approved_by: number | null
+        compared_by: 'person' | 'desktop' | 'price_policy'
+        peer_protocol: number
+        product_version: string
+        linked_at: number
+        last_seen_at: number | null
+        revoked_at: number | null
+        revoked: boolean
+      }
+    }
+  }
+  /**
+   * End a link or a gift of a linked server at this one, or allow it again. What runs of it ends within
+   * seconds, and whoever opens it is told what they are told about any link that doesn't open. It stays so
+   * until a super admin of this server allows it again; the server it belongs to is told, and its owner can
+   * move the link. A whole server: peer.proxy.set with serve false.
+   */
+  'peer.proxy.stop': {
+    payload: { server: string; link_id: string; stopped: boolean }
+    response: { stopped: boolean }
+  }
+  /**
+   * What the page of a package or a share link of the receiver asks first, for a visitor of the sender:
+   * package.public.<step>, or share.session.open and share.email.challenge.*, with the visitor named.
+   * Answered only where a super admin of the receiver let the sender hand out its links, and for links given
+   * to it; anything else is package_unavailable.
+   */
+  'peer.proxy.visit': {
+    payload: {
+      step: 'open' | 'code' | 'confirm'
+      token: string
+      session_token?: string
+      email?: string
+      challenge_id?: string
+      code?: string
+      session_id?: string
+      kind?: 'page'
+      visitor: { address: string; user_agent: string }
+    }
+    response: {
+      status?: 'ready' | 'email_required' | 'challenge_created'
+      challenge_id?: string
+      session_token?: string
+      session_id?: string
+      verified?: boolean
+      share?: object
+      package?: object
+      download_token?: string
+      link: {
+        id: string
+        kind: 'download' | 'upload' | 'access' | 'package'
+        address: string | null
+        expires_at: number | null
+      }
+    }
+  }
+  /**
    * Rename a linked server here (1-64 characters).
    */
   'peer.rename': {
@@ -11147,7 +11346,15 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
-        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
+        proxy_mirror?: {
+          serve: boolean | null
+          allow: boolean | null
+          peer_serves: boolean | null
+          peer_allows: boolean | null
+          addresses: string[]
+          asks: ('serve' | 'allow')[]
+          speed: number | null
+        }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -11180,7 +11387,15 @@ export interface WsContract {
         introduction_address?: string | null
         price_pair_permissions?: number
         price_pair_radius?: number
-        packages?: { serve_url: string | null; send: boolean; offer_url: string | null }
+        proxy_mirror?: {
+          serve: boolean | null
+          allow: boolean | null
+          peer_serves: boolean | null
+          peer_allows: boolean | null
+          addresses: string[]
+          asks: ('serve' | 'allow')[]
+          speed: number | null
+        }
         sharing: 'identities' | 'full'
         approved_by: number | null
         compared_by: 'person' | 'desktop' | 'price_policy'
@@ -12442,12 +12657,20 @@ export interface WsContract {
    * answer. For share links and packages alike. An answer holds for half a minute.
    */
   'share.address.check': {
-    payload: { via?: string | null }
+    payload: { node_id?: string | null; address?: string | null }
     response: {
       state: 'opens' | 'opens_inside' | 'no_address' | 'no_name' | 'no_answer' | 'certificate' | 'elsewhere' | 'away'
       origin: string | null
       message: string
     }
+  }
+  /**
+   * Addresses this server probably has and nobody added yet: the domain `vh setup nginx` set up, and what
+   * passkeys are used at. For a super admin to add to sharing.public_urls.
+   */
+  'share.address.suggestions': {
+    payload: Record<string, never>
+    response: { addresses: string[] }
   }
   /**
    * Share sessions: drop a download transfer.
@@ -12491,7 +12714,14 @@ export interface WsContract {
    * session_token default to the socket's pending session.
    */
   'share.email.challenge.confirm': {
-    payload: { challenge_id: string; code: string; session_id?: string | null; session_token?: string | null }
+    payload: {
+      challenge_id: string
+      code: string
+      session_id?: string | null
+      session_token?: string | null
+      public_token?: string | null
+      via?: string | null
+    }
     response: { status: 'ready' | 'email_required'; verified: boolean; session_id: string }
   }
   /**
@@ -12500,7 +12730,7 @@ export interface WsContract {
    * Refused once the session is verified.
    */
   'share.email.challenge.start': {
-    payload: { email: string; public_token?: string | null; session_token?: string | null }
+    payload: { email: string; public_token?: string | null; session_token?: string | null; via?: string | null }
     response: {
       status: 'challenge_created'
       share: WsModels['SharePublicLink']
@@ -12549,7 +12779,7 @@ export interface WsContract {
       allowed_extensions?: string[] | null
       blocked_extensions?: string[] | null
       metadata?: object | string
-      via?: string | null
+      through?: { node_id?: string | null; address?: string | null } | null
       notify?: boolean
       public_role_assignment?: {
         vault_role_id?: number | null
@@ -12673,7 +12903,7 @@ export interface WsContract {
       allowed_extensions?: string[] | null
       blocked_extensions?: string[] | null
       metadata?: object | string
-      via?: string | null
+      through?: { node_id?: string | null; address?: string | null } | null
       notify?: boolean
       public_role_assignment?: {
         vault_role_id?: number | null
@@ -12718,7 +12948,14 @@ export interface WsContract {
         }
       }[] | null
     }
-    response: { share: WsModels['ShareLink'] }
+    response: {
+      share: WsModels['ShareLink']
+      public_token?: string
+      origin?: string | null
+      url_path?: string
+      public_url_path?: string
+      direct_url_path?: string
+    }
   }
   /**
    * Share sessions: a JPEG preview of an image or PDF inside the share (Preview), base64. Sources over 16 MiB
@@ -12743,13 +12980,43 @@ export interface WsContract {
    * link.
    */
   'share.session.open': {
-    payload: { public_token: string; session_token?: string | null }
+    payload: { public_token: string; session_token?: string | null; via?: string | null }
     response: {
       status: 'ready' | 'email_required'
       share: WsModels['SharePublicLink']
       session_id: string
       session_token: string
     }
+  }
+  /**
+   * The "Share through" menu for share links and packages: this server first, then the linked servers that
+   * hand out its links (Proxy Mirror), each with its public addresses, and why one can't be used now.
+   */
+  'share.through.options': {
+    payload: { vault_id?: number | null }
+    response: {
+      servers: {
+        node_id: string | null
+        peer: number | null
+        name: string
+        addresses: string[]
+        problem: 'update' | 'off' | 'asked' | 'declined' | 'no_address' | 'denied' | 'away' | null
+        message: string | null
+        fix: 'allow' | 'add_address' | null
+      }[]
+    }
+  }
+  /**
+   * What the quota for links leaves at a linked server that hands out this one's (Proxy Mirror), so that
+   * whoever is about to give it something bigger hears of it first. This server asks it. A server's own links
+   * have no quota. A download or an upload there that has no room is refused before it starts; the maker of
+   * the link is told, with the unsolicited frame {"command": "share.download.refused", "data": {"share_id",
+   * "share_name", "package", "vault_id", "server": its name, "refused": ShareRefusal}} (no requestId), once
+   * an hour at most for each link.
+   */
+  'share.through.room': {
+    payload: { node_id: string }
+    response: { quota: WsModels['ShareQuota'] | null }
   }
   /**
    * The downloads of a share link or a package: those that run, then the latest first. For whoever may see
@@ -14854,10 +15121,6 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.opaque.removed',
   'peer.opaque.retention',
   'peer.opaque.verifier',
-  'peer.package.fetch',
-  'peer.package.offer',
-  'peer.package.visit',
-  'peer.packages.set',
   'peer.pair.confirm',
   'peer.pair.request',
   'peer.pair.status',
@@ -14871,6 +15134,15 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.policy.get',
   'peer.policy.set',
   'peer.prices.artifact',
+  'peer.proxy.fetch',
+  'peer.proxy.links',
+  'peer.proxy.list',
+  'peer.proxy.offer',
+  'peer.proxy.refused',
+  'peer.proxy.room',
+  'peer.proxy.set',
+  'peer.proxy.stop',
+  'peer.proxy.visit',
   'peer.rename',
   'peer.unlink',
   'peer.unlinked',
@@ -14969,6 +15241,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'setup.guide.state',
   'setup.guide.update',
   'share.address.check',
+  'share.address.suggestions',
   'share.download.cancel',
   'share.download.chunk',
   'share.download.start',
@@ -14984,6 +15257,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'share.link.update',
   'share.preview.get',
   'share.session.open',
+  'share.through.options',
+  'share.through.room',
   'share.transfer.list',
   'share.transfer.notices',
   'share.upload.cancel',
@@ -15313,9 +15588,10 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'peer.mirror.key': 30000,
   'peer.mirror.keys': 60000,
   'peer.mirror.relink.prepare': 120000,
-  'peer.package.fetch': 600000,
-  'peer.package.visit': 30000,
   'peer.prices.artifact': 35000,
+  'peer.proxy.fetch': 21600000,
+  'peer.proxy.list': 30000,
+  'peer.proxy.visit': 30000,
   'pricing.budget.preflight': 60000,
   'recovery.costs': 60000,
   'recovery.inspect': 30000,
@@ -15328,8 +15604,12 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   's3.gateway.buckets.createRemoteCache': 180000,
   's3.gateway.upstreamProfiles.update': 60000,
   'share.address.check': 30000,
+  'share.email.challenge.confirm': 40000,
+  'share.email.challenge.start': 40000,
   'share.fs.list': 30000,
   'share.preview.get': 30000,
+  'share.session.open': 40000,
+  'share.through.room': 20000,
   'share.upload.finish': 180000,
   'share.upload.start': 30000,
   'storage.apiKey.add': 60000,

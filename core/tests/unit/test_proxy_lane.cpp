@@ -1,15 +1,17 @@
-// What a linked server may say about a package that is handed out for it (peer/PackageLane.hpp), DB-free: everything that
+// What a linked server may say about a package that is handed out for it (peer/ProxyLane.hpp), DB-free: everything that
 // isn't exactly that is refused.
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 
 #include <set>
+#include <tuple>
+#include <vector>
 
-namespace vh::test_package_lane {
+namespace vh::test_proxy_lane {
 
-using namespace vh::peer::package_lane;
+using namespace vh::peer::proxy_lane;
 using json = nlohmann::json;
 
 json whole() {
@@ -23,7 +25,7 @@ json with(json j, const char* field, json value) {
     return j;
 }
 
-TEST(PackageLane, AnAnswerSurvivesTheTripUnchanged) {
+TEST(ProxyLane, AnAnswerSurvivesTheTripUnchanged) {
     auto part = with(with(with(whole(), "status", 206), "first", 40), "length", 60);
     for (const auto& j : {whole(), part, json{{"status", 304}, {"etag", "\"x\""}}, json{{"status", 416}, {"size", 100}},
                           json{{"status", 404}}, json{{"status", 409}}, json{{"status", 412}}, json{{"status", 429}}, json{{"status", 503}},
@@ -34,7 +36,7 @@ TEST(PackageLane, AnAnswerSurvivesTheTripUnchanged) {
     }
 }
 
-TEST(PackageLane, NothingElseIsAnAnswer) {
+TEST(ProxyLane, NothingElseIsAnAnswer) {
     const std::vector<json> wrong{
         json(), json::array(), json("200"), json::object(), {{"status", 200}}, {{"status", "200"}}, {{"status", 201}}, {{"status", 302}},
         {{"status", 500}}, {{"status", 304}}, {{"status", 416}},
@@ -56,7 +58,25 @@ TEST(PackageLane, NothingElseIsAnAnswer) {
     EXPECT_FALSE(headFrom(noText));
 }
 
-TEST(PackageLane, ARequestNumberIsRandomAndHasOneSpelling) {
+TEST(ProxyLane, ASharePageMayAskForThisAndNothingElse) {
+    const std::vector<std::tuple<std::string, std::string, Ask>> known{
+        {"GET", "/download", Ask::Bytes}, {"HEAD", "/download/content", Ask::Bytes}, {"GET", "/preview/derived", Ask::Bytes},
+        {"GET", "/preview", Ask::Little}, {"POST", "/preview/batch", Ask::Little}, {"GET", "/list", Ask::Little}, {"GET", "/metadata", Ask::Little},
+        {"POST", "/upload/sessions", Ask::Little}, {"GET", "/upload/sessions/u-1", Ask::Little}, {"DELETE", "/upload/sessions/u-1", Ask::Little},
+        {"POST", "/upload/sessions/u-1/finish", Ask::Little}, {"PUT", "/upload/sessions/u-1/files/f_1", Ask::Part}};
+    for (const auto& [method, path, ask] : known) EXPECT_EQ(askOf(method, path), ask) << method << ' ' << path;
+    const std::vector<std::pair<std::string, std::string>> none{
+        {"GET", ""}, {"GET", "/"}, {"GET", "/download/"}, {"GET", "/download/link"}, {"GET", "/download/package"}, {"GET", "/download/conflict"},
+        {"POST", "/download"}, {"GET", "/download?share=0"}, {"PUT", "/upload/text"}, {"PUT", "/upload/content"}, {"POST", "/upload"}, {"HEAD", "/preview"},
+        {"GET", "/upload/sessions"}, {"PUT", "/upload/sessions/u/files"}, {"PUT", "/upload/sessions/u/files/f/x"}, {"PUT", "/upload/sessions/../files/f?x"},
+        {"PUT", "/upload/sessions//files/f"}, {"PUT", "/upload/sessions/u%2F/files/f"}, {"GET", "/upload/sessionsx"}, {"GET", "/mcp"}, {"GET", "/health"},
+        {"TRACE", "/list"}, {"get", "/list"}};
+    for (const auto& [method, path] : none) EXPECT_FALSE(askOf(method, path)) << method << ' ' << path;
+    for (const std::string name : {"entry", "path", "size", "page", "offset"}) EXPECT_TRUE(passesOn(name)) << name;
+    for (const std::string name : {"", "share", "vault", "vault_id", "t", "via", "token", "Path"}) EXPECT_FALSE(passesOn(name)) << name;
+}
+
+TEST(ProxyLane, ARequestNumberIsRandomAndHasOneSpelling) {
     std::set<std::string> seen;
     for (int i = 0; i < 100; ++i) seen.insert(newRequest());
     EXPECT_EQ(seen.size(), 100u);
@@ -65,12 +85,12 @@ TEST(PackageLane, ARequestNumberIsRandomAndHasOneSpelling) {
     EXPECT_EQ(parseTarget(target(request)), request);
     auto upper = request;
     upper[0] = 'A';
-    for (const auto& bad : {std::string("/peer/package/"), "/peer/package/" + request + "0", "/peer/package/" + request + "?x=1",
-                            "/peer/package/" + upper, "/peer/package/../" + request, "/peer/object/" + request, std::string()})
+    for (const auto& bad : {std::string("/peer/proxy/"), "/peer/proxy/" + request + "0", "/peer/proxy/" + request + "?x=1",
+                            "/peer/proxy/" + upper, "/peer/proxy/../" + request, "/peer/object/" + request, std::string()})
         EXPECT_FALSE(parseTarget(bad)) << bad;
 }
 
-TEST(PackageLane, AnAddressIsHttpsAndNothingBehindIt) {
+TEST(ProxyLane, AnAddressIsHttpsAndNothingBehindIt) {
     EXPECT_EQ(publicAddress(" https://Files.Example.com/ "), "https://files.example.com");
     EXPECT_EQ(publicAddress("https://files.example.com:8443"), "https://files.example.com:8443");
     EXPECT_EQ(publicAddress("https://xn--bcher-kva.example"), "https://xn--bcher-kva.example");

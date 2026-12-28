@@ -402,7 +402,15 @@ bool isShareLane(const Params& params) {
 
 namespace {
 thread_local const std::shared_ptr<ws::Session>* devicePrincipal = nullptr;
+thread_local const std::shared_ptr<ws::Session>* shareVisitor = nullptr;
 }
+
+ShareVisitorScope::ShareVisitorScope(std::shared_ptr<ws::Session> visitor)
+    : visitor_(std::move(visitor)), previous_(shareVisitor) {
+    shareVisitor = &visitor_;
+}
+
+ShareVisitorScope::~ShareVisitorScope() { shareVisitor = previous_; }
 
 DevicePrincipalScope::DevicePrincipalScope(std::shared_ptr<ws::Session> principal)
     : principal_(std::move(principal)), previous_(devicePrincipal) {
@@ -425,10 +433,15 @@ Caller authenticate(const Request& req, const Params& params) {
         auth::identity::HttpLane::attach(caller.session);
         return caller;
     }
-    try {
-        caller.session = hooks::sessionResolver()(req);
-    } catch (const std::exception& e) {
-        throw Unauthorized(std::string("Unauthorized: ") + e.what());
+    if (shareVisitor) {
+        if (!caller.share) throw Forbidden("a share link's visitor has nothing but the share lanes");
+        caller.session = *shareVisitor;
+    } else {
+        try {
+            caller.session = hooks::sessionResolver()(req);
+        } catch (const std::exception& e) {
+            throw Unauthorized(std::string("Unauthorized: ") + e.what());
+        }
     }
     if (!caller.session) throw Unauthorized("Unauthorized: no session");
     if (caller.share) {
@@ -439,6 +452,26 @@ Caller authenticate(const Request& req, const Params& params) {
     }
     auth::identity::HttpLane::attach(caller.session);
     return caller;
+}
+
+std::shared_ptr<const ws::Through> throughOf(const Request& req) {
+    if (DevicePrincipalScope::current() || shareVisitor || !isShareLane(parseQuery(std::string_view(req.target().data(), req.target().size()))))
+        return nullptr;
+    try {
+        const auto session = hooks::sessionResolver()(req);
+        return session ? session->through() : nullptr;
+    } catch (const std::exception&) {
+        return nullptr;  // authenticate says why
+    }
+}
+
+bool isOwnShare(const Request& req) {
+    if (DevicePrincipalScope::current() || shareVisitor) return false;
+    const std::string_view target(req.target().data(), req.target().size());
+    const auto params = parseQuery(target);
+    const auto path = target.substr(0, target.find('?'));
+    if (path == "/download/link" || path == "/download/package") return !params.contains("via");
+    return isShareLane(params);
 }
 
 std::string visitorAddress(const Request& req) {

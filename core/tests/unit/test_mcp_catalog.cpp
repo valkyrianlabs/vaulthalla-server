@@ -182,7 +182,7 @@ TEST(McpCatalog, ExclusionListIsExactlyTheAgreedOne) {
                                             "cloud storage disable", "cloud storage accept", "cloud storage decline",
                                             "cloud storage confirm-ended", "cloud storage rotate", "cloud storage new-vaults",
                                             "cloud storage approve", "cloud storage cancel", "cloud storage billing", "cloud relay enable", "cloud relay disable",
-                                            "connector", "peer", "mirror"};
+                                            "connector", "peer", "share", "mirror"};
     EXPECT_EQ(paths, expected);
 }
 

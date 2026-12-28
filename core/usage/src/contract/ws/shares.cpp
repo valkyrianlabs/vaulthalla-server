@@ -43,7 +43,8 @@ WsField shareUrlPath() {
 
 WsField shareOrigin() {
     return str("origin").nullable().desc("https://… the link opens at: the linked server's that hands it out, else this server's "
-                                         "sharing.public_url. null: this server has no public address, so it is whatever the client is using.");
+                                         "sharing.public_urls (the one the link was given). null: this server has no public address, so it is whatever the "
+                                         "client is using.");
 }
 
 WsField shareLinkId() { return str("id").gen(gen::ref("share", {"id"})).desc("Share link id."); }
@@ -54,7 +55,7 @@ std::vector<std::string> shareLinkRefusals() { return {"denied", "not_found", "i
 
 // A link that opens at a linked server: it doesn't hand this one's out now, or its maker may not send files that way.
 std::vector<std::string> shareServerRefusals(std::vector<std::string> codes) {
-    codes.insert(codes.end(), {"package_server_unavailable", "package_server_denied"});
+    codes.insert(codes.end(), {"proxy_unavailable", "proxy_denied"});
     return codes;
 }
 
@@ -100,8 +101,7 @@ std::vector<WsField> shareLinkMutableFields() {
                 .alternatives({alt({"object"}).desc("Free-form JSON metadata, stored as given."),
                                alt({"string"}).desc("JSON text, stored as-is (text that does not parse reads back as {}).")})
                 .desc("The link's free-form metadata; ShareLink.metadata returns it parsed."),
-            str("via").opt().nullable().desc("The node id of a linked server whose address the link has (package.options servers with "
-                                             "share_links). Only for link_type download. null: this server's own."),
+            throughField(),
             boolean("notify").opt().desc("Whether you are told when a download is complete, or stays interrupted for half an hour. Default true."),
             object("public_role_assignment", "", shareRoleAssignmentFields()).opt().nullable().desc(
                 "The vault role every share session gets."),
@@ -186,7 +186,13 @@ std::vector<WsCommandUsage> shareCommands() {
                            "recipient_role_assignments (when present) replaces the recipients. vault_id, root_entry_id, "
                            "root_path, target_type, counters and timestamps are immutable (refused).",
             .payload = std::move(payload),
-            .response = {shareLinkObject()},
+            .response = [] {
+                std::vector<WsField> r{shareLinkObject()};
+                for (auto f : {str("public_token"), shareOrigin(), shareUrlPath(), str("public_url_path"), directUrlPath()}) r.push_back(f.opt());
+                r[1] = r[1].desc("This and what follows only when `through` moved the link: a new one, returned once. The old one, at the old "
+                          "address, has stopped working.");
+                return r;
+            }(),
             .refusal_codes = shareServerRefusals(shareLinkRefusals()),
                 .client_timeout = kDefaultTimeout,
         });
@@ -203,20 +209,70 @@ std::vector<WsCommandUsage> shareCommands() {
     });
 
     out.push_back({
+        .command = "share.address.suggestions",
+        .description = "Addresses this server probably has and nobody added yet: the domain `vh setup nginx` set up, and what passkeys are "
+                       "used at. For a super admin to add to sharing.public_urls.",
+        .payload = {},
+        .response = {strArray("addresses")},
+        .refusal_codes = {"denied", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "share.through.options",
+        .description = "The \"Share through\" menu for share links and packages: this server first, then the linked servers that hand out "
+                       "its links (Proxy Mirror), each with its public addresses, and why one can't be used now.",
+        .payload = {uinteger("vault_id").opt().nullable().gen(gen::ref("vault", {"id"})).desc(
+            "The vault the files are in: sharing them through a linked server takes a permission there.")},
+        .response = {objectArray("servers", "",
+                                 {str("node_id").nullable().desc("null: this server, always the first."),
+                                  uinteger("peer").nullable().desc("The linked server's id (peer.*)."), str("name"),
+                                  strArray("addresses").desc("The first one is the server's default. Empty for this server: its links have "
+                                                             "the address the client uses, and may only open in its own network."),
+                                  str("problem")
+                                      .nullable()
+                                      .oneOf({"update", "off", "asked", "declined", "no_address", "denied", "away"})
+                                      .desc("null: links can be given to it. off: not allowed here yet (listed for super admins only). "
+                                            "asked: allowed here, and nobody has answered there. declined: switched off there. "
+                                            "no_address: it has none. update: its version can't. denied: the caller may not share this "
+                                            "vault's files that way. away: it isn't connected; a link given to it opens once it is."),
+                                  str("message").nullable().desc("The problem in words."),
+                                  str("fix").nullable().oneOf({"allow", "add_address"}).desc(
+                                      "What the caller could do. allow: peer.proxy.set {peer, allow: true}. add_address: a public address "
+                                      "for this server (sharing.public_urls).")})},
+        .refusal_codes = {"denied", "not_found", "invalid", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
         .command = "share.address.check",
         .description = "Whether links open at their address: this server asks it over the internet for a number only it can answer. "
                        "For share links and packages alike. An answer holds for half a minute.",
-        .payload = {str("via").opt().nullable().desc("The node id of a linked server (package.options servers); null: this server's own "
-                                                     "address.")},
+        .payload = {str("node_id").opt().nullable().desc("A linked server; null: this one."),
+                    str("address").opt().nullable().desc("Which address of that server; null: its first. Super admins may ask about one "
+                                                         "this server doesn't have yet, before adding it to sharing.public_urls.")},
         .response = {str("state").oneOf({"opens", "opens_inside", "no_address", "no_name", "no_answer", "certificate", "elsewhere", "away"})
                          .desc("opens: it leads here, over a public address. opens_inside: it does, but from here that is a private "
-                               "address, so outside is another matter. no_address: none is set (sharing.public_url). no_name: the "
+                               "address, so outside is another matter. no_address: none is set (sharing.public_urls). no_name: the "
                                "name isn't known. no_answer: nothing answers, which many home routers do to their own address. "
                                "certificate: browsers warn. elsewhere: something else answers. away: the linked server doesn't "
                                "reach this one now."),
                      str("origin").nullable(), str("message").desc("For whoever is about to send a link.")},
-        .refusal_codes = {"denied", "invalid", "unauthorized", "conflict", "package_server_away"},
+        .refusal_codes = {"denied", "invalid", "unauthorized", "conflict", "proxy_away"},
         .client_timeout = std::chrono::seconds(30),
+    });
+
+    out.push_back({
+        .command = "share.through.room",
+        .description = "What the quota for links leaves at a linked server that hands out this one's (Proxy Mirror), so that whoever is about to give "
+                       "it something bigger hears of it first. This server asks it. A server's own links have no quota. A download or an "
+                       "upload there that has no room is refused before it starts; the maker of the link is told, with the unsolicited frame "
+                       "{\"command\": \"share.download.refused\", \"data\": {\"share_id\", \"share_name\", \"package\", \"vault_id\", \"server\": its name, "
+                       "\"refused\": ShareRefusal}} (no requestId), once an hour at most for each link.",
+        .payload = {str("node_id").gen(gen::constant("0123456789abcdef")).desc("The linked server, as in share.through.options.")},
+        .response = {object("quota", "ShareQuota").nullable().desc("null: it has none.")},
+        .refusal_codes = {"denied", "invalid", "unauthorized", "conflict", "proxy_away"},
+        .client_timeout = std::chrono::seconds(20),
     });
 
     out.push_back({
@@ -290,7 +346,7 @@ std::vector<WsCommandUsage> metaCommands() {
                      strArray("commands").desc("Every ws command this daemon registers, sorted."),
                      contractIdentity("contract").desc("What meta.contract.get answers."),
                      str("console_url").nullable().desc("https://host[:port] of the web console: email.base_url, else the first https address "
-                                                        "passkeys are used at (auth.webauthn.origins), else sharing.public_url. null: none "
+                                                        "passkeys are used at (auth.webauthn.origins), else the first of sharing.public_urls. null: none "
                                                         "is set, or nobody is signed in on this connection.")},
         .refusal_codes = {"invalid", "protocol_unsupported"},
         .client_timeout = kDefaultTimeout,

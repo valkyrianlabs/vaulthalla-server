@@ -38,11 +38,15 @@ export type PartVerdict =
   | 'gone' // the session no longer exists (expired, cancelled elsewhere)
   | 'fatal' // the request can never succeed
 
+// The server that hands out this link has a quota for links and no room for this: a matter of hours, not of trying again.
+const QUOTA = 'share_quota'
+
 // 5xx is transient except 501 (never implemented) and 507 insufficient_storage (needs room, not time).
 const serverBusy = (status: number) => status >= 500 && status !== 501 && status !== 507
 
 // What to do with the answer to a part PUT. `status` 0 means no answer (network error or timeout).
 export const classifyPart = (status: number, code: string | null): PartVerdict => {
+  if (code === QUOTA) return 'fatal'
   if (status >= 200 && status < 300) return 'stored'
   if (status === 0 || status === 408 || status === 429 || serverBusy(status)) return 'retry'
   if (status === 400 && code === 'digest_mismatch') return 'retry'
@@ -52,4 +56,4 @@ export const classifyPart = (status: number, code: string | null): PartVerdict =
 }
 
 // Requests other than part PUTs (create, status, finish): only transport trouble and busy answers are retried.
-export const transient = (status: number) => status === 0 || status === 408 || status === 429 || serverBusy(status)
+export const transient = (status: number, code: string | null = null) => code !== QUOTA && (status === 0 || status === 408 || status === 429 || serverBusy(status))

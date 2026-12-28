@@ -47,7 +47,7 @@ Naming people needs [operator email](/admin/operator-emails) set up first.
 | Who can open it? | **Anyone with the link** or **Only people I name** | See [Who Can Open It](#who-can-open-it). |
 | Stops working | A date and time, or never | Starts with 30 days from now. Move the date, or choose **Never** for a link that works until you revoke it. Links made through the share API without a date never end. |
 | Number of downloads | A number, or no limit | See [Download Counting And Limits](#download-counting-and-limits). |
-| Link opens at | This server, or a linked server that hands out its links | See [Where Links Open](#where-links-open). |
+| Share through | An address of this server, or of a linked server that hands out its links | See [Where Links Open](#where-links-open). |
 | More options | The name on the page, and the role | The role fits what you chose. Another one can allow less. |
 | Upload limits (share API only) | Maximum upload size, file count, MIME types and extensions | Checked when an upload begins. Share uploads only create files; they never replace an existing one. |
 
@@ -92,20 +92,23 @@ The operation bits are:
 
 A link starts with an address. Whoever you send it to has to be able to reach it.
 
-**Your server has a public address.** Set it once, under **Settings › Sharing › Public address** (super admins) or in
+**Your server has a public address.** Set it once, under **Settings › Sharing › Public addresses** (super admins) or in
 [`config.yaml`](/reference/configuration):
 
 ```yaml
 sharing:
-  public_url: https://files.example.com
+  public_urls:
+    - https://files.example.com
 ```
 
-Every link and gift then starts with it, wherever you make it: in the web console at an address in your network, or in Vaulthalla
-Desktop. If only links should be reachable from outside, see [Let Only Links Through](/https#let-only-links-through).
+New links and gifts then start with it, wherever you make them: in the web console at an address in your network, or in Vaulthalla
+Desktop. If your server can be reached at several addresses, list them all. The first is the one links start with, and for each link you can
+choose another under **Share through**. A link keeps the address it was sent with, also when you change the list. If only links should be
+reachable from outside, see [Let Only Links Through](/https#let-only-links-through).
 
-**It has none, but a linked server does.** That one can hand out your links and gifts; you choose it under **Link opens at**. It is
-already chosen when your own server has no public address. A linked server hands out gifts and links that are **Just the download**,
-not links to browse or to upload. See [Links And Gifts Through A Linked Server](/mirroring/gifts-through-a-server).
+**It has none, but a linked server does.** That one can hand out your links and gifts: a [Proxy Mirror](/mirroring/proxy-mirror). Its addresses
+are under **Share through** too, and one of them is already chosen when your own server has no public address. Every kind of link can go through it.
+It may have [a quota](/mirroring/proxy-mirror#a-quota-on-the-public-server); the menu says when what you share doesn't fit.
 
 **Neither.** The link has the address you are using at the moment. In a home network, only people in it can open the link; the dialog
 says so.

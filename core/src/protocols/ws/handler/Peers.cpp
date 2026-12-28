@@ -1,4 +1,5 @@
 #include "protocols/ws/handler/Peers.hpp"
+#include "protocols/ws/handler/PeerProxy.hpp"
 
 #include "device/Crypto.hpp"
 #include "device/Peer.hpp"
@@ -46,6 +47,14 @@ std::optional<std::string> peerOptionalText(const json& payload, const char* key
     if (!payload.is_object() || !payload.contains(key) || payload.at(key).is_null()) return std::nullopt;
     if (!payload.at(key).is_string()) throw ops::Invalid(std::string(key) + " must be a string");
     return payload.at(key).get<std::string>();
+}
+
+// What the row starts with, ticked while linking.
+vh::peer::ProxySwitches peerProxyOf(const json& payload) {
+    const auto it = payload.find("proxy");
+    if (it == payload.end() || it->is_null()) return {};
+    if (!it->is_object()) throw ops::Invalid("proxy is {serve, allow}");
+    return PeerProxy::switchesFrom(*it);
 }
 
 int64_t peerServerTime() { return static_cast<int64_t>(std::time(nullptr)); }
@@ -98,7 +107,7 @@ json Peers::pairingPending(const std::shared_ptr<Session>& session) {
 
 json Peers::pairingApprove(const json& payload, const std::shared_ptr<Session>& session) {
     const auto row = peers::approve(peerActorOf(session), peerRequiredText(payload, "request_id"), peerRequiredText(payload, "code"),
-                                    peerOptionalText(payload, "expect_spki"), payload.value("trust", "full"));
+                                    peerOptionalText(payload, "expect_spki"), payload.value("trust", "full"), peerProxyOf(payload));
     return {{"peer", row}};
 }
 
@@ -111,7 +120,7 @@ json Peers::linkStart(const json& payload, const std::shared_ptr<Session>& sessi
     if (!payload.is_object() || !payload.contains("endpoints")) throw ops::Invalid("endpoints is required");
     const auto endpoints = vh::peer::endpointsFromJson(payload.at("endpoints"));
     return {{"link", vh::peer::toJson(peers::linkStart(peerActorOf(session), endpoints, peerOptionalText(payload, "expect_spki"),
-                                                       payload.value("trust", "full")))}};
+                                                       payload.value("trust", "full"), peerProxyOf(payload)))}};
 }
 
 json Peers::linkStatus(const json& payload, const std::shared_ptr<Session>& session) {

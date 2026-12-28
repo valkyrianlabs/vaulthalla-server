@@ -68,6 +68,51 @@ std::vector<WsField> pcHealthFields() {
             str("last_error").nullable(), integer("last_error_at").nullable(), integer("next_attempt_at").nullable()};
 }
 
+std::vector<WsField> pcProxyFields() {
+    return {boolean("serve").nullable().desc("This server hands out that one's links. null: nobody here has answered yet."),
+            boolean("allow").nullable().desc("That server may hand out this one's links. null: nobody here has answered yet."),
+            boolean("peer_serves").nullable().desc("What that server last said about the second: it hands them out."),
+            boolean("peer_allows").nullable().desc("What it last said about the first: this server may."),
+            strArray("addresses").desc("Its public addresses, while it hands out this server's links."),
+            strArray("asks", {"serve", "allow"}).desc("Which of this server's two it waits for an answer to: it has said yes and nobody here "
+                                                      "has said anything. Answered with peer.proxy.set, true or false."),
+            uinteger("speed").nullable().desc("How fast this server sends through that one: bytes a second, for everything together. null: no limit.")};
+}
+
+// How much went through, of a server or of one link.
+void pcVolume(std::vector<WsField>& fields) {
+    fields.push_back(uinteger("period_bytes").desc("To and from visitors, in the last `period`."));
+    fields.push_back(uinteger("month_bytes").desc("In the last 30 days."));
+}
+
+std::vector<WsField> pcProxyLinkFields() {
+    std::vector<WsField> f{str("id").desc("The other server's."), str("kind").oneOf({"download", "upload", "access", "package"}),
+                           str("name").nullable().desc("What it is called there, asked just now and not kept here. null: it has none, or that server doesn't answer."),
+                           str("address").nullable().desc("The address it was given. null: this server's first."), integer("expires_at").nullable(),
+                           integer("used_at").nullable().desc("When something was last downloaded or uploaded with it."),
+                           uinteger("running").desc("Downloads and uploads under way."),
+                           integer("stopped_at").nullable().desc("An admin of this server has ended it here."), str("stopped_by").nullable()};
+    pcVolume(f);
+    return f;
+}
+
+std::vector<WsField> pcProxyServerFields() {
+    std::vector<WsField> f{integer("peer").nullable().desc("null: it isn't linked any more, and links of it are still ended here."), str("node_id"),
+                           str("name"), boolean("connected"), boolean("serving").desc("This server hands out its links."),
+                           boolean("answered").desc("links is what it says it has given out. false: what this server remembers of those that came by."),
+                           uinteger("running"), objectArray("links", "", pcProxyLinkFields())};
+    pcVolume(f);
+    return f;
+}
+
+// `proxy` of approving or starting a link.
+WsField pcProxyChoice() {
+    return object("proxy", "", {boolean("serve").opt().nullable(), boolean("allow").opt().nullable()})
+        .opt()
+        .nullable()
+        .desc("Proxy Mirror from the start, as peer.proxy.set. Not with trust api.");
+}
+
 std::vector<WsField> pcPeerFields(const bool withHealth) {
     std::vector<WsField> f{uinteger("id"), str("node_id"), str("name"), pcHex64("spki_sha256").desc("The pin."),
                            pcHex64("next_spki_sha256").nullable().desc("A key it announced and isn't using yet."),
@@ -75,13 +120,9 @@ std::vector<WsField> pcPeerFields(const bool withHealth) {
                            objectArray("endpoints", "", pcEndpointFields()).desc("Last good first."),
                            boolean("api_only").opt(), str("introduction_address").opt().nullable(),
                            uinteger("price_pair_permissions").max(7).opt(), uinteger("price_pair_radius").max(16).opt(),
-                           object("packages", "",
-                                  {str("serve_url").nullable().desc("This server hands out that one's packages at this address of "
-                                                                    "its own; null: it doesn't."),
-                                   boolean("send").desc("That server may hand out this one's packages."),
-                                   str("offer_url").nullable().desc("Where that server says it hands them out; null: it doesn't.")})
-                               .opt()
-                               .desc("Handing out each other's packages. Both servers switch it on, each for itself."),
+                           object("proxy_mirror", "", pcProxyFields()).opt().desc(
+                               "Proxy Mirror: which of the two hands out the other's links and gifts at its public address. Each "
+                               "direction takes a yes from an admin of both."),
                            str("sharing").oneOf({"identities", "full"}), integer("approved_by").nullable(),
                            str("compared_by").oneOf({"person", "desktop", "price_policy"}), uinteger("peer_protocol"),
                            str("product_version"), uinteger("linked_at"), integer("last_seen_at").nullable(),
@@ -176,7 +217,7 @@ std::vector<WsCommandUsage> peerCommands() {
                        "closes the window. A device.trust step-up in the console; none on a full-access device's "
                        "session or `vh`.",
         .payload = {pcRequestIdField(), str("code").gen(gen::ref("peer.pairing_request", {"code"})).desc("Six digits."),
-                    pcHex64("expect_spki").opt().nullable(), pcTrust()},
+                    pcHex64("expect_spki").opt().nullable(), pcTrust(), pcProxyChoice()},
         .response = {pcPeerObject(false)},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -204,7 +245,7 @@ std::vector<WsCommandUsage> peerCommands() {
                                                   str("kind").opt().nullable()})
                         .gen(gen::ref("peer.endpoint", {"endpoints"}))
                         .desc("1-32 of {host, port}, tried in order."),
-                    pcHex64("expect_spki").opt().nullable(), pcTrust()},
+                    pcHex64("expect_spki").opt().nullable(), pcTrust(), pcProxyChoice()},
         .response = {pcLinkObject()},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -263,15 +304,62 @@ std::vector<WsCommandUsage> peerCommands() {
     });
 
     out.push_back({
-        .command = "peer.packages.set",
-        .description = "Who hands out whose packages (package.*): one server has the files, the other a public address. Absent "
-                       "members are left alone. Switching one off ends the downloads that run through it. Not for an API-only link.",
+        .command = "peer.proxy.set",
+        .description = "Proxy Mirror: whether one of two linked servers hands out the other's share links and gifts at its public address. "
+                       "One has the files, the other passes them on and stores nothing. true asks the other server when nobody there has "
+                       "agreed, and answers it when it asked; false declines, and ends what runs that way. Absent or null: left alone. "
+                       "Not for an API-only link. When another server asks, super admins who are signed in get the unsolicited frame "
+                       "{\"command\": \"peer.proxy.asked\", \"data\": {\"peer\": id, \"name\": string, \"asks\": [\"serve\", \"allow\"]}} (no "
+                       "requestId).",
         .payload = {pcPeerRef(),
-                    str("serve_url").opt().nullable().desc(
-                        "Hand out that server's packages at this https address, the one this server's web console has for visitors; "
-                        "null: stop. This server sees what passes, and stores none of it."),
-                    boolean("send").opt().desc("Whether that server may hand out packages of this one, where their senders choose it.")},
+                    boolean("serve").opt().nullable().desc("This server hands out that one's links, at its own public addresses "
+                                                           "(sharing.public_urls; without one: proxy_no_address)."),
+                    boolean("allow").opt().nullable().desc("That server may hand out this one's links, where whoever shares picks it. "
+                                                           "Whoever controls it could read what passes."),
+                    uinteger("speed").opt().nullable().desc("How fast this server sends through that one: bytes a second, for everything "
+                                                            "together, from the next bytes on. At least 16000; 0: no limit.")},
         .response = {pcPeerObject(false)},
+        .refusal_codes = [] {
+            auto codes = pcPeerRefusals();
+            codes.emplace_back("proxy_no_address");
+            return codes;
+        }(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.proxy.list",
+        .description = "What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other servers, "
+                       "which are in no vault and on no list of its own. Asks those servers for the names, so it can take some seconds. Where there "
+                       "is a quota, they get the unsolicited frame {\"command\": \"share.quota.noticed\", \"data\": {\"kind\": \"filling\" (80 %) | "
+                       "\"full\" | \"refused\", \"volume\", \"left\", \"period\"}} (no requestId); refused has peer, server (its name), link_id, upload, "
+                       "needs, room and reference as well.",
+        .input = "none",
+        .response = {str("period").oneOf({"1d", "1w", "1m"}).desc("What period_bytes covers (sharing.max_share_bandwidth_period): the last 24 "
+                                                                  "hours, 7 days or 30 days."),
+                     object("quota", "", {uinteger("volume"), uinteger("used").desc("By links and gifts, this server's own too."),
+                                          uinteger("reserved").desc("Put aside for what is under way or broke off a moment ago."), uinteger("left")})
+                         .nullable()
+                         .desc("sharing.max_share_bandwidth_volume and what there is of it; null: switched off."),
+                     objectArray("servers", "", pcProxyServerFields()),
+                     object("own", "", [] {
+                         std::vector<WsField> f;
+                         pcVolume(f);
+                         return f;
+                     }()).desc("This server's own links and gifts.")},
+        .refusal_codes = {"conflict", "denied", "invalid", "proxy_away"},
+        .client_timeout = std::chrono::seconds(30),
+    });
+
+    out.push_back({
+        .command = "peer.proxy.stop",
+        .description = "End a link or a gift of a linked server at this one, or allow it again. What runs of it ends within seconds, and whoever "
+                       "opens it is told what they are told about any link that doesn't open. It stays so until a super admin of this "
+                       "server allows it again; the server it belongs to is told, and its owner can move the link. A whole server: "
+                       "peer.proxy.set with serve false.",
+        .payload = {str("server").gen(gen::ref("peer", {"id"})).desc("As peer; or the node id of a server that was linked."),
+                    str("link_id").gen(gen::ref("proxy_link", {"id"})), boolean("stopped").gen(gen::constant("true"))},
+        .response = {boolean("stopped")},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
     });
@@ -496,53 +584,112 @@ std::vector<WsCommandUsage> peerCommands() {
         return object("visitor", "", {str("address"), str("user_agent")}).gen(gen::constant("{\"address\":\"203.0.113.7\",\"user_agent\":\"\"}"))
             .desc("Who came to the sender, in its words: for limits and the audit trail.");
     };
-    const auto pcPackageKind = [] {
-        return str("kind").opt().oneOf({"share_link"}).desc("What the token opens: a share link that is just a download, asked only of a "
-                                                            "server whose peer.hello names the feature share_links. Absent: a package.");
-    };
     out.push_back({
-        .command = "peer.package.offer",
-        .description = "The address the sender hands the receiver's packages out at, or null. Said on every new link to a server "
-                       "whose peer.hello names the feature packages, and when it changes.",
+        .command = "peer.proxy.offer",
+        .description = "What an admin of the sender said about the Proxy Mirror with the receiver. Said on every new link to a server whose "
+                       "peer.hello names the feature proxy_mirror, and when it changes.",
         .auth = "peer",
-        .payload = {str("url").nullable().gen(gen::constant("https://files.example.com"))},
+        .payload = {boolean("serves").nullable().gen(gen::constant("true")).desc("It hands out the receiver's links; null: nobody there has answered."),
+                    boolean("allows").nullable().gen(gen::constant("null")).desc("The receiver may hand out the sender's."),
+                    strArray("addresses").opt().desc("Its public addresses, at most 16, when it serves."),
+                    strArray("stopped").opt().desc("Ids of the receiver's links that an admin there has ended, at most 1000.")},
         .response = {boolean("noted")},
         .refusal_codes = pcWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });
 
+    // Which link an answer is about: the sender has no other way to know, and refuses the ones its admins have ended.
+    const auto pcLinkInfo = [](const std::string& name) {
+        return object(name, "", {str("id"), str("kind").oneOf({"download", "upload", "access", "package"}), str("address").nullable(),
+                                 integer("expires_at").nullable()});
+    };
     out.push_back({
-        .command = "peer.package.visit",
-        .description = "What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with the "
-                       "visitor named. Answered only where a super admin of the receiver let the sender hand out its packages, "
-                       "and for packages given to it; anything else is package_unavailable.",
+        .command = "peer.proxy.links",
+        .description = "Which links and gifts of the receiver the sender was given to hand out, for the sender's admins to look at. The names "
+                       "are to be shown, not kept.",
+        .auth = "peer",
+        .input = "none",
+        .response = {objectArray("links", "", {str("id"), str("kind").oneOf({"download", "upload", "access", "package"}), str("name").opt(),
+                                               str("address").nullable(), integer("expires_at").nullable()}).desc("At most 1000, the newest first.")},
+        .refusal_codes = {"invalid", "package_unavailable"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.proxy.refused",
+        .description = "The sender hands out the receiver's links, has a quota for that, and had no room for a download or an upload of this one: "
+                       "nothing of it began.",
+        .auth = "peer",
+        .payload = {str("link_id").gen(gen::constant("00000000-0000-4000-8000-000000000000")), boolean("upload").gen(gen::constant("false")),
+                    uinteger("needs").gen(gen::constant("1000")), uinteger("left").gen(gen::constant("0")), uinteger("volume").gen(gen::constant("1000")),
+                    str("period").oneOf({"1d", "1w", "1m"}).gen(gen::constant("1d")), integer("room").opt().nullable(),
+                    str("reference").gen(gen::constant("7F3K-92QD"))},
+        .response = {boolean("noted")},
+        .refusal_codes = {"invalid", "package_unavailable"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.proxy.room",
+        .description = "What the receiver's quota for links leaves, asked by a server whose links it hands out.",
+        .auth = "peer",
+        .input = "none",
+        .response = {object("quota", "ShareQuota").nullable().desc("null: it has none.")},
+        .refusal_codes = {"package_unavailable"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.proxy.visit",
+        .description = "What the page of a package or a share link of the receiver asks first, for a visitor of the sender: "
+                       "package.public.<step>, or share.session.open and share.email.challenge.*, with the visitor named. Answered only "
+                       "where a super admin of the receiver let the sender hand out its links, and for links given to it; anything "
+                       "else is package_unavailable.",
         .auth = "peer",
         .payload = {str("step").oneOf({"open", "code", "confirm"}).gen(gen::constant("open")),
                     str("token").gen(gen::ref("package", {"public_token"})), str("session_token").opt(), str("email").opt(),
-                    str("challenge_id").opt(), str("code").opt(), pcPackageKind(), pcVisitor()},
-        .response = {str("status").oneOf({"ready", "email_required"}).opt(), str("challenge_id").opt(), str("session_token").opt(),
+                    str("challenge_id").opt(), str("code").opt(), str("session_id").opt(),
+                    str("kind").opt().oneOf({"page"}).desc("page: a share link. Absent: a package."), pcVisitor()},
+        .response = {str("status").oneOf({"ready", "email_required", "challenge_created"}).opt(), str("challenge_id").opt(),
+                     str("session_token").opt(), str("session_id").opt(), boolean("verified").opt(),
+                     object("share", "").opt().desc("SharePublicLink."),
                      object("package", "").opt().desc("PackageForRecipient without its download_path."),
-                     str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request.")},
-        .refusal_codes = {"invalid", "conflict", "package_busy", "package_code_refused", "package_unavailable", "share_email_unavailable"},
+                     str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request."),
+                     pcLinkInfo("link")},
+        .refusal_codes = {"invalid", "conflict", "proxy_busy", "package_code_refused", "package_unavailable", "share_email_unavailable"},
         .client_timeout = std::chrono::seconds(30),
     });
 
     out.push_back({
-        .command = "peer.package.fetch",
-        .description = "A visitor of the sender wants the download of a package of the receiver. The answer says what they get. When "
-                       "bytes belong to it, the receiver sends exactly those as PUT /peer/package/<request> on the sender's "
-                       "device listener, over a connection it opens, and lets it break where it can't go on.",
+        .command = "peer.proxy.fetch",
+        .description = "A visitor of the sender wants a download of the receiver's, or something the share page asks for (kind page: path is "
+                       "one of its own HTTP lanes, or /list and /metadata for fs.list and fs.metadata). The answer says what they get. "
+                       "When bytes belong to it, the receiver sends exactly those as PUT /peer/proxy/<request> on the sender's "
+                       "device listener, over a connection it opens, and lets it break where it can't go on. What a visitor uploads "
+                       "it gets there with GET, before it answers.",
         .auth = "peer",
         .payload = {str("request").gen(gen::constant("00112233445566778899aabbccddeeff")).desc("32 hex digits, random, for one body."),
-                    str("method").oneOf({"GET", "HEAD"}).gen(gen::constant("HEAD")), str("token").gen(gen::ref("package", {"public_token"})),
-                    str("range").opt(), str("if_range").opt(), str("if_match").opt(), str("if_none_match").opt(), pcPackageKind(),
-                    pcVisitor()},
+                    str("method").oneOf({"GET", "HEAD", "POST", "PUT", "DELETE"}).gen(gen::constant("HEAD")),
+                    str("kind").opt().oneOf({"share_link", "page"}).desc("share_link: the address of a link that is just a download. "
+                                                                         "Absent: a package."),
+                    str("token").opt().gen(gen::ref("package", {"public_token"})).desc("Without kind page."),
+                    str("session").opt().desc("kind page: the visitor's share session."), str("path").opt(),
+                    object("params", "").opt().desc("Of the query, as strings: entry, path, size, page, kind, variant, disposition, offset."),
+                    str("body").opt().desc("JSON, at most 256 KiB."),
+                    uinteger("length").opt().desc("Of the part of an upload."), str("digest").opt().desc("Its Content-Digest."),
+                    str("range").opt(), str("if_range").opt(), str("if_match").opt(), str("if_none_match").opt(), pcVisitor()},
         .response = {object("head", "",
                             {uinteger("status").desc("200, 206, 303 (a share link whose page asks for an address first), 304, 404, 409 (archived), 412, 416, 429 or 503."),
                              str("filename").opt(), str("content_type").opt(), str("etag").opt(),
-                             uinteger("size").opt().desc("Of the whole download."), uinteger("first").opt(), uinteger("length").opt()})},
-        .refusal_codes = {"invalid", "package_busy", "package_unavailable"},
-        .client_timeout = std::chrono::minutes(10),
+                             uinteger("size").opt().desc("Of the whole download."), uinteger("first").opt(), uinteger("length").opt(),
+                             boolean("shown").opt().desc("The page shows it instead of saving it."), uinteger("pages").opt()})
+                         .opt(),
+                     object("json", "", {uinteger("status"), str("body"), str("retry_after").opt(), str("etag").opt()})
+                         .opt()
+                         .desc("Instead of head: an answer of a few lines."),
+                     pcLinkInfo("link").opt().desc("With a head of 200 or 206, except with kind page.")},
+        .refusal_codes = {"invalid", "proxy_busy", "package_unavailable"},
+        .client_timeout = std::chrono::hours(6),
     });
 
     out.push_back({

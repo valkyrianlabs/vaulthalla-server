@@ -3,7 +3,7 @@
 #include "config/util.hpp"
 #include "cloud/Client.hpp"
 #include <vl/webauthn/RelyingParty.hpp>
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 #include "platform/Mount.hpp"
 #include "units/Size.hpp"
 
@@ -167,12 +167,22 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (auto node = root["stats_snapshots"]) YAML::convert<StatsSnapshotsConfig>::decode(node, cfg.stats_snapshots);
         if (auto node = root["sharing"]) YAML::convert<SharingConfig>::decode(node, cfg.sharing);
         // A typo in it must not keep the server from starting: links have the address their maker uses then, as without one.
-        if (auto& url = cfg.sharing.public_url) try {
-                url = publicUrl(*url);
+        std::erase_if(cfg.sharing.public_urls, [&](const std::string& url) {
+            try {
+                (void)publicUrls({url});
+                return false;
             } catch (const std::invalid_argument& e) {
-                noteDeprecation(deprecations, std::string(e.what()) + "; '" + *url + "' is ignored");
-                url.reset();
+                noteDeprecation(deprecations, std::string(e.what()) + "; '" + url + "' is ignored");
+                return true;
             }
+        });
+        if (cfg.sharing.public_urls.size() > kMaxPublicUrls) cfg.sharing.public_urls.resize(kMaxPublicUrls);
+        cfg.sharing.public_urls = publicUrls(cfg.sharing.public_urls);
+        try {
+            validateSharing(cfg.sharing);
+        } catch (const std::invalid_argument& e) {
+            throw std::invalid_argument(std::string("config.yaml: ") + e.what());
+        }
         if (auto node = root["lockbox"]) {
             YAML::convert<LockboxConfig>::decode(node, cfg.lockbox);
             try {
@@ -1127,15 +1137,44 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"enabled", c.enabled},
             {"enable_anonymous", c.enable_anonymous},
             {"enable_email_validated", c.enable_email_validated},
-            {"public_url", c.public_url}
+            {"public_urls", c.public_urls},
+            {"enable_max_share_bandwidth", c.enable_max_share_bandwidth},
+            {"max_share_bandwidth_period", c.max_share_bandwidth_period},
+            {"max_share_bandwidth_volume_bytes", c.max_share_bandwidth_volume_bytes}
         };
     }
 
-    std::optional<std::string> publicUrl(const std::string& text) {
-        if (text.find_first_not_of(" \t") == std::string::npos) return std::nullopt;
-        auto url = vh::peer::package_lane::publicAddress(text);
-        if (!url) throw std::invalid_argument("sharing.public_url: use an address like https://files.example.com, with nothing behind it");
-        return url;
+    std::string shareBandwidthPeriod(const std::string& text) {
+        std::string period(text);
+        std::ranges::transform(period, period.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (period == "1mo") period = "1m";
+        if (period != "1d" && period != "1w" && period != "1m")
+            throw std::invalid_argument("sharing.max_share_bandwidth_period: '" + text + "' is none of 1d (a day), 1w (a week) and 1m (a month)");
+        return period;
+    }
+    std::chrono::hours shareBandwidthHours(const std::string& period) {
+        return std::chrono::hours(24 * (period == "1w" ? 7 : period == "1m" ? 30 : 1));
+    }
+
+    void validateSharing(SharingConfig& c) {
+        c.max_share_bandwidth_period = shareBandwidthPeriod(c.max_share_bandwidth_period);
+        // Up to 2^53, which a JSON number holds.
+        if (c.max_share_bandwidth_volume_bytes == 0 || c.max_share_bandwidth_volume_bytes > (1ULL << 53))
+            throw std::invalid_argument("sharing.max_share_bandwidth_volume: give a size such as 50G or 3T. "
+                                        "For no limit, switch it off: sharing.enable_max_share_bandwidth: false");
+    }
+
+    std::vector<std::string> publicUrls(const std::vector<std::string>& texts) {
+        std::vector<std::string> out;
+        for (const auto& text : texts) {
+            if (text.find_first_not_of(" \t\r\n") == std::string::npos) continue;
+            auto url = vh::peer::proxy_lane::publicAddress(text);
+            if (!url) throw std::invalid_argument("sharing.public_urls: use addresses like https://files.example.com, with nothing behind them");
+            if (std::ranges::find(out, *url) == out.end()) out.push_back(std::move(*url));
+        }
+        if (out.size() > kMaxPublicUrls)
+            throw std::invalid_argument("sharing.public_urls: at most " + std::to_string(kMaxPublicUrls) + " addresses");
+        return out;
     }
 
     void from_json(const nlohmann::json &j, SharingConfig &c) {
@@ -1145,8 +1184,12 @@ Config& Config::operator=(Config&&) noexcept = default;
         c.enable_email_validated = j.contains("enable_email_validated") ? j.at("enable_email_validated").get<bool>()
                                                                         : j.value("enable_public_links", true);
         // Absent: from a client that doesn't know it, so it stays as it is.
-        if (const auto url = j.find("public_url"); url != j.end())
-            c.public_url = url->is_null() ? std::nullopt : publicUrl(url->get<std::string>());
+        if (const auto urls = j.find("public_urls"); urls != j.end() && !urls->is_null())
+            c.public_urls = publicUrls(urls->get<std::vector<std::string>>());
+        c.enable_max_share_bandwidth = j.value("enable_max_share_bandwidth", c.enable_max_share_bandwidth);
+        c.max_share_bandwidth_period = j.value("max_share_bandwidth_period", c.max_share_bandwidth_period);
+        c.max_share_bandwidth_volume_bytes = sizeOf(j, "max_share_bandwidth_volume", c.max_share_bandwidth_volume_bytes);
+        validateSharing(c);
     }
 
     void to_json(nlohmann::json &j, const VaultsS3Config &c) {

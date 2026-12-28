@@ -95,10 +95,26 @@ struct Transfer {
 
 namespace transfers {
 
+// A download or an upload of a link that never began: the linked server it opens at has a quota for links, and no room for it
+// (share/Quota.hpp, over there). As that server told it.
+struct Refusal {
+    std::string node_id{};
+    std::time_t at{};
+    bool upload{false};
+    uint64_t needs{}, left{}, volume{};
+    std::string period{};                // 1d, 1w, 1m
+    std::optional<std::time_t> room{};   // none: never, with the setting it has
+    std::string reference{};
+};
+[[nodiscard]] nlohmann::json toJson(const Refusal& refusal);
+// nullopt for anything that is none.
+[[nodiscard]] std::optional<Refusal> refusalFrom(const nlohmann::json& j);
+
 // The downloads of one link in short.
 struct Summary {
     uint64_t running{}, interrupted{}, complete{};
     std::optional<Transfer> latest{};  // one that runs, else the one that moved last
+    std::optional<Refusal> refused{};  // the last one of a week, unless something has begun since or the link opens elsewhere now
 };
 [[nodiscard]] nlohmann::json toJson(const Summary& summary);
 

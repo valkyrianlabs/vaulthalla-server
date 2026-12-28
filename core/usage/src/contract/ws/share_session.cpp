@@ -15,6 +15,20 @@ namespace {
 // verified", "target already exists", "transfer target changed") "conflict".
 std::vector<std::string> shareSessionRefusals() { return {"unauthorized", "denied", "not_found", "invalid", "conflict"}; }
 
+// With `via`: package_unavailable is the one answer to whatever is wrong with the link, proxy_away says that its server can't be
+// reached at the moment while the link goes on.
+std::vector<std::string> shareSessionDoorRefusals(const std::optional<std::string>& also = std::nullopt) {
+    auto out = shareSessionRefusals();
+    for (const auto* code : {"package_unavailable", "proxy_away"}) out.emplace_back(code);
+    if (also) out.push_back(*also);
+    return out;
+}
+
+WsField shareSessionVia() {
+    return str("via").opt().nullable().desc("The node id behind the token, when the link is a linked server's (Proxy Mirror): this one asks "
+                                            "it, and so does everything the socket and its cookie ask from then on.");
+}
+
 WsField shareSessionCompatPath(std::string what) {
     return str("path").opt().nullable().desc("Vault-relative " + std::move(what) +
                                              " inside the share; absent, null, \"\" or \"/\" is the share root.");
@@ -56,13 +70,14 @@ std::vector<WsCommandUsage> shareSessionCommands() {
                        "returns its session. With the session_token of an earlier visit it goes on with that session, "
                        "if it is still open and belongs to this link.",
         .auth = "public",
-        .payload = {shareSessionPublicToken(), str("session_token").opt().nullable()},
+        .payload = {shareSessionPublicToken(), str("session_token").opt().nullable(), shareSessionVia()},
         .response = {str("status").oneOf({"ready", "email_required"}),
-                     shareSessionPublicLink().desc("The link's public view; effective_allowed_ops only when ready."),
+                     shareSessionPublicLink().desc("The link's public view; effective_allowed_ops only when ready, and before that its "
+                                                   "root_path is \"/\" and its label null."),
                      str("session_id"),
                      str("session_token").desc("The share session token (keep it to resume the session).")},
-        .refusal_codes = shareSessionRefusals(),
-        .client_timeout = kDefaultTimeout,
+        .refusal_codes = shareSessionDoorRefusals(),
+        .client_timeout = std::chrono::seconds(40),
     });
 
     out.push_back({
@@ -72,15 +87,15 @@ std::vector<WsCommandUsage> shareSessionCommands() {
                        "when neither is given). Refused once the session is verified.",
         .auth = "public",
         .payload = {str("email").gen(gen::email()),
-                    str("public_token").opt().nullable(),
-                    str("session_token").opt().nullable()},
+                    str("public_token").opt().nullable().desc("Needed with via."),
+                    str("session_token").opt().nullable(), shareSessionVia()},
         .response = {str("status").oneOf({"challenge_created"}),
                      shareSessionPublicLink(),
                      str("challenge_id"),
                      str("session_id"),
                      str("session_token").opt().desc("Present when this call opened the session (public_token).")},
-        .refusal_codes = shareSessionRefusals(),
-        .client_timeout = kDefaultTimeout,
+        .refusal_codes = shareSessionDoorRefusals("share_email_unavailable"),
+        .client_timeout = std::chrono::seconds(40),
     });
 
     out.push_back({
@@ -91,10 +106,11 @@ std::vector<WsCommandUsage> shareSessionCommands() {
         .payload = {str("challenge_id").gen(gen::ref("share_challenge", {"id"}, "own")),
                     str("code").gen(gen::pattern("{9}{9}{9}{9}{9}{9}")).desc("The six-digit code from the email."),
                     str("session_id").opt().nullable(),
-                    str("session_token").opt().nullable()},
+                    str("session_token").opt().nullable(),
+                    str("public_token").opt().nullable().desc("Only with via, and needed there, as the two above are."), shareSessionVia()},
         .response = {str("status").oneOf({"ready", "email_required"}), boolean("verified"), str("session_id")},
-        .refusal_codes = shareSessionRefusals(),
-        .client_timeout = kDefaultTimeout,
+        .refusal_codes = shareSessionDoorRefusals("package_code_refused"),
+        .client_timeout = std::chrono::seconds(40),
     });
 
     // ---- reading (share mode) ----

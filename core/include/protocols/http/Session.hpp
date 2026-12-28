@@ -88,7 +88,7 @@ private:
     bool handle_peer_opaque(HeaderParser& parser);
     bool handle_peer_opaque_put(HeaderParser& parser);
     // The body of a package a visitor of this server waits for, sent by the linked server that has it.
-    bool handle_peer_package(HeaderParser& parser);
+    bool handle_peer_proxy(HeaderParser& parser);
     // A lane request's body in pieces, straight from the socket: 0 at its end, throwing when the connection fails. The
     // first piece sends the 100 Continue the client waits for. `silence`: how long the client may send nothing, when that
     // isn't the listener's own read timeout.

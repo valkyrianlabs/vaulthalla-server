@@ -8,12 +8,14 @@
 #include "log/Registry.hpp"
 #include "protocols/http/Router.hpp"
 #include "protocols/http/Access.hpp"
+#include "protocols/http/handler/Common.hpp"
+#include "protocols/http/handler/Handlers.hpp"
 #include "protocols/http/upload/Content.hpp"
 #include "protocols/http/upload/Coordinator.hpp"
 #include "protocols/device/PeerObject.hpp"
 #include "protocols/device/PeerOpaque.hpp"
 #include "protocols/device/Transfer.hpp"
-#include "protocols/packages/Front.hpp"
+#include "protocols/proxy/Front.hpp"
 #include "protocols/http/upload/Resumable.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Session.hpp"
@@ -21,6 +23,7 @@
 #include "device/Peer.hpp"
 #include "peer/Peer.hpp"
 #include "rbac/identities/User.hpp"
+#include "share/Traffic.hpp"
 #include "log/AuditOrigin.hpp"
 #include "storage/PlaintextReader.hpp"
 
@@ -464,11 +467,11 @@ bool Session::serve(HeaderParser& parser) {
         if (device_->connection.linked) {
             ++device_->linkedRequests;
             const bool opaqueLane = protocols::device::peer_opaque::isTarget(target);
-            const bool packageLane = protocols::packages::front::isTarget(target);
+            const bool packageLane = protocols::proxy::front::isTarget(target);
             if (!opaqueLane && !packageLane && !protocols::device::peer_object::isTarget(target))
                 return refuse("Not found", status::not_found);
             if (stopping()) return false;
-            if (packageLane) return handle_peer_package(parser);
+            if (packageLane) return handle_peer_proxy(parser);
             return opaqueLane ? handle_peer_opaque(parser) : handle_peer_object(parser);
         }
         const bool transfer = protocols::device::transfer::isTarget(target);
@@ -893,21 +896,23 @@ std::function<std::size_t(std::span<char>)> Session::pullBody(HeaderParser& pars
     };
 }
 
-// PUT /peer/package/<request> (protocols/packages/Front.hpp): the bytes go from this connection to a visitor's as they
-// come. One request per connection.
-bool Session::handle_peer_package(HeaderParser& parser) {
+// PUT /peer/proxy/<request> (protocols/proxy/Front.hpp): the bytes go from this connection to a visitor's as they
+// come. GET: from a visitor's to this one.
+bool Session::handle_peer_proxy(HeaderParser& parser) {
     auto req = make_request_from_parser(parser);
     const auto contentLength = parser.chunked() || !parser.content_length()
                                    ? std::optional<uint64_t>{}
                                    : std::make_optional(static_cast<uint64_t>(*parser.content_length()));
     try {
-        auto response = protocols::packages::front::receive(req, *device_->connection.linked, contentLength,
-                                                             pullBody(parser, req, protocols::packages::front::kSilence));
-        std::visit([](auto& res) { res.keep_alive(false); }, response);
-        (void)write_response(std::move(response));
+        auto response = protocols::proxy::front::receive(req, *device_->connection.linked, contentLength,
+                                                             pullBody(parser, req, protocols::proxy::front::kSilence));
+        // The next one may use the connection when nothing of this one is left in it.
+        const bool keep = parser.is_done() && std::visit([](const auto& res) { return res.result() == status::ok; }, response);
+        std::visit([keep](auto& res) { res.keep_alive(keep); }, response);
+        return write_response(std::move(response)) && keep;
     } catch (const std::exception& e) {
         // The visitor's download has failed by now too: that is how it is told.
-        log::Registry::http()->debug("[Session] A package's body from linked server {} ended early: {}",
+        log::Registry::http()->debug("[Session] A body from linked server {} ended early: {}",
                                      device_->connection.linked->peer_id, e.what());
     }
     return false;
@@ -991,6 +996,28 @@ bool Session::handle_resumable_part(
     const auto contentLength = parser.chunked() || !parser.content_length()
                                    ? std::optional<uint64_t>{}
                                    : std::make_optional(static_cast<uint64_t>(*parser.content_length()));
+    if (const auto through = access::throughOf(req)) {
+        if (!contentLength) {
+            (void)write_response(handler::jsonError(req, status::length_required, "length_required", "Content-Length is required"));
+            return false;
+        }
+        // Read on the thread that hands it on, while this one waits for the answer.
+        const auto pull = pullBody(parser, req);
+        auto response = handler::throughPage(req, *through, *contentLength, [&pull](const std::span<char> out) { return pull(out); });
+        // An answer before the end of it, because the other server is away for instance: nginx, in the middle of sending the rest, would
+        // take a closed connection for a failure of its own and never look at the answer. A part is some MiB.
+        try {
+            std::vector<char> rest(kReadBufferBytes);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (!parser.is_done() && !stopping() && std::chrono::steady_clock::now() < until && pull(rest) > 0) {}
+        } catch (const std::exception& e) {
+            log::Registry::http()->debug("[Session] The rest of a refused part didn't come: {}", e.what());
+            return false;
+        }
+        const bool keep = keepAlive && parser.is_done();
+        std::visit([keep](auto& res) { res.keep_alive(keep); }, response);
+        return write_response(std::move(response)) && keep;
+    }
     auto begun = upload::resumable::beginPart(req, contentLength);
     const auto closeWith = [&](model::preview::Response response) {
         std::visit([](auto& res) { res.keep_alive(false); }, response);
@@ -999,6 +1026,7 @@ bool Session::handle_resumable_part(
     };
     if (begun.refusal) return closeWith(std::move(*begun.refusal));
 
+    const bool shared = access::isOwnShare(req);
     std::chrono::nanoseconds receive{0};
     try {
         std::array<char, kReadBufferBytes> storage{};
@@ -1012,6 +1040,7 @@ bool Session::handle_resumable_part(
 
             const auto used = storage.size() - parser.get().body().size;
             if (used > 0) begun.part.write(storage.data(), used);
+            if (shared) share::traffic::add({}, used);
 
             if (ec == boost::beast::http::error::need_buffer) {
                 ec = {};

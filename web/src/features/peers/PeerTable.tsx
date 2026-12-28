@@ -23,6 +23,7 @@ import {
   groupHex,
   healthText,
   peerLabel,
+  proxyLabel,
   peerVersion,
   shortKey,
   shortNodeId,
@@ -33,8 +34,7 @@ import { CopyButton, PeerError } from '@/features/peers/parts'
 // Mounted only while renaming (Radix Dialog stays out of the route's first load).
 const LinkDialog = dynamic(() => import('@/features/peers/LinkServerDialog'), { ssr: false })
 const IntroductionDialog = dynamic(() => import('@/features/peers/IntroductionDialog'), { ssr: false })
-const PackagesDialog = dynamic(() => import('@/features/peers/PackagesDialog'), { ssr: false })
-import { NAME } from '@/features/packages/name'
+const ProxyMirrorDialog = dynamic(() => import('@/features/peers/ProxyMirrorDialog'), { ssr: false })
 const RenamePeerDialog = dynamic(() => import('@/features/peers/RenamePeerDialog'), { ssr: false })
 
 const when = (unix: number) => formatRelative(unix)
@@ -67,7 +67,7 @@ const Health = ({ peer }: { peer: LinkedPeer }) => {
 export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.ReactNode }) => {
   const [initial, setInitial] = useState<LinkTarget | null>(null)
   const [introducing, setIntroducing] = useState<LinkedPeer | null>(null)
-  const [packaging, setPackaging] = useState<LinkedPeer | null>(null)
+  const [proxying, setProxying] = useState<LinkedPeer | null>(null)
   const [dismissed, setDismissed] = useState<string[]>([])
   const suggestions = scraperSuggestions(peers).filter(item => !dismissed.includes(item.address))
   const [showUnlinked, setShowUnlinked] = useState(false)
@@ -110,7 +110,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
               <Badge tone={p.api_only ? 'info' : 'neutral'} className="h-5 px-2 text-[11px]">
                 {p.api_only ? <>API only<span className="hidden sm:inline"> – low trust</span></> : 'Full trust'}
               </Badge>
-              <span className="flex flex-col items-start gap-0.5 sm:flex-row sm:gap-2">
+              <span className="flex max-w-full flex-col items-start gap-0.5 sm:gap-0">
                 {p.api_only && (
                   <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setInitial({ upgrade: p, address: p.endpoints[0] ? hostPort(p.endpoints[0]) : '' })}>
                     Upgrade
@@ -120,8 +120,8 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
                   {p.introduction_address || p.price_pair_permissions ? 'Introductions on' : 'Introductions'}
                 </Button>
                 {p.api_only ? null : (
-                  <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setPackaging(p)}>
-                    {p.packages?.serve_url || p.packages?.send ? `${NAME.Many} on` : NAME.Many}
+                  <Button size="sm" variant="ghost" className="h-auto min-h-7 px-0 text-left text-xs whitespace-normal" onClick={() => setProxying(p)}>
+                    {proxyLabel(p.proxy_mirror)}
                   </Button>
                 )}
               </span>
@@ -247,7 +247,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
       />
       {initial && <LinkDialog open initial={initial} onOpenChange={open => !open && setInitial(null)} />}
       {introducing && <IntroductionDialog peer={introducing} close={() => setIntroducing(null)} />}
-      {packaging && <PackagesDialog peer={packaging} close={() => setPackaging(null)} />}
+      {proxying && <ProxyMirrorDialog peer={proxying} close={() => setProxying(null)} />}
       {renaming ? <RenamePeerDialog peer={renaming} open onOpenChange={open => !open && setRenaming(null)} /> : null}
     </>
   )

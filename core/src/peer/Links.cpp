@@ -16,15 +16,16 @@
 #include "peer/Discovery.hpp"
 #include "peer/Keys.hpp"
 #include "peer/ObjectClient.hpp"
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
+#include "peer/ProxyLinks.hpp"
 #include "peer/PriceArtifact.hpp"
 #include "protocols/SessionLifetimes.hpp"
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/device/Listener.hpp"
 #include "protocols/device/PeerObject.hpp"
 #include "protocols/device/Tls.hpp"
-#include "protocols/packages/Front.hpp"
-#include "protocols/packages/Home.hpp"
+#include "protocols/proxy/Front.hpp"
+#include "protocols/proxy/Home.hpp"
 #include "protocols/ws/Client.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Handler.hpp"
@@ -310,8 +311,8 @@ void LinkService::shutdown() noexcept {
     try {
         // Transfers first: each stops within its client's cancellation slice, and holds no lock of this service.
         transfers_.shutdown([] {
-            protocols::packages::front::cancelAll();
-            protocols::packages::home::cancelAll();
+            protocols::proxy::front::cancelAll();
+            protocols::proxy::home::cancelAll();
         });
         {
             std::scoped_lock lock(attemptsMutex_);
@@ -826,7 +827,7 @@ bool LinkService::adopt(const std::shared_ptr<Connection>& conn) {
             } catch (const std::exception& e) {
                 log::Registry::runtime()->warn("[PeerLinks] A link-up observer failed: {}", e.what());
             }
-        offerPackages(conn->principal->peer_id);
+        offerProxy(conn->principal->peer_id);
     }
     return kept;
 }
@@ -946,8 +947,7 @@ std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
             std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention),
             std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact),
-            std::string(kFeaturePriceStandby), std::string(kFeatureIntroductions), std::string(kFeaturePublishers), std::string(kFeaturePackages),
-            std::string(kFeatureShareLinks)};
+            std::string(kFeaturePriceStandby), std::string(kFeatureIntroductions), std::string(kFeaturePublishers), std::string(kFeatureProxyMirror)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {
@@ -1495,25 +1495,37 @@ std::optional<LinkService::Answer> LinkService::request(const uint32_t peerId, c
     return out;
 }
 
-void LinkService::offerPackages(const uint32_t peerId) {
+void LinkService::offerProxy(const uint32_t peerId) {
     std::shared_ptr<Connection> conn;
     {
         std::scoped_lock lock(mutex_);
         const auto it = peers_.find(peerId);
         if (it == peers_.end() || !it->second.active || it->second.active->closed || !it->second.active->hello) return;
         conn = it->second.active;
-        if (std::ranges::find(conn->peer_features, kFeaturePackages) == conn->peer_features.end()) return;
+        if (std::ranges::find(conn->peer_features, kFeatureProxyMirror) == conn->peer_features.end()) return;
     }
     try {
         const auto row = db::query::peer::Peers::byId(peerId);
         if (!row || row->revoked() || row->api_only) return;
-        const auto& url = row->packages.serve_url;
-        (void)conn->rpc->call(*conn->session, std::string(package_lane::kOffer), {{"url", url ? json(*url) : json(nullptr)}},
+        // Its addresses are nobody's business until it hands something out for that server.
+        const auto addresses = row->proxy.serving() ? config::Registry::get().sharing.public_urls : std::vector<std::string>{};
+        (void)conn->rpc->call(*conn->session, std::string(proxy_lane::kOffer),
+                              {{"serves", row->proxy.serve}, {"allows", row->proxy.allow}, {"addresses", addresses},
+                               {"stopped", proxy_links::stoppedOf(row->node_id)}},
                               kRequestTimeout, [](std::optional<json>) {});
     } catch (const std::exception& e) {
-        log::Registry::runtime()->warn("[PeerLinks] Could not tell linked server {} where its packages are handed out: {}", peerId,
-                                       e.what());
+        log::Registry::runtime()->warn("[PeerLinks] Could not tell linked server {} about the Proxy Mirror: {}", peerId, e.what());
     }
+}
+
+void LinkService::offerProxyToAll() {
+    std::vector<uint32_t> connected;
+    {
+        std::scoped_lock lock(mutex_);
+        for (const auto& [id, state] : peers_)
+            if (state.active && !state.active->closed) connected.push_back(id);
+    }
+    for (const auto id : connected) offerProxy(id);
 }
 
 bool LinkService::notify(const uint32_t peerId, const std::string& command, json payload) {
@@ -1543,8 +1555,8 @@ std::size_t LinkService::disconnect(const uint32_t peerId, const bool notifyUnli
     }
     // The sealed lane's connections of this peer go too (link.md invariant 7).
     (void)protocols::device::peer_object::closeConnections(peerId);
-    protocols::packages::front::cancel(peerId);
-    protocols::packages::home::cancel(peerId);
+    protocols::proxy::front::cancel(peerId);
+    protocols::proxy::home::cancel(peerId);
     for (const auto& c : mine) {
         if (c->session.get() == spare) {
             c->session->closeAfterReply();
@@ -1583,8 +1595,8 @@ std::size_t LinkService::disconnectAll() {
     }
     for (const auto& c : all) c->session->close();
     (void)protocols::device::peer_object::closeAllConnections();
-    protocols::packages::front::cancelAll();
-    protocols::packages::home::cancelAll();
+    protocols::proxy::front::cancelAll();
+    protocols::proxy::home::cancelAll();
     return all.size();
 }
 
@@ -1620,7 +1632,7 @@ std::vector<uint32_t> LinkService::announceRotation(const vh::device::ServerIden
 
 std::string LinkService::startLink(const uint32_t ownerId, std::vector<Endpoint> endpoints,
                                    std::optional<std::string> expectSpki, std::string comparedBy,
-                                   std::string trust, uint32_t upgradeId) {
+                                   std::string trust, uint32_t upgradeId, ProxySwitches proxy) {
     ensureIo();
     LinkAttempt a;
     a.id = dc::randomHex(8);
@@ -1628,6 +1640,7 @@ std::string LinkService::startLink(const uint32_t ownerId, std::vector<Endpoint>
     a.expect_spki = std::move(expectSpki);
     a.trust = std::move(trust);
     a.upgrade_id = upgradeId;
+    a.proxy = proxy;
     const bool automatic = comparedBy == "price_policy";
     if (automatic && (ownerId || !a.expect_spki || a.trust != "api" || upgradeId || endpoints.size() != 1 ||
                       !allowsPricePair(*a.expect_spki, toString(endpoints.front()))))
@@ -1885,7 +1898,8 @@ void LinkService::runAttempt(const std::string& id, std::vector<Endpoint> endpoi
             .attest_public_keys = theirs.attest_public_keys, .wrap_public_key = theirs.wrap_public_key,
             .endpoints = endpoints, .approved_by = ownerId == 0 ? std::nullopt : std::optional<uint32_t>(ownerId),
             .compared_by = comparedBy, .peer_protocol = theirs.peer_protocol,
-            .product_version = theirs.product_version, .api_only = snapshot->trust == "api"};
+            .product_version = theirs.product_version, .api_only = snapshot->trust == "api",
+            .proxy = snapshot->proxy};
         const auto row = snapshot->upgrade_id ? db::query::peer::Peers::upgrade(snapshot->upgrade_id, peer)
                                               : db::query::peer::Peers::insert(peer);
         if (snapshot->upgrade_id) (void)disconnect(row.id, false);

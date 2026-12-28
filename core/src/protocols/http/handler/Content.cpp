@@ -1,23 +1,29 @@
 #include "protocols/http/handler/Handlers.hpp"
 
+#include "config/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
+#include "peer/Keys.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/Range.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
-#include "protocols/packages/Front.hpp"
+#include "protocols/proxy/Front.hpp"
+#include "protocols/ws/Session.hpp"
 #include "share/Address.hpp"
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
+#include "share/Quota.hpp"
 #include "share/Transfers.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ContentChecksum.hpp"
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <optional>
@@ -286,8 +292,28 @@ constexpr std::string_view kServerBusy =
 
 [[nodiscard]] model::preview::Response tryLater(const request& req, const std::string_view message) {
     auto response = plainText(req, status::service_unavailable, message);
-    std::get<string_response>(response).set(field::retry_after, std::to_string(packages::front::kRetryAfter.count()));
+    std::get<string_response>(response).set(field::retry_after, std::to_string(proxy::front::kRetryAfter.count()));
     return response;
+}
+
+// How this server is called where the visitor is: the public address they came to, or its first one.
+[[nodiscard]] std::string calledHere(const request& req) {
+    const std::string host(req[field::host]);
+    const auto& addresses = config::Registry::get().sharing.public_urls;
+    const auto it = std::ranges::find(addresses, "https://" + host);
+    if (it != addresses.end()) return host;
+    return addresses.empty() ? peer::keys::serverName() : addresses.front().substr(std::string_view("https://").size());
+}
+
+// This server has a quota for links, and no room for this one (share/Quota.hpp). Every such answer says it in a header, which a page can
+// read of a HEAD, too. A browser that was sent the bare address comes out on the link's page, which says it in full; a program gets
+// the same in plain text.
+void sayQuota(string_response& res, const share::quota::Shortage& why) {
+    res.set("X-Vaulthalla-Quota", "needs=" + std::to_string(why.needs) + "; left=" + std::to_string(why.left) + "; volume=" + std::to_string(why.volume) +
+                                      "; period=" + why.period + "; reference=" + why.reference + (why.upload ? "; upload=1" : "") +
+                                      (why.room ? "; room=" + std::to_string(*why.room) : ""));
+    res.set(field::cache_control, "no-store");
+    if (why.room) res.set(field::retry_after, std::to_string(std::max<std::time_t>(60, *why.room - std::time(nullptr))));
 }
 
 // The link opens on its page, at this server or, for a linked one's, with that server's node id behind the token. Somebody who
@@ -319,21 +345,58 @@ constexpr std::string_view kServerBusy =
     });
 }
 
+// The header of a linked server's bytes is this one's: nothing over there decides more about it than the values checked in `head`.
+[[nodiscard]] model::preview::StreamResponse streamFor(const request& req, const proxy::front::Answer& answer, const bool shown) {
+    const auto& head = answer.head;
+    model::preview::StreamResponse res;
+    res.version(req.version());
+    res.keep_alive(req.keep_alive());
+    res.result(static_cast<status>(head.status));
+    res.set(field::accept_ranges, "bytes");
+    // What the page shows is kept by the browser and asked about again; a download isn't kept.
+    res.set(field::cache_control, shown ? "private, max-age=0, must-revalidate, no-transform" : "no-store");
+    res.set("X-Accel-Buffering", "no");
+    res.set("X-Content-Type-Options", "nosniff");
+    res.set("Content-Security-Policy", shown ? "sandbox; default-src 'none'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'unsafe-inline'"
+                                             : "sandbox; default-src 'none'");
+    if (shown) res.set("Cross-Origin-Resource-Policy", "same-origin");
+    if (head.status == 416) {
+        res.set(field::content_range, range::unsatisfiedContentRange(head.size));
+        return res;
+    }
+    res.set(field::etag, head.etag);
+    if (head.status == 304) {
+        res.headOnly = true;
+        return res;
+    }
+    if (head.status == 206) res.set(field::content_range, range::contentRange({head.first, head.first + head.length - 1}, head.size));
+    res.offset = head.first;
+    res.length = head.length;
+    res.headOnly = req.method() == verb::head;
+    res.reader = answer.body;
+    return res;
+}
+
 // A package of a linked server, or a share link that is just a download. What it is and whether it may be had is that server's
 // to say; the header is written here.
 [[nodiscard]] model::preview::Response passedOn(const request& req, const std::string& server, const std::string& token,
                                                 const bool shareLink) {
     const auto text = [&](const field name) { return std::string(req[name]); };
-    packages::front::Answer answer;
+    proxy::front::Answer answer;
     try {
-        answer = packages::front::fetch(server, {.token = token, .share_link = shareLink, .head = req.method() == verb::head, .range = text(field::range),
+        answer = proxy::front::fetch(server, {.token = token, .share_link = shareLink, .head = req.method() == verb::head, .range = text(field::range),
                                                  .if_range = text(field::if_range), .if_match = text(field::if_match),
                                                  .if_none_match = text(field::if_none_match),
                                                  .visitor = {.address = access::visitorAddress(req), .user_agent = text(field::user_agent)}});
-    } catch (const packages::front::Refused& e) {
+    } catch (const share::quota::Full& e) {
+        const bool browser = shareLink && req.method() == verb::get && isPlainNodeId(server) && std::string_view(req[field::accept]).contains("text/html");
+        auto res = browser ? toItsPage(req, token, server) : plainText(req, status::service_unavailable, share::quota::story(e.shortage, calledHere(req)));
+        sayQuota(std::get<string_response>(res), e.shortage);
+        return res;
+    } catch (const proxy::front::Refused& e) {
         log::Registry::http()->debug("[a linked server's link] {}", e.what());
-        if (e.why == packages::front::Trouble::Unavailable) throw access::LinkUnavailable(e.what());
-        return tryLater(req, e.why == packages::front::Trouble::Busy ? kServerBusy : kServerAway);
+        if (e.why == proxy::front::Trouble::Unavailable) throw access::LinkUnavailable(e.what());
+        return tryLater(req, e.why == proxy::front::Trouble::Busy ? kServerBusy : kServerAway);
     }
     const auto& head = answer.head;
     switch (head.status) {
@@ -347,32 +410,11 @@ constexpr std::string_view kServerBusy =
         case 503: return tryLater(req, kServerAway);
         default: break;
     }
-    model::preview::StreamResponse res;
-    res.version(req.version());
-    res.keep_alive(req.keep_alive());
-    res.result(static_cast<status>(head.status));
-    res.set(field::accept_ranges, "bytes");
-    res.set(field::cache_control, "no-store");
-    res.set("X-Accel-Buffering", "no");
-    res.set("X-Content-Type-Options", "nosniff");
-    res.set("Content-Security-Policy", "sandbox; default-src 'none'");
-    if (head.status == 416) {
-        res.set(field::content_range, range::unsatisfiedContentRange(head.size));
-        return res;
-    }
-    res.set(field::etag, head.etag);
-    if (head.status == 304) {
-        res.headOnly = true;
-        return res;
-    }
+    auto res = streamFor(req, answer, false);
+    if (!head.delivers()) return res;
     // Always an attachment: nothing of a linked server's is ever a page of this one's.
     res.set(field::content_type, safeContentType(head.content_type, false));
     res.set(field::content_disposition, contentDisposition(false, head.filename));
-    if (head.status == 206) res.set(field::content_range, range::contentRange({head.first, head.first + head.length - 1}, head.size));
-    res.offset = head.first;
-    res.length = head.length;
-    res.headOnly = req.method() == verb::head;
-    res.reader = std::move(answer.body);
     return res;
 }
 
@@ -396,6 +438,79 @@ void refuseOnDeviceListener() {
     if (access::DevicePrincipalScope::current()) throw access::LinkUnavailable("links are not handed out on the device listener");
 }
 
+}
+
+model::preview::Response throughPage(const request& req, const ws::Through& through, const uint64_t length, const proxy::front::Pull& upload) {
+    const auto text = [&](const field name) { return std::string(req[name]); };
+    const std::string target(req.target());
+    proxy::front::PageWanted wanted{.method = std::string(req.method_string()), .path = target.substr(0, target.find('?')), .body = req.body(),
+                                    .range = text(field::range), .if_range = text(field::if_range), .if_match = text(field::if_match),
+                                    .if_none_match = text(field::if_none_match),
+                                    .visitor = {.address = access::visitorAddress(req), .user_agent = text(field::user_agent)},
+                                    .length = length, .digest = std::string(req["Content-Digest"]), .upload = upload};
+    // Which link it is, the session says; what else the address holds is nobody's business over there.
+    for (const auto& [name, value] : access::parseQuery(target))
+        if (peer::proxy_lane::passesOn(name)) wanted.params.emplace(name, value);
+    // As the lane itself would say it: uploads have a shape of their own for a refusal (upload/Resumable.cpp).
+    const auto refuse = [&](const status st, const std::string_view code, const std::string_view message) {
+        auto res = jsonError(req, st, code, message);
+        if (wanted.path.starts_with("/upload/")) {
+            auto& said = std::get<string_response>(res);
+            said.body() = nlohmann::json{{"error", {{"code", code}, {"message", message}}}}.dump();
+            said.prepare_payload();
+        }
+        return res;
+    };
+    if (wanted.body.size() > peer::proxy_lane::kMaxAskBody) return refuse(status::payload_too_large, "too_large", "The request is too long");
+
+    const auto tryAgain = [&](const std::string_view code, const std::string_view message) {
+        auto res = refuse(status::service_unavailable, code, message);
+        std::get<string_response>(res).set(field::retry_after, std::to_string(proxy::front::kRetryAfter.count()));
+        return res;
+    };
+    proxy::front::PageAnswer answer;
+    try {
+        answer = proxy::front::page(through, wanted);
+    } catch (const share::quota::Full& e) {
+        auto res = refuse(status::service_unavailable, "share_quota", share::quota::story(e.shortage, calledHere(req)));
+        sayQuota(std::get<string_response>(res), e.shortage);
+        return res;
+    } catch (const proxy::front::Refused& e) {
+        log::Registry::http()->debug("[a linked server's share page] {}", e.what());
+        if (e.why == proxy::front::Trouble::Unavailable) return refuse(status::unauthorized, "unauthorized", "The link has to be opened again");
+        if (e.why == proxy::front::Trouble::Busy) return tryAgain("busy", "Too much is running at the moment. Try again in a little while.");
+        return tryAgain("proxy_away", "The files are on another server, and it can't be reached at the moment. Try again in a little while.");
+    }
+    if (!answer.bytes) {
+        string_response res{static_cast<status>(answer.status), req.version()};
+        res.set(field::content_type, "application/json");
+        res.set(field::cache_control, "no-store");
+        res.set("X-Content-Type-Options", "nosniff");
+        if (!answer.retry_after.empty()) res.set(field::retry_after, answer.retry_after);
+        if (!answer.etag.empty()) res.set(field::etag, answer.etag);
+        res.body() = std::move(answer.json);
+        res.prepare_payload();
+        res.keep_alive(req.keep_alive());
+        return res;
+    }
+    const auto& head = answer.bytes->head;
+    switch (head.status) {
+        case 404: return jsonError(req, status::not_found, "not_found", "Not found");
+        case 409: return jsonError(req, status::conflict, "content_archived", "This file is archived in the cloud: it must be restored before it can be read");
+        case 412: return jsonError(req, status::precondition_failed, "changed", "The content has changed since");
+        case 429: return jsonError(req, status::too_many_requests, "busy", "Too many requests");
+        case 303: case 503: return tryAgain("content_unavailable", "This can't be had at the moment. Try again in a little while.");
+        default: break;
+    }
+    auto res = streamFor(req, *answer.bytes, head.shown);
+    if (!head.delivers()) return res;
+    // A type a browser would open as a page of this server's is never said, also where the page asked for something to show.
+    const bool made = target.starts_with("/preview/derived") && head.content_type == "model/gltf-binary";
+    const bool lines = head.content_type == "application/json" && !target.starts_with("/download");
+    res.set(field::content_type, made || lines ? head.content_type : safeContentType(head.content_type, head.shown));
+    if (target.starts_with("/download")) res.set(field::content_disposition, contentDisposition(head.shown, head.filename));
+    if (head.pages) res.set("X-Vaulthalla-Page-Count", std::to_string(head.pages));
+    return res;
 }
 
 model::preview::Response directLink(request&& req, const std::optional<std::string>& front) {

@@ -199,7 +199,7 @@ export const uploadBatch = async (items: UploadItem[], o: EngineOptions): Promis
       } catch (error) {
         if (!(error instanceof TransportError)) throw error
       }
-      if (answer && !transient(answer.status)) return answer
+      if (answer && !transient(answer.status, readError(answer.body)?.code ?? null)) return answer
       if (attempt + 1 >= MAX_ATTEMPTS) throw new Exhausted(INTERRUPTED)
       await wait(attempt, answer)
     }

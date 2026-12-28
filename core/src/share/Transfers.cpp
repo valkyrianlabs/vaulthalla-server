@@ -195,7 +195,35 @@ nlohmann::json toJson(const Summary& summary) {
     return {{"running", summary.running},
             {"interrupted", summary.interrupted},
             {"complete", summary.complete},
-            {"latest", summary.latest ? summary.latest->toJson() : nlohmann::json(nullptr)}};
+            {"latest", summary.latest ? summary.latest->toJson() : nlohmann::json(nullptr)},
+            {"refused", summary.refused ? toJson(*summary.refused) : nlohmann::json(nullptr)}};
+}
+
+nlohmann::json toJson(const Refusal& refusal) {
+    return {{"at", static_cast<int64_t>(refusal.at)}, {"upload", refusal.upload}, {"needs", refusal.needs}, {"left", refusal.left},
+            {"volume", refusal.volume}, {"period", refusal.period},
+            {"room", refusal.room ? nlohmann::json(static_cast<int64_t>(*refusal.room)) : nlohmann::json(nullptr)}, {"reference", refusal.reference}};
+}
+
+std::optional<Refusal> refusalFrom(const nlohmann::json& j) {
+    constexpr uint64_t most = 1ULL << 53;
+    if (!j.is_object()) return std::nullopt;
+    const auto bytes = [&](const char* name) -> std::optional<uint64_t> {
+        const auto it = j.find(name);
+        if (it == j.end() || !it->is_number_integer() || it->get<int64_t>() < 0 || it->get<uint64_t>() > most) return std::nullopt;
+        return it->get<uint64_t>();
+    };
+    const auto text = [&](const char* name) { const auto it = j.find(name); return it != j.end() && it->is_string() ? it->get<std::string>() : std::string{}; };
+    const auto needs = bytes("needs"), left = bytes("left"), volume = bytes("volume");
+    Refusal out{.at = std::time(nullptr), .period = text("period"), .reference = text("reference")};
+    const auto known = [](const std::string_view letters) {
+        return !letters.empty() && letters.size() <= 16 && std::ranges::all_of(letters, [](const char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || c == '-'; });
+    };
+    if (!needs || !left || !volume.value_or(0) || (out.period != "1d" && out.period != "1w" && out.period != "1m") || !known(out.reference)) return std::nullopt;
+    out.needs = *needs, out.left = *left, out.volume = *volume;
+    if (const auto it = j.find("upload"); it != j.end() && it->is_boolean()) out.upload = it->get<bool>();
+    if (const auto room = bytes("room"); room && *room < 100'000'000'000ULL) out.room = static_cast<std::time_t>(*room);
+    return out;
 }
 
 namespace transfers_detail {

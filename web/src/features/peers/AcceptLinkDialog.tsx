@@ -26,6 +26,7 @@ import {
   type PendingLink,
 } from '@/features/peers/model'
 import { CopyButton, PeerError } from '@/features/peers/parts'
+import { ProxyWhileLinking, chosenOf, useOwnAddresses, type Choice } from '@/features/peers/proxyMirror'
 
 // Accept a link (design/peers/link.md, "Pairing", B's side): opening the dialog opens a 10-minute window
 // (peer.pairing.open, node-wide with device pairing), shows what the other server needs (this server's addresses and
@@ -138,12 +139,12 @@ export default function AcceptLinkDialog({ open, onOpenChange }: { open: boolean
   const requests = useMemo(() => (pending.data?.requests ?? []).filter(r => !handled.has(r.request_id)), [pending.data, handled])
   const hide = (request: PendingLink) => setHandled(current => new Set(current).add(request.request_id))
 
-  const approve = async (request: PendingLink, code: string) => {
+  const approve = async (request: PendingLink, code: string, proxy: Choice) => {
     setBusy(request.request_id)
     setNotice(null)
     setError(null)
     try {
-      const { peer } = await api.send('peer.pairing.approve', { request_id: request.request_id, code, trust: request.trust ?? 'full' })
+      const { peer } = await api.send('peer.pairing.approve', { request_id: request.request_id, code, trust: request.trust ?? 'full', ...(proxy.allow || proxy.serve ? { proxy: chosenOf(proxy) } : {}) })
       hide(request)
       // The server closed the window when it approved.
       owns.current = false
@@ -274,7 +275,7 @@ export default function AcceptLinkDialog({ open, onOpenChange }: { open: boolean
                     request={request}
                     busy={busy === request.request_id}
                     disabled={busy !== null}
-                    onPick={code => void approve(request, code)}
+                    onPick={(code, proxy) => void approve(request, code, proxy)}
                     onDeny={() => void deny(request)}
                   />
                 ))}
@@ -369,9 +370,12 @@ const RequestCard = ({
   request: PendingLink
   busy: boolean
   disabled: boolean
-  onPick: (code: string) => void
+  onPick: (code: string, proxy: Choice) => void
   onDeny: () => void
-}) => (
+}) => {
+  const [proxy, setProxy] = useState<Choice>({ allow: false, serve: false })
+  const own = useOwnAddresses()
+  return (
   <li className="rounded-card border border-line bg-surface-1 p-4" data-testid="peer-request" data-request-id={request.request_id}>
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0">
@@ -398,6 +402,11 @@ const RequestCard = ({
     <p className="mb-3 text-sm font-medium text-fg">
       {trustLabel(request.trust)} · {request.trust === 'api' ? 'Read-only prices. No vault or identity access.' : 'Allows vault sharing with separate grants.'}
     </p>
+    {request.trust === 'api' ? null : (
+      <div className="mb-3">
+        <ProxyWhileLinking name={request.name} value={proxy} onChange={setProxy} own={own} disabled={disabled} />
+      </div>
+    )}
     <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="group" aria-label={PEERS_COPY.codesFor(request.name)}>
       {codeChoices(request).map(choice => (
         <Button
@@ -406,7 +415,7 @@ const RequestCard = ({
           size="lg"
           className="h-16 font-mono text-2xl tracking-wider tabular hover:border-accent"
           disabled={disabled}
-          onClick={() => onPick(choice.code)}
+          onClick={() => onPick(choice.code, proxy)}
           data-testid="peer-request-code">
           {choice.label}
         </Button>
@@ -418,4 +427,5 @@ const RequestCard = ({
       </p>
     ) : null}
   </li>
-)
+  )
+}

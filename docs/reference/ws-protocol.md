@@ -196,6 +196,8 @@ With the capability `share.transfers`, whoever made a share link or a gift hears
 
 `share.transfer.notices` answers what happened since a point in time (`since`), for a client that was away. Send the `now` of the last answer next time. `share.transfer.list` lists all downloads of one link. See [See Whether It Arrived](/sharing#see-whether-it-arrived).
 
+A linked server that hands out the link may refuse a download because its [quota](/mirroring/proxy-mirror#a-quota-on-the-public-server) is used up. Then `transfers.refused` of the link says so, and its maker gets a `share.download.refused` frame, once an hour at most.
+
 ## Breaking And Additive Changes
 
 Within one protocol version the WebSocket API only grows.

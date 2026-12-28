@@ -36,6 +36,10 @@ struct Transfer {
     // The address behind a visitor's session, and who made a link.
     [[nodiscard]] static std::optional<std::string> emailOf(const std::string& sessionId);
     [[nodiscard]] static std::optional<uint32_t> makerOf(const std::string& shareId);
+
+    // The linked server that hands this link out refused somebody (migration 222). Whether its maker is to be told: they want to hear
+    // of its downloads, and weren't told of this for an hour.
+    [[nodiscard]] static bool refused(const std::string& shareId, const vh::share::transfers::Refusal& refusal);
 };
 
 }

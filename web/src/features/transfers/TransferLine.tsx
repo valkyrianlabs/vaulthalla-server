@@ -5,9 +5,24 @@ import dynamic from 'next/dynamic'
 import { cn } from '@/util/cn'
 import { toneClasses } from '@/lib/tone'
 import { formatInt } from '@/lib/format'
-import { TRANSFER_STATE, percentOf, progressText, whoOf, type Transfers } from '@/features/transfers/model'
+import { TriangleExclamationIcon } from '@/components/ui/icons'
+import { TRANSFER_STATE, percentOf, progressText, refusedText, whoOf, type Transfers } from '@/features/transfers/model'
 
 const TransfersDialog = dynamic(() => import('@/features/transfers/TransfersDialog').then(m => m.TransfersDialog), { ssr: false })
+
+// The linked server it opens at had no room for the last one (its quota for links).
+export const RefusedLine = ({ transfers, server, className }: { transfers?: Transfers; server: string | null | undefined; className?: string }) => {
+  if (!transfers?.refused) return null
+  const { title, text } = refusedText(transfers.refused, server || 'the server it opens at')
+  return (
+    <p className={cn('flex items-start gap-1.5 text-xs text-warn', className)} data-testid="refused-line">
+      <TriangleExclamationIcon className="mt-0.5 size-3 shrink-0" aria-hidden />
+      <span>
+        {title}. {text}
+      </span>
+    </p>
+  )
+}
 
 // The latest download of a link or a gift in one line; press it for all of them.
 export const TransferLine = ({ id, name, transfers, className }: { id: string; name: string; transfers?: Transfers; className?: string }) => {

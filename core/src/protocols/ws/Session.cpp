@@ -124,6 +124,7 @@ void Session::setPendingShareSession(std::string sessionId, std::string sessionT
 
     std::scoped_lock lock(shareMutex_);
     sharePrincipal_.reset();
+    through_.reset();
     shareSessionId_ = std::move(sessionId);
     shareSessionToken_ = std::move(sessionToken);
     mode_.store(SessionMode::SharePending, std::memory_order_release);
@@ -135,14 +136,33 @@ void Session::setSharePrincipal(std::shared_ptr<vh::share::Principal> principal,
     if (sessionToken.empty()) throw std::invalid_argument("Share session token is required");
 
     std::scoped_lock lock(shareMutex_);
+    through_.reset();
     shareSessionId_ = principal->share_session_id;
     shareSessionToken_ = std::move(sessionToken);
     sharePrincipal_ = std::move(principal);
     mode_.store(SessionMode::Share, std::memory_order_release);
 }
 
+void Session::setThrough(Through through, const bool ready) {
+    if (user) throw std::runtime_error("Cannot attach share session to authenticated user session");
+    if (through.server.empty() || through.token.empty()) throw std::invalid_argument("A linked server and its session are required");
+
+    std::scoped_lock lock(shareMutex_);
+    sharePrincipal_.reset();
+    shareSessionId_.clear();
+    shareSessionToken_.clear();
+    through_ = std::make_shared<const Through>(std::move(through));
+    mode_.store(ready ? SessionMode::Share : SessionMode::SharePending, std::memory_order_release);
+}
+
+std::shared_ptr<const Through> Session::through() const {
+    std::scoped_lock lock(shareMutex_);
+    return through_;
+}
+
 void Session::clearShareSession() {
     std::scoped_lock lock(shareMutex_);
+    through_.reset();
     sharePrincipal_.reset();
     shareSessionId_.clear();
     shareSessionToken_.clear();

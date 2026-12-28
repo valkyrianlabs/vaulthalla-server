@@ -149,7 +149,7 @@ server {
 }
 ```
 
-Then set the address as the server's [public address](/sharing#where-links-open), so that every link starts with it.
+Then set the address as the server's first [public address](/sharing#where-links-open), so that every link starts with it.
 
 ### Vaulthalla Desktop
 

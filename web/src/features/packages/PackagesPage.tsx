@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/util/cn'
@@ -8,9 +9,9 @@ import { formatBytes, formatDate, formatInt, formatRelative } from '@/lib/format
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { DataTable } from '@/components/ui/DataTable'
-import { Dialog, SheetContent } from '@/components/ui/Dialog'
+import { Dialog } from '@/components/ui/Dialog'
 import { DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
-import { DefinitionList, PageHeader } from '@/components/ui/Panel'
+import { PageHeader } from '@/components/ui/Panel'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { Segmented } from '@/components/ui/Tabs'
 import { confirm } from '@/components/ui/Confirm'
@@ -18,15 +19,17 @@ import { notify } from '@/components/ui/Toast'
 import {
   ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon, TriangleExclamationIcon,
 } from '@/components/ui/icons'
-import { ContentsList } from '@/features/packages/ContentsList'
-import { CopyUrl } from '@/features/packages/CopyUrl'
-import { NAME, THROUGH_SERVER } from '@/features/packages/name'
-import { STATE, toPackage, type PackageInfo } from '@/features/packages/model'
-import { Since, sinceText, tells } from '@/features/packages/Since'
+import { NAME } from '@/features/packages/name'
+import { STATE, type PackageInfo } from '@/features/packages/model'
+import { sinceText, tells } from '@/features/packages/Since'
 import { countFiles } from '@/features/packages/selection'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
-import { TransferLine } from '@/features/transfers/TransferLine'
-import { packageAction, packageUrl, repack, replaceLink, usePackage, usePackageLink, usePackages } from '@/features/packages/api'
+import { RefusedLine, TransferLine } from '@/features/transfers/TransferLine'
+import { packageAction, packageUrl, repack, replaceLink, usePackages } from '@/features/packages/api'
+
+// Only once one is opened, so the list doesn't wait for it.
+const PackageDetails = dynamic(() => import('@/features/packages/PackageDetails').then(m => m.PackageDetails), { ssr: false })
+const SharedThrough = dynamic(() => import('@/features/peers/SharedThrough').then(m => m.SharedThrough), { ssr: false })
 
 type Shown = 'all' | 'live' | 'over'
 const LIVE = new Set(['draft', 'active', 'paused'])
@@ -111,9 +114,9 @@ export const PackagesPage = () => {
                             <EnvelopeIcon className="size-3.5 text-fg-subtle" aria-label="Confirmed by email" />
                           </span>
                         ) : null}
-                        {isCutOff(p) ? (
-                          <span title={p.viaDenied ? `It may not be sent through ${p.via?.name} any more` : `${p.via?.name} doesn’t hand it out at the moment`}>
-                            <TriangleExclamationIcon className="size-3.5 text-warn" aria-label="Its link doesn’t work at the moment" />
+                        {troubleOf(p) ? (
+                          <span title={troubleOf(p) ?? undefined}>
+                            <TriangleExclamationIcon className="size-3.5 text-warn" aria-label={isCutOff(p) ? 'Its link doesn’t work at the moment' : 'Its link may not open'} />
                           </span>
                         ) : null}
                       </span>
@@ -149,6 +152,7 @@ export const PackagesPage = () => {
                     <span className="block max-w-64 text-fg-muted" title={`Opened ${formatInt(p.opens)} times`}>
                       {p.state === 'draft' ? '' : p.downloads ? formatInt(p.downloads) : <span className="text-fg-subtle">Not yet</span>}
                       <TransferLine id={p.id} name={p.name} transfers={p.transfers} />
+                      {p.state === 'active' ? <RefusedLine transfers={p.transfers} server={p.through.name} /> : null}
                     </span>
                   ),
                 },
@@ -184,8 +188,20 @@ export const PackagesPage = () => {
           )
         }
       </QueryState>
+      <SharedThrough only="gifts" />
       <Dialog open={Boolean(detail)} onOpenChange={open => !open && setOpened(null)}>
-        {detail ? <Details pack={detail} onEdit={() => router.push(`${NAME.href}/${detail.id}`)} /> : null}
+        {detail ? (
+          <PackageDetails
+            pack={detail}
+            until={untilText(detail)}
+            trouble={troubleOf(detail)}
+            cutOff={isCutOff(detail)}
+            onEdit={() => router.push(`${NAME.href}/${detail.id}`)}
+            onPause={() => void pause(detail)}
+            onResume={() => void resume(detail)}
+            onRepack={() => void again(detail)}
+          />
+        ) : null}
       </Dialog>
     </>
   )
@@ -242,61 +258,8 @@ const remove = async (p: PackageInfo) => {
     await run(packageAction(p.id, 'package.delete'), 'Could not delete it')
 }
 
-// Given to a linked server that doesn't hand out packages at the moment, or whose sender may not send that way any more:
-// nobody can open it there.
-const isCutOff = (p: PackageInfo) => Boolean(p.via && (!p.via.url || p.viaDenied)) && p.state !== 'ended'
-
-const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void }) => {
-  const link = usePackageLink(p.id, p.mine && !isCutOff(p) && (p.state === 'active' || p.state === 'paused')).data
-  const now = usePackage(p.mine && tells(p) ? p.id : undefined).data
-  return (
-    <SheetContent
-      width="max-w-lg"
-      title={p.name}
-      description={[p.recipient && `for ${p.recipient}`, p.sender && `from ${p.sender}`].filter(Boolean).join(', ')}
-      footer={
-        <>
-          {p.state === 'active' ? (
-            <Button variant="ghost" onClick={() => void pause(p)}>
-              <PauseIcon aria-hidden /> Pause
-            </Button>
-          ) : null}
-          {p.state === 'paused' && p.mine ? (
-            <Button variant="ghost" onClick={() => void resume(p)}>
-              <PlayIcon aria-hidden /> Resume
-            </Button>
-          ) : null}
-          {p.state === 'ended' || !p.mine ? null : (
-            <Button onClick={onEdit}>
-              <PenIcon aria-hidden /> {p.state === 'draft' ? 'Continue' : 'Change'}
-            </Button>
-          )}
-        </>
-      }>
-      <div className="space-y-5">
-        {link ? <CopyUrl url={link} /> : null}
-        {isCutOff(p) ? (
-          <p className="flex gap-2 rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn">
-            <TriangleExclamationIcon className="mt-px size-3.5 shrink-0 text-inherit" aria-hidden />
-            {p.viaDenied ?
-              `${p.mine ? 'You' : p.owner} may not send files of this vault through ${p.via?.name} any more, so the link doesn’t work. ${p.mine ? `Let it open at this server under Change, or ask an admin for the permission “${THROUGH_SERVER}”.` : ''}`
-            : `${p.via?.name} doesn’t hand out ${NAME.many} of this server at the moment, so the link doesn’t work. Choose where it opens under Change, or ask an admin to switch it on again.`}
-          </p>
-        ) : null}
-        <Since pack={now ? toPackage(now.package) : p} lists={now} onRepack={() => void again(p)} />
-        <DefinitionList
-          items={[
-            ['State', <Badge key="s" tone={STATE[p.state].tone} dot>{STATE[p.state].label}</Badge>],
-            ['Active until', untilText(p) || '—'],
-            ['Who can open it', p.emails.length ? `${p.emails.join(', ')}, with a code by email` : 'Anyone with the link'],
-            ...(p.via ? [['Link opens at', p.via.url ? `${p.via.name} (${new URL(p.via.url).host})` : p.via.name] as [React.ReactNode, React.ReactNode]] : []),
-            ...(p.mine ? [] : [['Sent by', p.owner] as [React.ReactNode, React.ReactNode]]),
-            ['Downloads', p.downloads ? `${formatInt(p.downloads)}, last ${formatRelative(p.lastDownload)}` : `None yet${p.opens ? `, opened ${formatInt(p.opens)} times` : ''}`],
-            ...(p.transfers.latest ? [['Latest download', <TransferLine key="t" id={p.id} name={p.name} transfers={p.transfers} />] as [React.ReactNode, React.ReactNode]] : []),
-          ]}
-        />
-        {p.mine ? <ContentsList pack={p} /> : null}
-      </div>
-    </SheetContent>
-  )
-}
+// What is in the way of its link where it opens, for whoever sent it.
+const troubleOf = (p: PackageInfo) => (p.state === 'ended' ? null : p.through.message)
+// Nobody can open it there: not until something is changed. A server that is away comes back, and an address that was taken off the
+// list may still lead here.
+const isCutOff = (p: PackageInfo) => Boolean(troubleOf(p)) && p.through.problem !== 'away' && p.through.problem !== 'address_gone'

@@ -13,6 +13,7 @@
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
+#include "share/Quota.hpp"
 #include "share/Transfers.hpp"
 #include "protocols/ws/handler/share/Transfers.hpp"
 
@@ -106,12 +107,16 @@ void checkShareModels(Checker& c) {
 
     const auto full = links::fullShareLink();
     const auto bare = links::bareShareLink();
-    const share::packages::Front front{.node_id = "a-node", .name = "front", .url = "https://files.example.com"};
+    const share::through::Standing front{.place = {.server = "a-node"}, .name = "front", .address = "https://files.example.com"};
     const auto download = links::fullTransfer();
-    c.check(Links::managementJson(full, {.running = 1, .latest = download}, &front, true), "ShareLink",
+    c.check(Links::managementJson(full, {.running = 1, .latest = download}, front), "ShareLink",
             "share.link.get (every optional member set)");
-    c.check(Links::managementJson(bare, {}), "ShareLink", "share.link.get (defaults)");
+    c.check(Links::managementJson(bare, {}, {}), "ShareLink", "share.link.get (defaults)");
     c.check(share::transfers::toJson({.running = 1, .latest = download}), "ShareTransfers", "share.link.get transfers");
+    const share::transfers::Refusal refusal{.at = 1760000000, .needs = 677, .left = 412, .volume = 3000, .period = "1d", .room = 1760003600, .reference = "7F3K-92QD"};
+    c.check(share::transfers::toJson({.refused = refusal}), "ShareTransfers", "share.link.get transfers (one was refused)");
+    c.check(share::transfers::toJson(refusal), "ShareRefusal", "share.link.get transfers.refused");
+    c.check(share::quota::roomJson(3000, 412, "1d"), "ShareQuota", "share.through.room quota");
     c.check(download.toJson(), "ShareTransfer", "share.transfer.list");
     c.check(share::Transfer{}.toJson(), "ShareTransfer", "share.transfer.list (defaults)");
     c.check(protocols::ws::handler::share::Transfers::noticeJson(download), "ShareTransferNotice", "share.transfer.notices");

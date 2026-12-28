@@ -591,8 +591,8 @@ def parser() -> argparse.ArgumentParser:
                                      "published as an opaque copy between two linked daemons, replay, recovery, "
                                      "teardown (#554); sync = live sync progress and copies "
                                      "watched during an upload over a slow line that fails once (design/sync/progress.md); "
-                                     "packages = a server without a public address sends a package through a linked one "
-                                     "(design/sharing/linked-delivery.md); hybrid = files that leave this disk once an "
+                                     "packages = a server without a public address shares through a linked one "
+                                     "(design/sharing/proxy-mirror.md); hybrid = files that leave this disk once an "
                                      "archive has them, with the daemon killed meanwhile; "
                                      "upgrade = real servers upgraded with apt from a released package to --build's .debs, "
                                      "and nothing lost, changed or transferred")

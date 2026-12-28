@@ -27,7 +27,8 @@ std::atomic<std::chrono::steady_clock::rep> lastRecordedProbe{0};
 
 constexpr const char* kPeerColumns = R"SQL(
     id, node_id, name, spki_sha256, next_spki_sha256, rotate_counter, attest_public_keys::text AS attest_public_keys,
-    wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, price_pair_permissions, price_pair_radius, packages_serve_url, packages_send, packages_offer_url, approved_by, compared_by, peer_protocol, product_version,
+    wrap_public_key, endpoints::text AS endpoints, sharing, api_only, introduction_address, price_pair_permissions, price_pair_radius, proxy_serve, proxy_allow, proxy_peer_serves, proxy_peer_allows,
+    proxy_addresses::text AS proxy_addresses, proxy_stopped::text AS proxy_stopped, proxy_speed, approved_by, compared_by, peer_protocol, product_version,
     EXTRACT(EPOCH FROM linked_at)::BIGINT AS linked_at, EXTRACT(EPOCH FROM last_seen_at)::BIGINT AS last_seen_at,
     EXTRACT(EPOCH FROM revoked_at)::BIGINT AS revoked_at
 )SQL";
@@ -63,9 +64,13 @@ Record peerFromRow(const pqxx::row_ref row) {
     r.price_pair_permissions = row["price_pair_permissions"].as<uint32_t>();
     r.price_pair_radius = row["price_pair_radius"].as<uint32_t>();
     if (!row["introduction_address"].is_null()) r.introduction_address = row["introduction_address"].as<std::string>();
-    if (!row["packages_serve_url"].is_null()) r.packages.serve_url = row["packages_serve_url"].as<std::string>();
-    if (!row["packages_offer_url"].is_null()) r.packages.offer_url = row["packages_offer_url"].as<std::string>();
-    r.packages.send = row["packages_send"].as<bool>();
+    r.proxy.serve = row["proxy_serve"].as<std::optional<bool>>();
+    r.proxy.allow = row["proxy_allow"].as<std::optional<bool>>();
+    r.proxy.peer_serves = row["proxy_peer_serves"].as<std::optional<bool>>();
+    r.proxy.peer_allows = row["proxy_peer_allows"].as<std::optional<bool>>();
+    r.proxy.addresses = json::parse(row["proxy_addresses"].as<std::string>()).get<std::vector<std::string>>();
+    r.proxy.stopped = json::parse(row["proxy_stopped"].as<std::string>()).get<std::vector<std::string>>();
+    r.proxy.speed = row["proxy_speed"].as<std::optional<uint64_t>>();
     r.sharing = row["sharing"].as<std::string>();
     if (!row["approved_by"].is_null()) r.approved_by = row["approved_by"].as<uint32_t>();
     r.compared_by = row["compared_by"].as<std::string>();
@@ -164,9 +169,11 @@ Record Peers::upgrade(uint32_t id, const NewPeer& p) {
         // Keep the original row, local name and permissions. Only accept the card just compared for this live pin.
         const auto changed = txn.exec(
             "UPDATE peer SET api_only = false, approved_by = $4, compared_by = $5, attest_public_keys = $6::jsonb, "
-            "wrap_public_key = $7 WHERE id = $1 AND node_id = $2 AND spki_sha256 = $3 AND revoked_at IS NULL AND api_only",
+            "wrap_public_key = $7, proxy_serve = $8, proxy_allow = $9 "
+            "WHERE id = $1 AND node_id = $2 AND spki_sha256 = $3 AND revoked_at IS NULL AND api_only",
             pqxx::params{id, p.node_id, p.spki_sha256, p.approved_by, p.compared_by, keysJson(p.attest_public_keys),
-                         encoding::to_hex_bytea(std::vector<uint8_t>(p.wrap_public_key.begin(), p.wrap_public_key.end()))});
+                         encoding::to_hex_bytea(std::vector<uint8_t>(p.wrap_public_key.begin(), p.wrap_public_key.end())),
+                         p.proxy.serve, p.proxy.allow});
         if (!changed.affected_rows()) throw ops::Conflict("the API link changed during pairing");
         return peerFromRow(txn.exec(selectPeers("WHERE id = $1"), pqxx::params{id}).one_row_ref());
     });
@@ -180,21 +187,35 @@ void Peers::setIntroduction(uint32_t id, const std::optional<std::string>& addre
     });
 }
 
-Record Peers::setPackages(const uint32_t id, const std::optional<std::optional<std::string>>& serveUrl,
-                          const std::optional<bool> send) {
-    return Transactions::exec("Peers::setPackages", [&](pqxx::work& txn) {
-        if (!txn.exec("UPDATE peer SET packages_serve_url = CASE WHEN $2::boolean THEN $3 ELSE packages_serve_url END, "
-                      "packages_send = COALESCE($4::boolean, packages_send) WHERE id = $1 AND revoked_at IS NULL",
-                      pqxx::params{id, serveUrl.has_value(), serveUrl.value_or(std::nullopt), send}).affected_rows())
+Record Peers::setProxy(const uint32_t id, const vh::peer::ProxySwitches& switches) {
+    return Transactions::exec("Peers::setProxy", [&](pqxx::work& txn) {
+        if (!txn.exec("UPDATE peer SET proxy_serve = COALESCE($2::boolean, proxy_serve), proxy_allow = COALESCE($3::boolean, proxy_allow), "
+                      "proxy_speed = CASE WHEN $4::bigint IS NULL THEN proxy_speed ELSE NULLIF($4::bigint, 0) END "
+                      "WHERE id = $1 AND revoked_at IS NULL", pqxx::params{id, switches.serve, switches.allow, switches.speed}).affected_rows())
             throw ops::Conflict("this server is no longer linked");
         return *onePeer(txn.exec(selectPeers("WHERE id = $1"), id));
     });
 }
 
-void Peers::setPackageOffer(const uint32_t id, const std::optional<std::string>& url) {
-    Transactions::exec("Peers::setPackageOffer", [&](pqxx::work& txn) {
-        txn.exec("UPDATE peer SET packages_offer_url = $2 WHERE id = $1 AND revoked_at IS NULL "
-                 "AND packages_offer_url IS DISTINCT FROM $2", pqxx::params{id, url});
+std::optional<Peers::ProxyOffer> Peers::setProxyOffer(const uint32_t id, const std::optional<bool>& serves, const std::optional<bool>& allows,
+                                                      const std::vector<std::string>& addresses, const std::vector<std::string>& stopped) {
+    return Transactions::exec("Peers::setProxyOffer", [&](pqxx::work& txn) -> std::optional<ProxyOffer> {
+        auto before = onePeer(txn.exec(selectPeers("WHERE id = $1 AND revoked_at IS NULL FOR UPDATE"), id));
+        if (!before) return std::nullopt;
+        txn.exec("UPDATE peer SET "
+                 "proxy_allow = CASE WHEN $2::boolean AND proxy_peer_serves IS NOT TRUE AND NOT proxy_allow THEN NULL ELSE proxy_allow END, "
+                 "proxy_serve = CASE WHEN $3::boolean AND proxy_peer_allows IS NOT TRUE AND NOT proxy_serve THEN NULL ELSE proxy_serve END, "
+                 "proxy_peer_serves = $2, proxy_peer_allows = $3, proxy_addresses = $4::jsonb, "
+                 "proxy_stopped = $5::jsonb WHERE id = $1",
+                 pqxx::params{id, serves, allows, json(addresses).dump(), json(stopped).dump()});
+        return ProxyOffer{.before = std::move(*before), .now = *onePeer(txn.exec(selectPeers("WHERE id = $1"), id))};
+    });
+}
+
+bool Peers::proxyStopped(const std::string& nodeId, const std::string& linkId) {
+    return Transactions::read("Peers::proxyStopped", [&](pqxx::transaction_base& txn) {
+        return !txn.exec("SELECT 1 FROM peer WHERE node_id = $1 AND revoked_at IS NULL AND jsonb_exists(proxy_stopped, $2) LIMIT 1",
+                         pqxx::params{nodeId, linkId}).empty();
     });
 }
 
@@ -220,13 +241,13 @@ Record Peers::insert(const NewPeer& p) {
                 throw ops::Conflict("this server key is already linked here");
             const auto res = txn.exec(
                 "INSERT INTO peer (node_id, name, spki_sha256, attest_public_keys, wrap_public_key, endpoints, "
-                "approved_by, compared_by, peer_protocol, product_version, api_only, last_seen_at) "
-                "VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8, $9, $10, $11, CURRENT_TIMESTAMP) RETURNING id",
+                "approved_by, compared_by, peer_protocol, product_version, api_only, proxy_serve, proxy_allow, last_seen_at) "
+                "VALUES ($1, $2, $3, $4::jsonb, $5, $6::jsonb, $7, $8, $9, $10, $11, $12, $13, CURRENT_TIMESTAMP) RETURNING id",
                 pqxx::params{p.node_id, p.name, p.spki_sha256, keysJson(p.attest_public_keys),
                              encoding::to_hex_bytea(std::vector<uint8_t>(p.wrap_public_key.begin(),
                                                                          p.wrap_public_key.end())),
                              vh::peer::toJson(p.endpoints).dump(), p.approved_by, p.compared_by, p.peer_protocol,
-                             p.product_version, p.api_only});
+                             p.product_version, p.api_only, p.proxy.serve, p.proxy.allow});
             const auto id = res.one_field_ref().as<uint32_t>();
             recorded.store(true, std::memory_order_release);
             return peerFromRow(txn.exec(selectPeers("WHERE id = $1"), pqxx::params{id}).one_row_ref());

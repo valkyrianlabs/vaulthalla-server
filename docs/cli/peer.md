@@ -45,7 +45,7 @@ Step by step, with what you will see and what to do when linking fails: [Linking
 | `info` | `<peer>` | `show` | read | Show one linked server: its key, keys, endpoints and the link's health. |
 | `rename` | `<peer> <name>` |  | write | Rename a linked server here (the other server keeps its own name for this one). |
 | `introduce` | `<peer> <address>` |  | write | Allow this peer to introduce this server's device address to other price scrapers, or stop. |
-| `packages` | `<peer>` |  | write | Hand out a linked server's packages here, or let it hand out this one's (super admins). |
+| `proxy-mirror` | `<peer>` | `proxy` | write | Hand out a linked server's share links and gifts at this one's public address, or let it hand out this one's (super admins). |
 | `publisher-key` |  |  | read | Print this server's loaded public price verification key in PEM format (super admins). |
 | `unlink` | `<peer>` |  | destructive | Unlink a server: its key is refused from now on, its connections close, and it is told if it is connected. |
 | `policy` |  |  |  | A linked server's default vault role on this server: the role it holds on every vault mirrored with it; a vault's own assignment for it overrides it, implicit_deny meaning no access. |
@@ -107,19 +107,26 @@ Run `vh peer introduce 3 a.example.com:36972` to let peer 3 pass this server's a
 price scrapers. Stop future announcements with `vh peer introduce 3 off`. See
 [Linking Servers](/mirroring/linking-servers) for the consent and verification steps.
 
-## `vh peer packages`
+## `vh peer proxy-mirror`
 
-::usage[vh peer packages <peer> [--serve <address|off>] [--send <on|off>]]
+::usage[vh peer proxy-mirror <peer> [--serve on|off] [--allow on|off] [--speed <size>|off] [--links] [--stop <link>] [--allow-link <link>]]
 
-Lets a server with a public address hand out the gifts of a linked one. On the public server, `--serve https://files.example.com`
-hands out the linked server's gifts at that address. On the server that has the files, `--send on` allows it. Without options the
-command shows how it is now. See [Links And Gifts Through A Linked Server](/mirroring/gifts-through-a-server).
+Lets a server with a public address hand out the links and gifts of a linked one. Both have to agree: `--allow on` on the server that has
+the files, `--serve on` on the one with the public address, in any order. Each asks the other. Without options the command shows how it
+is now.
 
-::docs-table[vh peer packages]{kind="options" from="cli:peer packages" complete}
+On the server with the public address, `--links` lists what goes through it, and `--stop` ends one of them. On the one with the files,
+`--speed` limits how fast it sends. See [Proxy Mirror](/mirroring/proxy-mirror).
+
+::docs-table[vh peer proxy-mirror]{kind="options" from="cli:peer proxy-mirror" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--serve` |  | `address\|off` |  | Hand out that server's packages at this https address of this one's web console, or off. |
-| `--send` |  | `on\|off` |  | Whether that server may hand out packages of this one. |
+| `--serve` |  | `on\|off` |  | This server hands out that one's links, at its public addresses ([`sharing.public_urls`](/reference/configuration#sharing-keys)). |
+| `--allow` |  | `on\|off` |  | That server may hand out this one's links. |
+| `--speed` |  | `size\|off` |  | How fast this server sends through that one, a second and in all, such as `5MB`. |
+| `--links` |  | `flag` |  | List the links and gifts of that server which this one hands out, with their ids and what went through. |
+| `--stop` |  | `link` |  | End one of those links at this server, with what is being downloaded, until `--allow-link`. |
+| `--allow-link` |  | `link` |  | Let it work here again. |
 
 ## `vh peer publisher-key`
 

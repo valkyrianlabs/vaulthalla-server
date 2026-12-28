@@ -174,6 +174,14 @@ std::string toString(const Endpoint& e) {
     return (v6 ? "[" + e.host + "]" : e.host) + ":" + std::to_string(e.port);
 }
 
+json toJson(const ProxyMirror& p) {
+    auto asks = json::array();
+    if (p.asksToServe()) asks.push_back("allow");
+    if (p.asksForServing()) asks.push_back("serve");
+    return {{"serve", p.serve}, {"allow", p.allow}, {"peer_serves", p.peer_serves}, {"peer_allows", p.peer_allows},
+            {"addresses", p.addresses}, {"asks", std::move(asks)}, {"speed", p.speed}};
+}
+
 void to_json(json& j, const Record& r) {
     json keys = json::array();
     for (const auto& k : r.attest_public_keys) keys.push_back(key64(k));
@@ -186,9 +194,7 @@ void to_json(json& j, const Record& r) {
          {"wrap_public_key", key64(r.wrap_public_key)},
          {"endpoints", toJson(r.endpoints)},
          {"sharing", r.sharing}, {"api_only", r.api_only},
-         {"packages", {{"serve_url", r.packages.serve_url ? json(*r.packages.serve_url) : json(nullptr)},
-                       {"send", r.packages.send},
-                       {"offer_url", r.packages.offer_url ? json(*r.packages.offer_url) : json(nullptr)}}},
+         {"proxy_mirror", toJson(r.proxy)},
          {"price_pair_permissions", r.price_pair_permissions}, {"price_pair_radius", r.price_pair_radius},
          {"introduction_address", r.introduction_address ? json(*r.introduction_address) : json(nullptr)},
          {"approved_by", r.approved_by ? json(*r.approved_by) : json(nullptr)},

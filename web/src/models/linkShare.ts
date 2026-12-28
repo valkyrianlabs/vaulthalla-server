@@ -7,7 +7,7 @@ export type ShareAccessMode = 'public' | 'email_validated'
 export type ShareOperation = 'metadata' | 'list' | 'preview' | 'download' | 'upload' | 'mkdir' | 'overwrite'
 export type ShareDuplicatePolicy = 'reject' | 'rename' | 'overwrite'
 
-export type ShareStatus = 'idle' | 'opening' | 'email_required' | 'ready' | 'expired' | 'revoked' | 'error'
+export type ShareStatus = 'idle' | 'opening' | 'email_required' | 'ready' | 'expired' | 'revoked' | 'away' | 'error'
 
 export interface SharePermissionOverridePayload {
   permission_id?: number
@@ -78,10 +78,8 @@ export interface ShareLink {
   recipients?: { email: string | null; vault_role_id: number }[]
   // The role a public link's visitors get.
   vault_role_id?: number | null
-  // The linked server whose address it has; no url: it doesn't hand it out at the moment. Null: this server's.
-  via?: { node_id: string; name: string; url: string | null } | null
-  // Its maker may not send files that way any more, so it doesn't open.
-  via_denied?: boolean
+  // Where it opens, and what is in the way.
+  through: WsModels['ShareThrough']
   // Whether its maker is told what became of downloads, and what did.
   notify?: boolean
   transfers?: WsModels['ShareTransfers']
@@ -125,8 +123,8 @@ export interface ShareLinkCreatePayload {
   metadata?: Record<string, unknown>
   public_role_assignment?: ShareRoleAssignmentPayload | null
   recipient_role_assignments?: ShareRecipientRoleAssignmentPayload[]
-  // The linked server it opens at, by node id; null: this one.
-  via?: string | null
+  // Where it is to open (share.through.options); left out: this server's first address, or where it opens now.
+  through?: { node_id: string | null; address: string | null } | null
   notify?: boolean
 }
 
@@ -153,6 +151,9 @@ export type ShareLinkCreateResponse = ShareLinkTokenResponse & { warnings?: stri
 export interface ShareLinkResponse {
   share: ShareLink
 }
+
+// A link that was moved to another address is a new one, returned once.
+export type ShareLinkUpdateResponse = ShareLinkResponse & Partial<Omit<ShareLinkTokenResponse, 'share'>>
 
 export interface ShareLinkListResponse {
   shares: ShareLink[]

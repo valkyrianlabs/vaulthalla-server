@@ -49,10 +49,13 @@ namespace {
     return payload;
 }
 
-[[nodiscard]] vh::rbac::Actor actorFromSession(const std::shared_ptr<Session>& session) {
-    if (!session || !session->user)
-        throw vh::ops::Denied("Share management requires an authenticated user");
-    return vh::rbac::Actor::human(session->user);
+using UserPtr = Links::UserPtr;
+
+[[nodiscard]] UserPtr userOf(const std::shared_ptr<Session>& session) { return session ? session->user : nullptr; }
+
+[[nodiscard]] vh::rbac::Actor actorOf(const UserPtr& user) {
+    if (!user) throw vh::ops::Denied("Share management requires an authenticated user");
+    return vh::rbac::Actor::human(user);
 }
 
 [[nodiscard]] std::string requiredString(const json& payload, const char* field) {
@@ -311,14 +314,13 @@ void rejectImmutableUpdateFields(const json& payload) {
     return params;
 }
 
-// The linked server a link opens at, and whether it still does: its maker may have lost the right to send files that way.
-[[nodiscard]] json safeLinkJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers) {
-    if (!link.front) return Links::managementJson(link, transfers);
-    const auto front = vh::share::packages::front(*link.front);
-    return Links::managementJson(link, transfers, &front, !vh::share::packages::mayStillGoThrough(link));
+[[nodiscard]] json safeLinkJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers,
+                                vh::share::through::Servers& known) {
+    return Links::managementJson(link, transfers, vh::share::through::standing(vh::share::packages::placeOf(link), link, known));
 }
 [[nodiscard]] json safeLinkJson(const vh::share::Link& link, vh::share::Manager& manager) {
-    return safeLinkJson(link, manager.downloadsOf({link.id})[link.id]);
+    vh::share::through::Servers known;
+    return safeLinkJson(link, manager.downloadsOf({link.id})[link.id], known);
 }
 
 [[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links, vh::share::Manager& manager) {
@@ -327,20 +329,26 @@ void rejectImmutableUpdateFields(const json& payload) {
     for (const auto& link : links)
         if (link) ids.push_back(link->id);
     auto transfers = manager.downloadsOf(ids);
+    vh::share::through::Servers known;
     for (const auto& link : links)
-        if (link) out.push_back(safeLinkJson(*link, transfers[link->id]));
+        if (link) out.push_back(safeLinkJson(*link, transfers[link->id], known));
     return out;
 }
 
-// `via`: the linked server the link is to open at. That one passes on a download and nothing else, so a link that is more than
-// that stays here.
-void applyFront(vh::share::Link& link, const json& payload, const std::shared_ptr<vh::rbac::identities::User>& user) {
-    const auto was = link.front;
-    if (payload.contains("via")) link.front = parseOptionalString(payload, "via");
-    if (!link.front) return;
-    if (link.link_type != vh::share::LinkType::Download)
-        throw ops::Invalid("Only a link that is just a download can open at a linked server. Let this one open here (via: null).");
-    if (link.front != was) vh::share::packages::requireMayGive(user, link.vault_id, *link.front);
+// Where the link is to open (`through`). Whether it is somewhere else now.
+bool applyPlace(vh::share::Link& link, const json& payload, const std::shared_ptr<vh::rbac::identities::User>& user) {
+    namespace through = vh::share::through;
+    const auto was = vh::share::packages::placeOf(link);
+    auto wanted = through::placeFrom(payload);
+    if (link.id.empty() && !wanted) wanted.emplace();  // a new one: this server's own first address
+    // Where it is already is left alone, so that another change doesn't fail because that server is away.
+    if (wanted && !link.id.empty() && (*wanted == was || (!wanted->address && wanted->server == was.server))) wanted.reset();
+    if (wanted) {
+        const auto place = through::pick(user, link.vault_id, *wanted, link.id);
+        link.front = place.server;
+        link.address = place.address;
+    }
+    return wanted.has_value();
 }
 
 // The link's address, in the parts a client puts together: `origin` + `url_path`.
@@ -352,25 +360,32 @@ void addAddress(json& out, const vh::share::Link& link, const std::string& token
     if (link.allowsDirectDownload())
         out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + token + (address.home.empty() ? "" : "&via=" + address.home);
 }
+
+[[nodiscard]] json withNewToken(const vh::share::RotateLinkTokenResult& result, vh::share::Manager& manager) {
+    json out{{"share", safeLinkJson(*result.link, manager)}, {"public_token", result.public_token}};
+    addAddress(out, *result.link, result.public_token);
+    // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
+    auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
+    return out;
+}
 }
 
 json Links::managementJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers,
-                           const vh::share::packages::Front* via, const bool viaDenied) {
+                           const vh::share::through::Standing& through) {
     auto out = link.toManagementJson();
     out.erase("token_lookup_id");
     out.erase("token_hash");
-    out["via"] = via ? json{{"node_id", via->node_id}, {"name", via->name}, {"url", via->url}} : json(nullptr);
-    out["via_denied"] = viaDenied;
+    out["through"] = vh::share::through::toJson(through);
     out["transfers"] = vh::share::transfers::toJson(transfers);
     return out;
 }
 
-json Links::create(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::createFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     auto link = linkFromCreatePayload(body);
-    applyFront(link, body, session->user);
+    (void)applyPlace(link, body, user);
     auto result = mgr->createLink(actor, {
         .link = std::move(link),
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
@@ -388,9 +403,9 @@ json Links::create(const json& payload, const std::shared_ptr<Session>& session)
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::get(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::getFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     const auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
     return {{"share", safeLinkJson(*link, *mgr)}};
@@ -398,9 +413,9 @@ json Links::get(const json& payload, const std::shared_ptr<Session>& session) tr
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::list(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::listFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     const auto params = listParamsFromPayload(body);
     if (body.contains("vault_id") && !body.at("vault_id").is_null()) {
@@ -414,16 +429,16 @@ json Links::list(const json& payload, const std::shared_ptr<Session>& session) t
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::update(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::updateFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
     rejectImmutableUpdateFields(body);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
 
     auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
     auto updated = std::make_shared<vh::share::Link>(*link);
     applyMutableFields(*updated, body);
-    applyFront(*updated, body, session->user);
+    const bool moved = applyPlace(*updated, body, user);
 
     std::optional<std::vector<vh::share::RecipientRoleAssignmentRequest>> recipients;
     if (body.contains("recipient_role_assignments"))
@@ -434,14 +449,16 @@ json Links::update(const json& payload, const std::shared_ptr<Session>& session)
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
         .recipients = std::move(recipients)
     });
-    return {{"share", safeLinkJson(*saved, *mgr)}};
+    if (!moved) return {{"share", safeLinkJson(*saved, *mgr)}};
+    // The one that is out stops working, and only a new one is known here to give out.
+    return withNewToken(mgr->rotateLinkToken(actor, saved->id), *mgr);
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::revoke(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::revokeFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     mgr->revokeLink(actor, requiredString(body, "id"));
     return {{"revoked", true}};
@@ -449,21 +466,30 @@ json Links::revoke(const json& payload, const std::shared_ptr<Session>& session)
     rethrowRequestErrorsAsInvalid();
 }
 
+// The console's and the app's commands: for whoever is signed in.
+json Links::create(const json& payload, const std::shared_ptr<Session>& session) { return createFor(payload, userOf(session)); }
+json Links::get(const json& payload, const std::shared_ptr<Session>& session) { return getFor(payload, userOf(session)); }
+json Links::list(const json& payload, const std::shared_ptr<Session>& session) { return listFor(payload, userOf(session)); }
+json Links::update(const json& payload, const std::shared_ptr<Session>& session) { return updateFor(payload, userOf(session)); }
+json Links::revoke(const json& payload, const std::shared_ptr<Session>& session) { return revokeFor(payload, userOf(session)); }
+
 json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& session) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(userOf(session));
     auto mgr = manager();
     // Its address first: a link that can't be given out must not replace one that works.
     if (const auto now = mgr->getLinkForManagement(actor, requiredString(body, "id")); now->front) (void)vh::share::packages::address(*now);
-    auto result = mgr->rotateLinkToken(actor, requiredString(body, "id"));
-    json out{
-        {"share", safeLinkJson(*result.link, *mgr)},
-        {"public_token", result.public_token}
-    };
-    addAddress(out, *result.link, result.public_token);
-    // design/core/identity-gates.md: a link on a protected vault (one that allows share links) bypasses its check.
-    auth::identity::addWarnings(out, auth::identity::shareWarnings(result.link->vault_id));
-    return out;
+    return withNewToken(mgr->rotateLinkToken(actor, requiredString(body, "id")), *mgr);
+} catch (...) {
+    rethrowRequestErrorsAsInvalid();
+}
+
+json Links::throughOptions(const json& payload, const std::shared_ptr<Session>& session) try {
+    if (!session || !session->user) throw ops::Denied("Links are made by people who are signed in");
+    auto servers = json::array();
+    for (const auto& option : vh::share::through::options(session->user, parseOptionalNumber<uint32_t>(objectPayload(payload), "vault_id")))
+        servers.push_back(vh::share::through::toJson(option));
+    return {{"servers", std::move(servers)}};
 } catch (...) {
     rethrowRequestErrorsAsInvalid();
 }

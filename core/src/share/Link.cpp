@@ -97,6 +97,7 @@ Link::Link(pqxx::row_ref row)
       blocked_extensions(link_model_detail::parse_pg_text_array(row, "blocked_extensions")),
       metadata(row["metadata"].as<std::string>()),
       front(row["via_node_id"].as<std::optional<std::string>>()),
+      address(row["address"].as<std::optional<std::string>>()),
       notify(row["notify"].as<bool>()) {}
 
 Grant Link::grant() const {

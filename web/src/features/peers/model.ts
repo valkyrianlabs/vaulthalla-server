@@ -64,6 +64,24 @@ export const healthText = (peer: Pick<LinkedPeer, 'revoked' | 'revoked_at' | 'he
   return { label: 'Not connected', tone: h.last_error ? 'danger' : 'warn', facts }
 }
 
+// How one direction of the Proxy Mirror stands with the other server, once the switch here is at `mine`. Null: nothing to say.
+export const directionText = (name: string, which: 'allow' | 'serve', mine: boolean, now: LinkedPeer['proxy_mirror']): string | null => {
+  if (!now) return null
+  const theirs = which === 'allow' ? now.peer_serves : now.peer_allows
+  if (!mine) return theirs ? (now[which] === null ? `${name} asks for it.` : `${name} would like it.`) : null
+  if (theirs === null) return now[which] ? `${name} hasn’t answered yet. The question is under Linked servers there.` : `${name} is asked as soon as you save.`
+  if (!theirs) return `It is switched off on ${name}.${now[which] ? '' : ' It is asked again when you save.'}`
+  if (which === 'serve') return `${name} allows it.`
+  return now.addresses.length ? `It hands them out at ${now.addresses.map(a => new URL(a).host).join(' and ')}.` : `${name} has no public address yet.`
+}
+
+// What a linked server's row says about it.
+export const proxyLabel = (now: LinkedPeer['proxy_mirror']) => {
+  const on = Boolean((now?.serve && now.peer_allows) || (now?.allow && now.peer_serves))
+  if (on) return 'Proxy Mirror on'
+  return now?.serve || now?.allow ? 'Proxy Mirror asked' : 'Proxy Mirror'
+}
+
 // The version a peer runs: the live hello's when connected, else what it last told this server.
 export const peerVersion = (peer: Pick<LinkedPeer, 'product_version' | 'health'>) => peer.health.peer_version || peer.product_version || null
 

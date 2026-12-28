@@ -769,7 +769,10 @@ struct convert<SharingConfig> {
         node["enabled"] = rhs.enabled;
         node["enable_anonymous"] = rhs.enable_anonymous;
         node["enable_email_validated"] = rhs.enable_email_validated;
-        node["public_url"] = rhs.public_url ? Node(*rhs.public_url) : Node(NodeType::Null);
+        node["public_urls"] = rhs.public_urls;
+        node["enable_max_share_bandwidth"] = rhs.enable_max_share_bandwidth;
+        node["max_share_bandwidth_period"] = rhs.max_share_bandwidth_period;
+        encodeSize(node, "max_share_bandwidth_volume", rhs.max_share_bandwidth_volume_bytes);
         return node;
     }
 
@@ -780,8 +783,15 @@ struct convert<SharingConfig> {
         // enable_public_links is the pre-#164 name of enable_email_validated; the new key wins when both are set.
         if (node["enable_email_validated"]) rhs.enable_email_validated = node["enable_email_validated"].as<bool>();
         else rhs.enable_email_validated = node["enable_public_links"].as<bool>(true);
-        const auto url = node["public_url"];
-        rhs.public_url = url && url.IsScalar() ? std::make_optional(url.as<std::string>()) : std::nullopt;  // loadConfig checks it
+        // One address may stand there without the dash of a list. loadConfig checks them.
+        const auto urls = node["public_urls"];
+        rhs.public_urls = !urls || urls.IsNull() ? std::vector<std::string>{}
+                          : urls.IsScalar()      ? std::vector{urls.as<std::string>()}
+                                                 : urls.as<std::vector<std::string>>();
+        const SharingConfig defaults;
+        rhs.enable_max_share_bandwidth = node["enable_max_share_bandwidth"].as<bool>(defaults.enable_max_share_bandwidth);
+        rhs.max_share_bandwidth_period = node["max_share_bandwidth_period"].as<std::string>(defaults.max_share_bandwidth_period);
+        rhs.max_share_bandwidth_volume_bytes = decodeSize(node, "max_share_bandwidth_volume", defaults.max_share_bandwidth_volume_bytes);
         return true;
     }
 };

@@ -76,6 +76,17 @@ inline std::vector<std::string> setupGuideStatuses() {
     return {"new", "offered", "started", "later", "dismissed", "finished"};
 }
 
+// Where a share link or a package is to open (share.through.options).
+inline WsField throughField() {
+    return object("through", "",
+                  {str("node_id").opt().nullable().desc("The linked server that hands it out; null: this one."),
+                   str("address").opt().nullable().desc("One of that server's addresses; null: its first.")})
+        .opt()
+        .nullable()
+        .desc("Where it opens (share.through.options). New and left out: this server's first address. Changing it for one that is out "
+              "gives it a new link, and the old one stops working.");
+}
+
 std::vector<WsCommandUsage> authCommands();
 std::vector<WsCommandUsage> fsCommands();
 std::vector<WsCommandUsage> groupCommands();

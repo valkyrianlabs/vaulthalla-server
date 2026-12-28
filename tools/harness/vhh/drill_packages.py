@@ -1,5 +1,5 @@
-"""The package delivery drill (design/sharing/linked-delivery.md): a server without a public address sends a package through a
-linked one that has it.
+"""The Proxy Mirror drill (design/sharing/proxy-mirror.md): a server without a public address shares through a linked one that
+has it.
 
     sudo tools/harness/vhh.sh drill packages --build build [--size-mib 256] [--keep] [--out report.json]
 
@@ -7,7 +7,7 @@ Two independent private instances: `home` holds the files, `front` stands behind
 (deploy/nginx/vaulthalla.conf; its ports, certificate and log paths changed, and a second port with HTTP/2). Only home dials
 front, as a home server behind a router does. The visitor is a websocket client and curl, and only ever talks to that nginx.
 
-  1. the switches: a link alone hands out nothing; each side switches it on, home learns the address;
+  1. the switches: a link alone hands out nothing; one side asks, the other answers, home learns the addresses;
   2. a package of --size-mib with awkward names is sent through front: its link has front's address, the page answers there;
   3. the whole download over HTTP/1.1 and over HTTP/2 is what home itself gives, byte for byte, and unpacks to the files in
      the vault. Meanwhile front and its nginx are watched: their memory stays flat, nothing is written to disk, nothing of it
@@ -19,15 +19,25 @@ front, as a home server behind a router does. The visitor is a websocket client 
   7. one that asks for a code: home makes it and sends it with its own operator email (a stand-in provider on loopback here),
      the visitor types it in at front;
   8. a sender with an ordinary role may give a gift only home's own address; with the permission to send through a linked server
-     it goes through front; when that is taken away, a running download fails, the link stops, and the gift can be moved home;
-  9. unlinked: gone for good.
+     it goes through front; when that is taken away, a running download fails, the link stops, and the gift can be moved home, where it
+     has a new link;
+  9. links to browse a folder and to upload into one, on front's share page: the lists, a page of thumbnails at once, a file, and
+     parts of an upload over several connections are home's own, and front's memory and disk stay as they were; home is killed in the
+     middle of an upload, front says so, and the upload goes on when it is back;
+ 10. what front's admin sees of all that, and counts; one link ended there stays ended, after a restart too, while another goes on;
+     two downloads at once share home's speed limit;
+ 11. front has a quota for links: a download that has no room is refused before it starts, with the numbers, for a program and for a
+     browser; one that had started ends, although it broke off in between; home hears of it;
+ 12. unlinked: gone for good.
 
 Nothing secret is printed or kept: the drill's directory holds only its report.
 """
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -37,11 +47,15 @@ import secrets
 import shlex
 import shutil
 import ssl
+import struct
 import subprocess
 import threading
 import time
 import zipfile
+import zlib
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.parse import quote
 
 import websockets
 
@@ -61,6 +75,7 @@ PACKAGE = "Für Oma & Opa: 50% \"mehr\" + 🎁 #2"
 MIB = 1024 * 1024
 # What the memory of front and of its nginx may grow by while downloads run, however big they are.
 FLAT_MIB = 48
+PICTURES = 24
 
 
 def _children(pid: int) -> list[int]:
@@ -154,9 +169,9 @@ class Mailbox:
 class Nginx:
     """The packaged site in front of `front`, on loopback ports of its own."""
 
-    def __init__(self, directory: Path, front: Instance, web_port: int):
+    def __init__(self, directory: Path, front: Instance, web_port: int, ports: tuple[int, int]):
         self.dir = directory
-        self.port, self.h2_port, plain = _free_port(), _free_port(), _free_port()
+        (self.port, self.h2_port), plain = ports, _free_port()
         for d in ("logs", "temp"):
             (directory / d).mkdir(parents=True)
         subprocess.run(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-days", "2",
@@ -194,7 +209,7 @@ class Nginx:
 
 
 class World:
-    """Home and front, linked, front behind its nginx; packages still switched off."""
+    """Home and front, linked, front behind its nginx, whose two addresses it knows; Proxy Mirror still switched off."""
 
     def __init__(self, build: Path, private: Path, run_id: str, web_port: int = 9, home_config: str = ""):
         self.build, self.private, self.run_id, self.web_port, self.home_config = build, private, run_id, web_port, home_config
@@ -212,7 +227,10 @@ class World:
 
     def __enter__(self) -> "World":
         try:
-            self.home, self.front = self._node("home", self.home_config), self._node("front")
+            ports = _free_port(), _free_port()
+            addresses = ", ".join(f'"https://localhost:{port}"' for port in ports)
+            self.home = self._node("home", self.home_config)
+            self.front = self._node("front", f"sharing: {{public_urls: [{addresses}]}}\n")
             _, port = _identity(self.front)
             self.front_id = _window(self.front)["node_id"]
             code, attempt, text = _link(self.home, f"127.0.0.1:{port}")
@@ -222,7 +240,7 @@ class World:
             self.home_id = request["node_id"]
             self.front.vh("peer", "approve", request["request_id"], "--code", attempt["code"])
             _wait("the link", lambda: _connected(self.home, self.front_id) and _connected(self.front, self.home_id))
-            self.nginx = Nginx(self.private / "nginx", self.front.inst, self.web_port)
+            self.nginx = Nginx(self.private / "nginx", self.front.inst, self.web_port, ports)
             return self
         except BaseException:
             self.__exit__()
@@ -254,12 +272,20 @@ class World:
         return asyncio.run(signed_in())
 
     def switch_on(self) -> None:
-        self.front.vh("peer", "packages", self.home_id, "--serve", self.nginx.base())
-        self.home.vh("peer", "packages", self.front_id, "--send", "on")
-        _wait("home knowing front's address", lambda: self.offered() == self.nginx.base(), timeout=30, every=0.3)
+        self.front.vh("peer", "proxy-mirror", self.home_id, "--serve", "on")
+        self.home.vh("peer", "proxy-mirror", self.front_id, "--allow", "on")
+        _wait("home knowing front's addresses", lambda: self.offered() == [self.nginx.base(), self.nginx.base(True)], timeout=30, every=0.3)
 
-    def offered(self) -> str | None:
-        return (_live(self.home, self.front_id) or {}).get("packages", {}).get("offer_url")
+    def offered(self) -> list[str]:
+        """Front's addresses that home's links can have now."""
+        standing = self.standing()
+        return standing["addresses"] if standing["peer_serves"] else []
+
+    def standing(self) -> dict:
+        return (_live(self.home, self.front_id) or {}).get("proxy_mirror", {"peer_serves": None, "addresses": [], "asks": []})
+
+    def through(self, h2: bool = False) -> dict:
+        return {"node_id": self.front_id, "address": self.nginx.base(h2)}
 
     def fill(self, size_mib: int) -> int:
         """A vault with a folder of awkward names at home, of `size_mib` in all; its id."""
@@ -284,7 +310,7 @@ class World:
     def send(self, vault: int, paths: list[str], name: str, **more) -> dict:
         """A package through front; the answer of package.create."""
         payload = {"vault_id": vault, "name": name, "recipient": "Oma", "sender": "Alex", "message": "Viel Spaß! 🎄", "draft": False,
-                   "via": self.front_id, "picks": [{"entry_id": self.entry(vault, p), "include": True} for p in paths], **more}
+                   "through": self.through(), "picks": [{"entry_id": self.entry(vault, p), "include": True} for p in paths], **more}
         return self.as_console(lambda session: session.must("package.create", payload))
 
     def set_up_email(self, mailbox: Mailbox) -> None:
@@ -313,6 +339,24 @@ class World:
 
         return asyncio.run(ask())
 
+    def on_page(self, link: dict, work):
+        """`work(page)` with the share page of `link` open at front: `page.ask` is its websocket, `page.http` its requests."""
+        context = ssl.create_default_context(cafile=str(self.nginx.dir / "cert.pem"))
+
+        async def opened():
+            async with websockets.connect(f"wss://localhost:{self.nginx.port}/ws/share", ssl=context, open_timeout=15, max_size=None) as conn:
+                cookies = "; ".join(c.split(";")[0] for c in conn.response.headers.get_all("Set-Cookie"))
+                return await work(Page(self, conn, cookies, link))
+
+        return asyncio.run(opened())
+
+    def share(self, vault: int, path: str, kind: str, role: str, ops: list[str], root: int | None = None, **more) -> dict:
+        """A share link through front; the answer of share.link.create."""
+        payload = {"vault_id": vault, "root_entry_id": root or self.entry(vault, path), "root_path": path, "target_type": "directory",
+                   "link_type": kind, "access_mode": "public", "allowed_ops": ops,
+                   "public_role_assignment": {"vault_role_name": role}, "through": self.through(), **more}
+        return self.as_console(lambda session: session.must("share.link.create", payload))
+
     def curl(self, url: str, *extra: str, h2: bool = False) -> list[str]:
         return ["curl", "-sS", "--cacert", str(self.nginx.dir / "cert.pem"), "--http2" if h2 else "--http1.1", *extra, url]
 
@@ -322,6 +366,55 @@ class World:
         head, _, body = cp.stdout.replace("\r\n", "\n").partition("\n\n")
         lines = head.split("\n")
         return int(lines[0].split()[1]), {k.lower(): v for k, _, v in (line.partition(": ") for line in lines[1:])}, body
+
+
+class Page:
+    """The share page at front, as a browser has it: one websocket and a cookie."""
+
+    def __init__(self, world: World, conn, cookies: str, link: dict):
+        self.world, self.conn, self.cookies = world, conn, cookies
+        self.token, _, self.via = link["url_path"].removeprefix("/share#").partition(".")
+        self.session: str | None = None
+
+    async def ask(self, command: str, payload: dict) -> dict:
+        request = secrets.token_hex(8)
+        await self.conn.send(json.dumps({"command": command, "payload": payload, "requestId": request, "token": ""}))
+        while True:
+            message = json.loads(await asyncio.wait_for(self.conn.recv(), timeout=90))
+            if message.get("requestId") == request:
+                return message
+
+    async def open(self) -> dict:
+        answer = await self.ask("share.session.open", {"public_token": self.token, "via": self.via,
+                                                       **({"session_token": self.session} if self.session else {})})
+        self.session = answer.get("data", {}).get("session_token", self.session)
+        return answer
+
+    def http(self, method: str, target: str, body: bytes | None = None, headers: dict | None = None) -> tuple[int, dict, bytes]:
+        context = ssl.create_default_context(cafile=str(self.world.nginx.dir / "cert.pem"))
+        conn = http.client.HTTPSConnection("localhost", self.world.nginx.port, timeout=600, context=context)
+        try:
+            conn.request(method, target, body=body, headers={"Cookie": self.cookies, **(headers or {})})
+            res = conn.getresponse()
+            return res.status, {k.lower(): v for k, v in res.getheaders()}, res.read()
+        finally:
+            conn.close()
+
+    async def many(self, calls: list[tuple]) -> list[tuple[int, dict, bytes]]:
+        """Several requests at the same time, each on a connection of its own."""
+        with ThreadPoolExecutor(len(calls)) as pool:
+            loop = asyncio.get_running_loop()
+            return await asyncio.gather(*(loop.run_in_executor(pool, lambda c=c: self.http(*c)) for c in calls))
+
+
+def _png(size: int, tone: int) -> bytes:
+    """A picture of `size` by `size` pixels."""
+    rows = b"".join(b"\0" + bytes(v for x in range(size) for v in ((x * 255 // size), (y * 255 // size), tone)) for y in range(size))
+
+    def chunk(kind: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
 class Download(threading.Thread):
@@ -399,14 +492,20 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
                         and all(result[k]["storage_writes_kib"] < 4096 for k in ("front", "nginx")))
 
             say("1. the switches")
-            options = world.as_console(lambda session: session.must("package.options", {}))
-            report.check("1: a link alone hands out nothing", options.get("servers") == [], json.dumps(options))
-            refused = front.vh("peer", "packages", world.home_id, "--serve", "http://localhost", check=False)
-            report.check("1: only an https address is taken", refused.returncode != 0, (refused.stdout + refused.stderr)[-200:])
+            def servers() -> list[tuple]:
+                answer = world.as_console(lambda session: session.must("share.through.options", {}))
+                return [(s["node_id"], s["addresses"], s["problem"]) for s in answer["servers"]]
+
+            report.check("1: a link alone hands out nothing", servers() == [(None, [], None), (world.front_id, [], "off")], json.dumps(servers()))
+            refused = home.vh("peer", "proxy-mirror", world.front_id, "--serve", "on", check=False)
+            report.check("1: a server without a public address can't hand out links", refused.returncode != 0,
+                         (refused.stdout + refused.stderr)[-200:])
+            front.vh("peer", "proxy-mirror", world.home_id, "--serve", "on")
+            _wait("front's question at home", lambda: world.standing()["asks"] == ["allow"], timeout=30, every=0.3)
             world.switch_on()
-            options = world.as_console(lambda session: session.must("package.options", {}))
-            report.check("1: switched on on both, home offers front with its address",
-                         [(s["node_id"], s["url"]) for s in options["servers"]] == [(world.front_id, nginx.base())], json.dumps(options))
+            both = [nginx.base(), nginx.base(True)]
+            report.check("1: switched on on both, home offers front with its two addresses",
+                         servers() == [(None, [], None), (world.front_id, both, None)], json.dumps(servers()))
 
             say(f"2. {size_mib} MiB of files with awkward names, sent through front")
             vault = world.fill(size_mib)
@@ -466,7 +565,7 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             page = world.visit("package.public.open", {"token": token, "via": world.home_id})
             status, header, text = world.answer(nginx.base() + path)
             report.check("5: front says that home is away, on the page and to the download",
-                         page.get("data", {}).get("code") == "package_server_away" and status == 503 and header.get("retry-after") == "30"
+                         page.get("data", {}).get("code") == "proxy_away" and status == 503 and header.get("retry-after") == "30"
                          and "another server" in text, json.dumps([page.get("data"), status, text]))
             home.inst.restart(kill=True)
             _wait("the link back", lambda: _connected(front, world.home_id) and _connected(home, world.front_id), timeout=180)
@@ -485,16 +584,16 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             film_path = world.visit("package.public.open", {"token": film_token, "via": film_via})["data"]["package"]["download_path"]
             running = Download(world.curl(nginx.base(True) + film_path, "--limit-rate", rate, h2=True))
             _wait("it running", lambda: running.bytes > 2 * MIB, timeout=60, every=0.1)
-            front.vh("peer", "packages", world.home_id, "--serve", "off")
+            front.vh("peer", "proxy-mirror", world.home_id, "--serve", "off")
             running.result(120)
             report.check("6: over HTTP/2 it fails too", running.code != 0, running.facts())
             status, _, _ = world.answer(nginx.base() + film_path)
             page = world.visit("package.public.open", {"token": token, "via": world.home_id})
             report.check("6: the links lead nowhere", status == 404 and page.get("data", {}).get("code") == "package_unavailable",
                          json.dumps([status, page.get("data")]))
-            _wait("home being told", lambda: world.offered() is None, timeout=30, every=0.3)
+            _wait("home being told", lambda: not world.offered(), timeout=30, every=0.3)
             again = world.as_console(lambda session: session.send("package.link", {"id": package["id"]}))
-            report.check("6: home gives out no link that leads nowhere", again["data"].get("code") == "package_server_unavailable",
+            report.check("6: home gives out no link that leads nowhere", again["data"].get("code") == "proxy_unavailable",
                          json.dumps(again["data"].get("code")))
             world.switch_on()
             whole = Download(world.curl(nginx.base(True) + film_path, h2=True)).result()
@@ -539,22 +638,26 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
 
             wrap = {"vault_id": vault, "name": "From somebody else", "draft": False,
                     "picks": [{"entry_id": world.entry(vault, f"/{NAMES[0]}"), "include": True}]}
+            def problem() -> str | None:
+                servers = as_sender("share.through.options", {"vault_id": vault}).get("servers", [])
+                return next((s["problem"] for s in servers if s["node_id"] == world.front_id), "missing")
+
             role("power_user")
-            offered = as_sender("package.options", {})
-            refused = as_sender("package.create", {**wrap, "via": world.front_id})
-            report.check("8: without the permission home offers no server and refuses one",
-                         offered.get("server_vaults") == [] and refused.get("code") == "package_server_denied", json.dumps([offered, refused]))
+            offered = problem()
+            refused = as_sender("package.create", {**wrap, "through": world.through()})
+            report.check("8: without the permission the menu says so and home refuses it",
+                         offered == "denied" and refused.get("code") == "proxy_denied", json.dumps([offered, refused]))
             own = as_sender("package.create", wrap)
             report.check("8: an ordinary gift is made as ever, with home's own address",
                          own.get("link", {}).get("origin", "none") is None, json.dumps(own.get("link", {}).get("origin", "none")))
             role("gift_sender")
-            offered = as_sender("package.options", {})
-            made = as_sender("package.create", {**wrap, "via": world.front_id})
+            offered = problem()
+            made = as_sender("package.create", {**wrap, "through": world.through()})
             their_token, their_via = _behind(made.get("link", {"url_path": ""}))
             their = {"token": their_token, "via": their_via}
             their_path = world.visit("package.public.open", their)["data"].get("package", {}).get("download_path", "/download/package")
             whole = Download(world.curl(nginx.base() + their_path)).result()
-            report.check("8: with it the gift goes through front", offered.get("server_vaults") == [vault]
+            report.check("8: with it the gift goes through front", offered is None
                          and made.get("link", {}).get("origin") == nginx.base() and whole.sha256 == wanted[NAMES[0]], whole.facts())
             running = Download(world.curl(nginx.base() + their_path, "--limit-rate", rate))
             _wait("it running", lambda: running.bytes > 2 * MIB, timeout=60, every=0.1)
@@ -568,27 +671,233 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             gift = made.get("package", {}).get("id", "")
             seen = as_sender("package.get", {"id": gift}).get("package", {})
             again = as_sender("package.link", {"id": gift})
-            report.check("8: its sender is told, and gets no link", seen.get("via_denied") is True
-                         and again.get("code") == "package_server_denied", json.dumps([seen.get("via_denied"), again.get("code")]))
-            moved = as_sender("package.update", {"id": gift, "via": None})
-            direct = Download(["curl", "-sS", f"http://127.0.0.1:{home.inst.target.http_port}/download/package?t={their_token}"]).result()
-            report.check("8: moved to home's own address it works again", moved.get("link", {}).get("origin", "none") is None
-                         and moved.get("package", {}).get("via_denied") is False and direct.sha256 == wanted[NAMES[0]], direct.facts())
+            report.check("8: its sender is told, and gets no link", seen.get("through", {}).get("problem") == "denied"
+                         and again.get("code") == "proxy_denied", json.dumps([seen.get("through"), again.get("code")]))
+            moved = as_sender("package.update", {"id": gift, "through": {"node_id": None, "address": None}})
+            new_token, new_via = _behind(moved.get("link", {"url_path": ""}))
+            at_home = f"http://127.0.0.1:{home.inst.target.http_port}/download/package?t="
+            there = Download(["curl", "-sS", at_home + new_token]).result()
+            old = Download(["curl", "-sSf", at_home + their_token]).result()
+            report.check("8: moved to home's own address it works again, with a new link", moved.get("link", {}).get("origin", "none") is None
+                         and moved.get("package", {}).get("through", {}).get("problem") is None and new_via == ""
+                         and there.sha256 == wanted[NAMES[0]] and old.code != 0, there.facts())
 
-            say("9. what front knows of it afterwards; unlinked")
+            say("9. a folder is browsed, and files are uploaded into one, on front's share page")
+            pictures = home.inst.mount / "films" / "Bilder"
+            home.sh(f"mkdir -p {shlex.quote(str(pictures))} {shlex.quote(str(home.inst.mount / 'films' / 'Eingang'))}")
+            for i in range(PICTURES):
+                source = private / f"{i}.png"
+                source.write_bytes(_png(320, i * 9))
+                os.chmod(source, 0o644)
+                home.sh(f"cat {source} > {shlex.quote(str(pictures / f'Bild {i}.png'))}")
+            _wait("the pictures sealed", lambda: _sql(home, (
+                "SELECT count(*) FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id "
+                f"WHERE e.vault_id = {vault} AND e.name LIKE 'Bild %' AND length(f.encryption_iv) = 44")) == str(PICTURES) or None, timeout=120)
+            browse = world.share(vault, "/", "access", "share_browse_download", ["metadata", "list", "preview", "download"])
+            film_at = quote(f"/{NAMES[0]}")
+
+            async def look(page: Page) -> dict:
+                seen: dict = {"open": (await page.open())["data"]}
+                seen["top"] = (await page.ask("fs.list", {"path": "/"}))["data"]
+                seen["folder"] = (await page.ask("fs.list", {"path": f"/{FOLDER}"}))["data"]
+                bilder = (await page.ask("fs.list", {"path": "/Bilder"}))["data"]["files"]
+                start = time.monotonic()
+                seen["thumbs"] = await page.many([("GET", f"/preview?share=1&entry={f['id']}&size=128") for f in bilder])
+                seen["seconds"] = time.monotonic() - start
+                seen["outside"] = page.http("GET", "/download/content?path=/&vault_id=1")[0]
+                seen["film"] = await asyncio.to_thread(lambda: Download(world.curl(
+                    f"{nginx.base(True)}/download?share=1&path={film_at}", "-H", f"Cookie: {page.cookies}", h2=True)).result())
+                seen["part"] = page.http("GET", f"/download/content?share=1&path={film_at}", None, {"Range": "bytes=1000-1999"})
+                return seen
+
+            with watched() as meter:
+                seen = world.on_page(browse, look)
+            measured["browsing"] = {"film": seen["film"].facts(), "thumbnails": PICTURES, "thumbnails_seconds": round(seen["seconds"], 2), **meter.result}
+            names = {f["name"] for f in seen["top"].get("files", [])}
+            report.check("9: the page shows home's folder", seen["open"].get("status") == "ready" and names == {FOLDER, "Bilder", "Eingang"}
+                         and {f["name"] for f in seen["folder"].get("files", [])} >= {FILM, "plain.txt"}, json.dumps([seen["open"], sorted(names)], ensure_ascii=False)[:800])
+            report.check(f"9: {PICTURES} thumbnails at once are pictures", all(s == 200 and h.get("content-type") == "image/jpeg" and b[:2] == b"\xff\xd8"
+                                                                                for s, h, b in seen["thumbs"]), json.dumps([[s, h.get("content-type"), len(b)] for s, h, b in seen["thumbs"]][:6]))
+            status, header, body = seen["part"]
+            report.check("9: a film comes whole, and a piece of it", seen["film"].sha256 == wanted[NAMES[0]] and status == 206 and len(body) == 1000
+                         and header.get("content-disposition", "").startswith("inline"), seen["film"].facts() + " " + json.dumps(header))
+            report.check("9: nothing but the link's own", seen["outside"] in (401, 403, 404), str(seen["outside"]))
+            report.check("9: browsing leaves front's memory flat and its disk alone", flat(meter.result) and dry(meter.result), json.dumps(meter.result))
+
+            sent = private / "sent.bin"
+            size = max(size_mib // 2, 32) * MIB
+            inbox = world.share(vault, "/Eingang", "upload", "share_upload_dropbox", ["upload"], max_upload_size_bytes=size, max_upload_total_bytes=3 * size)
+            subprocess.run(f"openssl enc -aes-128-ctr -K {7:032x} -iv {0:032x} -in /dev/zero 2>/dev/null | head -c {size} > {sent}", shell=True, check=True)
+
+            async def upload(page: Page, kill: bool) -> dict:
+                name = "während home ausfiel.bin" if kill else "Film aus 1994.bin"
+                seen: dict = {"open": (await page.open())["data"].get("status")}
+                status, _, body = page.http("POST", "/upload/sessions?share=1", json.dumps({"files": [
+                    {"file_id": "f", "path": f"/{name}", "filename": name, "size_bytes": size, "duplicate_policy": "reject"}]}).encode(),
+                    {"Content-Type": "application/json"})
+                begun = json.loads(body)
+                if status != 201:
+                    raise DrillError(f"no upload session: {status} {body[:300]!r}")
+                part, at = 8 * MIB, f"/upload/sessions/{begun['upload_id']}"
+                data = sent.read_bytes()
+
+                async def send(offsets: list[int]) -> dict[int, tuple]:
+                    out = {}
+                    for i in range(0, len(offsets), 4):
+                        some = offsets[i:i + 4]
+                        answers = await page.many([("PUT", f"{at}/files/f?share=1&offset={o}", data[o:o + part], {
+                            "Content-Type": "application/octet-stream",
+                            "Content-Digest": f"sha-256=:{base64.b64encode(hashlib.sha256(data[o:o + part]).digest()).decode()}:"}) for o in some])
+                        out.update(zip(some, answers))
+                    return out
+
+                offsets = list(range(0, size, part))
+                if kill:
+                    await send(offsets[:1])
+                    home.close()
+                    home.inst.proc.kill()
+                    seen["away"] = {o: a[0] for o, a in (await send(offsets[1:2])).items()}
+                    seen["list"] = (await page.ask("share.session.open", {"public_token": page.token, "via": page.via}))["data"].get("code")
+                    await asyncio.to_thread(home.inst.restart, kill=True)
+                    await asyncio.to_thread(_wait, "the link back", lambda: _connected(front, world.home_id) and _connected(home, world.front_id), 180)
+                    status, _, body = page.http("GET", f"{at}?share=1")
+                    seen["again"] = [status, (await page.open())["data"].get("status")]
+                    offsets = offsets[1:]
+                start = time.monotonic()
+                answers = await send(offsets)
+                seen["parts"], seen["seconds"] = sorted({a[0] for a in answers.values()}), round(time.monotonic() - start, 1)
+                if seen["parts"] != [200]:
+                    seen["refused"] = next(a[2][:300].decode(errors="replace") for a in answers.values() if a[0] != 200)
+                for _ in range(120):
+                    status, header, body = page.http("POST", f"{at}/finish?share=1", b"{}", {"Content-Type": "application/json"})
+                    if status != 202:
+                        break
+                    await asyncio.sleep(float(header.get("retry-after", 1)))
+                seen["finish"] = [status, body[:300].decode(errors="replace") if status != 200 else ""]
+                return seen
+
+            with watched() as meter:
+                seen = world.on_page(inbox, lambda page: upload(page, False))
+            measured["upload"] = {"mib": size // MIB, "seconds": seen["seconds"], **meter.result}
+            landed = _wait("the file in the vault", lambda: (home.inst.mount / "films/Eingang/Film aus 1994.bin").is_file() or None, timeout=60)
+            report.check(f"9: {size // MIB} MiB uploaded through front lie in the vault as they were sent",
+                         bool(landed) and seen["finish"][0] == 200 and _sha256_in_vault(home, "Eingang/Film aus 1994.bin") == _sha256(sent), json.dumps(seen))
+            report.check("9: an upload leaves front's memory flat and its disk alone", flat(meter.result) and dry(meter.result), json.dumps(meter.result))
+            seen = world.on_page(inbox, lambda page: upload(page, True))
+            report.check("9: with home gone the upload stops, and the page says why", set(seen["away"].values()) == {503} and seen["list"] == "proxy_away",
+                         json.dumps(seen))
+            report.check("9: with home back it goes on, and arrives whole", seen["finish"][0] == 200
+                         and _sha256_in_vault(home, "Eingang/während home ausfiel.bin") == _sha256(sent), json.dumps(seen))
+
+            say("10. what front's admin sees of it, ends, and home's speed limit")
+            made = world.share(vault, f"/{NAMES[0]}", "download", "share_download_only", ["metadata", "download"], target_type="file")
+            link_id, link_path = made["share"]["id"], made["url_path"]
+
+            def listed() -> str:
+                return front.vh("peer", "proxy-mirror", world.home_id, "--links").stdout
+
+            before = int(_sql(front, "SELECT coalesce(sum(bytes), 0) FROM share_traffic"))
+            whole = Download(world.curl(nginx.base() + link_path)).result()
+            table = _wait("the download in front's list", lambda: (text if link_id in (text := listed()) else None), timeout=30)
+            counted = _wait("it counted", lambda: (n if (n := int(_sql(front, "SELECT sum(bytes) FROM share_traffic")) - before) >= whole.bytes else None), timeout=30)
+            report.check("10: front lists what goes through it, with the names it asks home for",
+                         all(one["share"]["id"] in table for one in (made, browse, inbox)) and package["name"] in table and package["id"] in table, table[-1500:])
+            report.check("10: and counts it, to the byte", counted == whole.bytes and whole.sha256 == wanted[NAMES[0]], f"{counted} of {whole.bytes}")
+
+            running = Download(world.curl(nginx.base() + link_path, "--limit-rate", rate))
+            other = Download(world.curl(nginx.base() + path, "--limit-rate", rate))
+            _wait("both running", lambda: min(running.bytes, other.bytes) > 2 * MIB, timeout=60, every=0.1)
+            start = time.monotonic()
+            front.vh("peer", "proxy-mirror", world.home_id, "--stop", link_id)
+            running.result(60)
+            ended = time.monotonic() - start
+            report.check("10: a link ended at front ends its download within seconds, and no other", running.code != 0 and running.bytes < whole.bytes
+                         and ended < 10 and other.result().sha256 == direct.sha256, f"{running.facts()} after {ended:.1f} s; {other.facts()}")
+
+            def standing_of() -> str | None:
+                return world.as_console(lambda session: session.must("share.link.get", {"id": link_id}))["share"]["through"]["problem"]
+
+            status, _, _ = world.answer(nginx.base() + link_path)
+            report.check("10: it leads nowhere, and home says who ended it", status == 404 and _wait("home being told", lambda: standing_of() == "stopped", timeout=30),
+                         f"{status} {standing_of()}")
+            front.close()
+            front.inst.restart(kill=True)
+            _wait("the link back", lambda: _connected(front, world.home_id) and _connected(home, world.front_id), timeout=180)
+            world.as_console(lambda session: session.must("share.link.update", {"id": link_id, "name": "again"}))
+            status, _, _ = world.answer(nginx.base() + link_path)
+            report.check("10: it stays ended after a restart, whatever home does", status == 404 and standing_of() == "stopped", str(status))
+            front.vh("peer", "proxy-mirror", world.home_id, "--allow-link", link_id)
+            again = Download(world.curl(nginx.base() + link_path)).result()
+            report.check("10: allowed again, the same link works", again.sha256 == whole.sha256, again.facts())
+
+            limit = max(size_mib // 32, 2)
+            home.vh("peer", "proxy-mirror", world.front_id, "--speed", f"{limit}MiB")
+            two = [Download(world.curl(nginx.base(h2) + link_path, "--max-time", "18", h2=h2)) for h2 in (False, True)]
+            time.sleep(5)
+            at, start = sum(d.bytes for d in two), time.monotonic()
+            time.sleep(10)
+            speed = (sum(d.bytes for d in two) - at) / (time.monotonic() - start) / MIB
+            for d in two:
+                d.result()
+            measured["speed_limit"] = {"limit_mib_s": limit, "two_downloads_mib_s": round(speed, 2)}
+            report.check("10: two downloads share home's speed limit, within a tenth", abs(speed - limit) < limit / 10, f"{speed:.2f} of {limit} MiB/s")
+            home.vh("peer", "proxy-mirror", world.front_id, "--speed", "off")
+
+            say("11. front's quota: refused before it starts, and what has started ends")
+            taken = int(_sql(front, "SELECT sum(bytes) FROM share_traffic"))
+            volume = taken // MIB + 1 + whole.bytes // MIB * 3 // 2
+            config = front.inst.run_dir / "config.yaml"
+            config.write_text(config.read_text().replace("sharing: {", (
+                f"sharing: {{enable_max_share_bandwidth: true, max_share_bandwidth_volume: {volume}MiB, max_share_bandwidth_period: 1d, ")))
+            front.close()
+            front.inst.restart(kill=True)
+            _wait("the link back", lambda: _connected(front, world.home_id) and _connected(home, world.front_id), timeout=180)
+            saved = private / "quota.bin"
+            command = world.curl(nginx.base() + link_path, "-o", str(saved), "--limit-rate", rate)
+            broken = subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            _wait("a third of it", lambda: saved.exists() and saved.stat().st_size > whole.bytes // 3, timeout=300, every=0.1)
+            cp = subprocess.run(world.curl(nginx.base() + link_path, "-D", "-"), capture_output=True, text=True, errors="replace", timeout=90)
+            head, _, text = cp.stdout.replace("\r\n", "\n").partition("\n\n")
+            said = dict(part.split("=") for part in (re.search(r"(?mi)^x-vaulthalla-quota: (.*)$", head) or [None, ""])[1].split("; ") if "=" in part)
+            report.check("11: a second that has no room is refused before it starts, with all the numbers", " 503" in head.split("\n")[0]
+                         and re.search(r"(?mi)^retry-after: \d+$", head) is not None and int(said.get("needs", 0)) == whole.bytes
+                         and int(said.get("volume", 0)) == volume * MIB and 0 < int(said.get("left", 0)) < whole.bytes and "room" in said
+                         and said.get("reference", "?") in text and "sharing.max_share_bandwidth_volume" in text, head + "\n" + text)
+            question = subprocess.run(world.curl(nginx.base() + link_path, "-I"), capture_output=True, text=True, timeout=90).stdout
+            browser = subprocess.run(world.curl(nginx.base() + link_path, "-i", "-H", "Accept: text/html,application/xhtml+xml"), capture_output=True, text=True, timeout=90).stdout
+            report.check("11: a question without a body says it too, and a browser is sent to the link's page",
+                         said.get("reference", "?") in question and " 303" in browser.split("\n")[0] and "/share#" in browser and world.home_id in browser, browser[:600])
+            broken.kill()
+            broken.wait()
+            had = saved.stat().st_size
+            resumed = subprocess.run(world.curl(nginx.base() + link_path, "-o", str(saved), "-C", "-"), capture_output=True, text=True, timeout=600)
+            report.check("11: one that had started and broke off goes on to its end", resumed.returncode == 0 and _sha256(saved) == whole.sha256,
+                         f"curl {resumed.returncode}: {had} + {saved.stat().st_size - had} of {whole.bytes} {resumed.stderr.strip()}")
+            log = front.inst.log_path.read_text(errors="replace") + "".join(f.read_text(errors="replace") for f in front.inst.run_dir.glob("log/*") if f.is_file())
+            seen = world.as_console(lambda session: session.must("share.link.get", {"id": link_id}))["share"]["transfers"]
+            # One that was running already says nothing about room for whoever was refused.
+            report.check("11: the reference is in front's log, and home shows the refusal until another download starts",
+                         said.get("reference", "?") in log and (seen["refused"] or {}).get("reference") == said.get("reference"), json.dumps(seen)[:900])
+            again = subprocess.run(world.curl(nginx.base() + link_path, "-I"), capture_output=True, text=True, timeout=90).stdout
+            report.check("11: the next one is refused, and home hears why", " 503" in again.split("\n")[0] and _wait("home being told", lambda: world.as_console(
+                lambda session: session.must("share.link.get", {"id": link_id}))["share"]["transfers"]["refused"], timeout=30)["needs"] == whole.bytes, again[:400])
+            table = listed()
+            report.check("11: front's list has the quota", "quota" in table.lower(), table[:600])
+
+            say("12. what front knows of it afterwards; unlinked")
             logs = b"".join(f.read_bytes() for f in [front.inst.log_path, *front.inst.run_dir.glob("log/*"), nginx.dir / "logs/access.log"]
                             if f.is_file())
-            known = [word for word in (token, "Film", "Filme", "Oma", "oma@") if word.encode() in logs]
-            report.check("9: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
-            report.check("9: front's database has no package, no share link and no file",
+            known = [word for word in (token, browse["public_token"], inbox["public_token"], "Film", "Filme", "Oma", "oma@", "Bild", "Eingang") if word.encode() in logs]
+            report.check("12: no name and no token in front's log and access log", not known and b"/download/package" in logs, str(known))
+            report.check("12: front's database has no package, no share link and no file",
                          _sql(front, "SELECT (SELECT count(*) FROM share_package) + (SELECT count(*) FROM share_link) + "
-                                     "(SELECT count(*) FROM files)") == "0")
+                                     "(SELECT count(*) FROM files) + (SELECT count(*) FROM vault WHERE name = 'films')") == "0")
             home.vh("peer", "unlink", world.front_id)
             _wait("front being told", lambda: not _live(front, world.home_id) or None, timeout=30)
             status, _, _ = world.answer(nginx.base() + path)
-            report.check("9: unlinked, there is nothing to be had", status == 404, str(status))
+            report.check("12: unlinked, there is nothing to be had", status == 404, str(status))
             for who, node in (("home", home), ("front", front)):
-                report.check(f"9: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
+                report.check(f"12: {who} is healthy at the end", node.inst.alive(), node.inst.log_tail(5))
     except (DrillError, subprocess.SubprocessError, OSError, ValueError) as error:
         report.check("the drill ran to its end", False, f"{type(error).__name__}: {error}"[:1500])
     summary["checks"] = report.checks

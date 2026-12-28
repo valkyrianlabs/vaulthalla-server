@@ -147,19 +147,26 @@ std::shared_ptr<CommandUsage> introduce(const std::weak_ptr<CommandUsage>& paren
     return cmd;
 }
 
-std::shared_ptr<CommandUsage> packages(const std::weak_ptr<CommandUsage>& parent) {
+std::shared_ptr<CommandUsage> proxyMirror(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = build(parent);
     cmd->effect = CommandEffect::Write;
-    cmd->aliases = {"packages"};
-    cmd->description = "Hand out a linked server's packages here, or let it hand out this one's (super admins). One has the files, the "
-                       "other a public address; downloads pass through without being stored. Without options: how it is now.";
+    cmd->aliases = {"proxy-mirror", "proxy"};
+    cmd->description = "Hand out a linked server's share links and gifts at this one's public address, or let it hand out this one's (super "
+                       "admins). One has the files, the other passes them on and stores nothing. Both servers have to agree: switching it on "
+                       "asks the other one. Without options: how it is now.";
     cmd->positionals = {peerPos};
-    cmd->optional = {Optional::ManyToOne("serve", "Hand out that server's packages at this https address of this one's web console, or off",
-                                         {"serve"}, "address|off"),
-                     Optional::ManyToOne("send", "Whether that server may hand out packages of this one", {"send"}, "on|off")};
-    cmd->examples = {{"vh peer packages 1", "Show who hands out whose packages."},
-                     {"vh peer packages home --serve https://files.example.com", "On the server with the public address."},
-                     {"vh peer packages vps --send on", "On the server with the files."}};
+    cmd->optional = {Optional::ManyToOne("serve", "This server hands out that one's links, at its public addresses (sharing.public_urls)",
+                                         {"serve"}, "on|off"),
+                     Optional::ManyToOne("allow", "That server may hand out this one's links", {"allow"}, "on|off"),
+                     Optional::ManyToOne("speed", "How fast this server sends through that one, a second and for everything together, such as 5MB",
+                                         {"speed"}, "size|off"),
+                     Optional::ManyToOne("stop", "End one of that server's links here, by its id (see --links)", {"stop"}, "link"),
+                     Optional::ManyToOne("allow_link", "Allow a link again that was ended here", {"allow-link"}, "link")};
+    cmd->optional_flags = {Flag::WithAliases("links", "List that server's links and gifts that go through this one, and how much of each", {"links"})};
+    cmd->examples = {{"vh peer proxy-mirror 1", "Show who hands out whose links."},
+                     {"vh peer proxy-mirror home --serve on", "On the server with the public address."},
+                     {"vh peer proxy-mirror vps --allow on --speed 5MB", "On the server with the files."},
+                     {"vh peer proxy-mirror home --links", "On the server with the public address: what goes through it."}};
     return cmd;
 }
 
@@ -246,7 +253,7 @@ std::shared_ptr<CommandBook> get(const std::weak_ptr<CommandUsage>& parent) {
     root->description = "Link this server with other Vaulthalla servers. A linked server is its own kind of principal: it never acts as a user.";
     root->subcommands = {pair(root->weak_from_this()),   pending(root->weak_from_this()), approve(root->weak_from_this()),
                          deny(root->weak_from_this()),   link(root->weak_from_this()),    list(root->weak_from_this()),
-                         info(root->weak_from_this()),   rename(root->weak_from_this()), introduce(root->weak_from_this()), packages(root->weak_from_this()),
+                         info(root->weak_from_this()),   rename(root->weak_from_this()), introduce(root->weak_from_this()), proxyMirror(root->weak_from_this()),
                          publisherKey(root->weak_from_this()), unlink(root->weak_from_this()),
                          policy(root->weak_from_this())};
     root->examples = {

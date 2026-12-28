@@ -14,6 +14,7 @@ import { Kbd } from '@/components/ui/Badge'
 import dynamic from 'next/dynamic'
 import { useCommandPalette } from '@/components/shell/commandPaletteStore'
 import { useHelloCapability } from '@/lib/hello'
+import { useCan } from '@/lib/permissions'
 import { useVisibleNav } from '@/components/shell/useVisibleNav'
 import { UserMenu } from '@/components/shell/UserMenu'
 import { ConnectionIndicator } from '@/components/shell/ConnectionIndicator'
@@ -210,6 +211,10 @@ const SyncMount = () => (useHelloCapability('sync.progress') ? <NavSync /> : nul
 // Says what became of downloads of this account's links and gifts.
 const TransferNotices = dynamic(() => import('@/features/transfers/TransferNotices').then(m => m.TransferNotices), { ssr: false })
 
+// A linked server that waits for an answer; only super admins are told.
+const ProxyNotices = dynamic(() => import('@/features/peers/ProxyNotices').then(m => m.ProxyNotices), { ssr: false })
+const ProxyMount = () => (useCan({ superAdmin: true }) ? <ProxyNotices /> : null)
+
 const OutsideMount = () => (useHelloCapability('sync.outside') ? <OutsideWatch /> : null)
 const TransfersMount = () => (useHelloCapability('share.transfers') ? <TransferNotices /> : null)
 
@@ -230,6 +235,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => (
     <PaletteMount />
     <SyncMount />
     <TransfersMount />
+    <ProxyMount />
     <StepUpMount />
   </div>
 )

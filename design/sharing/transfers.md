@@ -59,7 +59,7 @@ with a download on record (`Tracker::goesOn`).
 
 ## Through a linked server
 
-The server that has the vault keeps the record. It sends the bytes, over the lane of [`linked-delivery.md`](linked-delivery.md), and
+The server that has the vault keeps the record. It sends the bytes, over the lane of [`proxy-mirror.md`](proxy-mirror.md), and
 hears from the other one whether the visitor took all of them. The one in between keeps nothing.
 
 ## Telling its sender

@@ -15,6 +15,7 @@ export type FieldKind =
   | { kind: 'decimal'; unit?: string }
   | { kind: 'tags'; numeric?: boolean; mono?: boolean }
   | { kind: 'lines'; placeholder?: string }
+  | { kind: 'publicAddresses' } // https origins, the first one is the default
   | { kind: 'logLevel' }
 
 export interface FieldDef {
@@ -327,11 +328,29 @@ export const SECTIONS: SectionDef[] = [
         type: bool,
       },
       {
-        key: 'public_url',
-        label: 'Public address',
-        hint: 'Where other people reach this server, e.g. https://files.example.com. Links and gifts start with it, wherever you make them. Empty: they have the address you are using at the time.',
-        type: { kind: 'optionalText', mono: true, placeholder: 'https://files.example.com' },
-        changeWarning: 'Links that are already out keep the address they were sent with. They stop working if this server can’t be reached there any more.',
+        key: 'public_urls',
+        label: 'Public addresses',
+        hint: 'Where other people reach this server. Links and gifts start with the first one, unless you pick another. Linked servers can use them too, when this server hands out their links (Proxy Mirror). None: links have the address you are using at the time.',
+        type: { kind: 'publicAddresses' },
+        changeWarning: 'Links that are already out keep the address they were sent with, also one you take off this list. They stop working if this server can’t be reached there any more.',
+      },
+      {
+        key: 'enable_max_share_bandwidth',
+        label: 'Quota for links of linked servers',
+        hint: 'For a server with a traffic allowance. What this server hands out for linked servers (Proxy Mirror) is refused, before it starts, once its links and gifts have used up the amount below. Its own links are counted too, and never refused.',
+        type: bool,
+      },
+      {
+        key: 'max_share_bandwidth_volume_bytes',
+        label: 'At most',
+        hint: 'What visitors get and send. A file passes this server twice, in and out: enter half of an allowance that counts both.',
+        type: { kind: 'bytes' },
+      },
+      {
+        key: 'max_share_bandwidth_period',
+        label: 'In',
+        hint: 'The time before now, not the calendar’s day or month.',
+        type: { kind: 'enum', options: [{ value: '1d', label: '24 hours' }, { value: '1w', label: '7 days' }, { value: '1m', label: '30 days' }] },
       },
     ],
   },

@@ -13,8 +13,8 @@ import type { ShareLink } from '@/models/linkShare'
 import { useSharingPolicy } from '@/features/shares/policy'
 import { DEFAULT_LINK_DAYS, defaultLinkEnd, localDateTime } from '@/features/shares/expiry'
 import { PRESETS, presetOf, presetOperations, presetText, whatTheySee, type SharePreset } from '@/features/shares/shareMeta'
-import { OpensAt, useOpensAt } from '@/features/shares/OpensAt'
-import { addressOf } from '@/features/shares/linkAddress'
+import { ShareThrough, useShareThrough } from '@/features/shares/ShareThrough'
+import { addressOf, type Place } from '@/features/shares/linkAddress'
 import { ANYONE, WhoCanOpen, isComplete, type Audience } from '@/features/shares/WhoCanOpen'
 
 const PRESET_ICONS = { access: EyeIcon, download: DownloadIcon, upload: UploadIcon }
@@ -24,13 +24,14 @@ export interface LinkTarget {
   name: string
   path: string
   isDirectory: boolean
+  // What a download of it takes, where that is known.
+  size?: number | null
 }
 
 export interface MadeLink {
   url: string
   sees: string
-  // The linked server it opens at; '' is this one.
-  via: string
+  place: Place
   warnings: string[]
 }
 
@@ -55,7 +56,8 @@ export const LinkForm = ({
   target: LinkTarget
   link?: ShareLink
   onMade?: (made: MadeLink) => void
-  onChanged?: () => void
+  // `made`: it moved to another address, so there is a new link to send.
+  onChanged?: (made?: MadeLink) => void
   onCancel: () => void
   children?: React.ReactNode
 }) => {
@@ -63,11 +65,8 @@ export const LinkForm = ({
   const before = link ? audienceOf(link) : null
   // People whose address the server never kept: they stay on the list unless it is changed.
   const unnamed = (link?.recipients ?? []).filter(r => !r.email).length
-  const at = useOpensAt({ vaultId, current: link && (link.via ?? null), denied: link?.via_denied, linksOnly: true })
-  // A linked server hands out downloads and nothing else, so that is what a new link there starts as.
-  const [chosenPreset, setPreset] = useState<SharePreset | null>(link ? presetOf(link) : null)
-  const preset = chosenPreset ?? (isDirectory && !at.via ? 'access' : 'download')
-  const via = preset === 'download' ? at.via : ''
+  const [preset, setPreset] = useState<SharePreset>(link ? presetOf(link) : isDirectory ? 'access' : 'download')
+  const at = useShareThrough({ vaultId, current: link?.through })
   // Named people from the start where this server makes no other links.
   const { modes } = useSharingPolicy()
   const [chosen, setAudience] = useState<Audience | null>(before)
@@ -106,6 +105,7 @@ export const LinkForm = ({
     if (!role) return setError(new Error('No share role template is available. Check Roles → Vault.'))
     setBusy(true)
     setError(null)
+    const sees = whatTheySee({ preset, named: audience.named, isDirectory })
     const everyone = { public_role_assignment: { vault_role_id: role } }
     const people = { recipient_role_assignments: audience.named ? audience.emails.map(email => ({ email, role_assignment: { vault_role_id: role } })) : [] }
     const what = { link_type: PRESETS[preset].linkType, allowed_ops: presetOperations(preset, isDirectory) }
@@ -119,16 +119,17 @@ export const LinkForm = ({
     }
     try {
       if (link) {
-        await api.send('share.link.update', {
+        const changed = await api.send('share.link.update', {
           id: link.id,
           ...rules,
           ...(presetChanged ? what : {}),
           ...(roleChanged ? everyone : {}),
           ...((roleChanged || listChanged) && !keepsUnnamed ? people : {}),
-          ...(via !== (link.via?.node_id ?? '') ? { via: via || null } : {}),
+          ...(at.moved ? { through: at.place } : {}),
         })
         await invalidate('share.link.list')
-        onChanged?.()
+        const { origin, url_path } = changed
+        onChanged?.(url_path ? { url: addressOf({ origin, url_path }), place: at.place, sees, warnings: [] } : undefined)
         return
       }
       const res = await api.send('share.link.create', {
@@ -139,13 +140,13 @@ export const LinkForm = ({
         ...rules,
         ...what,
         duplicate_policy: 'reject',
-        via: via || null,
+        through: at.place,
         ...everyone,
         ...people,
       })
-      if (preset === 'download') at.remember()
+      at.remember()
       await invalidate('share.link.list')
-      onMade?.({ url: addressOf(res), via, sees: whatTheySee({ preset, named: audience.named, isDirectory }), warnings: res.warnings ?? [] })
+      onMade?.({ url: addressOf(res), place: at.place, sees, warnings: res.warnings ?? [] })
     } catch (err) {
       setError(err)
     } finally {
@@ -215,7 +216,7 @@ export const LinkForm = ({
         )}
       </div>
 
-      <OpensAt id="share-via" at={at} only={preset === 'download' ? undefined : `A linked server can only hand out “${PRESETS.download.title}”, so this link opens at this server.`} />
+      <ShareThrough id="share-through" at={at} uploads={preset === 'upload'} bytes={preset === 'download' || !isDirectory ? target.size : null} />
 
       {preset === 'upload' ? null : (
         <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">

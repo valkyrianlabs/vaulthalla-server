@@ -1,4 +1,4 @@
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 
 #include <nlohmann/json.hpp>
 #include <sodium.h>
@@ -9,7 +9,7 @@
 #include <charconv>
 #include <limits>
 
-namespace vh::peer::package_lane {
+namespace vh::peer::proxy_lane {
 
 namespace lane_detail {
 
@@ -90,6 +90,8 @@ nlohmann::json toJson(const Head& head) {
         out["content_type"] = head.content_type;
         out["first"] = head.first;
         out["length"] = head.length;
+        if (head.shown) out["shown"] = true;
+        if (head.pages) out["pages"] = head.pages;
     }
     return out;
 }
@@ -119,9 +121,74 @@ std::optional<Head> headFrom(const nlohmann::json& j) {
         return std::nullopt;
     head.first = *first;
     head.length = *length;
+    const auto shown = j.find("shown");
+    head.shown = shown != j.end() && shown->is_boolean() && shown->get<bool>();
+    head.pages = static_cast<uint32_t>(std::min<uint64_t>(lane_detail::number(j, "pages").value_or(0), 1'000'000));
     const bool whole = head.first == 0 && head.length == head.size;
     const bool within = head.length > 0 && head.first < head.size && head.length <= head.size - head.first;
     return (head.status == 200 ? whole : within) ? std::make_optional(head) : std::nullopt;
+}
+
+bool isLinkId(const std::string_view text) {
+    if (text.size() != 36) return false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? text[i] != '-' : !((text[i] >= '0' && text[i] <= '9') || (text[i] >= 'a' && text[i] <= 'f'))) return false;
+    }
+    return true;
+}
+
+nlohmann::json toJson(const LinkInfo& link) {
+    nlohmann::json out{{"id", link.id}, {"kind", link.kind}, {"address", link.address}, {"expires_at", nullptr}};
+    if (link.expires_at) out["expires_at"] = static_cast<int64_t>(*link.expires_at);
+    if (!link.name.empty()) out["name"] = link.name;
+    return out;
+}
+
+std::optional<LinkInfo> linkFrom(const nlohmann::json& j) {
+    if (!j.is_object()) return std::nullopt;
+    LinkInfo link{.id = lane_detail::text(j, "id"), .kind = lane_detail::text(j, "kind"), .name = lane_detail::text(j, "name")};
+    constexpr std::array<std::string_view, 4> kinds{"download", "upload", "access", "package"};
+    if (!isLinkId(link.id) || std::ranges::find(kinds, link.kind) == kinds.end()) return std::nullopt;
+    // It is shown to somebody: one line, and not a long one.
+    if (link.name.size() > 1024 || std::ranges::any_of(link.name, [](const char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; }))
+        link.name.clear();
+    if (const auto it = j.find("address"); it != j.end() && it->is_string()) link.address = publicAddress(it->get_ref<const std::string&>());
+    if (const auto it = j.find("expires_at"); it != j.end() && it->is_number_integer() && it->get<int64_t>() > 0)
+        link.expires_at = static_cast<std::time_t>(std::min<int64_t>(it->get<int64_t>(), 253'402'300'799));  // the last second of 9999
+    return link;
+}
+
+std::optional<Ask> askOf(const std::string_view method, const std::string_view path) {
+    const bool get = method == "GET", head = method == "HEAD", post = method == "POST";
+    if (path == "/download" || path == "/download/content") return get || head ? std::make_optional(Ask::Bytes) : std::nullopt;
+    if (path == "/preview/derived") return get ? std::make_optional(Ask::Bytes) : std::nullopt;
+    if (path == "/preview" || path == kList || path == kMetadata) return get ? std::make_optional(Ask::Little) : std::nullopt;
+    if (path == "/preview/batch") return post ? std::make_optional(Ask::Little) : std::nullopt;
+    constexpr std::string_view uploads = "/upload/sessions";
+    if (!path.starts_with(uploads)) return std::nullopt;
+    if (path == uploads) return post ? std::make_optional(Ask::Little) : std::nullopt;
+    // /upload/sessions/<id>[/finish | /files/<file>]
+    std::array<std::string_view, 4> parts{};
+    std::size_t n = 0;
+    for (auto rest = path.substr(uploads.size()); !rest.empty();) {
+        if (n == parts.size() || rest.front() != '/') return std::nullopt;
+        rest.remove_prefix(1);
+        const auto part = rest.substr(0, rest.find('/'));
+        if (part.empty() || part.size() > 128 || !std::ranges::all_of(part, [](const char c) { return lane_detail::among(c, "-_."); }))
+            return std::nullopt;
+        parts[n++] = part;
+        rest.remove_prefix(part.size());
+    }
+    if (n == 1) return get || method == "DELETE" ? std::make_optional(Ask::Little) : std::nullopt;
+    if (n == 2 && parts[1] == "finish") return post ? std::make_optional(Ask::Little) : std::nullopt;
+    if (n == 3 && parts[1] == "files") return method == "PUT" ? std::make_optional(Ask::Part) : std::nullopt;
+    return std::nullopt;
+}
+
+bool passesOn(const std::string_view param) {
+    constexpr std::array<std::string_view, 8> known{"entry", "path", "size", "page", "kind", "variant", "disposition", "offset"};
+    return std::ranges::find(known, param) != known.end();
 }
 
 std::optional<std::string> publicAddress(const std::string_view text) {

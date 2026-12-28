@@ -68,13 +68,23 @@ std::vector<WsModel> shareModels() {
          strArray("blocked_mime_types"),
          strArray("allowed_extensions"),
          strArray("blocked_extensions"),
-         object("via", "", {str("node_id"), str("name"), str("url").nullable().desc("null: it doesn't hand it out at the moment.")})
-             .nullable()
-             .desc("The linked server whose address it has; null: this server's own."),
-         boolean("via_denied").desc("true: its maker may not send files of the vault through a linked server any more, so it doesn't open."),
+         object("through", "ShareThrough"),
          boolean("notify").desc("Whether its maker is told when a download is complete or stays interrupted."),
          object("transfers", "ShareTransfers"),
          shareModelMetadata()}));
+
+    out.push_back(model("ShareThrough",
+        "Where a share link or a package opens, and what is in the way (share::through::Standing, design/sharing/proxy-mirror.md).",
+        {str("node_id").nullable().desc("The linked server that hands it out; null: this one."),
+         str("name").desc("What that server is called."),
+         str("address").nullable().desc("https://host[:port]. null: this server has no public address, so it is whatever its maker uses."),
+         str("problem")
+             .nullable()
+             .oneOf({"unlinked", "update", "off", "asked", "declined", "no_address", "stopped", "denied", "address_gone", "away"})
+             .desc("null: nothing. away: that server isn't connected right now, and the link opens again as soon as it is. address_gone: "
+                   "the address isn't one of that server's any more. The others as in share.through.options; with them it doesn't open "
+                   "there, and moving it (`through` of share.link.update, package.update) is the way out."),
+         str("message").nullable().desc("The problem in words, for whoever sent it.")}));
 
     out.push_back(model("ShareTransfers",
         "What became of the downloads of a share link or a package, in short (design/sharing/transfers.md). A download that was "
@@ -83,7 +93,22 @@ std::vector<WsModel> shareModels() {
          uinteger("interrupted"),
          uinteger("complete"),
          object("latest", "ShareTransfer").nullable().desc("One that runs now, else the one that moved last; null: nobody downloaded it "
-                                                           "since the server keeps this record (1.44).")}));
+                                                           "since the server keeps this record (1.44)."),
+         object("refused", "ShareRefusal").nullable().desc("The last download or upload that a linked server refused for its quota, in the last "
+                                                           "week; null: none, or something has begun since, or the link opens elsewhere now.")}));
+
+    out.push_back(model("ShareQuota",
+        "What a server's quota leaves for the links of linked servers it hands out (sharing.max_share_bandwidth_volume in the last "
+        "period). What starts has its bytes put aside, so `left` is free for something new.",
+        {uinteger("volume"), uinteger("left"), str("period").oneOf({"1d", "1w", "1m"})}));
+
+    out.push_back(model("ShareRefusal",
+        "A download or an upload that never began: the linked server the link opens at (`through`) has a quota for links and gifts, and "
+        "no room for it. `through.name` is whose administrator can help.",
+        {integer("at"), boolean("upload"), uinteger("needs").desc("Bytes."), uinteger("left").desc("What there was left of volume."), uinteger("volume"),
+         str("period").oneOf({"1d", "1w", "1m"}).desc("volume is for this long: a day, a week, a month (30 days)."),
+         integer("room").nullable().desc("When there should be enough again. null: never, with that setting."),
+         str("reference").desc("What the visitor was shown. That server's audit trail and log have it.")}));
 
     out.push_back(model("ShareTransfer",
         "One download through a share link or a package, over however many connections and visits it takes.",

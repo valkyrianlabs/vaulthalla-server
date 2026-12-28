@@ -75,6 +75,20 @@ std::unordered_map<std::string, vh::share::transfers::Summary> Transfer::summari
         }
         for (const auto row : txn.exec(pqxx::prepped{"share_transfer_latest"}, pqxx::params{ids}))
             out[row["share_id"].as<std::string>()].latest = Row(row);
+        // Only a start in a later second takes a refusal away: one that began just before it says nothing about room.
+        for (const auto row : txn.exec("SELECT r.share_id::text AS share_id, r.node_id, extract(epoch FROM r.refused_at)::bigint AS at, r.upload, r.needs, "
+                                       "r.room_left, r.volume, r.period, extract(epoch FROM r.room_at)::bigint AS room, r.reference "
+                                       "FROM share_refusal r JOIN share_link l ON l.id = r.share_id LEFT JOIN share_package p ON p.share_id = l.id "
+                                       "WHERE r.share_id = ANY($1::uuid[]) AND r.refused_at > now() - interval '7 days' "
+                                       "AND COALESCE(p.front_node_id, l.via_node_id) = r.node_id "
+                                       "AND NOT EXISTS (SELECT 1 FROM share_transfer t WHERE t.share_id = r.share_id AND t.started_at > r.refused_at)",
+                                       pqxx::params{ids}))
+            out[row["share_id"].as<std::string>()].refused = vh::share::transfers::Refusal{
+                .node_id = row["node_id"].as<std::string>(), .at = static_cast<std::time_t>(row["at"].as<int64_t>()), .upload = row["upload"].as<bool>(),
+                .needs = row["needs"].as<uint64_t>(), .left = row["room_left"].as<uint64_t>(), .volume = row["volume"].as<uint64_t>(),
+                .period = row["period"].as<std::string>(),
+                .room = row["room"].is_null() ? std::nullopt : std::make_optional(static_cast<std::time_t>(row["room"].as<int64_t>())),
+                .reference = row["reference"].as<std::string>()};
     });
     return out;
 }
@@ -122,6 +136,19 @@ std::optional<std::string> Transfer::emailOf(const std::string& sessionId) {
         for (std::string line; std::getline(lines, line);)
             if (vh::share::EmailChallenge::hashEmail(vh::share::EmailChallenge::normalizeEmail(line)) == hash) return line;
         return std::nullopt;
+    });
+}
+
+bool Transfer::refused(const std::string& shareId, const vh::share::transfers::Refusal& refusal) {
+    return Transactions::exec("share::Transfer::refused", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO share_refusal (share_id, node_id, upload, needs, room_left, volume, period, room_at, reference) "
+                 "VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, to_timestamp($8::bigint), $9) "
+                 "ON CONFLICT (share_id) DO UPDATE SET node_id = EXCLUDED.node_id, refused_at = now(), upload = EXCLUDED.upload, needs = EXCLUDED.needs, "
+                 "room_left = EXCLUDED.room_left, volume = EXCLUDED.volume, period = EXCLUDED.period, room_at = EXCLUDED.room_at, reference = EXCLUDED.reference",
+                 pqxx::params{shareId, refusal.node_id, refusal.upload, refusal.needs, refusal.left, refusal.volume, refusal.period,
+                              refusal.room ? std::make_optional(static_cast<int64_t>(*refusal.room)) : std::nullopt, refusal.reference});
+        return !txn.exec("UPDATE share_refusal r SET told_at = now() FROM share_link l WHERE r.share_id = $1::uuid AND l.id = r.share_id AND l.notify "
+                         "AND (r.told_at IS NULL OR r.told_at < now() - interval '1 hour') RETURNING 1", pqxx::params{shareId}).empty();
     });
 }
 

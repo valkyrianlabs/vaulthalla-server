@@ -291,7 +291,7 @@ const std::vector<Step>& steps() {
          {{"After a sign-in with a recovery code, sensitive changes wait 24 hours.", {"auth.mfa.recovery_cooldown_hours"}},
           {"Any vault can ask again who you are before it opens.", {"auth.identity_check.all_vaults"}},
           {"People outside your network can only open a link when the server has a public address: Settings › Sharing.",
-           {"sharing.public_url"}}}},
+           {"sharing.public_urls"}}}},
         {"space", "Cost and disk space",
          {{"Statistics are kept for up to a year.", {"stats_snapshots.retention_days", "stats_snapshots.rollup_1h_retention_days"}},
           {"Log files take " + units::sizeText(vh::config::AuditLogConfig{}.max_total_size_bytes) + " at most.",

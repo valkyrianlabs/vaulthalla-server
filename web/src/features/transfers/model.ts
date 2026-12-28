@@ -3,6 +3,7 @@ import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '@/lib/tone'
 import { describeAgent } from '../../lib/agent.ts'
 import { formatBytes, formatDateTime, formatRelative } from '../../lib/format.ts'
+import { perPeriod } from '../share/quota.ts'
 
 export type Transfer = WsModels['ShareTransfer']
 export type Transfers = WsModels['ShareTransfers']
@@ -50,6 +51,15 @@ export const progressText = (t: Transfer, now = Date.now()) => {
       return `all of it (${formatBytes(t.size_bytes)}), ${formatDateTime(t.ended_at)}`
   }
 }
+
+// A download or an upload that a linked server refused for its quota: `server` is whose administrator can help.
+export type Refused = NonNullable<Transfers['refused']>
+export const refusedText = (r: Refused, server: string) => ({
+  title: `${r.upload ? 'An upload' : 'A download'} was refused at ${server}`,
+  text: `It needed ${formatBytes(r.needs)}, and the share quota there had ${formatBytes(r.left)} of ${formatBytes(r.volume)} ${perPeriod(r.period)} left. ${
+    r.room ? `There is room from about ${formatDateTime(r.room)}.` : 'With that quota it can never start.'
+  } Reference: ${r.reference}.`,
+})
 
 export const anyRunning = (all: (Transfers | undefined)[]) => all.some(t => t && t.running > 0)
 

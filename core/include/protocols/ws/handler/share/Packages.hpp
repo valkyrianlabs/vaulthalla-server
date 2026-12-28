@@ -44,7 +44,6 @@ struct PackageVisitor {
     struct Client {
         std::optional<std::string> address, userAgent;
         std::optional<std::string> front{};  // the linked server they came to, by node id; none: this one
-        bool shareLink{false};               // what they came with: a share link that is just a download, not a package's
     };
 
     // `command` is one of Router::isPackageVisitorCommand's.

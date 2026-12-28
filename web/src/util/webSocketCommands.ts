@@ -78,6 +78,7 @@ import {
   ShareLinkResponse,
   ShareLinkTokenResponse,
   ShareLinkUpdatePayload,
+  ShareLinkUpdateResponse,
   ShareListResponse,
   ShareMetadataResponse,
   SharePreviewResponse,
@@ -996,7 +997,7 @@ export interface WebSocketCommandMap {
     response: ShareLinkListResponse
   }
 
-  'share.link.update': { payload: ShareLinkUpdatePayload; response: ShareLinkResponse }
+  'share.link.update': { payload: ShareLinkUpdatePayload; response: ShareLinkUpdateResponse }
 
   'share.link.revoke': { payload: { id: string }; response: { revoked: boolean } }
 
@@ -1004,10 +1005,13 @@ export interface WebSocketCommandMap {
 
   // Public/share session commands
 
-  'share.session.open': { payload: { public_token: string; session_token?: string }; response: ShareSessionOpenResponse }
+  'share.session.open': { payload: { public_token: string; session_token?: string; via?: string }; response: ShareSessionOpenResponse }
 
   // Packages (design/sharing/packages.md; features/packages). The public three are the recipient's page, on `/ws/share`.
   'share.address.check': WsContract['share.address.check']
+  'share.address.suggestions': WsContract['share.address.suggestions']
+  'share.through.options': WsContract['share.through.options']
+  'share.through.room': WsContract['share.through.room']
   'share.transfer.list': WsContract['share.transfer.list']
   'share.transfer.notices': WsContract['share.transfer.notices']
   'package.options': WsContract['package.options']
@@ -1045,12 +1049,12 @@ export interface WebSocketCommandMap {
   'lockbox.delete': WsContract['lockbox.delete']
 
   'share.email.challenge.start': {
-    payload: { email: string; public_token?: string; session_token?: string }
+    payload: { email: string; public_token?: string; session_token?: string; via?: string }
     response: ShareEmailChallengeStartResponse
   }
 
   'share.email.challenge.confirm': {
-    payload: { challenge_id: string; code: string; session_id?: string; session_token?: string }
+    payload: { challenge_id: string; code: string; session_id?: string; session_token?: string; public_token?: string; via?: string }
     response: ShareEmailChallengeConfirmResponse
   }
 
@@ -1170,7 +1174,9 @@ export interface WebSocketCommandMap {
   'peer.list': WsContract['peer.list']
   'peer.get': WsContract['peer.get']
   'peer.introduction.set': WsContract['peer.introduction.set']
-  'peer.packages.set': WsContract['peer.packages.set']
+  'peer.proxy.set': WsContract['peer.proxy.set']
+  'peer.proxy.list': WsContract['peer.proxy.list']
+  'peer.proxy.stop': WsContract['peer.proxy.stop']
   'peer.rename': WsContract['peer.rename']
   'peer.unlink': WsContract['peer.unlink']
   // A linked server's default vault role here (migration 162; no console page yet).
@@ -1185,9 +1191,12 @@ export interface WebSocketCommandMap {
   'peer.prices.artifact': WsContract['peer.prices.artifact']
   'peer.endpoints': WsContract['peer.endpoints']
   'peer.identity.rotate': WsContract['peer.identity.rotate']
-  'peer.package.offer': WsContract['peer.package.offer']
-  'peer.package.visit': WsContract['peer.package.visit']
-  'peer.package.fetch': WsContract['peer.package.fetch']
+  'peer.proxy.offer': WsContract['peer.proxy.offer']
+  'peer.proxy.visit': WsContract['peer.proxy.visit']
+  'peer.proxy.fetch': WsContract['peer.proxy.fetch']
+  'peer.proxy.links': WsContract['peer.proxy.links']
+  'peer.proxy.refused': WsContract['peer.proxy.refused']
+  'peer.proxy.room': WsContract['peer.proxy.room']
   'peer.unlinked': WsContract['peer.unlinked']
   'mirror.add': WsContract['mirror.add']
   'mirror.pending': WsContract['mirror.pending']

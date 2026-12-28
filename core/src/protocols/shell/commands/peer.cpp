@@ -6,6 +6,7 @@
 #include "ops/Error.hpp"
 #include "ops/PeerPolicy.hpp"
 #include "ops/Peers.hpp"
+#include "ops/ProxyMirror.hpp"
 #include "peer/Links.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/shell/Router.hpp"
@@ -15,6 +16,7 @@
 #include "protocols/shell/util/runOp.hpp"
 #include "rbac/role/Vault.hpp"
 #include "runtime/Deps.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
 
@@ -342,12 +344,46 @@ CommandResult handleList(const CommandCall& call) {
     });
 }
 
-std::string packagesText(const Record& r) {
-    const auto theirs = r.packages.serve_url ? "handed out at " + *r.packages.serve_url : std::string("not handed out");
-    const auto ours = !r.packages.send ? std::string("stay out of its reach")
-                      : r.packages.offer_url ? "may be handed out there, at " + *r.packages.offer_url
-                                             : std::string("may be handed out there, once it is switched on there too");
-    return fmt::format("  packages    its own are {} here; this server's {}\n", theirs, ours);
+std::string proxyText(const vh::peer::ProxyMirror& p) {
+    const auto direction = [](const bool here, const std::optional<bool>& mine, const std::optional<bool>& theirs, const std::string& on) {
+        if (mine.value_or(false) && theirs.value_or(false)) return on;
+        if (mine.value_or(false)) return std::string(theirs ? "switched on here, off there" : "switched on here, waiting for an admin there");
+        if (theirs.value_or(false) && !mine) return std::string("asked for: answer with --") + (here ? "serve" : "allow") + " on or off";
+        return std::string("off");
+    };
+    std::string at;
+    for (const auto& address : p.addresses) at += (at.empty() ? ", at " : ", ") + address;
+    return fmt::format("  proxy mirror  this server hands out its links: {}\n                it hands out this server's links: {}\n{}",
+                       direction(true, p.serve, p.peer_allows, "on"), direction(false, p.allow, p.peer_serves, "on" + at),
+                       p.speed ? "                as fast as " + units::rateText(*p.speed) + "\n" : std::string{});
+}
+
+[[nodiscard]] std::string periodName(const std::string& period) { return period == "1w" ? "7 days" : period == "1m" ? "30 days" : "24 hours"; }
+
+// `vh peer proxy-mirror <server> --links`
+CommandResult listProxyLinks(const CommandCall& call, const std::string& ref) {
+    return runOp("peer proxy-mirror", [&] {
+        const auto wanted = peers::get(call.user, ref).record.node_id;
+        auto all = ops::proxy_mirror::list(call.user);
+        std::erase_if(all.servers, [&](const auto& server) { return server.node_id != wanted; });
+        return all;
+    }, [](const ops::proxy_mirror::Overview& all) {
+        if (all.servers.empty()) return std::string("This server hands out no links for it. Switch it on with --serve on.\n");
+        const auto& server = all.servers.front();
+        const auto day = [](const std::optional<std::time_t>& time) { return time ? clock(*time) : std::string("-"); };
+        Table table({{.header = "Link"}, {.header = "Kind"}, {.header = "Name"}, {.header = "Until"}, {.header = "Last used"}, {.header = "Running"},
+                     {.header = periodName(all.period)}, {.header = "30 days"}, {.header = "State"}});
+        for (const auto& l : server.links)
+            table.add_row({l.info.id, l.info.kind, l.info.name.empty() ? "?" : l.info.name, day(l.info.expires_at), day(l.used_at), std::to_string(l.running),
+                           units::sizeText(l.volume.period), units::sizeText(l.volume.month),
+                           l.stopped_at ? "ended here by " + l.stopped_by : "works"});
+        std::string out = fmt::format("{}: {} in {}, {} in 30 days{}\n", server.name, units::sizeText(server.volume.period), periodName(all.period),
+                                      units::sizeText(server.volume.month), server.answered ? "" : ". It doesn't answer: these are the links that came by");
+        if (all.quota)
+            out += fmt::format("Quota for all links and gifts: {} of {} used, {} left\n", units::sizeText(all.quota->used + all.quota->reserved),
+                               units::sizeText(all.quota->volume), units::sizeText(all.quota->left()));
+        return out + table.render();
+    });
 }
 
 CommandResult handleInfo(const CommandCall& call) {
@@ -371,25 +407,37 @@ CommandResult handleInfo(const CommandCall& call) {
             out += fmt::format("  prices      {} ({} hops, {})\n", offer.at("publisher_id").get<std::string>(),
                                offer.at("hops").get<uint32_t>(), offer.at("paired").get<bool>() ? "paired" : "discovered");
         if (r.introduction_address) out += "  introduces  " + *r.introduction_address + "\n";
-        if (r.packages.serve_url || r.packages.send) out += packagesText(r);
+        if (r.proxy.serve || r.proxy.allow || r.proxy.peer_serves || r.proxy.peer_allows) out += proxyText(r.proxy);
         for (const auto& e : r.endpoints) out += fmt::format("  endpoint    {} ({})\n", vh::peer::toString(e), e.kind);
         return out;
     });
 }
 
-CommandResult handlePackages(const CommandCall& call) {
-    validatePositionals(call, resolveUsage({"peer", "packages"}));
-    peers::PackageChanges changes;
-    if (const auto serve = optVal(call, "serve"))
-        changes.serve_url = *serve == "off" ? std::optional<std::string>{} : std::make_optional(*serve);
-    if (const auto send = optVal(call, "send")) {
-        if (*send != "on" && *send != "off") return invalid("peer packages: --send is on or off");
-        changes.send = *send == "on";
+CommandResult handleProxyMirror(const CommandCall& call) {
+    validatePositionals(call, resolveUsage({"peer", "proxy-mirror"}));
+    vh::peer::ProxySwitches changes;
+    for (const auto& [name, into] : {std::pair{"serve", &changes.serve}, std::pair{"allow", &changes.allow}})
+        if (const auto value = optVal(call, name)) {
+            if (*value != "on" && *value != "off") return invalid(std::string("peer proxy-mirror: --") + name + " is on or off");
+            *into = *value == "on";
+        }
+    if (const auto value = optVal(call, "speed")) {
+        const auto size = units::parseSize(*value);
+        if (*value != "off" && !size) return invalid("peer proxy-mirror: --speed is a size such as 5MB, or off");
+        changes.speed = *value == "off" ? 0 : size->bytes;
     }
-    return runOp("peer packages", [&] {
+    if (hasFlag(call, "links")) return listProxyLinks(call, call.positionals.at(0));
+    const auto stop = optVal(call, "stop"), allow = optVal(call, "allow-link");
+    if (stop && allow) return invalid("peer proxy-mirror: use --stop or --allow-link, not both");
+    if (const auto& link = stop ? stop : allow)
+        return runOp("peer proxy-mirror", [&] {
+            ops::proxy_mirror::setStopped(call.user, call.positionals.at(0), *link, stop.has_value());
+            return *link;
+        }, [&](const std::string& id) { return stop ? "Link " + id + " is ended here.\n" : "Link " + id + " works here again.\n"; });
+    return runOp("peer proxy-mirror", [&] {
         const auto& ref = call.positionals.at(0);
-        return changes.serve_url || changes.send ? peers::setPackages(call.user, ref, changes) : peers::get(call.user, ref).record;
-    }, [](const Record& r) { return fmt::format("Linked server {}: \"{}\"\n{}", r.id, r.name, packagesText(r)); });
+        return changes.serve || changes.allow || changes.speed ? peers::setProxy(call.user, ref, changes) : peers::get(call.user, ref).record;
+    }, [](const Record& r) { return fmt::format("Linked server {}: \"{}\"\n{}", r.id, r.name, proxyText(r.proxy)); });
 }
 
 CommandResult handleIntroduce(const CommandCall& call) {
@@ -507,7 +555,7 @@ CommandResult handlePeer(const CommandCall& call) {
                      [](const std::string& pem) { return pem; });
     }
     if (is("introduce")) return handleIntroduce(subcall);
-    if (is("packages")) return handlePackages(subcall);
+    if (is("proxy-mirror")) return handleProxyMirror(subcall);
     if (is("rename")) return handleRename(subcall);
     if (is("unlink")) return handleUnlink(subcall);
     if (is("policy")) return handlePolicy(subcall);

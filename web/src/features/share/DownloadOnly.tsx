@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { Button } from '@/components/ui/Button'
 import { ClockIcon, DownloadIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime } from '@/lib/format'
@@ -8,9 +9,12 @@ import type { Entry } from '@/features/files/entries'
 import type { FsSource } from '@/features/files/source'
 import { startDownload, useTransfers } from '@/features/files/transfers'
 import { rootDownload, sessionlessUrl } from '@/features/share/recipient'
+import { askForRoom, useShortage } from '@/features/share/quotaStore'
 import { useShareSession } from '@/features/share/shareSession'
 import { DownloadHelp } from '@/features/transfers/DownloadHelp'
 import type { PublicShare } from '@/models/linkShare'
+
+const QuotaError = dynamic(() => import('@/features/share/QuotaError').then(m => m.QuotaError), { ssr: false })
 
 // The whole page of a download link: what it is and one button. Nothing here lists a folder or previews a file. Whoever
 // had to confirm their address for it has pressed enough: their download starts by itself.
@@ -49,6 +53,17 @@ export const DownloadOnly = ({ source, share, token }: { source: FsSource; share
 
   const saving = useTransfers(state => state.tasks.some(t => t.sourceKey === source.key && t.status === 'done'))
 
+  // A linked server's link comes through this one, which may have a quota for that: said at once, not when somebody presses the button.
+  const shortage = useShortage(state => state.shortage)
+  const throughHere = token.includes('.')
+  const look = useCallback(async () => {
+    if (throughHere) useShortage.setState({ shortage: await askForRoom(from.downloadUrl()) })
+  }, [from, throughHere])
+  useEffect(() => {
+    // One that starts by itself asks anyway.
+    if (!useShareSession.getState().justConfirmed) void look()
+  }, [look])
+
   const described = file !== undefined
   useEffect(() => {
     if (!described || !useShareSession.getState().justConfirmed) return
@@ -56,6 +71,7 @@ export const DownloadOnly = ({ source, share, token }: { source: FsSource; share
     download()
   }, [described, download])
 
+  if (shortage) return <QuotaError className="mx-auto mt-10 max-w-xl" shortage={shortage} onRetry={() => void look()} />
   return (
     <article className="panel mx-auto mt-10 max-w-xl px-6 py-8 text-center sm:px-10 sm:py-10">
       <div className="mx-auto grid size-14 place-items-center rounded-2xl border border-accent-line bg-accent-soft text-accent-text">

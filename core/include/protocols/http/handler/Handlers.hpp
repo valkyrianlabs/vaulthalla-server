@@ -1,8 +1,12 @@
 #pragma once
 
 #include "protocols/http/Router.hpp"
+#include "protocols/ws/Fwd.hpp"
 
+#include <cstdint>
+#include <functional>
 #include <optional>
+#include <span>
 #include <string>
 
 namespace vh::protocols::http::handler {
@@ -17,9 +21,14 @@ namespace vh::protocols::http::handler {
 
 // GET|HEAD /download/package    ?t=<token>: a package (share/Packages.hpp) as one ZIP, or the one file it is. The token is
 //                               the package's public one, or the session of a visitor who confirmed their address. With
-//                               &via=<node id> it is a linked server's, which is asked for it (protocols/packages/Front.hpp).
+//                               &via=<node id> it is a linked server's, which is asked for it (protocols/proxy/Front.hpp).
 // `front`: asked for by the linked server with that node id, for a visitor who came to it.
 [[nodiscard]] model::preview::Response package(request&& req, const std::optional<std::string>& front = std::nullopt);
+
+// Any ?share=1 request of a page that was opened with a linked server's link: that server answers it (protocols/proxy/Front.hpp),
+// and the header is written here. `length` and `upload`: the body of an upload's part, which isn't in `req`.
+[[nodiscard]] model::preview::Response throughPage(const request& req, const ws::Through& through, uint64_t length = 0,
+                                                   const std::function<std::size_t(std::span<char>)>& upload = {});
 
 // GET|HEAD /preview             lossy JPEG render of RenderedImage files (image, PDF page); never original bytes
 [[nodiscard]] model::preview::Response preview(request&& req);

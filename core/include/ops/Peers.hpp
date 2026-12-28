@@ -54,7 +54,7 @@ struct PendingLinks {
 // session, person in the console or on the host socket. Audited peer.link with compared_by and pinned (expectSpki).
 [[nodiscard]] vh::peer::Record approve(const Actor& actor, const std::string& requestId, const std::string& code,
                                        const std::optional<std::string>& expectSpki,
-                                       const std::string& trust = "full");
+                                       const std::string& trust = "full", const vh::peer::ProxySwitches& proxy = {});
 void deny(const Actor& actor, const std::string& requestId);
 
 // ---- pairing, the dialling side (A)
@@ -65,7 +65,7 @@ void deny(const Actor& actor, const std::string& requestId);
 // its code once it has one.
 [[nodiscard]] vh::peer::LinkAttempt linkStart(const Actor& actor, const std::vector<vh::peer::Endpoint>& endpoints,
                                               const std::optional<std::string>& expectSpki,
-                                              const std::string& trust = "full");
+                                              const std::string& trust = "full", const vh::peer::ProxySwitches& proxy = {});
 [[nodiscard]] vh::peer::LinkAttempt linkStatus(const Actor& actor, const std::string& linkId);
 [[nodiscard]] vh::peer::LinkAttempt linkCancel(const Actor& actor, const std::string& linkId);
 
@@ -86,14 +86,13 @@ struct Linked {
 [[nodiscard]] std::string pricePublisherKey(const Actor& actor);
 [[nodiscard]] vh::peer::Record introduce(const Actor& actor, const std::string& ref, const std::string& address,
                                          uint32_t permissions = 0, uint32_t radius = 3);
-// Who hands out whose packages (design/sharing/linked-delivery.md). Left out: as it is. serve_url: this server hands out
-// that one's, at this address (null: it stops). send: that one may hand out this server's. Switching either off ends the
-// downloads that run through it. Audited peer.packages.set.
-struct PackageChanges {
-    std::optional<std::optional<std::string>> serve_url{};
-    std::optional<bool> send{};
-};
-[[nodiscard]] vh::peer::Record setPackages(const Actor& actor, const std::string& ref, const PackageChanges& changes);
+// Proxy Mirror (design/sharing/proxy-mirror.md): this server's half of who hands out whose links. Left out: as it is. A yes
+// asks the other server when it hasn't said so too, and answers it when it asked; a no declines, and ends what runs that way.
+// `serve` takes a public address (sharing.public_urls), else ops::Refused proxy_no_address. Audited peer.proxy.set.
+[[nodiscard]] vh::peer::Record setProxy(const Actor& actor, const std::string& ref, const vh::peer::ProxySwitches& changes);
+inline constexpr const char* kProxyNoAddress = "proxy_no_address";
+// The least a speed limit can be, in bytes a second: below that a page would take minutes.
+inline constexpr uint64_t kSlowestProxy = 16'000;
 [[nodiscard]] vh::peer::Record rename(const Actor& actor, const std::string& ref, const std::string& name);
 // Revokes the row, closes its connections at once, and tells the peer (peer.unlinked) when it is connected.
 // Audited peer.unlink.
@@ -111,8 +110,9 @@ struct PackageChanges {
 // one over "vh/peer/rotate/v1" ‖ next ‖ this server's key ‖ its node id ‖ counter. Stored as next_spki_sha256 (either
 // key is accepted until the new one is seen). Audited peer.identity.rotate.
 void identityRotateReceived(const std::shared_ptr<protocols::ws::Session>& session, const nlohmann::json& payload);
-// peer.package.offer on a Peer session: the address the other server hands this one's packages out at, or none.
-void packageOfferReceived(const std::shared_ptr<protocols::ws::Session>& session, const nlohmann::json& payload);
+// peer.proxy.offer on a Peer session: what the other server's admin said, and its public addresses. When it waits for an
+// answer now, the super admins who are signed in are told (event peer.proxy.asked).
+void proxyOfferReceived(const std::shared_ptr<protocols::ws::Session>& session, const nlohmann::json& payload);
 // peer.unlinked on a Peer session: the other server unlinked; this side's row is revoked too and the connection ends
 // after the answer. Audited peer.unlink (by the peer).
 void unlinkedReceived(const std::shared_ptr<protocols::ws::Session>& session);

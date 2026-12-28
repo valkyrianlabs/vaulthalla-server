@@ -18,6 +18,7 @@
 #include "email/Message.hpp"
 #include "rbac/identities/User.hpp"
 #include "log/Registry.hpp"
+#include "peer/Links.hpp"
 #include "rbac/PolicyEpoch.hpp"
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/resolver/admin/all.hpp"
@@ -163,6 +164,8 @@ Config commit(Config next, const bool restartGateway = false, const vh::config::
     if (sharingChanged) {
         rbac::bumpPolicyEpoch();
         log::Registry::audit()->info("[ops::config] sharing -> {}", nlohmann::json(next.sharing).dump());
+        // The linked servers whose links go out here have to know its addresses.
+        if (const auto links = vh::peer::linkService()) links->offerProxyToAll();
     }
     if (restartGateway || next.s3_gateway.enabled != gatewayWas) {
         auto& runtime = runtime::Manager::instance();

@@ -117,6 +117,11 @@ void hydrateShareRefreshToken(
 void copyShareState(const std::shared_ptr<Session>& target, const std::shared_ptr<Session>& source) {
     if (!target || !source || target.get() == source.get() || source->user) return;
 
+    if (const auto through = source->through()) {
+        target->setThrough(*through, source->isShareMode());
+        return;
+    }
+
     if (source->isShareMode() && source->sharePrincipal()) {
         target->setSharePrincipal(source->sharePrincipal(), source->shareSessionToken());
         return;

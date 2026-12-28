@@ -96,6 +96,20 @@ private:
     const std::shared_ptr<ws::Session>* previous_;
 };
 
+// A visitor of a share link who came to a linked server (protocols/proxy/Home.cpp): while a scope is alive on a thread, the
+// ?share=1 requests that thread serves are this session's, and no cookie is looked at. Any other request is nobody's.
+class ShareVisitorScope {
+public:
+    explicit ShareVisitorScope(std::shared_ptr<ws::Session> visitor);
+    ~ShareVisitorScope();
+    ShareVisitorScope(const ShareVisitorScope&) = delete;
+    ShareVisitorScope& operator=(const ShareVisitorScope&) = delete;
+
+private:
+    std::shared_ptr<ws::Session> visitor_;
+    const std::shared_ptr<ws::Session>* previous_;
+};
+
 // Resolves the session behind the request's cookie (`refresh`, or `share_refresh` on the ?share=1 lane), or the
 // device principal in scope.
 [[nodiscard]] Caller authenticate(const Request& req, const Params& params);
@@ -108,6 +122,13 @@ private:
 // `front`: the linked server the visitor came to, by node id; the link has to be given to it.
 [[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& token,
                                             const std::optional<std::string>& front = std::nullopt);
+
+// The linked server whose link the page of this ?share=1 request was opened with, and what it is known by there. nullptr when
+// the link is this server's own, or the request is nobody's.
+[[nodiscard]] std::shared_ptr<const ws::Through> throughOf(const Request& req);
+
+// Whether a visitor of one of this server's own links asks, who came to this server for it.
+[[nodiscard]] bool isOwnShare(const Request& req);
 
 // Who is asking for a link, as this node's own proxy names them.
 [[nodiscard]] std::string visitorAddress(const Request& req);

@@ -8,7 +8,8 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/Tabs'
 import type { Entry } from '@/features/files/entries'
 import { NAME } from '@/features/packages/name'
 import { LinkForm, type MadeLink } from '@/features/shares/LinkForm'
-import { OneTimeUrl, ShareLinkList, SharingNotice } from '@/features/shares/ShareLinks'
+import { OneTimeUrl } from '@/features/shares/OneTimeUrl'
+import { ShareLinkList, SharingNotice } from '@/features/shares/ShareLinks'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 import { useSharingPolicy } from '@/features/shares/policy'
 
@@ -34,7 +35,7 @@ export const ShareDialog = ({ vaultId, target, onGift, onClose }: { vaultId: num
             {made ? (
               <div className="space-y-4">
                 <IdentityWarnings warnings={made.warnings} />
-                <OneTimeUrl url={made.url} sees={made.sees} via={made.via} />
+                <OneTimeUrl url={made.url} sees={made.sees} place={made.place} />
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" onClick={() => setMade(null)}>
                     Create another
@@ -56,7 +57,7 @@ export const ShareDialog = ({ vaultId, target, onGift, onClose }: { vaultId: num
             ) : (
               <LinkForm
                 vaultId={vaultId}
-                target={{ id: target.id, name: target.name, path: target.path, isDirectory: target.kind === 'dir' }}
+                target={{ id: target.id, name: target.name, path: target.path, isDirectory: target.kind === 'dir', size: target.size }}
                 onMade={setMade}
                 onCancel={onClose}>
                 <IdentityWarnings warnings={vaultWarnings.data} />

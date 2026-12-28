@@ -4070,7 +4070,6 @@ TEST_F(SqlDeployerHistoryDb, VaultRemotes203StopsWhenARowWouldBeLost) {
 TEST_F(SqlDeployerHistoryDb, PackageDelivery208GrantsNobodyTheRightToSendThroughAServer) {
     inRolledBackTxn([](pqxx::work& txn) {
         const std::string file = "208_package_delivery.sql";
-        txn.exec("ALTER TABLE peer DROP COLUMN packages_serve_url, DROP COLUMN packages_send, DROP COLUMN packages_offer_url");
         txn.exec("ALTER TABLE share_package DROP COLUMN front_node_id");
         txn.exec("DELETE FROM permission WHERE name LIKE '%.share.through_server'");
         txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
@@ -4205,6 +4204,40 @@ TEST_F(SqlDeployerHistoryDb, SharedVaults215CallsSyncMirrorAndChangesNothingElse
                            "s3_gateway_upstream_profile WHERE name LIKE 'claude-%'").one_field_ref().as<std::string>(),
                   "claude-cache cache keep_remote, claude-sync mirror keep_remote, claude-mirror mirror keep_remote, "
                   "claude-hybrid hybrid keep_remote");
+    });
+}
+
+// 220 (Proxy Mirror): what a pair had agreed on in the first form of it stays agreed, a pair that hadn't is one nobody has answered
+// for yet, and a link that is out opens where it did.
+TEST_F(SqlDeployerHistoryDb, ProxyMirror220KeepsWhatWasAgreed) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        const std::string file = "220_proxy_mirror.sql";
+        txn.exec("ALTER TABLE peer DROP COLUMN proxy_serve, DROP COLUMN proxy_allow, DROP COLUMN proxy_peer_serves, "
+                 "DROP COLUMN proxy_peer_allows, DROP COLUMN proxy_addresses, ADD COLUMN packages_serve_url TEXT, "
+                 "ADD COLUMN packages_send BOOLEAN NOT NULL DEFAULT FALSE, ADD COLUMN packages_offer_url TEXT");
+        txn.exec("ALTER TABLE share_link DROP COLUMN address, DROP CONSTRAINT share_link_via_check, ADD CONSTRAINT share_link_via_check "
+                 "CHECK (via_node_id IS NULL OR (link_type = 'download' AND target_type <> 'package'))");
+        txn.exec("DELETE FROM schema_migrations WHERE filename = $1", pqxx::params{file});
+        int count = 0;
+        const auto peer = [&](const std::string& name, const std::string& serve, const bool send, const std::string& offer) {
+            txn.exec("INSERT INTO peer (node_id, name, spki_sha256, wrap_public_key, packages_serve_url, packages_send, packages_offer_url) "
+                     "VALUES ($1::text, $1::text, $2, decode(repeat('03', 32), 'hex'), NULLIF($3, ''), $4, NULLIF($5, ''))",
+                     pqxx::params{"claude_test_220_" + name, std::string(63, 'd') + std::to_string(count++), serve, send, offer});
+        };
+        peer("a_none", "", false, "");
+        peer("b_serves", "https://files.example.com", false, "");
+        peer("c_sends", "", true, "https://files.example.org");
+
+        migseed::SqlDeployReport report;
+        ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
+        EXPECT_EQ(report.applied, std::vector<std::string>{file});
+        std::vector<std::string> got;
+        for (const auto& row : txn.exec("SELECT concat_ws(' ', name, coalesce(proxy_serve::text, '-'), coalesce(proxy_allow::text, '-'), "
+                                        "coalesce(proxy_peer_serves::text, '-'), coalesce(proxy_peer_allows::text, '-'), proxy_addresses::text) "
+                                        "FROM peer WHERE name LIKE 'claude\\_test\\_220\\_%' ORDER BY name"))
+            got.push_back(row[0].as<std::string>());
+        EXPECT_EQ(got, (std::vector<std::string>{"claude_test_220_a_none - - - - []", "claude_test_220_b_serves true - - - []",
+                                                 "claude_test_220_c_sends - true true - [\"https://files.example.org\"]"}));
     });
 }
 

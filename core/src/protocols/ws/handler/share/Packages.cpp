@@ -5,7 +5,6 @@
 #include "fs/model/Directory.hpp"
 #include "fs/model/File.hpp"
 #include "ops/Error.hpp"
-#include "peer/PackageLane.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/RequestErrors.hpp"
 #include "db/query/share/Link.hpp"
@@ -56,10 +55,6 @@ using vh::share::packages::UserPtr;
             {"url_path", std::string(vh::share::kPackagePath) + token + (address.home.empty() ? "" : "." + address.home)}};
 }
 
-[[nodiscard]] json frontJson(const vh::share::packages::Front& front) {
-    return {{"node_id", front.node_id}, {"name", front.name}, {"url", front.url ? json(*front.url) : json(nullptr)}};
-}
-
 [[nodiscard]] std::string idOf(const json& payload) { return payload.at("id").get<std::string>(); }
 
 [[nodiscard]] std::optional<std::string> text(const json& payload, const char* field) {
@@ -82,8 +77,7 @@ using vh::share::packages::UserPtr;
         for (const auto& pick : *it)
             changes.picks->push_back({.entry_id = pick.at("entry_id").get<uint32_t>(), .include = pick.at("include").get<bool>()});
     }
-    if (const auto it = payload.find("via"); it != payload.end())
-        changes.front = it->is_null() ? std::optional<std::string>{} : std::make_optional(it->get<std::string>());
+    changes.place = vh::share::through::placeFrom(payload);
     if (const auto it = payload.find("draft"); it != payload.end() && !it->is_null()) changes.draft = it->get<bool>();
     if (const auto it = payload.find("notify"); it != payload.end() && !it->is_null()) changes.notify = it->get<bool>();
     return changes;
@@ -100,8 +94,7 @@ using vh::share::packages::UserPtr;
     if (details.mine && package->published_at) try {
             link = linkJson(vh::share::packages::token(user, id), vh::share::packages::address(*package));
         } catch (const ops::Refused&) {
-            // The server that hands it out doesn't at the moment, or its sender may not send through it any more: its `via` and
-            // `via_denied` say so.
+            // Its `through` says why.
         }
     return {{"package", Packages::packageJson(details, transfersOf(id))}, {"link", std::move(link)}};
 }
@@ -127,8 +120,7 @@ json Packages::packageJson(const vh::share::packages::Overview& overview, const 
         {"state", vh::share::to_string(package.state(std::time(nullptr)))},
         {"until", packages_detail::timeJson(link.expires_at)},
         {"emails", package.emails},
-        {"via", overview.via ? packages_detail::frontJson(*overview.via) : json(nullptr)},
-        {"via_denied", overview.via_denied},
+        {"through", vh::share::through::toJson(overview.through)},
         {"items", overview.mine ? packages_detail::itemsJson(overview.items) : json::array()},
         {"files", files},
         {"size_bytes", bytes},
@@ -148,17 +140,9 @@ json Packages::packageJson(const vh::share::packages::Overview& overview, const 
 }
 
 json Packages::options(const json&, const std::shared_ptr<Session>& session) {
-    const auto& user = packages_detail::userOf(session);
+    (void)packages_detail::userOf(session);
     const auto email = vh::share::packages::emailOption();
-    auto servers = json::array();
-    for (const auto& front : vh::share::packages::fronts()) {
-        servers.push_back(packages_detail::frontJson(front));
-        servers.back()["share_links"] = front.share_links;
-    }
-    return {{"email", {{"available", email.available}, {"reason", email.available ? json(nullptr) : json(email.reason)}}},
-            {"origin", vh::share::address::own()},
-            {"server_vaults", servers.empty() ? json::array() : json(vh::share::packages::vaultsThroughFronts(user))},
-            {"servers", std::move(servers)}};
+    return {{"email", {{"available", email.available}, {"reason", email.available ? json(nullptr) : json(email.reason)}}}};
 }
 
 json Packages::list(const json&, const std::shared_ptr<Session>& session) {
@@ -266,37 +250,13 @@ namespace packages_handler_detail {
     return factory;
 }
 
-[[nodiscard]] PackageVisitor::Client clientOf(const std::shared_ptr<Session>& session, const json& payload) {
+[[nodiscard]] PackageVisitor::Client clientOf(const std::shared_ptr<Session>& session) {
     if (!session) throw std::runtime_error("A package's page needs a websocket session");
     const auto some = [](const std::string& value) { return value.empty() ? std::nullopt : std::make_optional(value); };
-    const auto kind = payload.is_object() ? text(payload, "kind") : std::nullopt;
-    if (kind && *kind != peer::package_lane::kShareLink) throw ops::Invalid("kind is not valid");
-    return {.address = some(session->recordedClientAddress()), .userAgent = some(session->userAgent), .shareLink = kind.has_value()};
-}
-
-[[nodiscard]] vh::share::LinkKind kindOf(const PackageVisitor::Client& client) {
-    return client.shareLink ? vh::share::LinkKind::Share : vh::share::LinkKind::Package;
-}
-
-// What a share link that is just a download gives, described as a package of one thing: its page at a linked server has nothing
-// else to show, and nothing here opens a folder.
-[[nodiscard]] json shareLinkJson(const vh::share::Link& link, const std::string& downloadToken) {
-    const auto entry = runtime::Deps::get().fsCache->getEntryById(link.root_entry_id);
-    if (!entry) vh::share::packages::refuseUnavailable();
-    const auto folder = std::dynamic_pointer_cast<vh::fs::model::Directory>(entry);
-    const auto files = folder ? static_cast<uint64_t>(folder->file_count) : 1;
-    const auto name = link.public_label.value_or(entry->name);
-    return {{"name", name}, {"recipient", ""}, {"sender", ""}, {"message", ""},
-            {"until", packages_detail::timeJson(link.expires_at)},
-            {"items", json::array({{{"name", entry->name}, {"type", folder ? "directory" : "file"}, {"files", files},
-                                    {"size_bytes", entry->size_bytes}}})},
-            {"files", files}, {"size_bytes", entry->size_bytes},
-            {"filename", folder ? entry->name + ".zip" : entry->name},
-            {"download_path", std::string(vh::share::kDirectDownloadPath) + downloadToken}};
+    return {.address = some(session->recordedClientAddress()), .userAgent = some(session->userAgent)};
 }
 
 [[nodiscard]] json visitJson(const vh::share::Link& link, const std::string& downloadToken) {
-    if (link.target_type != vh::share::TargetType::Package) return shareLinkJson(link, downloadToken);
     return PackageVisitor::packageJson(vh::share::packages::visit(link.id), downloadToken);
 }
 
@@ -304,11 +264,8 @@ namespace packages_handler_detail {
 [[nodiscard]] std::shared_ptr<vh::share::Link> linkOf(vh::share::Manager& manager, const std::string& token,
                                                       const PackageVisitor::Client& client) {
     try {
-        auto link = manager.resolvePublicLink(token, kindOf(client));
+        auto link = manager.resolvePublicLink(token, vh::share::LinkKind::Package);
         vh::share::packages::requireFront(link->id, client.front);
-        if (client.shareLink && (link->link_type != vh::share::LinkType::Download ||
-                                 (link->allowed_ops & vh::share::bit(vh::share::Operation::Download)) == 0))
-            vh::share::packages::refuseUnavailable();
         return link;
     } catch (const ops::Denied&) {
     } catch (const std::invalid_argument&) {
@@ -347,7 +304,7 @@ namespace packages_handler_detail {
                                                    .email = payload.at("email").get<std::string>(),
                                                    .ip_address = client.address,
                                                    .user_agent = client.userAgent,
-                                                   .kind = kindOf(client)});
+                                                   .kind = vh::share::LinkKind::Package});
     return {{"challenge_id", sent.challenge ? sent.challenge->id : ""}, {"session_token", sent.session_token}};
 }
 
@@ -363,7 +320,7 @@ namespace packages_handler_detail {
                                                               .session_id = {},
                                                               .session_token = session,
                                                               .code = payload.at("code").get<std::string>(),
-                                                              .kind = kindOf(client)});
+                                                              .kind = vh::share::LinkKind::Package});
         if (!confirmed.verified || confirmed.session->share_id != link->id) throw ops::Denied("another package's code");
     } catch (const ops::Denied&) {
         refuseCode();
@@ -405,15 +362,15 @@ json PackageVisitor::answer(const std::string_view command, const json& payload,
 }
 
 json PackageVisitor::open(const json& payload, const std::shared_ptr<Session>& session) {
-    return answer("package.public.open", payload, packages_detail::clientOf(session, payload));
+    return answer("package.public.open", payload, packages_detail::clientOf(session));
 }
 
 json PackageVisitor::sendCode(const json& payload, const std::shared_ptr<Session>& session) {
-    return answer("package.public.code", payload, packages_detail::clientOf(session, payload));
+    return answer("package.public.code", payload, packages_detail::clientOf(session));
 }
 
 json PackageVisitor::confirmCode(const json& payload, const std::shared_ptr<Session>& session) {
-    return answer("package.public.confirm", payload, packages_detail::clientOf(session, payload));
+    return answer("package.public.confirm", payload, packages_detail::clientOf(session));
 }
 
 void PackageVisitor::setManagerFactoryForTesting(ManagerFactory factory) {

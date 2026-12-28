@@ -7,4 +7,5 @@ namespace vh::protocols::ws {
     class Router;
     class ConnectionSlot;
     struct TlsTransport;
+    struct Through;
 }

@@ -6,6 +6,7 @@ import { SwitchRow } from '@/components/ui/Choice'
 import { SizeInput } from '@/components/ui/SizeInput'
 import { Badge } from '@/components/ui/Badge'
 import { titleCase } from '@/lib/format'
+import { PublicAddresses } from '@/features/settings/PublicAddresses'
 import { TagInput, UnitInput, isDecimal } from '@/features/settings/controls'
 import { LOG_LEVELS, type FieldDef, type FieldKind } from '@/features/settings/schema'
 import { parseDuration, parseInterval, type Json } from '@/features/settings/patch'
@@ -284,6 +285,8 @@ export const SettingField = ({
           />
         )
       }
+      case 'publicAddresses':
+        return <PublicAddresses id={id} value={Array.isArray(value) ? value.map(String) : []} onChange={onChange} />
       case 'logLevel': {
         const n = num(value)
         return (
@@ -310,7 +313,7 @@ export const SettingField = ({
       htmlFor={id}
       hint={hint}
       error={error ?? undefined}
-      className={type.kind === 'lines' || type.kind === 'tags' ? 'sm:col-span-2' : undefined}>
+      className={type.kind === 'lines' || type.kind === 'tags' || type.kind === 'publicAddresses' ? 'sm:col-span-2' : undefined}>
       {control}
     </Field>
   )
