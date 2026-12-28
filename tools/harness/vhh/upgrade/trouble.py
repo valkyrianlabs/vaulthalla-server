@@ -380,7 +380,10 @@ def restored(r) -> None:
     found = {x["vault_id"]: x["buckets"][0]["plan"] or {} for x in report["vaults"]}
     plans = {v.name: found.get(w.id(v), {}) for v in sealed}
     r.fact("what taking the buckets' state in would do", plans)
-    told = s.sql("SELECT count(*) FROM operator_notification_delivery WHERE event_key = 'bucket_ahead'")
+    asked = "SELECT count(*) FROM operator_notification_delivery WHERE event_key = 'bucket_ahead'"
+    world.wait("the operators' notification (they go out every 5 s)", lambda: s.sql(asked) != "0", 30)
+    time.sleep(6)   # and a second one would have gone out by now
+    told = s.sql(asked)
     r.check("the operators are told once, not once per vault", told == "1", f"{told} notifications for {len(sealed)} vaults")
     r.check("one report covers every vault that waits, and names no second server",
             set(plans) == {v.name for v in sealed} and all(plans.values()) and not report["started"]

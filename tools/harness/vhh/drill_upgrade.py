@@ -31,7 +31,7 @@ from pathlib import Path
 
 from vhh.drill import Report
 from vhh.upgrade import busy, features, full, judge, plan, record, trash, trouble, world
-from vhh.upgrade.bucket import Provider
+from vhh.upgrade.bucket import DELETES, Provider
 from vhh.upgrade.machines import Lab, MachineError, Server, base_image, deb_field
 from vhh.upgrade.world import World
 
@@ -419,6 +419,8 @@ class Rehearsal:
                 world.sync_all(w, "others")
             quiet = self.provider.since(mark)
             self.fact(f"requests of two quiet rounds ({branch})", judge.tally(quiet))
+            self.fact(f"index objects deleted in them ({branch})", [
+                f"{q['bucket']}/{q['key']}" for q in quiet if q["op"] in DELETES and (q.get("key") or "").startswith(".vaulthalla/")])
             after = self.take(w, "others", f"after two quiet rounds ({branch})")
             if branch == "upgraded":
                 self.same("quiet: no upload, download or deletion in the buckets of published vaults",
@@ -572,7 +574,8 @@ def down_seconds(s: Server) -> float | None:
 def run(*, old: str, build: Path, packages: Path = PACKAGES, scale: float = 1.0, stages: list[str] | None = None,
         worlds: Path | None = None, keep: bool = False, out: Path | None = None) -> tuple[bool, dict]:
     run_id = uuid.uuid4().hex[:6]
-    work = Path("/var/tmp") / f"vhh_upgrade_{run_id}"
+    # VHH_WORK=/dev/shm keeps the servers' disks in memory (2 to 4 GB each) for a host whose own disk is slow to flush
+    work = Path(os.environ.get("VHH_WORK", "/var/tmp")) / f"vhh_upgrade_{run_id}"
     work.mkdir(mode=0o700)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # a stopped drill still takes its servers down
     r = Rehearsal(old=packages / old, common=packages / "common", new=build, scale=scale, work=work, run=run_id,

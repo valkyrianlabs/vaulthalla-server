@@ -11,6 +11,7 @@ from collections import Counter
 from vhh.upgrade.bucket import DELETES, WRITES
 
 ENODATA = 61   # what the mount answers for a file whose only copy is archived
+SEGMENTS = ".vaulthalla/seg/"   # the pieces of a sealed bucket's index
 
 
 def _short(v) -> str:
@@ -100,6 +101,9 @@ BY_DESIGN = {
     "211_bucket_vaults.sql": (
         re.compile(r"^policies: (no longer .*'keep_newest'|now .*'auto')"),
         "211: the conflict setting keep_newest is called auto"),
+    "215_shared_vaults.sql": (
+        re.compile(r"^strategies: (no longer .*\('strategy', 'sync'\)|now .*\('strategy', 'mirror'\))"),
+        "215: the vault type sync is called mirror"),
 }
 
 # What a migration has to leave on a server that was in use, by the file that does it: a count of rows that break it.
@@ -110,6 +114,8 @@ PROMISED = {
                               "SELECT count(*) FROM rsync WHERE strategy = 'hybrid' OR conflict_policy = 'keep_newest'"),
     "213_setup_guide.sql": ("setup guide that isn't merely offered",
                             "SELECT 1 - count(*) FROM setup_guide WHERE status = 'offered' AND NOT fresh"),
+    "215_shared_vaults.sql": ("vault(s) left with the type sync, which is gone",
+                              "SELECT count(*) FROM rsync WHERE strategy NOT IN ('cache', 'mirror')"),
     "216_replace_unasked.sql": ("vault(s) where somebody is no longer asked before an upload replaces a file",
                                 "SELECT count(*) FROM replace_unasked"),
 }
@@ -337,8 +343,13 @@ def _index(r: dict) -> bool:
 
 
 def more_index_writes(usual: list[dict], requests: list[dict]) -> list[str]:
-    """Writes and deletes of index objects beyond what the old release makes in the same rounds, per bucket."""
-    a, b = (Counter((r["bucket"], r["op"]) for r in rows if _index(r) and r["op"] in WRITES | DELETES)
+    """Writes and deletes of index objects beyond what the old release makes in the same rounds, per bucket.
+
+    Not counted: segments that are deleted. Every release clears away those that no root it keeps names and that are over
+    a day old; the old one did so in anything from none to all twelve sealed buckets of the same frozen world, as its
+    rounds happened to fall (2026-12-28). Whether the index is still whole is judged by rebuilding a vault from it."""
+    a, b = (Counter((r["bucket"], r["op"]) for r in rows if _index(r) and (
+                r["op"] in WRITES or r["op"] in DELETES and not r["key"].startswith(SEGMENTS)))
             for rows in (usual, requests))
     return [f"{bucket}: {op} on the index {b[(bucket, op)]} times, usually {a[(bucket, op)]}" for bucket, op in sorted(b - a)]
 
@@ -401,7 +412,7 @@ def compare_settings(before: dict, after: dict) -> list[str]:
             continue
         text = lambda rows: Counter(str(sorted(r.items())) for r in rows)   # noqa: E731
         a, b = text(was), text(now)
-        out += [f"{name}: no longer {_short(r)}" for r in (a - b)] + [f"{name}: now {_short(r)}" for r in (b - a)]
+        out += [f"{name}: no longer {r}" for r in (a - b)] + [f"{name}: now {r}" for r in (b - a)]
     return out
 
 

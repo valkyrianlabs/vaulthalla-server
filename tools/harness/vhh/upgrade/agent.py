@@ -11,9 +11,12 @@ import hmac
 import http.client
 import json
 import os
+import pwd
 import random
 import stat
+import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -291,10 +294,37 @@ def gateway_put(port, access, secret, bucket, files):
     return out
 
 
+def shell():
+    """Commands for as long as standard input stays open, each as its own user: one JSON line in, one out, side by side."""
+    told = threading.Lock()
+
+    def one(ask):
+        try:
+            who = pwd.getpwnam(ask["user"])
+            me = {} if who.pw_uid == os.geteuid() else {
+                "user": who.pw_uid, "group": who.pw_gid, "extra_groups": os.getgrouplist(who.pw_name, who.pw_gid)}
+            cp = subprocess.run(ask["cmd"], input=(ask["stdin"] or "").encode("utf-8", "surrogateescape"), capture_output=True,
+                                env={**os.environ, "HOME": who.pw_dir, **ask["env"]}, cwd="/", timeout=ask["timeout"], **me)
+            said = {"code": cp.returncode if cp.returncode >= 0 else 128 - cp.returncode,
+                    "out": cp.stdout.decode("utf-8", "surrogateescape"), "err": cp.stderr.decode("utf-8", "surrogateescape")}
+        except subprocess.TimeoutExpired:
+            said = {"code": 124, "out": "", "err": "", "late": True}
+        except (OSError, KeyError) as e:   # as a shell says it: no such program, no such user
+            said = {"code": 127, "out": "", "err": f"{ask['cmd'][0]}: {e}"}
+        with told:
+            print(json.dumps({"id": ask["id"], **said}), flush=True)
+
+    for line in sys.stdin:
+        threading.Thread(target=one, args=(json.loads(line),), daemon=True).start()
+
+
 TASKS = {"write": write, "change": change, "scan_all": scan_all, "disk": disk, "rights": rights, "gateway": gateway,
          "gateway_put": gateway_put}
 
 if __name__ == "__main__":
+    if sys.argv[1] == "shell":
+        shell()
+        sys.exit()
     args = json.load(sys.stdin)
     begin = time.monotonic()
     result = TASKS[sys.argv[1]](**args)
