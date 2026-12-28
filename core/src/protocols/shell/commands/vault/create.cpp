@@ -2,6 +2,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/commands/helpers.hpp"
 #include "runtime/Deps.hpp"
+#include "units/Size.hpp"
 #include "config/Registry.hpp"
 
 #include "db/query/vault/Vault.hpp"
@@ -153,8 +154,8 @@ namespace vh::protocols::shell::commands::vault {
         if (req.name.empty()) return invalid("vault create: vault name is required");
         req.description = io->prompt("Enter vault description (optional):");
 
-        const auto quotaStr = io->prompt("Enter vault quota (e.g. 10G, 500M) or leave blank for unlimited:");
-        req.quota = quotaStr.empty() ? 0 : parseSize(quotaStr);
+        const auto quotaStr = io->prompt("Enter vault quota (e.g. 10GB, 500MB) or leave blank for unlimited:");
+        req.quota = quotaStr.empty() ? 0 : units::sizeFrom(quotaStr);
 
         const auto ownerPrompt = io->prompt("Enter owner user ID or username (leave blank for yourself):");
         req.owner_id = resolveOwner(call, usage)->id;

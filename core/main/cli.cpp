@@ -220,7 +220,7 @@ static std::optional<std::string> read_client_input(const std::string& path, std
         if (n == 0) break;
         text.append(buf.data(), static_cast<std::size_t>(n));
         if (text.size() > ci::kMaxBytes) {
-            error = fmt::format("{} is larger than {} KiB; is it a key export?", path, ci::kMaxBytes / 1024);
+            error = fmt::format("{} is too large to be a key export", path);
             break;
         }
     }

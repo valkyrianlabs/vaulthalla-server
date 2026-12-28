@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { SwitchRow } from '@/components/ui/Choice'
 import { Dialog, DialogClose, DialogContent } from '@/components/ui/Dialog'
 import { Field, Input } from '@/components/ui/Field'
+import { SizeInput } from '@/components/ui/SizeInput'
 import { notify } from '@/components/ui/Toast'
 import { PeerError } from '@/features/peers/parts'
 import { MIRROR_COPY as C } from '@/features/mirrors/copy'
@@ -33,16 +34,16 @@ export default function VersionsDialog({
   const [enabled, setEnabled] = useState(false)
   const [keepLast, setKeepLast] = useState('')
   const [maxAge, setMaxAge] = useState('')
-  const [quota, setQuota] = useState('')
+  const [quota, setQuota] = useState<number | null>(null)
   const [saved, setSaved] = useState<Versions | null>(null)
-  const parsed = { keepLast: parseLimit(keepLast), maxAge: parseLimit(maxAge), quota: parseLimit(quota) }
+  const parsed = { keepLast: parseLimit(keepLast), maxAge: parseLimit(maxAge) }
   const valid = !enabled || Object.values(parsed).every(p => p.ok)
 
   const save = useWsMutation<'mirror.versions.set', void>('mirror.versions.set', {
     toPayload: () => {
       const value = (p: ReturnType<typeof parseLimit>) => (p.ok ? p.value : null)
       return enabled ?
-          { vault_id: row.vault_id, enabled, keep_last: value(parsed.keepLast), max_age_days: value(parsed.maxAge), quota_bytes: value(parsed.quota) }
+          { vault_id: row.vault_id, enabled, keep_last: value(parsed.keepLast), max_age_days: value(parsed.maxAge), quota_bytes: quota }
         : { vault_id: row.vault_id, enabled }
     },
     onSuccess: data => {
@@ -87,8 +88,8 @@ export default function VersionsDialog({
               <Field label={C.versionsMaxAge} htmlFor={`${ids}-age`} error={err(parsed.maxAge)}>
                 <Input id={`${ids}-age`} inputMode="numeric" value={maxAge} placeholder="30" onChange={e => setMaxAge(e.target.value)} />
               </Field>
-              <Field label={C.versionsQuota} htmlFor={`${ids}-quota`} error={err(parsed.quota)}>
-                <Input id={`${ids}-quota`} inputMode="numeric" value={quota} placeholder="0" onChange={e => setQuota(e.target.value)} />
+              <Field label={C.versionsQuota} htmlFor={`${ids}-quota`}>
+                <SizeInput id={`${ids}-quota`} value={quota} placeholder="0" onChange={setQuota} />
               </Field>
               <p className="text-xs text-fg-subtle sm:col-span-3">{C.versionsLimitHint}</p>
             </div>

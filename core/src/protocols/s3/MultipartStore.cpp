@@ -253,8 +253,7 @@ db::query::s3::ObjectState MultipartStore::completeUpload(
         }
     }
 
-    const auto minPartSize = static_cast<uint64_t>(config::Registry::get().s3_gateway.multipart.min_part_size_mb) *
-                             1024ull * 1024ull;
+    const auto minPartSize = config::Registry::get().s3_gateway.multipart.min_part_size_bytes;
     for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
         if (parts[i].size_bytes < minPartSize)
             throw S3Error{"EntityTooSmall", "Multipart parts must be at least the configured minimum size",

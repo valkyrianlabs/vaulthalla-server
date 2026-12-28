@@ -9,7 +9,7 @@ import { NOW, OFFLINE, scriptWs, type Answer, type Frame } from './helpers/scrip
 
 test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1')
 
-const GB = 1024 ** 3
+const GB = 1e9
 const EDITOR = ['admin.vaults.self.edit', 'admin.vaults.self.view']
 const iso = (secondsAgo: number) => new Date((NOW - secondsAgo) * 1000).toISOString()
 const n = (files: number, bytes: number) => ({ files, bytes })
@@ -234,7 +234,7 @@ test('store in cloud: one short question with what it costs, then it is marked',
   const sent = await open(page, server())
   await act(page, 'Music', 'Store in cloud')
   const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('412 files, 18.0 GB, leave this server once the bucket “studio-aws” has them. The only copy is then at the provider.')
+  await expect(dialog).toContainText('412 files, 18 GB, leave this server once the bucket “studio-aws” has them. The only copy is then at the provider.')
   await expect(dialog).toContainText('Downloading all of it again costs about $1.62.')
   await expect(dialog.getByTestId('archived')).toHaveCount(0)
   await expect(dialog.getByRole('textbox')).toHaveCount(0)
@@ -339,8 +339,8 @@ test('the vault’s settings: how much is here, what is still to go, a lost file
     },
   })
   const sent = await open(page, s, '/vaults/5/settings')
-  await expect(panel(page)).toContainText('644 GB of 1.12 TB on this server')
-  await expect(panel(page).getByTestId('leaving')).toContainText('3 files, 3.00 GB, stored in the cloud are still on this server and leave by themselves')
+  await expect(panel(page)).toContainText('644 GB of 1.14 TB on this server')
+  await expect(panel(page).getByTestId('leaving')).toContainText('3 files, 3 GB, stored in the cloud are still on this server and leave by themselves')
   await expect(panel(page).getByRole('alert')).toContainText('/Rushes/day-09.mov')
   await expect(panel(page).getByRole('textbox')).toHaveCount(0) // no limit: what is on disk stays
   await panel(page).scrollIntoViewIfNeeded()
@@ -367,8 +367,8 @@ test('a cache vault becomes hybrid: each entry with a proposal, what ends, and t
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByLabel('Where Masters is stored')).toHaveValue('cloud')
   await expect(dialog.getByLabel('Where Music is stored')).toHaveValue('disk')
-  await expect(dialog).toContainText('2.00 GB of 14.0 GB on this server')
-  await expect(dialog).toContainText('12.0 GB stay in the cloud until somebody opens them (about $1.08 to download)')
+  await expect(dialog).toContainText('2 GB of 14 GB on this server')
+  await expect(dialog).toContainText('12 GB stay in the cloud until somebody opens them (about $1.08 to download)')
   await expect(dialog.getByTestId('archived')).toContainText('12 to 48 hours')
   for (const ends of ['The limit of 100 GB', '/Masters/2024']) await expect(dialog).toContainText(ends)
   await shot(page, '38-convert')

@@ -45,7 +45,8 @@ const blocksFor = (section: SectionDef, value: Json | undefined): Block[] => {
       ...(section.hiddenKeys ?? []),
     ])
     const extra = Object.entries(value)
-      .filter(([key]) => !known.has(key))
+      // A size is there for older consoles too, as <key>_mb.
+      .filter(([key]) => !known.has(key) && !(key.endsWith('_mb') && `${key.slice(0, -3)}_bytes` in value))
       .map(([key, v]) => genericDef(key, v))
       .filter((d): d is FieldDef => d !== null)
     if (extra.length) blocks.push({ path: [section.key], label: 'Other', fields: extra })

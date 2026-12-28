@@ -10,9 +10,9 @@
 #include "protocols/shell/util/runOp.hpp"
 #include "config/util.hpp"
 #include "db/encoding/timestamp.hpp"
-#include "fs/ops/file.hpp"
 #include "ops/Trash.hpp"
 #include "runtime/Deps.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
 
@@ -71,7 +71,7 @@ std::string format(const tr::Keep& k) {
     if (k.managed_by) return sentence(*k.managed_by) + "\n";
     if (!k.warning.empty()) out += sentence(k.warning) + "\n";
     if (k.limit_bytes)
-        out += "It takes up to " + vh::fs::ops::bytesToSize(*k.limit_bytes) + " of this server's disk" +
+        out += "It takes up to " + units::sizeText(*k.limit_bytes) + " of this server's disk" +
                (k.max_bytes == k.limit_bytes ? "" : ", all vaults together") + ". A larger file isn't kept.\n";
     if (k.least_seconds) out += "At least " + timeText(k.least_seconds) + " in this vault, as it has a bucket.\n";
     if (k.bucket_seconds > k.seconds)
@@ -93,7 +93,7 @@ std::string format(const tr::Listing& l) {
                  {"BY", Align::Left}, {"CONTENT", Align::Left}, {"WHAT", Align::Left}, {"PATH", Align::Left}}, term_width());
     std::vector<std::string> notes;
     for (const auto& i : l.items) {
-        table.add_row({std::to_string(i.id), vh::fs::ops::bytesToSize(i.size_bytes), vh::db::encoding::timestampToString(i.trashed_at),
+        table.add_row({std::to_string(i.id), units::sizeText(i.size_bytes), vh::db::encoding::timestampToString(i.trashed_at),
                        i.seconds_left ? timeText(*i.seconds_left) : i.undecided ? "you decide" : "-",
                        i.trashed_by.value_or(i.cause == "sync" ? "sync" : "-"), contentText(i, l.currency),
                        i.earlier_content ? "old content" : "file", i.path});
@@ -101,11 +101,11 @@ std::string format(const tr::Listing& l) {
             if (std::ranges::find(notes, c) == notes.end()) notes.push_back(c);
     }
     auto out = table.render() + fmt::format("{} in the trash, {}; {} on this server's disk", count(static_cast<int64_t>(l.files), "file"),
-                                            vh::fs::ops::bytesToSize(l.bytes), vh::fs::ops::bytesToSize(l.here_bytes)) +
-               (l.bucket_bytes ? ", " + vh::fs::ops::bytesToSize(l.bucket_bytes) + " in the vault's buckets" : "") + ".\n";
+                                            units::sizeText(l.bytes), units::sizeText(l.here_bytes)) +
+               (l.bucket_bytes ? ", " + units::sizeText(l.bucket_bytes) + " in the vault's buckets" : "") + ".\n";
     if (l.undecided_bytes)
         out += fmt::format("{} of it were changed in a bucket without Vaulthalla, and stay until you decide or the room is needed: "
-                           "vh vault sync outside\n", vh::fs::ops::bytesToSize(l.undecided_bytes));
+                           "vh vault sync outside\n", units::sizeText(l.undecided_bytes));
     if (l.next) out += fmt::format("More: --before {}\n", *l.next);
     if (!notes.empty()) {
         out += "Archived content can be read only after a restore in the bucket (vh fs restore, once the file is back):\n";
@@ -116,7 +116,7 @@ std::string format(const tr::Listing& l) {
 }
 
 std::string format(const tr::Server& s) {
-    const auto size = [](const uint64_t n) { return vh::fs::ops::bytesToSize(n); };
+    const auto size = [](const uint64_t n) { return units::sizeText(n); };
     std::string out;
     if (s.disk) {
         out += fmt::format("Disk:   {}, {} used, {} free\n", size(s.disk->size_bytes), size(s.disk->used_bytes), size(s.disk->free_bytes));
@@ -218,7 +218,7 @@ CommandResult empty(const CommandCall& call) {
         const auto r = tr::empty(call.user, recovery_cli::vaultIdFrom(call, usage, "trash empty"),
                                  {.ids = idsFrom(call, 1), .all = all, .confirm = confirmed});
         auto out = r.files ? "Deleted " + count(static_cast<int64_t>(r.files), "file") + " for good, " +
-                                 vh::fs::ops::bytesToSize(r.bytes) + ".\n"
+                                 units::sizeText(r.bytes) + ".\n"
                            : std::string("Nothing to delete.\n");
         if (r.kept) out += count(static_cast<int64_t>(r.kept), "file") + " stayed, as you may not delete them.\n";
         if (r.undecided)

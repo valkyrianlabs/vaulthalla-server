@@ -117,8 +117,8 @@ Vaulthalla account (see [Users, Groups And Roles](/admin/users-groups-roles)).
 | `vh_run` | Runs any other command available to agents. |
 | Typed tools | One per catalogued operation, with typed arguments: `users_create`, `users_delete`, `groups_add_user`, `roles_vault_assign`, `vaults_create`, `vaults_delete`, `vaults_accessible_list`, `recovery_list`, `recovery_restore`, and more. |
 | `fs_list` | Lists a folder, one page at a time (up to 1000 entries), or with `search` finds entries below it whose names contain the text. Read. |
-| `fs_read` | Reads up to 256 KiB of a file, as text or base64, with its size and version. Read. |
-| `fs_write` | Creates a file of up to 256 KiB. Replacing a file needs `replace_version`, the version last read; if the file changed since, nothing is written. Missing folders are not created. Write. |
+| `fs_read` | Reads up to 262 kB of a file, as text or base64, with its size and version. Read. |
+| `fs_write` | Creates a file of up to 262 kB. Replacing a file needs `replace_version`, the version last read; if the file changed since, nothing is written. Missing folders are not created. Write. |
 | `fs_mkdir`, `fs_copy`, `fs_rename` | Create a folder; copy, rename or move a file or folder. They never replace what is already there. Write. |
 | `fs_delete` | Deletes a file, link or folder (a folder with something in it only with `recursive`). Files go to the vault's [trash](/vaults/trash). Destructive. |
 

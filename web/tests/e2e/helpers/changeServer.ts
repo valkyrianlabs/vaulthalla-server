@@ -62,7 +62,7 @@ export const changeServer = (over: { vaults?: Vault[] } = {}) => {
     const to = p.part === 'cost_warning' && p.choice === 'on' ? `Above ${p.value} dollars a month` : q.choices.find(c => c.id === p.choice)!.title
     return {
       part: p.part, vault_id: p.vault_id ?? null, from: q.answer, to, same,
-      gone: shorter ? 'Files will stay in the trash for 2 hours instead of 24 hours, in every vault without a time of its own. 3 files (12MB) have been in it for longer, and go with the next sync. That can’t be undone.' : null,
+      gone: shorter ? 'Files will stay in the trash for 2 hours instead of 24 hours, in every vault without a time of its own. 3 files (12 MB) have been in it for longer, and go with the next sync. That can’t be undone.' : null,
       effects: same ? [] : [...(shorter || !q.applies ? [] : [`${q.applies}.`]), ...(p.part === 'trash' && !p.vault_id ? ['“Photos” has a time of its own and keeps it.'] : [])],
     }
   }

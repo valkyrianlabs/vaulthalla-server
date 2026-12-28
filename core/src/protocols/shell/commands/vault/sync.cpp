@@ -11,6 +11,7 @@
 #include "sync/Planner.hpp"
 #include "storage/Engine.hpp"
 #include "rbac/identities/User.hpp"
+#include "units/Size.hpp"
 #include "vault/model/Vault.hpp"
 #include "sync/model/LocalPolicy.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -31,7 +32,6 @@
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "fs/model/File.hpp"
-#include "fs/ops/file.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "ops/Upstream.hpp"
@@ -524,7 +524,7 @@ static CommandResult handle_vault_sync_reconcile(const CommandCall& call) {
             "  PUT requests: " + std::to_string(metrics.put_requests) + "\n"
             "  COPY requests: " + std::to_string(metrics.copy_requests) + "\n"
             "  DELETE requests: " + std::to_string(metrics.delete_requests) + "\n"
-            "  Downloaded bytes: " + std::to_string(metrics.downloaded_bytes));
+            "  Downloaded: " + units::sizeText(metrics.downloaded_bytes));
     } catch (const std::exception& e) {
         return invalid("vault sync reconcile: " + std::string(e.what()));
     }
@@ -929,7 +929,7 @@ static CommandResult handle_vault_sync_bucket(const CommandCall& call) {
     if (hasFlag(call, "json")) return ok(rule::toJson(s).dump(2));
 
     const auto title = fmt::format("vault '{}' (ID {}), bucket {}", s.vault_name, s.vault_id, s.bucket);
-    const auto size = [](const uint64_t bytes) { return vh::fs::ops::bytesToSize(bytes); };
+    const auto size = [](const uint64_t bytes) { return units::sizeText(bytes); };
     if (again) return ok(title + ": every file is being uploaded again. vh vault sync progress " + id + " shows how far it is");
     if (s.state.stopped_at) {
         std::string out = title + " isn't the bucket this vault knew: files that were there are gone, and Vaulthalla's own index with "
@@ -1009,7 +1009,7 @@ static CommandResult handle_vault_sync_hybrid(const CommandCall& call) {
                                "is stored, and changes it");
     if (r.refused) return ok(title + " can't become hybrid now: " + *r.refused);
 
-    const auto count = [](const hybrid::Count& c) { return fmt::format("{} file(s), {}", c.files, vh::fs::ops::bytesToSize(c.bytes)); };
+    const auto count = [](const hybrid::Count& c) { return fmt::format("{} file(s), {}", c.files, units::sizeText(c.bytes)); };
     std::string out = title + " has the strategy " + r.from + ". As a hybrid vault each file and folder at its top is stored on disk "
                       "or in the cloud as a whole. The change itself moves nothing:\n\n";
     Table table({{.header = "STORED"}, {.header = "FILES", .align = Align::Right}, {.header = "ON DISK NOW", .align = Align::Right},
@@ -1027,7 +1027,7 @@ static CommandResult handle_vault_sync_hybrid(const CommandCall& call) {
         out += "\nThese settings end, as only files and folders at the top have one:\n";
         for (const auto& s : r.settings) out += "  " + s.path + ": " + (s.keep ? "kept on this server" : "may be freed") + "\n";
     }
-    if (r.limit) out += "\nThe limit of " + vh::fs::ops::bytesToSize(*r.limit) + " for this server's disk ends.\n";
+    if (r.limit) out += "\nThe limit of " + units::sizeText(*r.limit) + " for this server's disk ends.\n";
     const bool archives = std::ranges::any_of(r.entries, [](const auto& e) { return e.cloud && e.archives; });
     if (archives) {
         out += "\nThe bucket archives files that would be stored there only. Opening one takes a restore first:\n";

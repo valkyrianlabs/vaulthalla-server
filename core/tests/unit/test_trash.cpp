@@ -6,6 +6,7 @@
 #include "../helpers/trash.hpp"
 
 #include "db/query/sync/BucketRule.hpp"
+#include "units/Size.hpp"
 
 namespace vh::test_trash {
 
@@ -584,7 +585,7 @@ TEST_F(TrashTest, TheOldestGoWhenTheTrashOfAllVaultsIsFull) {
     EXPECT_FALSE(inTrash(id, "/3"));
     EXPECT_TRUE(inTrash(id, "/4"));
     EXPECT_TRUE(inTrash(one->vault->id, "/2"));
-    EXPECT_EQ(ops::trash::setMaxBytes(superUser, id, std::nullopt).limit_bytes, 3 * kMegabyte);
+    EXPECT_EQ(ops::trash::setMaxBytes(superUser, id, std::nullopt).limit_bytes, 3 * units::kMB);
 
     // A lower limit counts for what is there, with the next pass, and says so before.
     try {
@@ -851,7 +852,7 @@ TEST_F(TrashTest, ALowDiskIsToldAlsoWhenTheTrashMadeRoomAgain) {
     ASSERT_FALSE(trash::disk()->low()) << "one file was enough";
     card = finding();
     ASSERT_EQ(card.warnings.size(), 1u) << "nobody would hear of it otherwise";
-    EXPECT_NE(card.warnings[0].message.find("1MB of trash was emptied early"), std::string::npos) << card.warnings[0].message;
+    EXPECT_NE(card.warnings[0].message.find("1.05 MB of trash was emptied early"), std::string::npos) << card.warnings[0].message;
     EXPECT_EQ(card.severity, "healthy");
     EXPECT_EQ(ops::trash::server(superUser).disk->warning, card.warnings[0].message) << "the same words everywhere";
     EXPECT_NE(cli("trash server").second.find(card.warnings[0].message), std::string::npos);
@@ -915,14 +916,14 @@ TEST_F(TrashTest, WhatStaysFreeIsNotTakenFromAQuota) {
     EXPECT_GT(engine->freeSpace(), 900ULL << 20);
     EXPECT_EQ(engine->whyNoRoom(2ULL << 30), "Not enough space in the vault");
     engine->vault->quota = 80ULL << 30;
-    EXPECT_EQ(engine->freeSpace(), 45ULL << 30);
+    EXPECT_EQ(engine->freeSpace(), (50ULL << 30) - 5 * units::kGB);
 }
 
 // An upload is staged, then sealed beside its staged body: both are asked for when it begins, and its commit isn't refused.
 TEST_F(TrashTest, AnUploadIsTakenOrRefusedWhenItBegins) {
     server("24h", "off", "1%");
     const auto engine = localVault();
-    disk([] { return 13ULL << 30; });             // 8 GB above what stays free
+    disk([] { return 13ULL << 30; });             // 9 GB above what stays free
     EXPECT_TRUE(engine->takes(3ULL << 30, 3ULL << 30));
     EXPECT_FALSE(engine->takes(6ULL << 30, 6ULL << 30));
     EXPECT_TRUE(engine->takes(6ULL << 30, 0));
@@ -958,12 +959,12 @@ TEST_F(TrashTest, TheMountCreatesAFileOnceTheTrashGaveWay) {
     resolved.path = engine->vaultPathToFusePath("/new");
     resolved.parentEntry = runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath("/"));
     ASSERT_TRUE(resolved.parentEntry);
-    disk([&] { return (5ULL << 30) + (2 - db::query::fs::Trash::waiting(id).size()) * 2 * kMegabyte; });
+    disk([&] { return 5 * units::kGB + (2 - db::query::fs::Trash::waiting(id).size()) * 2 * kMegabyte; });
     EXPECT_EQ(fs::Filesystem::createFile(fs::FuseCreateFileContext{.resolved = resolved}).first, 0);
     EXPECT_EQ(db::query::fs::Trash::waiting(id).size(), 1u) << "one was enough";
     del(engine, "/new");
     ops::trash::empty(superUser, id, {.all = true, .confirm = true});
-    disk([] { return 5ULL << 30; });
+    disk([] { return 5 * units::kGB; });
     EXPECT_EQ(fs::Filesystem::createFile(fs::FuseCreateFileContext{.resolved = resolved}).first, -ENOSPC);
 }
 
@@ -1005,10 +1006,10 @@ TEST_F(TrashTest, SyncWaitsForDiskSpaceAndSaysWhy) {
 
 TEST(DiskConfig, WhatStaysFreeFollowsTheDiskUnlessItIsSet) {
     config::DiskConfig c;
-    EXPECT_EQ(c.keptOf(1ULL << 40), 5ULL << 30);
+    EXPECT_EQ(c.keptOf(1ULL << 40), 5 * units::kGB);
     EXPECT_EQ(c.keptOf(20ULL << 30), 1ULL << 30);
     c.keep_free = config::parseDiskShare("20GB");
-    EXPECT_EQ(c.keptOf(1ULL << 40), 20ULL << 30);
+    EXPECT_EQ(c.keptOf(1ULL << 40), 20 * units::kGB);
     EXPECT_EQ(c.keptOf(10ULL << 30), 5ULL << 30) << "never more than half";
     EXPECT_NO_THROW(config::validateDisk(c));
     c.keep_free = config::parseDiskShare("off");
@@ -1048,7 +1049,7 @@ TEST_F(TrashTest, VaultsFollowTheServersTimeAsItChangesAndTheChangeSaysWhatGoes)
     } catch (const ops::NeedsConfirmation& e) {
         said = e.what();
     }
-    EXPECT_NE(said.find("2 files (2MB)"), std::string::npos) << said;
+    EXPECT_NE(said.find("2 files (2.1 MB)"), std::string::npos) << said;
     EXPECT_NE(said.find("2 hours instead of 24 hours"), std::string::npos) << said;
     EXPECT_EQ(ops::trash::server(superUser).keep, "24h") << "nothing changed yet";
     EXPECT_THROW((void)ops::trash::setServer(stranger(), {.keep = "2h", .confirm = true}), ops::Denied);
@@ -1109,7 +1110,7 @@ TEST_F(TrashTest, AnEditOfTheConfigFileCountsWithoutARestart) {
     edit("keep_free: auto", "keep_free: 7GB");
     (void)ops::config::saveSettings(superUser, nlohmann::json(config::Registry::get()));
     ASSERT_TRUE(config::loadConfig(path).disk.keep_free);
-    EXPECT_EQ(config::loadConfig(path).disk.keep_free->bytes, 7ULL << 30);
+    EXPECT_EQ(config::loadConfig(path).disk.keep_free->bytes, 7 * units::kGB);
     edit("keep_free: 7GB", "keep_free: auto");
     (void)ops::config::saveSettings(superUser, nlohmann::json(config::Registry::get()));
     edit("keep: 3h", "keep: sometimes");
@@ -1145,7 +1146,7 @@ TEST_F(TrashTest, TheServersTrashIsShownBesideTheDiskInBothPlaces) {
     EXPECT_EQ(now.files, before.files + 1);
     EXPECT_GE(now.here_bytes, before.here_bytes + kMegabyte);
     EXPECT_GE(now.bucket_bytes, before.bucket_bytes + kMegabyte) << "the bucket bills it too";
-    EXPECT_EQ(now.limit_bytes, 10ULL << 30);
+    EXPECT_EQ(now.limit_bytes, 10 * units::kGB);
     ASSERT_TRUE(now.disk);
     EXPECT_EQ(now.disk->size_bytes, 1ULL << 40);
     EXPECT_EQ(now.disk->used_bytes, 1ULL << 39);
@@ -1154,7 +1155,7 @@ TEST_F(TrashTest, TheServersTrashIsShownBesideTheDiskInBothPlaces) {
     const auto ws = protocols::ws::handler::Trash::serverGet(session).at("server");
     EXPECT_EQ(cliJson("trash server"), ws);
     EXPECT_EQ(cliJson("trash server --keep 48h --max-size 20GB").at("keep"), "2d");
-    EXPECT_EQ(cliJson("trash keep " + std::to_string(v.id()) + " --max-size 5GB").at("limit_bytes"), 5ULL << 30);
+    EXPECT_EQ(cliJson("trash keep " + std::to_string(v.id()) + " --max-size 5GB").at("limit_bytes"), 5 * units::kGB);
     const auto check = protocols::ws::handler::Trash::check({{"vault_id", v.id()}, {"paths", {"/"}}}, session).at("check");
     EXPECT_EQ(check.at("undo"), true);
     const auto [code, out] = cli("trash server");

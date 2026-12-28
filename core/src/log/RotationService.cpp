@@ -24,10 +24,10 @@ RotationService::RotationService()
       })),
       auditRot_(std::make_unique<Rotator>(Rotator::Options{
         .active_path = paths::getLogPath() / "audit.log",
-        .max_bytes = config::Registry::get().auditing.audit_log.rotate_max_size,
+        .max_bytes = config::Registry::get().auditing.audit_log.rotate_size_bytes,
         .max_interval = config::Registry::get().auditing.audit_log.rotate_interval,
         .retention_days = config::Registry::get().auditing.audit_log.retention_days,
-        .max_retained_size = config::Registry::get().auditing.audit_log.max_retained_logs_size,
+        .max_retained_size = config::Registry::get().auditing.audit_log.max_total_size_bytes,
         .strict_retention = config::Registry::get().auditing.audit_log.strict_retention,
         .compression = config::Registry::get().auditing.audit_log.compression,
         .ignore_compress_errors = true,

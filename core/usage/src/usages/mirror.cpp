@@ -239,7 +239,7 @@ std::shared_ptr<CommandUsage> versions(const std::weak_ptr<CommandUsage>& parent
     cmd->positionals = {vaultPos, Positional::Alias("state", "on or off", "state", contract::gen::constant("off"))};
     cmd->optional = {Optional::ManyToOne("keep_last", "Versions kept per file", {"keep-last"}, "n"),
                      Optional::ManyToOne("max_age_days", "Days a version is kept", {"max-age-days"}, "days"),
-                     Optional::ManyToOne("quota_bytes", "Bytes the vault's versions may take", {"quota-bytes"}, "bytes")};
+                     Optional::ManyToOne("quota_bytes", "What the vault's versions may take, e.g. 20GB", {"quota", "quota-bytes"}, "size")};
     cmd->optional_flags = {jsonFlag};
     cmd->examples = {{"vh mirror versions 5 on", "Keep the last 10 versions of each file for 30 days."},
                      {"vh mirror versions 5 on --keep-last 3 --max-age-days 0", "Keep the last 3, however old."}};

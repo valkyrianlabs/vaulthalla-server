@@ -2144,7 +2144,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   carry the document's page count in their row (`cache_index.page_count`, migration 109; older rows fall back to the
   `pdf-info` artifact). `Store::status` answers readiness for many keys from the index alone (`/preview/batch`).
   Failures are negative-cached (`preview.derive.failure_ttl_hours`, or until the source changes). LRU eviction to
-  `caching.max_size_mb`, idle expiry `caching.thumbnails.expiry_days`, per-file/vault purge, retired-key purge after
+  `caching.max_size`, idle expiry `caching.thumbnails.expiry_days`, per-file/vault purge, retired-key purge after
   rotation, startup sweep. Not charged to vault quotas (`Engine::getCacheSize` excludes `derived/`); never synced,
   never visible over FUSE.
 - **Preview contract** (`preview/contract/`, namespace `preview::contract`): what a preview *is*, kept apart from how
@@ -2157,7 +2157,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   outside: `preview::planFor(const fs::model::File&)` (`preview/FilePlan.hpp`), `render::readPhotoMeta` (stb-sized
   non-JPEG stills, throws `InvalidInput`).
 - **Render pipeline** (`preview::render::{Raster,Service}`). Header-checked decodes against
-  `preview.max_render_pixels` and `http_preview_server.max_preview_size_mb`; TurboJPEG DCT-scaled decode, stb from
+  `preview.max_render_pixels` and `http_preview_server.max_preview_size`; TurboJPEG DCT-scaled decode, stb from
   memory otherwise; PDF pages behind one process-wide PDFium lock (`PdfiumLibrary` is the one init/teardown, held by
   `main` and test suites), rendered by PDFium straight into the packed RGB raster (24bpp + `FPDF_REVERSE_BYTE_ORDER`); output edges ≤ 2048, never upscaled. One decode
   per source generation and page at a time (single flight, shared by on-demand renders and thumbnail tasks); a decode
@@ -2577,6 +2577,13 @@ same defaults); gateway remote-cache buckets stay explicit `cache` + `keep_local
 - `mount`, `secrets` and `cloud` are never written. The settings JSON lacks them, `lockbox` and several `vaults.*`
   groups, so `ops::config` applies it **onto** the current configuration (never `Config(json)`, which resets them).
 - yaml-cpp: `a = b` on two `YAML::Node`s rewrites the node all copies of `a` share. Use `reset`.
+- **Sizes** count in 1000 (#674). `units/Size.hpp` is the only place that writes or reads one (`sizeText` for people, `exactSize`
+  for config.yaml, `parseSize`); `web/src/lib/size.ts` and Desktop's `VHCore/ByteSize.swift` follow the same rule with the same test
+  table. In config.yaml a size has a unit (`caching.max_size: 10GB`). Its earlier names (`<key>_mb`, `<key>_bytes`, the audit
+  log's `rotate_max_size` and `max_retained_logs_size`) are read for good and count in 1024: that is how existing limits keep their
+  bytes. Never read an old name in 1000. `File.cpp` renames the line when the value changes. On the wire the `_mb` fields stay for
+  older clients beside exact `_bytes` ones; a client that sends only the `_mb` means it (`Settings.cpp`, `sizeAsSent`). Formats and protocols
+  keep their powers of two (part sizes, chunks, S3's 5 MiB).
 
 ### Converter helpers (`core/tools`, `preview::derive`)
 
@@ -2644,7 +2651,7 @@ over ffmpeg-made fixtures; RAW helper over synthetic RW2 files built in the test
 - Lifecycle hooks (`preview/cache/Maintenance.hpp`): `applyConfig()` at boot (reader integrity/remote defaults,
   failure TTL); `sweepAtStartup()` after `initStorageEngines()` on every start (deletes legacy plaintext
   `<cacheRoot>/thumbnails`, orphan artifact dirs, temp files); `db::Janitor` runs `evictPeriodic()` every 15 min
-  (LRU to `caching.max_size_mb`, idle expiry `caching.thumbnails.expiry_days`) independent of its DB sweep cadence;
+  (LRU to `caching.max_size`, idle expiry `caching.thumbnails.expiry_days`) independent of its DB sweep cadence;
   a finished key rotation (`sync::Local::handleVaultKeyRotation`) calls `Store::purgeRetiredKeys`.
 - Tests: `test_preview_store.cpp`, `test_derive_queue.cpp` (DB-backed, fake helper symlinked under every helper
   name, `FAKE-META <report>` for the RAW helper's meta; real CAD helper when built), `test_preview_photo_meta.cpp`
@@ -2970,7 +2977,7 @@ stage "Copy And Delete")
   console routes (`/health/*`, `/cost#…`); counts carry `numeric_value`; money carries `numeric_value` + the ISO
   currency as `unit`, or `"unknown"`/null when not measured. `PriceBudgetDashboardStats.{current,projected}_monthly_spend`
   are null without a monthly window. A cache with no byte cap (the FS metadata cache) reports
-  `capacity_bytes`/`free_bytes` null; the preview cache reports `caching.max_size_mb` from boot. Cards carry at most
+  `capacity_bytes`/`free_bytes` null; the preview cache reports `caching.max_size` from boot. Cards carry at most
   `kDashboardOverviewMaxSeriesPerCard` (3) series of `kDashboardOverviewMaxPointsPerSeries` (64) points.
 - The backend owns severity, warning, and error truth. Never show fake integrity, recoverability, or latency badges; report
   unavailable values as `null` / `"not_available"`.

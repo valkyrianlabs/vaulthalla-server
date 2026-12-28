@@ -13,7 +13,7 @@ tags:
 Local vaults keep file bodies in Vaulthalla-managed local state on the host. They are the simplest vault type when the deployment does not need S3-compatible object storage.
 
 ```bash
-vh vault create docs --local --desc "Team documents" --quota 50G
+vh vault create docs --local --desc "Team documents" --quota 50GB
 ```
 
 :::toc[On this page]{depth="2" theme="compact"}
@@ -36,7 +36,7 @@ Use an [S3/R2 vault](/vaults/s3-r2-vaults) when object-storage durability, remot
 vh vault create docs \
   --local \
   --desc "Team documents" \
-  --quota 50G \
+  --quota 50GB \
   --on-sync-conflict keep_both
 ```
 
@@ -44,7 +44,7 @@ vh vault create docs \
 | Option | Type | Default | Summary |
 | --- | --- | --- | --- |
 | `--desc` | `text` | | Human-readable vault description. |
-| `--quota` | `size` | | Size limit such as `10G`, or `unlimited`. |
+| `--quota` | `size` | | Size limit such as `10GB`, or `unlimited`. |
 | `--interval` | `duration` | | Sync interval. |
 | `--owner` | `user` | | Create for a specific owner where permitted. |
 | `--on-sync-conflict` | `overwrite\|keep_both\|ask` | | Local conflict policy. |
@@ -52,7 +52,7 @@ vh vault create docs \
 ## Update
 
 ```bash
-vh vault update docs --quota 100G
+vh vault update docs --quota 100GB
 vh vault update docs --on-sync-conflict ask
 ```
 

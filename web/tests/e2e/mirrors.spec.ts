@@ -95,7 +95,7 @@ const offer = (over: Record<string, unknown> = {}) => ({
   name: 'Photos',
   description: 'Family photos',
   quota: 0,
-  size_bytes: 3 * 1024 ** 3,
+  size_bytes: 3e9,
   file_count: 1200,
   history: true,
   owner: { node: 'node-vps', id: 2, name: 'alice' },
@@ -150,8 +150,8 @@ const preview = (over: Record<string, unknown> = {}) => ({
   held_changes: 1,
   missing_count: 2,
   missing: [
-    { file_id: 1, uid: 'f1', path: '/video/raw-01.mov', size_bytes: 2 * 1024 ** 3, state: 'missing', last_error: null },
-    { file_id: 2, uid: 'f2', path: '/video/raw-02.mov', size_bytes: 1024 ** 3, state: 'failed', last_error: 'timeout' },
+    { file_id: 1, uid: 'f1', path: '/video/raw-01.mov', size_bytes: 2e9, state: 'missing', last_error: null },
+    { file_id: 2, uid: 'f2', path: '/video/raw-02.mov', size_bytes: 1e9, state: 'failed', last_error: 'timeout' },
   ],
   owner_id: 7,
   ...over,
@@ -631,7 +631,7 @@ test.describe.serial('mirrored vaults', () => {
   test('detach a copy: name and owner, the copy stays, progress, the files left out, another copy cancelled', async ({ page }) => {
     const job = (over: Record<string, unknown> = {}) => ({
       id: 1, source_vault_id: 5, vault_id: 30, name: 'Projects 2', owner_id: 7, state: 'running', entries_total: 400, entries_done: 120,
-      bytes_total: 4 * 1024 ** 3, bytes_done: 1024 ** 3, skipped_count: 0, skipped: [], error: null, requested_by: 7, cancel_requested: false,
+      bytes_total: 4e9, bytes_done: 1e9, skipped_count: 0, skipped: [], error: null, requested_by: 7, cancel_requested: false,
       attempts: 1, created_at: NOW, updated_at: NOW, finished_at: null, ...over,
     })
     let current: ReturnType<typeof job> | null = null
@@ -659,17 +659,17 @@ test.describe.serial('mirrored vaults', () => {
     await shoot(page, 'mirrors-copy-form')
     await dialog.getByTestId('mirror-copy-start').click()
     await expect(dialog.getByTestId('mirror-copy-state')).toHaveText('Writing the copy')
-    await expect(dialog.getByTestId('mirror-copy-progress')).toHaveText('120 of 400 entries · 1.00 GB of 4.00 GB')
+    await expect(dialog.getByTestId('mirror-copy-progress')).toHaveText('120 of 400 entries · 1 GB of 4 GB')
     await expect(dialog.getByRole('meter')).toHaveAttribute('aria-valuenow', '25')
     await shoot(page, 'mirrors-copy-running')
     expect(sent.find(f => f.command === 'mirror.detach.copy')?.payload).toEqual({ vault_id: 5, name: 'Projects 2', owner: null })
 
     // The poll brings the outcome: finished, with the files left out.
     current = job({
-      state: 'finished', entries_done: 400, bytes_done: 4 * 1024 ** 3, finished_at: NOW, skipped_count: 2,
+      state: 'finished', entries_done: 400, bytes_done: 4e9, finished_at: NOW, skipped_count: 2,
       skipped: [
-        { path: '/video/raw-01.mov', size_bytes: 2 * 1024 ** 3, reason: 'contents_missing' },
-        { path: '/video/raw-02.mov', size_bytes: 1024 ** 3, reason: 'contents_missing' },
+        { path: '/video/raw-01.mov', size_bytes: 2e9, reason: 'contents_missing' },
+        { path: '/video/raw-02.mov', size_bytes: 1e9, reason: 'contents_missing' },
       ],
     })
     await expect(dialog.getByTestId('mirror-copy-state')).toHaveText('Finished')

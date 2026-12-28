@@ -11,6 +11,7 @@
 #include "protocols/shell/util/runOp.hpp"
 #include "ops/Recovery.hpp"
 #include "ops/RecoveryJson.hpp"
+#include "units/Size.hpp"
 #include "CommandUsage.hpp"
 
 #include <nlohmann/json.hpp>
@@ -101,12 +102,8 @@ std::string vrDisclose(const CommandCall& call, const uint32_t vaultId, vrrec::U
 std::optional<uint64_t> vrSize(const CommandCall& call, const std::string& name) {
     const auto v = optVal(call, name);
     if (!v) return std::nullopt;
-    try {
-        if (v->empty()) throw std::invalid_argument("empty");
-        return static_cast<uint64_t>(parseSize(*v));
-    } catch (const std::exception&) {
-        throw ops::Invalid("--" + name + " must be a size such as 1073741824, 500M or 50G");
-    }
+    if (const auto size = units::parseSize(*v)) return size->bytes;
+    throw ops::Invalid("--" + name + " must be a size such as 500MB or 50GB");
 }
 
 // --keep-last / --max-age-days: a whole number, 0 = no limit (null).

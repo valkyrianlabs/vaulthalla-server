@@ -8,6 +8,7 @@ import { Button } from '@/components/ui/Button'
 import { Switch } from '@/components/ui/Choice'
 import { confirm } from '@/components/ui/Confirm'
 import { Field, Input, Label, Select } from '@/components/ui/Field'
+import { SizeInput } from '@/components/ui/SizeInput'
 import { InlineError } from '@/components/ui/State'
 import { Meter } from '@/components/ui/Stat'
 import { Spinner } from '@/components/ui/Spinner'
@@ -22,9 +23,7 @@ import { useUpstreamPerms } from '@/features/credentials/upstream/hooks'
 import type { VaultDetail } from '@/features/vaults/model'
 import { RECOVERY_CODES, type RecoveryMode, type RecoveryStatus } from '@/models/recovery'
 import {
-  bytesToGib,
   BulletList,
-  gibToBytes,
   moneyText,
   needsCode,
   Notice,
@@ -497,7 +496,7 @@ const ProviderSection = ({ status }: { status: RecoveryStatus }) => {
 
 const SnapshotSection = ({ vault, status }: { vault: VaultDetail; status: RecoveryStatus }) => {
   const id = useId()
-  const initial = bytesToGib(status.snapshot_quota_bytes)
+  const initial = status.snapshot_quota_bytes || null
   const [quota, setQuota] = useState(initial)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
@@ -507,7 +506,7 @@ const SnapshotSection = ({ vault, status }: { vault: VaultDetail; status: Recove
     setBusy(true)
     setError(null)
     try {
-      await sendRecoveryUpdate(vault.id, { snapshot_quota_bytes: gibToBytes(quota) })
+      await sendRecoveryUpdate(vault.id, { snapshot_quota_bytes: quota ?? 0 })
       notify.success('Snapshot quota saved')
     } catch (e) {
       setError(e)
@@ -533,16 +532,10 @@ const SnapshotSection = ({ vault, status }: { vault: VaultDetail; status: Recove
       : null}
       <div className="mt-3 flex flex-wrap items-end gap-2">
         <Field
-          label="Snapshot quota (GiB)"
+          label="Snapshot quota"
           htmlFor={`${id}-q`}
           hint="Empty: no snapshot quota (the vault quota still applies).">
-          <Input
-            id={`${id}-q`}
-            inputMode="decimal"
-            className="w-40"
-            value={quota}
-            onChange={e => setQuota(e.target.value)}
-          />
+          <SizeInput id={`${id}-q`} className="w-60" placeholder="No quota" value={quota} onChange={setQuota} />
         </Field>
         <Button size="sm" disabled={quota === initial} loading={busy} onClick={() => void save()} className="mb-6">
           Save
@@ -566,7 +559,7 @@ const LocalVersioningSection = ({ vault, status }: { vault: VaultDetail; status:
       enabled: lv.enabled,
       keep_last: lv.keep_last ? String(lv.keep_last) : '',
       max_age_days: lv.max_age_days ? String(lv.max_age_days) : '',
-      quota: bytesToGib(lv.quota_bytes),
+      quota: lv.quota_bytes || null,
     }),
     [lv.enabled, lv.keep_last, lv.max_age_days, lv.quota_bytes],
   )
@@ -587,7 +580,7 @@ const LocalVersioningSection = ({ vault, status }: { vault: VaultDetail; status:
     if (form.enabled !== init.enabled) patch.enabled = form.enabled
     if (form.keep_last !== init.keep_last) patch.keep_last = numOrNull(form.keep_last)
     if (form.max_age_days !== init.max_age_days) patch.max_age_days = numOrNull(form.max_age_days)
-    if (form.quota !== init.quota) patch.quota_bytes = gibToBytes(form.quota) || null
+    if (form.quota !== init.quota) patch.quota_bytes = form.quota || null
     setBusy(true)
     setError(null)
     try {
@@ -647,13 +640,8 @@ const LocalVersioningSection = ({ vault, status }: { vault: VaultDetail; status:
             onChange={e => setForm(f => ({ ...f, max_age_days: e.target.value }))}
           />
         </Field>
-        <Field label="Quota (GiB)" htmlFor={`${id}-q`} hint="Oldest removed first. Empty: no limit.">
-          <Input
-            id={`${id}-q`}
-            inputMode="decimal"
-            value={form.quota}
-            onChange={e => setForm(f => ({ ...f, quota: e.target.value }))}
-          />
+        <Field label="Quota" htmlFor={`${id}-q`} hint="Oldest removed first. Empty: no limit.">
+          <SizeInput id={`${id}-q`} value={form.quota} onChange={quota => setForm(f => ({ ...f, quota }))} />
         </Field>
       </div>
       <p className="text-fg-subtle tabular mt-2 text-xs">

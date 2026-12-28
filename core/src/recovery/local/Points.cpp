@@ -12,6 +12,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "units/Size.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -83,7 +84,7 @@ Retention versionRetention(const rq::GenerationRow& row, const rq::PolicyRow& po
         r.expires_at = row.created_at + static_cast<std::time_t>(*lv.max_age_days) * 86400;
     }
     if (r.policy.empty()) r.policy = "indefinite";
-    if (lv.quota_bytes) notes.push_back("oldest pruned first beyond " + std::to_string(*lv.quota_bytes) + " bytes");
+    if (lv.quota_bytes) notes.push_back("oldest pruned first beyond " + units::sizeText(*lv.quota_bytes));
     if (row.upstream_state == rq::UpstreamState::Pending) notes.emplace_back("never pruned while pending upstream");
     if (!notes.empty()) {
         std::string joined;

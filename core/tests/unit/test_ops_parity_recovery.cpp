@@ -173,10 +173,10 @@ TEST_F(RecoveryParityTest, LocalSettingsLeaveTheSameStateOnBothSurfaces) {
                   superUser), 0);
     (void)WsRec::vaultUpdate(json{{"vault_id", wsVault},
                                   {"mode", "local_snapshots"},
-                                  {"snapshot_quota_bytes", 50ull * 1024 * 1024},
+                                  {"snapshot_quota_bytes", 50'000'000},
                                   {"cost_alert_monthly", "12.50"},
                                   {"local_versioning", {{"enabled", true}, {"keep_last", 5}, {"max_age_days", 30},
-                                                        {"quota_bytes", 1024ull * 1024 * 1024}}}},
+                                                        {"quota_bytes", 1'000'000'000}}}},
                              ws(superUser));
     const auto viaCli = settings(cliVault);
     EXPECT_EQ(viaCli, settings(wsVault));
@@ -187,7 +187,7 @@ TEST_F(RecoveryParityTest, LocalSettingsLeaveTheSameStateOnBothSurfaces) {
     ASSERT_EQ(cli("vault recovery set " + std::to_string(cliVault) + " --keep-last 0", superUser), 0);
     (void)WsRec::vaultUpdate(json{{"vault_id", wsVault},
                                   {"local_versioning", {{"enabled", true}, {"keep_last", nullptr}, {"max_age_days", 30},
-                                                        {"quota_bytes", 1024ull * 1024 * 1024}}}},
+                                                        {"quota_bytes", 1'000'000'000}}}},
                              ws(superUser));
     EXPECT_EQ(settings(cliVault), settings(wsVault));
     EXPECT_TRUE(settings(cliVault).at("local_versioning").at("keep_last").is_null());

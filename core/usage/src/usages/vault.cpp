@@ -74,8 +74,8 @@ static const auto s3BudgetDeleteOpt = Optional::ManyToOne("s3_budget_delete",
                                                           "Maximum DELETE requests per S3 sync run; use 'unlimited' to clear.",
                                                           {"s3-budget-delete"}, "count");
 static const auto s3BudgetDownloadBytesOpt = Optional::ManyToOne("s3_budget_download_bytes",
-                                                                 "Maximum downloaded bytes per S3 sync run; use 'unlimited' to clear.",
-                                                                 {"s3-budget-download-bytes"}, "bytes");
+                                                                 "The most an S3 sync run may download, e.g. 10GB; use 'unlimited' to clear.",
+                                                                 {"s3-budget-download-bytes"}, "size");
 static const auto s3BudgetPresetOpt = Optional::Multi("s3_budget_preset",
                                                       "Apply an S3 budget preset. Individual budget flags override preset fields.",
                                                       {"s3-budget-preset", "budget-preset"},
@@ -93,9 +93,9 @@ static const auto descriptionOpt = Optional::ManyToOne("description", "Descripti
                                        .withGen("description", contract::gen::pattern("vault {a}{a}{a}{a}{a}"));
 
 static const auto quotaOpt = Optional::Multi(
-    "quota", "Storage quota (e.g. 10G, 500M). Use 'unlimited' to remove quota.", {"quota", "q"},
+    "quota", "Storage quota (e.g. 10GB, 500MB). Use 'unlimited' to remove quota.", {"quota", "q"},
     {"size", "unlimited"})
-                          .withGen("size", contract::gen::oneOf({"500M", "10G", "1T"}))
+                          .withGen("size", contract::gen::oneOf({"500MB", "10GB", "1TB"}))
                           .withGen("unlimited", contract::gen::constant("unlimited"));
 
 static const auto vaultType = Flag::WithAliases("type", "Type of vault to create", {"local", "s3"});
@@ -281,8 +281,8 @@ static std::shared_ptr<CommandUsage> create(const std::weak_ptr<CommandUsage>& p
     cmd->optional = {descriptionOpt, quotaOpt, intervalOpt,  owner};
     cmd->groups = {localVaultOpts, s3VaultOpts, s3ProvisionOpts};
     cmd->examples = {
-        {"vh vault create myvault --local --desc \"My Local Vault\" --quota 10G",
-         "Create a local vault with a 10GB quota."},
+        {"vh vault create myvault --local --desc \"My Local Vault\" --quota 10GB",
+         "Create a local vault with a 10 GB quota."},
         {"vh vault create s3vault --s3 --api-key myapikey --bucket mybucket", "Create an S3-backed vault."},
         {"vh vault create media --s3 --api-key aws-admin --bucket-mode create --generate-bucket --region us-east-2",
          "Create the vault on a new managed bucket with a generated name."},
@@ -308,15 +308,15 @@ static std::shared_ptr<CommandUsage> update(const std::weak_ptr<CommandUsage>& p
     cmd->optional_flags = {interactiveFlag};
     cmd->groups = {localVaultChangeOpts, s3VaultChangeOpts};
     cmd->examples = {
-        {"vh vault update 42 --desc \"Updated Description\" --quota 20G",
+        {"vh vault update 42 --desc \"Updated Description\" --quota 20GB",
          "Update the description and quota of the vault with ID 42."},
         {"vh vault update myvault --owner alice --api-key newkey --bucket newbucket --sync-strategy mirror "
          "--on-sync-conflict keep_remote",
          "Update multiple properties of the vault named 'myvault' owned by 'alice'."},
         {"vh vault update 42 --owner bob",
          "Give the vault with ID 42 to 'bob' (needs permission to create vaults for him)."},
-        {"vh vault update 42 --local-limit 700G",
-         "Free the least recently used files of S3 vault 42 from this server's disk while they take more than 700 GiB."},
+        {"vh vault update 42 --local-limit 700GB",
+         "Free the least recently used files of S3 vault 42 from this server's disk while they take more than 700 GB."},
         {"vh vault update 42 --storage-tier none",
          "Clear an S3 vault storage tier so the provider default is used."}
     };
@@ -1659,7 +1659,7 @@ static std::shared_ptr<CommandUsage> sync_outside_mine(const std::weak_ptr<Comma
     cmd->effect = CommandEffect::Write;
     cmd->description = "Bring back the last versions made through Vaulthalla. They are uploaded to the bucket again, and what the files "
                        "hold now goes to the trash. For all of an event, files that were saved here again since are left out. Asks "
-                       "first, with the provider's price, when it is 1 GiB or 1000 files and more. Exit status 1 when a file could "
+                       "first, with the provider's price, when it is 1 GB or 1000 files and more. Exit status 1 when a file could "
                        "not be brought back.";
     cmd->positionals = {outsideEventPos, outsideFilePos};
     cmd->optional_flags = {Flag::Alias("yes", "Don't ask: confirm the upload (for scripts)", "yes"), jsonFlag};
@@ -2229,9 +2229,9 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
 
     // ---- examples (unchanged) ----
     cmd->examples = {
-        {"vh vault create myvault --local --desc \"My Local Vault\" --quota 10G",
-         "Create a local vault with a 10GB quota."},
-        {"vh vault update 42 --desc \"Updated Description\" --quota 20G",
+        {"vh vault create myvault --local --desc \"My Local Vault\" --quota 10GB",
+         "Create a local vault with a 10 GB quota."},
+        {"vh vault update 42 --desc \"Updated Description\" --quota 20GB",
          "Update the description and quota of the vault with ID 42."},
         {"vh vault delete myvault --owner alice", "Delete the vault named 'myvault' owned by user 'alice'."},
         {"vh vault restore 42", "Restore the deleted vault with ID 42 while it is pending deletion."},

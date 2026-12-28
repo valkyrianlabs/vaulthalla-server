@@ -29,8 +29,8 @@ import {
 } from './model.ts'
 
 const NOW = 1_800_000_000
-const GB = 1024 ** 3
-const MB = 1024 ** 2
+const GB = 1e9
+const MB = 1e6
 const at = NOW * 1000
 
 const file = (over: Partial<SyncFile> = {}): SyncFile => ({
@@ -141,7 +141,7 @@ test('a slow end is explained, before and during it', () => {
   const alone = { files: 1, bytes: 47 * GB, seconds: 5000, bytes_per_second: 9 * MB }
   const slow = { low_seconds: 5000, high_seconds: 9000, alone }
   assert.equal(aloneText(pass()), null)
-  assert.match(aloneText(pass({ time_left: slow, waiting: tally(3, GB) })) ?? '', /goes alone, at about 9\.00 MB\/s, so the end is slower/)
+  assert.match(aloneText(pass({ time_left: slow, waiting: tally(3, GB) })) ?? '', /goes alone, at about 9 MB\/s, so the end is slower/)
   assert.match(aloneText(pass({ time_left: slow })) ?? '', /One file is left/)
 })
 

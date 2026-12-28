@@ -228,7 +228,7 @@ std::vector<WsCommandUsage> syncCommands() {
         .refusal_codes = outsideRefusals,
         .confirmations = {{.code = "outside_upload",
                            .accept_field = "confirm",
-                           .description = "Bringing the versions back sends 1 GiB or 1000 files and more to the bucket again. The message "
+                           .description = "Bringing the versions back sends 1 GB or 1000 files and more to the bucket again. The message "
                                           "has the amount and its list price."}},
         .client_timeout = 120s,
     });
