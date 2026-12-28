@@ -20,6 +20,7 @@
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -238,8 +239,8 @@ void addWarningsAndBlockers(LocalPlan& plan, const storage::Engine& engine) {
         plan.warnings.emplace_back("restored files are local writes: the next sync uploads each once");
     if (bytes > 0) {
         if (const auto free = trash::roomFor(engine, bytes); bytes > free)
-            plan.blockers.push_back("the restore writes " + std::to_string(bytes) + " bytes but the vault has " +
-                                    std::to_string(free) + " left in its quota");
+            plan.blockers.push_back("the restore writes " + units::sizeText(bytes) + ", but the vault has " +
+                                    units::sizeText(free) + " left in its quota");
     }
 }
 

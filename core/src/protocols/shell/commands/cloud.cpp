@@ -14,6 +14,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "runtime/Deps.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
 
@@ -403,19 +404,8 @@ storage::Channel storageChannel() {
     return AgentCallScope::active() ? storage::Channel::Agent : storage::Channel::Cli;
 }
 
-std::string bytesText(const uint64_t b) {
-    constexpr const char* units[] = {"B", "KB", "MB", "GB", "TB", "PB"};
-    double v = static_cast<double>(b);
-    int u = 0;
-    while (v >= 1000.0 && u < 5) {
-        v /= 1000.0;
-        ++u;
-    }
-    return u == 0 ? fmt::format("{} B", b) : fmt::format("{:.1f} {}", v, units[u]);
-}
-
 std::string storageVaultLine(const storage::VaultEntry& v) {
-    std::string out = fmt::format("  {:>4}  {:<24} {:<10} {}", v.vault_id, v.vault_name, bytesText(v.local_bytes), v.summary);
+    std::string out = fmt::format("  {:>4}  {:<24} {:<10} {}", v.vault_id, v.vault_name, units::sizeText(v.local_bytes), v.summary);
     if (v.retention_pending) out += "; retention pending";
     if (v.recovery == std::optional<std::string>("behind")) out += "; recovery enrollment behind";
     if (v.progress.is_object() && v.progress.contains("bytes_total") && v.progress["bytes_total"].get<uint64_t>() > 0)
@@ -450,8 +440,8 @@ std::string storageStatusText(const storage::Status& s) {
     if (s.storage_access) out += "Access        " + *s.storage_access + (s.cause ? " (" + *s.cause + ")" : "") + "\n";
     if (s.quota_bytes)
         out += fmt::format("Usage         {} of {}{} (the account's figure); {} held here in managed vaults\n",
-                           s.used_bytes ? bytesText(*s.used_bytes) : "?", bytesText(*s.quota_bytes),
-                           s.usage_day ? " as of " + *s.usage_day : "", bytesText(s.managed_local_bytes));
+                           s.used_bytes ? units::sizeText(*s.used_bytes) : "?", units::sizeText(*s.quota_bytes),
+                           s.usage_day ? " as of " + *s.usage_day : "", units::sizeText(s.managed_local_bytes));
     if (s.new_vaults_state == "on")
         out += "New vaults    managed (standing policy" +
                (s.new_vaults_policy ? fmt::format(" set by {} on {}, account key generation {}", s.new_vaults_policy->set_by,

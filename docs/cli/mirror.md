@@ -262,14 +262,14 @@ vh mirror retain-default vps --keep-removed on --days 60 --at-end discard
 
 ## `vh mirror versions`
 
-::usage[vh mirror versions <vault> <state> [--keep-last <n>] [--max-age-days <days>] [--quota-bytes <bytes>] [--json]]
+::usage[vh mirror versions <vault> <state> [--keep-last <n>] [--max-age-days <days>] [--quota <size>] [--json]]
 
 ::docs-table[vh mirror versions]{kind="options" from="cli:mirror versions" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--keep-last` |  | `n` |  | Versions kept per file. |
 | `--max-age-days` |  | `days` |  | Days a version is kept. |
-| `--quota-bytes` |  | `bytes` |  | Bytes the vault's versions may take. |
+| `--quota` | `--quota-bytes` | `size` |  | What the vault's versions may take, e.g. 20GB. |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 
 ## `vh mirror resync`

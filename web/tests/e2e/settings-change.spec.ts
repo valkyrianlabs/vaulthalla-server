@@ -141,7 +141,7 @@ test('Back is there from the second question on', async ({ page }) => {
 test('what goes for good is read before it is saved, and can’t be undone', async ({ page }) => {
   const { sent, saves } = await script(page)
   await page.goto(`${AT}?part=trash&vault=all&choice=hours_2`)
-  await expect(page.getByRole('note')).toContainText('3 files (12MB) have been in it for longer')
+  await expect(page.getByRole('note')).toContainText('3 files (12 MB) have been in it for longer')
   await expect(page.getByText('“Photos” has a time of its own and keeps it.')).toBeVisible()
   await option(page, 'Save').click()
   await expect(page.getByText('Saved.')).toBeVisible()

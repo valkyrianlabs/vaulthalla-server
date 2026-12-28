@@ -19,7 +19,7 @@ import { cn } from '@/util/cn'
 import { useCredentials, useUserNames, VAULT_CREATE } from '@/features/vaults/hooks'
 import type { VaultType } from '@/features/vaults/model'
 import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/vaults/syncPolicy'
-import { QuotaInput, quotaBytes, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
+import { QuotaInput, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName } from '@/features/vaults/fields'
 import { withEncryptionWaiver } from '@/features/vaults/waiver'
 import { UPSTREAM_ENCRYPTION_NEW, UPSTREAM_ENCRYPTION_OFF } from '@/features/vaults/encryptionCopy'
 import { useServerPolicy } from '@/lib/serverPolicy'
@@ -58,8 +58,7 @@ interface NewVaultValues {
   name: string
   description: string
   owner_id: string
-  quota_amount: string
-  quota_unit: QuotaUnit
+  quota: number | null
   slug: string
   fuse_name: string
   api_key_id: string
@@ -117,8 +116,7 @@ const NewVaultForm = () => {
       name: '',
       description: '',
       owner_id: '',
-      quota_amount: '',
-      quota_unit: 'GiB',
+      quota: null,
       slug: '',
       fuse_name: '',
       api_key_id: /^\d+$/.test(linkedKey) ? linkedKey : '',
@@ -187,7 +185,7 @@ const NewVaultForm = () => {
     const common = {
       name: values.name.trim(),
       ...(values.description.trim() ? { description: values.description.trim() } : {}),
-      ...(quotaBytes(values) > 0 ? { quota: quotaBytes(values) } : {}),
+      ...(values.quota ? { quota: values.quota } : {}),
       ...(values.owner_id ? { owner_id: Number(values.owner_id) } : {}),
       ...(values.slug.trim() ? { slug: values.slug.trim() } : {}),
       ...(values.fuse_name.trim() ? { fuse_name: values.fuse_name.trim() } : {}),
@@ -351,7 +349,7 @@ const NewVaultForm = () => {
             <Field label="Description" htmlFor={`${ids}-description`} className="sm:col-span-2">
               <Textarea id={`${ids}-description`} rows={2} {...register('description')} />
             </Field>
-            <Field label="Quota" htmlFor={`${ids}-quota`} hint="Empty means no quota." error={errors.quota_amount?.message}>
+            <Field label="Quota" htmlFor={`${ids}-quota`} hint="Empty means no quota.">
               <QuotaInput id={`${ids}-quota`} />
             </Field>
             {isAdmin && users.length ? (

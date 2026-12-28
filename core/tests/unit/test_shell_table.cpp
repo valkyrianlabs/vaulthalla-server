@@ -134,7 +134,7 @@ TEST(ShellTable, LongMultiByteNamesStayValidAndAligned) {
                          {.header = "SIZE", .align = Align::Right},
                          {.header = "NAME", .ellipsize_middle = ellipsize}},
                         term);
-            for (const auto& name : kNames) table.add_row({"file", "12.3 KiB", name});
+            for (const auto& name : kNames) table.add_row({"file", "12.3 kB", name});
             const auto out = table.render();
             ASSERT_TRUE(validUtf8(out)) << out;
 
@@ -146,7 +146,7 @@ TEST(ShellTable, LongMultiByteNamesStayValidAndAligned) {
             }
             for (std::size_t i = 0; i < kNames.size(); ++i) {
                 const auto& line = ls[i + 2];
-                ASSERT_TRUE(line.starts_with("  file  12.3 KiB  ")) << line;
+                ASSERT_TRUE(line.starts_with("  file  12.3 kB  ")) << line;
                 if (text::width(kNames[i]) <= static_cast<std::size_t>(term) - 18) {
                     EXPECT_TRUE(line.contains(kNames[i])) << line;
                 } else if (ellipsize) {
@@ -157,12 +157,12 @@ TEST(ShellTable, LongMultiByteNamesStayValidAndAligned) {
 
     // A column after a clamped NAME starts at the same column on every row.
     Table table({{.header = "NAME", .max = 30, .ellipsize_middle = true}, {.header = "SIZE", .align = Align::Right}});
-    for (const auto& name : kNames) table.add_row({name, "12.3 KiB"});
+    for (const auto& name : kNames) table.add_row({name, "12.3 kB"});
     const auto out = table.render();
     ASSERT_TRUE(validUtf8(out)) << out;
     for (const auto& line : tableLines(out)) {
-        EXPECT_EQ(text::width(line), 2u + 30 + 2 + 8) << "misaligned row:\n" << out;
-        EXPECT_TRUE(line.ends_with("    SIZE") || line.ends_with("--------") || line.ends_with("  12.3 KiB")) << line;
+        EXPECT_EQ(text::width(line), 2u + 30 + 2 + 7) << "misaligned row:\n" << out;
+        EXPECT_TRUE(line.ends_with("    SIZE") || line.ends_with("  -------") || line.ends_with("  12.3 kB")) << line;
     }
 }
 

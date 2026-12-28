@@ -47,7 +47,7 @@ const guideServer = (over: Partial<Guide> = {}) => {
         return { data: state() }
       case 'setup.guide.answer':
         if (p.question === 'trash' && p.choice === 'hours_2' && !p.confirm)
-          return { error: 'Files will stay in the trash for 2 hours instead of 24 hours. 3 files (12MB) have been in it for longer, and go with the next sync.',
+          return { error: 'Files will stay in the trash for 2 hours instead of 24 hours. 3 files (12 MB) have been in it for longer, and go with the next sync.',
             code: 'trash_keep_less' }
         set(questions.find(q => q.id === p.question)!, String(p.choice), p.value as string | undefined)
         if (guide.status !== 'finished') guide.status = 'started'
@@ -112,7 +112,7 @@ test('a shorter time in the trash says what goes, and is saved only after a yes'
   await page.getByText('2 hours', { exact: true }).click()
   await next(page)
   const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
-  await expect(dialog).toContainText('3 files (12MB) have been in it for longer')
+  await expect(dialog).toContainText('3 files (12 MB) have been in it for longer')
   await dialog.getByRole('button', { name: 'Cancel' }).click()
   await expect(title(page)).toHaveText('How long should deleted files be kept?')
   await next(page)
@@ -137,10 +137,10 @@ test('recommended settings fill in the rest and leave the keys open', async ({ p
 
 test('a value the guide doesn’t offer stays when going on', async ({ page }) => {
   const { answers } = await start(page, {}, true, q => {
-    if (q.id === 'previews') Object.assign(q, { current: '', preselected: '', answer: '5000 MB', answered: true })
+    if (q.id === 'previews') Object.assign(q, { current: '', preselected: '', answer: '10.7 GB', answered: true })
   })
   await page.goto('/setup?at=previews')
-  await expect(page.getByText('Set now: 5000 MB')).toBeVisible()
+  await expect(page.getByText('Set now: 10.7 GB')).toBeVisible()
   await next(page)
   await expect(title(page)).toHaveText('How long should the history be kept?')
   expect(answers()).toHaveLength(0)

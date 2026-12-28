@@ -126,7 +126,7 @@ TEST_F(SetupGuideDb, AnswersAreSavedOneByOneAndThePlaceIsKept) {
     EXPECT_EQ(status(other), json({{"status", "later"}, {"question", "links"}}));
     ASSERT_TRUE(run(other, [&] { return h::SetupGuide::update({{"status", "finished"}}, other); }).ok);
     ASSERT_TRUE(reply(other, "previews", "gb_2").ok);
-    EXPECT_EQ(onDisk().caching.max_size_mb, 2048u);
+    EXPECT_EQ(onDisk().caching.max_size_bytes, 2 * units::kGB);
     EXPECT_EQ(status(other).at("status"), "finished") << "changing an answer later doesn't start it over";
 }
 

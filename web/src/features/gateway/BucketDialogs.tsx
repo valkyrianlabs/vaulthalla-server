@@ -7,8 +7,7 @@ import { Button } from '@/components/ui/Button'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
-import { formatBytes } from '@/lib/format'
-import { ScaledInput, BYTE_UNITS } from '@/features/settings/controls'
+import { SizeInput } from '@/components/ui/SizeInput'
 import { useCredentialList } from '@/features/credentials/useCredentials'
 import { BUCKET_MODES, bucketNameProblem } from '@/features/gateway/model'
 import { refreshBuckets, useVaultOptions } from '@/features/gateway/queries'
@@ -188,8 +187,8 @@ const LocalDialog = ({ onClose }: { onClose: () => void }) => {
             autoComplete="off"
           />
         </Field>
-        <Field label="Quota" htmlFor="gw-local-quota" hint={quota ? formatBytes(quota) : 'Empty: no quota.'}>
-          <ScaledInput id="gw-local-quota" value={quota} onChange={setQuota} units={BYTE_UNITS} />
+        <Field label="Quota" htmlFor="gw-local-quota" hint="Empty: no quota.">
+          <SizeInput id="gw-local-quota" value={quota} onChange={setQuota} />
         </Field>
         <InlineError error={error} />
       </form>

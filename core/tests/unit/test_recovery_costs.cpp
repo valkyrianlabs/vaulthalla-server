@@ -95,10 +95,10 @@ TEST(RecoveryCostCatalog, LoadsTheSignedFixtureThroughTheRealStore) {
 }
 
 // Hand-computed: 10 days of 1 GB/day overwritten (10 objects/day, 24 manifest publishes/day), 1000 current objects
-// (manifest ≈ 256000 bytes), S3 Standard us-east-2 at 0.023 USD per GB-month, retention 30 days:
+// (manifest ≈ 256000 bytes), S3 Standard us-east-2 at 0.023 USD per GB-month, retention 30 days. S3's GB is 2^30 bytes (#674):
 //   versions  1e9 B/day × 30 d                  = 30 000 000 000 B
 //   manifest  24/day × 256 000 B × 2 d          =     12 288 000 B
-//   monthly   30 012 288 000 B × 0.023 / 1e9    = 0.690282624 USD → "0.69028262"
+//   monthly   30 012 288 000 B × 0.023 / 2^30   = 0.642875790… USD → "0.64287579"
 TEST(RecoveryCostModel, GoldenFiguresForAMeasuredStandardBucket) {
     auto in = baseInputs();
     in.catalog = profileFor("aws-s3", "us-east-2", "standard");
@@ -116,25 +116,25 @@ TEST(RecoveryCostModel, GoldenFiguresForAMeasuredStandardBucket) {
     EXPECT_EQ(r.observation.overwritten_bytes_per_day, "1000000000");
     EXPECT_EQ(r.pre_activation_monthly.basis, "observed");
     ASSERT_TRUE(r.pre_activation_monthly.expected);
-    EXPECT_EQ(r.pre_activation_monthly.expected->amount, "0.69028262");
+    EXPECT_EQ(r.pre_activation_monthly.expected->amount, "0.64287579");
     EXPECT_FALSE(r.pre_activation_monthly.low) << "enough days measured: one figure, no range";
-    EXPECT_EQ(r.projected_monthly.expected->amount, "0.69028262");
-    EXPECT_EQ(r.current.monthly_storage->amount, "2.30000000");
+    EXPECT_EQ(r.projected_monthly.expected->amount, "0.64287579");
+    EXPECT_EQ(r.current.monthly_storage->amount, "2.14204192");
 
     // 90 d: 90e9 + 12 288 000 B; 365 d and indefinite (12 months = 365 days): 365e9 + 12 288 000 B.
-    EXPECT_EQ(scenario(r, "30d").monthly_cost.expected->amount, "0.69028262");
+    EXPECT_EQ(scenario(r, "30d").monthly_cost.expected->amount, "0.64287579");
     EXPECT_EQ(scenario(r, "30d").steady_noncurrent_bytes, 30'000'000'000ull);
-    EXPECT_EQ(scenario(r, "90d").monthly_cost.expected->amount, "2.07028262");
-    EXPECT_EQ(scenario(r, "365d").monthly_cost.expected->amount, "8.39528262");
-    EXPECT_EQ(scenario(r, "indefinite").monthly_cost.expected->amount, "8.39528262");
+    EXPECT_EQ(scenario(r, "90d").monthly_cost.expected->amount, "1.92810094");
+    EXPECT_EQ(scenario(r, "365d").monthly_cost.expected->amount, "7.81871623");
+    EXPECT_EQ(scenario(r, "indefinite").monthly_cost.expected->amount, "7.81871623");
     EXPECT_EQ(scenario(r, "indefinite").steady_noncurrent_bytes, 365'000'000'000ull);
 
     ASSERT_EQ(r.accumulation.size(), 12u);
     EXPECT_EQ(r.accumulation.front().noncurrent_bytes, 30'000'000'000ull) << "month 1 (30.4 d) is past the 30 d retention";
-    EXPECT_EQ(r.accumulation.back().monthly_cost.expected->amount, "0.69028262");
+    EXPECT_EQ(r.accumulation.back().monthly_cost.expected->amount, "0.64287579");
 
-    // Restore by transfer: 0.09 egress + 0.0004/1000 GET + 0.005/1000 PUT; by copy: 0.005/1000 COPY + 0.0004/1000 HEAD.
-    EXPECT_EQ(r.recovery_per_gb.expected->amount, "0.09000540");
+    // For 1e9 bytes. Restore by transfer: 0.09 × 1e9 / 2^30 egress + 0.0004/1000 GET + 0.005/1000 PUT; by copy: 0.005/1000 COPY + 0.0004/1000 HEAD.
+    EXPECT_EQ(r.recovery_per_gb.expected->amount, "0.08382443");
     EXPECT_EQ(r.recovery_per_object.expected->amount, "0.00000540");
 
     EXPECT_FALSE(r.current_month_to_date.expected) << "versioning isn't active yet";
@@ -158,9 +158,9 @@ TEST(RecoveryCostModel, FewDaysGiveALowConfidenceRange) {
     const auto& f = r.pre_activation_monthly;
     ASSERT_TRUE(f.expected && f.low && f.high);
     // expected 2e9 B/day, low 1e9, high 3e9 (manifest 12 288 000 B each).
-    EXPECT_EQ(f.expected->amount, "1.38028262");
-    EXPECT_EQ(f.low->amount, "0.69028262");
-    EXPECT_EQ(f.high->amount, "2.07028262");
+    EXPECT_EQ(f.expected->amount, "1.28548837");
+    EXPECT_EQ(f.low->amount, "0.64287579");
+    EXPECT_EQ(f.high->amount, "1.92810094");
 }
 
 TEST(RecoveryCostModel, NoMeasurementsGiveLabelledIllustrativeScenarios) {
@@ -265,7 +265,7 @@ TEST(RecoveryCostModel, AnUnverifiedCatalogIsFlagged) {
 // Standard-IA bills 30 days at least: a 7-day retention costs what a 30-day one does (more stored history isn't
 // kept, but the early expiration still bills the remaining days).
 //   versions 1e9 B/day × 30 d = 30e9 B; manifest 24/day × 256 000 B × 30 d = 184 320 000 B
-//   (30e9 + 184 320 000) × 0.0125 / 1e9 = 0.377304 USD
+//   (30e9 + 184 320 000) × 0.0125 / 2^30 = 0.351391732… USD
 TEST(RecoveryCostModel, InfrequentAccessMinimumDurationBillsShortRetentions) {
     auto in = baseInputs();
     in.storage_class = "standard-ia";
@@ -276,15 +276,15 @@ TEST(RecoveryCostModel, InfrequentAccessMinimumDurationBillsShortRetentions) {
     in.retention = ProviderRetention{.indefinite = false, .days = 30};
     const auto month = cost::estimate(in);
     ASSERT_TRUE(week.priced && month.priced);
-    EXPECT_EQ(week.pre_activation_monthly.expected->amount, "0.37730400");
-    EXPECT_EQ(month.pre_activation_monthly.expected->amount, "0.37730400");
+    EXPECT_EQ(week.pre_activation_monthly.expected->amount, "0.35139173");
+    EXPECT_EQ(month.pre_activation_monthly.expected->amount, "0.35139173");
     EXPECT_EQ(week.accumulation.front().noncurrent_bytes, 7'000'000'000ull) << "only a week of history is kept";
     EXPECT_TRUE(std::ranges::any_of(week.assumptions, [](const auto& a) {
         return a.kind == "provider_rule" && a.text.find("30 days") != std::string::npos;
     }));
     // A 7-day scenario isn't listed, but the 30d one notes the minimum size; recovery adds IA retrieval per GB.
-    EXPECT_TRUE(std::ranges::any_of(scenario(month, "30d").notes, [](const auto& n) { return n.find("131072") != std::string::npos; }));
-    EXPECT_EQ(month.recovery_per_gb.expected->amount, "0.10001100");   // 0.09 + 0.01 + 0.001/1000 + 0.01/1000
+    EXPECT_TRUE(std::ranges::any_of(scenario(month, "30d").notes, [](const auto& n) { return n.find("at least 131 kB") != std::string::npos; }));
+    EXPECT_EQ(month.recovery_per_gb.expected->amount, "0.09314326");   // (0.09 + 0.01) × 1e9 / 2^30 + 0.001/1000 + 0.01/1000
 }
 
 TEST(RecoveryCostModel, MonthToDateComesFromNoncurrentByteHours) {
@@ -296,14 +296,14 @@ TEST(RecoveryCostModel, MonthToDateComesFromNoncurrentByteHours) {
     in.enabled_by_vaulthalla = true;
     in.history.versions = 3;
     in.history.bytes = 1'000'000'000ull;
-    in.month_to_date_byte_hours = "730000000000";   // 1 GB for a whole billing month
+    in.month_to_date_byte_hours = "730000000000";   // 1e9 bytes for a whole billing month
     in.active = true;
     const auto r = cost::estimate(in);
     EXPECT_EQ(r.phase, "active");
     ASSERT_TRUE(r.current_month_to_date.expected);
-    EXPECT_EQ(r.current_month_to_date.expected->amount, "0.02300000");
+    EXPECT_EQ(r.current_month_to_date.expected->amount, "0.02142042");
     ASSERT_TRUE(r.current_month_projected.expected);
-    EXPECT_GT(std::stod(r.current_month_projected.expected->amount), 0.023) << "the rest of the month adds to it";
+    EXPECT_GT(std::stod(r.current_month_projected.expected->amount), 0.02142042) << "the rest of the month adds to it";
 }
 
 TEST(RecoveryCostModel, AlertComparesTheProjectedSurcharge) {
@@ -324,7 +324,7 @@ TEST(RecoveryCostModel, ForeignShorterRuleCapsTheRetention) {
     in.retention = ProviderRetention{.indefinite = false, .days = 90};
     in.foreign_noncurrent_days = 30;
     const auto r = cost::estimate(in);
-    EXPECT_EQ(r.pre_activation_monthly.expected->amount, "0.69028262") << "another app's 30-day rule wins";
+    EXPECT_EQ(r.pre_activation_monthly.expected->amount, "0.64287579") << "another app's 30-day rule wins";
     EXPECT_FALSE(scenario(r, "90d").notes.empty());
 }
 

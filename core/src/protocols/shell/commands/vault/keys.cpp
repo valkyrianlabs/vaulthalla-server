@@ -12,8 +12,8 @@
 #include "ops/Vaults.hpp"
 #include "ops/RecoveryRecipients.hpp"
 #include "ops/VaultKeys.hpp"
+#include "units/Size.hpp"
 #include "vault/RecoveryEnvelopes.hpp"
-#include "fs/ops/file.hpp"
 #include "vault/RemoteAttach.hpp"
 #include "vault/RemoteFill.hpp"
 #include "storage/CloudEngine.hpp"
@@ -351,7 +351,7 @@ static CommandResult handle_inspect_vault_key(const CommandCall& call) {
 static std::string rotation_estimate_text(const ::vh::vault::remotes::RotationEstimate& e) {
     using Part = ::vh::vault::remotes::RotationEstimate::Part;
     const auto counted = [](const Part& p) {
-        return fmt::format("{} file(s) ({})", p.files, ::vh::fs::ops::bytesToSize(p.bytes));
+        return fmt::format("{} file(s) ({})", p.files, ::vh::units::sizeText(p.bytes));
     };
     const auto priced = [&](const Part& p) {
         return p.cost ? fmt::format("; about {} {}", *p.cost, e.currency) : std::string("; not priced");
@@ -362,7 +362,7 @@ static std::string rotation_estimate_text(const ::vh::vault::remotes::RotationEs
                            priced(b.upload));
         if (b.download.files)
             out += fmt::format("    download:    {} download(s) ({}) of files not on this server's disk, which its provider bills{}\n",
-                               b.download.files, ::vh::fs::ops::bytesToSize(b.download.bytes), priced(b.download));
+                               b.download.files, ::vh::units::sizeText(b.download.bytes), priced(b.download));
         if (b.archived.files) out += fmt::format("    archived:    {} are replaced by new objects\n", counted(b.archived));
         for (const auto& early : b.early)
             out += fmt::format("    early:       {} in {}: objects replaced before {} days are billed for the rest of them\n",

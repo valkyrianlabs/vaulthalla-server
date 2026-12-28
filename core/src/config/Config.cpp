@@ -5,6 +5,7 @@
 #include <vl/webauthn/RelyingParty.hpp>
 #include "peer/PackageLane.hpp"
 #include "platform/Mount.hpp"
+#include "units/Size.hpp"
 
 #include <cstdlib>
 #include <algorithm>
@@ -26,6 +27,20 @@ Config& Config::operator=(Config&&) noexcept = default;
     template<typename T>
     T getOrDefault(const YAML::Node &node, const std::string &key, const T &def) {
         return node[key] ? node[key].as<T>() : def;
+    }
+
+    namespace {
+    // A size in the settings document: `<key>_bytes`. `<key>_mb` (units of 1024 * 1024, rounded down) and `<key>` as text are
+    // for clients that know no other.
+    uint64_t sizeOf(const nlohmann::json& j, const std::string& key, const uint64_t now) {
+        if (const auto it = j.find(key + "_bytes"); it != j.end()) return it->get<uint64_t>();
+        if (const auto it = j.find(key + "_mb"); it != j.end()) {
+            const auto mb = it->get<uint64_t>();
+            return mb == now / units::kMiB ? now : mb * units::kMiB;
+        }
+        if (const auto it = j.find(key); it != j.end()) return sizeSetting(key, it->get<std::string>());
+        return now;
+    }
     }
 
     std::string emailProviderKindToString(const EmailProviderKind kind) {
@@ -475,13 +490,14 @@ Config& Config::operator=(Config&&) noexcept = default;
 
     void to_json(nlohmann::json &j, const S3GatewayMultipartConfig &c) {
         j = {
-            {"min_part_size_mb", c.min_part_size_mb},
+            {"min_part_size_mb", c.min_part_size_bytes / units::kMiB},
+            {"min_part_size_bytes", c.min_part_size_bytes},
             {"abort_after_days", c.abort_after_days}
         };
     }
 
     void from_json(const nlohmann::json &j, S3GatewayMultipartConfig &c) {
-        c.min_part_size_mb = std::max(5u, j.value("min_part_size_mb", 5u));
+        c.min_part_size_bytes = std::max(kSmallestPart, sizeOf(j, "min_part_size", c.min_part_size_bytes));
         c.abort_after_days = std::max(1u, j.value("abort_after_days", 7u));
     }
 
@@ -533,12 +549,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         c.host = j.value("host", "127.0.0.1");
         c.port = j.value("port", static_cast<uint16_t>(39000));
         c.max_connections = j.value("max_connections", 1024u);
-        if (j.contains("max_body_size_bytes"))
-            c.max_body_size_bytes = j.at("max_body_size_bytes").get<uintmax_t>();
-        else if (j.contains("max_body_size_mb"))
-            c.max_body_size_bytes = j.at("max_body_size_mb").get<uintmax_t>() * 1024ull * 1024ull;
-        else
-            c.max_body_size_bytes = 5ull * 1024ull * 1024ull * 1024ull;
+        c.max_body_size_bytes = sizeOf(j, "max_body_size", c.max_body_size_bytes);
         c.require_sigv4 = j.value("require_sigv4", true);
         c.allow_path_style = j.value("allow_path_style", true);
         c.allow_virtual_hosted_style = j.value("allow_virtual_hosted_style", true);
@@ -632,13 +643,14 @@ Config& Config::operator=(Config&&) noexcept = default;
     void to_json(nlohmann::json &j, const CachingConfig &c) {
         j = {
             {"thumbnails", c.thumbnails},
-            {"max_size_mb", c.max_size_mb}
+            {"max_size_mb", c.max_size_bytes / units::kMiB},
+            {"max_size_bytes", c.max_size_bytes}
         };
     }
 
     void from_json(const nlohmann::json &j, CachingConfig &c) {
         j.at("thumbnails").get_to(c.thumbnails);
-        c.max_size_mb = j.value("max_size_mb", 10240);
+        c.max_size_bytes = sizeOf(j, "max_size", c.max_size_bytes);
     }
 
     namespace {
@@ -761,10 +773,12 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"helper_dir", c.helper_dir.string()},
             {"max_concurrency", c.max_concurrency},
             {"max_queue", c.max_queue},
-            {"max_ram_mb", c.max_ram_mb},
+            {"max_ram_mb", c.max_ram_bytes / units::kMiB},
+            {"max_ram_bytes", c.max_ram_bytes},
             {"max_cpu_seconds", c.max_cpu_seconds},
             {"wall_timeout_seconds", c.wall_timeout_seconds},
-            {"max_output_mb", c.max_output_mb},
+            {"max_output_mb", c.max_output_bytes / units::kMiB},
+            {"max_output_bytes", c.max_output_bytes},
             {"failure_ttl_hours", c.failure_ttl_hours}
         };
     }
@@ -773,10 +787,10 @@ Config& Config::operator=(Config&&) noexcept = default;
         c.helper_dir = j.value("helper_dir", c.helper_dir.string());
         c.max_concurrency = j.value("max_concurrency", c.max_concurrency);
         c.max_queue = j.value("max_queue", c.max_queue);
-        c.max_ram_mb = j.value("max_ram_mb", c.max_ram_mb);
+        c.max_ram_bytes = sizeOf(j, "max_ram", c.max_ram_bytes);
         c.max_cpu_seconds = j.value("max_cpu_seconds", c.max_cpu_seconds);
         c.wall_timeout_seconds = j.value("wall_timeout_seconds", c.wall_timeout_seconds);
-        c.max_output_mb = j.value("max_output_mb", c.max_output_mb);
+        c.max_output_bytes = sizeOf(j, "max_output", c.max_output_bytes);
         c.failure_ttl_hours = j.value("failure_ttl_hours", c.failure_ttl_hours);
     }
 
@@ -1326,20 +1340,22 @@ Config& Config::operator=(Config&&) noexcept = default;
     void to_json(nlohmann::json &j, const AuditLogConfig &c) {
         j = {
             {"retention_days", c.retention_days.count()},
-            {"rotate_max_size", bytesToMbOrGbStr(c.rotate_max_size)},
+            {"rotate_max_size", units::exactSize(c.rotate_size_bytes)},
+            {"rotate_max_size_bytes", c.rotate_size_bytes},
             {"rotate_interval", hoursToDayOrHourStr(c.rotate_interval)},
             {"compression", compressionToString(c.compression)},
-            {"max_retained_logs_size", bytesToMbOrGbStr(c.max_retained_logs_size)},
+            {"max_retained_logs_size", units::exactSize(c.max_total_size_bytes)},
+            {"max_retained_logs_size_bytes", c.max_total_size_bytes},
             {"strict_retention", c.strict_retention}
         };
     }
 
     void from_json(const nlohmann::json &j, AuditLogConfig &c) {
         c.retention_days = std::chrono::days(j.value("retention_days", 30));
-        c.rotate_max_size = parseMbOrGbToByte(j.value("rotate_max_size", "50MB"));
+        c.rotate_size_bytes = sizeOf(j, "rotate_max_size", c.rotate_size_bytes);
         c.rotate_interval = parseHoursFromDayOrHour(j.value("rotate_interval", "24h"));
         c.compression = parseCompression(j.value("compression", "zstd"));
-        c.max_retained_logs_size = parseMbOrGbToByte(j.value("max_retained_logs_size", "1GB"));
+        c.max_total_size_bytes = sizeOf(j, "max_retained_logs_size", c.max_total_size_bytes);
         c.strict_retention = j.value("strict_retention", false);
     }
 
@@ -1435,7 +1451,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     uint64_t DiskConfig::keptOf(const uint64_t capacity) const {
-        const auto kept = keep_free ? keep_free->of(capacity) : std::min<uint64_t>(5ULL << 30, capacity / 20);
+        const auto kept = keep_free ? keep_free->of(capacity) : std::min<uint64_t>(5 * units::kGB, capacity / 20);
         return std::min(kept, capacity / 2);
     }
 
@@ -1468,7 +1484,7 @@ Config& Config::operator=(Config&&) noexcept = default;
         need(c.part_min_bytes >= 1, "part_min_bytes must be at least 1");
         need(c.part_min_bytes <= c.part_default_bytes, "part_min_bytes must not exceed part_default_bytes");
         need(c.part_default_bytes <= c.max_part_bytes, "part_default_bytes must not exceed max_part_bytes");
-        need(c.max_part_bytes <= kMaxPart, "max_part_bytes must not exceed 4 GiB (4294967296)");
+        need(c.max_part_bytes <= kMaxPart, "max_part_bytes must not exceed 4294967296 (4.29 GB)");
         need(c.http.max_part_bytes <= c.max_part_bytes, "http.max_part_bytes must not exceed max_part_bytes");
         need(c.part_min_bytes <= c.http.max_part_bytes, "part_min_bytes must not exceed http.max_part_bytes");
         need(c.max_parts_in_flight >= 1 && c.max_parts_in_flight <= 16, "max_parts_in_flight must be 1 to 16");

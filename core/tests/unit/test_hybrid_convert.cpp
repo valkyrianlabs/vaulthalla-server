@@ -120,7 +120,7 @@ TEST_F(HybridConvertTest, ACacheIsShownEntryByEntryAndConvertedAsChosen) {
     EXPECT_FALSE(entryOf(review, "/top.txt").at("folder").get<bool>());
     EXPECT_EQ(review.at("settings"), json::array({{{"path", "/mixed/2.txt"}, {"keep", true}}, {{"path", "/photos/raw"}, {"keep", false}}}))
         << "the setting of /photos is what storing it on disk is";
-    EXPECT_EQ(review.at("limit_bytes"), 5ull * 1024 * 1024 * 1024);
+    EXPECT_EQ(review.at("limit_bytes"), 5'000'000'000ull);
 
     const auto [code, text] = cli("vault sync set " + f.id() + " --sync-strategy hybrid");
     EXPECT_NE(code, 0) << "there is something to look at first";
@@ -219,7 +219,7 @@ TEST_F(HybridConvertTest, AChangeThatBreaksOffChangesNothing) {
     ASSERT_EQ(now.size(), was.size());
     EXPECT_EQ(now.front().path, was.front().path);
     EXPECT_EQ(now.front().setting, was.front().setting);
-    EXPECT_EQ(Settings::limit(f.vault), 5ull * 1024 * 1024 * 1024);
+    EXPECT_EQ(Settings::limit(f.vault), 5'000'000'000ull);
 
     (void)convert(f, reviewOf(f).at("plan"), {{{"path", "/e"}, {"store", "cloud"}}});
     const auto back = std::make_shared<sync::model::RemotePolicy>(*stored(f));

@@ -45,7 +45,7 @@ s3_gateway:
   host: 127.0.0.1
   port: 39000
   max_connections: 1024
-  max_body_size_mb: 5120
+  max_body_size: 5GiB
   require_sigv4: true
   allow_path_style: true
   allow_virtual_hosted_style: true
@@ -54,7 +54,7 @@ s3_gateway:
   default_upstream_profile: ""
   reapply_upstream_profile_changes: true
   multipart:
-    min_part_size_mb: 5
+    min_part_size: 5MiB
     abort_after_days: 7
   synthetic_local_request_cost_usd:
     list: "0.00000001"

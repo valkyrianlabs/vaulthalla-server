@@ -287,7 +287,7 @@ std::shared_ptr<CommandUsage> bucket(const std::weak_ptr<CommandUsage>& parent) 
         Optional::ManyToOne("quota", "Vault quota size", {"quota"}, "size")
     };
     createLocal->description = "Create a local encrypted vault and bind it as a bucket of this name.";
-    createLocal->examples = {{"vh s3-gateway bucket create-local archive --quota 500G", "Create and bind a local encrypted bucket."}};
+    createLocal->examples = {{"vh s3-gateway bucket create-local archive --quota 500GB", "Create and bind a local encrypted bucket."}};
 
     auto createRemoteCache = build(cmd->weak_from_this());
     createRemoteCache->aliases = {"create-remote-cache"};

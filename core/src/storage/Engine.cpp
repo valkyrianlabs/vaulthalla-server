@@ -256,7 +256,7 @@ namespace vh::storage {
     // and the cache (#161: every vault used to report, and be quota-checked against, the sum of all of them).
     uintmax_t Engine::getVaultSize() const { return getDirectorySize(paths->backingVaultRoot); }
     // Derived preview artifacts (<cacheRoot>/derived) are disposable, non-authoritative and bounded globally by
-    // caching.max_size_mb, so they are not charged to the vault's quota.
+    // caching.max_size, so they are not charged to the vault's quota.
     uintmax_t Engine::getCacheSize() const {
         const auto total = getDirectorySize(paths->cacheRoot);
         const auto derived = getDirectorySize(paths->cacheRoot / "derived");

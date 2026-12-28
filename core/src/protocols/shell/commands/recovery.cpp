@@ -19,6 +19,7 @@
 #include "ops/Recovery.hpp"
 #include "ops/RecoveryJson.hpp"
 #include "runtime/Deps.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "vault/model/Vault.hpp"
 #include "CommandUsage.hpp"
@@ -49,7 +50,7 @@ std::string rcWhen(const std::time_t t) { return t ? db::encoding::timestampToSt
 
 std::string rcDash(const std::optional<std::string>& s) { return s && !s->empty() ? *s : std::string("-"); }
 
-std::string rcSize(const std::optional<uint64_t>& b) { return b ? human_bytes(*b) : std::string("-"); }
+std::string rcSize(const std::optional<uint64_t>& b) { return b ? units::sizeText(*b) : std::string("-"); }
 
 // The CLI spelling of an enum's text form (local_snapshots → local-snapshots).
 std::string rcDashed(std::string s) {
@@ -163,8 +164,8 @@ std::string rcObservation(const model::CostReport::Observation& o) {
     out << "Write traffic (observed over " << o.window_days << " day" << (o.window_days == 1 ? "" : "s");
     if (o.first_day && o.last_day) out << ", " << *o.first_day << " to " << *o.last_day;
     out << (o.sufficient ? "" : "; fewer than 7 days, so the range is wide") << "):\n"
-        << "    " << o.overwrite_objects << " overwrites (" << human_bytes(o.overwritten_bytes) << "), "
-        << o.deleted_objects << " deletes (" << human_bytes(o.deleted_bytes) << "), " << o.first_put_objects
+        << "    " << o.overwrite_objects << " overwrites (" << units::sizeText(o.overwritten_bytes) << "), "
+        << o.deleted_objects << " deletes (" << units::sizeText(o.deleted_bytes) << "), " << o.first_put_objects
         << " new objects; about " << o.overwritten_bytes_per_day << " bytes overwritten per day\n"
         << "    Requests: " << o.put_requests << " PUT, " << o.copy_requests << " COPY, " << o.delete_requests
         << " DELETE, " << o.get_requests << " GET, " << o.list_requests << " LIST\n";
@@ -178,7 +179,7 @@ std::string rcScenarios(const std::vector<model::RetentionScenario>& scenarios) 
                {"Monthly cost", Align::Left, 8, 60, true, false}},
               term_width());
     for (const auto& s : scenarios)
-        tbl.add_row({s.retention, human_bytes(s.steady_noncurrent_bytes), formatFigure(s.monthly_cost)});
+        tbl.add_row({s.retention, units::sizeText(s.steady_noncurrent_bytes), formatFigure(s.monthly_cost)});
     std::string out = tbl.render();
     for (const auto& s : scenarios)
         for (const auto& n : s.notes) out += "    " + s.retention + ": " + n + "\n";
@@ -192,7 +193,7 @@ std::string rcAccumulation(const std::vector<model::AccumulationPoint>& points) 
                {"Monthly cost", Align::Left, 8, 60, true, false}},
               term_width());
     for (const auto& p : points)
-        tbl.add_row({std::to_string(p.month), human_bytes(p.noncurrent_bytes), formatFigure(p.monthly_cost)});
+        tbl.add_row({std::to_string(p.month), units::sizeText(p.noncurrent_bytes), formatFigure(p.monthly_cost)});
     return tbl.render();
 }
 
@@ -215,7 +216,7 @@ std::string rcRecoveryOps(const model::CostReport& r) {
 
 std::string rcHistory(const model::CostReport::History& h) {
     std::ostringstream out;
-    out << "  Known old versions: " << h.known_noncurrent_versions << " (" << human_bytes(h.known_noncurrent_bytes)
+    out << "  Known old versions: " << h.known_noncurrent_versions << " (" << units::sizeText(h.known_noncurrent_bytes)
         << "), " << h.delete_markers << " delete markers";
     if (h.unknown_size_versions) out << ", " << h.unknown_size_versions << " of unknown size";
     out << "\n";
@@ -540,8 +541,8 @@ std::string formatPlan(const model::Plan& p) {
 
     const auto& e = p.estimate;
     out << "  Provider requests: " << e.get_requests << " GET, " << e.head_requests << " HEAD, " << e.put_requests
-        << " PUT, " << e.copy_requests << " COPY, " << e.list_requests << " LIST; " << human_bytes(e.download_bytes)
-        << " down, " << human_bytes(e.upload_bytes) << " up\n"
+        << " PUT, " << e.copy_requests << " COPY, " << e.list_requests << " LIST; " << units::sizeText(e.download_bytes)
+        << " down, " << units::sizeText(e.upload_bytes) << " up\n"
         << "  Estimated cost: " << formatMoney(e.cost, e.unpriced_reason) << "\n";
     for (const auto& w : p.warnings) out << "  Warning: " << w << "\n";
     for (const auto& b : p.blockers) out << "  Blocked: " << b << "\n";
@@ -574,7 +575,7 @@ std::string formatStatus(const model::Status& s) {
     out << "Vault " << s.vault_id << " recovery\n"
         << "  Mode: " << rcDashed(model::to_string(s.mode)) << "\n"
         << "  Snapshot quota: "
-        << (s.snapshot_quota_bytes && *s.snapshot_quota_bytes ? human_bytes(*s.snapshot_quota_bytes) : std::string("none"))
+        << (s.snapshot_quota_bytes && *s.snapshot_quota_bytes ? units::sizeText(*s.snapshot_quota_bytes) : std::string("none"))
         << "\n"
         << "  Versioning cost alert: "
         << (s.cost_alert_monthly ? formatMoney(s.cost_alert_monthly) + " per month" : std::string("none")) << "\n";
@@ -583,16 +584,16 @@ std::string formatStatus(const model::Status& s) {
     if (lv.enabled || lv.keep_last || lv.max_age_days || lv.quota_bytes) {
         out << " (keep last " << (lv.keep_last ? std::to_string(*lv.keep_last) : std::string("all"))
             << ", max age " << (lv.max_age_days ? std::to_string(*lv.max_age_days) + " days" : std::string("none"))
-            << ", quota " << (lv.quota_bytes ? human_bytes(*lv.quota_bytes) : std::string("none")) << ")";
+            << ", quota " << (lv.quota_bytes ? units::sizeText(*lv.quota_bytes) : std::string("none")) << ")";
     }
     out << "\n"
-        << "  Snapshots: " << s.snapshots.count << " (" << human_bytes(s.snapshots.stored_bytes) << " stored, "
-        << human_bytes(s.snapshots.plaintext_bytes) << " of files)\n"
-        << "  Local versions: " << s.versions.count << " (" << human_bytes(s.versions.stored_bytes) << " stored, "
-        << human_bytes(s.versions.plaintext_bytes) << " of files)\n";
+        << "  Snapshots: " << s.snapshots.count << " (" << units::sizeText(s.snapshots.stored_bytes) << " stored, "
+        << units::sizeText(s.snapshots.plaintext_bytes) << " of files)\n"
+        << "  Local versions: " << s.versions.count << " (" << units::sizeText(s.versions.stored_bytes) << " stored, "
+        << units::sizeText(s.versions.plaintext_bytes) << " of files)\n";
     const auto& b = s.backlog;
     if (b.pending_versions || b.failing || b.last_error) {
-        out << "  Upstream backlog: " << b.pending_versions << " versions (" << human_bytes(b.pending_bytes)
+        out << "  Upstream backlog: " << b.pending_versions << " versions (" << units::sizeText(b.pending_bytes)
             << ") waiting, oldest " << rcWhen(b.oldest_pending_at) << ", " << b.failing << " failing";
         if (b.last_error) out << "; last error: " << *b.last_error;
         out << "\n";
@@ -676,7 +677,7 @@ std::string formatCosts(const model::CostReport& r) {
             << (r.alert.exceeded ? " - EXCEEDED" : "") << "\n";
 
     out << "\nCurrent object storage (context, not part of the surcharge)\n"
-        << "  " << r.current.objects << " objects, " << human_bytes(r.current.bytes) << "; monthly storage "
+        << "  " << r.current.objects << " objects, " << units::sizeText(r.current.bytes) << "; monthly storage "
         << formatMoney(r.current.monthly_storage) << "\n"
         << "\nRecovery operations\n"
         << rcRecoveryOps(r) << "\nNot modelled\n"
@@ -694,7 +695,7 @@ std::string formatDisclosure(const model::Disclosure& d) {
         << "  Bucket: " << rcDash(r.bucket) << "\n"
         << "  Region: " << rcDash(r.region) << "\n"
         << "  Storage class: " << rcDash(r.storage_class) << "\n"
-        << "  Current data: " << r.current.objects << " objects, " << human_bytes(r.current.bytes) << "\n"
+        << "  Current data: " << r.current.objects << " objects, " << units::sizeText(r.current.bytes) << "\n"
         << "  " << rcObservation(r.observation);
     if (!r.priced)
         out << "  COSTS CANNOT BE ESTIMATED" << (r.unpriced_reason ? ": " + *r.unpriced_reason : std::string())

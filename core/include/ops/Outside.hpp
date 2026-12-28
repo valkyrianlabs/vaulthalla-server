@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ops/Actor.hpp"
+#include "units/Size.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -23,7 +24,7 @@
 namespace vh::ops::outside {
 
 inline constexpr const char* UPLOAD_CONFIRM = "outside_upload";   // NeedsConfirmation: what goes up again is large
-inline constexpr uint64_t kLargeUpload = 1ULL << 30;              // that many bytes, or
+inline constexpr uint64_t kLargeUpload = units::kGB;              // that many bytes, or
 inline constexpr uint64_t kManyUploads = 1000;                    // that many files
 inline constexpr std::size_t kPage = 200;
 // decide() begins no further file after this long; `left` says how many are still open.

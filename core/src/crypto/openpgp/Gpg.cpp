@@ -435,7 +435,7 @@ std::vector<std::string> classicalWarnings(const std::string& recipient) {
 
 KeyInfo inspect(const std::string& armored) {
     if (armored.empty()) throw BadKey("no OpenPGP public key was given");
-    if (armored.size() > 1024 * 1024) throw BadKey("the OpenPGP key is larger than 1 MiB");
+    if (armored.size() > 1024 * 1024) throw BadKey("the OpenPGP key is larger than 1 MB");
     const auto exe = requireExecutable();
     const TempHome home;
     auto args = baseArgs(home.path());

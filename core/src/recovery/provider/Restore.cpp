@@ -514,7 +514,7 @@ PlanItem itemFor(const PlanContext& ctx, const VersionRow& v, const std::filesys
     if (item.method == "provider_transfer") {
         if (!ctx.copiesVersions) item.notes.emplace_back(std::string("restored by transfer: ") + kB2CopyFromVersionUnsupported);
         else if (!sameKey) item.notes.emplace_back("another destination: GET, re-seal and PUT");
-        else if (!fitsCopy) item.notes.emplace_back("larger than one CopyObject (5 GiB): GET, re-seal and PUT");
+        else if (!fitsCopy) item.notes.emplace_back("larger than one CopyObject (5.37 GB): GET, re-seal and PUT");
         else if (encrypted && v.key_version != ctx.currentKeyVersion)
             item.notes.emplace_back("sealed under key version " + std::to_string(v.key_version.value_or(0)) +
                                     ": re-sealed under the current key and uploaded");

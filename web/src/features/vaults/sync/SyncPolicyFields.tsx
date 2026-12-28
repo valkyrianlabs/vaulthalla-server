@@ -3,10 +3,11 @@
 import React, { useId } from 'react'
 import { useFormContext, useWatch } from 'react-hook-form'
 import { Field, Input, Select } from '@/components/ui/Field'
+import { SizeInput } from '@/components/ui/SizeInput'
 import { SwitchRow } from '@/components/ui/Choice'
 import { formatBytes, formatInt } from '@/lib/format'
 import { CONFLICT_OPTIONS, INTERVAL_CHOICES, LIST_CHOICES, PRESET_OPTIONS, STRATEGY_OPTIONS, strategiesFor } from '@/features/vaults/syncChoices'
-import { BUDGET_FIELDS, BUDGET_PRESETS, hasConflictPolicy, type BudgetPreset, type SyncFormValues } from '@/features/vaults/syncPolicy'
+import { budgetFromForm, BUDGET_FIELDS, BUDGET_PRESETS, hasConflictPolicy, type BudgetPreset, type SyncFormValues } from '@/features/vaults/syncPolicy'
 import { cn } from '@/util/cn'
 
 // The sync policy and S3 request guardrails, shared by "New vault" and the Sync & cost tab. Lives inside a
@@ -110,12 +111,13 @@ export const RequestGuardrailFields = ({ disabled }: { disabled?: boolean }) => 
   const { register, control, setValue } = useFormContext<WithSync>()
   const ids = useId()
   const preset = useWatch({ control, name: 'sync.preset' }) as BudgetPreset
+  const budget = budgetFromForm({ budget: useWatch({ control, name: 'sync.budget' }) })
 
   const choose = (next: BudgetPreset) => {
     setValue('sync.preset', next, { shouldDirty: true })
     if (next !== 'custom') {
-      const budget = BUDGET_PRESETS[next]
-      for (const { key } of BUDGET_FIELDS) setValue(`sync.budget.${key}`, budget[key] === null ? '' : String(budget[key]), { shouldDirty: true })
+      const numbers = BUDGET_PRESETS[next]
+      for (const { key } of BUDGET_FIELDS) setValue(`sync.budget.${key}`, numbers[key] === null ? '' : String(numbers[key]), { shouldDirty: true })
     }
   }
 
@@ -142,7 +144,15 @@ export const RequestGuardrailFields = ({ disabled }: { disabled?: boolean }) => 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         {BUDGET_FIELDS.map(field => (
           <Field key={field.key} label={field.label} htmlFor={`${ids}-${field.key}`}>
-            {preset === 'custom' ? (
+            {preset === 'custom' && field.bytes ? (
+              <SizeInput
+                id={`${ids}-${field.key}`}
+                placeholder="Unlimited"
+                disabled={disabled}
+                value={budget[field.key]}
+                onChange={bytes => setValue(`sync.budget.${field.key}`, bytes === null ? '' : String(bytes), { shouldDirty: true })}
+              />
+            ) : preset === 'custom' ? (
               <Input
                 id={`${ids}-${field.key}`}
                 inputMode="numeric"
@@ -152,14 +162,14 @@ export const RequestGuardrailFields = ({ disabled }: { disabled?: boolean }) => 
                 {...register(`sync.budget.${field.key}`, { pattern: { value: /^\s*\d*\s*$/, message: 'A whole number, or empty for unlimited' } })}
               />
             ) : (
-              <PresetValue id={`${ids}-${field.key}`} value={preset === 'unlimited' ? null : BUDGET_PRESETS[preset][field.key]} bytes={field.bytes} />
+              <PresetValue id={`${ids}-${field.key}`} value={budget[field.key]} bytes={field.bytes} />
             )}
           </Field>
         ))}
       </div>
       <p className="text-xs text-fg-subtle">
         Limits apply to each sync run. A run that would exceed one stops and reports it instead of running up the bill.
-        {preset === 'custom' ? ' Downloaded bytes are in bytes; leave a field empty for no limit.' : ''}
+        {preset === 'custom' ? ' Leave a field empty for no limit.' : ''}
       </p>
     </div>
   )

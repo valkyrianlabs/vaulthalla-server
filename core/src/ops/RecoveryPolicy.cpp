@@ -37,6 +37,7 @@
 #include "storage/upstream/Lifecycle.hpp"
 #include "storage/upstream/model/Audit.hpp"
 #include "sync/model/RemoteManifest.hpp"
+#include "units/Size.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -293,7 +294,7 @@ std::string polLocalShortening(const uint32_t vaultId, const std::string& vaultN
                 bytes += g.size_bytes;
             }
         now = versions ? "The next retention run (within 15 minutes) permanently deletes " + std::to_string(versions) +
-                             " local version(s) that exist now (" + std::to_string(bytes) + " bytes of file content)"
+                             " local version(s) that exist now (" + units::sizeText(bytes) + " of file content)"
                        : "Nothing that exists now is deleted at once";
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[ops::recovery] vault {}: local versions a retention change deletes not counted: {}",

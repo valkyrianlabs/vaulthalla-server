@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'f68e84afdf61629b84f1c86c178223cee4f8d8ed356620c46f3b2aaf514bf8d8'
+export const WS_CONTRACT_HASH = 'f3da5af578a032ac1b1ff86f0673256d7608d74b6ab18bc9d6047a73e2518d94'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'ec4f9689b49d24a448253dced6b60b90a1f8eb072354b9de0c8dc61c51258382'
+export const WS_MODELS_HASH = 'ed35c67f3059bb3e8ab5e05522ef83b753dfeaae4b41c6de5a7bbc1e87567567'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -156,15 +156,17 @@ export interface WsModels {
     hash: string
   }
   /**
-   * auditing.audit_log.* (Config.cpp to_json(AuditLogConfig)). Sizes are "<n>MB"/"<n>GB", the interval
-   * "<n>h"/"<n>d".
+   * auditing.audit_log.* (Config.cpp to_json(AuditLogConfig)). The sizes are there as text (50MB, 1GiB) for
+   * older clients, and in bytes, which count when both are sent. The interval is "<n>h"/"<n>d".
    */
   'AuditLogConfig': {
     retention_days: number
     rotate_max_size: string
+    rotate_max_size_bytes?: number
     rotate_interval: string
     compression: 'none' | 'gzip' | 'zstd'
     max_retained_logs_size: string
+    max_retained_logs_size_bytes?: number
     strict_retention: boolean
   }
   /**
@@ -236,7 +238,7 @@ export interface WsModels {
   /**
    * caching.* (Config.cpp to_json(CachingConfig)).
    */
-  'CachingConfig': { thumbnails: WsModels['ThumbnailsConfig']; max_size_mb: number }
+  'CachingConfig': { thumbnails: WsModels['ThumbnailsConfig']; max_size_mb: number; max_size_bytes?: number }
   /**
    * A confirmed account recovery key: ops::cloud_keys::toJson(Confirmed).
    */
@@ -1735,9 +1737,11 @@ export interface WsModels {
     max_concurrency: number
     max_queue: number
     max_ram_mb: number
+    max_ram_bytes?: number
     max_cpu_seconds: number
     wall_timeout_seconds: number
     max_output_mb: number
+    max_output_bytes?: number
     failure_ttl_hours: number
   }
   /**
@@ -2630,7 +2634,7 @@ export interface WsModels {
   /**
    * s3_gateway.multipart.* (Config.cpp to_json(S3GatewayMultipartConfig)).
    */
-  'S3GatewayMultipartConfig': { min_part_size_mb: number; abort_after_days: number }
+  'S3GatewayMultipartConfig': { min_part_size_mb: number; min_part_size_bytes?: number; abort_after_days: number }
   /**
    * A vault role granted to a credential on one vault. S3GatewayJson::assignment (ws/handler/S3Gateway.cpp).
    */

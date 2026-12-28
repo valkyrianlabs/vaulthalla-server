@@ -36,6 +36,7 @@
 #include "sync/model/Action.hpp"
 #include "sync/model/Baseline.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/Content.hpp"
 #include "vault/LocalSpace.hpp"
@@ -387,7 +388,7 @@ void requireSpace(const std::filesystem::path& dir, const FileModel& f, const un
     if (const auto space = disk::space(dir); space && space->writable() < needed)
         throw FetchRefused("fetch_no_space", fmt::format(
             "fetch_no_space: no room on this server's disk to fetch {} from a bucket: {} needed, and {}",
-            f.path.string(), ::vh::fs::ops::bytesToSize(needed), disk::whyFull(*space)));
+            f.path.string(), ::vh::units::sizeText(needed), disk::whyFull(*space)));
 }
 
 // A private directory with room for `copies` sealed copies of the file.

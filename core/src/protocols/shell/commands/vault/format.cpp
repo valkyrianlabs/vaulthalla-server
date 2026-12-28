@@ -5,8 +5,8 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "CommandUsage.hpp"
 
-#include "fs/ops/file.hpp"
 #include "ops/VaultFormat.hpp"
+#include "units/Size.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
@@ -22,7 +22,7 @@ namespace {
 namespace vfops = vh::ops::vault_format;
 
 std::string vfRemaining(const vfops::Remaining& r) {
-    return fmt::format("{} ({})", r.items, vh::fs::ops::bytesToSize(r.bytes));
+    return fmt::format("{} ({})", r.items, units::sizeText(r.bytes));
 }
 
 std::string vfText(const vfops::FormatStatus& s) {
@@ -41,7 +41,7 @@ std::string vfText(const vfops::FormatStatus& s) {
         const auto& p = *s.last_pass;
         out += fmt::format("  last pass:     {} file(s), {} blob(s), {} converted; {} failed, {} deferred, {} changed "
                            "meanwhile{}\n",
-                           p.files, p.blobs, vh::fs::ops::bytesToSize(p.bytes), p.failed, p.deferred, p.conflicts,
+                           p.files, p.blobs, units::sizeText(p.bytes), p.failed, p.deferred, p.conflicts,
                            p.blocked ? "; stopped: " + *p.blocked : std::string{});
         if (p.first_error) out += "  first error:   " + *p.first_error + "\n";
     }

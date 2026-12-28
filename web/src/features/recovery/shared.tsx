@@ -159,11 +159,3 @@ export const BulletList = ({ items, className }: { items: React.ReactNode[]; cla
     </ul>
   : null
 
-// GiB in the inputs, bytes on the wire. Empty means "no limit" (0 / null on the wire).
-export const GIB = 1024 ** 3
-export const bytesToGib = (bytes: number | null | undefined) =>
-  bytes ? String(Math.round((bytes / GIB) * 100) / 100) : ''
-export const gibToBytes = (value: string) => {
-  const n = Number(value.trim())
-  return value.trim() && Number.isFinite(n) && n > 0 ? Math.round(n * GIB) : 0
-}

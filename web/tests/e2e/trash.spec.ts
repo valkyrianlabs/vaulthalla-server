@@ -9,7 +9,7 @@ test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1
 
 const HOUR = 3600
 const DAY = 24 * HOUR
-const GIB = 1024 ** 3
+const GB = 1e9
 const EDITOR = ['admin.vaults.self.edit', 'admin.vaults.self.view']
 const iso = (secondsAgo: number) => new Date((NOW - secondsAgo) * 1000).toISOString()
 
@@ -42,18 +42,18 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
   const state = {
     items,
     keep: {
-      seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, bucket_seconds: DAY, max_bytes: null, limit_bytes: 200 * GIB, warning: null,
+      seconds: DAY, setting_seconds: null, server_seconds: DAY, least_seconds: HOUR, bucket_seconds: DAY, max_bytes: null, limit_bytes: 200 * GB, warning: null,
       managed_by: null, ...keepOver,
     } as Record<string, unknown>,
     check: 'Deleted files can be restored from the trash for 24 hours.',
     whole: {
-      keep: '24h', keep_seconds: DAY, max_size: '5%', low_space: '10%', limit_bytes: 200 * GIB,
-      disk: { size_bytes: 4000 * GIB, used_bytes: 2600 * GIB, free_bytes: 1400 * GIB, low_below_bytes: 400 * GIB, low: false, kept_free_bytes: 5 * GIB, full: false, warning: '' },
-      files: 214, bytes: 96 * GIB, here_bytes: 61 * GIB, bucket_bytes: 48 * GIB,
+      keep: '24h', keep_seconds: DAY, max_size: '5%', low_space: '10%', limit_bytes: 200 * GB,
+      disk: { size_bytes: 4000 * GB, used_bytes: 2600 * GB, free_bytes: 1400 * GB, low_below_bytes: 400 * GB, low: false, kept_free_bytes: 5 * GB, full: false, warning: '' },
+      files: 214, bytes: 96 * GB, here_bytes: 61 * GB, bucket_bytes: 48 * GB,
       vaults: [
-        { vault_id: 5, name: 'Family', files: 180, bytes: 80 * GIB, here_bytes: 45 * GIB, bucket_bytes: 48 * GIB, keep_seconds: DAY, own_time: false, managed: false },
-        { vault_id: 6, name: 'Scans', files: 30, bytes: 14 * GIB, here_bytes: 14 * GIB, bucket_bytes: 0, keep_seconds: 7 * DAY, own_time: true, managed: false },
-        { vault_id: 9, name: 'Studio copy', files: 4, bytes: 2 * GIB, here_bytes: 2 * GIB, bucket_bytes: 0, keep_seconds: DAY, own_time: false, managed: true },
+        { vault_id: 5, name: 'Family', files: 180, bytes: 80 * GB, here_bytes: 45 * GB, bucket_bytes: 48 * GB, keep_seconds: DAY, own_time: false, managed: false },
+        { vault_id: 6, name: 'Scans', files: 30, bytes: 14 * GB, here_bytes: 14 * GB, bucket_bytes: 0, keep_seconds: 7 * DAY, own_time: true, managed: false },
+        { vault_id: 9, name: 'Studio copy', files: 4, bytes: 2 * GB, here_bytes: 2 * GB, bucket_bytes: 0, keep_seconds: DAY, own_time: false, managed: true },
       ],
     } as Record<string, unknown> & { vaults: Record<string, unknown>[] },
     files: ['notes.txt'],
@@ -126,7 +126,7 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
         return { data: { keep: state.keep } }
       case 'trash.keep.set':
         if ('max_bytes' in p) {
-          state.keep = { ...state.keep, max_bytes: p.max_bytes, limit_bytes: p.max_bytes ?? 200 * GIB }
+          state.keep = { ...state.keep, max_bytes: p.max_bytes, limit_bytes: p.max_bytes ?? 200 * GB }
           return { data: { keep: state.keep } }
         }
         if (p.seconds !== null && Number(p.seconds) < Number(state.keep.seconds) && !p.confirm)
@@ -142,9 +142,9 @@ const server = (items: Item[], keepOver: Record<string, unknown> = {}) => {
 const full = () => [
   item(31, '/Photos/2026/lake.jpg'),
   item(30, '/Taxes/2025.xlsx', { cause: 'replaced', trashed_by: 'ben', name_in_use: true, seconds_left: 40 * 60 }),
-  item(29, '/Films/wedding.mp4', { size_bytes: 12 * 1024 ** 3, content: 'bucket', bucket: 'family-aws', cost: '$1.08' }),
+  item(29, '/Films/wedding.mp4', { size_bytes: 12e9, content: 'bucket', bucket: 'family-aws', cost: '$1.08' }),
   item(28, '/Films/tape-01.mkv', {
-    size_bytes: 20 * 1024 ** 3, content: 'archived', bucket: 'family-aws', cause: 'sync', trashed_by: null,
+    size_bytes: 20e9, content: 'archived', bucket: 'family-aws', cause: 'sync', trashed_by: null,
     conditions: ['A restore from Deep Archive takes up to 48 hours and costs about $0.02 per GB.'],
   }),
 ]
@@ -270,10 +270,10 @@ test('the vault’s time: longer at once, shorter after a question; what the buc
   await page.locator('#trash').scrollIntoViewIfNeeded()
   await shot(page, '05-setting')
   expect(count(sent, 'trash.keep.set')).toBe(4)
-  await page.getByLabel('At most, in GB').fill('20')
+  await page.getByLabel('At most', { exact: true }).fill('20')
   await page.locator('#trash').getByRole('button', { name: 'Save' }).click()
-  await expect(page.locator('#trash')).toContainText('can take 20.0 GB')
-  expect(sent.filter(f => f.command === 'trash.keep.set').at(-1)?.payload).toEqual({ vault_id: 5, max_bytes: 20 * GIB, confirm: false })
+  await expect(page.locator('#trash')).toContainText('can take 20 GB')
+  expect(sent.filter(f => f.command === 'trash.keep.set').at(-1)?.payload).toEqual({ vault_id: 5, max_bytes: 20 * GB, confirm: false })
 })
 
 const openServer = async (page: Page, s: ReturnType<typeof server>, path: string, superAdmin: true | string[] = true) => {
@@ -303,8 +303,8 @@ test('storage shows the trash as a figure of its own, with a button to empty it'
   const s = server(full())
   const sent = await openServer(page, s, '/health/storage', ['admin.stats.view', ...EDITOR])
   const panel = page.getByTestId('server-trash')
-  await expect(panel).toContainText('of 3.91 TB')
-  await expect(panel).toContainText('61.0 GB')
+  await expect(panel).toContainText('of 4 TB')
+  await expect(panel).toContainText('61 GB')
   await expect(panel).toContainText('your provider bills it')
   await expect(panel.getByRole('button', { name: 'Empty the trash of Studio copy' })).toHaveCount(0)
   await panel.scrollIntoViewIfNeeded()
@@ -313,8 +313,8 @@ test('storage shows the trash as a figure of its own, with a button to empty it'
   await page.getByRole('dialog').getByRole('button', { name: 'Delete for good' }).click()
   await expect(page.getByText('Deleted 4 files for good')).toBeVisible()
   expect(sent.filter(f => f.command === 'trash.empty').at(-1)?.payload).toEqual({ vault_id: 5, all: true, confirm: true })
-  s.state.whole = { ...s.state.whole, disk: { size_bytes: 4000 * GIB, used_bytes: 3962 * GIB, free_bytes: 38 * GIB, low_below_bytes: 400 * GIB, low: true, kept_free_bytes: 5 * GIB, full: false, warning: 'This server is low on disk space: 38GB free. 12GB of trash was emptied early.' } }
+  s.state.whole = { ...s.state.whole, disk: { size_bytes: 4000 * GB, used_bytes: 3962 * GB, free_bytes: 38 * GB, low_below_bytes: 400 * GB, low: true, kept_free_bytes: 5 * GB, full: false, warning: 'This server is low on disk space: 38 GB free. 12 GB of trash was emptied early.' } }
   await page.reload()
-  await expect(panel).toContainText('38GB free. 12GB of trash was emptied early. The oldest files leave the trash early until 400 GB are free again.')
+  await expect(panel).toContainText('38 GB free. 12 GB of trash was emptied early. The oldest files leave the trash early until 400 GB are free again.')
   await shot(page, '10-storage-low')
 })

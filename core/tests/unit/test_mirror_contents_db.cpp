@@ -456,7 +456,7 @@ TEST_F(MirrorContentsDbTest, WhatTheDiskHasNoRoomForWaitsAndHoldsUpNothing) {
     });
     const auto disk = [](const uint64_t writable) {
         return storage::disk::setSpaceForTesting([writable] {
-            const auto free = (5ULL << 30) + writable;
+            const auto free = 5'000'000'000ULL + writable;
             return std::filesystem::space_info{.capacity = 1000ULL << 30, .free = free, .available = free};
         });
     };

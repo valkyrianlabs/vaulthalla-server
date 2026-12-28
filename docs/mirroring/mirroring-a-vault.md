@@ -155,7 +155,7 @@ vh mirror versions <vault> on --keep-last 3 --max-age-days 0   # the last 3, how
 vh mirror versions <vault> off
 ```
 
-`--quota-bytes` caps the space they take; `0` means no limit of that kind. The versions are the mirror's own (the core
+`--quota 20GB` caps the space they take; `0` means no limit of that kind. The versions are the mirror's own (the core
 never sees them), are listed with `vh recovery list`, and restoring one is a change made on the mirror like any other.
 See [File Recovery](/vaults/recovery).
 

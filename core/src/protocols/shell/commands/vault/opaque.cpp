@@ -14,6 +14,7 @@
 
 #include "ops/Error.hpp"
 #include "ops/OpaqueVaults.hpp"
+#include "units/Size.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -43,7 +44,7 @@ std::string when(const std::time_t t) {
     return buf;
 }
 
-std::string bytesText(const uint64_t b) { return fmt::format("{} ({} bytes)", human_bytes(b), b); }
+std::string bytesText(const uint64_t b) { return fmt::format("{} ({} bytes)", units::sizeText(b), b); }
 
 std::string generationText(const opq::Readout& r) {
     if (!r.last_generation) return "none yet";
@@ -83,7 +84,7 @@ std::string listText(const std::vector<opq::Readout>& rows) {
                  {"Last generation", Align::Left, 8, 32, false, false},
                  {"Key owner", Align::Left, 8, 40, false, true}});
     for (const auto& r : rows)
-        table.add_row({std::to_string(r.vault_id), r.display_name, human_bytes(r.storage_bytes),
+        table.add_row({std::to_string(r.vault_id), r.display_name, units::sizeText(r.storage_bytes),
                        std::to_string(r.object_count), generationText(r), r.owner.node_id});
     return table.render();
 }

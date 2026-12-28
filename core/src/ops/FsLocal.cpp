@@ -12,7 +12,6 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
@@ -35,6 +34,7 @@
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -418,8 +418,8 @@ KeepPlan planSet(const Actor& actor, const uint32_t vaultId, const std::filesyst
         if (report.wanted.bytes > report.free_space)
             throw Refused("fetch_no_space", fmt::format(
                 "{} file(s), {}, would have to be downloaded to keep {} on this server, and the vault may only store {} more "
-                "here. Nothing was changed", report.wanted.files, vh::fs::ops::bytesToSize(report.wanted.bytes), path.string(),
-                vh::fs::ops::bytesToSize(report.free_space)));
+                "here. Nothing was changed", report.wanted.files, units::sizeText(report.wanted.bytes), path.string(),
+                units::sizeText(report.free_space)));
         if (!plan.missing.empty() && go == Go::Yes && !mayFetch(actor, vaultId))
             throw Denied("Permission denied: downloading the missing files spends money on the vault's bucket and needs the "
                          "vault's sync trigger permission");

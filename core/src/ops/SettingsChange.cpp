@@ -185,7 +185,7 @@ void changeCopy(const std::string& id, guide::Config& into, const guide::Config&
         into.sharing.enabled = from.sharing.enabled;
         into.sharing.enable_anonymous = from.sharing.enable_anonymous;
         into.sharing.enable_email_validated = from.sharing.enable_email_validated;
-    } else if (id == "previews") into.caching.max_size_mb = from.caching.max_size_mb;
+    } else if (id == "previews") into.caching.max_size_bytes = from.caching.max_size_bytes;
     else if (id == "history") into.auditing.trail.retention_days = from.auditing.trail.retention_days;
     else throw std::logic_error("no way to put '" + id + "' back");
 }

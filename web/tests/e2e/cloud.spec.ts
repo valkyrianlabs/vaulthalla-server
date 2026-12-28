@@ -18,7 +18,7 @@ test.beforeAll(async ({ browser }) => {
   if (!OFFLINE) await authenticateAndSaveState(browser)
 })
 
-const GIB = 1024 ** 3
+const GB = 1e9
 
 const hello = (relay = true) => ({
   server: { name: 'vaulthalla', version: '1.22.0' },
@@ -37,7 +37,7 @@ const vault = (over: Record<string, unknown> = {}) => ({
   state: 'active',
   reason: null,
   summary: 'Backed up',
-  local_bytes: 12 * GIB,
+  local_bytes: 12 * GB,
   access: 'full',
   key_state: 'active',
   key_access: 'full',
@@ -81,12 +81,12 @@ const storage = (over: Record<string, unknown> = {}) => ({
   available: true,
   entitlement: 'active',
   plan: 'Standard 1 TB',
-  quota_bytes: 1024 * GIB,
-  used_bytes: 312 * GIB,
+  quota_bytes: 1000 * GB,
+  used_bytes: 312 * GB,
   usage_day: '2026-11-14',
   storage_access: 'full',
   cause: null,
-  managed_local_bytes: 40 * GIB,
+  managed_local_bytes: 40 * GB,
   new_vaults: true,
   new_vaults_state: 'on',
   new_vaults_policy: {
@@ -100,8 +100,8 @@ const storage = (over: Record<string, unknown> = {}) => ({
   requests: [] as Record<string, unknown>[],
   offer_open: true,
   offered: [
-    vault({ vault_id: 4, vault_name: 'Old projects', switch: 'offered', state: 'off', storage: 'local', summary: 'Offered', local_bytes: 3 * GIB }),
-    vault({ vault_id: 5, vault_name: 'Scans', switch: 'offered', state: 'off', storage: 'local', summary: 'Offered', local_bytes: 512 * 1024 ** 2 }),
+    vault({ vault_id: 4, vault_name: 'Old projects', switch: 'offered', state: 'off', storage: 'local', summary: 'Offered', local_bytes: 3 * GB }),
+    vault({ vault_id: 5, vault_name: 'Scans', switch: 'offered', state: 'off', storage: 'local', summary: 'Offered', local_bytes: 512 * 1e6 }),
   ],
   vaults: [
     vault(),
@@ -110,7 +110,7 @@ const storage = (over: Record<string, unknown> = {}) => ({
       vault_name: 'Music library with a rather long name that has to wrap or truncate on a phone',
       state: 'attaching',
       summary: 'Uploading 40 %',
-      progress: { bytes_done: 40 * GIB, bytes_total: 100 * GIB },
+      progress: { bytes_done: 40 * GB, bytes_total: 100 * GB },
     }),
     vault({ vault_id: 3, vault_name: 'Taxes', storage: 'local', switch: 'off', state: 'off', summary: 'Stays on this server', access: null }),
     vault({ vault_id: 6, vault_name: 'Shared drive', storage: 'own', switch: null, state: 'active', summary: 'Uses its own storage' }),

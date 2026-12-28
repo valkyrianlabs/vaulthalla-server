@@ -17,6 +17,7 @@
 #include "ops/Vaults.hpp"
 #include "protocols/shell/commands/router.hpp"
 #include "protocols/ws/Router.hpp"
+#include "protocols/ws/handler/Settings.hpp"
 #include "protocols/ws/handler/SettingsChange.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
@@ -160,7 +161,29 @@ TEST_F(SettingsChangeDb, UndoLeavesALaterChangeAlone) {
     ASSERT_TRUE(save("previews", "gb_50").ok);
     const auto late = undo(first.data);
     EXPECT_EQ(late.code, "conflict") << late.message;
-    EXPECT_EQ(onDisk().caching.max_size_mb, 51200u);
+    EXPECT_EQ(onDisk().caching.max_size_bytes, 50 * units::kGB);
+}
+
+// A client from before sizes counted in 1000 knows only max_size_mb and the audit log's texts; it still sets what it means.
+TEST_F(SettingsChangeDb, ASizeIsSetToTheByteOrTheWayOlderClientsDo) {
+    const auto set = [&](const json& patch) {
+        const auto r = run(web, [&] { return protocols::ws::handler::Settings::update(patch, web); });
+        EXPECT_TRUE(r.ok) << r.message;
+        return r.data.value("settings", json::object());
+    };
+    const auto caching = set({{"caching", {{"max_size_bytes", 25'000'000'000}}}}).at("caching");
+    EXPECT_EQ(caching.at("max_size_bytes"), 25'000'000'000);
+    EXPECT_EQ(caching.at("max_size_mb"), 23841) << "MiB, rounded down";
+    EXPECT_NE(vh::config::file::read(paths::configPath).find("  max_size: 25GB "), std::string::npos);
+
+    (void)set({{"caching", {{"max_size_mb", 23841}}}});
+    EXPECT_EQ(onDisk().caching.max_size_bytes, 25 * units::kGB) << "sent back as it came: nothing was changed";
+    (void)set({{"caching", {{"max_size_mb", 1000}}}});
+    EXPECT_EQ(onDisk().caching.max_size_bytes, 1000 * units::kMiB);
+    (void)set({{"auditing", {{"audit_log", {{"rotate_max_size", "60MB"}}}}}});
+    EXPECT_EQ(onDisk().auditing.audit_log.rotate_size_bytes, 60 * units::kMB);
+    (void)set({{"auditing", {{"audit_log", {{"max_retained_logs_size_bytes", 3 * units::kGiB}}}}}});
+    EXPECT_EQ(onDisk().auditing.audit_log.max_total_size_bytes, 3 * units::kGiB);
 }
 
 // Every choice the server offers can be taken, and every one of them taken back to what was set.
