@@ -1,6 +1,6 @@
 import type { ShareLink, ShareLinkType, ShareOperation } from '@/models/linkShare'
 import type { Tone } from '@/lib/tone'
-import { shareOperations } from '@/util/shareOperations'
+import { shareOperations } from '../../util/shareOperations.ts'
 
 export type SharePreset = 'access' | 'download' | 'upload'
 
@@ -57,6 +57,9 @@ export const describeOps = (ops: ShareLink['allowed_ops']) => {
   const list = shareOperations(ops).filter(op => op !== 'metadata')
   return list.length ? list.map(op => OP_LABEL[op]).join(', ') : 'nothing'
 }
+
+export const describeLink = (share: Pick<ShareLink, 'link_type' | 'allowed_ops'>) =>
+  share.link_type === 'download' ? 'download only' : describeOps(share.allowed_ops)
 
 export const publicUrl = (path: string) => (typeof window === 'undefined' ? path : new URL(path, window.location.origin).toString())
 
