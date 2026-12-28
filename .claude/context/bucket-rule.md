@@ -60,6 +60,8 @@ publish (`bucket_ahead`: restored from a backup, or a copy of its database). A p
     that objects that are there all the same aren't sent again, and the chain's position: `remote_manifest_state.etag` NULL beside a
     `root_sha256` means "starts over" (`Remote::manifestStartsOver`). A root in it that the vault's keys don't open is another vault's:
     nothing is written (`bucket_unknown`).
+  - Leaving it: `ops::vault_remote::detach` runs in place (`remote::detach::Mode::InPlace`), without a request to the bucket. What was lost
+    leaves the vault and is listed; files that are only there, but not lost, refuse it (`files_in_bucket`).
 - **Fits**: `ReadablePlan::fit`: smallest first, within `trash::roomFor` and what is left of the budget. The rest is `sync_not_taken`.
   Keys no file can have never enter the index: `filesFromS3XML(xml, odd*)` separates them (`isPlainKey`).
 - **A pass never reports success while files stay unsent because of the rule**: it is STALLED with the reason

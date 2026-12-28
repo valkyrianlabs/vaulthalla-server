@@ -75,6 +75,8 @@ const server = (over: { status?: Record<string, unknown>; vault?: Record<string,
   return { answer, state }
 }
 
+const ADMIN = ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.keys.encryption.rotate'] // what the settings of a bucket need
+
 const open = async (page: Page, s: ReturnType<typeof server>, role: true | string[] = true) => {
   const sent = await scriptWs(page, command => command !== 'auth.refresh', s.answer, { superAdmin: role })
   await page.goto('/vaults/5/sync')
@@ -168,7 +170,7 @@ test('an emptied encrypted bucket stops too, and what only it had is named befor
         { path: '/Archive/reel-01.mov', bytes: 96 * GB }, { path: '/Archive/reel-02.mov', bytes: 34 * GB }, { path: '/Papers/scan.pdf', bytes: GB },
       ] },
     },
-  }))
+  }), ADMIN)
   const panel = page.getByTestId('bucket-stopped')
   await expect(panel).toContainText('Nothing was removed on this server.')
   const lost = page.getByTestId('bucket-lost')

@@ -444,6 +444,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"layout_migration_running", {"vault.remote.add", "vault.remote.detach"}},
         {"event_sync_active", {"vault.remote.add", "vault.remote.detach"}},
         {"sync_conflicts_open", {"vault.remote.add", "vault.remote.detach"}},
+        {"files_in_bucket", {"vault.remote.detach"}},
         {"key_version_unattested", {"vault.remote.attach"}}, {"recovery_material_missing", {"vault.remote.attach"}},
         {"bucket_listing_failed", {"vault.remote.add", "vault.remote.attach"}},
         {"bucket_not_empty", {"vault.remote.add", "vault.remote.attach"}},
