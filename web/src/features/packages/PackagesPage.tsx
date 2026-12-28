@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/util/cn'
@@ -8,9 +9,9 @@ import { formatBytes, formatDate, formatInt, formatRelative } from '@/lib/format
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { DataTable } from '@/components/ui/DataTable'
-import { Dialog, SheetContent } from '@/components/ui/Dialog'
+import { Dialog } from '@/components/ui/Dialog'
 import { DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
-import { DefinitionList, PageHeader } from '@/components/ui/Panel'
+import { PageHeader } from '@/components/ui/Panel'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { Segmented } from '@/components/ui/Tabs'
 import { confirm } from '@/components/ui/Confirm'
@@ -18,16 +19,16 @@ import { notify } from '@/components/ui/Toast'
 import {
   ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon, TriangleExclamationIcon,
 } from '@/components/ui/icons'
-import { ContentsList } from '@/features/packages/ContentsList'
-import { CopyUrl } from '@/features/packages/CopyUrl'
 import { NAME } from '@/features/packages/name'
-import { STATE, toPackage, type PackageInfo } from '@/features/packages/model'
-import { Since, sinceText, tells } from '@/features/packages/Since'
+import { STATE, type PackageInfo } from '@/features/packages/model'
+import { sinceText, tells } from '@/features/packages/Since'
 import { countFiles } from '@/features/packages/selection'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
-import { hostOf } from '@/features/shares/linkAddress'
 import { TransferLine } from '@/features/transfers/TransferLine'
-import { packageAction, packageUrl, repack, replaceLink, usePackage, usePackageLink, usePackages } from '@/features/packages/api'
+import { packageAction, packageUrl, repack, replaceLink, usePackages } from '@/features/packages/api'
+
+// Only once one is opened, so the list doesn't wait for it.
+const PackageDetails = dynamic(() => import('@/features/packages/PackageDetails').then(m => m.PackageDetails), { ssr: false })
 
 type Shown = 'all' | 'live' | 'over'
 const LIVE = new Set(['draft', 'active', 'paused'])
@@ -186,7 +187,18 @@ export const PackagesPage = () => {
         }
       </QueryState>
       <Dialog open={Boolean(detail)} onOpenChange={open => !open && setOpened(null)}>
-        {detail ? <Details pack={detail} onEdit={() => router.push(`${NAME.href}/${detail.id}`)} /> : null}
+        {detail ? (
+          <PackageDetails
+            pack={detail}
+            until={untilText(detail)}
+            trouble={troubleOf(detail)}
+            cutOff={isCutOff(detail)}
+            onEdit={() => router.push(`${NAME.href}/${detail.id}`)}
+            onPause={() => void pause(detail)}
+            onResume={() => void resume(detail)}
+            onRepack={() => void again(detail)}
+          />
+        ) : null}
       </Dialog>
     </>
   )
@@ -248,59 +260,3 @@ const troubleOf = (p: PackageInfo) => (p.state === 'ended' ? null : p.through.me
 // Nobody can open it there: not until something is changed. A server that is away comes back, and an address that was taken off the
 // list may still lead here.
 const isCutOff = (p: PackageInfo) => Boolean(troubleOf(p)) && p.through.problem !== 'away' && p.through.problem !== 'address_gone'
-
-const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void }) => {
-  const link = usePackageLink(p.id, p.mine && !isCutOff(p) && (p.state === 'active' || p.state === 'paused')).data
-  const now = usePackage(p.mine && tells(p) ? p.id : undefined).data
-  return (
-    <SheetContent
-      width="max-w-lg"
-      title={p.name}
-      description={[p.recipient && `for ${p.recipient}`, p.sender && `from ${p.sender}`].filter(Boolean).join(', ')}
-      footer={
-        <>
-          {p.state === 'active' ? (
-            <Button variant="ghost" onClick={() => void pause(p)}>
-              <PauseIcon aria-hidden /> Pause
-            </Button>
-          ) : null}
-          {p.state === 'paused' && p.mine ? (
-            <Button variant="ghost" onClick={() => void resume(p)}>
-              <PlayIcon aria-hidden /> Resume
-            </Button>
-          ) : null}
-          {p.state === 'ended' || !p.mine ? null : (
-            <Button onClick={onEdit}>
-              <PenIcon aria-hidden /> {p.state === 'draft' ? 'Continue' : 'Change'}
-            </Button>
-          )}
-        </>
-      }>
-      <div className="space-y-5">
-        {link ? <CopyUrl url={link} /> : null}
-        {troubleOf(p) ? (
-          <p className="flex gap-2 rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn">
-            <TriangleExclamationIcon className="mt-px size-3.5 shrink-0 text-inherit" aria-hidden />
-            <span>
-              {troubleOf(p)}
-              {p.mine && p.through.problem !== 'away' ? ' You can let it open somewhere else under Change.' : ''}
-            </span>
-          </p>
-        ) : null}
-        <Since pack={now ? toPackage(now.package) : p} lists={now} onRepack={() => void again(p)} />
-        <DefinitionList
-          items={[
-            ['State', <Badge key="s" tone={STATE[p.state].tone} dot>{STATE[p.state].label}</Badge>],
-            ['Active until', untilText(p) || '—'],
-            ['Who can open it', p.emails.length ? `${p.emails.join(', ')}, with a code by email` : 'Anyone with the link'],
-            ...(p.through.address || p.through.node_id ? [['Opens at', p.through.address ? `${hostOf(p.through.address)}${p.through.node_id ? ` (${p.through.name})` : ''}` : p.through.name] as [React.ReactNode, React.ReactNode]] : []),
-            ...(p.mine ? [] : [['Sent by', p.owner] as [React.ReactNode, React.ReactNode]]),
-            ['Downloads', p.downloads ? `${formatInt(p.downloads)}, last ${formatRelative(p.lastDownload)}` : `None yet${p.opens ? `, opened ${formatInt(p.opens)} times` : ''}`],
-            ...(p.transfers.latest ? [['Latest download', <TransferLine key="t" id={p.id} name={p.name} transfers={p.transfers} />] as [React.ReactNode, React.ReactNode]] : []),
-          ]}
-        />
-        {p.mine ? <ContentsList pack={p} /> : null}
-      </div>
-    </SheetContent>
-  )
-}
