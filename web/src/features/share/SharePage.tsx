@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import dynamic from 'next/dynamic'
 import NextImage from 'next/image'
 import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
@@ -22,7 +23,9 @@ import Logo from '@/public/vaulthalla-logo.png'
 
 import { parseShareHash, shareHash } from '@/features/share/shareLocation'
 import { recipientKind } from '@/features/share/recipient'
-import { DownloadOnly } from '@/features/share/DownloadOnly'
+
+// Loaded for a download link only: /share is close to its first-load budget.
+const DownloadOnly = dynamic(() => import('@/features/share/DownloadOnly').then(m => m.DownloadOnly))
 
 const subscribeHash = (onChange: () => void) => {
   window.addEventListener('hashchange', onChange)
@@ -88,7 +91,7 @@ export function SharePage() {
         ) : status === 'error' || !source ? (
           <EmptyState icon={LockIcon} title="This link can’t be opened" description={error ?? 'It may be mistyped, revoked or expired.'} />
         ) : kind === 'download' && share ? (
-          <DownloadOnly key={source.key} source={source} share={share} />
+          <DownloadOnly key={source.key} source={source} share={share} token={token} />
         ) : kind === 'dropbox' ? (
           <Dropbox source={source} />
         ) : (

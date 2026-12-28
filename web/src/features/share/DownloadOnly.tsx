@@ -1,17 +1,17 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { ClockIcon, DownloadIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import type { Entry } from '@/features/files/entries'
 import type { FsSource } from '@/features/files/source'
 import { startDownload } from '@/features/files/transfers'
-import { rootDownload } from '@/features/share/recipient'
+import { rootDownload, sessionlessUrl } from '@/features/share/recipient'
 import type { PublicShare } from '@/models/linkShare'
 
 // The whole page of a download link: what it is and one button. Nothing here lists a folder or previews a file.
-export const DownloadOnly = ({ source, share }: { source: FsSource; share: PublicShare }) => {
+export const DownloadOnly = ({ source, share, token }: { source: FsSource; share: PublicShare; token: string }) => {
   const isDir = share.target_type === 'directory'
   // undefined while a single file is being described; a folder is never looked into.
   const [file, setFile] = useState<Entry | null | undefined>(isDir ? null : undefined)
@@ -33,6 +33,10 @@ export const DownloadOnly = ({ source, share }: { source: FsSource; share: Publi
     }
   }, [source, isDir])
 
+  const from = useMemo(() => {
+    const url = sessionlessUrl(share, token)
+    return url ? { ...source, downloadUrl: () => url, contentUrl: () => url } : source
+  }, [source, share, token])
   const { target, label } = rootDownload(share.target_type, source.rootLabel, file ?? null)
 
   return (
@@ -56,7 +60,7 @@ export const DownloadOnly = ({ source, share }: { source: FsSource; share: Publi
         disabled={file === undefined}
         onClick={() => {
           setStarted(true)
-          void startDownload(source, target, label, isDir)
+          void startDownload(from, target, label, isDir)
         }}>
         <DownloadIcon aria-hidden /> {started ? 'Download again' : 'Download'}
       </Button>
