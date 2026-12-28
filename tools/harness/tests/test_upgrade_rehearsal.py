@@ -12,7 +12,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from vhh.upgrade import agent, busy, judge, plan, trash, trouble
+from vhh.upgrade import agent, busy, features, judge, plan, trash, trouble, world
 from vhh.upgrade.bucket import Provider, operation
 
 
@@ -304,6 +304,29 @@ class Plans(unittest.TestCase):
         got = {(v.strategy, v.policy, v.layout) for v in plan.others(0.1) if "/drift" in v.dirs}
         self.assertEqual(got, {(s, p, layout) for s in plan.STRATEGIES for p in plan.POLICIES for layout in ("opaque_v1", "transparent")})
 
+    def test_after_changes_on_both_sides_the_side_that_changed_is_followed(self):
+        def holds(policy: str, clear: bool = True) -> dict[str, str]:
+            v = next(v for v in plan.others(0.1) if (v.strategy, v.policy, v.layout == "transparent") == ("sync", policy, clear))
+            for side in ("local", "both"):   # as drift_here does
+                v.write(f"/drift/{side} 0.txt", 500, f"{v.name}:{side}:0:here1")
+            v.remove("/drift/gone here 0.txt")
+            features.follow(v)
+            may = features.drift_contents(v, v)
+            self.assertEqual([f.path for f in v.files if f.path in may and f.sha256 not in may[f.path]], [])
+            return {f.path[7:-6]: f.seed.rsplit(":", 1)[1] for f in v.files if f.path.startswith("/drift/") and "0.txt" in f.path}
+        followed = {"same": "0", "local": "here1", "remote": "there1", "both": "there1", "new there": "there1"}
+        self.assertEqual(holds("keep_newest"), followed)
+        self.assertEqual(holds("keep_remote"), followed)
+        self.assertEqual(holds("ask"), {**followed, "both": "here1"})
+        self.assertEqual(holds("keep_local"), {**followed, "remote": "0", "both": "here1", "gone there": "0"})
+        self.assertEqual(holds("ask", clear=False), {"same": "0", "local": "here1", "remote": "0", "both": "here1",
+                                                     "gone there": "0"})
+
+    def test_only_what_both_sides_changed_is_a_conflict(self):
+        got = features.drift_conflicts([v for v in plan.others(0.1) if v.strategy == "mirror"])
+        self.assertEqual(sorted(got), sorted((f"mirror {p} plain", f"/drift/both {k}.txt", how) for k in range(2) for p, how in (
+            ("keep local", "kept_local"), ("keep remote", "kept_remote"), ("keep newest", "kept_remote"), ("ask", "unresolved"))))
+
     def test_the_plan_follows_changes(self):
         v = plan.Vault("s", "v", [plan.File("/a/x", 1, "1"), plan.File("/a/y", 1, "2"), plan.File("/ab", 1, "3")], ["/a"])
         v.move("/a", "/b")
@@ -440,6 +463,36 @@ class WhatMigrationsPromise(unittest.TestCase):
                          [x for x in found if "keep_local" in x])
         self.assertEqual(sum("keep_local" in x for x in found), 1)
         self.assertFalse(any(judge.by_design(["210_replaced_files.sql"])(x) for x in found))
+
+
+class BesideTheControl(unittest.TestCase):
+    def test_only_what_the_rule_changed_is_explained(self):
+        more, less = judge.since_211([v for v in plan.others(0.1) if "/drift" in v.dirs])
+        for finding in ("PutObject vhh-sync-keep-remote-plain/drift/local 0.txt", "PutObject vhh-sync-keep-remote-sealed/o/…",
+                        "GetObject vhh-mirror-keep-local-plain/drift/new there 0.txt"):
+            self.assertTrue(more(finding), finding)
+            self.assertFalse(less(finding), finding)
+        for finding in ("GetObject vhh-cache-keep-remote-plain/drift/local 0.txt", "GetObject vhh-cache-keep-remote-sealed/o/abc",
+                        "DeleteObject vhh-mirror-keep-local-plain/drift/new there 0.txt",
+                        "PutObject vhh-cache-ask-plain/drift/gone there 0.txt"):
+            self.assertTrue(less(finding), finding)
+            self.assertFalse(more(finding), finding)
+        for finding in ("DeleteObject vhh-sync-ask-plain/drift/local 0.txt", "PutObject vhh-sync-ask-sealed/o/…",
+                        "DeleteObject vhh-sync-keep-remote-sealed/o/abc", "PutObject vhh-mirror-keep-local-plain/drift/gone there 0.txt",
+                        "GetObject vhh-freed/o/abc", "PutObject vhh-sync-keep-remote-plain/oak-00001.txt"):
+            self.assertFalse(more(finding) or less(finding), finding)
+
+    def test_a_round_that_did_nothing_is_named(self):
+        rows = [{"vault": "home/Archive", "status": "stalled", "stall": "remote index is stale", "error": None},
+                {"vault": "home/Site", "status": "success", "stall": None, "error": None},
+                {"vault": "home/Other", "status": "error", "stall": None, "error": None}]
+        self.assertEqual(world.unfinished(rows), ["home/Archive: stalled: remote index is stale",
+                                                  "home/Other: error: no reason given"])
+
+    def test_a_vault_the_old_release_leaves_closed_is_read_from_its_log(self):
+        line = ("[error] [storage] [StorageManager] Skipping vault mirror keep newest plain (ID: 23) after engine initialization "
+                "failed: Unknown conflict policy: auto\n[info] [vaulthalla] Starting runtime...")
+        self.assertEqual(trouble.SKIPPED.findall(line), [("mirror keep newest plain", "Unknown conflict policy: auto")])
 
 
 class ADayUnderAPolicy(unittest.TestCase):

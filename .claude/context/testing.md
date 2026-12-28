@@ -807,7 +807,9 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
 - **Stages** (`--stages`): `home-first` and `public-first` (both orders, a spell with mixed versions, a day's use, the
   archive rebuilt from its bucket and kit on an empty server); `home-back` (only the home server restored from its backup
   on the old release, beside a public one that moved on); `others` (beside a **control** that stays on the old release
-  and gets the same changes and rounds: a request only the upgraded server makes is a finding); `trash` (files deleted right
+  and gets the same changes and rounds: a request only the upgraded server makes is a finding, unless migration 211's rule
+  asks for it, `judge.since_211`; what each file, object and conflict has to be after changes on both sides comes from
+  that rule, `features.follow`; what a bucket deleted or replaced here has to wait in the trash for a day); `trash` (files deleted right
   before the upgrade, while no bucket answers, and after it, in every strategy × policy × layout, an archive tier, two
   buckets and a local vault: each waits its time here and in the bucket, comes back with its content, then goes from
   everywhere, and the object of a name in use again stays; from 210 on, what a file held before it was written over comes
@@ -816,7 +818,8 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   changes); `full-disk` (less free than `disk.keep_free` after the upgrade: what is there stays, a refused save costs nobody
   the file, a file from a bucket waits, and with room again everything arrives); `interrupted` (killed inside
   each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
-  answer); `way-back` (the old package over the upgraded server; the documented backup restored, with time and size);
+  answer); `way-back` (the old package over the upgraded server, which leaves vaults closed whose conflict setting is called `auto`
+  now; the documented backup restored, with time and size);
   `late-restore` (that backup, on the old release, after a day's work has reached the buckets: with every bucket read-only
   before the start, as documented, it writes nothing; what it does without that step is a fact in the report, not a check);
   `restored` (the same with a backup made on the *new* release and the documented way on: every bucket read-only before the
@@ -827,6 +830,10 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   is expected, and the report counts it under "explained". What a migration changes on purpose goes into `judge.BY_DESIGN`
   under its file name, and counts only while that migration is among the new ones. What a migration has to leave on a server
   that was in use goes into `judge.PROMISED` (a count of rows that break it), asked after every upgrade.
+- **How old a world is doesn't matter** (`world.last_upload`): every stage starts as if the last upload was an hour ago, and
+  the day's work after an upgrade comes after three quiet days. A world seeded the day before once stopped its encrypted
+  vaults (`max_remote_index_age`), and only the archive's rebuild showed it: now a round that ends `stalled` or in an error
+  is a finding by itself.
 - **A deletion waits since migration 209**, so an object is not gone after a pass. A check that expects it gone empties the
   trash (`world.empty_trash`) or lets its time pass (`world.trash_waited`, which moves `held_since`, not the clock), and asks
   `world.keeps_trash(server)` first: the control and one side of a mixed pair run the old release.

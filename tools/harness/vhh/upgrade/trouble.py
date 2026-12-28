@@ -204,6 +204,9 @@ def unreachable(r, w: World) -> None:
 
 # ---------------------------------------------------------------------------------------------------- the way back
 
+SKIPPED = re.compile(r"Skipping vault (.+) \(ID: \d+\) after engine initialization failed: (.+)")
+
+
 def way_back(r) -> None:
     """A backup taken as the documentation says, the upgrade, then the old release again: once by installing the old
     package over the upgraded server, once by a full restore of the backup."""
@@ -224,11 +227,18 @@ def way_back(r) -> None:
     running = unit.get("ActiveState") == "active" and s.vh("version", check=False).returncode == 0
     r.fact("downgrade: the old release runs on the upgraded database", running)
     if running:   # then it has to be right; refusing to start would be a clear answer too
+        left_out = {n: why for n, why in SKIPPED.findall(s.journal(lines=4000))}
+        r.fact("downgrade: vaults the old release leaves closed", left_out)
+        r.same("back on the old package: it leaves closed only the vaults whose setting has a name it doesn't know", [
+            f"{n}: {why}" for n, why in left_out.items()
+            if "Unknown conflict policy: auto" not in why or w.plan(f"{SERVER}/{n}").policy != "keep_newest"])
+        closed = frozenset(f"{SERVER}/{n}" for n in left_out)
         mark = r.provider.mark()
-        world.sync_all(w, SERVER)
+        world.sync_all(w, SERVER, [v for v in w.of(SERVER) if v.key() not in closed])
         now = r.take(w, SERVER, "after the downgrade")
         unlike = {f.split(" was ")[0] for f in judge.compare_gateway(before["gateway"], now["gateway"])}
-        r.compare(w, SERVER, upgraded, now, "back on the old package", allow=lambda f: "as the old release listed it before"
+        r.compare(w, SERVER, upgraded, now, "back on the old package", closed=closed,
+                  allow=lambda f: "as the old release listed it before"
                   if f.startswith("gateway ") and ": etag was " in f and f.split(" was ")[0] not in unlike else None)
         r.same("back on the old package: published vaults transferred and deleted nothing but today's file",
                judge.unasked_transfers(r.provider.since(mark), r.publishing(w)))

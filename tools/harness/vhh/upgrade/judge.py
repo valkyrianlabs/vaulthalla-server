@@ -233,6 +233,30 @@ def after_a_late_restore(layout: str, did: dict[str, str], day: dict, files: dic
     return told, lost
 
 
+def since_211(vaults) -> tuple:
+    """Changes on one side or both, told apart from the control: (why a request only the upgraded server makes is right, why
+    one that only the old release makes is). Before migration 211, keep_remote undid what was changed on the server alone, a
+    mirror deleted objects it didn't know, and what was deleted in a bucket was uploaded again."""
+    by_bucket = {v.bucket: v for v in vaults}
+
+    def told(finding: str, more: bool) -> str | None:
+        op, where = finding.split(" ", 1)
+        bucket, key = where.split("/", 1)
+        v = by_bucket.get(bucket)
+        if v is None:
+            return None
+        clear = v.layout == "transparent"
+        if v.policy == "keep_remote" and op == ("PutObject" if more else "GetObject") and key.startswith(
+                "drift/local " if clear else "o/"):
+            return "211: what only the server changed goes to the bucket, under keep_remote too"
+        if clear and v.publishes and op == ("GetObject" if more else "DeleteObject") and key.startswith("drift/new there "):
+            return "211: an object nobody knew is taken in, not deleted"
+        if clear and v.policy != "keep_local" and not more and op == "PutObject" and key.startswith("drift/gone there "):
+            return "211: what was deleted in the bucket is deleted here, not uploaded again"
+        return None
+    return (lambda finding: told(finding, True)), (lambda finding: told(finding, False))
+
+
 def compare_outcome(a: dict, b: dict) -> list[str]:
     """Two runs of the same world, bucket by bucket: the current objects by name and content. An encrypted vault names its
     objects at random, so there the number of them is compared."""
