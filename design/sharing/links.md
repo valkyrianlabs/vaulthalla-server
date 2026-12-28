@@ -43,7 +43,7 @@ don't open.
 An address has two parts: `origin` and `url_path`. The server says both. `origin` is, in this order (`share/Address.hpp`,
 `share::packages::address`):
 
-1. The address of the linked server that the link was given to ([`proxy-mirror.md`](proxy-mirror.md)). Only for "Just the download".
+1. The address of the linked server that the link was given to ([`proxy-mirror.md`](proxy-mirror.md)).
 2. The address its maker chose from `sharing.public_urls`, else the first of them: where other people reach this server. One list for every
    link and gift, whoever makes it and from where. A link remembers its address (`address`, migration 220), so the list can change.
 3. Nothing. The client then uses the address it talks to the server at, and says that the link reaches no further.

@@ -9,12 +9,12 @@ sync strategy: front holds no file, and no vault of home's appears there.
 
 Code: `peer/ProxyLane` (what they say to each other), `share/Through` (where a link can open),
 `protocols/proxy/Front` and `protocols/proxy/Home` (the two ends), `protocols/ws/handler/PeerProxy.cpp`,
-`http::Session::handle_peer_proxy`, migrations 208, 218 and 220. Proof: `ProxyMirrorTest`, `ProxyMirrorLinksTest`, `ProxyLane`, and
+`http::handler::throughPage`, `http::Session::handle_peer_proxy` and `handle_resumable_part`, migrations 208, 218 and 220. Proof: `ProxyMirrorTest`, `ProxyMirrorLinksTest`, `ProxyLane`, and
 `vhh drill packages` with two real daemons behind the packaged nginx site.
 
 ## Given
 
-- Packages, and share links that are just a download. No console, no sign-in, no API passes. (Links to browse and to upload follow.)
+- Packages and every kind of share link: just the download, browsing, uploading. No console, no sign-in, no API passes.
 - Nothing of the content on front's disk, in its logs or caches. Bounded memory for each download; the slowest end sets the
   pace.
 - Off by default. Both servers have to agree, and it applies only to the links whose maker chose it.
@@ -24,8 +24,9 @@ Code: `peer/ProxyLane` (what they say to each other), `share/Through` (where a l
 ## What front can see
 
 It ends the visitor's TLS. The decrypted bytes, the link's token, and the address and code a recipient types in pass through
-its memory. Whoever controls front can copy what passes, and can open a package it hands out for as long as its link works,
-with or without a confirmed address. They can't reach a package that wasn't given to front, nor anything else of home.
+its memory. Whoever controls front can copy what passes, and can open a link it hands out for as long as it works, with or without a
+confirmed address: look through its folder, or put files into it where it is one for uploads. They can't reach a link that wasn't given
+to front, nor anything else of home.
 
 So front is trusted for transport. Email confirmation protects against a link that was passed on. It doesn't protect against
 front. A package that front must not be able to read doesn't belong on it.
@@ -97,14 +98,41 @@ packaged nginx site already streams without buffering or logging its query.
 
 ## Share links
 
-A share link of the type `download` can be given to front as well (`through` in `share.link.create` and `.update`), under every
-rule on this page: the switch, the permission, `frontGuard`. It opens at `https://<front>/download/link?t=<token>&via=<node id>`, or, for people its sender names, at `/share#<token>.<node id>`,
-where the page asks for their address with the same three questions.
+A share link is given to front like a package (`through` in `share.link.create` and `.update`), under every rule on this page: the
+switch, the permission, `frontGuard`. One that is just a download, for anyone, opens at
+`https://<front>/download/link?t=<token>&via=<node id>`. Every other opens at `/share#<token>.<node id>`, front's own share page.
 
-Both messages carry `kind: "share_link"` then, and home answers with `http::handler::directLink` instead of `package`. A share link's
-key opens no package and the other way round. A server says that it knows all of this in `peer.hello` (feature `proxy_mirror`); one
-that is connected and doesn't is listed with the reason `update`. A public link that was changed to ask for an address answers `303`, and front
-sends the visitor to its own `/share#<token>.<node id>`; home can't name another place.
+A share link's key opens no package and the other way round. A server says that it knows all of this in `peer.hello` (feature
+`proxy_mirror`); one that is connected and doesn't is listed with the reason `update`.
+
+**The bare address.** `peer.proxy.fetch` carries `kind: "share_link"`, and home answers with `http::handler::directLink` instead of
+`package`. A public link that was changed to ask for an address answers `303`, and front sends the visitor to its own
+`/share#<token>.<node id>`; home can't name another place.
+
+**The page** is the same as for front's own links, and doesn't know which of its requests are answered elsewhere:
+
+1. `share.session.open` and the two of `share.email.challenge` carry `via`. Front passes them on (`peer.proxy.visit`, `kind: "page"`), and home
+   answers with the code that answers its own visitors (`Sessions`). What comes back is checked member by member. The visitor's share session is
+   home's; front keeps its token and home's node id with the visitor's websocket (`ws::Session::through`), and nowhere else.
+2. From then on `fs.list` and `fs.metadata` on that websocket, and every `?share=1` request with its cookie, go to home (`peer.proxy.fetch`,
+   `kind: "page"`) with that session's token. `proxy_lane::askOf` has the whole list of what there is: `/download`, `/download/content`, `/preview`,
+   `/preview/batch`, `/preview/derived`, `/upload/sessions…`, a folder's list, an entry's details. Both ends hold to it, and to the names of the
+   parameters. A vault, a user or another link can't be named: the session says which link it is.
+3. Home finds the session's link, checks that it was given to this front, and runs the request through its own router as that visitor
+   (`access::ShareVisitorScope`). Paths, rights, limits and records are those of a visitor of its own.
+4. Answers of a few lines come back in the frame. Anything longer comes like a download, as below, also a folder's list. Nothing of it is ever a
+   page of front's: types a browser would run are not passed on, and every answer has `nosniff` and a sandboxing CSP.
+
+The older `share.*` commands of the websocket (`share.fs.*`, `share.download.*`, `share.upload.*`, `share.preview.get`) aren't passed on. The page
+doesn't use them, and for a visitor of home's they answer that there is no such session.
+
+**An upload** goes the other way round, and home still dials. Front asks with the part's length and digest. Home first applies its rules for
+uploads, so what it refuses is refused before a byte of it was read. Then it fetches the part (`GET /peer/proxy/<request>` on front's
+listener), which front reads from the visitor's connection as home takes it, seals it as always, and answers. Front keeps none of it. A part that
+broke off is sent again; the parts that arrived stay, also over a restart of home.
+
+**A visitor whose session is over**, because the link ended or was taken back from this front, is told `401`. The page opens the link again then, and
+shows what it hears.
 
 `share.address.check` goes the same way: home makes up a number, asks front's address for `/download/link?t=<number>&via=<itself>`,
 and gets back the answer only it knows (`share/Address.hpp`).
@@ -142,9 +170,11 @@ visitor ──HTTPS──▶ front ── peer.proxy.fetch {request, token, rang
    visitor took the last, so TCP slows home to the visitor's pace.
 
 Why home dials: it accepts no connections, and hundreds of gigabytes on the link's websocket would hold up its pings and commands.
+A connection that carried a body to its end is kept for the next, at most 8 for each server and for under a minute: a page of
+thumbnails would otherwise spend its time on handshakes. One that front closed meanwhile is noticed before anything was sent on it.
 
-**Front builds the header.** Each field of the head is checked for its form. The response is always an attachment, with
-`nosniff`, a sandboxing CSP and `no-store`. Home can't set a cookie or another header, nor show a page under front's name, where
+**Front builds the header.** Each field of the head is checked for its form. A download is always an attachment, with
+`nosniff`, a sandboxing CSP and `no-store`; what the share page shows (a picture, a video, a PDF) is kept by the browser and asked about again. Home can't set a cookie or another header, nor show a page under front's name, where
 front's console lives.
 
 **Broken means broken.** The length is announced first. If home's connection ends early, front closes the visitor's (nginx resets
@@ -160,9 +190,12 @@ for it, `package_unavailable` or 404.
 
 | | |
 | --- | --- |
-| Front, for each linked server | 16 downloads and 32 questions at once |
-| Front, for each visitor's address (an IPv6 one counts by its /64 network) | 6 downloads and 4 questions at once, 120 requests a minute |
-| Home | 16 downloads at once in all. Tries at a page or a code: for each package, and for each address front names |
+| Front, for each linked server | 16 downloads (or parts of uploads), 32 lists and previews, and 32 questions at once |
+| Front, for each visitor's address (an IPv6 one counts by its /64 network) | 6 downloads, 8 lists and previews, and 4 questions at once; 120 downloads and questions, and 3000 requests of a share page, a minute |
+| Home | 16 downloads and 48 lists and previews at once in all. Tries at a page or a code: for each link, and for each address front names |
+
+A browser asks for a page of thumbnails at once, and for four parts of an upload. What is over the limit there waits its turn for up to 20
+seconds instead of being refused, and a film that somebody saves doesn't hold up the lists.
 
 Home's limits hold whatever front says about its visitors, and only links that exist are counted, so made-up ones push nothing
 out. Front sends home the fields a page's question has and nothing else a visitor put into it: the frame shares the link with
@@ -176,7 +209,8 @@ every download link. The visitor's address goes to home, whose audit trail recor
 ## Invariants
 
 1. With either switch off, or for a package that wasn't given to that server, front serves nothing and home sends nothing.
-2. A linked server can ask for a package's page and download, and for nothing else: it can't name a path, a vault or a user.
+2. A linked server can ask for a package's page and download, and for what a share link's own page could ask for with its visitor's
+   session. It can't name a vault, a user or a path outside the link.
 3. A request number is good once, for the server it was given to, while its visitor waits.
 4. No header or text of home's reaches the visitor except the fields that are checked.
 5. An answer that ends early never looks complete, over HTTP/1.1 and HTTP/2.

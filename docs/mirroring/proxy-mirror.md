@@ -84,17 +84,24 @@ vh share servers                                            # where links can op
 vh share create photos /trip.zip --through files.example.com
 ```
 
-A linked server hands out gifts and links that are **Just the download**. Links to browse a folder or to upload into it open at the server
-that has the files.
+Every kind of link can go through: gifts, links that are just the download, links to browse a folder with its previews, and links to
+upload into one. The people who open them see the same page as on your own server.
 
 **You can move a link** to another address later: **Change…** on the link or gift, or `vh share move`. It gets a new link, which you send
 again, and the old one stops working.
 
 How far a download is, and whether it was complete, is shown on the server that has the files: it sends them. A link for people you name
-works too. They confirm their address on the public server's page, and the download starts.
+works too: they confirm their address on the public server's page. An upload goes straight into your vault, and none of it is kept on the
+way.
 
-The server with the files has to be on and connected while somebody downloads. If it isn't, the page says that the files can't be
-reached at the moment and that the link still works. A download that breaks off can be continued.
+The server with the files has to be on and connected while somebody uses the link. If it isn't, the page says that the files can't be
+reached at the moment and that the link still works. It never shows an empty folder instead. A download that breaks off can be continued,
+and an upload goes on by itself when the page is still open.
+
+:::callout[It passes the public server's line twice]{variant="info"}
+Every file comes in from your server and goes out to whoever opens the link. A download of 100 GB is 200 GB of traffic for the public server,
+which matters where its provider counts traffic.
+:::
 
 ## Who May Share This Way
 
@@ -127,7 +134,7 @@ holds for the whole vault and can't be set for single folders. Links and gifts w
 | | |
 | --- | --- |
 | The files | Pass through its memory, decrypted. They are not written to its disk or its logs. Like all memory, the operating system may move it to swap: encrypt the swap space or switch it off if that matters to you. |
-| The link | Passes through too. Whoever controls that server could open the links and gifts it hands out. |
+| The link | Passes through too. Whoever controls that server could open the links and gifts it hands out, look through a folder you share, and put files into one you share for uploads. |
 | Email codes | The server with the files makes, sends and checks them, with its own [operator email](/admin/operator-emails). |
 | Other files, your console, your accounts | Nothing. |
 

@@ -1,8 +1,9 @@
 ## Sharing
 
 - **Proxy Mirror: links and gifts of a server that nobody can reach from outside.** Any linked server with a public address can hand out
-  the links and gifts of another one. The download passes through it without being stored there, no vault appears there, and the server with the
-  files opens no port: it makes every connection. Switch it on under **Linked servers › Proxy Mirror** on either server, and the other one
+  the links and gifts of another one: downloads, folders to browse, and folders to upload into. Nothing is stored there, no vault appears
+  there, and the server with the files opens no port: it makes every connection. While that one is off, the page says that it can't be reached
+  right now and that the link still works. Switch it on under **Linked servers › Proxy Mirror** on either server, and the other one
   asks its admins to allow it; or use `vh peer proxy-mirror`. The files pass through the public server's memory decrypted, so use one
   you control.
 - **Share through** is one menu for links and gifts: every public address of this server and of each linked one, by server. An address that

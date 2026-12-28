@@ -132,7 +132,9 @@ is only the key. What must stay true:
 public address hands out links and packages of one that has none (`peer/ProxyLane`, `protocols/proxy/{Front,Home}`). The home server decides
 everything and is the only one that dials; the front passes bytes through one 256 KiB buffer, builds the response header itself, and can ask
 for nothing but a link that was given to it (`share::packages::requireFront`). It holds no vault, account or file of home's, and nothing of
-this may show up among its vaults. Two answers of its own on each server's `peer` row (`proxy_serve`, `proxy_allow`; NULL is "nobody has
+this may show up among its vaults. The share page is the same one there: with `via` its three opening commands go to home, and what it asks for
+afterwards follows (`ws::Session::through`, `http/handler/Content.cpp` `throughPage`), run at home as that visitor (`access::ShareVisitorScope`).
+**Anything new that page asks for needs a line in `proxy_lane::askOf`, and a new parameter one in `passesOn`**, or it works at home only. Two answers of its own on each server's `peer` row (`proxy_serve`, `proxy_allow`; NULL is "nobody has
 answered", and a yes at the other end makes it a request: `ws/handler/PeerProxy.cpp`), and a right of the sender beside the one to share
 (`share.through_server`, vl-rbac `SharePermissions::ThroughServer`; in no built-in vault role, granted to nobody by the upgrade), asked for
 when a link is given to front and on everything front asks (`stillGoesThrough`, `frontGuard`). Proof with two real daemons and the packaged

@@ -107,8 +107,7 @@ choose another under **Share through**. A link keeps the address it was sent wit
 reachable from outside, see [Let Only Links Through](/https#let-only-links-through).
 
 **It has none, but a linked server does.** That one can hand out your links and gifts: a [Proxy Mirror](/mirroring/proxy-mirror). Its addresses
-are under **Share through** too, and one of them is already chosen when your own server has no public address. A linked server hands out gifts
-and links that are **Just the download**, not links to browse or to upload.
+are under **Share through** too, and one of them is already chosen when your own server has no public address. Every kind of link can go through it.
 
 **Neither.** The link has the address you are using at the moment. In a home network, only people in it can open the link; the dialog
 says so.
