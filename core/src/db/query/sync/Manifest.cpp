@@ -266,7 +266,7 @@ void Manifest::notePublishing(const RemoteRef remote, const std::string& rootSha
                  "ON CONFLICT (remote_id, manifest_key) DO UPDATE SET "
                  "  publishing_roots = (CASE WHEN cardinality(remote_manifest_state.publishing_roots) >= 256 "
                  "    THEN remote_manifest_state.publishing_roots[cardinality(remote_manifest_state.publishing_roots) - 254:] "
-                 "    ELSE remote_manifest_state.publishing_roots END) || $3::text, updated_at = CURRENT_TIMESTAMP",
+                 "    ELSE remote_manifest_state.publishing_roots END) || $3::text",
                  pqxx::params{remote.id, kRootStateKey, rootSha256, remote.vault_id});
         txn.exec("DELETE FROM remote_manifest_pending p USING remote_manifest_state s WHERE p.remote_id = $1 "
                  "AND s.remote_id = $1 AND s.manifest_key = $2 AND p.root_sha256 <> ALL (s.publishing_roots)",
@@ -289,11 +289,21 @@ std::optional<vl::vaultfmt::manifest::BaseCopy> Manifest::pendingBase(const Remo
     });
 }
 
+// remote_manifest_state.updated_at of the root's row is when that root was last known to be the bucket's: here and recordRoot.
+void Manifest::confirmed(const RemoteRef remote) {
+    using namespace manifest_query_detail;
+    Transactions::exec("Manifest::confirmed", [&](pqxx::work& txn) {
+        txn.exec("UPDATE remote_manifest_state SET updated_at = CURRENT_TIMESTAMP WHERE remote_id = $1 AND manifest_key = $2 "
+                 "AND root_sha256 IS NOT NULL",
+                 pqxx::params{remote.id, kRootStateKey});
+    });
+}
+
 void Manifest::markApplying(const RemoteRef remote, const uint64_t epoch, const std::string& rootSha256) {
     using namespace manifest_query_detail;
     Transactions::exec("Manifest::markApplying", [&](pqxx::work& txn) {
-        txn.exec("UPDATE remote_manifest_state SET applying_epoch = $3, applying_root_sha256 = $4, "
-                 "  updated_at = CURRENT_TIMESTAMP WHERE remote_id = $1 AND manifest_key = $2",
+        txn.exec("UPDATE remote_manifest_state SET applying_epoch = $3, applying_root_sha256 = $4 "
+                 "WHERE remote_id = $1 AND manifest_key = $2",
                  pqxx::params{remote.id, kRootStateKey, static_cast<int64_t>(epoch), rootSha256});
     });
 }
@@ -308,7 +318,7 @@ bool Manifest::recordRefused(const RemoteRef remote, const std::string& reason, 
             "VALUES ($6, $1, $2, $3, $4, $5, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP) "
             "ON CONFLICT (remote_id, manifest_key) DO UPDATE SET refused_reason = EXCLUDED.refused_reason, "
             "  refused_epoch = EXCLUDED.refused_epoch, refused_root_sha256 = EXCLUDED.refused_root_sha256, "
-            "  refused_at = EXCLUDED.refused_at, updated_at = CURRENT_TIMESTAMP "
+            "  refused_at = EXCLUDED.refused_at "
             "WHERE remote_manifest_state.refused_root_sha256 IS DISTINCT FROM EXCLUDED.refused_root_sha256 "
             "   OR remote_manifest_state.refused_reason IS DISTINCT FROM EXCLUDED.refused_reason "
             "RETURNING 1",

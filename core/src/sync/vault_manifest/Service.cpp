@@ -301,7 +301,10 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
     } else if (waiting) {
         ahead::settleWaiting(remote_);   // the bucket holds a root this server knows, or another server's, again
     }
-    if (!verified || !verified->head) return std::nullopt;
+    if (!verified || !verified->head) {
+        if (verified) db::query::sync::Manifest::confirmed(remote_);   // without one the bucket has no root at all
+        return std::nullopt;
+    }
     // Before reconcile: nothing of it is taken in (Applier.hpp, kWriterFloorStop).
     if (const auto floor = vl::vaultfmt::manifest::writerFloorOf(verified->head->root); floor > writerRevision_)
         stopAt(vaultId_, verified->epoch, verified->root_sha256, verified->head->root.producer.node_id, kWriterFloorStop,
