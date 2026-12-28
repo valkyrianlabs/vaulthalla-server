@@ -17,15 +17,20 @@ SERVER = "others"
 DAY, KEEP = 24 * 3600, 2 * 3600    # the default, and the time the stage sets
 
 
+def keeps_replaced(s: Server) -> bool:
+    """Whether what a file held before it was replaced waits in the trash too, as a row of its own (migration 210)."""
+    return (s.path(world.MIGRATIONS) / "210_replaced_files.sql").exists()
+
+
 def rows(s: Server, since: int = 0) -> list[dict]:
-    """The trash as the database has it, from row `since` on. An older release knows only `deleted_at`."""
-    new = world.keeps_trash(s)
+    """The deleted files in the trash as the database has it, from row `since` on. An older release knows only `deleted_at`."""
+    new, files_only = world.keeps_trash(s), " AND t.content_of IS NULL" if keeps_replaced(s) else ""
     why, blob = ("t.emptied_why", "b.storage_name") if new else ("NULL::text", "NULL::text")
     join = "LEFT JOIN recovery_blob b ON b.id = t.blob_id" if new else ""
     return json.loads(s.sql(
         "SELECT COALESCE(json_agg(json_build_object('id', t.id, 'vault', v.name, 'path', t.path, 'uid', t.object_uid, 'over', "
         f"t.deleted_at IS NOT NULL, 'why', {why}, 'blob', {blob}) ORDER BY t.id), '[]') FROM files_trashed t JOIN vault v "
-        f"ON v.id = t.vault_id {join} WHERE t.id > {since}"))
+        f"ON v.id = t.vault_id {join} WHERE t.id > {since}{files_only}"))
 
 
 def object_key(v: Vault, path: str, uid: str | None) -> str:
@@ -41,14 +46,15 @@ def buckets(w: World, v: Vault) -> list[str]:
     return [b for b in (v.bucket, second) if b]
 
 
-def listed(w: World, v: Vault) -> dict[str, dict]:
-    """path → what `vh trash list` says of it."""
-    return {i["path"]: i for i in w.servers[v.server].vh_json("trash", "list", str(w.id(v)))["items"]}
+def listed(w: World, v: Vault, earlier: bool = False) -> dict[str, dict]:
+    """path → what `vh trash list` says of the file deleted there, or of what the file there held `earlier`."""
+    return {i["path"]: i for i in w.servers[v.server].vh_json("trash", "list", str(w.id(v)))["items"]
+            if i.get("earlier_content", False) == earlier}
 
 
-def bring_back(w: World, v: Vault, path: str) -> dict:
+def bring_back(w: World, v: Vault, path: str, earlier: bool = False) -> dict:
     """`vh trash restore`: what it says became of the file."""
-    s, item = w.servers[v.server], listed(w, v).get(path)
+    s, item = w.servers[v.server], listed(w, v, earlier).get(path)
     if item is None:
         return {"path": path, "error": "not listed"}
     cp = s.vh("trash", "restore", str(w.id(v)), str(item["id"]), "--json", check=False)
@@ -176,6 +182,7 @@ def over_an_upgrade(r) -> None:
             raise MachineError(f"{v.bucket} has no object {key} for {path}")
         r.provider.delete(v.bucket, key)
     objects, mark = r.provider.inventory(), r.provider.mark()
+    taken = {f"{v.bucket}/{object_key(v, chosen[v.key()]['lost'], uid[v.name, chosen[v.key()]['lost']])}" for v in combos}
 
     r.upgrade(w, SERVER)
     want[local.name, chosen[local.key()]["back"]] = want[local.name, chosen[local.key()]["out"]] = "over"
@@ -194,7 +201,10 @@ def over_an_upgrade(r) -> None:
     replaced = {f"{v.bucket}/drift/both {k}.txt" for v in in_use for k in range(2)}
 
     def in_its_place(finding: str) -> str | None:
-        return "another file has the name by now, and was sent" if finding.split(": ")[0] in replaced else None
+        name, what = finding.split(": ", 1)
+        if name in taken and what == "deleted (delete marker)":
+            return "the drill had taken it away, and the server deletes it once more"
+        return "another file has the name by now, and was sent" if name in replaced else None
     r.same("and its object with it: every other one is there, the same version",
            judge.compare_objects(objects, r.provider.inventory(), bookkeeping=False), allow=in_its_place)
     as_planned("no deleted file is back in its folder, and every other file is as it was")
@@ -210,6 +220,16 @@ def over_an_upgrade(r) -> None:
     r.same("each is listed with the full time from the upgrade on", left(DAY - 3600, DAY))
     s.vh("trash", "server", "--keep", "2h", "--yes")
     r.same("a shorter time set for the server counts at once", left(KEEP - 3600, KEEP))
+
+    def compared_again(finding: str) -> str | None:
+        """Where objects have their files' names, a file that is back is a new one to the sync. Of an object somebody else
+        put there it has no hash, so it compares the two sides once more: one transfer of the same content."""
+        for v in combos:
+            old, new = chosen[v.key()]["back"], chosen[v.key()]["new back"]
+            if v.layout == "transparent" and (finding.startswith(f"PutObject {v.bucket}{old} ")
+                                              or finding.startswith(f"{v.key()}{new}: mtime was ")):
+                return "somebody else's object, transferred once more with the same content"
+        return None
 
     # Back out of the trash.
     mark, back = r.provider.mark(), {}
@@ -239,7 +259,7 @@ def over_an_upgrade(r) -> None:
     want.update({(v.name, "/drift/both 0.txt"): "over" for v in in_use})
     r.same("and nothing is sent for one that has its own name", [
         x for x in judge.unasked_transfers(r.provider.since(mark), {b for v in cloud for b in buckets(w, v)})
-        if not x.startswith("GetObject") and "(restored)" not in x])
+        if not x.startswith(("GetObject", "RestoreObject vhh-tiers/")) and "(restored)" not in x], allow=compared_again)
 
     # Deleted on the new release: everything a file was comes back.
     before = files()
@@ -254,9 +274,24 @@ def over_an_upgrade(r) -> None:
     now = files()
     r.same("and comes back with its content, times, mode and owner", judge.compare_files(
         {k: {p: before[k][p] for key, p in said if key == k} for k in keys},
-        {k: {p: x for p, x in now[k].items() if (k, p) in said} for k in keys}, unread=unread))
+        {k: {p: x for p, x in now[k].items() if (k, p) in said} for k in keys}, unread=unread), allow=compared_again)
     sync()
     stands("a file that is back has left the trash", new_back="over")
+
+    # Written over on the new release: what was there before comes back beside the file, which goes on.
+    if keeps_replaced(s):
+        path, beside_it = "/drift/local 1.txt", "/drift/local 1 (restored).txt"
+        over, before, said = [v for v in combos if v.policy != "keep_remote"], {}, {}
+        for v in over:
+            before[v.key()] = v.file(path)
+            features.write(w, v, path, 900, f"{v.name}:written over")
+            said[v.key()] = bring_back(w, v, path, earlier=True)
+            v.files.append(plan.File(beside_it, before[v.key()].size, before[v.key()].seed))
+        r.same("what a file held before it was written over comes back beside it", [
+            f"{k}: {x}" for k, x in said.items() if x.get("restored_to") != beside_it])
+        as_planned("both with their own content, and nothing else has changed")
+        sync(2)
+        as_planned("after the next rounds as well")
 
     # The time.
     world.trash_waited(s, KEEP - 1200)

@@ -20,6 +20,6 @@ export const useVisibleNav = (): NavSection[] => {
     ...section,
     items: section.items
       .filter(item => meets(user, item.requires) && (!item.shownWhen || signals[item.shownWhen]))
-      .map(item => (item.shownWhen === 'sync' ? { ...item, sign: sync.sign } : item)),
+      .map(item => (item.shownWhen === 'sync' ? { ...item, sign: sync.sign, waiting: sync.waiting } : item)),
   })).filter(section => section.items.length > 0)
 }

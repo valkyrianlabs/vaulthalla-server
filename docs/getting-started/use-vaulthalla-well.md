@@ -1,6 +1,6 @@
 ---
 title: How To Use Vaulthalla Well
-description: Seven things Vaulthalla assumes about how you use it, with one example each. Knowing them spares you most surprises.
+description: Eight things Vaulthalla assumes about how you use it, with one example each. Knowing them spares you most surprises.
 order: 25
 status: published
 tags:
@@ -19,21 +19,23 @@ Vaulthalla assumes a few things about how you work with it. They are easy to liv
 
 Add, change and delete files with the web console, Vaulthalla Desktop, `vh`, the mounted folder or the S3 gateway. Then Vaulthalla knows who did it, checks whether they may, and puts what was deleted in the trash.
 
-If a vault's bucket holds readable files, people and programs can also change them there, with the provider's own tools. Vaulthalla accepts such a change and makes it here too. It works, but it's a bit of a tightrope: the history can't say who it was, and the old version stays in the trash for only a day.
+If a vault's bucket holds readable files, people and programs can also change them there, with the provider's own tools. Vaulthalla accepts such a change and makes it here too. It works, but it's a bit of a tightrope: the history can't say who it was, and what someone deletes there can't be brought back if it was only in the bucket.
+
+What was on your server before stays in the trash for a day. If the vault keeps no earlier versions and the latest change wins in it, your version is kept until you decide: the **Sync** page lists it under **Changed outside Vaulthalla**. There is a limit, 25 GB for all vaults together, and these versions go sooner when the disk needs the room.
 
 In an encrypted bucket nobody can edit a file by hand. If an object goes missing or gets damaged there, the server puts its own copy back, if it has one. The exception is [encrypted vaults from before release 1.22](/vaults/encryption#vaults-from-before-opaque-storage): their file names are readable in the bucket, so a file someone deletes there is deleted here too.
 
 :::callout[Example]{variant="info"}
-Someone tidies up in the provider's web page and deletes an old folder in the bucket. At the next sync the folder is gone from the vault too, for everybody who used it. You have a day to bring it back, and nobody can look up who did it.
+Someone tidies up in the provider's web page and deletes an old folder in the bucket. Soon after, the folder is gone from the vault too, for everybody who used it. If its files were on your server as well, **Bring mine back** on the Sync page returns them. Nobody can look up who did it.
 :::
 
-More: [S3 And R2 Vaults](/vaults/s3-r2-vaults), [Sync](/vaults/sync).
+More: [S3 And R2 Vaults](/vaults/s3-r2-vaults), [Sync](/vaults/sync), [Smart Versioning](/vaults/sync#smart-versioning).
 
 ## The Latest Change Wins
 
-A file can change on the server and in its bucket before the two have synced. Then the later change wins. Vaulthalla goes by the time alone: it can't know which version you meant.
+In a vault whose bucket holds readable files, a file can change on the server and in the bucket before the two have synced. Then the later change wins. Vaulthalla goes by the time alone: it can't know which version you meant.
 
-That is how new vaults work; the ones you already have keep their setting. If you know which side is right, say so in the vault's sync settings:
+That is how new vaults work; the ones you already have keep their setting. If you know which side is right, say so on the vault's **Sync & cost** tab, under **Further settings**:
 
 - Only Vaulthalla should write: choose **Keep local** (`keep_local`). What someone changes in the bucket is put back.
 - Another program fills the bucket: choose **Keep remote** (`keep_remote`).
@@ -47,7 +49,7 @@ A camera uploads its pictures straight to the bucket. You edit one of them in th
 
 Whoever has a permission was meant to have it. Vaulthalla doesn't ask a second person, and it doesn't wonder whether you really wanted that. A role counts for the whole vault, unless you make an exception for a folder.
 
-Links work the same way. Whoever has a link that is open to anyone can use it, and can pass it on.
+Links work the same way. Whoever has a link that is open to anyone can use it, and can pass it on. The share dialog suggests an end after 30 days. Without one, a link works until you take it back.
 
 :::callout[Example]{variant="info"}
 A colleague should clear out one old folder, so you give them the role `manager`. Now they can delete everything in the vault, and give others access to it. Give them `editor` instead, which can't delete, and allow deleting inside that one folder.
@@ -55,9 +57,21 @@ A colleague should clear out one old folder, so you give them the role `manager`
 
 More: [Vault roles and exceptions for a folder](/admin/users-groups-roles#path-overrides), [Sharing](/sharing).
 
+## A Link Needs An Address People Can Reach
+
+A link to a file or a gift starts with your server's address. In the web console, that is the address you have open when you make the link. Whoever gets it has to be able to open that address from where they are. If your server can only be reached at home, so can its links.
+
+There are two ways out. Give your server an address that works from outside, with [HTTPS](/https). Or let a [linked server with a public address](/mirroring/gifts-through-a-server) hand out your gifts, while the files stay on yours. Whoever runs that server could read what passes through it. That second way is for gifts, not for ordinary share links.
+
+:::callout[Example]{variant="info"}
+You open the console at `https://192.168.1.20` and send your sister a link to the holiday pictures. It starts with that number, which means nothing outside your home, so her browser finds no server. Open the link on your phone with Wi-Fi off before you send one for the first time.
+:::
+
+More: [Sharing](/sharing), [Gifts](/sharing/gifts).
+
 ## A Vault Is Not A Backup
 
-A deleted file stays only as long as the trash keeps it: a day, unless you change that, and less if the disk runs low. Snapshots and earlier versions are on the same disk as the files. A bucket is a second copy, but it follows along when you delete something.
+A deleted file stays only as long as the trash keeps it: a day, unless you change that, and less if the disk runs low. Snapshots and earlier versions are on the same disk as the files. A bucket is a second copy, but it follows along when you delete something. And what you store in the cloud only is in the bucket and nowhere else.
 
 A backup is a copy somewhere else that doesn't follow along: of the database, the server's folder and the keys.
 

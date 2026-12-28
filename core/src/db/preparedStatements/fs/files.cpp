@@ -66,20 +66,20 @@ void vh::db::Connection::initPreparedFiles() const {
                "  WHERE " + which +
                "), moved AS ("
                "  INSERT INTO files_trashed (vault_id, path, backing_path, base32_alias, size_bytes, trashed_at, trashed_by, "
-               "      object_uid, blob_id, cause, by_program, remote_etag, encryption_iv, encrypted_with_key_version, "
+               "      object_uid, blob_id, cause, by_program, elsewhere, remote_etag, encryption_iv, encrypted_with_key_version, "
                "      content_hash, mime_type, mode, owner_uid, group_gid, created_at, modified_at, created_by, "
                "      last_modified_by) "
-               "  SELECT vault_id, path, $2, base32_alias, bytes, NOW(), $1, object_uid, $3, $4, $5, remote_etag, "
+               "  SELECT vault_id, path, $2, base32_alias, bytes, NOW(), $1, object_uid, $3, $4, $5, $6, remote_etag, "
                "      encryption_iv, encrypted_with_key_version, content_hash, mime_type, mode, owner_uid, group_gid, "
                "      created_at, updated_at, created_by, last_modified_by "
-               "  FROM target"
+               "  FROM target RETURNING id"
                "), removed AS ("
                "  DELETE FROM files WHERE fs_entry_id IN (SELECT id FROM target)"
                ") "
-               "DELETE FROM fs_entry WHERE id IN (SELECT id FROM target)";
+               "DELETE FROM fs_entry WHERE id IN (SELECT id FROM target) RETURNING (SELECT id FROM moved LIMIT 1)";
     };
-    conn_->prepare("mark_file_trashed", trashed("fs.vault_id = $6 AND fs.path = $7"));
-    conn_->prepare("mark_file_trashed_by_id", trashed("fs.id = $6"));
+    conn_->prepare("mark_file_trashed", trashed("fs.vault_id = $7 AND fs.path = $8"));
+    conn_->prepare("mark_file_trashed_by_id", trashed("fs.id = $7"));
 
     // What a file holds now, for the trash, as another content is about to take its place (migration 210). No backing path
     // and no alias: those are the file's, which goes on. $1 file, $2 user, $3 blob, $4 cause, $5 a program's work, $6 and
@@ -92,7 +92,7 @@ void vh::db::Connection::initPreparedFiles() const {
                    "    COALESCE($6, f.encryption_iv), COALESCE($7, f.encrypted_with_key_version), "
                    "    CASE WHEN $6 IS NULL THEN f.content_hash END, f.mime_type, fs.mode, fs.owner_uid, fs.group_gid, "
                    "    fs.created_at, fs.updated_at, fs.created_by, fs.last_modified_by "
-                   "FROM fs_entry fs JOIN files f ON f.fs_entry_id = fs.id WHERE fs.id = $1");
+                   "FROM fs_entry fs JOIN files f ON f.fs_entry_id = fs.id WHERE fs.id = $1 RETURNING id");
 
     // A program saves one file again and again: of the ones it put in the trash under one name, those that waited less than
     // an hour after the one before them go when the next one comes. The first and the last of an hour stay.

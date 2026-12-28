@@ -20,7 +20,6 @@ import {
   ArrowsUpDownLeftRightIcon,
   ChevronRightIcon,
   ClockIcon,
-  CloudIcon,
   CopyIcon,
   DownloadIcon,
   EllipsisIcon,
@@ -67,6 +66,10 @@ const PreviewSheet = dynamic(() => import('@/features/files/PreviewSheet').then(
 
 type SortKey = 'name' | 'size' | 'modified'
 
+// Where an entry, or the opened folder, is stored (features/files/server/ServerMark): the console's alone.
+type Mark = React.ComponentType<{ entry: Entry }>
+type Note = React.ComponentType<{ folder: Entry }>
+
 export interface FileBrowserProps {
   source: FsSource
   path: string
@@ -84,8 +87,10 @@ export interface FileBrowserProps {
   onRecoveryHistory?: (target: Entry) => void
   // Console only: opens the vault's trash.
   onTrash?: () => void
-  // Console only: what of these stays on this server's disk (FilesPage). No entries: nothing to offer.
+  // Console only: where these are stored, or what of them stays on this server's disk (FilesPage). No entries: nothing to offer.
   serverActions?: (targets: Entry[]) => MenuEntry[]
+  ServerMark?: Mark
+  FolderNote?: Note
   className?: string
 }
 
@@ -95,7 +100,7 @@ const ROW_HEIGHT = 52
 
 const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, onTrash, serverActions, className }: FileBrowserProps) {
+export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, onTrash, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
   const current = normalizePath(path)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
@@ -610,11 +615,11 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
             : null}
             {serverMenu.length ?
               <DropdownMenu
-                label="Space on this server"
+                label={selectedEntries[0].store ? 'Where this is stored' : 'Space on this server'}
                 entries={serverMenu}
                 trigger={
                   <Button size="sm" variant="ghost">
-                    <HardDriveIcon aria-hidden /> On server
+                    <HardDriveIcon aria-hidden /> {selectedEntries[0].store ? 'Store' : 'On server'}
                   </Button>
                 }
               />
@@ -659,6 +664,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
 
       {/* body */}
       <div className="panel relative overflow-hidden">
+        {FolderNote && listing.data?.dir && !stale ? <FolderNote folder={listing.data.dir} /> : null}
         {view === 'list' ?
           <div className="border-line text-fg-subtle grid grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 py-2 text-xs max-md:grid-cols-[2rem_minmax(0,1fr)_2.5rem]">
             <Checkbox
@@ -752,6 +758,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                       {entries.slice(start, start + gridCols).map((entry, offset) => (
                         <GridTile
                           key={entry.key}
+                          ServerMark={ServerMark}
                           id={`fs-row-${start + offset}`}
                           entry={entry}
                           thumb={thumb(entry)}
@@ -774,6 +781,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                   <Row
                     key={entry.key}
                     id={`fs-row-${row.index}`}
+                    ServerMark={ServerMark}
                     entry={entry}
                     thumb={thumb(entry)}
                     selected={selected.has(entry.key)}
@@ -882,6 +890,7 @@ const RowMenu = ({ entries }: { entries: MenuEntry[] }) => (
 
 interface ItemProps {
   id: string
+  ServerMark?: Mark
   entry: Entry
   thumb: string | null
   selected: boolean
@@ -906,20 +915,9 @@ const Thumb = ({ entry, thumb, large }: { entry: Entry; thumb: string | null; la
       <FileIcon entry={entry} className={large ? 'size-9' : undefined} />
     </span>
 
-// Nothing for a file that is simply here, and for every vault where that is always so.
-const ServerMark = ({ entry }: { entry: Entry }) => {
-  const Icon = entry.onServer === false ? CloudIcon : entry.kept ? HardDriveIcon : null
-  if (!Icon) return null
-  const text = entry.onServer === false ? 'In the buckets only' : 'Kept on this server'
-  return (
-    <span role="img" aria-label={text} title={text} className="text-fg-subtle ml-1.5 inline-block shrink-0 align-middle [&_svg]:text-inherit">
-      <Icon className="size-3.5" aria-hidden />
-    </span>
-  )
-}
-
 const Row = React.memo(function Row({
   id,
+  ServerMark,
   entry,
   thumb,
   selected,
@@ -972,7 +970,7 @@ const Row = React.memo(function Row({
               className="text-fg hover:text-accent-text min-w-0 truncate text-left">
               {entry.name}
             </button>
-            <ServerMark entry={entry} />
+            {ServerMark ? <ServerMark entry={entry} /> : null}
           </div>
           <div className="text-fg-subtle truncate text-xs md:hidden">
             {entry.kind === 'dir' ? 'Folder' : entry.missing ? 'Contents missing' : formatBytes(entry.size)}
@@ -1000,6 +998,7 @@ const Row = React.memo(function Row({
 
 const GridTile = React.memo(function GridTile({
   id,
+  ServerMark,
   entry,
   thumb,
   selected,
@@ -1038,7 +1037,7 @@ const GridTile = React.memo(function GridTile({
           </button>
           <div className="text-fg-subtle tabular truncate text-xs">
             {entry.kind === 'dir' ? 'Folder' : entry.missing ? 'Contents missing' : formatBytes(entry.size)}
-            <ServerMark entry={entry} />
+            {ServerMark ? <ServerMark entry={entry} /> : null}
           </div>
         </div>
         <div onClick={event => event.stopPropagation()}>{menu}</div>

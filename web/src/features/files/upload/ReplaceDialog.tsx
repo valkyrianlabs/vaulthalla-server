@@ -33,9 +33,10 @@ export default function ReplaceDialog({ question }: { question: ReplaceQuestion 
       .catch(error => setFailed(errorMessage(error)))
       .finally(() => setBusy(false))
   }
+  // Who doesn't want the question is still asked where the old content would be gone for good, until they say so there, too.
   const neverAsk = () =>
     attempt(async () => {
-      await api.send('fs.replace.ask.set', { ask: false })
+      await api.send('fs.replace.ask.set', kept.asks ? { ask: false } : { ask: false, vault_id: vaultId })
       void invalidate('fs.replace.ask.get')
       answer('replace')
     })
@@ -85,13 +86,11 @@ export default function ReplaceDialog({ question }: { question: ReplaceQuestion 
           {others ?
             <p className="text-fg-subtle">{others === 1 ? '1 other file is new here.' : `${formatInt(others)} other files are new here.`}</p>
           : null}
-          {offers && (kept.asks || kept.may_keep_versions) ?
+          {offers ?
             <div className="border-line flex flex-wrap gap-x-5 gap-y-2 border-t pt-3 text-xs">
-              {kept.asks ?
-                <TextButton disabled={busy} onClick={neverAsk}>
-                  Replace and don’t ask me again
-                </TextButton>
-              : null}
+              <TextButton disabled={busy} onClick={neverAsk}>
+                {kept.asks ? 'Replace and don’t ask me again' : 'Replace and don’t ask me again in this vault'}
+              </TextButton>
               {kept.may_keep_versions ?
                 <TextButton disabled={busy} onClick={keepVersions}>
                   Keep earlier versions in this vault

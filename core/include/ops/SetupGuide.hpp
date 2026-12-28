@@ -83,7 +83,7 @@ struct Situation {
     // What the server-wide budget is beyond a monthly warning in dollars, which the guide leaves alone.
     bool budget_limits{false};                 // it stops work, or has a daily or per-run limit
     std::string budget_other{};                // in words, when it is in another currency
-    std::optional<recovery::LocalVersioningPolicy> versions{};   // of the only vault
+    std::optional<vh::recovery::LocalVersioningPolicy> versions{};   // of the only vault
     bool looks_up_prices{true};            // false on a Mac: no price bot there
 };
 

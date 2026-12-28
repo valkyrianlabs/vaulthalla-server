@@ -10,6 +10,7 @@
 #include "db/query/recovery/Policy.hpp"
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "ops/Replace.hpp"
+#include "protocols/ws/handler/fs/Storage.hpp"
 #include "recovery/local/Versions.hpp"
 #include "vault/Facts.hpp"
 #include "vault/PrefixSealer.hpp"
@@ -167,7 +168,7 @@ TEST_F(ReplaceTest, WhatSyncReplacesWaitsToo) {
     EXPECT_EQ(body(v.engine, "/a (restored).txt"), "mine");
 }
 
-// Sync asks nobody, and is what the trash's least hour is there for: each content it replaces waits its full time.
+// Sync asks nobody, so each content it replaces waits its full time.
 TEST_F(ReplaceTest, WhatSyncReplacesAgainAndAgainIsNotThinned) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "replace", Versioning::Suspended, false);
     put(v.engine, "/a.txt", "mine");
@@ -263,6 +264,38 @@ TEST_F(ReplaceTest, WhoAskedNotToBeAskedIsOnlyAskedWhenTheTrashCantGiveItBack) {
     EXPECT_TRUE(asked("small").ask);
     ops::replace::setAsks(superUser, true);
     EXPECT_TRUE(asked("small").asks);
+}
+
+// "Don't ask me again" means it: where the old content would be gone for good the window comes once more, and has its own.
+TEST_F(ReplaceTest, WhoSaysItForAVaultTooIsNeverAskedThere) {
+    const auto engine = localVault(), other = localVault();
+    const auto id = engine->vault->id;
+    for (const auto& e : {engine, other}) {
+        put(e, "/a", "old");
+        (void)ops::trash::setKeep(superUser, e->vault->id, 0, true);
+    }
+    const auto asks = [&](const std::shared_ptr<storage::Engine>& e, const test_buckets::UserPtr& user = superUser) {
+        return ops::replace::check(user, e->vault->id, "/", {{.name = "a", .size_bytes = 1}}).ask;
+    };
+    ops::replace::setAsksIn(superUser, id, false);
+    EXPECT_TRUE(asks(engine)) << "who wants the question gets it";
+    ops::replace::setAsks(superUser, false);
+    EXPECT_FALSE(asks(engine));
+    EXPECT_TRUE(asks(other)) << "only this vault";
+    const auto send = [](const nlohmann::json& payload) {
+        const auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
+        session->user = superUser;
+        return protocols::ws::handler::fs::Storage::setReplaceAsk(payload, session);
+    };
+    EXPECT_EQ(send({{"ask", false}, {"vault_id", other->vault->id}})["ask"], false);
+    EXPECT_FALSE(asks(other));
+    EXPECT_NO_THROW(ops::replace::setAsksIn(superUser, 4'000'000, false)) << "nothing is told of vaults that aren't there";
+    ops::replace::setAsksIn(superUser, id, true);
+    EXPECT_TRUE(asks(engine));
+    ops::replace::setAsks(superUser, true);
+    ops::replace::setAsks(superUser, false);
+    EXPECT_TRUE(asks(other)) << "wanting the question again ends it for every vault";
+    ops::replace::setAsks(superUser, true);
 }
 
 TEST_F(ReplaceTest, OfAProgramsSavesOneAnHourStaysAndOfAPersonsAll) {
@@ -423,7 +456,7 @@ TEST_F(ReplaceTest, WhatLostAConflictIsNotThinned) {
     put(v.engine, "/a.txt", "save 1");
     put(v.engine, "/a.txt", "save 2");
     const auto now = storage::generationOf(*db::query::fs::File::getFileByPath(v.id(), "/a.txt")).sourceId();
-    (void)v.engine->replaceLocalContent("/a.txt", bytes("the bucket's"), now);
+    (void)v.engine->replaceLocalContent("/a.txt", bytes("the bucket's"), now, recovery::local::Reason::Conflict);
     for (int n = 3; n < 6; ++n) put(v.engine, "/a.txt", "save " + std::to_string(n));
     bool found = false;
     for (const auto& item : ops::trash::list(superUser, v.id()).items) {
@@ -506,20 +539,19 @@ TEST_F(ReplaceTest, WhatAFileHeldFollowsTheTrashsSizeToo) {
 }
 
 // Nobody was asked, so sync waits rather than lose what it replaced within the hour.
-TEST_F(ReplaceTest, SyncWaitsForRoomForWhatItWouldReplace) {
+TEST_F(ReplaceTest, WhatSyncReplacesIsOutsideTheLimitForADay) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
-    server("24h", "2MB");
-    put(v.engine, "/a.txt", megabyte());
-    const auto file = [&] { return *db::query::fs::File::getFileByPath(v.id(), "/a.txt"); };
-    {
-        auto first = trash::Replaced::stage(*v.engine, file(), {.user = std::nullopt, .sync = true});
-        ASSERT_TRUE(first.active());
-        db::Transactions::exec("test", [&](pqxx::work& txn) { first.attach(txn); });
-        first.committed();
+    server("24h", "1MB");
+    put(v.engine, "/a.txt", std::string(2 * kMegabyte, 'x'));
+    for (int i = 0; i < 2; ++i) {
+        auto held = trash::Replaced::stage(*v.engine, *db::query::fs::File::getFileByPath(v.id(), "/a.txt"),
+                                           {.user = std::nullopt, .sync = true});
+        ASSERT_TRUE(held.active());
+        db::Transactions::exec("test", [&](pqxx::work& txn) { held.attach(txn); });
+        held.committed();
     }
-    EXPECT_THROW((void)trash::Replaced::stage(*v.engine, file(), {.user = std::nullopt, .sync = true}), sync::model::SyncStalled);
-    EXPECT_EQ(contents(v.id()).size(), 1u);
+    trash::expire(*v.engine);
+    EXPECT_EQ(contents(v.id()).size(), 2u) << "each is larger than the trash may be";
 }
 
 TEST_F(ReplaceTest, WhoMayNotSeeAFileLearnsNothingOfIt) {

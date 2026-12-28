@@ -75,9 +75,18 @@ std::vector<WsModel> vaultModels() {
                                                          "several; experimental, design/cloud/mirrors.md)."),
          object("writers_change", "ManifestWritersChange").nullable().desc(
              "A join, leave or replica removal this server's publishes carry until a recorded root shows it."),
+         object("ahead", "",
+                {uinteger("epoch").nullable().desc("Of the bucket's newest root; null: sealed with a key this server doesn't have."),
+                 str("published_at").nullable(),
+                 integer("found_at").desc("Unix seconds."),
+                 boolean("moved").desc("The bucket changed while this server only watched: another server writes to it."),
+                 boolean("accepted").desc("Someone decided to take it in; the next pass does.")})
+             .nullable()
+             .desc("The bucket holds a newer state than this server remembers, written under its own name: nothing is written "
+                   "there until someone decides (vault.remote.catch_up). null: it doesn't."),
          boolean("behind").desc("This server has not taken in everything the bucket's head says: an apply in "
-                                "progress, skipped or stopped, entries waiting for an open file, or a writers change "
-                                "not published yet."),
+                                "progress, skipped or stopped, entries waiting for an open file, a bucket that is ahead, or a "
+                                "writers change not published yet."),
          objectArray("cloud_only", "ManifestCloudOnly").desc(
              "Servers the linked account's replica set lists as holding the vault that the recorded root doesn't name "
              "(joining, or removed here and not yet by the account holder); empty when unlinked.")}));
@@ -115,7 +124,7 @@ std::vector<WsModel> vaultModels() {
          str("at").desc("ISO-8601 UTC."),
          str("stopped").nullable().desc("The reason the last apply stopped at its root (the pass stalls; alerted once): "
                                         "manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete, "
-                                        "manifest_mirror_shared, manifest_writer_floor (the root was written by a "
+                                        "manifest_hybrid_shared, manifest_writer_floor (the root was written by a "
                                         "newer Vaulthalla: upgrade this server; a refused publish records it too); "
                                         "null when it did not stop.")}));
 
@@ -192,8 +201,14 @@ std::vector<WsModel> vaultModels() {
          vaultModelTimestamp("last_success_at"),
          vaultModelTimestamp("created_at"),
          vaultModelTimestamp("updated_at"),
-         str("strategy").oneOf({"cache", "sync", "mirror"}),
-         str("conflict_policy").oneOf({"keep_local", "keep_remote", "keep_newest", "ask"}),
+         str("strategy").oneOf({"hybrid", "cache", "mirror", "sync"})
+             .desc("sync: only servers before 1.44 send it. It does the same as mirror."),
+         str("conflict_policy").oneOf({"auto", "keep_local", "keep_remote", "ask", "keep_newest"})
+             .desc("For a file that changed here and in the bucket; auto: the newer one wins; before 1.44 it was called keep_newest. Without a "
+                   "meaning for an encrypted bucket."),
+         uinteger("list_every_seconds").opt().nullable()
+             .desc("How often the bucket is listed, to notice what was changed there by hand; 0: only on request. null: hourly up to "
+                   "100,000 objects, daily above. Absent before 1.44."),
          object("s3_request_budget", "",
                 {uinteger("list_requests").nullable(), uinteger("head_requests").nullable(),
                  uinteger("get_requests").nullable(), uinteger("put_requests").nullable(),

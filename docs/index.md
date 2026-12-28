@@ -31,7 +31,7 @@ Sign in, secure the generated admin password, confirm CLI access, and create a v
 :::
 
 :::card[How To Use Vaulthalla Well]{href="/getting-started/use-vaulthalla-well" linkScope="title" eyebrow="Five minutes"}
-Seven things Vaulthalla assumes about how you use it, with one example each.
+Eight things Vaulthalla assumes about how you use it, with one example each.
 :::
 
 :::card[HTTPS]{href="/https" linkScope="title"}

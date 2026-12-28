@@ -90,8 +90,8 @@ versions, by the mounted drive or through the S3 gateway have none.
 Two smaller choices are in the same window:
 
 - **Replace and don't ask me again** is remembered for your account, in every browser and in Desktop. From then on the upload
-  replaces at once, and its line in the list of transfers says what it replaced. You are still asked when the trash can't keep the
-  old content. To be asked again, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
+  replaces at once, and its line in the list of transfers says what it replaced. Where the trash can't keep the old
+  content, the window comes once more and says that it is gone for good. **Replace and don't ask me again in this vault** ends that, too. To be asked again everywhere, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
 - **Keep earlier versions in this vault** switches [local versioning](/vaults/recovery) on, if you may change the vault.
 
 A vault with local versioning doesn't ask: the old content stays as an earlier version. Versions keep what is on this
@@ -100,17 +100,21 @@ goes into the trash, and you are asked.
 
 Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
 
+Files that were changed in a bucket without Vaulthalla can wait here for a decision instead of a time. They are marked, and
+emptying the trash leaves them out. See [Smart Versioning](/vaults/sync#smart-versioning).
+
 ## How Long Files Stay
 
 `trash.keep` in `config.yaml` sets it for every vault: `24h` by default, or for example `2h`, `90m`, `7d` or `off`. A vault
 can have a time of its own. One that has none follows the server's setting, also when you change it later. The time runs
 from the deletion, and ends with the first sync after it.
 
-::docs-table[Limits by vault]{kind="generic"}
-| Vault | Shortest time |
-| --- | --- |
-| S3 vaults with the strategy `cache` or `sync` | 1 hour. Sync itself can replace or remove files there, so the trash can't be turned off. |
-| Local vaults, and S3 vaults with the strategy `mirror` | None: it can be turned off. A deleted file is then gone at once, and nothing but a snapshot, an earlier version or a backup brings it back. |
+The trash of a vault without a bucket can be turned off. What you delete is then gone at once, and nothing but a snapshot, an
+earlier version or a backup brings it back. A vault with a bucket always has a trash, of an hour or more.
+
+**What sync removes or replaces here because of the bucket stays for at least 24 hours**, also with a shorter time. Nobody was asked about it, so there is a day to notice a mistake. It doesn't count towards the trash's size limit, and only
+a nearly full disk ends it early, after everything else in the trash is gone. See
+[When The Bucket Changes](/vaults/sync#when-the-bucket-changes).
 
 A change counts for files that are in the trash already. A shorter time asks first and says how many files, and how much
 data, go with the next sync.
@@ -147,15 +151,15 @@ in `vh status` and `vh trash server`, also when nothing is left in the trash. It
 latest a day after the last file went early.
 
 When even less is free, 5 GB on most servers (`disk.keep_free`), the server takes no new files: uploads are refused with the
-reason, and downloads from buckets and copies of linked servers' vaults wait. Reading and deleting go on, and deleting for
-good or emptying the trash makes room at once.
+reason, and downloads from buckets and copies of linked servers' vaults wait. A program that saves over a file on the mounted
+drive gets an error, also when the disk gets too full in the middle of the save, and the file stays as it was. Reading and
+deleting go on, and deleting for good or emptying the trash makes room at once.
 
 ## What Sync Takes Away
 
-Nobody is asked before sync replaces or removes a file, so what it took away in a `cache` or `sync` vault always stays for
-an hour. Neither the size limit nor a low disk ends it sooner. When there is no room for more, sync waits and its status
-says why. It goes on by itself when the hour is over. A single file larger than the whole limit is kept for its hour all
-the same.
+Nobody is asked before sync replaces or removes a file, so what it took away stays for at least 24 hours in every vault with a
+bucket. The size limit doesn't count it meanwhile, and only a nearly full disk ends it sooner. When there is no room for more,
+sync waits and its status says why. It goes on by itself once there is room again.
 
 Files you delete yourself can go earlier.
 

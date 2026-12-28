@@ -97,7 +97,27 @@ BY_DESIGN = {
     "208_package_delivery.sql": (
         re.compile(r'^table permission: 140 rows, now 142$'),
         "208: lists two permissions, to send gifts through a linked server; no role gets them"),
+    "211_bucket_vaults.sql": (
+        re.compile(r"^policies: (no longer .*'keep_newest'|now .*'auto')"),
+        "211: the conflict setting keep_newest is called auto"),
 }
+
+# What a migration has to leave on a server that was in use, by the file that does it: a count of rows that break it.
+PROMISED = {
+    "210_replaced_files.sql": ("account(s) that nobody asks before an upload replaces a file",
+                               "SELECT count(*) FROM users WHERE NOT ask_before_replace"),
+    "211_bucket_vaults.sql": ("vault(s) turned into a hybrid one, or left with the old name of a conflict setting",
+                              "SELECT count(*) FROM rsync WHERE strategy = 'hybrid' OR conflict_policy = 'keep_newest'"),
+    "213_setup_guide.sql": ("setup guide that isn't merely offered",
+                            "SELECT 1 - count(*) FROM setup_guide WHERE status = 'offered' AND NOT fresh"),
+    "216_replace_unasked.sql": ("vault(s) where somebody is no longer asked before an upload replaces a file",
+                                "SELECT count(*) FROM replace_unasked"),
+}
+
+
+def broken_promises(migrations: list[str], count) -> list[str]:
+    """`count` runs a statement and returns the number it gives."""
+    return [f"{m[:3]}: {n} {what}" for m in migrations if m in PROMISED for what, query in [PROMISED[m]] if (n := count(query))]
 
 
 def by_design(migrations: list[str]):
@@ -162,6 +182,23 @@ def compare_objects(before: dict, after: dict, *, only: set[str] | None = None,
     return out
 
 
+def undone_by_policy(day: dict, seen: dict, did: dict[str, str]) -> set[str]:
+    """`keep_remote` puts the bucket's content back over a change made on the server, and a mirror with it removes what is
+    new there, upgrade or not. Takes that over into `day`, one vault's planned files, from the record `seen` at the day's
+    end. Returns which of the changed and the new file that was."""
+    out = set()
+    for what in ("changed", "new"):
+        path, now = did[what], seen.get(did[what])
+        if now is not None and now.get("sha256") == day[path]["sha256"]:
+            continue
+        out.add(what)
+        if now is None:
+            del day[path]
+        else:
+            day[path] = {**day[path], "sha256": now.get("sha256"), "size": now.get("size")}
+    return out
+
+
 def after_a_late_restore(layout: str, did: dict[str, str], day: dict, files: dict, held: dict,
                          now: dict) -> tuple[dict[str, str], list[str]]:
     """One vault after a server went back to a backup older than its bucket. `did` is the day's work since the backup,
@@ -194,6 +231,30 @@ def after_a_late_restore(layout: str, did: dict[str, str], day: dict, files: dic
         told[what] = ("not in the bucket" if top["deleted"] else "in the bucket again") + (
             ", on the server" if path in files else ", not on the server")
     return told, lost
+
+
+def since_211(vaults) -> tuple:
+    """Changes on one side or both, told apart from the control: (why a request only the upgraded server makes is right, why
+    one that only the old release makes is). Before migration 211, keep_remote undid what was changed on the server alone, a
+    mirror deleted objects it didn't know, and what was deleted in a bucket was uploaded again."""
+    by_bucket = {v.bucket: v for v in vaults}
+
+    def told(finding: str, more: bool) -> str | None:
+        op, where = finding.split(" ", 1)
+        bucket, key = where.split("/", 1)
+        v = by_bucket.get(bucket)
+        if v is None:
+            return None
+        clear = v.layout == "transparent"
+        if v.policy == "keep_remote" and op == ("PutObject" if more else "GetObject") and key.startswith(
+                "drift/local " if clear else "o/"):
+            return "211: what only the server changed goes to the bucket, under keep_remote too"
+        if clear and v.publishes and op == ("GetObject" if more else "DeleteObject") and key.startswith("drift/new there "):
+            return "211: an object nobody knew is taken in, not deleted"
+        if clear and v.policy != "keep_local" and not more and op == "PutObject" and key.startswith("drift/gone there "):
+            return "211: what was deleted in the bucket is deleted here, not uploaded again"
+        return None
+    return (lambda finding: told(finding, True)), (lambda finding: told(finding, False))
 
 
 def compare_outcome(a: dict, b: dict) -> list[str]:

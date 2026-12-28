@@ -139,8 +139,9 @@ TEST_F(UpstreamScopedSyncTest, RegularPassHonoursAPendingRemovalInsteadOfReuploa
     const auto plan = run(f, newPass(f, nullptr));
     EXPECT_EQ(planned(plan, ActionType::DeleteLocal, "/pending.txt"), 1u);
     EXPECT_EQ(planned(plan, ActionType::Upload, "/pending.txt"), 0u);
-    // No removal event for this one: a listing-style absence keeps the old behaviour (upload it again).
-    EXPECT_EQ(planned(plan, ActionType::Upload, "/untouched.txt"), 1u);
+    // Deleted there too, though no event has said so: its object was sent before and is gone when the pass looks.
+    EXPECT_EQ(planned(plan, ActionType::Upload, "/untouched.txt"), 0u);
+    EXPECT_EQ(planned(plan, ActionType::DeleteLocal, "/untouched.txt"), 1u);
 }
 
 TEST_F(UpstreamScopedSyncTest, ScopedCreateEventForAnUnchangedObjectTransfersNothing) {

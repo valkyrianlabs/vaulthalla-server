@@ -62,7 +62,8 @@ std::shared_ptr<CommandUsage> empty(const std::weak_ptr<CommandUsage>& parent) {
     cmd->aliases = {"empty", "purge"};
     cmd->effect = CommandEffect::Destructive;
     cmd->description = "Delete files in the trash for good, here and in every bucket of the vault, without waiting for their "
-                       "time to end. Name them by id, or all with --all. Asks first. Needs the right to delete each file.";
+                       "time to end. Name them by id, or all with --all, which leaves out what waits for a decision (vh vault "
+                       "sync outside). Asks first. Needs the right to delete each file.";
     cmd->positionals = {vaultPos, idPos};
     cmd->optional = {owner};
     cmd->optional_flags = {Flag::Alias("all", "Everything in this vault's trash that you may delete", "all"), yes};
@@ -77,8 +78,8 @@ std::shared_ptr<CommandUsage> keep(const std::weak_ptr<CommandUsage>& parent) {
     cmd->effect = CommandEffect::Write;
     cmd->description = "Show or set how long a deleted or replaced file stays in a vault's trash: minutes, hours or days (90m, "
                        "12h, 7d, up to 365d), off, or default for this server's setting (vh trash server, a day unless it was "
-                       "changed). A vault whose sync can replace files by itself (cache and sync) keeps them for at least an "
-                       "hour. With --max-size its trash also has a size limit of its own, below the server's. What would end "
+                       "changed). A vault with a bucket keeps them for at least an hour, and what somebody replaces or deletes "
+                       "in the bucket itself for at least a day. With --max-size its trash also has a size limit of its own, below the server's. What would end "
                        "the time of files asks first and says how many go.";
     cmd->positionals = {vaultPos, Positional::Same("time", "90m, 12h, 7d, off or default; leave it out to see the setting",
                                                    contract::gen::pattern("{1-9}d"))};

@@ -100,6 +100,10 @@ namespace vh::storage {
 
         // Sync takes the file away (its object went in the bucket): it goes to the trash, with its content.
         void removeLocally(const std::filesystem::path &rel_path) const;
+        // Only while the file's content is still that generation (storage::Generation::sourceId). False: it isn't.
+        [[nodiscard]] bool removeLocally(const std::filesystem::path &rel_path, const std::string &sourceId) const;
+        // Another server that writes to the same bucket put the file in its trash: here too (trash::How::elsewhere).
+        void trashAsElsewhere(const std::filesystem::path &rel_path) const;
         // Past the trash: an entry nobody had content in yet, or one that goes everywhere at once.
         void discardLocally(const std::filesystem::path &rel_path) const;
 
@@ -149,7 +153,9 @@ namespace vh::storage {
             const std::shared_ptr<vh::fs::model::File> &f, const ReaderOptions &options) const;
 
     private:
-        void takeAwayLocally(const std::filesystem::path &rel_path, bool toTrash) const;
+        enum class TakeAs { Sync, Elsewhere, PastTheTrash };
+        bool takeAwayLocally(const std::filesystem::path &rel_path, TakeAs as,
+                             const std::optional<std::string> &sourceId = std::nullopt) const;
 
         // By remote: the event whose final save failed; that remote's next pass tries once more.
         std::mutex syncEventMutex_;

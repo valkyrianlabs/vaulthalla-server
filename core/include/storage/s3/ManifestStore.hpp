@@ -3,11 +3,15 @@
 #include "storage/Fwd.hpp"
 #include <vl/vaultfmt/manifest/Store.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 // The manifest's ObjectStore (sync/manifest/Store.hpp) on an S3 bucket: every call goes through
@@ -24,6 +28,12 @@ namespace vh::storage::s3 {
 // newer ones (spec 06 §4, measured 2026-11-16), which the publish and the session handle as this writer's own
 // superseded attempt. Other manifest objects keep the stall bound only (segments can be large).
 inline constexpr std::chrono::seconds kManifestRootPutDeadline{60};
+
+// The bucket has no root of the vault any more, though this server knew one: whether it is still the vault's bucket isn't known
+// (sync::Cloud::lookAtEncryptedBucket), and nothing is written into it.
+struct RootGone final : std::runtime_error {
+    using std::runtime_error::runtime_error;
+};
 
 class ManifestStore final : public vl::vaultfmt::manifest::ObjectStore {
 public:
@@ -48,12 +58,29 @@ public:
     void removeVersion(const std::string& key, const std::string& versionId) override;
     [[nodiscard]] vl::vaultfmt::manifest::WriteCapability mode() const override { return mode_; }
 
+    // `beforeWriting` is asked once per publish, before it writes: a publish replaces a root that is missing or unreadable without
+    // a word. `missing` hears that the bucket shows no root, before older versions of it are looked for or brought back.
+    // Either can stop what is going on by throwing RootGone.
+    struct RootWatch {
+        std::function<void(ManifestStore& store)> beforeWriting;
+        std::function<void()> missing;
+    };
+    void watchRoot(RootWatch watch) { watch_ = std::move(watch); }
+    void publishBegins() { asked_ = false; rootRead_ = false; }
+    // The root as this publish has read it: empty when it hasn't yet, the inner one when there is none.
+    using Root = std::optional<vl::vaultfmt::manifest::StoredObject>;
+    [[nodiscard]] std::optional<Root> rootRead() const { return rootRead_ ? std::make_optional(root_) : std::nullopt; }
+
 private:
+    void askBeforeWriting();
     std::string put(const std::string& key, const std::vector<uint8_t>& bytes, const std::optional<std::string>& ifMatch,
                     const std::optional<std::string>& ifNoneMatch);
 
     std::shared_ptr<Controller> s3_;
     vl::vaultfmt::manifest::WriteCapability mode_;
+    RootWatch watch_;
+    std::atomic<bool> asked_{false}, rootRead_{false};
+    Root root_;   // under the session's lock, as every read and write of a publish
 };
 
 }

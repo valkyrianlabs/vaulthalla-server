@@ -158,9 +158,9 @@ void checkVault(const uint32_t vaultId, const vh::peer::Record& peer) {
                                        name, legacy.gcm0_files, legacy.gcm0_blobs, legacy.plain_files, vaultId));
     if (vh::db::query::mirror::OpaqueChain::bucketOnlyFiles(vaultId))
         throw ops::Refused(std::string(chain::kBucketOnlyFiles),
-                           name + " keeps its files in its bucket and only caches them here (sync strategy cache): an "
-                                  "opaque copy is published from the files this server holds, so the vault needs the "
-                                  "sync or mirror strategy first");
+                           "files of " + name + " may be in its bucket only (sync strategy cache, or hybrid with something "
+                                               "stored in the cloud): an opaque copy is published from the files this "
+                                               "server holds, so store everything on disk or use the strategy mirror first");
     checkPeer(peer);
 }
 

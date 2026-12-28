@@ -2,8 +2,8 @@ import type { WsModels } from '@/util/generated/wsContract'
 
 export type VaultType = 'local' | 's3'
 export type S3BudgetPreset = 'conservative' | 'balanced' | 'bulk' | 'unlimited' | 'custom'
-export type RemoteSyncStrategy = 'cache' | 'sync' | 'mirror'
-export type RemoteConflictPolicy = 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+export type RemoteSyncStrategy = 'hybrid' | 'cache' | 'mirror'
+export type RemoteConflictPolicy = 'auto' | 'keep_local' | 'keep_remote' | 'ask'
 
 export interface S3RequestBudget {
   list_requests: number | null

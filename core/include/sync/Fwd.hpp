@@ -15,6 +15,8 @@ namespace vh::sync::events {
 
 namespace vh::sync::vault_manifest {
     class Service;
+    class ApplyStopped;
+    struct AheadReport;
 }
 
 namespace vh::sync::model {

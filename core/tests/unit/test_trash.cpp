@@ -5,6 +5,8 @@
 
 #include "../helpers/trash.hpp"
 
+#include "db/query/sync/BucketRule.hpp"
+
 namespace vh::test_trash {
 
 TEST_F(TrashTest, ADeletedFileOfALocalVaultIsKeptThroughAPass) {
@@ -58,7 +60,7 @@ TEST_F(TrashTest, AFileDeletedBeforeThePassThatSentItEndsLeavesNothingBehind) {
     for (const auto* p : {"/empty.txt", "/changed.txt", "/plain.txt"}) del(v.engine, p);
     v.engine->onlyRemote().applyRemoteIndexMutation(sent);
 
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     run<sync::Cloud>(v.engine);
     for (const auto* p : {"/empty.txt", "/changed.txt", "/plain.txt"}) {
         EXPECT_FALSE(db::query::fs::File::getFileByPath(v.id(), p)) << p << " came back by itself";
@@ -91,6 +93,7 @@ TEST_F(TrashTest, AVaultHasATimeOfItsOwn) {
     const auto engine = localVault();
     const auto id = engine->vault->id;
     EXPECT_EQ(ops::trash::keep(superUser, id).seconds, 24 * 3600);
+    EXPECT_EQ(ops::trash::keep(superUser, id).bucket_seconds, 0);
     EXPECT_EQ(ops::trash::keep(superUser, id).least_seconds, 0);
     EXPECT_EQ(ops::trash::setKeep(superUser, id, 7 * 86400).seconds, 7 * 86400);
     put(engine, "/a.txt", "a");
@@ -125,17 +128,25 @@ TEST_F(TrashTest, AVaultHasATimeOfItsOwn) {
     EXPECT_EQ(ops::trash::keep(superUser, id).seconds, 5 * 86400);
 }
 
-TEST_F(TrashTest, WhereSyncReplacesFilesAnHourIsTheLeast) {
+TEST_F(TrashTest, AShortTimeIsForWhatPeopleDeleteNotForWhatABucketTookAway) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, true);
+    EXPECT_THROW((void)ops::trash::setKeep(superUser, v.id(), 0, true), ops::Invalid) << "with a bucket there is always a trash";
     EXPECT_EQ(ops::trash::keep(superUser, v.id()).least_seconds, 3600);
-    EXPECT_THROW((void)ops::trash::setKeep(superUser, v.id(), 0, true), ops::Invalid);
-    EXPECT_THROW((void)ops::trash::setKeep(superUser, v.id(), 1800, true), ops::Invalid);
-    EXPECT_EQ(ops::trash::setKeep(superUser, v.id(), 3600, true).seconds, 3600);
-    // A setting from when the bucket had no say counts as an hour now.
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
-    EXPECT_EQ(ops::trash::setKeep(superUser, v.id(), 60, true).seconds, 60);
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
-    EXPECT_EQ(ops::trash::keep(superUser, v.id()).seconds, 3600);
+    EXPECT_EQ(ops::trash::setKeep(superUser, v.id(), 3600, true).bucket_seconds, 86400);
+    for (const auto* p : {"/sync", "/mine"}) put(v.engine, p, "content");
+    v.engine->removeLocally(sfs::path("/sync"));
+    del(v.engine, "/mine");
+    age(v.id(), "61 minutes");
+    trash::expire(*v.engine);
+    EXPECT_FALSE(inTrash(v.id(), "/mine"));
+    EXPECT_TRUE(inTrash(v.id(), "/sync"));
+    age(v.id(), "22 hours");
+    trash::expire(*v.engine);
+    EXPECT_TRUE(inTrash(v.id(), "/sync"));
+    age(v.id(), "61 minutes");
+    trash::expire(*v.engine);
+    EXPECT_FALSE(inTrash(v.id(), "/sync"));
+    EXPECT_EQ(ops::trash::setKeep(superUser, v.id(), 7 * 86400, true).bucket_seconds, 7 * 86400);
 }
 
 TEST_F(TrashTest, EmptiedByHandItIsGoneForGood) {
@@ -643,41 +654,20 @@ TEST_F(TrashTest, AFileTooLargeForTheTrashWaitsInItsBucket) {
     EXPECT_EQ(body(v.engine, "/sent"), large);
 }
 
-// Nobody was asked about what sync replaces or removes: that stays for an hour, and sync waits when there is no room.
-TEST_F(TrashTest, WhatSyncTookAwayWithinTheHourStaysAndSyncWaits) {
+// Nobody was asked about what sync replaces or removes: no limit counts it for a day, and it pushes nothing out.
+TEST_F(TrashTest, WhatSyncTookAwayIsOutsideTheLimitForADay) {
     server("24h", "2MB");
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, true);
-    for (const auto* p : {"/1", "/2", "/mine"}) put(v.engine, p, megabyte());
-    v.engine->removeLocally(sfs::path("/1"));
-    EXPECT_THROW(v.engine->removeLocally(sfs::path("/2")), sync::model::SyncStalled);
-    EXPECT_TRUE(db::query::fs::File::getFileByPath(v.id(), "/2")) << "nothing was removed";
+    for (const auto* p : {"/1", "/2", "/3", "/mine"}) put(v.engine, p, megabyte());
     del(v.engine, "/mine");
-    EXPECT_TRUE(inTrash(v.id(), "/1")) << "what a person deletes doesn't push it out";
-    EXPECT_EQ(whyGone(v.id(), "/mine"), "size");
-    server("24h", "1MB");
+    for (const auto* p : {"/1", "/2", "/3"}) v.engine->removeLocally(sfs::path(p));
     run<sync::Local>(v.engine);
-    EXPECT_TRUE(inTrash(v.id(), "/1")) << "nor does a lower limit";
+    for (const auto* p : {"/1", "/2", "/3", "/mine"}) EXPECT_TRUE(inTrash(v.id(), p)) << p;
 
-    age(v.id(), "61 minutes");
-    v.engine->removeLocally(sfs::path("/2"));
-    EXPECT_FALSE(inTrash(v.id(), "/1"));
-    EXPECT_TRUE(inTrash(v.id(), "/2")) << "larger than the whole limit, and kept for its hour";
-}
-
-// A pass that has to wait says so, and isn't one that failed.
-TEST_F(TrashTest, APassThatWaitsForTheTrashSaysWhatFor) {
-    server("24h", "2MB");
-    const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, true);
-    for (const auto* p : {"/1", "/2"}) put(v.engine, p, megabyte());
-    v.engine->removeLocally(sfs::path("/1"));
-    const auto task = std::make_shared<sync::Local>(v.engine);
-    task->event = std::make_shared<sync::model::Event>();
-    task->push(std::make_shared<sync::tasks::Delete>(v.engine, db::query::fs::File::getFileByPath(v.id(), "/2"),
-                                                     task->op(sync::model::Throughput::Metric::DELETE), sync::tasks::Delete::Type::LOCAL));
-    task->processFutures();
-    EXPECT_EQ(task->event->status, sync::model::Event::Status::STALLED);
-    EXPECT_NE(task->event->stall_reason.find("room in the trash"), std::string::npos) << task->event->stall_reason;
-    EXPECT_TRUE(task->event->error_message.empty()) << task->event->error_message;
+    server("72h", "2MB");
+    age(v.id(), "25 hours");
+    run<sync::Local>(v.engine);
+    EXPECT_EQ(waiting(v.id()), 1u) << "after its day it is like any other: two of them are over the limit with what they are sealed in";
 }
 
 // ---- a disk that is low ----
@@ -706,7 +696,7 @@ TEST_F(TrashTest, ALowDiskEmptiesTheTrashEarlyUntilThereIsRoomAgain) {
     EXPECT_EQ(waiting(id), 0u) << "all of it, when it stays low";
 }
 
-TEST_F(TrashTest, OnALowDiskWhatSyncTookAwayStaysForItsHourAndSyncWaits) {
+TEST_F(TrashTest, OnALowDiskWhatSyncTookAwayStaysUntilNothingCanBeWritten) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, true);
     for (const auto* p : {"/sync", "/mine"}) put(v.engine, p, megabyte());
     v.engine->removeLocally(sfs::path("/sync"));
@@ -716,11 +706,12 @@ TEST_F(TrashTest, OnALowDiskWhatSyncTookAwayStaysForItsHourAndSyncWaits) {
     trash::expire(*v.engine);
     EXPECT_TRUE(inTrash(v.id(), "/sync"));
     EXPECT_FALSE(inTrash(v.id(), "/mine"));
-    EXPECT_THROW(trash::requireRoomForSync(*v.engine), sync::model::SyncStalled);
-    age(v.id(), "61 minutes");
+    EXPECT_THROW(trash::requireRoomForSync(*v.engine), sync::model::SyncStalled) << "nothing more comes in at its cost";
+    disk([] { return 1ULL << 30; });   // nothing new can be written
     trash::expire(*v.engine);
     EXPECT_FALSE(inTrash(v.id(), "/sync"));
-    EXPECT_NO_THROW(trash::requireRoomForSync(*v.engine)) << "nothing is left that it could wait for";
+    EXPECT_EQ(whyGone(v.id(), "/sync"), "disk");
+    EXPECT_GE(trash::diskState()->emptied_files, 2u) << "and that is told";
 }
 
 // Some file systems show freed space only later: until then it isn't freed a second time.
@@ -976,22 +967,27 @@ TEST_F(TrashTest, TheMountCreatesAFileOnceTheTrashGaveWay) {
     EXPECT_EQ(fs::Filesystem::createFile(fs::FuseCreateFileContext{.resolved = resolved}).first, -ENOSPC);
 }
 
-TEST_F(TrashTest, AFullQuotaIsNoWaitForTheDisk) {
+// What doesn't fit is listed, whichever of the two is full, and the rest goes on.
+TEST_F(TrashTest, AFullQuotaOrDiskLeavesTheFileInTheBucket) {
     const auto v = test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, false);
     inCache(v.engine);
-    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Sync;
+    v.engine->remote_policy()->strategy = sync::model::RemotePolicy::Strategy::Mirror;
     (void)v.bucket->seed("big.bin", megabyte());
     const auto pass = [&] {
         const auto task = std::make_shared<sync::Cloud>(v.engine);
         (*task)();
-        return task->event->status;
+        EXPECT_EQ(task->event->status, sync::model::Event::Status::SUCCESS) << task->event->error_message;
+        const auto left = db::query::sync::BucketRule::notTaken(v.engine->onlyRemote().ref(), 10).first;
+        return left.size() == 1 ? left.front().key + " " + left.front().why : std::to_string(left.size());
     };
     v.engine->vault->quota = storage::Engine::MIN_FREE_SPACE + 1000;
     disk([] { return 8ULL << 30; });              // low, with room for it
-    EXPECT_EQ(pass(), sync::model::Event::Status::ERROR);
+    EXPECT_EQ(pass(), "/big.bin no_space");
     v.engine->vault->quota = 0;
     disk([] { return 4ULL << 30; });
-    EXPECT_EQ(pass(), sync::model::Event::Status::STALLED);
+    EXPECT_EQ(pass(), "/big.bin no_space");
+    disk([] { return 100ULL << 30; });
+    EXPECT_EQ(pass(), "0") << "and is taken in once there is room";
 }
 
 TEST_F(TrashTest, SyncWaitsForDiskSpaceAndSaysWhy) {
@@ -1072,10 +1068,9 @@ TEST_F(TrashTest, VaultsFollowTheServersTimeAsItChangesAndTheChangeSaysWhatGoes)
     EXPECT_TRUE(inTrash(own->vault->id, "/a"));
     EXPECT_FALSE(inTrash(sync.id(), "/a"));
 
-    // Off is an hour where sync can replace a file.
     server("off");
     EXPECT_EQ(ops::trash::keep(superUser, follows->vault->id).seconds, 0);
-    EXPECT_EQ(ops::trash::keep(superUser, sync.id()).seconds, 3600);
+    EXPECT_EQ(ops::trash::keep(superUser, sync.id()).seconds, 3600) << "a vault with a bucket always has a trash";
     EXPECT_FALSE(ops::trash::check(superUser, follows->vault->id, {"/"}).undo);
     for (const auto* bad : {"2", "30s", "400d", "soon"})
         EXPECT_THROW((void)ops::trash::setServer(superUser, {.keep = bad, .confirm = true}), ops::Invalid) << bad;
@@ -1195,8 +1190,7 @@ TEST_F(TrashTest, UpgradedFrom1430WithTwoHoursEveryVaultFollows) {
     using Strategy = sync::model::RemotePolicy::Strategy;
     const auto local = localVault();
     std::vector<test_support::versioned::CloudVault> clouds;
-    for (const auto& [strategy, opaque] : {std::pair{Strategy::Sync, true}, {Strategy::Cache, true}, {Strategy::Mirror, true},
-                                           {Strategy::Sync, false}, {Strategy::Mirror, false}}) {
+    for (const auto& [strategy, opaque] : {std::pair{Strategy::Cache, true}, {Strategy::Mirror, true}, {Strategy::Mirror, false}}) {
         clouds.push_back(test_support::versioned::makeCloudVault(superUser, "trash", Versioning::Suspended, opaque));
         const auto policy = clouds.back().engine->remote_policy();
         policy->strategy = strategy;
@@ -1245,7 +1239,8 @@ TEST_F(TrashTest, UpgradedFrom1430WithTwoHoursEveryVaultFollows) {
         config::Registry::set(config);
     }
     db::Transactions::exec("test_trash::upgrade", [&](pqxx::work& txn) {
-        EXPECT_EQ(db::seed::SqlDeployer::applyDir(txn, VH_PSQL_TEST_SCHEMAS_PATH).applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql"}));
+        EXPECT_EQ(db::seed::SqlDeployer::applyDir(txn, VH_PSQL_TEST_SCHEMAS_PATH).applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql", "214_outside_changes.sql",
+                                                                   "215_shared_vaults.sql", "216_replace_unasked.sql"}));
     });
 
     EXPECT_EQ(waiting(local->vault->id), 0u);

@@ -71,6 +71,9 @@ public:
     [[nodiscard]] static std::vector<std::string> missingIn(::vh::vault::model::RemoteRef bucket);
     [[nodiscard]] static std::vector<::vh::vault::model::RemoteRef> holdersOf(uint32_t vaultId, const std::string& kid);
     static void noteStored(::vh::vault::model::RemoteRef bucket, const std::string& kid);
+    // The bucket holds only these: the others are forgotten, and written again (vault::envelopes::ensure, copyMissing). A revoked
+    // grant's stay on record, as whoever has it may have kept a copy.
+    static void keepStored(::vh::vault::model::RemoteRef bucket, const std::vector<std::string>& kids);
     // A database-held envelope for the grant and version: recorded, or replacing a record whose bytes only a bucket
     // held (an in-place detach; vault/RecoveryEnvelopes.hpp wrapIntoDatabase). A record that holds bytes is kept.
     static void holdEnvelope(uint32_t vaultId, const KeyEnvelope& envelope);

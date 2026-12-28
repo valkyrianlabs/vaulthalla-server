@@ -81,20 +81,6 @@ std::time_t passBackoff(const unsigned int attempts) {
     return std::min<std::time_t>(600, std::time_t{10} << exp);
 }
 
-// What one HEAD says the object is now, as an index row.
-std::shared_ptr<fs::model::File> fileFromHead(const std::string& objectKey, const storage::Remote::ObjectHead& head) {
-    auto file = std::make_shared<fs::model::File>(objectKey, head.content_length.value_or(0),
-                                                  std::make_optional(std::time(nullptr)));
-    if (!head.etag.empty()) file->remote_etag = head.etag;
-    file->remote_encrypted = head.encrypted;
-    if (head.encrypted && !head.iv_b64.empty()) {
-        file->encryption_iv = head.iv_b64;
-        file->encrypted_with_key_version = head.key_version;
-    }
-    file->content_hash = head.content_hash;
-    return file;
-}
-
 }
 
 Applier::Applier() : Applier(Hooks{}) {}
@@ -211,6 +197,12 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                 continue;
             }
 
+            if (!engine->opaqueLayout() && !fs::model::isPlainKey(objectKey)) {
+                db::query::upstream::Inbox::markSkipped(groupIds, "no file can have the object's name", amodel::InboxOrigin::External);
+                out.skipped += group.size();
+                continue;
+            }
+
             // opaque_v1 (spec 01 §4.4): a key outside o/ and .vaulthalla/ is foreign. Never HEADed or indexed: it is
             // ignored (the default), or a scoped pass imports it once as /Imported/<key> (foreign_objects = import).
             const bool opaque = engine->opaqueLayout();
@@ -257,7 +249,7 @@ Applier::Outcome Applier::applyVault(const uint32_t vaultId) {
                             if (!indexed || !indexed->remote_etag ||
                                 applierUnquote(*indexed->remote_etag) != applierUnquote(head->etag)) {
                                 db::query::sync::RemoteObjectIndex::upsertEventFile(engine->onlyRemote().ref(),
-                                                                                    fileFromHead(objectKey, *head));
+                                                                                    storage::Remote::indexRowOf(objectKey, *head));
                                 out.index_changed = true;
                             }
                             for (const auto* r : group)

@@ -123,6 +123,10 @@ class Disk:
         s = os.statvfs(self.mount)
         return s.f_bavail * s.f_frsize
 
+    def size_bytes(self) -> int:
+        s = os.statvfs(self.mount)
+        return s.f_blocks * s.f_frsize
+
     def used_bytes(self) -> int:
         s = os.statvfs(self.mount)
         return (s.f_blocks - s.f_bfree) * s.f_frsize

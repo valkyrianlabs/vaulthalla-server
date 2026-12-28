@@ -124,13 +124,133 @@ std::vector<WsModel> syncModels() {
                      syncTally("records").desc("Only this server's records of a finished upload say so.")})
                  .desc("What says so for each file of `held`, the strongest that applies."),
              objectArray("missing", "",
-                         {str("reason").oneOf({"lost", "conflict", "failed", "unavailable", "archived", "not_sent", "sending",
+                         {str("reason").oneOf({"lost", "conflict", "failed", "unavailable", "archived", "sending",
                                                "waiting", "incoming", "in_use"}),
                           uinteger("files"), uinteger("bytes")})
                  .desc("What is not up to date, by reason; what needs somebody first."),
              syncTime("listed_at").nullable().desc("The last complete list from the provider that still says something."),
              syncTime("last_success_at").nullable().desc("When a round last ended without a failure."),
-             syncTime("surveyed_at").desc("When this was worked out; answers are shared for a few seconds.")})));
+             syncTime("surveyed_at").desc("When this was worked out; answers are shared for a few seconds."),
+             object("bucket_changes", "",
+                    {uinteger("days").desc("put_back and followed are of the last so many days."),
+                     uinteger("put_back").desc("Files put back in the bucket over what somebody changed or deleted there."),
+                     uinteger("followed").desc("Changes made in the bucket and taken over."),
+                     syncTime("last_at").nullable().desc("The last time either happened."),
+                     uinteger("held").desc("Files that wait, as the last round left them (sync.bucket.get).")})
+                 .opt().nullable()
+                 .desc("What somebody else did in the bucket, and what became of it. null: the caller sees only a part of "
+                       "the vault. Absent before 1.44.")})));
+
+    out.push_back(model("SyncBucketStatus",
+        "How a vault and its bucket get on: ops::bucket_rule::toJson. From the server's records: asking makes no request to the "
+        "provider.",
+        {uinteger("vault_id"), str("vault_name"),
+         str("bucket").desc("Of several: the first that is stopped, else the first. The rest is about this one."),
+         boolean("readable").desc("Its objects have their files' names, so somebody can change them by hand: the conflict policy and "
+                                  "the listing apply. false: an encrypted bucket, where this server puts back what is damaged."),
+         str("conflict_policy").nullable().oneOf({"auto", "keep_local", "keep_remote", "ask"}),
+         uinteger("list_every_seconds").nullable().desc("How often it is listed now; 0: only on request."),
+         syncTime("listed_at").nullable().desc("The last complete list from the provider."),
+         syncTime("stopped_at").nullable()
+             .desc("Since when the vault doesn't sync with it, as it isn't the bucket the vault knew: files that were there are gone, "
+                   "and Vaulthalla's own index with them. Nothing was removed here. sync.bucket.resend uploads everything again, "
+                   "vault.remote.detach disconnects it."),
+         object("to_send", "", {uinteger("files"), uinteger("bytes")}).opt().nullable()
+             .desc("While stopped: what sync.bucket.resend sends at the most. Absent before 1.44."),
+         object("lost", "",
+                {uinteger("files"), uinteger("bytes"),
+                 objectArray("first", "", {str("path"), uinteger("bytes")}).desc("Up to 100 of them, by path.")}).opt().nullable()
+             .desc("While stopped: files that are not on this server's disk and were in this bucket alone. Nothing here can send "
+                   "them again: say so before sync.bucket.resend. Absent before 1.44."),
+         object("never_sent", "", {uinteger("files"), uinteger("bytes"), syncTime("at")}).nullable()
+             .desc("Files the bucket never had that an upgraded mirror began to upload, for a week."),
+         syncTime("server_joined_at").nullable()
+             .desc("When another server joined the vault (vh vault join), for a week: what it changes and deletes happens here, too."),
+         object("not_taken", "",
+                {uinteger("files"), uinteger("bytes"),
+                 objectArray("first", "", {str("path"), str("reason").oneOf({"archived", "no_space", "budget", "name"}),
+                                           uinteger("bytes"), syncTime("since")})
+                     .desc("Up to 100 of them from offset on, by path.")})
+             .desc("Objects that are not taken over, and stay in the bucket. archived: it takes a restore first; no_space: the "
+                   "vault or its disk is full; budget: more than a round may download; name: no file can have that name."),
+         object("changes", "",
+                {uinteger("days").desc("put_back and followed are of the last so many days."), uinteger("put_back"),
+                 uinteger("followed"), syncTime("last_at").nullable(), uinteger("held").desc("As the last round left them.")})
+             .desc("What was changed in the bucket by hand (SyncRemoteParity.bucket_changes)."),
+         uinteger("conflicts").desc("Files that changed on both sides and wait for somebody (sync.conflicts.list)."),
+         boolean("names_hidden").desc("not_taken.first and lost.first are left out: the caller may not be told the vault's names.")}));
+
+    out.push_back(model("OutsideEvent",
+        "What somebody changed in a vault's bucket without Vaulthalla, together: ops::outside::toJson. The figures are of the files "
+        "nobody has decided about and that the caller may see.",
+        {uinteger("id"), uinteger("vault_id"), str("vault_name"), uinteger("remote_id").nullable().desc("null: the bucket was removed."),
+         str("remote_name"), str("provider").nullable(),
+         str("bucket").nullable().desc("null for a caller who may not view the vault's settings."),
+         syncTime("started_at"), syncTime("last_at"), uinteger("files"), uinteger("changed"), uinteger("deleted"),
+         uinteger("both").desc("Changed here as well; the later version won."),
+         uinteger("kept_files").desc("Those whose other version this server has."),
+         uinteger("kept_bytes").desc("What that takes of its disk. It counts as free space everywhere else: it goes when the room is "
+                                     "needed."),
+         uinteger("not_here").desc("Only the bucket had their content, so there was nothing to keep."),
+         uinteger("not_fetched").desc("The bucket's version was replaced by the server's and could not be kept."),
+         uinteger("let_go").desc("Kept once, until the room was needed."),
+         number("share").nullable().desc("Of the vault's files, in percent."),
+         boolean("large").desc("More than a tenth of the vault, and at least 20 files."),
+         syncTime("ends_at").nullable().desc("What is kept goes then, as it is more than limit_bytes. null: it stays until somebody "
+                                             "decides, or the room is needed."),
+         boolean("held").desc("Somebody asked to keep it until they decide (sync.outside.hold)."),
+         uinteger("limit_bytes").desc("What this server keeps of such versions in all vaults together "
+                                      "(vaults.smart_versioning.limit_gb)."),
+         boolean("can_hold"), boolean("may_decide"),
+         uinteger("free_bytes").nullable().desc("What this server's disk has free. null without can_hold."),
+         uinteger("trash_room_bytes").nullable().desc("What the trash can take of kept_bytes once somebody decides: the rest is gone "
+                                                      "then, and nothing else leaves the trash for it. null: all of it, or the "
+                                                      "caller may not decide.")}));
+
+    const auto outsideVersion = [](std::string name) {
+        return object(std::move(name), "", {uinteger("bytes"), syncTime("modified_at")}).nullable();
+    };
+    out.push_back(model("OutsideFiles", "A page of an event's files: ops::outside::toJson(Files).",
+        {uinteger("total"), uinteger("offset"),
+         objectArray("files", "",
+                     {uinteger("id"), str("path"), str("what").oneOf({"changed", "deleted", "both"}),
+                      str("now").oneOf({"bucket", "server"}).desc("Whose version the file has."),
+                      outsideVersion("mine").desc("The last version made through Vaulthalla."),
+                      outsideVersion("theirs").desc("The bucket's; null when it was deleted there."),
+                      str("state").oneOf({"kept", "not_here", "not_fetched", "let_go"})
+                          .desc("Of the version the file doesn't have: OutsideEvent has what they mean."),
+                      uinteger("in_between").desc("Further versions from the bucket that are kept as well.")})}));
+
+    out.push_back(model("OutsideResult", "What sync.outside.decide did: ops::outside::toJson(Report).",
+        {uinteger("files").desc("Decided."), uinteger("back").desc("Of them, those that have another content than before."),
+         uinteger("no_version").desc("Of them, those that stay as they are, as this server has no other version."),
+         uinteger("failed"), objectArray("errors", "", {str("path"), str("error")}).desc("The first 100."),
+         uinteger("left").desc("Not begun, for lack of time: send it again, with only the last so many of ids.")}));
+
+    out.push_back(model("SyncHybridReview",
+        "What a vault is as a hybrid one: ops::hybrid::toJson. From the server's records: asking makes no request to the provider.",
+        {uinteger("vault_id"), str("vault_name"),
+         str("from").desc("The strategy now. hybrid: it is one, and the rest is empty."),
+         object("refused", "", {str("code"), str("text").desc("For display.")}).nullable().desc("Why it can't become one now."),
+         objectArray("entries", "",
+                     {str("path"), boolean("folder"), object("files", "FsFileCount"), object("on_disk", "FsFileCount"),
+                      object("archived", "FsFileCount").desc("Of the rest: in no bucket readable at once."),
+                      str("store").oneOf({"disk", "cloud"})
+                          .desc("As it is stored unless sync.hybrid.convert says otherwise: cloud when no file of it is on this "
+                                "server's disk."),
+                      boolean("archives").desc("Its files are archived in every bucket, or new ones will be: storing it in the "
+                                               "cloud asks for archived_ok."),
+                      str("fetch_cost").nullable().desc("Of downloading what isn't here, at list prices; null when not known.")})
+             .desc("The files and folders at the top of the vault that the caller may see."),
+         uinteger("hidden").desc("And how many more there are: they are stored as proposed."),
+         objectArray("settings", "", {str("path"), boolean("keep")})
+             .desc("Settings of fs.keep.set that end, as a hybrid vault has none below its top."),
+         uinteger("limit_bytes").nullable().desc("The limit for this server's disk, which ends."),
+         boolean("asks").desc("There is something to look at: files aren't on this server's disk, or something ends. Only then does "
+                              "storage.vault.update refuse the strategy hybrid (hybrid_needs_review)."),
+         strArray("archived_conditions").desc("What reading archived files takes and costs."),
+         str("currency").nullable(), str("unpriced").nullable().desc("Why a price is missing."),
+         str("plan").desc("Names exactly this, for sync.hybrid.convert.")}));
 
     out.push_back(model("SyncVaultParity", "What each of a vault's buckets holds: ops::sync_status::toJson.",
         syncVaultFields(objectArray("remotes", "SyncRemoteParity"))));

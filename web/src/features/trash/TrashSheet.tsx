@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useEffect, useMemo, useState } from 'react'
+import Link from 'next/link'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { api } from '@/lib/session'
 import { invalidate, queryClient, wsKey } from '@/lib/query'
@@ -268,6 +269,10 @@ const Row = ({
       <div className="flex shrink-0 flex-col items-end gap-1.5">
         {left ?
           <Badge tone={(item.seconds_left ?? 0) < 3600 ? 'warn' : 'neutral'}>{left}</Badge>
+        : item.undecided ?
+          <Link href="/sync" title="Changed in the bucket, not through Vaulthalla. It stays until you decide on the Sync page.">
+            <Badge tone="accent">You decide</Badge>
+          </Link>
         : null}
         {onRestore ?
           <Button

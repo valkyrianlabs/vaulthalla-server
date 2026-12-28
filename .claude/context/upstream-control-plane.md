@@ -221,9 +221,8 @@ day through the Sentinel session: "Yes I like your idea of an allowlist"). Opera
   (`bucketHoldsData`; skipped in test mode). The ticket's `mode` is what happened (Create or Adopt). Vault name =
   gateway bucket, upstream bucket = `<prefix><name>`, bound `remote_cache`, `api_exclusive` =
   `s3_gateway.default_api_exclusive`, `max_remote_index_age` 24 h and budget preset `balanced` as create-remote-cache.
-- **Why "only while empty":** `mirror` + `keep_local` deletes remote objects the vault doesn't hold
-  (`RemotePolicy::deleteRemoteLeftovers`). Residual race: objects written between the emptiness check and the vault's
-  first pass; nothing closes it.
+- **Why "only while empty":** the new vault would take over whatever else is in the bucket (`bucket-rule.md`), or, encrypted, leave it
+  there unseen.
 - **S3 errors** (`ObjectStore::createBucket`): Conflict → 409 `BucketAlreadyExists`, Denied → 403 `AccessDenied`,
   NeedsConfirmation → 409 `OperationAborted`, other `ops::Error` → 400 `InvalidArgument`, `padmin::ProviderError` →
   503 `ServiceUnavailable`. `Router` parses the body only for a plain `PUT /bucket` (no query): spooled

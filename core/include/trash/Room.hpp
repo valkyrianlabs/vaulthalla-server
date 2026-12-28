@@ -13,8 +13,11 @@
 // .claude/context/trash.md).
 //
 // What goes first: copies of content that is somewhere else too (a bucket holds it, proven and readable, or the linked
-// server in charge of the vault does), whose files still wait. Then whole files, the longest waiting first. Never what sync
-// itself took away or replaced within the hour in a vault where both sides are in charge (kFloor): nobody was asked there.
+// server in charge of the vault does), whose files still wait. Then the versions that were kept for a decision somebody has made
+// since (sync/Outside.hpp), then the other files, the longest waiting first in both. What sync itself
+// took away or replaced within kSyncWindow isn't counted by any limit and gives way to nothing but a full disk: nobody was
+// asked there. What is kept for a decision about a change made outside Vaulthalla (sync/Outside.hpp) isn't counted either, and
+// goes last, but at once, when the disk is low or somebody needs the room.
 namespace vh::trash {
 
 struct Disk {
@@ -47,29 +50,41 @@ struct Limits {
 };
 [[nodiscard]] Limits limitsOf(const storage::Engine& engine);
 
-enum class Fits {
-    Yes,
-    TooLarge,    // larger than the trash may be, or a copy for which no other copy makes room: it isn't kept
-    Later,       // sync's own, and the trash is full of what sync did within the hour
-};
-// Before a file of this many (sealed) bytes goes into the vault's trash: what has to go for it goes. One of sync's own that
-// is larger than the whole limit fits once nothing else of sync's is in the way: it is kept for its hour. `elsewhere` (asked
-// only in a full trash): the content is somewhere else too, so nothing but other such copies goes for it, or it isn't kept here.
-[[nodiscard]] Fits makeRoomInTrash(const storage::Engine& engine, uintmax_t bytes, bool bySync,
-                                   const std::function<bool()>& elsewhere = {});
+// Before a file of this many (sealed) bytes goes into the vault's trash: what has to go for it goes. False: it is larger than
+// the trash may be, or a copy for which no other copy makes room, and isn't kept here. `elsewhere` (asked only in a full
+// trash): the content is somewhere else too, so nothing but other such copies goes for it.
+[[nodiscard]] bool makeRoomInTrash(const storage::Engine& engine, uintmax_t bytes, const std::function<bool()>& elsewhere = {});
 
 // The largest file that would be kept now when a person deletes it; nullopt: any.
 [[nodiscard]] std::optional<uintmax_t> largestThatFits(const storage::Engine& engine);
+// What the trash can take of versions that a decision about a change made outside Vaulthalla lets go: they push nothing else
+// out. nullopt: all of them.
+[[nodiscard]] std::optional<uintmax_t> roomForDecided(const storage::Engine& engine);
 // What would go of the trash of a vault, or of all, with this limit.
 [[nodiscard]] uintmax_t overLimit(std::optional<uint32_t> vaultId, uintmax_t limit);
 
 // Every pass: the oldest go while the trash is over a limit, whatever its time says, and while the disk is low, whatever
-// its time and size say.
+// its time and size say. What sync took away goes only on a full disk, when nothing else is left.
 void keepWithinLimits(const storage::Engine& engine) noexcept;
 
-// Before sync downloads: throws sync::model::SyncStalled while the disk has nothing left for new files, or is low and all
-// that is left in the trash is what sync itself did within the hour.
+// Why sync must not download now: the disk has nothing left for new files, or is low and all that is left in the trash is
+// what sync itself took away within kSyncWindow. Empty: it may.
+[[nodiscard]] std::string whyNoRoomForSync(const storage::Engine& engine);
+// The same, thrown as sync::model::SyncStalled.
 void requireRoomForSync(const storage::Engine& engine);
+
+// While it lives, nobody who needs room takes the content of this row: it is being read back into a file, which may need room
+// itself. Waits while room is being made.
+class Reading {
+public:
+    explicit Reading(uint32_t trashId);
+    ~Reading();
+    Reading(const Reading&) = delete;
+    Reading& operator=(const Reading&) = delete;
+
+private:
+    uint32_t id_;
+};
 
 // Room on the engine's disk, or in its quota: frees what the trash keeps until `needed` bytes are free, but only when that
 // is enough for them (nothing goes for nothing). Returns what is free then.

@@ -64,6 +64,9 @@ namespace vh::protocols::shell::commands::vault {
 
     CommandResult handle_vaults_list(const CommandCall &call);
 
+    // outside.cpp: `vh vault sync outside …`
+    CommandResult handle_vault_sync_outside(const CommandCall &call);
+
     // role.cpp
     CommandResult handle_vault_role(const CommandCall &call);
     CommandResult handle_vault_role_override(const CommandCall& call);

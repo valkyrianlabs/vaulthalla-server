@@ -583,11 +583,9 @@ test.describe('buckets of a vault', () => {
       : undefined,
     )
     await page.goto(`/vaults/${ID}/sync`)
-    // A mirror that lets a bucket win would delete what a bucket lacks: refused before it is sent.
+    // A mirror goes from here to each of them, so there is nothing to choose about conflicts.
     await page.getByLabel('Strategy').selectOption('mirror')
-    await page.getByLabel('On conflict').selectOption('keep_remote')
-    await expect(page.getByRole('button', { name: 'Save sync settings' })).toBeDisabled()
-    await page.getByLabel('On conflict').selectOption('keep_local')
+    await expect(page.getByLabel('On conflict')).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Save sync settings' })).toBeEnabled()
 
     await open(page)

@@ -99,6 +99,8 @@ sudo systemctl add-wants vaulthalla.service jellyfin.service
 
 In a **local vault** every file is on the server's disk, always. There is nothing to set.
 
+In a **hybrid vault**, store the library on disk, as new vaults do with everything (`vh fs store films`): nothing of it ever leaves this server. Do not store a library that a media server scans in the cloud.
+
 In an **S3 vault** with the sync strategy `cache`, a file you store through this server stays on its disk until you free it or a limit for the server's disk does. A vault connected to a bucket that already held files starts with those files in the bucket only. Keep the library, so that all of it is here and stays here:
 
 ```bash
@@ -122,7 +124,7 @@ A freed film is still in the vault and still listed with its name and size, so a
 - **In a storage class that can be read at once** (Standard, Infrequent Access, R2): opening it downloads the whole file from the bucket first, within the vault's [request and cost limits](/cost-control), keeps it on the disk and then streams it. The download is billed by the provider. A library scan opens every film it has not seen yet, so a scan of freed films downloads them, one after another, until a limit refuses. A download that is refused, by a limit or for lack of room on the disk, or that fails, reaches the player as `Input/output error`; the server's log says which.
 - **In an archive class** (Glacier Flexible Retrieval, Glacier Deep Archive): it cannot be opened. The open fails with `No data available`, the media server shows the film as unplayable, and nothing is restored. Restore it deliberately with `vh fs restore films <path> --owner <owner>`, which shows the wait and what the provider bills for, and requests nothing until you add `--yes`.
 
-So for a library that is archived in Glacier Deep Archive, keep it (`vh fs keep set`). The disk limit never frees a file whose only other copy is archived, and `vh fs free` does so only with `--archived-ok --yes --confirm <vault>`; do not use that on a library a media server scans.
+So for a library that is archived in Glacier Deep Archive, keep it (`vh fs keep set`). The disk limit never frees a file whose only other copy is archived. `vh fs free` does so only with `--archived-ok --yes --confirm <vault>`; do not use it on a library a media server scans.
 
 :::callout[A scan never starts a restore, but it can start downloads]{variant="warning"}
 Nothing a reader does through the mount ever asks a provider to restore an archived object. A reader can cause ordinary downloads, of files that were freed and are in a class that is read at once. Keeping the library on the disk rules those out as well.

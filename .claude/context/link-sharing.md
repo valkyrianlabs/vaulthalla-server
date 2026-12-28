@@ -37,7 +37,10 @@ for archaeology, because parts of it are stale (for example, it says uploads sta
 - **Overwrite goes through filesystem RBAC `FilesystemAction::Overwrite`** and must never become a
   share-only boolean or shortcut (`Grant.cpp`).
 - Public preview, download, media and derived requests use `/preview*?share=1` and `/download*?share=1` with the
-  `Secure` `share_refresh` cookie.
+  `Secure` `share_refresh` cookie. The server forgets that session when its socket closes (`ws::Session::close` →
+  `Manager::remove`) and over a restart: 401 then, and a browser's Resume throws away what it had. `download()` opens the
+  link again on 401/404 (`FsSource.reopen`); an email-checked link asks for a new code. The page of a public Download only
+  link therefore hands out the sessionless `/download/link?t=` address (`features/share/recipient.ts`, #669).
   Raw tokens never go in URLs. Manual QA therefore needs the HTTPS origin (Caddy, `https://vh.home.arpa:8443`).
 - Uploads use the HTTP lane `/upload/session?share=1` (`features/files/transfers.ts`, `http/upload/Coordinator.cpp`).
 - Resumable uploads (`/upload/sessions?share=1`, `http/upload/Resumable.cpp`) keep the same share rules: share-relative

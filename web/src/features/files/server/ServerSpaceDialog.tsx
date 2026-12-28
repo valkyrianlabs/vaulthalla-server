@@ -5,21 +5,21 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/session'
 import { invalidate, queryClient } from '@/lib/query'
 import { formatBytes, formatMoney } from '@/lib/format'
-import { errorMessage, isWsError } from '@/lib/ws/errors'
 import { Button } from '@/components/ui/Button'
 import { SwitchRow } from '@/components/ui/Choice'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Field, Input } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
-import { Spinner } from '@/components/ui/Spinner'
 import type { Entry } from '@/features/files/entries'
 import { JobProgress, Stays, useLocalJob } from '@/features/files/server/JobProgress'
+import { StoreInCloud } from '@/features/files/server/StoreInCloud'
+import { Line, refusal, stayRows, Waiting, type BodyProps } from '@/features/files/server/parts'
 import { runItems, type Outcome } from '@/features/files/server/run'
+import { STORE_NAME, type Store } from '@/models/storedWhere'
 import {
   files,
   mergeSources,
   mergeStays,
-  reasonText,
   running,
   sum,
   totalCost,
@@ -28,15 +28,12 @@ import {
   type LocalJob,
 } from '@/models/localSpace'
 
-export type ServerAction = 'keep' | 'unkeep' | 'free'
+// The first three are a cache vault's, the others a hybrid one's.
+export type ServerAction = 'keep' | 'unkeep' | 'free' | Store
 
 const MOST = 100
 
 const named = (entries: Entry[]) => (entries.length === 1 ? `“${entries[0].name}”` : `${entries.length} items`)
-
-// Refusals a person reads; the daemon's own text otherwise.
-const refusal = (error: unknown) =>
-  isWsError(error, 'denied') ? 'Your role can’t change what stays on this server in this vault.' : errorMessage(error)
 
 interface Props {
   action: ServerAction
@@ -45,13 +42,18 @@ interface Props {
   onClose: () => void
 }
 
+const BODIES: Record<ServerAction, { title: (names: string) => string; Body: React.ComponentType<BodyProps> }> = {
+  keep: { title: names => `Keep ${names} on this server`, Body: props => <Keep {...props} /> },
+  unkeep: { title: names => `Stop keeping ${names} on this server`, Body: props => <Unkeep {...props} /> },
+  free: { title: names => `Free this server’s disk of ${names}`, Body: props => <Free {...props} /> },
+  disk: { title: names => `Store ${names} on disk`, Body: props => <Keep {...props} hybrid /> },
+  cloud: { title: names => `Store ${names} in the cloud`, Body: StoreInCloud },
+}
+
 // What it will do first, then the job, then what came of it.
 export const ServerSpaceDialog = (props: Props) => {
-  const title =
-    props.action === 'keep' ? `Keep ${named(props.entries)} on this server`
-    : props.action === 'unkeep' ? `Stop keeping ${named(props.entries)} on this server`
-    : `Free this server’s disk of ${named(props.entries)}`
-  const Body = props.action === 'keep' ? Keep : props.action === 'unkeep' ? Unkeep : Free
+  const { title: titleOf, Body } = BODIES[props.action]
+  const title = titleOf(named(props.entries))
   return (
     <Dialog open onOpenChange={open => !open && props.onClose()}>
       {props.entries.length > MOST ?
@@ -62,8 +64,6 @@ export const ServerSpaceDialog = (props: Props) => {
     </Dialog>
   )
 }
-
-type BodyProps = Props & { title: string }
 
 // Runs the items and holds the state both dialogs show.
 const useRun = <R extends { stopped: string | null },>(vaultId: number, paths: string[], start: (path: string) => Promise<{ report: R; job: LocalJob | null }>, reportOf: (job: LocalJob) => R | null) => {
@@ -112,12 +112,6 @@ const Running = ({ vaultId, state, total, onStop }: { vaultId: number; state: { 
     />
   : <Waiting text="Starting…" />
 
-const Waiting = ({ text }: { text: string }) => (
-  <p className="text-fg-subtle flex items-center gap-2.5 py-4 text-sm" role="status">
-    <Spinner className="size-4" /> {text}
-  </p>
-)
-
 // Somebody's job is running: nothing else can start in this vault.
 const useBusy = (vaultId: number, watch: boolean) => {
   const job = useLocalJob(vaultId, watch).data
@@ -145,26 +139,32 @@ const Failures = ({ outcomes, of }: { outcomes: Outcome<unknown>[]; of: number }
   )
 }
 
-const Line = ({ children }: { children: React.ReactNode }) => <p className="text-fg-muted text-sm">{children}</p>
-
-const stayRows = (groups: ReturnType<typeof mergeStays>) =>
-  groups.map(g => ({ key: `${g.reason}|${g.remote ?? ''}`, text: reasonText(g), files: g.files, bytes: g.bytes, paths: g.paths }))
-
 // ---------- keep ----------
 
-const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
+// "Keep on server", and "Store on disk" in a hybrid vault: both download what isn't here.
+const Keep = ({ vault, entries, onClose, title, hybrid }: BodyProps & { hybrid?: boolean }) => {
   const paths = entries.map(e => e.path)
+  const again = hybrid ? STORE_NAME.disk : 'Keep on server'
+  const ask = useCallback(
+    async (path: string, apply: boolean): Promise<{ report: KeepReport; job: LocalJob | null }> => {
+      const at = { vault_id: vault.id, path, apply }
+      if (!hybrid) return api.send('fs.keep.set', at)
+      const { disk, job } = await api.send('fs.store.set', { ...at, where: 'disk' })
+      return { report: disk!, job }
+    },
+    [vault.id, hybrid],
+  )
   const plan = useQuery({
-    queryKey: ['server-space', 'keep', vault.id, paths],
+    queryKey: ['server-space', again, vault.id, paths],
     queryFn: async () => {
       const out: KeepReport[] = []
-      for (const path of paths) out.push((await api.send('fs.keep.set', { vault_id: vault.id, path })).report)
+      for (const path of paths) out.push((await ask(path, false)).report)
       return out
     },
     staleTime: 0,
     gcTime: 0,
   })
-  const start = useCallback((path: string) => api.send('fs.keep.set', { vault_id: vault.id, path, apply: true }), [vault.id])
+  const start = useCallback((path: string) => ask(path, true), [ask])
   const { state, outcomes, run, stop } = useRun<KeepReport>(vault.id, paths, start, job => job.keep)
   const busy = useBusy(vault.id, !state && !outcomes)
 
@@ -188,14 +188,18 @@ const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
   return (
     <DialogContent
       title={title}
-      description="Files that are kept are always on this server’s disk, so they open at once. They stay in the vault’s buckets as well."
+      description={
+        hybrid ?
+          'The files stay on this server’s disk, so they open at once. They are in the vault’s buckets as well.'
+        : 'Files that are kept are always on this server’s disk, so they open at once. They stay in the vault’s buckets as well.'
+      }
       footer={
         outcomes || state ?
           <Button variant={outcomes ? 'primary' : 'ghost'} onClick={onClose}>Close</Button>
         : <>
             <Button variant="ghost" onClick={onClose}>Cancel</Button>
             <Button variant="primary" disabled={!plan.data || !fits || (Boolean(busy) && wanted.files > 0)} onClick={() => void run()}>
-              {wanted.files ? `Download ${formatBytes(wanted.bytes)} and keep` : 'Keep on server'}
+              {wanted.files ? `Download ${formatBytes(wanted.bytes)}${hybrid ? '' : ' and keep'}` : again}
             </Button>
           </>
       }>
@@ -203,7 +207,7 @@ const Keep = ({ vault, entries, onClose, title }: BodyProps) => {
         <div className="space-y-3" data-testid="server-space-result">
           {kept ? <Line>{got.files ? `Done. This server downloaded ${files(got.files)}, ${formatBytes(got.bytes)}.` : left.files || lostCount ? 'The setting is made.' : 'Done. Everything is on this server and stays there.'}</Line> : null}
           {stopped ? <Line>It ended early: {stopped}.</Line> : null}
-          {left.files ? <Line>{files(left.files)}, {formatBytes(left.bytes)}, still {left.files === 1 ? 'has' : 'have'} to be downloaded. Choose “Keep on server” again to go on.</Line> : null}
+          {left.files ? <Line>{files(left.files)}, {formatBytes(left.bytes)}, still {left.files === 1 ? 'has' : 'have'} to be downloaded. Choose “{again}” again to go on.</Line> : null}
           {lostCount ?
             <div>
               <Line>{files(lostCount)} couldn’t be downloaded:</Line>

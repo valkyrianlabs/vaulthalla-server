@@ -24,6 +24,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <unordered_set>
@@ -38,6 +39,12 @@ using Q = db::query::fs::Trash;
 std::mutex& oneAtATime() {
     static std::mutex m;
     return m;
+}
+
+// The rows whose content is being read back. Under oneAtATime.
+std::multiset<uint32_t>& reading() {
+    static std::multiset<uint32_t> s;
+    return s;
 }
 
 // What the trash of a vault (0: of all) takes, without asking the database for each file of a deleted folder: what it was a
@@ -90,7 +97,19 @@ struct Part {
 struct Reserve {
     std::vector<Part> parts;                    // in the order they go
     uintmax_t bytes{};
-    uintmax_t recent{};                         // what sync did within the hour, which can't go
+    // Kept for a decision (sync/Outside.hpp), in the order it goes: never for the trash's own limits, which don't count it, but
+    // at once when somebody needs the room.
+    std::vector<Part> undecided;
+    uintmax_t undecided_bytes{};
+    std::vector<Part> bySync;                   // what sync took away within kSyncWindow: only for a full disk
+
+    // For whoever needs room on the disk or in the quota.
+    [[nodiscard]] std::vector<Part> all() const {
+        auto out = parts;
+        out.insert(out.end(), undecided.begin(), undecided.end());
+        return out;
+    }
+    [[nodiscard]] uintmax_t allBytes() const { return bytes + undecided_bytes; }
 };
 
 // What of the trash can go early: of one vault, or of all.
@@ -103,7 +122,7 @@ Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> v
     std::map<uint32_t, Of> vaults;
     Reserve out;
     for (auto& held : Q::heldHere(vaultId)) {
-        if (held.shared) continue;   // a snapshot or an earlier version keeps the same bytes
+        if (held.shared || reading().contains(held.id)) continue;   // (shared: a snapshot or an earlier version keeps the same bytes)
         auto [it, added] = vaults.try_emplace(held.vault_id);
         if (added) {
             it->second.engine = held.vault_id == engine.vault->id ? engine.shared_from_this()
@@ -112,16 +131,25 @@ Reserve reserveOf(const storage::Engine& engine, const std::optional<uint32_t> v
             const auto cloud = std::dynamic_pointer_cast<const storage::CloudEngine>(it->second.engine);
             if (cloud && cloud->vault && held.role.empty()) it->second.inBucket = provenInBucket(*cloud, Q::waiting(held.vault_id));
         }
-        const auto& of = it->second.engine;
         const bool elsewhere = held.role == "mirror" || it->second.inBucket.contains(held.id);
-        if (!elsewhere && held.by_sync && held.role.empty() && held.age_seconds < kFloor.count() && (!of || syncReplaces(*of))) {
-            out.recent += held.bytes;
+        if (held.outside) {
+            out.undecided_bytes += held.bytes;
+            out.undecided.push_back({std::move(held), elsewhere});
+            continue;
+        }
+        if (held.in_sync_window) {
+            out.bySync.push_back({std::move(held), elsewhere});
             continue;
         }
         out.bytes += held.bytes;
         out.parts.push_back({std::move(held), elsewhere});
     }
-    std::ranges::stable_partition(out.parts, [](const Part& p) { return p.elsewhere; });
+    // Copies first. Then what somebody decided about: a large change in a bucket must not push out what people deleted.
+    std::ranges::stable_sort(out.parts, {}, [](const Part& p) { return p.elsewhere ? 0 : p.held.decided ? 1 : 2; });
+    // Versions in between go first, the longest waiting before; then the events, the oldest before.
+    std::ranges::stable_sort(out.undecided, {}, [](const Part& p) {
+        return std::pair(!p.held.in_between, p.held.in_between ? uint64_t{0} : *p.held.outside);
+    });
     return out;
 }
 
@@ -173,17 +201,18 @@ uintmax_t release(const storage::Engine& engine, const std::optional<uint32_t> v
     auto free = freeNow();
     if (free >= needed) return free;
     const auto reserve = reserveOf(engine, vaultId);
-    if (free + reserve.bytes < needed) return free;
+    if (free + reserve.allBytes() < needed) return free;
+    const auto parts = reserve.all();
     if (!vaultId) {
         auto& coming = comings().write;
         const auto pending = stillComing(coming, free);
         if (free + pending >= needed) return free;
-        const auto freed = freeFirst(reserve.parts, needed - free - pending, Q::Why::Disk, "the disk was full").bytes;
+        const auto freed = freeFirst(parts, needed - free - pending, Q::Why::Disk, "the disk was full").bytes;
         coming = {.bytes = pending + freed, .before = free, .at = std::chrono::steady_clock::now()};
         return freeNow();
     }
     // A quota counts what is there, and shows at once what went.
-    for (std::span<const Part> rest(reserve.parts); free < needed && !rest.empty(); free = freeNow())
+    for (std::span<const Part> rest(parts); free < needed && !rest.empty(); free = freeNow())
         rest = rest.subspan(freeFirst(rest, needed - free, Q::Why::Room, "the vault's quota was used up").parts);
     return free;
 }
@@ -194,18 +223,18 @@ uintmax_t diskFree(const storage::Engine& engine) {
     return space ? space->writable() : std::numeric_limits<uintmax_t>::max();   // not known: no reason to delete anything
 }
 
-// What the trash of the scope takes, and what of it can go.
+// What counts of the scope's trash, and what of it can go.
 struct Weighed {
     uintmax_t total{};
     Reserve reserve;
-    Fits fits{Fits::Yes};
+    bool fits{true};
 };
-Weighed weigh(const storage::Engine& engine, const Scope& scope, const uintmax_t bytes, const bool bySync) {
-    Weighed w{.total = Q::hereBytes(scope.vault), .reserve = {}};
+Weighed weigh(const storage::Engine& engine, const Scope& scope, const uintmax_t bytes) {
+    Weighed w{.total = Q::countedBytes(scope.vault), .reserve = {}};
     if (w.total + bytes <= scope.limit) return w;
     w.reserve = reserveOf(engine, scope.vault);
     const auto stays = w.total - std::min<uintmax_t>(w.total, w.reserve.bytes);
-    if (stays + bytes > scope.limit) w.fits = !bySync ? Fits::TooLarge : w.reserve.recent ? Fits::Later : Fits::Yes;
+    w.fits = stays + bytes <= scope.limit;
     return w;
 }
 
@@ -268,20 +297,27 @@ Limits limitsOf(const storage::Engine& engine) {
 std::optional<uintmax_t> largestThatFits(const storage::Engine& engine) {
     std::optional<uintmax_t> out;
     for (const auto& scope : room_detail::scopesOf(engine)) {
-        const auto recent = room_detail::reserveOf(engine, scope.vault).recent;
-        const auto room = scope.limit - std::min<uintmax_t>(scope.limit, recent);
+        out = out ? std::min(*out, scope.limit) : scope.limit;
+    }
+    return out;
+}
+
+std::optional<uintmax_t> roomForDecided(const storage::Engine& engine) {
+    std::optional<uintmax_t> out;
+    for (const auto& scope : room_detail::scopesOf(engine)) {
+        const auto ordinary = room_detail::Q::countedBytes(scope.vault, false);
+        const auto room = scope.limit - std::min<uintmax_t>(scope.limit, ordinary);
         out = out ? std::min(*out, room) : room;
     }
     return out;
 }
 
 uintmax_t overLimit(const std::optional<uint32_t> vaultId, const uintmax_t limit) {
-    const auto total = room_detail::Q::hereBytes(vaultId);
+    const auto total = room_detail::Q::countedBytes(vaultId);
     return total - std::min<uintmax_t>(total, limit);
 }
 
-Fits makeRoomInTrash(const storage::Engine& engine, const uintmax_t bytes, const bool bySync,
-                     const std::function<bool()>& elsewhere) {
+bool makeRoomInTrash(const storage::Engine& engine, const uintmax_t bytes, const std::function<bool()>& elsewhere) {
     using namespace room_detail;
     std::optional<bool> copy;
     const auto isCopy = [&] {
@@ -299,17 +335,17 @@ Fits makeRoomInTrash(const storage::Engine& engine, const uintmax_t bytes, const
     for (const auto& scope : scopes) {
         const auto& m = meters()[scope.vault.value_or(0)];
         if (now - m.asked < kAskAgain && m.asked.time_since_epoch().count() && m.bytes + bytes <= scope.limit) continue;
-        auto w = weigh(engine, scope, bytes, bySync);
+        auto w = weigh(engine, scope, bytes);
         if (w.total + bytes > scope.limit && isCopy()) {
             uintmax_t copies = 0;
             for (const auto& p : copiesOf(w)) copies += p.held.bytes;
-            if (w.total - std::min(w.total, copies) + bytes > scope.limit) return Fits::TooLarge;
-        } else if (w.fits != Fits::Yes) return w.fits;
+            if (w.total - std::min(w.total, copies) + bytes > scope.limit) return false;
+        } else if (!w.fits) return false;
         asked.emplace_back(scope, std::move(w));
     }
     bool freed = false;
     for (auto& [scope, w] : asked) {
-        if (freed) w = weigh(engine, scope, bytes, bySync);   // what went for the vault's own limit counts for the server's
+        if (freed) w = weigh(engine, scope, bytes);   // what went for the vault's own limit counts for the server's
         // A twentieth more than needed: in a full trash, not every file of a deleted folder has to ask.
         if (w.total + bytes > scope.limit) {
             w.total -= std::min<uintmax_t>(w.total, freeFirst(isCopy() ? copiesOf(w) : std::span<const Part>(w.reserve.parts),
@@ -320,7 +356,7 @@ Fits makeRoomInTrash(const storage::Engine& engine, const uintmax_t bytes, const
         meters()[scope.vault.value_or(0)] = {w.total, now};
     }
     for (const auto& scope : scopes) meters()[scope.vault.value_or(0)].bytes += bytes;
-    return Fits::Yes;
+    return true;
 }
 
 void keepWithinLimits(const storage::Engine& engine) noexcept {
@@ -330,7 +366,7 @@ void keepWithinLimits(const storage::Engine& engine) noexcept {
         const auto scopes = scopesOf(engine);
         std::scoped_lock lock(oneAtATime());
         for (const auto& scope : scopes)
-            if (const auto total = Q::hereBytes(scope.vault); total > scope.limit) {
+            if (const auto total = Q::countedBytes(scope.vault); total > scope.limit) {
                 (void)freeFirst(reserveOf(engine, scope.vault).parts, total - scope.limit, Q::Why::Size, "the trash was full");
                 meters().erase(scope.vault.value_or(0));
             }
@@ -341,8 +377,11 @@ void keepWithinLimits(const storage::Engine& engine) noexcept {
         auto& coming = comings().low;
         const auto pending = stillComing(coming, d->free);
         if (d->free + pending >= d->low_below) return;
-        const auto freed = freeFirst(reserveOf(engine, std::nullopt).parts, d->low_below - d->free - pending, Q::Why::Disk,
-                                     "the disk was low").bytes;
+        const auto reserve = reserveOf(engine, std::nullopt);
+        auto freed = freeFirst(reserve.all(), d->low_below - d->free - pending, Q::Why::Disk, "the disk was low").bytes;
+        // Nothing new can be written: what sync took away goes too, just enough that something can.
+        if (const auto enough = d->kept_free + d->kept_free / 20 + 1, after = d->free + pending + freed; d->full() && after < enough)
+            freed += freeFirst(reserve.bySync, enough - after, Q::Why::Disk, "the disk was full").bytes;
         coming = {.bytes = pending + freed, .before = d->free, .at = std::chrono::steady_clock::now()};
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[Trash] Vault {}: the trash's limits were not checked: {}",
@@ -350,20 +389,32 @@ void keepWithinLimits(const storage::Engine& engine) noexcept {
     }
 }
 
-void requireRoomForSync(const storage::Engine& engine) {
-    if (!engine.vault) return;
+Reading::Reading(const uint32_t trashId) : id_(trashId) {
+    std::scoped_lock lock(room_detail::oneAtATime());
+    room_detail::reading().insert(id_);
+}
+
+Reading::~Reading() {
+    std::scoped_lock lock(room_detail::oneAtATime());
+    (void)room_detail::reading().extract(id_);
+}
+
+std::string whyNoRoomForSync(const storage::Engine& engine) {
+    if (!engine.vault) return {};
     const auto d = disk();
-    if (!d || !d->low()) return;
+    if (!d || !d->low()) return {};
     if (d->full())
-        throw sync::model::SyncStalled("waiting for disk space: " + storage::disk::whyFull({.capacity = d->capacity,
-                                                                                            .free = d->free, .kept = d->kept_free}));
-    if (!syncReplaces(engine)) return;
+        return "waiting for disk space: " + storage::disk::whyFull({.capacity = d->capacity, .free = d->free, .kept = d->kept_free});
+    std::scoped_lock lock(room_detail::oneAtATime());
     const auto reserve = room_detail::reserveOf(engine, std::nullopt);
-    if (!reserve.parts.empty() || !reserve.recent) return;
-    throw sync::model::SyncStalled(fmt::format(
-        "waiting for disk space: this server has {} free, and all that is left in the trash is what sync replaced or removed "
-        "within the last hour. Sync goes on when that hour is over, or when there is more space",
-        vh::fs::ops::bytesToSize(d->free)));
+    if (!reserve.parts.empty() || !reserve.undecided.empty() || reserve.bySync.empty()) return {};
+    return fmt::format("waiting for disk space: this server has {} free, and all that is left in the trash is what changes in "
+                       "buckets replaced or removed here within the last day. It goes on when that day is over, or when there is "
+                       "more space", vh::fs::ops::bytesToSize(d->free));
+}
+
+void requireRoomForSync(const storage::Engine& engine) {
+    if (auto why = whyNoRoomForSync(engine); !why.empty()) throw sync::model::SyncStalled(why);
 }
 
 uintmax_t makeRoom(const storage::Engine& engine, const uintmax_t needed) {
@@ -380,8 +431,9 @@ uintmax_t makeRoom(const storage::Engine& engine, const uintmax_t needed) {
 uintmax_t roomFor(const storage::Engine& engine, const uintmax_t needed) {
     const auto free = engine.freeSpace();
     if (free >= needed || !engine.vault || !engine.paths) return free;
+    std::scoped_lock lock(room_detail::oneAtATime());
     const auto with = [&](const uintmax_t left, const std::optional<uint32_t> vaultId) {
-        return left >= needed ? left : left + room_detail::reserveOf(engine, vaultId).bytes;
+        return left >= needed ? left : left + room_detail::reserveOf(engine, vaultId).allBytes();
     };
     return std::min(with(engine.quotaLeft(), engine.vault->id), with(engine.diskLeft(), std::nullopt));
 }

@@ -3,7 +3,9 @@
 #include "config/Fwd.hpp"
 #include "db/query/sync/Event.hpp"
 #include "ops/Actor.hpp"
+#include "storage/BucketAhead.hpp"
 #include "storage/RemoteAccess.hpp"
+#include "sync/vault_manifest/Applier.hpp"
 #include "vault/RemoteAttach.hpp"
 #include "vault/RemoteDetach.hpp"
 #include "vault/RemoteFill.hpp"
@@ -40,6 +42,9 @@
 // remove`, ws vault.remote.add | .list | .set | .remove. Who and step-up: add as attach ("vault.remote.add:<id>"), remove as
 // detach ("vault.remote.remove:<id>"), set as detach without a step-up, list as status. Audited vault.remote.add,
 // vault.remote.set and vault.remote.remove.
+//
+// A bucket that is ahead of this server (storage/BucketAhead.hpp, design/sync/restored-server.md): `vh vault remote catch-up`,
+// ws vault.remote.catch_up. Who and step-up: as detach ("vault.remote.catch_up:<id>"). Audited vault.remote.catch_up.
 namespace vh::ops::vault_remote {
 
 struct ItemCounts {
@@ -220,6 +225,54 @@ struct RemoveResult {
 // only_archived_copies, fetch_no_space, remote_required, remote_not_found or managed_storage.
 [[nodiscard]] RemoveResult remove(const Actor& actor, const RemoveRequest& request);
 [[nodiscard]] nlohmann::json toJson(const RemoveResult& result);
+
+struct CatchUpRequest {
+    unsigned int vault_id{};
+    vault::remotes::Selector remote{};         // none: every bucket of the vault that is ahead
+    bool other_server_off{false};              // the bucket changed meanwhile, and the person says the other server is off
+    std::optional<std::string> confirm{};      // the vault's name, typed; none: only what it would mean
+};
+struct CatchUpResult {
+    unsigned int vault_id{};
+    std::string vault_name;
+    struct Bucket {
+        vault::model::VaultRemote remote;
+        storage::bucket_ahead::Row found;
+        vh::sync::vault_manifest::Preview plan;
+        std::vector<vault::remotes::Blocker> blockers{};   // of the request as it was made
+    };
+    std::vector<Bucket> buckets;               // those ahead of this server; empty: there is nothing to decide
+    bool started{false};
+};
+// Buckets that hold a newer state of the vault than this server remembers, written under its own name (storage/
+// BucketAhead.hpp): the server was restored from an older backup, or another one runs with a copy of its database. Asks the
+// buckets now. With `confirm` each one's state, exactly as it is now, is taken in by the vault's next pass, which is started:
+// what changed there comes in, what is gone there goes to the trash here, and what changed here since is kept and sent.
+// Refusals: Denied, NotFound, Invalid (confirm), Conflict (a local vault, one that isn't encrypted under opaque names, the
+// vault isn't loaded, a pass is taking it in, the bucket doesn't answer or holds a refused root) and Refused with
+// remote_not_found, bucket_not_ahead, bucket_still_changing (without other_server_off), why the state can't be taken in
+// (manifest_key_missing, manifest_key_mismatch, manifest_head_incomplete, manifest_writer_floor), and why no pass would do it
+// (remote_access_limited, sync_disabled).
+[[nodiscard]] CatchUpResult catchUp(const Actor& actor, const CatchUpRequest& request);
+[[nodiscard]] nlohmann::json toJson(const CatchUpResult& result);
+
+struct CatchUpAllRequest {
+    bool other_server_off{false};
+    bool confirm{false};                       // false: only what it would mean
+};
+struct CatchUpAllResult {
+    std::vector<CatchUpResult> vaults;         // those with a bucket ahead of this server
+    struct Unasked { unsigned int vault_id{}; std::string vault_name; std::string why; };
+    std::vector<Unasked> unasked;              // their buckets couldn't be asked now; nothing is known about them
+    bool second_server{false};                 // a bucket changed while this server only watched
+    bool started{false};
+};
+// The same for the whole server, which was restored as a whole: one report and one answer for every encrypted vault the actor
+// may decide about. A vault with a blocker is left out (its `started` stays false) and the others start. Refusals: Denied (the
+// actor may decide about none), and with `confirm` Refused with bucket_not_ahead (nothing waits), bucket_still_changing (one
+// bucket showed that another server is running, which holds for them all) or the first blocker when no vault can start.
+[[nodiscard]] CatchUpAllResult catchUpAll(const Actor& actor, const CatchUpAllRequest& request);
+[[nodiscard]] nlohmann::json toJson(const CatchUpAllResult& result);
 
 // ---- managed storage (ops::cloud_storage only) -------------------------------------------------------------------------
 // The managed-storage service's own path (design/cloud/managed-remotes.md): no actor, permission or step-up, because

@@ -16,7 +16,10 @@ export default function VaultTrashFigure({ vault }: { vault: { id: number; name:
     <div className="border-line mt-4 space-y-3 border-t pt-4" data-testid="vault-trash">
       <MetricGrid>
         <Metric label="In the trash" value={formatInt(data.files)} hint={data.keep.managed_by ? undefined : `kept for ${keepText(data.keep.seconds)}`} />
-        <Metric label="Trash on this server" value={formatBytes(data.here_bytes)} hint={data.keep.limit_bytes ? `of at most ${formatBytes(data.keep.limit_bytes)}` : undefined} />
+        <Metric label="Trash on this server" value={formatBytes(data.here_bytes - (data.undecided_bytes ?? 0))} hint={data.keep.limit_bytes ? `of at most ${formatBytes(data.keep.limit_bytes)}` : undefined} />
+        {data.undecided_bytes ?
+          <Metric label="Waits for a decision" value={formatBytes(data.undecided_bytes)} hint="freed when the room is needed" />
+        : null}
         {data.bucket_bytes ?
           <Metric label="Trash in buckets" value={formatBytes(data.bucket_bytes)} hint="your provider bills it" />
         : null}

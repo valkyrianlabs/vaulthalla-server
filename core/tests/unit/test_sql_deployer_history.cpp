@@ -137,13 +137,16 @@ TEST(SqlDeployerHistory, EveryEntryNamesAnExistingFileAndForwardMigration) {
 void undoVaultRemotes(pqxx::work& txn) {
     txn.exec("DELETE FROM s3");
     txn.exec("TRUNCATE vault_remote CASCADE");
-    txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge");
+    txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge, sync_sent, sync_left, sync_not_taken");
+    txn.exec("ALTER TABLE files_trashed DROP COLUMN outside");
+    txn.exec("DROP TABLE outside_change, outside_event");
     txn.exec("DROP FUNCTION vh_remote_short_name(TEXT)");
     txn.exec("ALTER TABLE remote_object_index DROP COLUMN verified");
     for (const auto* t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root", "remote_manifest_gc",
                           "remote_manifest_base", "remote_manifest_pending", "sync_file_baseline", "vault_remote_access",
                           "directory_storage_tier", "upstream_object_version", "vault_upstream_usage_daily", "sync_event"})
         txn.exec(std::string("ALTER TABLE ") + t + " DROP COLUMN remote_id");
+    txn.exec("DROP TABLE remote_ahead");   // 212, which refers to it
     txn.exec("DROP TABLE vault_remote");
     txn.exec(R"SQL(
         ALTER TABLE remote_object_index ADD UNIQUE (vault_id, object_key);
@@ -4153,7 +4156,8 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
-        EXPECT_EQ(report.applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql"}));
+        EXPECT_EQ(report.applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql", "214_outside_changes.sql",
+                                                                   "215_shared_vaults.sql", "216_replace_unasked.sql"}));
         const auto waits = [&](const int id) {
             return txn.exec("SELECT concat_ws('|', held_since = now(), trashed_at < now() - interval '8 days', cause, by_program, "
                             "COALESCE(remote_etag, '-'), encryption_iv, encrypted_with_key_version, content_hash, "
@@ -4169,6 +4173,38 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
         migseed::SqlDeployReport again;
         ASSERT_NO_THROW(again = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
         EXPECT_TRUE(again.applied.empty());
+    });
+}
+
+// 215: a `sync` vault is a `mirror` from then on, and nothing else about it changes; nor about any other.
+TEST_F(SqlDeployerHistoryDb, SharedVaults215CallsSyncMirrorAndChangesNothingElse) {
+    inRolledBackTxn([](pqxx::work& txn) {
+        vh::test::undoSharedVaults(txn);
+        const auto owner = txn.exec("INSERT INTO users (name, password_hash) VALUES ('claude_test_214', 'x') RETURNING id")
+                               .one_field_ref().as<int>();
+        const auto key = txn.exec("INSERT INTO api_keys (user_id, name, provider, access_key, encrypted_secret_access_key, "
+                                  "iv, region) VALUES ($1, 'claude_test_214', 'AWS', 'x', '\\x00', '\\x00', 'us-east-1') "
+                                  "RETURNING id", pqxx::params{owner}).one_field_ref().as<int>();
+        for (const std::string strategy : {"cache", "sync", "mirror", "hybrid"}) {
+            const auto name = "claude_test_214_" + strategy;
+            const auto sync = txn.exec("WITH v AS (INSERT INTO vault (name, owner_id, type, mount_point, uid) VALUES ($1::text, $2, 's3', "
+                                       "$1::text, gen_random_uuid()) RETURNING id) INSERT INTO sync (vault_id, interval) SELECT id, 77 "
+                                       "FROM v RETURNING id", pqxx::params{name, owner}).one_field_ref().as<int>();
+            txn.exec("INSERT INTO rsync (sync_id, strategy, conflict_policy, list_every_seconds) VALUES ($1, $2, 'ask', 7)",
+                     pqxx::params{sync, strategy});
+            txn.exec("INSERT INTO s3_gateway_upstream_profile (name, api_key_id, sync_strategy, conflict_policy) "
+                     "VALUES ('claude-' || $1::text, $2, $1::text, 'keep_remote')", pqxx::params{strategy, key});
+        }
+        ASSERT_EQ(migseed::SqlDeployer::applyDir(txn, repoPsqlDir()).applied, std::vector<std::string>{"215_shared_vaults.sql"});
+        EXPECT_EQ(txn.exec("SELECT string_agg(concat_ws(' ', v.name, r.strategy, r.conflict_policy, r.list_every_seconds, "
+                           "r.tell_unsent, s.interval), ', ' ORDER BY v.id) FROM rsync r JOIN sync s ON s.id = r.sync_id JOIN vault v "
+                           "ON v.id = s.vault_id WHERE v.name LIKE 'claude\\_test\\_214\\_%'").one_field_ref().as<std::string>(),
+                  "claude_test_214_cache cache ask 7 f 77, claude_test_214_sync mirror ask 7 f 77, "
+                  "claude_test_214_mirror mirror ask 7 f 77, claude_test_214_hybrid hybrid ask 7 f 77");
+        EXPECT_EQ(txn.exec("SELECT string_agg(name || ' ' || sync_strategy || ' ' || conflict_policy, ', ' ORDER BY id) FROM "
+                           "s3_gateway_upstream_profile WHERE name LIKE 'claude-%'").one_field_ref().as<std::string>(),
+                  "claude-cache cache keep_remote, claude-sync mirror keep_remote, claude-mirror mirror keep_remote, "
+                  "claude-hybrid hybrid keep_remote");
     });
 }
 

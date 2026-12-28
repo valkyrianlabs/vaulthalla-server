@@ -45,12 +45,12 @@
 //   aborted      an operator aborted before the cutover: nothing changed but the local copies it fetched, which stay
 //                as cached copies; envelope bytes it copied are cleared again once the bucket's copy reads back equal.
 //
-// In place (Mode::InPlace, managed storage only: the bucket is gone or no longer this server's to use, design/cloud/
-// managed-remotes.md "Entitlement states" and "Credentials and restores"): the same states without any request to the
-// bucket. A file held here is verified and kept; a file held only in the bucket is recorded `lost` (path and size, in
-// the row's `lost` list) and leaves the catalog at the cutover; nothing local is deleted. Recovery envelopes whose
-// bytes only the bucket held are wrapped again into the database (every usable grant, every held version) before the
-// switch, so recovery coverage is never smaller here than it was.
+// In place (Mode::InPlace: the bucket isn't the one the vault knew any more, sync::Cloud::stopSyncing, or a managed one
+// is gone or no longer this server's to use, design/cloud/managed-remotes.md "Entitlement states" and "Credentials and
+// restores"): the same states without any request to the bucket. A file held here is verified and kept; a file held only
+// in the bucket is recorded `lost` (path and size, in the row's `lost` list) and leaves the catalog at the cutover;
+// nothing local is deleted. Recovery envelopes whose bytes only the bucket held are wrapped again into the database
+// (every usable grant, every held version) before the switch, so recovery coverage is never smaller here than it was.
 //
 // Removing one of several buckets (Row::removal, design/storage/several-buckets.md "Removing a remote", `vh vault remote
 // remove`) is the same run for that bucket alone. The vault stays an S3 vault on the others, so what has to be held here

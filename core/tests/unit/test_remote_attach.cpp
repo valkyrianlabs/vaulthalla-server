@@ -328,8 +328,9 @@ TEST_F(RemoteAttachTest, RemoteAttachTurnsALocalVaultIntoAnS3VaultInPlace) {
     EXPECT_EQ(s3->storage_layout, vault::model::StorageLayout::OpaqueV1);
     const auto cloud = cloudOf(v);
     ASSERT_TRUE(cloud);
-    EXPECT_EQ(cloud->remote_policy()->strategy, sync::model::RemotePolicy::Strategy::Cache);
-    EXPECT_EQ(cloud->remote_policy()->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::Ask);
+    EXPECT_EQ(cloud->remote_policy()->strategy, sync::model::RemotePolicy::Strategy::Hybrid)
+        << "as a new vault with a bucket: its files stay on this disk until somebody stores them in the cloud";
+    EXPECT_EQ(cloud->remote_policy()->conflict_policy, sync::model::RemotePolicy::ConflictPolicy::Auto);
     EXPECT_EQ(count("SELECT count(*) FROM fsync f JOIN sync s ON s.id = f.sync_id WHERE s.vault_id = $1", v.id()), 0u);
     EXPECT_EQ(ops::vaults::get(superUser, v.id()).remote, "attached");
 

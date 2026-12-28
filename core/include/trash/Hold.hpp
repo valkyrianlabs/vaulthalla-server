@@ -7,6 +7,7 @@
 
 #include <pqxx/transaction>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -20,8 +21,11 @@
 // disk the sealed bytes move to the recovery store (recovery/Store.hpp), so nothing at the file's old place is in the way.
 namespace vh::trash {
 
-// Where sync itself can replace a file, the trash can't be switched off or set below this, and what sync took away or
-// replaced never goes earlier: no limit on the trash's size and no low disk changes that (trash/Room.hpp).
+// What sync took away or replaced here, because it changed in a bucket: nobody here was asked, so it stays at least this long
+// whatever the trash's time says, and no limit on the trash's size counts it meanwhile. Only a full disk ends it
+// (trash/Room.hpp).
+inline constexpr std::chrono::seconds kSyncWindow = std::chrono::hours(24);
+// The trash of a vault with a bucket can't be switched off or set below this.
 inline constexpr std::chrono::seconds kFloor = std::chrono::hours(1);
 inline constexpr std::chrono::seconds kLongest = std::chrono::hours(8760);
 
@@ -29,17 +33,18 @@ struct Keep {
     std::chrono::seconds time{};             // how long a file waits; 0: the vault has no trash
     std::optional<int64_t> setting{};        // the vault's own, seconds; without one it follows the server
     std::chrono::seconds server{};           // config.yaml trash.keep
-    bool floor{false};                       // both sides are in charge here (cache, sync): kFloor at least
+    std::chrono::seconds floor{};            // kFloor, or 0 without a bucket
+    // For what sync took away or replaced.
+    [[nodiscard]] std::chrono::seconds bySync() const { return std::max(time, kSyncWindow); }
 };
 [[nodiscard]] Keep keepOf(const storage::Engine& engine);
-// Cache and sync: what changed in a bucket comes here by itself, and can take a file's place or take it away.
-[[nodiscard]] bool syncReplaces(const storage::Engine& engine);
 // The same for a setting that isn't stored yet.
 [[nodiscard]] Keep keepWith(const storage::Engine& engine, std::optional<int64_t> setting);
 
 struct How {
     std::string_view cause{"deleted"};       // deleted | replaced | sync
     bool by_program{false};                  // the mounted drive or the S3 gateway: nobody was asked
+    bool elsewhere{false};                   // deleted by another server that writes to the same bucket: waits as with "sync"
 };
 
 // The trash takes no room of its own for the file's content: a snapshot or an earlier version keeps it, or will.
@@ -55,8 +60,7 @@ struct How {
 //     …unlink the backing file…
 //
 // A file without bytes on this disk is held by its buckets alone. An upload's staging file never waits. One that is larger
-// than the trash may be isn't kept: whoever deletes it was told before (ops::trash::check). Throws
-// sync::model::SyncStalled when sync's own has to wait for room in the trash (Fits::Later).
+// than the trash may be isn't kept: whoever deletes it was told before (ops::trash::check).
 class Hold {
 public:
     [[nodiscard]] static Hold stage(const storage::Engine& engine, const fs::model::File& file, const How& how = {});
@@ -85,6 +89,7 @@ private:
     bool ends_{false};                       // a staging file
     bool copy_{false};                       // of another server's vault: that one's log says what ends
     bool too_large_{false};                  // for the trash: only a bucket can still hold it
+    bool elsewhere_{false};                  // sync takes it away, it isn't on this disk, and another bucket holds it
     std::vector<uint32_t> superseded_;
 };
 

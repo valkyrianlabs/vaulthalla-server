@@ -1,22 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { canStore, commonStore, placeOf } from './storedWhere.ts'
 import {
   cannotText,
   copyState,
+  inCloudAlready,
   limitState,
   mergeSources,
   mergeStays,
   neverFrees,
   reasonText,
+  sumCosts,
   totalCost,
   type LocalStatus,
   type RemoteCopy,
 } from './localSpace.ts'
 
 const REASONS = [
-  'not_cache', 'readable_names', 'mirrored', 'local_versioning', 'buckets_changing', 'key_rotation', 'kept', 'unfinished_upload',
+  'not_cache', 'stored_on_disk', 'readable_names', 'mirrored', 'local_versioning', 'buckets_changing', 'key_rotation', 'kept', 'unfinished_upload',
   'open', 'conflict', 'version_backlog', 'not_uploaded', 'bucket_filling', 'bucket_paused', 'bucket_restricted', 'not_published',
   'archived', 'changed_in_bucket', 'unproven', 'unreachable', 'budget', 'snapshot', 'damaged', 'changed', 'busy',
+  'archived_not_agreed', 'opened_lately', 'previews',
 ]
 
 const status = (over: Partial<LocalStatus> = {}): LocalStatus => ({
@@ -80,4 +84,48 @@ test('an archived copy is up to date and says so', () => {
   assert.equal(copyState(copy({ archive: 'archived' })).text, 'Up to date, archived')
   assert.equal(copyState(copy({ state: 'behind' })).tone, 'warn')
   assert.equal(copyState(copy({ state: 'missing', archive: null })).tone, 'danger')
+})
+
+test('the mark: at the top of a hybrid vault, never below it, and nothing for what is simply here', () => {
+  const file = { kind: 'file', path: '/a.txt', onServer: true } as const
+  assert.equal(placeOf(file), null)
+  assert.equal(placeOf({ ...file, kept: true })?.mark, 'kept')
+  assert.equal(placeOf({ ...file, onServer: false, kept: false })?.mark, 'cloud')
+  assert.equal(placeOf({ ...file, store: 'disk' }), null)
+  assert.equal(placeOf({ ...file, store: 'cloud', leaving: true })?.mark, 'cloud')
+  assert.equal(placeOf({ ...file, store: 'cloud', onServer: false, leaving: false })?.mark, 'cloud')
+  const folder = { kind: 'dir', path: '/films', store: 'cloud' } as const
+  assert.equal(placeOf({ ...folder, leaving: true })?.mark, 'cloud')
+  assert.equal(placeOf({ ...folder, leaving: false })?.mark, 'cloud')
+  assert.notEqual(placeOf({ ...folder, leaving: true })?.text, placeOf({ ...folder, leaving: false })?.text)
+  // Inside it the line above the list says so for all of it.
+  assert.equal(placeOf({ kind: 'file', path: '/films/a.mkv', store: 'cloud', onServer: false, leaving: false }), null)
+  // Moved out of it: the file is in the cloud until somebody opens it, whatever its folder says.
+  assert.equal(placeOf({ kind: 'file', path: '/papers/a.mkv', store: 'disk', onServer: false })?.mark, 'cloud')
+})
+
+test('the two choices are for what is at the top of a hybrid vault', () => {
+  const folder = { kind: 'dir', path: '/films', store: 'cloud' } as const
+  assert.equal(canStore([folder, { kind: 'file', path: '/a.txt', store: 'disk' }]), true)
+  assert.equal(canStore([folder, { kind: 'file', path: '/films/a.mkv', store: 'cloud' }]), false)
+  assert.equal(canStore([{ kind: 'dir', path: '/films', kept: false }]), false)
+  assert.equal(canStore([]), false)
+  assert.equal(commonStore([folder, { ...folder, path: '/tapes' }]), 'cloud')
+  assert.equal(commonStore([folder, { ...folder, store: 'disk' }]), null)
+  assert.equal(commonStore([]), null)
+})
+
+test('it is done already only with, where archived copies are all there is, the agreement', () => {
+  const report = (store: 'disk' | 'cloud', archived: boolean, agreed = false) =>
+    ({ archived, view: { store, archived_ok: agreed ? { at: '2026-12-23T00:00:00Z', by: 'ann' } : null } }) as const
+  assert.equal(inCloudAlready(report('cloud', false)), true)
+  assert.equal(inCloudAlready(report('cloud', true)), false)
+  assert.equal(inCloudAlready(report('cloud', true, true)), true)
+  assert.equal(inCloudAlready(report('disk', false)), false)
+})
+
+test('a price is known only when every part has one', () => {
+  assert.equal(sumCosts(['1.50', '0.25']), 1.75)
+  assert.equal(sumCosts(['1.50', null]), null)
+  assert.equal(sumCosts([]), 0)
 })

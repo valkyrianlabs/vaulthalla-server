@@ -186,6 +186,7 @@ const LastOutcome = ({ status }: { status: VaultRemoteStatus | null }) => {
       <p className="text-sm text-fg-subtle">
         {detach.removal ? 'Removed' : 'Detached'} {formatDateTime(detach.done_at)}. The bucket{' '}
         <span className="font-mono text-xs">{detach.bucket}</span> was left as it was.
+        {detach.lost?.files.length ? ` ${formatInt(detach.lost.files.length)} file(s) that only the bucket had are lost.` : ''}
       </p>
     )
   if (detach?.state === 'aborted')
@@ -446,12 +447,16 @@ const AttachForm = ({
 const DetachSection = ({ vault }: { vault: VaultDetail }) => {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
+  const { data: known } = useWs('sync.bucket.get', { vault_id: vault.id }, { retry: false })
+  const lost = known?.lost?.files ?? 0
 
   const detach = async () => {
     const ok = await confirm({
       title: `Detach the bucket from ${vault.name}?`,
       description:
-        'Every file without a copy on this server is fetched from the bucket and every copy is verified; then the vault becomes a local vault in one step. The bucket and every object in it are left as they are. Earlier versions only the bucket holds stay in the bucket.',
+        known?.stopped_at ?
+          `Nothing is fetched, as this isn’t the bucket the vault knew.${lost ? ` ${formatInt(lost)} file(s) that only the bucket had are lost, and leave the vault.` : ''} Every file on this server is verified; then the vault becomes a local vault in one step. The bucket is left as it is.`
+        : 'Every file without a copy on this server is fetched from the bucket and every copy is verified; then the vault becomes a local vault in one step. The bucket and every object in it are left as they are. Earlier versions only the bucket holds stay in the bucket.',
       confirmLabel: 'Detach',
       tone: 'danger',
       typeToConfirm: vault.name,

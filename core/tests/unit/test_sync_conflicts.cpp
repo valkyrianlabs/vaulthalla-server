@@ -6,7 +6,7 @@
 //  - a decision about a side that changed since it was recorded is refused and the conflict stays open;
 //  - RBAC: no permission, permission without filesystem Overwrite, an admin through vault globals;
 //  - vault roles (the member's own or a group's) grant sync permissions through the shared resolver (#189);
-//  - keep_remote / keep_newest do not download a file again once it is in sync (#190).
+//  - keep_remote / auto do not download a file again once it is in sync (#190).
 
 #include "../helpers/sync_conflict_harness.hpp"
 
@@ -315,11 +315,11 @@ TEST_F(SyncConflictsTest, VaultRoleSyncPermissionsAreHonouredByTheResolver) {
     EXPECT_FALSE(can(contributor, ActionPerm::Trigger));
 }
 
-// #190: under keep_remote / keep_newest a file this vault downloaded used to be downloaded again on every pass (its
+// #190: under keep_remote / auto a file this vault downloaded used to be downloaded again on every pass (its
 // local hash is of the re-sealed bytes, never the object's). The per-file baseline says neither side changed.
 TEST_F(SyncConflictsTest, KeepPoliciesDoNotDownloadAnUnchangedFileAgain) {
     for (const auto policy : {sync::model::RemotePolicy::ConflictPolicy::KeepRemote,
-                              sync::model::RemotePolicy::ConflictPolicy::KeepNewest}) {
+                              sync::model::RemotePolicy::ConflictPolicy::Auto}) {
         SCOPED_TRACE(sync::model::to_string(policy));
         const auto f = remoteVault(superUser, policy);
         remoteWrite(f, "/fetched.txt", "written by another client");

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "db/query/sync/Event.hpp"
 #include "ops/Actor.hpp"
 #include "storage/Fwd.hpp"
 #include "sync/Parity.hpp"
@@ -70,6 +71,8 @@ struct RemoteParity {
     std::vector<std::pair<std::string, sync::progress::Tally>> missing;   // by reason
     std::optional<std::time_t> listed_at, last_success_at;
     std::time_t surveyed_at{};
+    // For who sees the whole vault: the files may be anybody's.
+    std::optional<db::query::sync::Event::BucketChanges> bucket_changes;
 };
 struct MissingFile {
     uint32_t file_id{};
