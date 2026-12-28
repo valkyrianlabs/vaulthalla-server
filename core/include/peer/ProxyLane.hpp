@@ -7,11 +7,12 @@
 #include <string>
 #include <string_view>
 
-// How a package of this server is handed out at the address of a linked one (design/sharing/linked-delivery.md), and what
+// Proxy Mirror: how links and packages of this server are handed out at an address of a linked one (design/sharing/proxy-mirror.md), and what
 // the two say to each other. `home` has the files and decides everything; `front` has the public address. On the link:
 //
-//   peer.proxy.offer {url}      front -> home: the address it hands home's packages out at, or null. On every new link,
-//                                 and when it changes.
+//   peer.proxy.offer {serves, allows, addresses}   both ways: what an admin of the sender said about the two switches, and
+//                                 its public addresses when it hands the other's links out. On every new link, and when it
+//                                 changes.
 //   peer.proxy.visit {step, token, …, visitor}   front -> home: what the package's page asks (package.public.*), for
 //                                 somebody who came to front.
 //   peer.proxy.fetch {request, method, token, …, visitor}   front -> home: a visitor wants the download. The answer is a

@@ -96,7 +96,7 @@ void requireOpen(const EnginePtr& engine) {
 }
 
 // Whether `user` may send files of this vault through a linked server: a right of its own beside the one to share by link,
-// because that server gets the files decrypted (design/sharing/linked-delivery.md). No path rule carries it, so it is the
+// because that server gets the files decrypted (design/sharing/proxy-mirror.md). No path rule carries it, so it is the
 // vault's as a whole, and it takes both halves: one folder and one file answer for all of them.
 [[nodiscard]] bool maySendThrough(const UserPtr& user, const EnginePtr& engine, const bool beforeIdentityCheck = false) {
     if (!user) return false;

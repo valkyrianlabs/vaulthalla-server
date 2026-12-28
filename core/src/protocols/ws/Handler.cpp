@@ -688,6 +688,7 @@ void Handler::registerShareManagementHandlers(const std::shared_ptr<Router>& r) 
     r->registerPayload("share.link.rotate_token", &handler::share::Links::rotateToken);
     r->registerPayload("share.through.options", &handler::share::Links::throughOptions);
     r->registerHandler("share.address.check", &handler::PeerProxy::checkAddress);
+    r->registerSessionOnlyHandler("share.address.suggestions", &handler::PeerProxy::suggestAddresses);
     r->registerPayload("share.transfer.list", &handler::share::Transfers::list);
     r->registerPayload("share.transfer.notices", &handler::share::Transfers::notices);
 }

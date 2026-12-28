@@ -1,7 +1,7 @@
 import type { Tone } from '@/lib/tone'
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Rule, Selection } from '@/features/packages/selection'
-import type { LinkServer } from '@/features/shares/linkAddress'
+import type { Standing } from '@/features/shares/linkAddress'
 import type { Transfers } from '@/features/transfers/model'
 
 export type PackageState = WsModels['Package']['state']
@@ -37,10 +37,8 @@ export interface PackageInfo {
   downloads: number
   lastDownload: string | null
   created: string
-  // The linked server that hands it out. No url: not at the moment, and its link doesn't work until it does.
-  via: LinkServer | null
-  // Its sender may not send through it any more: its link there doesn't open, but it can be given back to this server.
-  viaDenied: boolean
+  // Where its link opens, and what is in the way.
+  through: Standing
   // Whose it is. Somebody else's: listed for who manages sharing in the vault, without what is in it.
   owner: string
   mine: boolean
@@ -74,8 +72,7 @@ export const toPackage = (p: WsModels['Package']): PackageInfo => ({
   downloads: p.downloads,
   lastDownload: p.last_download_at,
   created: p.created_at,
-  via: p.via,
-  viaDenied: p.via_denied,
+  through: p.through,
   owner: p.owner,
   mine: p.mine,
   notify: p.notify,

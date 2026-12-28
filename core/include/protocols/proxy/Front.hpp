@@ -18,12 +18,12 @@
 #include <string>
 #include <string_view>
 
-// Handing out the packages of a linked server (design/sharing/linked-delivery.md), on the server that has the public
+// Handing out the links and packages of a linked server (design/sharing/proxy-mirror.md), on the server that has the public
 // address. It asks `home` for everything, over the link, and passes on what it is told. It knows no package, checks no
 // token and stores nothing: the bytes of a download go through one buffer in memory, from home's connection to the
 // visitor's, at the visitor's pace.
 //
-// Only for a linked server a super admin of this one switched it on for (peer.proxy.set, serve_url), and only for its
+// Only for a linked server a super admin of this one switched it on for (peer.proxy.set, serve), and only for its
 // packages: there is no way to ask home for anything else from here.
 namespace vh::protocols::proxy::front {
 

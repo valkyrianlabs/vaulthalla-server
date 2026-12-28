@@ -25,7 +25,7 @@ its own domain (`Token::forPackage`). The database holds only the hash, as for e
 again whenever they like. "Replace link" gives it a new lookup id, which makes a new token.
 
 A package can also be handed out by a linked server that has a public address. Its link then has that server's address and this
-server's node id: [`linked-delivery.md`](linked-delivery.md).
+server's node id: [`proxy-mirror.md`](proxy-mirror.md).
 
 ## Packing
 

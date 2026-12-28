@@ -9,8 +9,8 @@
 #include <memory>
 #include <string>
 
-// Packages a linked server hands out (design/sharing/linked-delivery.md): the management command, the three messages
-// between the servers (peer.proxy.*), and a visitor's questions about a package that lies on a linked server.
+// Proxy Mirror (design/sharing/proxy-mirror.md): the switches of a linked server, the three messages between the two
+// (peer.proxy.*), and a visitor's questions about a link or a package that lies on a linked server.
 namespace vh::protocols::ws::handler {
 
 struct PeerProxy {
@@ -28,6 +28,8 @@ struct PeerProxy {
 
     // share.address.check: asks the address over the internet, which takes as long as it takes.
     static void checkAddress(nlohmann::json&& msg, const std::shared_ptr<Session>& session);
+    // share.address.suggestions
+    static nlohmann::json suggestAddresses(const std::shared_ptr<Session>& session);
 
     // package.public.<step> for a package that is at a linked server when the payload names one (`via`), else `here`.
     [[nodiscard]] static Router::Handler visitorCommand(const std::string& command, Router::RawPayloadHandler here);

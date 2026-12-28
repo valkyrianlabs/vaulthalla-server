@@ -10,6 +10,7 @@ import { LinkIcon, PlusIcon, ServerIcon } from '@/components/ui/icons'
 import { PEERS_COPY } from '@/features/peers/copy'
 import { PeersGate, PeersTabs } from '@/features/peers/Gate'
 import { PeerTable } from '@/features/peers/PeerTable'
+import { ProxyRequests } from '@/features/peers/proxyMirror'
 
 // The two pairing dialogs (Radix Dialog, their pollers, the number matching) load only when someone opens one.
 const AcceptLinkDialog = dynamic(() => import('@/features/peers/AcceptLinkDialog'), { ssr: false })
@@ -57,10 +58,13 @@ const LinkedServers = () => {
       <PeersTabs />
       <QueryState query={list}>
         {data => (
-          <PeerTable
-            peers={data.peers}
-            empty={<EmptyState icon={ServerIcon} title={PEERS_COPY.emptyTitle} description={PEERS_COPY.emptyBody} />}
-          />
+          <>
+            <ProxyRequests peers={data.peers} />
+            <PeerTable
+              peers={data.peers}
+              empty={<EmptyState icon={ServerIcon} title={PEERS_COPY.emptyTitle} description={PEERS_COPY.emptyBody} />}
+            />
+          </>
         )}
       </QueryState>
       {open === 'accept' ? <AcceptLinkDialog open onOpenChange={onOpenChange} /> : null}

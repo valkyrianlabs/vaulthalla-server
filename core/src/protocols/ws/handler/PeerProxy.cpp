@@ -126,6 +126,11 @@ void PeerProxy::checkAddress(nlohmann::json&& msg, const std::shared_ptr<Session
     });
 }
 
+nlohmann::json PeerProxy::suggestAddresses(const std::shared_ptr<Session>& session) {
+    if (!session || !session->user || !session->user->isSuperAdmin()) throw ops::Denied("Only a super admin adds public addresses");
+    return {{"addresses", share::address::suggestions()}};
+}
+
 Router::Handler PeerProxy::visitorCommand(const std::string& command, Router::RawPayloadHandler here) {
     return [command, here = core::makePayloadHandler(command, std::move(here))](nlohmann::json&& msg,
                                                                                const std::shared_ptr<Session>& session) mutable {

@@ -1,0 +1,136 @@
+import { expect, test, type Page } from '@playwright/test'
+import { NOW, scriptWs, type Frame } from './helpers/scriptedWs'
+import { VPS, atVps, servers, standing, thisServer, vps } from './helpers/through'
+
+// Proxy Mirror (#671, design/sharing/proxy-mirror.md): links and gifts of one server at the address of a linked one, against scripted
+// answers. Needs no daemon (VAULTHALLA_E2E_OFFLINE=1). VAULTHALLA_E2E_SHOTS=<directory> saves the screens there at desktop and phone
+// width.
+
+const show = async (page: Page, name: string, of?: string) => {
+  const dir = process.env.VAULTHALLA_E2E_SHOTS
+  if (!dir) return
+  for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
+    await page.setViewportSize({ width, height: 900 })
+    await (of ? page.locator(of) : page).screenshot({ path: `${dir}/proxy-mirror-${name}-${size}.png` })
+  }
+  await page.setViewportSize({ width: 1280, height: 900 })
+}
+
+const last = (sent: Frame[], command: string) => sent.filter(f => f.command === command).at(-1)?.payload
+const HOME_ADDRESS = 'https://home.example.com'
+
+const checked = (frame: Frame) => {
+  const address = frame.payload?.address as string | null
+  if (!address) return { data: { state: 'no_address', origin: null, message: 'This server has no public address yet.' } }
+  return { data: { state: 'opens', origin: address, message: `Checked just now: links open at ${new URL(address).host}.` } }
+}
+
+const peer = (over: Record<string, unknown> = {}) => ({
+  id: 3, node_id: VPS, name: 'vps', spki_sha256: '9c1d'.repeat(16), endpoints: [{ host: 'vps.example.com', port: 36972 }], revoked: false, api_only: false, linked_at: NOW - 86_400, compared_by: 'code',
+  product_version: '1.44.0', health: { connected: true, since: NOW - 3600, dialed_by: 'this_server', rtt_ms: 9, peer_version: '1.44.0', protocol_compatible: true, features: ['proxy_mirror'] },
+  proxy_mirror: { serve: null, allow: null, peer_serves: null, peer_allows: null, addresses: [], asks: [] }, ...over,
+})
+
+test('Share through, in the dialog of a link', async ({ page }) => {
+  await scriptWs(page, c => !c.startsWith('auth.'), frame => {
+    switch (frame.command) {
+      case 'storage.vault.list': return { data: { vaults: [{ id: 4, name: 'Projects', slug: 'projects', type: 'local', is_active: true, owner_id: 7, mount_point: 'projects', allow_fs_write: true, quota: 0, created_at: NOW }] } }
+      case 'fs.dir.list': return { data: { vault: 'Projects', path: '/', entry: null, files: frame.payload?.path === '/' ? [{ id: 30, path: '/Concert.zip', name: 'Concert.zip', type: 'file', size_bytes: 2_000_000_000, mime_type: 'application/zip', updated_at: NOW }] : [] } }
+      case 'roles.vault.list': return { data: { roles: [{ id: 3, name: 'share_download_only', permissions: [] }] } }
+      case 'share.link.list': return { data: { shares: [] } }
+      case 'share.through.options': return servers(thisServer(), vps(), vps({ node_id: 'n-attic', peer: 4, name: 'attic', addresses: ['https://attic.example.com'], problem: 'away', message: '' }))
+      case 'share.address.check': return checked(frame)
+    }
+  }, { superAdmin: true })
+  await page.goto('/files/4')
+  await page.getByText('Concert.zip', { exact: true }).click({ button: 'right' })
+  await page.getByRole('menuitem', { name: 'Share link…' }).click()
+  const menu = page.getByLabel('Share through')
+  await expect(menu.locator('option:checked')).toHaveText('files.example.com')
+  await expect(page.getByText('Checked just now')).toBeVisible()
+  // The browser draws an open menu outside the page, so the picture has it as a list.
+  if (process.env.VAULTHALLA_E2E_SHOTS) {
+    await menu.evaluate((el: HTMLSelectElement) => {
+      el.size = 7
+      el.style.height = 'auto'
+    })
+    await menu.scrollIntoViewIfNeeded()
+  }
+  await show(page, 'dropdown')
+})
+
+test('the switches of a pair, and the question at the other end', async ({ page }) => {
+  let mirror = { serve: null as boolean | null, allow: true as boolean | null, peer_serves: true as boolean | null, peer_allows: null as boolean | null, addresses: ['https://files.example.com', 'https://files.example.org'], asks: [] as string[] }
+  await scriptWs(page, c => c.startsWith('peer.') || c.startsWith('share.'), frame => {
+    if (frame.command === 'peer.list') return { data: { peers: [peer({ proxy_mirror: mirror })] } }
+    if (frame.command === 'share.through.options') return servers(thisServer({ addresses: [HOME_ADDRESS] }))
+  }, { superAdmin: true })
+  await page.goto('/linked-servers')
+  await page.getByRole('button', { name: 'Proxy Mirror on' }).click()
+  await expect(page.getByText('It hands them out at files.example.com and files.example.org.')).toBeVisible()
+  await show(page, 'switches')
+  mirror = { ...mirror, allow: null, asks: ['allow'] }
+  await page.goto('/linked-servers')
+  await expect(page.getByTestId('proxy-asks-allow')).toBeVisible()
+  await show(page, 'request')
+})
+
+test('an admin is told anywhere in the console that another server asks', async ({ page }) => {
+  let push: (command: string, data: unknown) => void = () => undefined
+  await scriptWs(page, c => c.startsWith('peer.') || c.startsWith('share.'), frame => (frame.command === 'share.link.list' ? { data: { shares: [] } } : undefined), {
+    superAdmin: true,
+    onSocket: p => (push = p),
+  })
+  await page.goto('/shares')
+  await expect(page.getByText('No share links yet.')).toBeVisible()
+  await expect(async () => {
+    push('peer.proxy.asked', { peer: 3, name: 'vps', asks: ['allow'] })
+    await expect(page.getByText('vps offers to hand out this server’s links').first()).toBeVisible({ timeout: 1000 })
+  }).toPass()
+})
+
+test('public addresses are added by hand, checked, and put in order', async ({ page }) => {
+  const sharing = { enabled: true, enable_anonymous: true, enable_email_validated: true, public_urls: ['https://files.example.com'] }
+  const sent = await scriptWs(page, c => c.startsWith('settings.') || c.startsWith('share.'), frame => {
+    if (frame.command === 'settings.get') return { data: { settings: { sharing } } }
+    if (frame.command === 'settings.update') return { data: { settings: { sharing: { ...sharing, ...(frame.payload?.sharing as object) } } } }
+    if (frame.command === 'share.address.check') return checked(frame)
+    if (frame.command === 'share.address.suggestions') return { data: { addresses: ['https://vault.example.com'] } }
+  }, { superAdmin: true })
+  await page.goto('/settings#sharing')
+  const section = page.locator('#sharing')
+  await expect(section.getByText('Checked just now: links open at files.example.com.')).toBeVisible()
+  await section.getByLabel('Public addresses', { exact: true }).last().fill('http://files.example.org')
+  await section.getByRole('button', { name: 'Add' }).click()
+  await expect(section.getByText('Use an address like https://files.example.com')).toBeVisible()
+  await section.getByPlaceholder('https://files.example.com').fill('Files.example.org/')
+  await section.getByRole('button', { name: 'Add' }).click()
+  await expect(section.getByText('Checked just now: links open at files.example.org.')).toBeVisible()
+  await section.getByRole('button', { name: 'https://vault.example.com' }).click()
+  await show(page, 'addresses', '#sharing')
+  await section.getByRole('button', { name: 'Remove https://vault.example.com' }).click()
+  await section.getByRole('button', { name: 'Put first' }).click()
+  await page.getByRole('button', { name: /^Save/ }).first().click()
+  await expect.poll(() => JSON.stringify(last(sent, 'settings.update'))).toContain('"public_urls":["https://files.example.org","https://files.example.com"]')
+})
+
+test('what is in the way of a link is said in the list', async ({ page }) => {
+  const link = (over: Record<string, unknown>) => ({
+    id: `s-${String(over.name)}`, vault_id: 4, root_entry_id: 10, root_path: `/${String(over.name)}`, target_type: 'file', link_type: 'download', access_mode: 'public', allowed_ops: ['metadata', 'download'], public_label: over.name,
+    expires_at: '2099-01-31T12:00:00Z', access_count: 5, download_count: 3, upload_count: 0, max_downloads: null, recipients: [], vault_role_id: 3, ...over,
+  })
+  await scriptWs(page, c => c.startsWith('share.'), frame =>
+    frame.command === 'share.link.list' ?
+      { data: { shares: [
+        link({ name: 'Concert.zip', through: atVps() }),
+        link({ name: 'Plans.pdf', through: atVps({ address: 'https://old.example.com', problem: 'address_gone', message: 'old.example.com isn’t a public address of vps any more, so the link may not open. Move it to another address.' }) }),
+        link({ name: 'Notes.txt', through: atVps({ problem: 'away', message: 'vps isn’t connected.' }) }),
+        link({ name: 'Report.pdf', through: standing({ address: HOME_ADDRESS }) }),
+      ] } }
+    : undefined, { superAdmin: true })
+  await page.goto('/shares')
+  await expect(page.getByText('Opens at home.example.com', { exact: true })).toBeVisible()
+  await expect(page.getByText('old address')).toHaveAttribute('title', /isn’t a public address of vps any more/)
+  await expect(page.getByText('not connected', { exact: true })).toBeVisible()
+  await show(page, 'links')
+})

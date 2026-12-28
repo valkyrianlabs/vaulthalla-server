@@ -78,6 +78,7 @@ import {
   ShareLinkResponse,
   ShareLinkTokenResponse,
   ShareLinkUpdatePayload,
+  ShareLinkUpdateResponse,
   ShareListResponse,
   ShareMetadataResponse,
   SharePreviewResponse,
@@ -996,7 +997,7 @@ export interface WebSocketCommandMap {
     response: ShareLinkListResponse
   }
 
-  'share.link.update': { payload: ShareLinkUpdatePayload; response: ShareLinkResponse }
+  'share.link.update': { payload: ShareLinkUpdatePayload; response: ShareLinkUpdateResponse }
 
   'share.link.revoke': { payload: { id: string }; response: { revoked: boolean } }
 
@@ -1008,6 +1009,8 @@ export interface WebSocketCommandMap {
 
   // Packages (design/sharing/packages.md; features/packages). The public three are the recipient's page, on `/ws/share`.
   'share.address.check': WsContract['share.address.check']
+  'share.address.suggestions': WsContract['share.address.suggestions']
+  'share.through.options': WsContract['share.through.options']
   'share.transfer.list': WsContract['share.transfer.list']
   'share.transfer.notices': WsContract['share.transfer.notices']
   'package.options': WsContract['package.options']

@@ -98,7 +98,8 @@ export const stepUpAction = (request: Pick<StepUpRequest, 'family' | 'target'>, 
   if (request.family === 'identity' && !identityOpensVault(command)) return 'Change a protected vault’s identity check'
   if (request.family === 'device.trust' && target.startsWith('peer.')) {
     if (target.startsWith('peer.introduction.set:')) return 'Change address sharing and automatic price pairing through this server'
-    if (target.startsWith('peer.proxy.set:')) return 'Change who hands out whose packages with this linked server'
+    if (target.startsWith('peer.proxy.set:')) return 'Let one of the two servers hand out the other’s links'
+    if (target.endsWith(':proxy')) return 'Link this server with another server, and let one hand out the other’s links'
     if (target.endsWith(':upgrade')) return 'Upgrade this API-only link to full trust'
     if (target.endsWith(':api')) return 'Link this server for read-only prices'
     return 'Link this server with another server'

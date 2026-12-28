@@ -51,8 +51,8 @@ export interface SharingSettings extends SettingsSection {
   enabled: boolean
   enable_anonymous: boolean
   enable_email_validated: boolean
-  // https://…, where links open; null: at the address their maker uses.
-  public_url: string | null
+  // https://…, where links open, the first one unless another is picked; none: at the address their maker uses.
+  public_urls: string[]
 }
 
 // Defaults for vaults created without an explicit sync strategy / conflict policy.

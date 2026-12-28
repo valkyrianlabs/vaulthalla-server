@@ -43,7 +43,7 @@ don't open.
 An address has two parts: `origin` and `url_path`. The server says both. `origin` is, in this order (`share/Address.hpp`,
 `share::packages::address`):
 
-1. The linked server's that the link was given to ([`linked-delivery.md`](linked-delivery.md)). Only for "Just the download".
+1. The linked server's that the link was given to ([`proxy-mirror.md`](proxy-mirror.md)). Only for "Just the download".
 2. `sharing.public_url`: where other people reach this server. One setting for every link and gift, whoever makes it and from where.
 3. Nothing. The client then uses the address it talks to the server at, and says that the link reaches no further.
 

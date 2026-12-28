@@ -11,12 +11,12 @@
 #include <string>
 #include <string_view>
 
-// Packages of this server that a linked one hands out (design/sharing/linked-delivery.md). That server speaks for its
+// Links and packages of this server that a linked one hands out (design/sharing/proxy-mirror.md). That server speaks for its
 // visitors; every decision is made here, by the code that answers this server's own: the link's token, its state, the email
 // code, whose rights the files are sent by, what is counted.
 //
-// Nothing is answered unless a super admin of this server switched sending through that one on (peer.proxy.set, send),
-// and then only for packages whose sender chose it. What can be asked for is a package's page and its download: there is no
+// Nothing is answered unless a super admin of this server allowed that one to (peer.proxy.set, allow),
+// and then only for links whose sender chose it. What can be asked for is a package's page and its download: there is no
 // way to name a path, a vault or a user.
 namespace vh::protocols::proxy::home {
 

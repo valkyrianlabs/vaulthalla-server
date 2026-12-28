@@ -209,6 +209,16 @@ std::vector<WsCommandUsage> shareCommands() {
     });
 
     out.push_back({
+        .command = "share.address.suggestions",
+        .description = "Addresses this server probably has and nobody added yet: the domain `vh setup nginx` set up, and what passkeys are "
+                       "used at. For a super admin to add to sharing.public_urls.",
+        .payload = {},
+        .response = {strArray("addresses")},
+        .refusal_codes = {"denied", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
         .command = "share.through.options",
         .description = "The \"Share through\" menu for share links and packages: this server first, then the linked servers that hand out "
                        "its links (Proxy Mirror), each with its public addresses, and why one can't be used now.",

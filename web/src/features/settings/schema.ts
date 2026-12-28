@@ -15,6 +15,7 @@ export type FieldKind =
   | { kind: 'decimal'; unit?: string }
   | { kind: 'tags'; numeric?: boolean; mono?: boolean }
   | { kind: 'lines'; placeholder?: string }
+  | { kind: 'publicAddresses' } // https origins, the first one is the default
   | { kind: 'logLevel' }
 
 export interface FieldDef {
@@ -327,11 +328,11 @@ export const SECTIONS: SectionDef[] = [
         type: bool,
       },
       {
-        key: 'public_url',
-        label: 'Public address',
-        hint: 'Where other people reach this server, e.g. https://files.example.com. Links and gifts start with it, wherever you make them. Empty: they have the address you are using at the time.',
-        type: { kind: 'optionalText', mono: true, placeholder: 'https://files.example.com' },
-        changeWarning: 'Links that are already out keep the address they were sent with. They stop working if this server can’t be reached there any more.',
+        key: 'public_urls',
+        label: 'Public addresses',
+        hint: 'Where other people reach this server. Links and gifts start with the first one, unless you pick another. Linked servers can use them too, when this server hands out their links (Proxy Mirror). None: links have the address you are using at the time.',
+        type: { kind: 'publicAddresses' },
+        changeWarning: 'Links that are already out keep the address they were sent with, also one you take off this list. They stop working if this server can’t be reached there any more.',
       },
     ],
   },

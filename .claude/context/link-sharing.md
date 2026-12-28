@@ -124,7 +124,7 @@ is only the key. What must stay true:
   applies the changes to the locked row, not to what was read before (`Query::update`); picks are resolved by entry and by place
   (`picksNow`), so a replaced file that was left out stays out; the polled list never runs the identity gate (`listsSharing`).
 
-`design/sharing/linked-delivery.md`: a linked server with a public address hands out packages of one that has none (migration 208;
+`design/sharing/proxy-mirror.md`: a linked server with a public address hands out packages of one that has none (migration 208;
 `peer/ProxyLane`, `protocols/proxy/{Front,Home}`). The home server decides everything and is the only one that dials; the front
 passes bytes through one 256 KiB buffer, builds the response header itself, and can ask for nothing but a package that was given to
 it (`share::packages::requireFront`). Share links that are just a download go the same way (`kind: share_link`). Two switches on the `peer` row, one on each server (`peer.proxy.set`), and a right of the sender beside the one to share

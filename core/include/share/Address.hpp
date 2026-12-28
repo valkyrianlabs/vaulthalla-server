@@ -6,6 +6,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 // The addresses links open at (#670, design/sharing/links.md): this server's own (config sharing.public_urls) or a linked
 // server's (share/Through.hpp). And whether one of them really leads here.
@@ -37,6 +38,12 @@ struct Check {
 };
 // The first address of that server when the place names none. An answer holds for half a minute.
 [[nodiscard]] Check check(const through::Place& place = {});
+
+// Addresses this server probably has and nobody added yet: the domain of the site `vh setup nginx` made, and what passkeys are used
+// at. For an admin to add, never used on their own.
+[[nodiscard]] std::vector<std::string> suggestions();
+// The domain in the text of a site `vh setup nginx` made; none when it has none, no HTTPS, or was written by somebody else.
+[[nodiscard]] std::optional<std::string> nginxDomain(const std::string& site);
 
 // The answer to a number `check` sent out: once, within its time. Everything else is a visitor's token.
 [[nodiscard]] std::optional<std::string> answerTo(const std::string& token);

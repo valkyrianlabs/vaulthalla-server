@@ -24,6 +24,7 @@ import {
   type LinkAttempt,
 } from '@/features/peers/model'
 import { PeerError } from '@/features/peers/parts'
+import { ProxyWhileLinking, chosenOf, useOwnAddresses, type Choice } from '@/features/peers/proxyMirror'
 
 // Link a server (design/peers/link.md, "Pairing", A's side): this server dials the other one, whose Accept a link window
 // is open (peer.link.start, the device.trust step-up through the shell's dialog). With the other server's key it
@@ -109,6 +110,8 @@ const StartForm = ({ onStarted, initial }: { initial?: LinkTarget; onStarted: (a
   const [portTouched, setPortTouched] = useState(false)
   const [fingerprint, setFingerprint] = useState(initial?.upgrade?.spki_sha256 ?? '')
   const [submitted, setSubmitted] = useState(false)
+  const [proxy, setProxy] = useState<Choice>({ allow: false, serve: false })
+  const own = useOwnAddresses()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>(null)
 
@@ -126,6 +129,7 @@ const StartForm = ({ onStarted, initial }: { initial?: LinkTarget; onStarted: (a
         trust,
         endpoints: initial?.upgrade?.endpoints.length ? initial.upgrade.endpoints : [{ host: target.value.host, port: target.value.port }],
         ...(key.value ? { expect_spki: key.value } : {}),
+        ...(trust !== 'api' && (proxy.allow || proxy.serve) ? { proxy: chosenOf(proxy) } : {}),
       })
       onStarted(link)
     } catch (err) {
@@ -201,6 +205,7 @@ const StartForm = ({ onStarted, initial }: { initial?: LinkTarget; onStarted: (a
           data-testid="peer-link-key"
         />
       </Field>
+      {trust === 'api' ? null : <ProxyWhileLinking value={proxy} onChange={setProxy} own={own} disabled={busy} />}
       <PeerError error={error} fallback={PEERS_COPY.notStarted} />
       <div className="flex justify-end">
         <Button type="submit" variant="primary" loading={busy} data-testid="peer-link-start">

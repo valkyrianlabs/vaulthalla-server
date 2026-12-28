@@ -1,4 +1,4 @@
-"""The package delivery drill (design/sharing/linked-delivery.md): a server without a public address sends a package through a
+"""The package delivery drill (design/sharing/proxy-mirror.md): a server without a public address sends a package through a
 linked one that has it.
 
     sudo tools/harness/vhh.sh drill packages --build build [--size-mib 256] [--keep] [--out report.json]

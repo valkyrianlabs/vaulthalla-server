@@ -20,7 +20,8 @@ import { countFiles, groupTotals, groupsOf, totals, type Selection } from '@/fea
 import { RecipientCard, RecipientFrame } from '@/features/packages/RecipientView'
 import { VaultTree } from '@/features/packages/VaultTree'
 import { savePackage, searchVault } from '@/features/packages/api'
-import { AddressCheck, OpensAt, useOpensAt } from '@/features/shares/OpensAt'
+import { AddressCheck, ShareThrough, useShareThrough } from '@/features/shares/ShareThrough'
+import type { Place } from '@/features/shares/linkAddress'
 import { WhoCanOpen, isComplete, type Audience } from '@/features/shares/WhoCanOpen'
 
 const DAY = 86_400_000
@@ -86,7 +87,7 @@ export const PackageEditor = ({
     date: '',
   })
   const [audience, setAudience] = useState<Audience>({ named: Boolean(pack?.emails.length), emails: pack?.emails ?? [] })
-  const at = useOpensAt({ vaultId: vault.id, current: pack && pack.via, denied: pack?.viaDenied })
+  const at = useShareThrough({ vaultId: vault.id, current: pack?.through })
   const [tellMe, setTellMe] = useState(pack?.notify ?? true)
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm(f => ({ ...f, [key]: value }))
   const [busy, setBusy] = useState<'draft' | 'send' | null>(null)
@@ -132,7 +133,7 @@ export const PackageEditor = ({
         sender,
         message,
         emails,
-        via: at.via || null,
+        ...(pack && !at.moved ? {} : { through: at.place }),
         notify: tellMe,
         // An end that was passed already is left alone: only a new one is checked.
         ...(form.lifetime === KEEP ? {} : { until }),
@@ -141,7 +142,7 @@ export const PackageEditor = ({
         ...(repicked || !sent ? { selection } : {}),
       })
       at.remember()
-      if (sent || !saved.url) router.push(NAME.href)
+      if ((sent && !at.moved) || !saved.url) router.push(NAME.href)
       else setUrl(saved.url)
     } catch (err) {
       setError(err)
@@ -156,7 +157,7 @@ export const PackageEditor = ({
     setVaultId(id)
   }
 
-  if (url) return <Ready url={url} name={preview.name} recipient={preview.recipient} until={until} emails={emails} via={at.via} />
+  if (url) return <Ready url={url} name={preview.name} recipient={preview.recipient} until={until} emails={emails} place={at.place} />
 
   return (
     <div className="flex h-[calc(100dvh-6.5rem)] min-h-[34rem] flex-col">
@@ -251,7 +252,7 @@ export const PackageEditor = ({
                   </Field>
                 ) : null}
               </div>
-              <OpensAt id="package-via" at={at} />
+              <ShareThrough id="package-through" at={at} sent={Boolean(pack && pack.state !== 'draft')} />
               <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">
                 <Checkbox checked={tellMe} onCheckedChange={setTellMe} /> Tell me when it was downloaded, or when a download stops halfway
               </label>
@@ -300,7 +301,7 @@ const Steps = ({ step, onStep, canWrap }: { step: Step; onStep: (s: Step) => voi
   </ol>
 )
 
-const Ready = ({ url, name, recipient, until, emails, via }: { url: string; name: string; recipient: string; until: string | null; emails: string[]; via: string }) => (
+const Ready = ({ url, name, recipient, until, emails, place }: { url: string; name: string; recipient: string; until: string | null; emails: string[]; place: Place }) => (
   <div className="mx-auto mt-[8vh] max-w-lg">
     <div className="panel p-8 text-center">
       <div className="mx-auto grid size-14 place-items-center rounded-2xl border border-accent-line bg-accent-soft text-accent-text">
@@ -312,7 +313,7 @@ const Ready = ({ url, name, recipient, until, emails, via }: { url: string; name
         {until ? ` until ${formatDate(until)}` : ', until you end it'}.
       </p>
       <CopyUrl url={url} className="mt-6 text-left" />
-      <AddressCheck via={via} className="mt-2 text-left" />
+      <AddressCheck place={place} className="mt-2 text-left" />
       <p className="mt-3 text-xs text-fg-faint">You can copy it again from {NAME.Many}.</p>
       <div className="mt-6 flex justify-center gap-2">
         <Button asChild variant="ghost">

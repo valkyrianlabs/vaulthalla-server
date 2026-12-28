@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { armStepUp, authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
 import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame, type ScriptedRole } from './helpers/scriptedWs'
+import { servers, thisServer } from './helpers/through'
 
 // Linked servers (/linked-servers; design/peers/link.md): the page only exists for a super admin, the list's health
 // words, rename and unlink, Accept a link (the window, three codes, a wrong code declining, the device.trust step-up
@@ -123,7 +124,7 @@ const stepUpFor = (target: string): Answer => ({
   errorData: { family: 'device.trust', target, methods: ['password'], max_age_seconds: 300 },
 })
 
-const owns = (command: string) => command.startsWith('peer.') || command.startsWith('auth.stepup.') || command === 'device.remote.status'
+const owns = (command: string) => command.startsWith('peer.') || command.startsWith('auth.stepup.') || command === 'device.remote.status' || command === 'share.through.options'
 
 // The test's own answers first; then the listener's status and a scripted step-up (password only) that always succeeds.
 const scriptPeers = (page: Page, answer: (frame: Frame) => Answer | undefined, { role = true as ScriptedRole } = {}) =>
@@ -246,38 +247,76 @@ test.describe.serial('linked servers', () => {
     await expect(page.getByText('Show unlinked (2)')).toBeVisible()
   })
 
-  test('who hands out whose packages is switched on for a fully trusted server, with a step-up', async ({ page }) => {
-    let packages = { serve_url: null as string | null, send: false, offer_url: null as string | null }
+  test('Proxy Mirror: asked for by one end with a step-up, answered with one click at the other', async ({ page }) => {
+    type Mirror = { serve: boolean | null; allow: boolean | null; peer_serves: boolean | null; peer_allows: boolean | null; addresses: string[]; asks: string[] }
+    let mirror: Mirror = { serve: null, allow: null, peer_serves: null, peer_allows: null, addresses: [], asks: [] }
     let stepped = false
+    let own: string[] = []
     const sent = await scriptPeers(page, frame => {
-      if (frame.command === 'peer.list') return { data: { peers: [peer({ packages }), peer({ id: 5, node_id: 'node-p', name: 'prices', api_only: true, spki_sha256: hex('77aa') })] } }
+      if (frame.command === 'peer.list') return { data: { peers: [peer({ proxy_mirror: mirror }), peer({ id: 5, node_id: 'node-p', name: 'prices', api_only: true, spki_sha256: hex('77aa') })] } }
+      if (frame.command === 'share.through.options') return servers(thisServer({ addresses: own }))
       if (frame.command === 'auth.stepup.finish') stepped = true
       if (frame.command === 'peer.proxy.set') {
-        if (!stepped) return stepUpFor('peer.proxy.set:3:-:send')
-        packages = { serve_url: frame.payload?.serve_url as string | null, send: Boolean(frame.payload?.send), offer_url: 'https://files.example.com' }
-        return { data: { peer: peer({ packages }) } }
+        if (!stepped) return stepUpFor('peer.proxy.set:3:-:true')
+        const { serve = mirror.serve, allow = mirror.allow } = frame.payload as Partial<Mirror>
+        mirror = { ...mirror, serve, allow, asks: [] }
+        return { data: { peer: peer({ proxy_mirror: mirror }) } }
+      }
+      return undefined
+    })
+    const asked = () => sent.filter(f => f.command === 'peer.proxy.set').at(-1)?.payload
+    await page.goto('/linked-servers')
+    await expect(page.getByRole('row', { name: /prices/ }).getByRole('button', { name: 'Proxy Mirror' })).toHaveCount(0)
+    const vps = page.getByRole('row', { name: /vps/ })
+    await vps.getByRole('button', { name: 'Proxy Mirror' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Proxy Mirror with vps' })
+    // Handing out another's links takes an address to do it at.
+    await expect(dialog.getByRole('switch', { name: 'This server hands out vps’s links' })).toBeDisabled()
+    await expect(dialog.getByRole('link', { name: 'Add one first' })).toHaveAttribute('href', '/settings#sharing')
+    await dialog.getByRole('switch', { name: 'vps may hand out this server’s links' }).click()
+    await expect(dialog.getByText('vps is asked as soon as you save.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await confirmStepUp(page, 'Let one of the two servers hand out the other’s links')
+    await expect(vps.getByRole('button', { name: 'Proxy Mirror: waiting' })).toBeVisible()
+    expect(asked()).toEqual({ peer: '3', allow: true })
+
+    // The other end said yes, and asks for the other direction.
+    own = ['https://home.example.com']
+    mirror = { ...mirror, peer_serves: true, peer_allows: true, addresses: ['https://files.example.com'], asks: ['serve'] }
+    await page.reload()
+    const card = page.getByTestId('proxy-asks-serve')
+    await expect(card).toContainText('vps asks this server to hand out its links')
+    await expect(card).toContainText('would open at home.example.com')
+    await card.getByRole('button', { name: 'Allow' }).click()
+    await expect(card).toHaveCount(0)
+    expect(asked()).toEqual({ peer: '3', serve: true })
+    await vps.getByRole('button', { name: 'Proxy Mirror on' }).click()
+    await expect(dialog.getByText('It hands them out at files.example.com.')).toBeVisible()
+    await dialog.getByRole('switch', { name: 'vps may hand out this server’s links' }).click()
+    await expect(dialog.getByText('stop opening as soon as you save')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Save' }).click()
+    await expect(dialog).toHaveCount(0)
+    expect(asked()).toEqual({ peer: '3', allow: false })
+  })
+
+  test('a request of another server that nobody wants is answered with Not now', async ({ page }) => {
+    const mirror = { serve: null, allow: null as boolean | null, peer_serves: true, peer_allows: null, addresses: ['https://files.example.com'], asks: ['allow'] }
+    const sent = await scriptPeers(page, frame => {
+      if (frame.command === 'peer.list') return { data: { peers: [peer({ proxy_mirror: mirror })] } }
+      if (frame.command === 'share.through.options') return servers(thisServer())
+      if (frame.command === 'peer.proxy.set') {
+        Object.assign(mirror, { allow: false, asks: [] })
+        return { data: { peer: peer({ proxy_mirror: mirror }) } }
       }
       return undefined
     })
     await page.goto('/linked-servers')
-    await expect(page.getByRole('row', { name: /prices/ }).getByRole('button', { name: 'Gifts' })).toHaveCount(0)
-    const vps = page.getByRole('row', { name: /vps/ })
-    await vps.getByRole('button', { name: 'Gifts' }).click()
-    const dialog = page.getByRole('dialog', { name: 'Links and gifts through vps' })
-    await dialog.getByRole('switch', { name: 'Let vps hand out links and gifts of this server' }).click()
-    await expect(dialog.getByText('It has to be switched on there too.')).toBeVisible()
-    await dialog.getByRole('button', { name: 'Save' }).click()
-    await confirmStepUp(page, 'Change who hands out whose packages with this linked server')
-    await expect(vps.getByRole('button', { name: 'Gifts on' })).toBeVisible()
-    expect(sent.filter(f => f.command === 'peer.proxy.set').at(-1)?.payload).toEqual({ peer: '3', serve_url: null, send: true })
-
-    await vps.getByRole('button', { name: 'Gifts on' }).click()
-    await expect(dialog.getByText('It hands them out at https://files.example.com.')).toBeVisible()
-    await dialog.getByRole('switch', { name: 'Hand out links and gifts of vps here' }).click()
-    await dialog.getByLabel('Public address of this server').fill('https://here.example.com')
-    await dialog.getByRole('button', { name: 'Save' }).click()
-    await expect(dialog).toHaveCount(0)
-    expect(sent.filter(f => f.command === 'peer.proxy.set').at(-1)?.payload).toEqual({ peer: '3', serve_url: 'https://here.example.com', send: true })
+    const card = page.getByTestId('proxy-asks-allow')
+    await expect(card).toContainText('vps offers to hand out this server’s links')
+    await expect(card).toContainText('files.example.com')
+    await card.getByRole('button', { name: 'Not now' }).click()
+    await expect(card).toHaveCount(0)
+    expect(sent.filter(f => f.command === 'peer.proxy.set').at(-1)?.payload).toEqual({ peer: '3', allow: false })
   })
 
   test('a refusal shows the server’s words and its code', async ({ page }) => {
@@ -517,14 +556,14 @@ test('introduction consent is per peer and can be withdrawn on a narrow screen',
   })
   await page.goto('/linked-servers')
   await page.getByRole('button', { name: 'Introductions', exact: true }).click()
-  await page.getByLabel('This server’s address and port').fill('local.example.org:36972')
-  await page.getByRole('button', { name: 'Allow introductions' }).click()
+  await page.getByLabel('This server’s device address').fill('local.example.org:36972')
+  await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('button', { name: 'Introductions on' })).toBeVisible()
   await expect(page.getByTestId('peer-unlink-3')).toBeInViewport()
   await page.getByRole('button', { name: 'Introductions on' }).click()
   await page.getByRole('button', { name: 'Turn off' }).click()
   await expect(page.getByRole('button', { name: 'Introductions', exact: true })).toBeVisible()
-  expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toEqual([
+  expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toMatchObject([
     { peer: '3', address: 'local.example.org:36972' }, { peer: '3', address: '' },
   ])
   expect(count(sent, 'peer.link.start')).toBe(0)

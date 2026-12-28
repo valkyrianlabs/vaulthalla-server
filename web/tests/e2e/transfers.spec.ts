@@ -15,7 +15,7 @@ const transfer = (over: Record<string, unknown> = {}) => ({
 const link = (over: Record<string, unknown> = {}) => ({
   id: 's-1', vault_id: 4, root_entry_id: 10, root_path: '/Films', target_type: 'directory', link_type: 'download', access_mode: 'email_validated',
   allowed_ops: ['metadata', 'list', 'download'], name: 'Films', public_label: 'Films', expires_at: '2099-01-31T12:00:00Z', access_count: 5, download_count: 3, upload_count: 0,
-  max_downloads: null, recipients: [{ email: 'alex@example.com', vault_role_id: 3 }], vault_role_id: 3, notify: true, via: null, via_denied: false,
+  max_downloads: null, recipients: [{ email: 'alex@example.com', vault_role_id: 3 }], vault_role_id: 3, notify: true, through: { node_id: null, name: 'home', address: null, problem: null, message: null },
   transfers: { running: 1, interrupted: 1, complete: 0, latest: transfer() }, ...over,
 })
 const last = (sent: Frame[], command: string) => sent.filter(f => f.command === command).at(-1)?.payload
@@ -27,7 +27,7 @@ test('a list of links says how far the latest download is, and all of them are o
       case 'share.link.list': return { data: { shares: [link()] } }
       case 'share.link.update': return { data: { share: link() } }
       case 'roles.vault.list': return { data: { roles: [{ id: 3, name: 'share_download_only', permissions: [] }] } }
-      case 'package.options': return { data: { email: { available: true, reason: null }, origin: null, server_vaults: [], servers: [] } }
+      case 'package.options': return { data: { email: { available: true, reason: null } } }
       case 'share.transfer.list': return { data: { notify: true, transfers: [
         transfer(),
         transfer({ id: 6, email: null, state: 'interrupted', speed: null, sent_bytes: 3 * GB, reason: 'server_stopped', ended_at: NOW - 86_400, resumes: 0 }),
