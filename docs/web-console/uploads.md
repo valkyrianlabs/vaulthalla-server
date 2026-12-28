@@ -39,8 +39,8 @@ mechanism over its own direct connection, with larger, adaptively sized parts: s
 - **Same origin.** The browser uploads to the origin the console was loaded from, under `/upload`. A console opened
   through a reverse proxy or CDN uploads through it. If the console is behind Cloudflare's proxy, every byte goes
   through Cloudflare.
-- **Parts of up to 64 MiB.** The server tells the browser the part size it may use. On the web listener this is
-  capped by `transfer.http.max_part_bytes` (64 MiB by default). Files go one after another, with up to three parts of
+- **Parts of up to 67 MB.** The server tells the browser the part size it may use. On the web listener this is
+  capped by `transfer.http.max_part_bytes` (67.1 MB by default). Files go one after another, with up to three parts of
   a file in flight at once.
 - **Integrity.** Over HTTPS, each part carries a SHA-256 `Content-Digest`, and the server refuses a part whose bytes
   don't match. Browsers compute digests only on secure pages, so over plain HTTP parts go without one.
@@ -89,7 +89,7 @@ server with request buffering off. No new location or prefix is needed.
 A console served through a proxied (orange-cloud) Cloudflare record works, with these limits:
 
 - **Request body size.** Cloudflare's documented limits cap each request body by plan (below). A larger request is
-  refused with 413, and the console then reports the file as failed. The default 64 MiB part (67,108,864 bytes) fits
+  refused with 413, and the console then reports the file as failed. The default part (67,108,864 bytes, 67.1 MB) fits
   every plan. Behind Free or Pro, keep `transfer.http.max_part_bytes` at or below 95,000,000.
 - **Response timeout.** Cloudflare gives the origin about 100 seconds to answer a request (error 524 after that).
   Parts and finish requests answer well within it, and a 524 is retried like any other busy answer.
@@ -116,8 +116,8 @@ These rules apply to every resumable upload: browser, share link or Desktop.
 - **Space is reserved up front.** Creating an upload checks that its files, plus the bytes promised to the vault's
   other open uploads, fit the vault's free space (its quota, or the disk when it has none). Otherwise the upload is
   refused with "insufficient storage" before any data is sent.
-- **Larger files.** A file may be up to 68,719,476,704 bytes (about 64 GiB, the limit of the vault's AES-256-GCM
-  format), instead of the 8 GiB of the older upload path. `transfer.max_file_bytes` can set a lower limit.
+- **Larger files.** A file may be up to 68,719,476,704 bytes (68.7 GB, the limit of the vault's AES-256-GCM
+  format), instead of the 8.59 GB of the older upload path. `transfer.max_file_bytes` can set a lower limit.
 - **Durable on arrival.** A part is acknowledged only after it is written, flushed to disk and recorded in the
   database. It survives dropped connections and daemon restarts. Resending a part with the same bytes is harmless,
   and a part with different bytes for the same range is refused.

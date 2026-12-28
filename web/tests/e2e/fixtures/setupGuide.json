@@ -23,7 +23,7 @@
    "keys": [
     "transfer.max_file_bytes"
    ],
-   "text": "One file can be 64 GB at most."
+   "text": "One file can be 68.7 GB at most."
   },
   {
    "keys": [
@@ -35,7 +35,7 @@
    "keys": [
     "transfer.http.max_part_bytes"
    ],
-   "text": "Behind Cloudflare, uploads travel in pieces of 64 MB. Keep them under 95 MB there."
+   "text": "Behind Cloudflare, uploads travel in pieces of 67.1 MB. Keep them under 95 MB there."
   },
   {
    "keys": [

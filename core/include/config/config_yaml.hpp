@@ -2,6 +2,7 @@
 
 #include "config/Config.hpp"
 #include "config/util.hpp"
+#include "units/Size.hpp"
 
 #include <algorithm>
 #include <stdexcept>
@@ -10,18 +11,16 @@
 
 namespace vh::config {
 
-// A size is `<key>_mb` in the file, as shipped and documented; one that isn't whole MiB is `<key>_bytes`, which wins
-// when the file has it (files saved before 1.42 do).
-inline void encodeSize(YAML::Node& node, const std::string& key, const uintmax_t bytes) {
-    constexpr uintmax_t kMiB = 1024 * 1024;
-    if (bytes % kMiB == 0) node[key + "_mb"] = bytes / kMiB;
-    else node[key + "_bytes"] = bytes;
-}
+// A size is `<key>: 10GB` in the file (units/Size.hpp), never a bare number: 10240 of what isn't said. The old names
+// are `<key>_mb`, which counts in 1024 * 1024, and `<key>_bytes`. They are read for good, so that nobody's limit changes, and
+// make way for the new one when the setting is changed (File.cpp).
+inline void encodeSize(YAML::Node& node, const std::string& key, const uint64_t bytes) { node[key] = units::exactSize(bytes); }
 
-inline uintmax_t decodeSize(const YAML::Node& node, const std::string& key, const uintmax_t fallback) {
-    if (const auto bytes = node[key + "_bytes"]) return bytes.as<uintmax_t>();
+inline uint64_t decodeSize(const YAML::Node& node, const std::string& key, const uint64_t fallback) {
+    if (const auto size = node[key]) return sizeSetting(key, size.as<std::string>());
+    if (const auto bytes = node[key + "_bytes"]) return bytes.as<uint64_t>();
     const auto mb = node[key + "_mb"];
-    return mb ? mb.as<uintmax_t>() * 1024 * 1024 : fallback;
+    return mb ? mb.as<uint64_t>() * units::kMiB : fallback;
 }
 
 // A level that isn't given stays as it is.
@@ -72,7 +71,7 @@ struct convert<HttpPreviewConfig> {
         node["host"] = rhs.host;
         node["port"] = rhs.port;
         node["max_connections"] = rhs.max_connections;
-        vh::config::encodeSize(node, "max_preview_size", rhs.max_preview_size_bytes);
+        encodeSize(node, "max_preview_size", rhs.max_preview_size_bytes);
         return node;
     }
 
@@ -82,7 +81,7 @@ struct convert<HttpPreviewConfig> {
         rhs.host = node["host"].as<std::string>("127.0.0.1");
         rhs.port = node["port"].as<uint16_t>(HttpPreviewConfig{}.port);
         rhs.max_connections = node["max_connections"].as<unsigned int>(512);
-        rhs.max_preview_size_bytes = vh::config::decodeSize(node, "max_preview_size", MAX_PREVIEW_SIZE_BYTES);
+        rhs.max_preview_size_bytes = decodeSize(node, "max_preview_size", MAX_PREVIEW_SIZE_BYTES);
         return true;
     }
 };
@@ -91,14 +90,14 @@ template<>
 struct convert<S3GatewayMultipartConfig> {
     static Node encode(const S3GatewayMultipartConfig& rhs) {
         Node node;
-        node["min_part_size_mb"] = rhs.min_part_size_mb;
+        encodeSize(node, "min_part_size", rhs.min_part_size_bytes);
         node["abort_after_days"] = rhs.abort_after_days;
         return node;
     }
 
     static bool decode(const Node& node, S3GatewayMultipartConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.min_part_size_mb = std::max(static_cast<uint32_t>(5), node["min_part_size_mb"].as<uint32_t>(5));
+        rhs.min_part_size_bytes = std::max(kSmallestPart, decodeSize(node, "min_part_size", kSmallestPart));
         rhs.abort_after_days = std::max(static_cast<uint32_t>(1), node["abort_after_days"].as<uint32_t>(7));
         return true;
     }
@@ -221,7 +220,7 @@ struct convert<S3GatewayConfig> {
         node["host"] = rhs.host;
         node["port"] = rhs.port;
         node["max_connections"] = rhs.max_connections;
-        vh::config::encodeSize(node, "max_body_size", rhs.max_body_size_bytes);
+        encodeSize(node, "max_body_size", rhs.max_body_size_bytes);
         node["require_sigv4"] = rhs.require_sigv4;
         node["allow_path_style"] = rhs.allow_path_style;
         node["allow_virtual_hosted_style"] = rhs.allow_virtual_hosted_style;
@@ -240,7 +239,7 @@ struct convert<S3GatewayConfig> {
         rhs.host = node["host"].as<std::string>("127.0.0.1");
         rhs.port = node["port"].as<uint16_t>(39000);
         rhs.max_connections = node["max_connections"].as<unsigned int>(1024);
-        rhs.max_body_size_bytes = vh::config::decodeSize(node, "max_body_size", 5120ull * 1024 * 1024);
+        rhs.max_body_size_bytes = decodeSize(node, "max_body_size", S3GatewayConfig{}.max_body_size_bytes);
         rhs.require_sigv4 = node["require_sigv4"].as<bool>(true);
         rhs.allow_path_style = node["allow_path_style"].as<bool>(true);
         rhs.allow_virtual_hosted_style = node["allow_virtual_hosted_style"].as<bool>(true);
@@ -363,14 +362,14 @@ template<>
 struct convert<CachingConfig> {
     static Node encode(const CachingConfig& rhs) {
         Node node;
-        node["max_size_mb"] = rhs.max_size_mb;
+        encodeSize(node, "max_size", rhs.max_size_bytes);
         node["thumbnails"] = rhs.thumbnails;
         return node;
     }
 
     static bool decode(const Node& node, CachingConfig& rhs) {
         if (!node.IsMap()) return false;
-        rhs.max_size_mb = node["max_size_mb"].as<unsigned int>(10240);
+        rhs.max_size_bytes = decodeSize(node, "max_size", CachingConfig{}.max_size_bytes);
         if (node["thumbnails"]) rhs.thumbnails = node["thumbnails"].as<ThumbnailsConfig>();
         return true;
     }
@@ -407,10 +406,10 @@ struct convert<PreviewDeriveConfig> {
         node["helper_dir"] = rhs.helper_dir.string();
         node["max_concurrency"] = rhs.max_concurrency;
         node["max_queue"] = rhs.max_queue;
-        node["max_ram_mb"] = rhs.max_ram_mb;
+        encodeSize(node, "max_ram", rhs.max_ram_bytes);
         node["max_cpu_seconds"] = rhs.max_cpu_seconds;
         node["wall_timeout_seconds"] = rhs.wall_timeout_seconds;
-        node["max_output_mb"] = rhs.max_output_mb;
+        encodeSize(node, "max_output", rhs.max_output_bytes);
         node["failure_ttl_hours"] = rhs.failure_ttl_hours;
         return node;
     }
@@ -425,10 +424,10 @@ struct convert<PreviewDeriveConfig> {
         if (rhs.helper_dir.empty()) rhs.helper_dir = d.helper_dir;
         rhs.max_concurrency = clamped("max_concurrency", d.max_concurrency, 1u, 64u);
         rhs.max_queue = clamped("max_queue", d.max_queue, 1u, 100000u);
-        rhs.max_ram_mb = clamped("max_ram_mb", d.max_ram_mb, 256u, 1024u * 1024u);
+        rhs.max_ram_bytes = std::clamp(decodeSize(node, "max_ram", d.max_ram_bytes), 256 * vh::units::kMiB, 1024 * vh::units::kGiB);
         rhs.max_cpu_seconds = clamped("max_cpu_seconds", d.max_cpu_seconds, 1u, 86400u);
         rhs.wall_timeout_seconds = clamped("wall_timeout_seconds", d.wall_timeout_seconds, 1u, 86400u);
-        rhs.max_output_mb = clamped("max_output_mb", d.max_output_mb, 1u, 1024u * 1024u);
+        rhs.max_output_bytes = std::clamp(decodeSize(node, "max_output", d.max_output_bytes), vh::units::kMiB, 1024 * vh::units::kGiB);
         rhs.failure_ttl_hours = clamped("failure_ttl_hours", d.failure_ttl_hours, 0u, 24u * 365u);
         return true;
     }
@@ -1230,10 +1229,10 @@ struct convert<AuditLogConfig> {
     static Node encode(const AuditLogConfig& rhs) {
         Node node;
         node["retention_days"] = rhs.retention_days.count();
-        node["rotate_max_size"] = bytesToMbOrGbStr(rhs.rotate_max_size);
+        encodeSize(node, "rotate_size", rhs.rotate_size_bytes);
         node["rotate_interval"] = hoursToDayOrHourStr(rhs.rotate_interval);
         node["compression"] = compressionToString(rhs.compression);
-        node["max_retained_logs_size"] = bytesToMbOrGbStr(rhs.max_retained_logs_size);
+        encodeSize(node, "max_total_size", rhs.max_total_size_bytes);
         node["strict_retention"] = rhs.strict_retention;
         return node;
     }
@@ -1241,10 +1240,13 @@ struct convert<AuditLogConfig> {
     static bool decode(const Node& node, AuditLogConfig& rhs) {
         if (!node.IsMap()) return false;
         rhs.retention_days = std::chrono::days(node["retention_days"].as<unsigned int>(30));
-        rhs.rotate_max_size = parseMbOrGbToByte(node["rotate_max_size"].as<std::string>("50MB"));
+        const auto size = [&node](const char* key, const char* old, const uint64_t fallback) {
+            return node[old] && !node[key] ? parseOldSize(node[old].as<std::string>()) : decodeSize(node, key, fallback);
+        };
+        rhs.rotate_size_bytes = size("rotate_size", "rotate_max_size", AuditLogConfig{}.rotate_size_bytes);
         rhs.rotate_interval = parseHoursFromDayOrHour(node["rotate_interval"].as<std::string>("24h"));
         rhs.compression = parseCompression(node["compression"].as<std::string>("zstd"));
-        rhs.max_retained_logs_size = parseMbOrGbToByte(node["max_retained_logs_size"].as<std::string>("1GB"));
+        rhs.max_total_size_bytes = size("max_total_size", "max_retained_logs_size", AuditLogConfig{}.max_total_size_bytes);
         rhs.strict_retention = node["strict_retention"].as<bool>(false);
         return true;
     }

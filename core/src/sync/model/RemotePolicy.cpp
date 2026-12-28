@@ -10,6 +10,7 @@
 #include "storage/CloudEngine.hpp"
 #include "sync/model/Event.hpp"
 #include "storage/s3/Controller.hpp"
+#include "units/Size.hpp"
 
 #include <sstream>
 #include <stdexcept>
@@ -99,7 +100,7 @@ vh::storage::s3::S3RequestBudget vh::sync::model::s3RequestBudgetForPreset(const
             .max_put_requests = 100,
             .max_copy_requests = 20,
             .max_delete_requests = 100,
-            .max_downloaded_bytes = 1024ull * 1024ull * 1024ull
+            .max_downloaded_bytes = units::kGB
         };
     case S3BudgetPreset::Balanced:
         return Budget{
@@ -109,7 +110,7 @@ vh::storage::s3::S3RequestBudget vh::sync::model::s3RequestBudgetForPreset(const
             .max_put_requests = 1000,
             .max_copy_requests = 100,
             .max_delete_requests = 1000,
-            .max_downloaded_bytes = 10ull * 1024ull * 1024ull * 1024ull
+            .max_downloaded_bytes = 10 * units::kGB
         };
     case S3BudgetPreset::Bulk:
         return Budget{
@@ -119,7 +120,7 @@ vh::storage::s3::S3RequestBudget vh::sync::model::s3RequestBudgetForPreset(const
             .max_put_requests = 10000,
             .max_copy_requests = 1000,
             .max_delete_requests = 10000,
-            .max_downloaded_bytes = 100ull * 1024ull * 1024ull * 1024ull
+            .max_downloaded_bytes = 100 * units::kGB
         };
     case S3BudgetPreset::Unlimited:
         return Budget{};
@@ -156,7 +157,11 @@ std::string vh::sync::model::s3BudgetPresetName(const vh::storage::s3::S3Request
              S3BudgetPreset::Bulk,
              S3BudgetPreset::Unlimited
          }) {
-        if (sameBudget(budget, s3RequestBudgetForPreset(preset))) return to_string(preset);
+        auto numbers = s3RequestBudgetForPreset(preset);
+        if (sameBudget(budget, numbers)) return to_string(preset);
+        // The download caps were 1, 10 and 100 GiB before sizes counted in 1000. A vault keeps the one it has.
+        if (numbers.max_downloaded_bytes) numbers.max_downloaded_bytes = *numbers.max_downloaded_bytes / units::kGB * units::kGiB;
+        if (sameBudget(budget, numbers)) return to_string(preset);
     }
     return "custom";
 }
@@ -370,7 +375,8 @@ std::string vh::sync::model::to_string(const std::shared_ptr<RemotePolicy>& sync
            "    PUT: " + budgetToString(sync->s3_request_budget.max_put_requests) + "\n"
            "    COPY: " + budgetToString(sync->s3_request_budget.max_copy_requests) + "\n"
            "    DELETE: " + budgetToString(sync->s3_request_budget.max_delete_requests) + "\n"
-           "    Downloaded Bytes: " + budgetToString(sync->s3_request_budget.max_downloaded_bytes) + "\n"
+           "    Downloads: " + (sync->s3_request_budget.max_downloaded_bytes ? units::sizeText(*sync->s3_request_budget.max_downloaded_bytes)
+                                                                           : std::string("unlimited")) + "\n"
            "  Max Remote Index Age: " + durationToString(sync->max_remote_index_age) + "\n"
            "  Last Sync At: " + timestampToString(sync->last_sync_at) + "\n"
            "  Last Success At: " + timestampToString(sync->last_success_at) + "\n"

@@ -1,13 +1,13 @@
 #include "protocols/shell/commands/all.hpp"
 #include "db/query/fs/LocalSpace.hpp"
 #include "db/query/sync/BucketRule.hpp"
-#include "fs/ops/file.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/SystemHealth.hpp"
 #include "sync/Outside.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "usage/include/UsageManager.hpp"
 
 #include <version.h>
@@ -188,8 +188,8 @@ CommandResult handleStatus(const CommandCall& call) {
         !unmet.empty()) {
         out << "vaults with more on this server's disk than their limit (nothing is at risk; what stays may not be freed):\n";
         for (const auto& v : unmet)
-            out << "  - vault " << v.vault_id << ": " << ::vh::fs::ops::bytesToSize(v.bytes) << " with a limit of "
-                << ::vh::fs::ops::bytesToSize(v.limit) << "\n";
+            out << "  - vault " << v.vault_id << ": " << ::vh::units::sizeText(v.bytes) << " with a limit of "
+                << ::vh::units::sizeText(v.limit) << "\n";
         out << "  see what stays and why: vh fs free <vault> /\n";
     }
     const auto buckets = health.database && health.database->reachable ? bucketFindings() : BucketFindings{};
@@ -204,7 +204,7 @@ CommandResult handleStatus(const CommandCall& call) {
         out << "  see which and why: vh vault sync bucket <vault>\n";
     }
     for (const auto& v : buckets.unsent)
-        out << "vault " << v.vault_id << ": " << v.files << " file(s) (" << ::vh::fs::ops::bytesToSize(v.bytes)
+        out << "vault " << v.vault_id << ": " << v.files << " file(s) (" << ::vh::units::sizeText(v.bytes)
             << ") were never sent to the bucket. They are being uploaded now.\n";
     for (const auto v : buckets.joined)
         out << "vault " << v << ": another server joined it. What is changed or deleted there happens here, too; what it deletes "

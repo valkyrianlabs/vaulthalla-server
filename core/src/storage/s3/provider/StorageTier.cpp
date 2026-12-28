@@ -1,5 +1,6 @@
 #include "storage/s3/provider/StorageTier.hpp"
 
+#include "units/Size.hpp"
 #include <algorithm>
 #include <cctype>
 
@@ -37,7 +38,6 @@ bool isProviderDefaultTierValue(const std::string& value) {
 }
 
 std::vector<std::string> tierConditions(const StorageTier& tier) {
-    const auto kib = [](const std::uint64_t bytes) { return std::to_string(bytes / 1024) + " KB"; };
     std::vector<std::string> out;
     if (!tier.immediate_read) {
         out.push_back("Files stored only in the bucket can't be read until you request a restore (vh fs restore), which "
@@ -50,10 +50,10 @@ std::vector<std::string> tierConditions(const StorageTier& tier) {
         out.push_back("Minimum storage duration: " + std::to_string(*tier.minimum_storage_duration_days) +
                       " days. A file deleted or replaced sooner is billed for the rest.");
     if (tier.minimum_billable_object_size_bytes)
-        out.push_back("Files smaller than " + kib(*tier.minimum_billable_object_size_bytes) + " are billed as " +
-                      kib(*tier.minimum_billable_object_size_bytes) + ".");
+        out.push_back("Files smaller than " + units::sizeText(*tier.minimum_billable_object_size_bytes) + " are billed as " +
+                      units::sizeText(*tier.minimum_billable_object_size_bytes) + ".");
     if (tier.billed_overhead_bytes)
-        out.push_back("Every file is billed for " + kib(*tier.billed_overhead_bytes) +
+        out.push_back("Every file is billed for " + units::sizeText(*tier.billed_overhead_bytes) +
                       " more than its size: best for large files.");
     if (!tier.note.empty()) out.push_back(tier.note);
     return out;

@@ -9,8 +9,7 @@ export type FieldKind =
   | { kind: 'optionalText'; mono?: boolean; placeholder?: string }
   | { kind: 'enum'; options: { value: string; label: string }[] }
   | { kind: 'bytes' } // integer bytes
-  | { kind: 'megabytes' } // integer MB
-  | { kind: 'sizeString' } // "50MB" / "1GB"
+  | { kind: 'gigabytes' } // a number of GB, 0 too
   | { kind: 'intervalString' } // "24h" / "1d"
   | { kind: 'durationString' } // "30s" / "5m" / "12h" / "90d" / "2w"
   | { kind: 'decimal'; unit?: string }
@@ -158,7 +157,7 @@ export const SECTIONS: SectionDef[] = [
         key: 'multipart',
         label: 'Multipart uploads',
         fields: [
-          { key: 'min_part_size_mb', label: 'Minimum part size', type: int('MB', 5) },
+          { key: 'min_part_size_bytes', label: 'Minimum part size', type: { kind: 'bytes' } },
           { key: 'abort_after_days', label: 'Abort unfinished uploads after', type: int('days', 1) },
         ],
       },
@@ -191,7 +190,7 @@ export const SECTIONS: SectionDef[] = [
     key: 'caching',
     label: 'Cache & thumbnails',
     description: 'Local cache size and thumbnail generation.',
-    fields: [{ key: 'max_size_mb', label: 'Cache size limit', type: { kind: 'megabytes' } }],
+    fields: [{ key: 'max_size_bytes', label: 'Cache size limit', type: { kind: 'bytes' } }],
     groups: [
       {
         key: 'thumbnails',
@@ -399,7 +398,7 @@ export const SECTIONS: SectionDef[] = [
             key: 'limit_gb',
             label: 'Keep the versions from before, up to',
             hint: 'For vaults on Automatic that keep no versions: they stay until somebody decides on the Sync page. The space is never reserved, and is freed as soon as it is needed. A larger change stays for 24 hours. With 0 nothing is kept, and Automatic decides without a safety net.',
-            type: { kind: 'decimal', unit: 'GB' },
+            type: { kind: 'gigabytes' },
           },
         ],
       },
@@ -560,7 +559,7 @@ export const SECTIONS: SectionDef[] = [
         label: 'Audit log',
         fields: [
           { key: 'retention_days', label: 'Keep logs for', type: int('days', 1), restart: true },
-          { key: 'rotate_max_size', label: 'Rotate at', type: { kind: 'sizeString' }, restart: true },
+          { key: 'rotate_max_size_bytes', label: 'Rotate at', type: { kind: 'bytes' }, restart: true },
           { key: 'rotate_interval', label: 'Rotate every', type: { kind: 'intervalString' }, restart: true },
           {
             key: 'compression',
@@ -575,7 +574,7 @@ export const SECTIONS: SectionDef[] = [
             },
             restart: true,
           },
-          { key: 'max_retained_logs_size', label: 'Total size limit', type: { kind: 'sizeString' }, restart: true },
+          { key: 'max_retained_logs_size_bytes', label: 'Total size limit', type: { kind: 'bytes' }, restart: true },
           {
             key: 'strict_retention',
             label: 'Always keep the full retention period',

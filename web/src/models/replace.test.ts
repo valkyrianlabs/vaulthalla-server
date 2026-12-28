@@ -9,10 +9,10 @@ const check = (over: Partial<ReplaceCheck> = {}): ReplaceCheck => ({
 const taken = (over: Partial<ReplaceCheck> = {}): Taken => ({ check: check(over), size: 1024, modified: 1_795_650_000_000 })
 
 test('only a file’s own date stands as changed', () => {
-  assert.match(thereText(check()), /^2.00 KB · changed /)
-  assert.match(thereText(check({ modified_at: null })), /^2.00 KB · uploaded /)
-  assert.match(incomingText(taken()), /^1.00 KB · changed /)
-  assert.equal(incomingText({ size: 1024, modified: 0 }), '1.00 KB')
+  assert.match(thereText(check()), /^2.05 kB · changed /)
+  assert.match(thereText(check({ modified_at: null })), /^2.05 kB · uploaded /)
+  assert.match(incomingText(taken()), /^1.02 kB · changed /)
+  assert.equal(incomingText({ size: 1024, modified: 0 }), '1.02 kB')
 })
 
 test('what is said of one file', () => {

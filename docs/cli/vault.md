@@ -16,7 +16,7 @@ sync settings and recovery settings. Aliases include `vh v`; `vh vaults` lists t
 name or id; a name owned by another user needs `--owner`.
 
 ```bash
-vh vault create docs --local --desc "Team documents" --quota 50G --on-sync-conflict keep_both
+vh vault create docs --local --desc "Team documents" --quota 50GB --on-sync-conflict keep_both
 vh vault create archive --s3 --api-key r2-main --bucket vaulthalla-archive --encrypt
 vh vault update archive --sync-strategy mirror --interval 15m
 vh vault info archive
@@ -116,7 +116,7 @@ While this server has no [pricing source](/reference/configuration#pricing-sourc
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `--local` | `--s3` | `flag` |  | yes |  | Type of vault to create. |  |
 | `--description` | `--desc, -d` | `description` |  | no |  | Description of the vault. |  |
-| `--quota` | `-q` | `size\|unlimited` |  | no |  | Storage quota (e.g. 10G, 500M). Use 'unlimited' to remove quota. |  |
+| `--quota` | `-q` | `size\|unlimited` |  | no |  | Storage quota (e.g. 10GB, 500MB). Use 'unlimited' to remove quota. |  |
 | `--interval` | `--sync-interval` | `interval` |  | no |  | Sync interval in seconds (default 5m). |  |
 | `--owner` | `-o` | `id\|name` |  | no |  | User ID or username of the vault owner (required if using name). |  |
 | `--interactive` | `-i` | `flag` |  | no |  | Run in interactive mode, prompting for missing information. |  |
@@ -316,7 +316,7 @@ Lists pending, purging and purged vaults whose key is still kept.
 | Option | Aliases | Type | Default | Group | Summary | fact |
 | --- | --- | --- | --- | --- | --- | --- |
 | `--description` | `--desc, -d` | `description` |  |  | Description of the vault. |  |
-| `--quota` | `-q` | `size\|unlimited` |  |  | Storage quota (e.g. 10G, 500M). Use 'unlimited' to remove quota. |  |
+| `--quota` | `-q` | `size\|unlimited` |  |  | Storage quota (e.g. 10GB, 500MB). Use 'unlimited' to remove quota. |  |
 | `--interval` | `--sync-interval` | `interval` |  |  | Sync interval in seconds (default 5m). |  |
 | `--owner` | `-o` | `id\|name` |  |  | User ID or username of the vault owner (required if using name). |  |
 | `--interactive` | `-i` | `flag` |  |  | Run in interactive mode, prompting for missing information. |  |
@@ -1012,7 +1012,7 @@ versions of an event that is larger than the server's limit until somebody decid
 | `--s3-budget-put` |  | `count` |  | S3 Vault Options | Maximum PUT requests per S3 sync run; use 'unlimited' to clear. |  |
 | `--s3-budget-copy` |  | `count` |  | S3 Vault Options | Maximum COPY requests per S3 sync run; use 'unlimited' to clear. |  |
 | `--s3-budget-delete` |  | `count` |  | S3 Vault Options | Maximum DELETE requests per S3 sync run; use 'unlimited' to clear. |  |
-| `--s3-budget-download-bytes` |  | `bytes` |  | S3 Vault Options | Maximum downloaded bytes per S3 sync run; use 'unlimited' to clear. |  |
+| `--s3-budget-download-bytes` |  | `size` |  | S3 Vault Options | The most an S3 sync run may download, e.g. 10GB; use 'unlimited' to clear. |  |
 
 ## `vh vault recovery`
 

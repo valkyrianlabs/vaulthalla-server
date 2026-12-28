@@ -61,6 +61,7 @@
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/model/ScopedOp.hpp"
 #include "sync/tasks/Delete.hpp"
+#include "units/Size.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "vault/APIKeyManager.hpp"
@@ -1428,13 +1429,29 @@ TEST(S3CostSafetyTest, MigrationBackfillsAllNullLegacyS3BudgetsToBalancedPreset)
     EXPECT_EQ(balanced.max_put_requests, policy->s3_request_budget.max_put_requests);
     EXPECT_EQ(balanced.max_copy_requests, policy->s3_request_budget.max_copy_requests);
     EXPECT_EQ(balanced.max_delete_requests, policy->s3_request_budget.max_delete_requests);
-    EXPECT_EQ(balanced.max_downloaded_bytes, policy->s3_request_budget.max_downloaded_bytes);
+    // The cap this preset had before sizes counted in 1000. It is still the preset, and the vault keeps its bytes.
+    EXPECT_EQ(10 * vh::units::kGiB, policy->s3_request_budget.max_downloaded_bytes);
+    EXPECT_EQ(10 * vh::units::kGB, balanced.max_downloaded_bytes);
     EXPECT_EQ("balanced", vh::sync::model::s3BudgetPresetName(policy->s3_request_budget));
     EXPECT_EQ(100u, policy->s3_request_budget.max_list_requests.value_or(0));
 
     const auto text = vh::sync::model::to_string(policy);
     EXPECT_NE(std::string::npos, text.find("Preset: balanced"));
     EXPECT_EQ(std::string::npos, text.find("unlimited/legacy budget"));
+    EXPECT_NE(std::string::npos, text.find("Downloads: 10.7 GB"));
+}
+
+TEST(S3CostSafetyTest, ABudgetPresetIsRecognisedWithTheCapItHadBefore) {
+    using enum vh::sync::model::S3BudgetPreset;
+    for (const auto& [preset, name, gigabytes] : {std::tuple{Conservative, "conservative", 1}, {Balanced, "balanced", 10}, {Bulk, "bulk", 100}}) {
+        auto budget = vh::sync::model::s3RequestBudgetForPreset(preset);
+        EXPECT_EQ(gigabytes * vh::units::kGB, budget.max_downloaded_bytes);
+        EXPECT_EQ(name, vh::sync::model::s3BudgetPresetName(budget));
+        budget.max_downloaded_bytes = gigabytes * vh::units::kGiB;
+        EXPECT_EQ(name, vh::sync::model::s3BudgetPresetName(budget));
+        budget.max_downloaded_bytes = gigabytes * vh::units::kGiB + 1;
+        EXPECT_EQ("custom", vh::sync::model::s3BudgetPresetName(budget));
+    }
 }
 
 TEST(S3CostSafetyTest, MigrationDoesNotOverwriteCustomS3BudgetRows) {

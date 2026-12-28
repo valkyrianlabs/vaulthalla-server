@@ -1,5 +1,5 @@
 #include "ops/SetupGuide.hpp"
-
+#include "units/Size.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -214,14 +214,14 @@ Question guidePreviews() {
                .text = "Small pictures and converted videos are kept, encrypted, so that they open quickly.",
                .keep_in_mind = "This comes on top of your files. When it’s full, what nobody has opened for longest goes first.",
                .applies = "Works at once",
-               .keys = {"caching.max_size_mb"},
+               .keys = {"caching.max_size"},
                .choices = {{"gb_2", "2 GB", "For a small disk.", "2 GB"},
                            {"gb_10", "10 GB", "Fine for most.", "10 GB"},
                            {"gb_50", "50 GB", "For many photos and videos.", "50 GB"}},
                .recommended = "gb_10"};
-    guideValues<unsigned int>(q, {{"gb_2", 2048}, {"gb_10", 10240}, {"gb_50", 51200}},
-                              [](Config& c) -> auto& { return c.caching.max_size_mb; });
-    q.other = [](const Config& c) { return std::to_string(c.caching.max_size_mb) + " MB"; };
+    guideValues<uint64_t>(q, {{"gb_2", 2 * units::kGB}, {"gb_10", 10 * units::kGB}, {"gb_50", 50 * units::kGB}},
+                          [](Config& c) -> auto& { return c.caching.max_size_bytes; });
+    q.other = [](const Config& c) { return units::sizeText(c.caching.max_size_bytes); };
     q.careful = [](const Config&) { return true; };
     return q;
 }
@@ -294,7 +294,8 @@ const std::vector<Step>& steps() {
            {"sharing.public_url"}}}},
         {"space", "Cost and disk space",
          {{"Statistics are kept for up to a year.", {"stats_snapshots.retention_days", "stats_snapshots.rollup_1h_retention_days"}},
-          {"Log files take 1 GB at most.", {"auditing.audit_log.max_retained_logs_size"}},
+          {"Log files take " + units::sizeText(vh::config::AuditLogConfig{}.max_total_size_bytes) + " at most.",
+           {"auditing.audit_log.max_total_size"}},
           {"The server always keeps some of its disk free. When there is less, it takes no new files.", {"disk.keep_free"}}}},
         {"vault", "Your first vault",
          {{"A vault has no size limit until you set one in its settings.", {}},
@@ -320,9 +321,10 @@ const std::vector<Fact>& facts() {
          "when the server restarts.", {"lockbox.enabled"}},
         {"Other programs can use your vaults like an S3 bucket. That is off.", {"s3_gateway.enabled"}},
         {"On a Linux server, vaults also appear as folders under /mnt/vaulthalla.", {"mount.mode"}},
-        {"One file can be 64 GB at most.", {"transfer.max_file_bytes"}},
+        {"One file can be " + units::sizeText(vh::config::TransferConfig{}.maxFileBytes()) + " at most.", {"transfer.max_file_bytes"}},
         {"An interrupted upload can go on for 24 hours.", {"transfer.session_idle_ttl_hours"}},
-        {"Behind Cloudflare, uploads travel in pieces of 64 MB. Keep them under 95 MB there.", {"transfer.http.max_part_bytes"}},
+        {"Behind Cloudflare, uploads travel in pieces of " + units::sizeText(vh::config::TransferConfig{}.http.max_part_bytes) +
+             ". Keep them under 95 MB there.", {"transfer.http.max_part_bytes"}},
         {"Videos, camera RAW and CAD files need extra packages for previews.", {"preview.media.transcode"}},
         {"Logs name files by number, not by name. Only in config.yaml, needs a restart.", {"logging.file_paths"}},
         {"Vaulthalla Cloud isn’t contacted unless you link this server or choose its price list.", {"cloud.endpoint"}},

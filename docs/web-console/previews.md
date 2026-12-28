@@ -40,13 +40,13 @@ Anything else shows its details and a Download button.
 
 ### Images And PDFs
 
-The server renders images and PDF pages to JPEG and caches the result encrypted. Renders are capped: an image or page whose source file is larger than `http_preview_server.max_preview_size_mb`, or whose pixel count exceeds `preview.max_render_pixels`, is refused instead of rendered. Download the file to view it. See [Configuration](/reference/configuration#rich-previews).
+The server renders images and PDF pages to JPEG and caches the result encrypted. Renders are capped: an image or page whose source file is larger than `http_preview_server.max_preview_size`, or whose pixel count exceeds `preview.max_render_pixels`, is refused instead of rendered. Download the file to view it. See [Configuration](/reference/configuration#rich-previews).
 
 ### Camera RAW Photos
 
 RAW files show a preview and thumbnails like any photo, from the image the camera embedded in the file. Only when that preview is missing, or smaller than the size being shown, does the server decode the RAW itself, at half resolution. The camera's orientation is applied, so portrait shots stand upright. Files stored before RAW previews existed get them too: the server recognises RAWs by name as well as by content, so nothing has to be uploaded again.
 
-RAW files are read by a separate, sandboxed helper from the `vaulthalla-preview-media` package (built on LibRaw); the server itself never parses them. Without the package RAWs show a file icon and can be downloaded. A RAW larger than `http_preview_server.max_preview_size_mb` is not previewed.
+RAW files are read by a separate, sandboxed helper from the `vaulthalla-preview-media` package (built on LibRaw); the server itself never parses them. Without the package RAWs show a file icon and can be downloaded. A RAW larger than `http_preview_server.max_preview_size` is not previewed.
 
 ### Photo Details
 
@@ -64,13 +64,13 @@ Video and audio stream from the encrypted vault with seeking, the same way a med
 
 GLB, glTF, STL and OBJ files open in an interactive viewer: drag to orbit, right-drag or Ctrl-drag to pan, scroll or pinch to zoom, with Fit, Reset, a ground grid, a wireframe toggle and a readout of meshes, triangles, vertices, materials and size. glTF files with separate buffers and textures, and OBJ files with a `.mtl` material library, load those files from the same folder. Draco and meshopt compression work offline, and the viewer never contacts another host.
 
-The viewer refuses models over 512 MiB, over 20 million triangles, and glTF files that require KTX2/Basis textures, with an explanation instead of freezing the tab.
+The viewer refuses models over 537 MB, over 20 million triangles, and glTF files that require KTX2/Basis textures, with an explanation instead of freezing the tab.
 
 STEP and STP files are converted to glTF on the server by the optional `vaulthalla-preview-cad` helper, once per file version. Without that package the sheet says the 3D converter isn't installed and offers Download. See [Install On Linux](/linux/installation#optional-preview-packages).
 
 ### Text And Markdown
 
-Text files up to 2 MiB open as text. Larger files, and files that are not valid UTF-8 (or contain NUL bytes), show "This file is too large to preview" or "Binary or unsupported encoding" with a Download button. Markdown is rendered without embedded HTML and without loading remote images.
+Text files up to 2.1 MB open as text. Larger files, and files that are not valid UTF-8 (or contain NUL bytes), show "This file is too large to preview" or "Binary or unsupported encoding" with a Download button. Markdown is rendered without embedded HTML and without loading remote images.
 
 In the console (not on share links) you can **Edit** a text file in place and save it with the Save button or Ctrl+S (Cmd+S). Saving needs your vault **Overwrite** permission for the file; without it the save is refused and the editor turns read-only. Unsaved edits are guarded when you switch files, close the sheet or leave the page.
 
@@ -78,7 +78,7 @@ In the console (not on share links) you can **Edit** a text file in place and sa
 A save only succeeds if the file is still the version you opened. If someone saved it in the meantime, or the file is open through the mounted filesystem at `/mnt/vaulthalla`, the console says "This file changed since you opened it" and lets you reload their version, overwrite it with yours, or copy your text first.
 :::
 
-The server limit for saved text is `preview.text.max_edit_bytes` (2 MiB by default). The console opens text files up to 2 MiB regardless of that setting.
+The server limit for saved text is `preview.text.max_edit_bytes` (2.1 MB by default). The console opens text files up to 2.1 MB regardless of that setting.
 
 ## Share Links
 

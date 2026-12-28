@@ -242,7 +242,7 @@ synthetic_local_request_cost_usd:
     EXPECT_FALSE(cfg.require_sigv4);
     EXPECT_FALSE(cfg.allow_path_style);
     EXPECT_TRUE(cfg.allow_virtual_hosted_style);
-    EXPECT_EQ(cfg.multipart.min_part_size_mb, 5u);
+    EXPECT_EQ(cfg.multipart.min_part_size_bytes, 5u << 20);
     EXPECT_EQ(cfg.multipart.abort_after_days, 1u);
     EXPECT_EQ(cfg.synthetic_local_request_cost_usd.list, "0.00000002");
     EXPECT_EQ(cfg.synthetic_local_request_cost_usd.head, "0.00000003");
@@ -276,7 +276,7 @@ multipart:
   min_part_size_mb: 8
   abort_after_days: 3
 )yaml").as<vh::config::S3GatewayConfig>();
-    EXPECT_EQ(yamlCfg.multipart.min_part_size_mb, 8u);
+    EXPECT_EQ(yamlCfg.multipart.min_part_size_bytes, 8u << 20);
     EXPECT_EQ(yamlCfg.multipart.abort_after_days, 3u);
 
     const auto yamlNode = YAML::convert<vh::config::S3GatewayMultipartConfig>::encode(yamlCfg.multipart);
@@ -290,7 +290,7 @@ multipart:
         {"min_part_size_mb", 9},
         {"abort_after_days", 4}
     }.get<vh::config::S3GatewayMultipartConfig>();
-    EXPECT_EQ(fromJson.min_part_size_mb, 9u);
+    EXPECT_EQ(fromJson.min_part_size_bytes, 9u << 20);
     EXPECT_EQ(fromJson.abort_after_days, 4u);
 }
 
@@ -2655,7 +2655,7 @@ struct S3StagingMinPartSize {
     s3gw::ConfigRestore restore{vh::config::Registry::get()};
     S3StagingMinPartSize() {
         auto cfg = vh::config::Registry::get();
-        cfg.s3_gateway.multipart.min_part_size_mb = 0;
+        cfg.s3_gateway.multipart.min_part_size_bytes = 0;
         vh::config::Registry::set(cfg);
     }
 };

@@ -1,4 +1,5 @@
 #include "sync/Cloud.hpp"
+#include "units/Size.hpp"
 #include "vault/LocalSpace.hpp"
 #include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
@@ -55,7 +56,6 @@
 #include <vl/vaultfmt/manifest/Objects.hpp>
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "db/query/sync/BucketRule.hpp"
-#include "fs/ops/file.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "db/encoding/u8.hpp"
 
@@ -571,7 +571,7 @@ void Cloud::tellUnsent() {
     if (scope || !policy->tell_unsent) return;
     if (tally.unsent_files)
         log::Registry::sync()->warn("[CloudSync] Vault {}: {} file(s) ({}) were never sent to the bucket. They are being uploaded now",
-                                    vaultId(), tally.unsent_files, vh::fs::ops::bytesToSize(tally.unsent_bytes));
+                                    vaultId(), tally.unsent_files, units::sizeText(tally.unsent_bytes));
     Rule::tellUnsent(remote().ref(), tally.unsent_files, tally.unsent_bytes);
     policy->tell_unsent = false;
 }

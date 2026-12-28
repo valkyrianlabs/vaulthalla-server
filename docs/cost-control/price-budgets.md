@@ -87,6 +87,12 @@ vh pricing budget set-global \
 
 Every catalog the server uses has a verified signature, and every policy refuses an estimate from an unverified one; there is no option to allow it. Leave out `--allow-stale-catalog` on enforcement policies when stale pricing would be unacceptable.
 
+## What a Provider Calls a GB
+
+Vaulthalla writes sizes in GB of 1,000,000,000 bytes. Amazon S3, Wasabi and DigitalOcean Spaces bill a GB of 1,073,741,824 bytes, and
+estimates for them count that way, so 100 GB in Vaulthalla is billed as 93.1 of theirs. Storj bills 1,000,000,000. Backblaze B2 and
+Cloudflare R2 don't say which they mean; estimates take 1,000,000,000, which is never too low.
+
 ## When Prices Are Unavailable
 
 Choosing a pricing source turns on no budget, and a missing catalog never turns a configured budget off. When a budgeted operation (a sync run, a remote read, an S3 gateway request, a remote attach) can't be priced, each policy that applies to it does this:

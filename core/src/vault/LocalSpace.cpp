@@ -41,6 +41,7 @@
 #include "sync/model/Baseline.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/vault_manifest/Service.hpp"
+#include "units/Size.hpp"
 #include "vault/BucketProof.hpp"
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
@@ -936,7 +937,7 @@ std::optional<MoveOut> moveOut(const std::shared_ptr<storage::CloudEngine>& engi
     if (out.freed.files || !out.stays.empty())
         log::Registry::storage()->info("[LocalSpace] Vault {}: {} file(s) ({}) that are stored in the cloud left "
                                        "this server's disk; {} to go{}{}", vaultId, out.freed.files,
-                                       vh::fs::ops::bytesToSize(out.freed.bytes), out.left.files,
+                                       units::sizeText(out.freed.bytes), out.left.files,
                                        out.stays.empty() ? std::string{} : ", these stay for now: " + toJson(out.stays).dump(),
                                        out.stopped ? "; " + *out.stopped : std::string{});
     return out;
@@ -997,8 +998,8 @@ std::optional<LimitRun> enforceLimit(const std::shared_ptr<storage::CloudEngine>
     d::Space::recordMeasured(vaultId, run.after, now, unmet ? toJson(run.stays) : nlohmann::json(nullptr));
     if (run.freed.files || unmet)
         log::Registry::storage()->info("[LocalSpace] Vault {}: {} on disk with a limit of {}; freed {} file(s), {}{}", vaultId,
-                                       vh::fs::ops::bytesToSize(run.after), vh::fs::ops::bytesToSize(*limit), run.freed.files,
-                                       vh::fs::ops::bytesToSize(run.freed.bytes),
+                                       units::sizeText(run.after), units::sizeText(*limit), run.freed.files,
+                                       units::sizeText(run.freed.bytes),
                                        unmet ? "; nothing else may go: " + toJson(run.stays).dump() : std::string{});
     return run;
 }

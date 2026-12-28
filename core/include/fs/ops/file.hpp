@@ -61,6 +61,4 @@ std::vector<uint8_t> decrypt_file_to_memory(const std::shared_ptr<model::File>& 
 
 bool isProbablyEncrypted(const std::filesystem::path& path);
 
-std::string bytesToSize(uintmax_t bytes);
-
 }

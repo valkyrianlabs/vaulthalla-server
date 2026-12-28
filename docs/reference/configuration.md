@@ -50,6 +50,35 @@ The **Default** column of each table is what the daemon uses when the key is mis
 :::toc[On this page]{depth="3" theme="compact"}
 :::
 
+## Sizes
+
+Vaulthalla counts sizes in 1000 and writes them as kB, MB, GB and TB, in the web console, in `vh` and in Vaulthalla Desktop. That is
+how disks are sold and how macOS and most Linux file managers count. `10GB` is 10,000,000,000 bytes.
+
+A size in `config.yaml` or for `vh` is a number with its unit, such as `500MB` or `1.5TB`. For the units that count in 1024, write
+`KiB`, `MiB`, `GiB` or `TiB`: `10GiB` is 10,737,418,240 bytes, which is shown as 10.7 GB. In a file a size always needs its unit; only
+`0` stands alone.
+
+### Files From Before
+
+Earlier versions counted in 1024. A limit you already have keeps exactly its size in bytes: `max_size_mb: 10240` stays 10,737,418,240
+bytes and is shown as 10.7 GB. No file is rewritten at an upgrade. The earlier names stay valid, and a number below one of them counts
+as it always did:
+
+::docs-table[Earlier names of sizes]{kind="generic"}
+| Earlier name, counts in 1024 | Name now, takes a size with its unit |
+| --- | --- |
+| `http_preview_server.max_preview_size_mb` | `http_preview_server.max_preview_size` |
+| `s3_gateway.max_body_size_mb` | `s3_gateway.max_body_size` |
+| `s3_gateway.multipart.min_part_size_mb` | `s3_gateway.multipart.min_part_size` |
+| `caching.max_size_mb` | `caching.max_size` |
+| `preview.derive.max_ram_mb` | `preview.derive.max_ram` |
+| `preview.derive.max_output_mb` | `preview.derive.max_output` |
+| `auditing.audit_log.rotate_max_size` | `auditing.audit_log.rotate_size` |
+| `auditing.audit_log.max_retained_logs_size` | `auditing.audit_log.max_total_size` |
+
+When both names are in the file, the new one counts. When you change such a limit in the console, its line gets the new name.
+
 ## Service Endpoints
 
 ::docs-table[Service endpoints]{#service-endpoint-keys kind="fields" from="config:"}
@@ -63,7 +92,7 @@ The **Default** column of each table is what the daemon uses when the key is mis
 | `http_preview_server.host` | `127.0.0.1` | Listen address, behind the proxy's `/preview`, `/download` and `/upload` routes. | |
 | `http_preview_server.port` | `36970` | Listen port. | |
 | `http_preview_server.max_connections` | `512` | Concurrent connections; each runs on its own thread, so a long video stream never blocks other requests. | |
-| `http_preview_server.max_preview_size_mb` | `512` | Largest source file rendered into an image or PDF preview, in MiB. See [Rich Previews](#rich-previews). | |
+| `http_preview_server.max_preview_size` | `512MiB` | Largest source file rendered into an image or PDF preview. See [Rich Previews](#rich-previews). | |
 
 `websocket_server` is the API the web console (and public share pages) talk to through Nginx's `/ws` route. Past `max_connections`, new connections get `503` with `Retry-After` until one closes, and the daemon logs a warning at most once a minute. Each open console tab holds one connection. Over the `http_preview_server` cap, new connections get `503` with `Retry-After` too. Both `max_connections` caps are read for every new connection, so a change made in the web console applies at once; the minimum is 1.
 
@@ -113,9 +142,9 @@ keep their state across restarts and resume at the byte:
 ::docs-table[Resumable uploads]{#transfer-keys kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `transfer.part_default_bytes` | `67108864` | Suggested part size (64 MiB). |
-| `transfer.part_min_bytes` | `1048576` | Smallest part but a file's last (1 MiB). |
-| `transfer.max_part_bytes` | `536870912` | Largest part on the device listener (512 MiB; at most 4 GiB). |
+| `transfer.part_default_bytes` | `67108864` | Suggested part size (67.1 MB). |
+| `transfer.part_min_bytes` | `1048576` | Smallest part but a file's last (1.05 MB). |
+| `transfer.max_part_bytes` | `536870912` | Largest part on the device listener (537 MB; at most 4294967296). |
 | `transfer.max_parts_in_flight` | `4` | Concurrent part requests per session, 1 to 16; more get `429`. |
 | `transfer.max_file_bytes` | `0` | Largest file any upload may have: the web console, Vaulthalla Desktop, `vh fs put` and AI apps. `0` means only the format limit, 68719476704 bytes (the AES-GCM limit of the vault format). |
 | `transfer.max_session_files` | `4096` | Files per upload session. |
@@ -126,7 +155,7 @@ keep their state across restarts and resume at the byte:
 
 Behind Cloudflare's proxy keep `http.max_part_bytes` under the plan's request body limit: at or below 95000000 on
 Free or Pro (Cloudflare's documented limit there is 100 MB). Values must satisfy `part_min_bytes <=
-part_default_bytes <= max_part_bytes <= 4 GiB` and `part_min_bytes <= http.max_part_bytes <= max_part_bytes`;
+part_default_bytes <= max_part_bytes <= 4294967296` and `part_min_bytes <= http.max_part_bytes <= max_part_bytes`;
 otherwise the daemon refuses to start and the console refuses the change. Parts are encrypted as they arrive and wait
 in `<state>/.upload-spool/` (`/var/lib/vaulthalla/.upload-spool` on Linux; ciphertext only, outside every vault)
 until the file is sealed and committed; an expired session's spool is removed. How uploads behave for browsers, share
@@ -147,7 +176,7 @@ The S3-compatible gateway is a separate runtime service and is disabled by defau
 | `s3_gateway.allow_virtual_hosted_style` | `true` | Accept virtual-hosted-style requests (`bucket.host/key`). |
 | `s3_gateway.default_upstream_profile` | — | The [upstream profile](/s3-gateway/buckets#upstream-profiles) a `CreateBucket` uses for credentials set to follow the server default; empty (`""`) means none. |
 | `s3_gateway.reapply_upstream_profile_changes` | `true` | Apply a profile's changed sync strategy or conflict policy to the buckets already created from it, for credentials with no choice of their own. |
-| `s3_gateway.multipart.min_part_size_mb` | `5` | Smallest multipart part but the last, in MiB (at least 5). |
+| `s3_gateway.multipart.min_part_size` | `5MiB` | Smallest multipart part but the last (at least `5MiB`, which is S3's own limit). |
 | `s3_gateway.multipart.abort_after_days` | `7` | Incomplete multipart uploads are aborted after this many days (at least 1). |
 
 To enable it and pick an endpoint, see [S3 Gateway Setup](/s3-gateway/setup); read it before enabling the gateway on a network interface.
@@ -646,7 +675,7 @@ Every key in this section is optional. Existing installs need no edits: a missin
 ::docs-table[Derived cache and thumbnails]{kind="fields" from="config:"}
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `caching.max_size_mb` | `10240` | Total size of the derived-artifact cache across all vaults: thumbnails, rendered PDF pages and image previews, video posters, converted STEP models and media transcodes. Least-recently-used artifacts are evicted past this size and regenerated on demand. Derived artifacts are encrypted with the vault key and are not charged to vault quotas. |
+| `caching.max_size` | `10GB` | Total size of the derived-artifact cache across all vaults: thumbnails, rendered PDF pages and image previews, video posters, converted STEP models and media transcodes. Least-recently-used artifacts are evicted past this size and regenerated on demand. Derived artifacts are encrypted with the vault key and are not charged to vault quotas. |
 | `caching.thumbnails.sizes` | `[128, 256, 512]` | File-list thumbnail sizes in pixels. All sizes are rendered from one decode of the source; sizes outside 16 to 2048 are ignored. |
 | `caching.thumbnails.expiry_days` | `30` | Derived artifacts not used for this many days are deleted (and regenerated if needed again). |
 
@@ -665,12 +694,12 @@ Every key in this section is optional. Existing installs need no edits: a missin
 | `preview.derive.helper_dir` | `/usr/lib/vaulthalla/helpers` | Where the optional converter helpers (`vaulthalla-preview-cad`; `vaulthalla-preview-media` and `vaulthalla-preview-raw` from the `vaulthalla-preview-media` package) are installed. Set it in `config.yaml` only: the web console and CLI settings writes refuse to change it. A helper runs only if it and every directory above it are owned by root and not writable by group or others; a missing or untrusted helper makes that conversion report "converter unavailable". |
 | `preview.derive.max_concurrency` | `2` | Conversions running at once (1 to 64). |
 | `preview.derive.max_queue` | `64` | Conversions waiting to run (1 to 100000). Past this, new requests get "busy" until the queue drains. |
-| `preview.derive.max_ram_mb` | `2048` | Address-space limit per conversion process (256 MiB minimum). |
+| `preview.derive.max_ram` | `2GiB` | Address-space limit per conversion process (at least `256MiB`). |
 | `preview.derive.max_cpu_seconds` | `300` | CPU-time limit per conversion process. |
 | `preview.derive.wall_timeout_seconds` | `600` | A conversion still running after this many seconds is killed. |
-| `preview.derive.max_output_mb` | `512` | Largest artifact a conversion may produce (for example a GLB or a transcode). |
+| `preview.derive.max_output` | `512MiB` | Largest artifact a conversion may produce (for example a GLB or a transcode). |
 | `preview.derive.failure_ttl_hours` | `24` | A failed conversion is not retried for this long, or until the file changes (0 to 8760). |
-| `preview.text.max_edit_bytes` | `2097152` | Largest text file (and save body) the text editor may save, in bytes (1 KiB to 256 MiB). The web console opens text files up to 2 MiB regardless. |
+| `preview.text.max_edit_bytes` | `2097152` | Largest text file (and save body) the text editor may save, in bytes (1024 to 268435456). The web console opens text files up to 2.1 MB regardless. |
 
 Numeric values outside their allowed range are clamped. An unknown value for one of the `preview.media` choices is a configuration error, and the daemon refuses to start until it is fixed.
 

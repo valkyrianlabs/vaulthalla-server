@@ -33,7 +33,7 @@ in [Paired Devices](/admin/devices).
 
 ## Why Desktop For Large Transfers
 
-Browser uploads go through the web console's origin, in parts of at most 64 MiB, up to three at a time (see
+Browser uploads go through the web console's origin, in parts of at most 67.1 MB, up to three at a time (see
 [Uploads](/web-console/uploads)). Desktop is the better client for large uploads and downloads, and for files you
 transfer again and again:
 
@@ -45,7 +45,7 @@ transfer again and again:
   ignored. An open TCP port alone is never trusted.
 - **Adaptive parts.** Desktop measures throughput as it uploads. It sizes each part to take about two seconds and
   keeps one to four parts in flight, backing off when the node is busy or the link drops packets. The node caps parts
-  at `transfer.max_part_bytes` on the device listener (512 MiB by default), compared with 64 MiB for browsers.
+  at `transfer.max_part_bytes` on the device listener (537 MB by default), compared with 67.1 MB for browsers.
 - **Resumes.** Acknowledged parts are stored on the node and survive dropped connections, network changes, quitting
   Desktop and daemon restarts. Desktop sends only the missing bytes.
 

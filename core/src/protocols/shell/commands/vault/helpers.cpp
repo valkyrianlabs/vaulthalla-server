@@ -21,6 +21,7 @@
 #include "rbac/resolver/admin/all.hpp"
 #include "rbac/resolver/vault/all.hpp"
 #include "rbac/fs/glob/Tokenizer.hpp"
+#include "units/Size.hpp"
 #include "ops/Error.hpp"
 #include "identities/Manager.hpp"
 
@@ -172,9 +173,9 @@ std::optional<uintmax_t> quotaFromOption(const CommandCall& call) {
     if (!quota) return std::nullopt;
     if (*quota == "none" || *quota == "unlimited") return 0;
     try {
-        return parseSize(*quota);
-    } catch (const std::exception& e) {
-        throw ops::Invalid("invalid --quota '" + *quota + "': " + e.what());
+        return units::sizeFrom(*quota);
+    } catch (const std::invalid_argument& e) {
+        throw ops::Invalid(std::string("--quota: ") + e.what());
     }
 }
 
@@ -202,10 +203,14 @@ std::optional<bool> encryptFromFlags(const CommandCall& call) {
     return std::nullopt;
 }
 
-static std::optional<std::optional<uint64_t>> budgetOption(const CommandCall& call, const std::string& key) {
+static std::optional<std::optional<uint64_t>> budgetOption(const CommandCall& call, const std::string& key, const bool size = false) {
     const auto value = optVal(call, key);
     if (!value) return std::nullopt;
     if (*value == "none" || *value == "null" || *value == "unlimited") return std::optional<uint64_t>{};
+    if (size) {
+        if (const auto bytes = units::parseSize(*value)) return std::optional<uint64_t>{bytes->bytes};
+        throw ops::Invalid("--" + key + " must be a size such as 500MB or 10GB, or 'unlimited'");
+    }
     const auto parsed = parseUInt(*value);
     if (!parsed) throw ops::Invalid("--" + key + " must be a non-negative integer or 'unlimited'");
     return std::optional<uint64_t>{*parsed};
@@ -235,7 +240,7 @@ ops::vaults::SyncPatch syncPatchFromOptions(const CommandCall& call) {
     patch.s3_budget.put = budgetOption(call, "s3-budget-put");
     patch.s3_budget.copy = budgetOption(call, "s3-budget-copy");
     patch.s3_budget.del = budgetOption(call, "s3-budget-delete");
-    patch.s3_budget.downloaded_bytes = budgetOption(call, "s3-budget-download-bytes");
+    patch.s3_budget.downloaded_bytes = budgetOption(call, "s3-budget-download-bytes", true);
     return patch;
 }
 

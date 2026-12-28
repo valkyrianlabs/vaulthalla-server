@@ -50,7 +50,7 @@ The mode only decides what the gateway does with an object it had to fetch. How 
 Create a new encrypted local vault and bind it as a gateway bucket:
 
 ```bash
-vh s3-gateway bucket create-local archive --quota 500G
+vh s3-gateway bucket create-local archive --quota 500GB
 ```
 
 Creating a local gateway bucket creates a normal Vaulthalla local vault. The actor must have normal vault-create permission for the target owner. Creating a bucket for another owner follows the same target-user vault-create rules as ordinary vault creation and does not bypass Vaulthalla RBAC.

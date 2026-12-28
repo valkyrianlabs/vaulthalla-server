@@ -280,7 +280,7 @@ std::shared_ptr<CommandUsage> vaultRecoverySet(const std::weak_ptr<CommandUsage>
               .withGen("off|local-snapshots|provider-versioning",
                        contract::gen::oneOf({"off", "local-snapshots"})),
           Optional::Single("snapshot_quota", "Snapshot storage quota (0 = none)", "snapshot-quota", "size")
-              .withGen("size", contract::gen::constant("1G")),
+              .withGen("size", contract::gen::constant("1GB")),
           Optional::Single("cost_alert", "Notify when the projected monthly versioning cost exceeds this amount "
                                          "(catalog currency; 'none' clears it)", "cost-alert", "amount")
               .withGen("amount", contract::gen::constant("25.00"))}},
@@ -299,10 +299,10 @@ std::shared_ptr<CommandUsage> vaultRecoverySet(const std::weak_ptr<CommandUsage>
           Optional::Single("max_age_days", "Drop versions older than N days", "max-age-days", "n")
               .withGen("n", contract::gen::intRange(1, 365)),
           Optional::Single("version_quota", "Storage quota for local versions", "version-quota", "size")
-              .withGen("size", contract::gen::constant("10G"))}}};
+              .withGen("size", contract::gen::constant("10GB"))}}};
     cmd->optional_flags = {rbYes, rbJson};
     cmd->examples = {
-        {"vh vault recovery set 42 --mode local-snapshots --snapshot-quota 50G", "Allow snapshots, up to 50 GB."},
+        {"vh vault recovery set 42 --mode local-snapshots --snapshot-quota 50GB", "Allow snapshots, up to 50 GB."},
         {"vh vault recovery set 42 --local-versioning on --keep-last 10 --max-age-days 90",
          "Keep the last 10 versions of every file for up to 90 days."},
         {"vh vault recovery set 42 --mode provider-versioning --retention 90d",

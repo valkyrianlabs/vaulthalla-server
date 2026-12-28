@@ -45,13 +45,6 @@ export const leafPaths = (patch: JsonObject, prefix: string[] = []): string[][] 
     isObject(value) ? leafPaths(value, [...prefix, key]) : [[...prefix, key]],
   )
 
-// "50MB" / "1GB" ⇄ { amount, unit }
-export const parseSize = (value: unknown) => {
-  const m = typeof value === 'string' ? value.trim().match(/^(\d+)\s*(MB|GB|M|G)$/i) : null
-  if (!m) return null
-  return { amount: Number(m[1]), unit: m[2].toUpperCase().startsWith('G') ? 'GB' : 'MB' }
-}
-
 // Config durations (vaults.*): a number with s, m, h, d or w.
 export const parseDuration = (value: unknown) => {
   const m = typeof value === 'string' ? value.trim().match(/^(\d+)\s*([smhdw])$/i) : null

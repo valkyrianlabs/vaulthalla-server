@@ -1,11 +1,11 @@
 #include "vault/model/Vault.hpp"
+#include "units/Size.hpp"
 #include "vault/model/S3Vault.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "db/encoding/has.hpp"
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "protocols/shell/Table.hpp"
 #include "db/query/vault/Vault.hpp"
-#include "fs/ops/file.hpp"
 #include "auth/identity/Gate.hpp"
 
 #include <nlohmann/json.hpp>
@@ -98,36 +98,9 @@ void vh::vault::model::requireValidFuseName(const std::string_view fuseName) {
         throw std::invalid_argument("vault.fuse_name must be a safe single path component: not empty, not '.' or '..', and without slash, backslash, or NUL.");
 }
 
-std::string Vault::quotaStr() const {
-    if (quota == 0) return "unlimited";
-    if (quota < 1024) return fmt::format("{}B", static_cast<unsigned long long>(quota));
-    if (quota < 1024 * 1024) return fmt::format("{:.2f}K", static_cast<double>(quota) / 1024);
-    if (quota < 1024 * 1024 * 1024) return fmt::format("{:.2f}M", static_cast<double>(quota) / (1024 * 1024));
-    if (quota < 1024ull * 1024 * 1024 * 1024) return fmt::format("{:.2f}G", static_cast<double>(quota) / (1024 * 1024 * 1024));
-    return fmt::format("{:.2f}T", static_cast<double>(quota) / (1024ull * 1024 * 1024 * 1024));
-}
+std::string Vault::quotaStr() const { return quota ? units::exactSize(quota) : "unlimited"; }
 
-void Vault::setQuotaFromStr(const std::string& str) {
-    const auto identifier = str.back();
-    if (str == "unlimited") {
-        quota = 0;
-        return;
-    }
-    try {
-        if (identifier == 'B' || identifier == 'b') quota = std::stoull(str.substr(0, str.size() - 1));
-        else if (identifier == 'K' || identifier == 'k')
-            quota = static_cast<uintmax_t>(std::stoull(str.substr(0, str.size() - 1)) * 1024ULL);
-        else if (identifier == 'M' || identifier == 'm')
-            quota = static_cast<uintmax_t>(std::stoull(str.substr(0, str.size() - 1)) * 1024ULL * 1024ULL);
-        else if (identifier == 'G' || identifier == 'g')
-            quota = static_cast<uintmax_t>(std::stoull(str.substr(0, str.size() - 1)) * 1024ULL * 1024ULL * 1024ULL);
-        else if (identifier == 'T' || identifier == 't')
-            quota = static_cast<uintmax_t>(std::stoull(str.substr(0, str.size() - 1)) * 1024ULL * 1024ULL * 1024ULL * 1024ULL);
-        else quota = std::stoull(str);
-    } catch (const std::exception& e) {
-        throw std::invalid_argument("Invalid quota string: " + str);
-    }
-}
+void Vault::setQuotaFromStr(const std::string& str) { quota = str == "unlimited" ? 0 : units::sizeFrom(str); }
 
 std::string Vault::effectiveFuseName() const {
     return fuse_name && !fuse_name->empty() ? *fuse_name : slug;
@@ -241,15 +214,15 @@ std::string vh::vault::model::to_string(const Vault& v) {
         }
         out += "Storage Layout: " + std::string(describe(s3->storage_layout)) + "\n";
         if (s3->local_limit_bytes)
-            out += "Local Limit: " + vh::fs::ops::bytesToSize(*s3->local_limit_bytes) + " on this server's disk (" +
-                   (s3->local_bytes ? vh::fs::ops::bytesToSize(*s3->local_bytes) + " at the last check"
+            out += "Local Limit: " + units::sizeText(*s3->local_limit_bytes) + " on this server's disk (" +
+                   (s3->local_bytes ? units::sizeText(*s3->local_bytes) + " at the last check"
                                     : std::string("not checked yet")) + ")\n";
     }
     out += "Description: " + v.description + "\n";
     out += "Mount Point: " + v.mount_point.string() + "\n";
     out += "Quota: ";
     if (v.quota == 0) out += "\u221E\n";  // ∞ symbol
-    else out += fmt::format("{} ({} bytes)\n", human_bytes(v.quota), static_cast<unsigned long long>(v.quota));
+    else out += fmt::format("{} ({} bytes)\n", units::sizeText(v.quota), static_cast<unsigned long long>(v.quota));
     out += "Created At: " + timestampToString(v.created_at) + "\n";
     out += "Allow FS Write: " + std::string(v.allow_fs_write ? "true" : "false") + "\n";
     out += "Is Active: " + std::string(v.is_active ? "true" : "false") + "\n";
@@ -293,7 +266,7 @@ std::string vh::vault::model::to_string(const std::vector<std::shared_ptr<Vault>
         const std::string quota = (v.quota == 0)
             ? "∞"
             : fmt::format("{} ({})",
-                          human_bytes(static_cast<uint64_t>(v.quota)),
+                          units::sizeText(static_cast<uint64_t>(v.quota)),
                           static_cast<unsigned long long>(v.quota));
 
         std::string owner = v.owner_id != 0 ?

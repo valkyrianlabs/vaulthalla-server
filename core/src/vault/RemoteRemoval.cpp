@@ -8,11 +8,11 @@
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "fs/ops/file.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Remote.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "vault/Content.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -35,7 +35,7 @@ void add(RemovalPlan::Part& part, const uint64_t bytes, const std::filesystem::p
 }
 
 std::string sized(const RemovalPlan::Part& part) {
-    return fmt::format("{} file(s) ({})", part.files, vh::fs::ops::bytesToSize(part.bytes));
+    return fmt::format("{} file(s) ({})", part.files, units::sizeText(part.bytes));
 }
 
 std::string named(const RemovalPlan::Part& part) {
@@ -126,7 +126,7 @@ std::vector<Blocker> removalBlockers(const RemovalPlan& plan, const model::Vault
     else if (plan.only_copy.bytes > plan.free_space)
         out.push_back({"fetch_no_space", fmt::format(
             "{} would have to be fetched from remote {} first, and the vault may only store {} more here",
-            d::sized(plan.only_copy), remote.name, vh::fs::ops::bytesToSize(plan.free_space))});
+            d::sized(plan.only_copy), remote.name, units::sizeText(plan.free_space))});
     if (plan.trash.files)
         out.push_back({"only_copy", fmt::format(
             "{} in the trash are only in remote {}: {}. Restore them, or delete them for good (vh trash)",

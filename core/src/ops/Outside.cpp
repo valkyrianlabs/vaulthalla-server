@@ -6,7 +6,6 @@
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
@@ -26,6 +25,7 @@
 #include "sync/model/Action.hpp"
 #include "trash/Restore.hpp"
 #include "trash/Room.hpp"
+#include "units/Size.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -198,7 +198,7 @@ void confirmUpload(const Open& open, const std::vector<Changes::Row>& rows, cons
     }
     const auto buckets = std::ranges::count_if(open.engine->remotes(), [](const auto& r) { return r->syncs(); });
     throw NeedsConfirmation(UPLOAD_CONFIRM, fmt::format(
-        "This sends {} ({}) to {} again. {}", filesText(planned.put_requests), vh::fs::ops::bytesToSize(planned.planned_upload_bytes),
+        "This sends {} ({}) to {} again. {}", filesText(planned.put_requests), units::sizeText(planned.planned_upload_bytes),
         buckets == 1 ? std::string("the bucket") : fmt::format("each of the vault's {} buckets", buckets),
         !known                   ? std::string("What the provider charges for it isn't known.")
         : currency == "USD"      ? fmt::format("The provider's list price for it: about ${:.2f}.", cost)
@@ -344,7 +344,7 @@ void hold(const Actor& actor, const uint64_t eventId) {
         throw Refused("outside_not_kept", "this server has no other version of these files");
     if (const auto disk = vh::trash::disk(); disk && disk->low())
         throw Refused("outside_no_room", fmt::format("this server is low on disk space ({} free), so it can't promise to keep them longer",
-                                                     vh::fs::ops::bytesToSize(disk->free)));
+                                                     units::sizeText(disk->free)));
     d::Changes::hold(eventId, actor->id);
     vh::audit::record({.action = "sync.outside.hold", .actor_id = actor->id, .actor = actor->name(), .vault_id = open.event.vault_id,
                        .entry_id = std::nullopt, .details = {{"event", eventId}, {"bytes", open.event.kept_bytes}}},

@@ -391,23 +391,52 @@ void edit(std::string& text, const YAML::Node& tree, const Change& change) {
     }
 }
 
-// Sizes have two spellings, <key>_mb and <key>_bytes, and the second wins (config_yaml.hpp): a change goes to the one
-// the file uses.
-std::vector<Change> inTheFilesTerms(const YAML::Node& file, std::vector<Change> changes) {
-    constexpr std::string_view kMb = "_mb", kBytes = "_bytes";
-    std::vector<Path> moved;
-    for (auto& change : changes) {
-        if (!change.value || !change.path.back().ends_with(kMb) || !change.value->IsScalar()) continue;
-        auto bytes = change.path;
-        bytes.back().replace(bytes.back().size() - kMb.size(), kMb.size(), kBytes);
-        if (!at(file, bytes)) continue;
-        moved.push_back(bytes);
-        change.path = std::move(bytes);
-        change.value.emplace(change.value->as<std::uintmax_t>() * 1024 * 1024);
+// Sizes had other names once, and those count in 1024 (config_yaml.hpp).
+std::vector<std::string> oldNames(const std::string& key) {
+    if (key == "rotate_size") return {"rotate_max_size"};
+    if (key == "max_total_size") return {"max_retained_logs_size"};
+    return {key + "_bytes", key + "_mb"};
+}
+
+// A size that is changed gets the name of today where its old one is: in the same line, with its comment. The keys that were
+// renamed or, where a file has both old names, removed.
+std::vector<Path> renameOldSize(std::string& text, const YAML::Node& tree, const Path& path) {
+    YAML::Node map = tree;
+    auto limit = text.size();
+    for (std::size_t depth = 0; depth + 1 < path.size(); ++depth) {
+        if (!map.IsMap() || map.Style() == YAML::EmitterStyle::Flow) return {};
+        const auto entry = findEntry(text, map, path[depth], limit);
+        if (!entry) return {};
+        map.reset(entry->value);
+        limit = entry->limit;
     }
-    // From <key>_bytes to <key>_mb the old key also goes away: not when it is the one that holds the new value.
-    std::erase_if(changes, [&](const Change& change) { return !change.value && std::ranges::contains(moved, change.path); });
-    return changes;
+    if (!map.IsMap() || map.Style() == YAML::EmitterStyle::Flow || at(map, {path.back()})) return {};
+    std::vector<Path> gone;
+    std::vector<Entry> found;
+    for (const auto& name : oldNames(path.back()))
+        if (const auto entry = findEntry(text, map, name, limit)) {
+            if (!entry->value.IsScalar()) throw Unsupported();
+            found.push_back(*entry);
+            gone.push_back(path);
+            gone.back().back() = name;
+        }
+    if (found.empty()) return {};
+    const auto rename = [&] {
+        const auto end = [&](const std::size_t pos) {
+            return text[pos] == '"' || text[pos] == '\'' ? quotedEnd(text, pos) : plainEnd(text, pos);
+        };
+        const auto key = found.front().key;
+        const auto was = text[key] == '"' || text[key] == '\'' ? quotedEnd(text, key) - key : gone.front().back().size();
+        const auto value = end(position(found.front().value));
+        if (const auto comment = skipBlanks(text, value); comment < lineStop(text, value) && was > path.back().size())
+            text.insert(value, was - path.back().size(), ' ');   // the comment keeps its column
+        text.replace(key, was, path.back());
+    };
+    // From the bottom up, so that what is still to be done stays where it was found.
+    if (found.size() > 1 && found[1].key > found[0].key) removeLines(text, found[1].key, found[1].limit);
+    rename();
+    if (found.size() > 1 && found[1].key < found[0].key) removeLines(text, found[1].key, found[1].limit);
+    return gone;
 }
 
 bool within(const Path& inner, const Path& outer) {
@@ -601,9 +630,17 @@ std::string apply(const std::string& text, const std::vector<Change>& changes) {
     const bool bom = text.starts_with(kBom);
     auto out = bom ? text.substr(kBom.size()) : text;
     YAML::Node tree = YAML::Load(out);
-    for (const auto& change : inTheFilesTerms(tree, changes)) {
+    for (const auto& change : changes) {
         bool ok = false;
         try {
+            if (const auto gone = change.value ? renameOldSize(out, tree, change.path) : std::vector<Path>{}; !gone.empty()) {
+                const auto renamed = YAML::Load(out);
+                if (!std::ranges::all_of(file::changes(tree, renamed), [&](const Change& made) {
+                        return made.path == change.path || std::ranges::contains(gone, made.path);
+                    }))
+                    throw Unsupported();
+                tree.reset(renamed);
+            }
             edit(out, tree, change);
             const auto after = YAML::Load(out);
             ok = madeOnly(change, tree, after);

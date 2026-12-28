@@ -6,7 +6,7 @@ import type { ConflictPolicy, S3RequestBudget, SyncPolicy, SyncStrategy } from '
 export type BudgetPreset = 'conservative' | 'balanced' | 'bulk' | 'unlimited' | 'custom'
 type FixedPreset = Exclude<BudgetPreset, 'custom'>
 
-const GiB = 1024 ** 3
+const GB = 1e9
 
 export const BUDGET_PRESETS: Record<FixedPreset, S3RequestBudget> = {
   conservative: {
@@ -16,7 +16,7 @@ export const BUDGET_PRESETS: Record<FixedPreset, S3RequestBudget> = {
     put_requests: 100,
     copy_requests: 20,
     delete_requests: 100,
-    downloaded_bytes: GiB,
+    downloaded_bytes: GB,
   },
   balanced: {
     list_requests: 100,
@@ -25,7 +25,7 @@ export const BUDGET_PRESETS: Record<FixedPreset, S3RequestBudget> = {
     put_requests: 1000,
     copy_requests: 100,
     delete_requests: 1000,
-    downloaded_bytes: 10 * GiB,
+    downloaded_bytes: 10 * GB,
   },
   bulk: {
     list_requests: 1000,
@@ -34,7 +34,7 @@ export const BUDGET_PRESETS: Record<FixedPreset, S3RequestBudget> = {
     put_requests: 10000,
     copy_requests: 1000,
     delete_requests: 10000,
-    downloaded_bytes: 100 * GiB,
+    downloaded_bytes: 100 * GB,
   },
   unlimited: {
     list_requests: null,
@@ -54,7 +54,7 @@ export const BUDGET_FIELDS: { key: keyof S3RequestBudget; label: string; bytes?:
   { key: 'put_requests', label: 'PUT requests' },
   { key: 'copy_requests', label: 'COPY requests' },
   { key: 'delete_requests', label: 'DELETE requests' },
-  { key: 'downloaded_bytes', label: 'Downloaded bytes', bytes: true },
+  { key: 'downloaded_bytes', label: 'Downloads', bytes: true },
 ]
 
 // Only a bucket that holds the files under their own names can be changed by hand. A hybrid vault never has one.
@@ -73,9 +73,19 @@ export const normalizeBudget = (budget?: Partial<S3RequestBudget> | null): S3Req
   downloaded_bytes: budget?.downloaded_bytes ?? null,
 })
 
+// The download caps were 1, 10 and 100 GiB before sizes counted in 1000. A vault that has one keeps it, to the byte, until
+// somebody chooses a preset again, and is still on that preset.
+const BEFORE = 1024 ** 3 / GB
+
 export const presetFor = (budget: S3RequestBudget): BudgetPreset => {
-  for (const preset of ['conservative', 'balanced', 'bulk', 'unlimited'] as const)
-    if (BUDGET_FIELDS.every(({ key }) => (budget[key] ?? null) === BUDGET_PRESETS[preset][key])) return preset
+  for (const preset of ['conservative', 'balanced', 'bulk', 'unlimited'] as const) {
+    const cap = BUDGET_PRESETS[preset].downloaded_bytes
+    if (
+      BUDGET_FIELDS.every(({ key }) => key === 'downloaded_bytes' || (budget[key] ?? null) === BUDGET_PRESETS[preset][key]) &&
+      (budget.downloaded_bytes === cap || (cap !== null && budget.downloaded_bytes === Math.round(cap * BEFORE)))
+    )
+      return preset
+  }
   return 'custom'
 }
 
@@ -137,10 +147,9 @@ const nullableCount = (text: string): number | null => {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : null
 }
 
-export const budgetFromForm = (values: Pick<SyncFormValues, 'preset' | 'budget'>): S3RequestBudget =>
-  values.preset === 'custom'
-    ? (Object.fromEntries(BUDGET_FIELDS.map(({ key }) => [key, nullableCount(values.budget[key])])) as unknown as S3RequestBudget)
-    : { ...BUDGET_PRESETS[values.preset] }
+// Choosing a preset fills in its numbers (SyncPolicyFields).
+export const budgetFromForm = (values: Pick<SyncFormValues, 'budget'>): S3RequestBudget =>
+  Object.fromEntries(BUDGET_FIELDS.map(({ key }) => [key, nullableCount(values.budget[key])])) as unknown as S3RequestBudget
 
 // The ws `sync` object. Built field by field; never a spread of what the server sent. `readable`: the bucket holds the files
 // under their own names.

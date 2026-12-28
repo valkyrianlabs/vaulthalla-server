@@ -32,7 +32,7 @@ follows its bucket at once.
   Everywhere else they count as free space (`trash::roomFor`). When room is needed they go after the ordinary trash: versions in
   between first, then the oldest events. `lost = let_go` says so, and the file stays as it is. What a restore is reading stays
   (`trash::Reading`).
-- **The limit** (`vaults.smart_versioning.limit_gb`, 25, all vaults together; 0 is off): `settle()` takes the versions in
+- **The limit** (`vaults.smart_versioning.limit_gb`, 25 GB, all vaults together; 0 is off): `settle()` takes the versions in
   between out of events that don't fit (they get the trash's 24-hour window instead: a program may rewrite one object all day), and
   gives those that still don't an end 24 h after their last change, counted within the event's one day. `hold` lifts that. An event
   that fitted isn't pushed out by a later one.

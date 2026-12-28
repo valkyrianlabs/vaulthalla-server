@@ -10,7 +10,6 @@
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
-#include "fs/ops/file.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
 #include "ops/FsLocalCost.hpp"
@@ -29,6 +28,7 @@
 #include "sync/Controller.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/vault_manifest/Replicas.hpp"
+#include "units/Size.hpp"
 #include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -226,7 +226,7 @@ std::string awayText(const storage::CloudEngine& engine) {
         else if (where == Elsewhere::Archived) archived.add(size);
     }
     if (!all.files) return {};
-    const auto text = [](const Count& c) { return fmt::format("{} file(s), {}", c.files, vh::fs::ops::bytesToSize(c.bytes)); };
+    const auto text = [](const Count& c) { return fmt::format("{} file(s), {}", c.files, units::sizeText(c.bytes)); };
     std::string list;
     std::size_t named = 0;
     for (const auto& [path, count] : away) {
@@ -240,7 +240,7 @@ std::string awayText(const storage::CloudEngine& engine) {
     out += "Store them on disk first (vh fs store " + std::to_string(engine.vault->id) + " <path> disk), which downloads them";
     if (const auto price = reading.total()) out += " for about " + *price + " " + reading.currency + " at list prices";
     else if (reading.unpriced) out += " (what that costs isn't known: " + *reading.unpriced + ")";
-    out += fmt::format(". The vault may store {} more on this server", vh::fs::ops::bytesToSize(engine.freeSpace()));
+    out += fmt::format(". The vault may store {} more on this server", units::sizeText(engine.freeSpace()));
     if (archived.files)
         out += ". " + text(archived) + " of them are archived and need a restore first, which takes hours and is billed (vh fs restore)";
     return out;

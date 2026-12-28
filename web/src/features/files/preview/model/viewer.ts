@@ -18,6 +18,7 @@ import type { AbstractMesh } from '@babylonjs/core/Meshes/abstractMesh'
 import type { LinesMesh } from '@babylonjs/core/Meshes/linesMesh'
 import type { Mesh } from '@babylonjs/core/Meshes/mesh'
 import type { AssetContainer } from '@babylonjs/core/assetContainer'
+import { formatBytes } from '@/lib/format'
 import type { ModelStats } from '../ModelViewer'
 import {
   MODEL_LIMITS,
@@ -119,8 +120,6 @@ export interface ViewerOptions {
   resolveResource?: (uri: string, init: ResolveInit) => Promise<ArrayBuffer>
 }
 
-const formatMiB = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`
-
 const tooManyResources = () =>
   new ModelLimitError(
     `This model references more than ${MODEL_LIMITS.maxResources} separate files, more than the browser viewer loads. Download it to open it in a desktop app.`,
@@ -128,7 +127,7 @@ const tooManyResources = () =>
 
 const tooManyBytes = () =>
   new ModelLimitError(
-    `This model and the files it references add up to more than ${formatMiB(MODEL_LIMITS.maxTotalBytes)}, more than the browser viewer loads. Download it to open it in a desktop app.`,
+    `This model and the files it references add up to more than ${formatBytes(MODEL_LIMITS.maxTotalBytes)}, more than the browser viewer loads. Download it to open it in a desktop app.`,
   )
 
 const abortError = () => new DOMException('The viewer was closed.', 'AbortError')
