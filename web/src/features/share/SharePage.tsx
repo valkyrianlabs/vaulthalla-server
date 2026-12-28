@@ -74,7 +74,7 @@ const Opened = ({ hash, location }: { hash: string | null; location: ShareLocati
         </div>
         {share?.expires_at ? (
           <Badge tone="neutral" className="hidden sm:inline-flex">
-            <ClockIcon className="size-3" aria-hidden /> Expires {formatDateTime(share.expires_at)}
+            <ClockIcon className="mr-0.5 inline size-3 align-[-1px]" aria-hidden /> Expires {formatDateTime(share.expires_at)}
           </Badge>
         ) : null}
         <TransfersButton />
