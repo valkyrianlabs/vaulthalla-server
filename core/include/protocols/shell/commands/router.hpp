@@ -19,6 +19,7 @@ namespace setup {
     CommandResult handleLocalTls(const CommandCall& call);
     CommandResult handleSetSuperAdminPassword(const CommandCall& call);
     CommandResult handleGuide(const CommandCall& call);
+    CommandResult handleChange(const CommandCall& call);
 }
 
 }

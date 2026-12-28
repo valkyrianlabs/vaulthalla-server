@@ -217,6 +217,73 @@ std::string overText(const uint64_t over, const std::string& whose, const uint64
                        "undone.", whose, size(limit + over), size(limit), size(over));
 }
 
+vh::trash::Keep keepNext(const vh::storage::Engine& engine, const vh::trash::Keep& before, const std::optional<int64_t> seconds) {
+    if (seconds && (*seconds < 0 || *seconds > vh::trash::kLongest.count()))
+        throw Invalid(fmt::format("a file can stay in the trash for up to {}", words(vh::trash::kLongest.count())));
+    if (seconds && *seconds < before.floor.count())
+        throw Invalid("The trash of a vault with a bucket keeps files for at least an hour");
+    return vh::trash::keepWith(engine, seconds);
+}
+
+// What less time means for a vault's files; no text: it isn't less.
+Warning keepGoes(const uint32_t vaultId, const vh::trash::Keep& before, const vh::trash::Keep& after) {
+    if (after.time >= before.time) return {};
+    const auto text = warningFor(after);
+    const auto due = Q::olderThan(vaultId, after.time.count());
+    return {.text = (text.empty() ? "Files will stay in the trash for " + words(after.time.count()) + " instead of " +
+                                        words(before.time.count())
+                                  : text) + ". " + endsNow(due),
+            .deletes = due.files > 0};
+}
+
+vh::config::TrashConfig serverNext(const vh::config::TrashConfig& before, const ServerChange& change) {
+    auto next = before;
+    try {
+        if (change.keep) next.keep = vh::config::parseKeepTime(*change.keep);
+        if (change.max_size) next.max_size = vh::config::parseDiskShare(*change.max_size);
+        if (change.low_space) next.low_space = vh::config::parseDiskShare(*change.low_space);
+        vh::config::validateTrash(next);
+    } catch (const std::invalid_argument& e) {
+        throw Invalid(e.what());
+    }
+    return next;
+}
+
+// What a change of the server's trash ends; no text: nothing.
+Warning serverGoes(const vh::config::TrashConfig& before, const vh::config::TrashConfig& next) {
+    std::string goes;
+    bool deletes = false;
+    if (next.keep < before.keep) {
+        Q::Usage due;
+        const auto& manager = vh::runtime::Deps::get().storageManager;
+        for (const auto& engine : manager ? manager->getEngines() : std::vector<std::shared_ptr<vh::storage::Engine>>{}) {
+            if (!engine || !engine->vault || vh::mirror::access::held(engine->vault->id)) continue;
+            if (Q::setting(engine->vault->id).keep_seconds) continue;   // a time of its own
+            const auto part = Q::olderThan(engine->vault->id, vh::trash::keepWith(*engine, next.keep.count()).time.count());
+            due.files += part.files;
+            due.bytes += part.bytes;
+        }
+        goes = (next.keep.count() ? "Files will stay in the trash for " + words(next.keep.count()) + " instead of " +
+                                        words(before.keep.count()) + ", in every vault without a time of its own"
+                                  : std::string("There will be no trash in vaults without a time of their own: what is deleted there is "
+                                                "gone at once. Those with a bucket keep it for an hour")) + ". " + endsNow(due);
+        deletes = due.files > 0;
+    }
+    const auto disk = vh::trash::disk();
+    const auto capacity = disk ? disk->capacity : 0;
+    if (next.max_size != before.max_size && !next.max_size.none() && next.max_size.of(capacity))
+        if (const auto over = vh::trash::overLimit(std::nullopt, next.max_size.of(capacity))) {
+            goes += (goes.empty() ? "" : " ") + overText(over, "The trash of this server", next.max_size.of(capacity));
+            deletes = true;
+        }
+    if (next.low_space.of(capacity) > before.low_space.of(capacity) && disk && disk->free < next.low_space.of(capacity)) {
+        goes += fmt::format("{}This server has {} free, less than {}, so the oldest files of the trash go with the next sync until "
+                            "there is as much.", goes.empty() ? "" : " ", size(disk->free), size(next.low_space.of(capacity)));
+        deletes = true;
+    }
+    return {.text = std::move(goes), .deletes = deletes};
+}
+
 void record(const Actor& actor, const EnginePtr& engine, const char* action, nlohmann::json details, const std::string& text) {
     vh::audit::record({.action = action, .actor_id = actor->id, .actor = actor->name(), .vault_id = engine->vault->id,
                        .entry_id = std::nullopt, .details = std::move(details)}, "[trash] " + actor->name() + " " + text);
@@ -240,19 +307,9 @@ Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int
     if (!d::may(actor, vaultId, d::ConfigPerm::Edit)) throw Denied("you do not have permission to change this vault's settings");
     vh::mirror::access::refuseIfHeld(vaultId, "trash.keep.set");
     const auto before = vh::trash::keepOf(*engine);
-    if (seconds && (*seconds < 0 || *seconds > vh::trash::kLongest.count()))
-        throw Invalid(fmt::format("a file can stay in the trash for up to {}", d::words(vh::trash::kLongest.count())));
-    if (seconds && *seconds < before.floor.count())
-        throw Invalid("The trash of a vault with a bucket keeps files for at least an hour");
-    const auto after = vh::trash::keepWith(*engine, seconds);
-    if (after.time < before.time) {
-        if (!confirm) {
-            const auto text = d::warningFor(after);
-            throw NeedsConfirmation(KEEP_CONFIRM, (text.empty() ? "Files will stay in the trash for " + d::words(after.time.count()) +
-                                                                      " instead of " + d::words(before.time.count())
-                                                                : text) +
-                                                      ". " + d::endsNow(d::Q::olderThan(vaultId, after.time.count())));
-        }
+    const auto after = d::keepNext(*engine, before, seconds);
+    if (const auto goes = d::keepGoes(vaultId, before, after).text; !goes.empty()) {
+        if (!confirm) throw NeedsConfirmation(KEEP_CONFIRM, goes);
         auth::stepup::require(auth::stepup::Family::DataDestroy, "trash.keep.set:" + std::to_string(vaultId));
     }
     auto setting = d::Q::setting(vaultId);
@@ -263,6 +320,14 @@ Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int
               fmt::format("set the time in the trash of vault {}: {} -> {} seconds", vaultId, before.time.count(),
                           after.time.count()));
     return d::viewOf(*engine, after);
+}
+
+Warning keepWarning(const Actor& actor, const uint32_t vaultId, const std::optional<int64_t> seconds) {
+    namespace d = trash_detail;
+    const auto engine = d::engineFor(actor, vaultId);
+    if (!d::may(actor, vaultId, d::ConfigPerm::Edit)) throw Denied("you do not have permission to change this vault's settings");
+    const auto before = vh::trash::keepOf(*engine);
+    return d::keepGoes(vaultId, before, d::keepNext(*engine, before, seconds));
 }
 
 Keep setMaxBytes(const Actor& actor, const uint32_t vaultId, const std::optional<uint64_t> bytes, const bool confirm) {
@@ -396,42 +461,10 @@ Server setServer(const Actor& actor, const ServerChange& change) {
     requireActor(actor);
     if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
     const auto before = vh::config::Registry::trash(true);
-    auto next = before;
-    try {
-        if (change.keep) next.keep = vh::config::parseKeepTime(*change.keep);
-        if (change.max_size) next.max_size = vh::config::parseDiskShare(*change.max_size);
-        if (change.low_space) next.low_space = vh::config::parseDiskShare(*change.low_space);
-        vh::config::validateTrash(next);
-    } catch (const std::invalid_argument& e) {
-        throw Invalid(e.what());
-    }
+    const auto next = d::serverNext(before, change);
     if (next == before) return server(actor);
 
-    std::string goes;
-    if (next.keep < before.keep) {
-        d::Q::Usage due;
-        const auto& manager = vh::runtime::Deps::get().storageManager;
-        for (const auto& engine : manager ? manager->getEngines() : std::vector<std::shared_ptr<vh::storage::Engine>>{}) {
-            if (!engine || !engine->vault || vh::mirror::access::held(engine->vault->id)) continue;
-            if (d::Q::setting(engine->vault->id).keep_seconds) continue;   // a time of its own
-            const auto part = d::Q::olderThan(engine->vault->id, vh::trash::keepWith(*engine, next.keep.count()).time.count());
-            due.files += part.files;
-            due.bytes += part.bytes;
-        }
-        goes = (next.keep.count() ? "Files will stay in the trash for " + d::words(next.keep.count()) + " instead of " +
-                                        d::words(before.keep.count()) + ", in every vault without a time of its own"
-                                  : std::string("There will be no trash in vaults without a time of their own: what is deleted there is "
-                                                "gone at once. Those with a bucket keep it for an hour")) + ". " + d::endsNow(due);
-    }
-    const auto disk = vh::trash::disk();
-    const auto capacity = disk ? disk->capacity : 0;
-    if (next.max_size != before.max_size && !next.max_size.none() && next.max_size.of(capacity))
-        if (const auto over = vh::trash::overLimit(std::nullopt, next.max_size.of(capacity)))
-            goes += (goes.empty() ? "" : " ") + d::overText(over, "The trash of this server", next.max_size.of(capacity));
-    if (next.low_space.of(capacity) > before.low_space.of(capacity) && disk && disk->free < next.low_space.of(capacity))
-        goes += fmt::format("{}This server has {} free, less than {}, so the oldest files of the trash go with the next sync until "
-                            "there is as much.", goes.empty() ? "" : " ", d::size(disk->free), d::size(next.low_space.of(capacity)));
-    if (!goes.empty()) {
+    if (const auto goes = d::serverGoes(before, next).text; !goes.empty()) {
         if (!change.confirm) throw NeedsConfirmation(KEEP_CONFIRM, goes);
         auth::stepup::require(auth::stepup::Family::DataDestroy, "trash.server.set");
     } else auth::stepup::require(auth::stepup::Family::Settings);
@@ -445,6 +478,13 @@ Server setServer(const Actor& actor, const ServerChange& change) {
                        .entry_id = std::nullopt, .details = {{"from", text(before)}, {"to", text(next)}}},
                       "[trash] " + actor->name() + " set the trash of this server: " + text(before) + " -> " + text(next));
     return server(actor);
+}
+
+Warning serverWarning(const Actor& actor, const ServerChange& change) {
+    requireActor(actor);
+    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+    const auto before = vh::config::Registry::trash(true);
+    return trash_detail::serverGoes(before, trash_detail::serverNext(before, change));
 }
 
 Listing list(const Actor& actor, const uint32_t vaultId, const Ask& ask) {

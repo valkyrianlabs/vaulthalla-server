@@ -17,20 +17,6 @@ namespace {
 
 constexpr std::size_t kGuideColumns = 92;
 
-// Wrapped at spaces, every line indented.
-std::string guideText(const std::string& words, const std::string& indent = "") {
-    std::string out, line, word;
-    std::istringstream in(words);
-    while (in >> word) {
-        if (!line.empty() && indent.size() + text::width(line) + 1 + text::width(word) > kGuideColumns) {
-            out += indent + line + "\n";
-            line.clear();
-        }
-        line += (line.empty() ? "" : " ") + word;
-    }
-    return line.empty() ? out : out + indent + line + "\n";
-}
-
 std::vector<const json*> guideQuestions(const json& guide) {
     std::vector<const json*> all;
     for (const auto& step : guide.at("steps"))
@@ -66,6 +52,19 @@ bool guideNothingToChoose(const json& q) {
 
 }
 
+std::string wrapped(const std::string& words, const std::string& indent) {
+    std::string out, line, word;
+    std::istringstream in(words);
+    while (in >> word) {
+        if (!line.empty() && indent.size() + text::width(line) + 1 + text::width(word) > kGuideColumns) {
+            out += indent + line + "\n";
+            line.clear();
+        }
+        line += (line.empty() ? "" : " ") + word;
+    }
+    return line.empty() ? out : out + indent + line + "\n";
+}
+
 const json& questionOf(const json& guide, const std::string& question) {
     const auto all = guideQuestions(guide);
     return *all[guideIndex(all, question)];
@@ -96,6 +95,38 @@ std::optional<std::string> before(const json& guide, const std::string& question
     return all[at - 1]->at("id").get<std::string>();
 }
 
+std::string questionText(const json& q) {
+    std::string out;
+    out += wrapped(q.at("title")) + wrapped(q.at("text")) + "\n";
+    if (guideNothingToChoose(q)) {
+        out += wrapped(q.at("choices").front().at("unavailable"), "  ");
+    } else {
+        std::size_t n = 0;
+        for (const auto& c : q.at("choices")) {
+            std::string notes;
+            if (c.at("id") == q.at("current")) notes = "set now";
+            if (c.at("id") == q.at("recommended")) notes += notes.empty() ? "recommended" : ", recommended";
+            out += "  " + std::to_string(++n) + "  " + c.at("title").get<std::string>() + (notes.empty() ? "" : "  (" + notes + ")") + "\n";
+            out += wrapped(guideAvailable(q, c) ? c.at("text") : c.at("unavailable"), "     ");
+        }
+        if (q.at("current") == "" && q.at("answer") != "" && q.at("id") != "keys")
+            out += "\n" + wrapped("Set now: " + q.at("answer").get<std::string>());
+    }
+    out += "\n" + wrapped("Keep in mind: " + q.at("keep_in_mind").get<std::string>());
+    std::string last;
+    for (const auto& key : q.at("keys")) last += (last.empty() ? "" : ", ") + key.get<std::string>();
+    if (q.at("applies") != "") last += (last.empty() ? "" : ". ") + q.at("applies").get<std::string>();
+    if (!last.empty()) out += wrapped(last);
+    return out + "\n";
+}
+
+std::string choicePrompt(const json& q) {
+    const auto usual = guideDefault(q);
+    std::string out = usual ? "Your choice [" + std::to_string(usual) + "]" : "Your choice";
+    if (!usual && q.at("answered").get<bool>()) out += ", Enter to leave it as it is";
+    return out;
+}
+
 std::string page(const json& guide, const std::string& question) {
     const auto all = guideQuestions(guide);
     const auto number = guideIndex(all, question) + 1;
@@ -105,39 +136,12 @@ std::string page(const json& guide, const std::string& question) {
         for (const auto& other : s.at("questions"))
             if (other.at("id") == question) step = s.at("title");
 
-    std::string out = "\n" + step + "  (question " + std::to_string(number) + " of " + std::to_string(all.size()) + ")\n\n";
-    out += guideText(q.at("title")) + guideText(q.at("text")) + "\n";
-    if (guideNothingToChoose(q)) {
-        out += guideText(q.at("choices").front().at("unavailable"), "  ");
-    } else {
-        std::size_t n = 0;
-        for (const auto& c : q.at("choices")) {
-            std::string notes;
-            if (c.at("id") == q.at("current")) notes = "set now";
-            if (c.at("id") == q.at("recommended")) notes += notes.empty() ? "recommended" : ", recommended";
-            out += "  " + std::to_string(++n) + "  " + c.at("title").get<std::string>() + (notes.empty() ? "" : "  (" + notes + ")") + "\n";
-            out += guideText(guideAvailable(q, c) ? c.at("text") : c.at("unavailable"), "     ");
-        }
-        if (q.at("current") == "" && q.at("answer") != "" && question != "keys")
-            out += "\n" + guideText("Set now: " + q.at("answer").get<std::string>());
-    }
-    out += "\n" + guideText("Keep in mind: " + q.at("keep_in_mind").get<std::string>());
-    std::string last;
-    for (const auto& key : q.at("keys")) last += (last.empty() ? "" : ", ") + key.get<std::string>();
-    if (q.at("applies") != "") last += (last.empty() ? "" : ". ") + q.at("applies").get<std::string>();
-    if (!last.empty()) out += guideText(last);
-    return out + "\n";
+    return "\n" + step + "  (question " + std::to_string(number) + " of " + std::to_string(all.size()) + ")\n\n" + questionText(q);
 }
 
 std::string ask(const json& guide, const std::string& question) {
     const auto& q = questionOf(guide, question);
-    std::string out;
-    if (guideNothingToChoose(q)) out = "Enter to go on";
-    else {
-        const auto usual = guideDefault(q);
-        out = usual ? "Your choice [" + std::to_string(usual) + "]" : "Your choice";
-        if (!usual && q.at("answered").get<bool>()) out += ", Enter to leave it as it is";
-    }
+    auto out = guideNothingToChoose(q) ? std::string("Enter to go on") : choicePrompt(q);
     if (before(guide, question)) out += ", b to go back";
     return out + ", r for all recommended settings, q to go on later:";
 }
@@ -171,7 +175,7 @@ std::string summary(const json& guide) {
     if (!guide.at("open").empty()) {
         out += "\nStill open:\n";
         for (const auto& item : guide.at("open"))
-            out += guideText(item.at("title").get<std::string>() + ". " + item.at("text").get<std::string>(), "  ");
+            out += wrapped(item.at("title").get<std::string>() + ". " + item.at("text").get<std::string>(), "  ");
     }
     out += "\nWhat is set:\n";
     std::size_t width = 0;

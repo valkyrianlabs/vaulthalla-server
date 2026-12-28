@@ -37,7 +37,9 @@ so only the account's permissions decide, with no approval:
   for previews, a second step for more people, and more time for deleted vaults and for the history. The recovery cooldown
   holds them back. Less time for deleted vaults or the history, a second step for fewer people, any change to passkeys or
   to how long the trash keeps files, and letting Desktop connect from other computers still need an approval. The same
-  settings through `settings.update` do too. A scoped device can't use the guide at all. Capability `setup.guide`.
+  settings through `settings.update` do too. [Changing a setting step by step](/getting-started/web-console#change-something-step-by-step)
+  (`settings.change.save`, `settings.change.undo`) saves the guide's settings by the same rules. A scoped device can use
+  neither. Capabilities `setup.guide` and `settings.change`.
 
 Each such operation is audited as `auth.stepup.grant` with `method: device_session`. For anything else a command on a
 paired device's session answers `step_up_required` with `methods` saying how this device can get it approved:

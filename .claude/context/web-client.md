@@ -105,6 +105,13 @@
   `offered | started | later`. `preselected` is what is set, or the recommendation on a fresh install, so Continue alone
   never changes a server that was in use. The console sends its `origin` for the passkeys question. Tests:
   `setup-guide.spec.ts` (scripted, runs offline); `provision_e2e_user.sh` dismisses the guide for the other specs.
+- **Change something step by step** (`/settings/change`, `features/settings/change`; button on the Settings page, whose panels stay
+  complete beside it): topics, settings and the words people type are one list on the server (`core/src/ops/SettingsChangeList.cpp`),
+  questions about the whole server are the guide's, those about one vault are built in `core/src/ops/SettingsChange.cpp` and saved
+  through the vault's own operations. A new guide question fails `SettingsChange.TheListLeadsToEverythingTheGuideAsks` until it has a
+  line there. `model.ts` decides the next question and `shell/util/settingsChange.cpp` does the same for `vh setup change`:
+  change both, their tests use the same cases. `settings.change.review` says what goes before `save`; undo ids are kept in memory,
+  per user. Tests: `settings-change.spec.ts` (scripted, offline; `fixtures/settingsChange.json` is the server's list).
 - **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health dot counts
   the unattended findings only; the Overview's "Needs attention" and "Silenced" lists carry each finding's state and,
   for `can_manage` accounts, Acknowledge / Silence / Turn back on. The dot and every health view share one
