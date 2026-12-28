@@ -46,6 +46,17 @@ TEST(ByteRanges, WhatIsAskedForAgainWasNotReceived) {
     EXPECT_EQ(sent.text(), "");
 }
 
+TEST(ByteRanges, KnowsHowFarBehindSomebodyIs) {
+    const auto sent = ByteRanges::parse("0-100,200-300");
+    EXPECT_EQ(sent.after(0), 100u);
+    EXPECT_EQ(sent.after(90), 10u);
+    EXPECT_EQ(sent.after(100), 0u);
+    EXPECT_EQ(sent.after(150), 0u);
+    EXPECT_EQ(sent.after(299), 1u);
+    EXPECT_EQ(sent.after(1000), 0u);
+    EXPECT_EQ(ByteRanges{}.after(0), 0u);
+}
+
 TEST(ByteRanges, SurvivesBeingWrittenDown) {
     EXPECT_EQ(ByteRanges::parse("0-100,200-300").text(), "0-100,200-300");
     EXPECT_EQ(ByteRanges::parse("").size(), 0u);

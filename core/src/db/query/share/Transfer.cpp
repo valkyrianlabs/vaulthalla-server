@@ -48,7 +48,7 @@ void Transfer::save(const std::vector<Row>& transfers) {
             txn.exec(pqxx::prepped{"share_transfer_save"},
                      pqxx::params{t.id, t.visitor, t.user_agent, t.sent.text(), t.speed, vh::share::to_string(t.state),
                                   vh::share::to_string(t.reason), t.resumes, static_cast<int64_t>(t.moved_at),
-                                  t.ended_at ? std::make_optional(static_cast<int64_t>(*t.ended_at)) : std::nullopt});
+                                  t.ended_at ? std::make_optional(static_cast<int64_t>(*t.ended_at)) : std::nullopt, t.served});
     });
 }
 

@@ -71,6 +71,11 @@ uint64_t ByteRanges::endBefore(const uint64_t at) const {
     return it == ranges_.begin() ? 0 : std::prev(it)->second;
 }
 
+uint64_t ByteRanges::after(const uint64_t at) const {
+    const auto it = ranges_.upper_bound(at);
+    return it == ranges_.begin() ? 0 : std::prev(it)->second - std::min(at, std::prev(it)->second);
+}
+
 std::string ByteRanges::text() const {
     std::string out;
     for (const auto& [from, to] : ranges_) out += (out.empty() ? "" : ",") + std::to_string(from) + "-" + std::to_string(to);
@@ -141,6 +146,7 @@ Transfer::Transfer(pqxx::row_ref row)
       etag(row["etag"].as<std::string>()),
       size(row["size_bytes"].as<uint64_t>()),
       sent(ByteRanges::parse(row["sent"].as<std::string>())),
+      served(row["served"].as<uint64_t>()),
       speed(row["speed"].as<uint64_t>()),
       state(transfer_state_from_string(row["state"].as<std::string>())),
       reason(transfer_reason_from_string(row["reason"].as<std::string>())),
@@ -198,9 +204,23 @@ using Reason = Transfer::Reason;
 using State = Transfer::State;
 namespace query = db::query::share;
 
-// What can have gone out since it was last written down, when the server stopped without a word: a few seconds at full speed.
+// What can have been on its way when a connection broke, or have gone out since it was last written down, when the server stopped
+// without a word: a few seconds at full speed.
 [[nodiscard]] uint64_t lostAtMost(const Transfer& t) {
     return std::max<uint64_t>(64ULL << 20U, t.speed * static_cast<uint64_t>(4 * Tracker::kSave.count()));
+}
+
+// Whether a request from `first` on still belongs to this download, by what went out twice so far and would now.
+[[nodiscard]] bool withinReason(const Transfer& t, const uint64_t first) {
+    return t.again() + t.sent.after(first) <= Tracker::freeAgain(t.size);
+}
+
+// Whether `first` is about where it stopped. Somebody who only has the link could say so, too: they get no more of what went out
+// before than they claim to have.
+[[nodiscard]] bool stoppedAbout(const Transfer& t, const uint64_t first) {
+    if (t.sent.has(first - 1)) return t.sent.after(first) <= std::min(lostAtMost(t), first);
+    const auto end = t.sent.endBefore(first);  // what the visitor has beyond it was never written down
+    return t.reason == Transfer::Reason::ServerStopped && first > end && first - end <= lostAtMost(t);
 }
 
 [[nodiscard]] std::string visitorOf(const Request& request) {
@@ -252,8 +272,8 @@ namespace detail = transfers_detail;
 
 // ---- one connection -------------------------------------------------------------------------------------------------
 
-Tracker::Connection::Connection(Tracker& tracker, const uint64_t id, const uint64_t first, const uint64_t length, const bool counts)
-    : tracker_(tracker), id_(id), first_(first), length_(length), counts_(counts) {}
+Tracker::Connection::Connection(Tracker& tracker, const uint64_t id, const uint64_t first, const uint64_t length, const Kind kind)
+    : tracker_(tracker), id_(id), first_(first), length_(length), kind_(kind) {}
 
 Tracker::Connection::~Connection() {
     try {
@@ -265,7 +285,7 @@ Tracker::Connection::~Connection() {
 
 void Tracker::Connection::sent(const uint64_t total) {
     if (total <= sent_ || over_) return;
-    if (counts_) tracker_.moved(id_, first_ + sent_, first_ + total);
+    if (kind_ != Kind::Nothing) tracker_.moved(id_, first_ + sent_, first_ + total, kind_ == Kind::Counts);
     sent_ = total;
 }
 
@@ -273,7 +293,7 @@ void Tracker::Connection::ended(const uint64_t total, const Transfer::Reason why
     if (over_) return;
     sent(total);
     over_ = true;
-    if (counts_) tracker_.over(id_, first_, length_, sent_, why);
+    if (kind_ != Kind::Nothing) tracker_.over(id_, first_, length_, sent_, why);
 }
 
 // ---- the service ----------------------------------------------------------------------------------------------------
@@ -300,16 +320,19 @@ std::optional<Transfer> Tracker::find(const Request& request, const std::string&
     for (auto& t : found) overlay(t);
     for (auto& t : found) {
         if (t.visitor != visitor) continue;
-        const auto recently = t.ended_at && now - *t.ended_at < std::chrono::seconds(kSameDownload).count();
-        if (t.state != Transfer::State::Complete || first > 0 || recently) return std::move(t);
-        break;  // they fetch it once more
+        const std::chrono::seconds since(t.ended_at ? now - *t.ended_at : 0);
+        const bool whole = t.state == Transfer::State::Complete;
+        if (first == 0) {
+            if (!whole || since < kSameDownload) return std::move(t);
+            break;  // they fetch it once more
+        }
+        if ((!whole || since < kLateEnd) && detail::withinReason(t, first)) return std::move(t);
     }
     if (first == 0) return std::nullopt;
     // Somebody who goes on from another address or in a new visit: with what stopped just where they begin.
     for (auto& t : found) {
         if (t.visitor == visitor || t.state != Transfer::State::Interrupted) continue;
-        const auto end = t.sent.endBefore(first);
-        if (t.sent.has(first - 1) || (t.reason == Transfer::Reason::ServerStopped && first - end <= detail::lostAtMost(t))) return std::move(t);
+        if (detail::stoppedAbout(t, first) && detail::withinReason(t, first)) return std::move(t);
     }
     return std::nullopt;
 }
@@ -351,14 +374,21 @@ std::shared_ptr<Tracker::Connection> Tracker::begin(const Request& request, cons
         auto& live = live_.try_emplace(known->id, Live{.transfer = *known, .measuredAt = Clock::now()}).first->second;
         auto& t = live.transfer;
         live.principal = request.principal;
-        if (t.state == Transfer::State::Complete && (first == 0 || live.connections > 0))
-            return std::make_shared<Connection>(*this, t.id, first, length, false);
+        if (t.state == Transfer::State::Complete && first == 0)
+            return std::make_shared<Connection>(*this, t.id, first, length, Connection::Kind::Nothing);
+        if (t.state == Transfer::State::Complete && live.connections > 0) {
+            ++live.connections;
+            return std::make_shared<Connection>(*this, t.id, first, length, Connection::Kind::Repeats);
+        }
         if (live.connections == 0) {
             // They ask from here: what is before it they have, and what they ask for they don't.
             if (const auto end = t.sent.endBefore(first);
-                t.reason == Transfer::Reason::ServerStopped && first > end && first - end <= detail::lostAtMost(t))
+                t.reason == Transfer::Reason::ServerStopped && first > end && first - end <= detail::lostAtMost(t)) {
                 t.sent.add(end, first);
+                t.served += first - end;
+            }
             t.sent.remove(first, first + length);
+            if (first == 0) t.served = t.sent.size();  // from the start: the link has counted that, or lets it pass
             resumed = t.state == Transfer::State::Interrupted;
             if (resumed) ++t.resumes;
             live.measured = live.moved;
@@ -374,18 +404,20 @@ std::shared_ptr<Tracker::Connection> Tracker::begin(const Request& request, cons
         copy = t;
     }
     if (resumed) detail::audit(copy, request.principal, "resumed");
-    return std::make_shared<Connection>(*this, copy.id, first, length, true);
+    return std::make_shared<Connection>(*this, copy.id, first, length, Connection::Kind::Counts);
 }
 
-void Tracker::moved(const uint64_t id, const uint64_t from, const uint64_t to) {
+void Tracker::moved(const uint64_t id, const uint64_t from, const uint64_t to, const bool news) {
     std::scoped_lock lock(mutex_);
     const auto it = live_.find(id);
     if (it == live_.end()) return;
     auto& live = it->second;
+    live.transfer.served += to - from;
+    live.dirty = true;
+    if (!news) return;
     live.transfer.sent.add(from, to);
     live.transfer.moved_at = std::time(nullptr);
     live.moved += to - from;
-    live.dirty = true;
 }
 
 void Tracker::over(const uint64_t id, const uint64_t first, const uint64_t length, const uint64_t sent, const Transfer::Reason why) {

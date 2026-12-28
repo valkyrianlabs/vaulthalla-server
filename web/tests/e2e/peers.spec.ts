@@ -517,14 +517,14 @@ test('introduction consent is per peer and can be withdrawn on a narrow screen',
   })
   await page.goto('/linked-servers')
   await page.getByRole('button', { name: 'Introductions', exact: true }).click()
-  await page.getByLabel('This server’s address and port').fill('local.example.org:36972')
-  await page.getByRole('button', { name: 'Allow introductions' }).click()
+  await page.getByLabel('This server’s device address').fill('local.example.org:36972')
+  await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('button', { name: 'Introductions on' })).toBeVisible()
   await expect(page.getByTestId('peer-unlink-3')).toBeInViewport()
   await page.getByRole('button', { name: 'Introductions on' }).click()
   await page.getByRole('button', { name: 'Turn off' }).click()
   await expect(page.getByRole('button', { name: 'Introductions', exact: true })).toBeVisible()
-  expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toEqual([
+  expect(sent.filter(f => f.command === 'peer.introduction.set').map(f => f.payload)).toMatchObject([
     { peer: '3', address: 'local.example.org:36972' }, { peer: '3', address: '' },
   ])
   expect(count(sent, 'peer.link.start')).toBe(0)

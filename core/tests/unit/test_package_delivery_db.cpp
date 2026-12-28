@@ -1024,6 +1024,55 @@ TEST_F(ShareLinkDeliveryTest, ADownloadOpensAtTheLinkedServer) {
     EXPECT_EQ(turned["url_path"], "/download/link?t=" + turned["public_token"].get<std::string>());
 }
 
+// What had been on its way over both servers when the line broke went out, and nobody has it. That isn't another download.
+TEST_F(ShareLinkDeliveryTest, WhatBreaksOffThereGoesOnAndIsOneDownload) {
+    using share::Transfer;
+    std::string text(kBig, '\0');
+    for (std::size_t i = 0; i < text.size(); ++i) text[i] = static_cast<char>('a' + (i * 7 + i / 4096) % 26);
+    write("/big.bin", text);
+    const auto made = make("/big.bin", {{"max_downloads", 1}});
+    const std::string id = made["share"]["id"], url = made["url_path"];
+    const auto tracker = share::transfers::Tracker::instance();
+    // Asks from `first` on, takes `most` and is gone; much later than anybody else did. Empty: refused.
+    const auto take = [&](const char* address, const std::size_t first, const std::size_t most) {
+        protocols::http::access::clearCachesForTesting();
+        request req{verb::get, url, 11};
+        req.set("X-Real-IP", address);
+        if (first > 0) req.set(field::range, "bytes=" + std::to_string(first) + "-");
+        auto response = Router::route(std::move(req));
+        std::string body;
+        auto* stream = std::get_if<model::preview::StreamResponse>(&response);
+        if (!stream || !stream->reader) return body;
+        body.resize(std::min<std::size_t>(most, stream->length));
+        for (std::size_t done = 0; done < body.size();)
+            done += stream->reader->read(stream->offset + done, std::span(reinterpret_cast<uint8_t*>(body.data()), body.size()).subspan(done));
+        using enum model::preview::StreamEnd::Why;
+        if (stream->onFinish) stream->onFinish({.sent = body.size(), .why = body.size() == stream->length ? Sent : Left});
+        return body;
+    };
+    const auto broken = [&] {
+        Transfer t;
+        waitFor([&] {
+            tracker->tick(share::transfers::Tracker::Clock::now() + 31s);
+            t = tracker->ofLink(id, 10).at(0);
+            return t.state == Transfer::State::Interrupted;
+        }, "home sees that it broke off");
+        return t;
+    };
+    constexpr std::size_t kPart = kBig / 3;
+    EXPECT_EQ(take("198.51.100.1", 0, kPart), text.substr(0, kPart));
+    EXPECT_GE(broken().sent.size(), kPart);
+    EXPECT_EQ(take("198.51.100.1", kPart, kPart), text.substr(kPart, kPart));
+    EXPECT_GE(broken().sent.size(), 2 * kPart);
+    EXPECT_EQ(take("203.0.113.9", 1, kBig), "");                                     // somebody else, from anywhere
+    EXPECT_EQ(take("203.0.113.9", 2 * kPart, kBig), text.substr(2 * kPart));         // them, from another network
+    waitFor([&] { return tracker->ofLink(id, 10).at(0).state == Transfer::State::Complete; }, "all of it is there");
+    const auto all = tracker->ofLink(id, 10);
+    EXPECT_EQ(all.size(), 1u);
+    EXPECT_EQ(all.at(0).resumes, 2u);
+    EXPECT_EQ(sql("SELECT download_count::text FROM share_link WHERE id::text = $1", id), "1");
+}
+
 TEST_F(ShareLinkDeliveryTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
     auto withEmail = config::Registry::get();
     withEmail.email.enabled = true;

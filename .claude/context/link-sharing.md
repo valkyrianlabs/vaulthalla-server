@@ -101,7 +101,8 @@ as `/download/link?t=`, answered by `http::handler::directLink` before it looks 
 `design/sharing/transfers.md` is the spec. `share/Transfers.hpp` `Tracker` (service `ShareTransfers`) counts what goes out, by range, and
 keeps one `share_transfer` row per download. It is fed by `ServeSpec::follow` in `http/handler/Content.cpp` (`counted`), which sets
 `StreamResponse::onSent`/`onFinish`; `packages/Home.cpp` calls both for what goes through a linked server. A new way to send a share's
-download has to go through them. `StreamEnd::Why` says why a body ended. "Complete" is a promise: when in doubt, it isn't. The link's
+download has to go through them. A range that starts later than the first byte is free only while `Tracker::goesOn` says so: what goes
+out twice is limited, and another visitor has to go on about where it stopped. `StreamEnd::Why` says why a body ended. "Complete" is a promise: when in doubt, it isn't. The link's
 `notify` switches the notices off; `notifications/ShareDownloads.cpp` sends them.
 
 ## Packages ("gifts" in the console)
