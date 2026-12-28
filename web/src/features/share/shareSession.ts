@@ -13,6 +13,8 @@ interface ShareSessionState {
   challengeId: string | null
   share: PublicShare | null
   error: string | null
+  // They have just confirmed their address: what they came for starts by itself, once (DownloadOnly).
+  justConfirmed: boolean
 }
 
 export const useShareSession = create<ShareSessionState>(() => ({
@@ -23,9 +25,20 @@ export const useShareSession = create<ShareSessionState>(() => ({
   challengeId: null,
   share: null,
   error: null,
+  justConfirmed: false,
 }))
 
 let openSeq = 0
+
+// Who confirmed their address stays let in for as long as the tab is open, reloads included.
+const remembered = (publicToken: string) => `vh.share.${publicToken}`
+const recall = (publicToken: string) => {
+  try {
+    return sessionStorage.getItem(remembered(publicToken)) ?? undefined
+  } catch {
+    return undefined // no storage: a reload asks for a new code
+  }
+}
 
 // The anonymous recipient's socket. A reconnect lands on a fresh server session, so the first refusal after one
 // re-opens the share (the share_refresh cookie restores an email-verified session) and retries once.
@@ -44,7 +57,7 @@ export const openShare = async (publicToken: string, { quiet = false } = {}) => 
   const seq = ++openSeq
   useShareSession.setState(quiet ? { publicToken, error: null } : { status: 'opening', publicToken, error: null })
   try {
-    const response = await shareApi.send('share.session.open', { public_token: publicToken })
+    const response = await shareApi.send('share.session.open', { public_token: publicToken, session_token: recall(publicToken) })
     if (seq !== openSeq) return
     useShareSession.setState({
       status: response.status,
@@ -90,7 +103,7 @@ export const startEmailChallenge = async (email: string) => {
 }
 
 export const confirmEmailChallenge = async (code: string) => {
-  const { challengeId, sessionId, sessionToken } = useShareSession.getState()
+  const { challengeId, sessionId, sessionToken, publicToken } = useShareSession.getState()
   if (!challengeId || !sessionId || !sessionToken) throw new Error('Start the email check first')
   const response = await shareApi.send('share.email.challenge.confirm', {
     challenge_id: challengeId,
@@ -103,5 +116,12 @@ export const confirmEmailChallenge = async (code: string) => {
     sessionId: response.session_id,
     challengeId: response.verified ? null : challengeId,
     error: null,
+    justConfirmed: response.verified,
   })
+  if (!response.verified || !publicToken) return
+  try {
+    sessionStorage.setItem(remembered(publicToken), sessionToken)
+  } catch {
+    // As above.
+  }
 }

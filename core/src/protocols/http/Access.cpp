@@ -41,6 +41,8 @@
 #include <limits>
 #include <future>
 #include <mutex>
+#include <tuple>
+#include <utility>
 
 namespace vh::protocols::http::access {
 
@@ -478,11 +480,11 @@ struct Visitor {
 
 // Checked on every request, before anything is written: a revoked, expired or rotated link stops at once, and a wrong
 // token costs no session row and no audit row.
-template <typename Allows>
-[[nodiscard]] Caller openLink(const Visitor& visitor, const std::string& publicToken, const share::LinkKind kind, Allows&& allows) {
+[[nodiscard]] Caller openLink(const Visitor& visitor, const std::string& publicToken, const share::LinkKind kind) {
     try {
         const auto link = visitor.manager->resolvePublicLink(publicToken, kind);
-        if (!link || !allows(*link)) throw LinkUnavailable("not a direct download link");
+        if (!link || (kind == share::LinkKind::Package && link->requiresEmail())) throw LinkUnavailable("not a direct download link");
+        if (kind == share::LinkKind::Share && !link->allowsDirectDownload()) throw OpensOnItsPage("not a direct download link");
         const auto direct = directSession(*visitor.manager, publicToken, visitor.address, visitor.userAgent, kind);
         return shareCaller(visitor, direct.id, direct.token, direct.client);
     } catch (const ops::Denied& e) {
@@ -492,30 +494,40 @@ template <typename Allows>
     }
 }
 
+// The session of somebody who confirmed their address on the link's page. Its id is known once it is looked up.
+[[nodiscard]] bool isSessionToken(const std::string& token) { return token.starts_with("vhss_"); }
+
+[[nodiscard]] std::pair<Caller, std::shared_ptr<share::Principal>> confirmedVisitor(const Visitor& visitor, const std::string& sessionToken) {
+    if (!unknownSessions().peek(visitor.address, kUnknownSessions).allowed)
+        throw TooManyRequests("Too many tries; try again in a minute");
+    auto caller = shareCaller(visitor, "unchecked", sessionToken, {});
+    try {
+        auto principal = sharePrincipal(caller, visitor.manager);
+        return {std::move(caller), std::move(principal)};
+    } catch (const Forbidden& e) {
+        (void)unknownSessions().check(visitor.address, kUnknownSessions);
+        throw LinkUnavailable(e.what());
+    }
 }
 
-Caller authenticateDirectLink(const Request& req, const std::string& publicToken) {
-    return openLink(visitorOf(req), publicToken, share::LinkKind::Share,
-                    [](const share::Link& link) { return link.allowsDirectDownload(); });
+}
+
+Caller authenticateDirectLink(const Request& req, const std::string& token) {
+    const auto visitor = visitorOf(req);
+    if (!isSessionToken(token)) return openLink(visitor, token, share::LinkKind::Share);
+    auto [caller, principal] = confirmedVisitor(visitor, token);
+    if (principal->grant.target_type == share::TargetType::Package || !principal->email_verified)
+        throw LinkUnavailable("not the session of a share link's confirmed visitor");
+    return std::move(caller);
 }
 
 Target authenticatePackage(const Request& req, const std::string& token) {
     const auto visitor = visitorOf(req);
     Caller caller;
     std::shared_ptr<share::Principal> principal;
-    if (token.starts_with("vhss_")) {
-        // The session of somebody who confirmed their address on the package's page. Its id is known once it is looked up.
-        if (!unknownSessions().peek(visitor.address, kUnknownSessions).allowed)
-            throw TooManyRequests("Too many tries; try again in a minute");
-        caller = shareCaller(visitor, "unchecked", token, {});
-        try {
-            principal = sharePrincipal(caller, visitor.manager);
-        } catch (const Forbidden& e) {
-            (void)unknownSessions().check(visitor.address, kUnknownSessions);
-            throw LinkUnavailable(e.what());
-        }
-    } else {
-        caller = openLink(visitor, token, share::LinkKind::Package, [](const share::Link& link) { return !link.requiresEmail(); });
+    if (isSessionToken(token)) std::tie(caller, principal) = confirmedVisitor(visitor, token);
+    else {
+        caller = openLink(visitor, token, share::LinkKind::Package);
         principal = sharePrincipal(caller, visitor.manager);
     }
     if (principal->grant.target_type != share::TargetType::Package) throw LinkUnavailable("not a package");

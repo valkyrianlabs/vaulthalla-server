@@ -2,6 +2,7 @@
 #include "protocols/ws/handler/RequestErrors.hpp"
 #include "ops/Error.hpp"
 
+#include "log/Registry.hpp"
 #include "protocols/ws/Session.hpp"
 #include "rbac/fs/Share.hpp"
 #include "share/EmailChallenge.hpp"
@@ -169,6 +170,27 @@ json Sessions::open(const json& payload, const std::shared_ptr<Session>& session
     }
 
     if (session->isShareSession()) session->clearShareSession();
+
+    // Somebody who confirmed their address and came back: a reload, or a laptop that slept. Whatever is wrong with the
+    // session they bring, the link opens as for a new visitor.
+    if (const auto earlier = detail::optionalString(body, "session_token")) {
+        try {
+            if (auto principal = mgr->resolvePrincipal(*earlier, detail::optionalClientText(session->recordedClientAddress()),
+                                                       detail::optionalClientText(session->userAgent));
+                principal && principal->share_id == requestedLink->id) {
+                session->setSharePrincipal(principal, *earlier);
+                vh::runtime::Deps::get().sessionManager->cache(session);
+                return {
+                    {"status", "ready"},
+                    {"share", detail::publicLinkJson(requestedLink, principal.get())},
+                    {"session_id", principal->share_session_id},
+                    {"session_token", *earlier}
+                };
+            }
+        } catch (const std::exception& e) {
+            log::Registry::ws()->debug("[share::Sessions] An earlier share session can't go on: {}", e.what());
+        }
+    }
 
     auto result = mgr->openPublicSession(
         publicToken,

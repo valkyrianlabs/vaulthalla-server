@@ -5,6 +5,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json_fwd.hpp>
@@ -12,7 +13,22 @@
 
 namespace vh::share {
 
+// The console path a link opens at. The token goes in the URL fragment, which browsers never send to the server or
+// put in `Referer`, so it stays out of access logs and other sites (#327).
+inline constexpr std::string_view kPublicSharePath = "/share#";
+
+// A public link's direct download: the file (or the folder as a ZIP) with no page in between. The recipient's browser
+// must send the token, so it travels in the query, which the packaged nginx site never logs (#327). The page of an
+// email-validated download sends its visitor here with the session that confirmed their address.
+inline constexpr std::string_view kDirectDownloadPath = "/download/link?t=";
+
 struct Link {
+    // Somebody an email-validated link is for. No address: added before migration 217 and not used since.
+    struct Recipient {
+        std::optional<std::string> email{};
+        uint32_t vault_role_id{};
+    };
+
     std::string id;
     std::string token_lookup_id;
     std::vector<uint8_t> token_hash;
@@ -48,6 +64,9 @@ struct Link {
     std::vector<std::string> allowed_extensions;
     std::vector<std::string> blocked_extensions;
     std::string metadata{"{}"};
+    // For whoever manages the link; only Manager's management calls fill them in (ShareStore::loadAudience).
+    std::vector<Recipient> recipients{};
+    std::optional<uint32_t> vault_role_id{};  // what the link's own visitors get
 
     Link() = default;
     explicit Link(pqxx::row_ref row);
@@ -61,6 +80,8 @@ struct Link {
     // The link can be handed out as a direct download (GET /download/link): anyone may open it, and it grants what a
     // file (or a folder's ZIP, which also lists) needs.
     [[nodiscard]] bool allowsDirectDownload() const;
+    // Where the link opens, behind the server's address: a public download starts at once, everything else has a page.
+    [[nodiscard]] std::string path(std::string_view publicToken) const;
     [[nodiscard]] nlohmann::json toManagementJson() const;
     [[nodiscard]] nlohmann::json toPublicJson() const;
 };

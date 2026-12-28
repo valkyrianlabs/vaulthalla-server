@@ -53,9 +53,10 @@ std::vector<WsCommandUsage> shareSessionCommands() {
         .description = "Open a share session from a public link token. A public link is ready at once (the socket "
                        "switches to share mode); an email-validated link answers email_required with a pending "
                        "session to verify through share.email.challenge.*. Reopening the socket's own ready share "
-                       "returns its session.",
+                       "returns its session. With the session_token of an earlier visit it goes on with that session, "
+                       "if it is still open and belongs to this link.",
         .auth = "public",
-        .payload = {shareSessionPublicToken()},
+        .payload = {shareSessionPublicToken(), str("session_token").opt().nullable()},
         .response = {str("status").oneOf({"ready", "email_required"}),
                      shareSessionPublicLink().desc("The link's public view; effective_allowed_ops only when ready."),
                      str("session_id"),

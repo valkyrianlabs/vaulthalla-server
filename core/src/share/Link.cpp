@@ -122,13 +122,23 @@ bool Link::isDisabled() const { return disabled_at.has_value(); }
 bool Link::isActive(const std::time_t now) const { return !isExpired(now) && !isRevoked() && !isDisabled(); }
 bool Link::requiresEmail() const { return access_mode == AccessMode::EmailValidated; }
 
+std::string Link::path(const std::string_view publicToken) const {
+    const bool direct = link_type == LinkType::Download && allowsDirectDownload();
+    return std::string(direct ? kDirectDownloadPath : kPublicSharePath) + std::string(publicToken);
+}
+
 bool Link::allowsDirectDownload() const {
     if (requiresEmail() || (allowed_ops & bit(Operation::Download)) == 0) return false;
     return target_type == TargetType::File || (allowed_ops & bit(Operation::List)) != 0;
 }
 
 nlohmann::json Link::toManagementJson() const {
+    auto who = nlohmann::json::array();
+    for (const auto& recipient : recipients)
+        who.push_back({{"email", recipient.email}, {"vault_role_id", recipient.vault_role_id}});
     return {
+        {"recipients", std::move(who)},
+        {"vault_role_id", vault_role_id},
         {"id", id},
         {"token_lookup_id", token_lookup_id},
         {"created_by", created_by},

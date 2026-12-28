@@ -19,7 +19,6 @@ import dynamic from 'next/dynamic'
 
 const IdentityLockState = dynamic(() => import('@/features/vaults/identity/IdentityLock').then(m => m.IdentityLockState), { ssr: false })
 const ShareDialog = dynamic(() => import('@/features/shares/ShareDialog').then(m => m.ShareDialog), { ssr: false })
-const DownloadLinkDialog = dynamic(() => import('@/features/shares/DownloadLinkDialog').then(m => m.DownloadLinkDialog), { ssr: false })
 const RecoveryHistorySheet = dynamic(() => import('@/features/recovery/RecoveryHistorySheet'), { ssr: false })
 const TrashSheet = dynamic(() => import('@/features/trash/TrashSheet'), { ssr: false })
 const ServerSpaceDialog = dynamic(() => import('@/features/files/server/ServerSpaceDialog').then(m => m.ServerSpaceDialog), { ssr: false })
@@ -56,7 +55,6 @@ export function FilesPage() {
   const vaults = useWs('storage.vault.list', null, { staleTime: 60_000 })
   const canCreateVault = useCan({ anyOf: ['admin.vaults.self.create', 'admin.vaults.user.create', 'admin.vaults.admin.create'] })
   const [shareTarget, setShareTarget] = useState<Entry | null>(null)
-  const [linkTarget, setLinkTarget] = useState<Entry | null>(null)
   const [historyTarget, setHistoryTarget] = useState<Entry | null>(null)
   const [trashOpen, setTrashOpen] = useState(false)
   const canEditVault = useCan({ anyOf: ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.vaults.admin.edit'] })
@@ -87,8 +85,7 @@ export function FilesPage() {
     [canEditVault],
   )
   // No "Share link…" while the operator allows no kind of link (sharing.*); the daemon would refuse it.
-  const modes = useSharingPolicy().modes
-  const canShare = modes.length > 0
+  const canShare = useSharingPolicy().modes.length > 0
 
   const list = useMemo(() => vaults.data?.vaults ?? [], [vaults.data])
   const vault = list.find(v => v.id === vaultParam) ?? null
@@ -176,7 +173,6 @@ export function FilesPage() {
         leading={list.length > 1 ? switcher : null}
         status={lockState}
         onShare={canShare ? setShareTarget : undefined}
-        onDownloadLink={modes.includes('public') ? setLinkTarget : undefined}
         onPack={canShare ? { label: `New ${NAME.one}…`, start: targets => void openPacking(vault.id, targets) } : undefined}
         onRecoveryHistory={setHistoryTarget}
         onTrash={() => setTrashOpen(true)}
@@ -186,8 +182,7 @@ export function FilesPage() {
       />
       {space ? <ServerSpaceDialog {...space} vault={vault} onClose={() => setSpace(null)} /> : null}
       {trashOpen ? <TrashSheet vault={vault} onClose={() => setTrashOpen(false)} /> : null}
-      {shareTarget ? <ShareDialog vaultId={vault.id} target={shareTarget} onClose={() => setShareTarget(null)} /> : null}
-      {linkTarget ? <DownloadLinkDialog vaultId={vault.id} target={linkTarget} onClose={() => setLinkTarget(null)} /> : null}
+      {shareTarget ? <ShareDialog vaultId={vault.id} target={shareTarget} onGift={() => void openPacking(vault.id, [shareTarget])} onClose={() => setShareTarget(null)} /> : null}
       {historyTarget ? (
         <RecoveryHistorySheet
           vaultId={vault.id}

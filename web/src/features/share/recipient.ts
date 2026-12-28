@@ -9,11 +9,13 @@ export const recipientKind = (share: Pick<PublicShare, 'link_type' | 'target_typ
   return share.target_type === 'directory' && ops.has('upload') && !ops.has('list') ? 'dropbox' : 'browser'
 }
 
-// The address a public download link's bytes come from: the link's own, as the share dialog gives it out ("no page").
-// It needs no session, so the browser's Resume goes on after a restart or with this tab closed; the session's address
-// answers 401 then, and the browser throws away what it had. Null for an email-checked link: the server gives it none.
-export const sessionlessUrl = (share: Pick<PublicShare, 'access_mode'>, token: string) =>
-  share.access_mode === 'public' ? `/download/link?t=${encodeURIComponent(token)}` : null
+// The address a download link's bytes come from: the link's own, or, where an address had to be confirmed, one with the
+// session that did it. Neither needs this page's socket or a cookie, so the browser's Resume goes on after a restart or
+// with the tab closed; the page's own address answers 401 then, and the browser throws away what it had.
+export const sessionlessUrl = (share: Pick<PublicShare, 'access_mode'>, token: string, sessionToken: string | null) => {
+  const key = share.access_mode === 'public' ? token : sessionToken
+  return key ? `/download/link?t=${encodeURIComponent(key)}` : null
+}
 
 // What a download link hands the browser: always the share's root, never a path from the URL fragment. A file is
 // addressed and named by its own entry when the server described it, as in the file browser.

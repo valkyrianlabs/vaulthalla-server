@@ -1,6 +1,6 @@
 # Link sharing
 
-Merged to `main` in PR #61 (`7786acae`). Later HTTP upload/download convergence landed with PR #78.
+How share links and gifts relate, and the one address a link has: `design/sharing/links.md`. Merged to `main` in PR #61 (`7786acae`). Later HTTP upload/download convergence landed with PR #78.
 The full per-PR history (44 specs) lives in the gitignored `.claude/scratch/link_share/`. Read it only
 for archaeology, because parts of it are stale (for example, it says uploads stay on `/ws/share`, which is no longer true).
 
@@ -39,9 +39,9 @@ for archaeology, because parts of it are stale (for example, it says uploads sta
 - Public preview, download, media and derived requests use `/preview*?share=1` and `/download*?share=1` with the
   `Secure` `share_refresh` cookie. The server forgets that session when its socket closes (`ws::Session::close` →
   `Manager::remove`) and over a restart: 401 then, and a browser's Resume throws away what it had. `download()` opens the
-  link again on 401/404 (`FsSource.reopen`); an email-checked link asks for a new code. The page of a public Download only
-  link therefore hands out the sessionless `/download/link?t=` address (`features/share/recipient.ts`, #669).
-  Raw tokens never go in URLs. Manual QA therefore needs the HTTPS origin (Caddy, `https://vh.home.arpa:8443`).
+  link again on 401/404 (`FsSource.reopen`). The page of a Download only link therefore downloads from `/download/link?t=`
+  with the public token, or with the session token of a visitor who confirmed their address
+  (`features/share/recipient.ts`, `access::authenticateDirectLink`, #669), which needs no socket and no cookie. Manual QA therefore needs the HTTPS origin (Caddy, `https://vh.home.arpa:8443`).
 - Uploads use the HTTP lane `/upload/session?share=1` (`features/files/transfers.ts`, `http/upload/Coordinator.cpp`).
 - Resumable uploads (`/upload/sessions?share=1`, `http/upload/Resumable.cpp`) keep the same share rules: share-relative
   paths, reject / create-only only (no replace), `startUpload` limits at create (`max_upload_size_bytes` → 403),
@@ -77,8 +77,7 @@ for archaeology, because parts of it are stale (for example, it says uploads sta
   (a single conditional UPDATE; previously stored but never enforced). Over the limit: HTTP 403
   `max_downloads_reached` and a `share.download.limit` Denied audit. HEAD, 304 and further ranges of the same
   playback don't count. The resolved share principal is cached 15 s keyed to `rbac::policyEpoch()`, which share link
-  update/revoke/rotation bump. The console share dialog doesn't set `max_downloads` (ws `share.link.create/update`
-  accept it).
+  update/revoke/rotation bump. An update that takes the link away from somebody (`locksOut`) also revokes its sessions.
 
 **Share-token pepper (#322).** The keyed BLAKE2b pepper behind every token hash is sealed under the host master key by
 `crypto::secrets::Manager` as `share.token.pepper.sealed.v1`. Releases before #322 kept it in plaintext as

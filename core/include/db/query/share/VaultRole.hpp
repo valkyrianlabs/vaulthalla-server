@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 #include "rbac/Fwd.hpp"
+#include "share/Fwd.hpp"
 #include "rbac/permission/Override.hpp"  // complete type: the `= {}` default arguments instantiate std::vector<Override>
 
 namespace vh::db::query::share {
@@ -21,6 +22,7 @@ struct VaultRole {
     };
 
     struct RecipientAssignmentInput {
+        std::string email;
         std::vector<uint8_t> email_hash;
         uint32_t vault_role_id{};
         std::vector<vh::rbac::permission::Override> overrides;
@@ -41,8 +43,14 @@ struct VaultRole {
     );
     static uint32_t upsertRecipient(
         const std::string& shareId,
+        const std::string& email,
         const std::vector<uint8_t>& emailHash
     );
+    // The address of a recipient of whom only the hash was kept.
+    static void rememberRecipient(const std::string& shareId, const std::string& email, const std::vector<uint8_t>& emailHash);
+
+    // Who the links are for: Link::recipients and Link::vault_role_id.
+    static void loadAudience(const std::vector<std::shared_ptr<vh::share::Link>>& links);
     static uint32_t upsertRecipientAssignment(
         const std::string& shareId,
         uint32_t vaultId,

@@ -169,10 +169,12 @@ void vh::db::Connection::initPreparedShareVaultRoles() const {
             INSERT INTO share_validated_recipient (
                 share_id,
                 email_hash,
+                email,
                 enabled
             )
-            VALUES ($1, $2, TRUE)
+            VALUES ($1, $2, $3, TRUE)
             ON CONFLICT (share_id, email_hash) DO UPDATE SET
+                email = COALESCE(EXCLUDED.email, share_validated_recipient.email),
                 enabled = TRUE,
                 updated_at = CURRENT_TIMESTAMP
             RETURNING
@@ -204,9 +206,30 @@ void vh::db::Connection::initPreparedShareVaultRoles() const {
             UPDATE share_validated_recipient
             SET
                 enabled = FALSE,
+                email = NULL,
                 updated_at = CURRENT_TIMESTAMP
             WHERE share_id = $1
               AND NOT (id = ANY($2::integer[]))
+        )SQL"
+    );
+
+    conn_->prepare(
+        "share_validated_recipient_remember",
+        R"SQL(
+            UPDATE share_validated_recipient SET email = $3
+            WHERE share_id = $1 AND email_hash = $2 AND enabled AND email IS NULL
+        )SQL"
+    );
+
+    // Who each of these links is for: its visitors' role (no recipient), and every recipient with theirs.
+    conn_->prepare(
+        "share_audience",
+        R"SQL(
+            SELECT a.share_id, a.vault_role_id, r.id AS recipient_id, r.email
+            FROM share_vault_role_assignment a
+            LEFT JOIN share_validated_recipient r ON a.subject_type = 'actor' AND r.id = a.subject_id AND r.enabled
+            WHERE a.share_id = ANY($1::uuid[]) AND a.enabled AND (a.subject_type = 'public' OR r.id IS NOT NULL)
+            ORDER BY a.share_id, r.email NULLS LAST, r.id
         )SQL"
     );
 

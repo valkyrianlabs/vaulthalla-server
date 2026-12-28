@@ -373,6 +373,67 @@ TEST_F(ShareManagerTest, UpdateRecipientAssignmentsReplacesSetAndPreservesPublic
     EXPECT_THROW({ (void)manager->resolvePrincipal(removedChallenge.session_token); }, std::runtime_error);
 }
 
+// Whoever is taken off the list stops at once; adding somebody, or renaming the link, ends nobody's visit.
+TEST_F(ShareManagerTest, TakingSomebodyOffTheListEndsTheVisits) {
+    const auto created = create(AccessMode::EmailValidated);
+    const auto visit = [&](const std::string& email) {
+        const auto challenge = manager->startEmailChallenge(StartEmailChallengeRequest{
+            .public_token = created.public_token, .session_token = std::nullopt, .email = email,
+            .ip_address = std::nullopt, .user_agent = std::nullopt});
+        EXPECT_TRUE(manager->confirmEmailChallenge({.challenge_id = challenge.challenge->id, .session_id = challenge.session->id,
+                                                    .session_token = challenge.session_token,
+                                                    .code = challenge.verification_code}).verified);
+        return challenge.session_token;
+    };
+    const auto addresses = [&] {
+        std::vector<std::string> out;
+        for (const auto& r : manager->getLinkForManagement(humanActor(), created.link->id)->recipients) out.push_back(r.email.value_or("?"));
+        std::ranges::sort(out);
+        return out;
+    };
+    const auto change = [&](const std::optional<std::vector<std::string>>& emails, const AccessMode mode = AccessMode::EmailValidated) {
+        auto link = std::make_shared<Link>(*store->getLink(created.link->id));
+        link->access_mode = mode;
+        std::optional<std::vector<RecipientRoleAssignmentRequest>> recipients;
+        if (emails) {
+            recipients.emplace();
+            for (const auto& email : *emails)
+                recipients->push_back({.email = email, .role = RoleAssignmentRequest{.vault_role_name = rbac::role::Vault::Reader().name}});
+        }
+        return manager->updateLink(humanActor(), {.link = link, .public_role = std::nullopt, .recipients = recipients});
+    };
+    EXPECT_EQ(addresses(), (std::vector<std::string>{"email@example.com", "recipient@example.com"}));
+
+    auto session = visit("recipient@example.com");
+    (void)change(std::nullopt);
+    (void)change(std::vector<std::string>{"email@example.com", "Recipient@example.com", "third@example.com"});
+    EXPECT_EQ(addresses(), (std::vector<std::string>{"email@example.com", "recipient@example.com", "third@example.com"}));
+    EXPECT_NO_THROW({ (void)manager->resolvePrincipal(session); });
+
+    (void)change(std::vector<std::string>{"third@example.com"});
+    EXPECT_EQ(addresses(), (std::vector<std::string>{"third@example.com"}));
+    EXPECT_ANY_THROW({ (void)manager->resolvePrincipal(session); });
+
+    // From anyone with the link to named people: whoever is in has to say who they are.
+    (void)change(std::nullopt, AccessMode::Public);
+    const auto anybody = manager->openPublicSession(created.public_token).session_token;
+    EXPECT_NO_THROW({ (void)manager->resolvePrincipal(anybody); });
+    (void)change(std::nullopt);
+    EXPECT_ANY_THROW({ (void)manager->resolvePrincipal(anybody); });
+}
+
+// One address to send: the download itself where that works without a page, the page everywhere else.
+TEST_F(ShareManagerTest, TheAddressToSendFollowsWhatTheLinkIs) {
+    const auto created = create();
+    EXPECT_EQ(created.url_path, created.public_url_path);  // "Browse and download" opens its page
+    auto link = std::make_shared<Link>(*created.link);
+    link->link_type = LinkType::Download;
+    link->allowed_ops = bit(Operation::Metadata) | bit(Operation::List) | bit(Operation::Download);
+    EXPECT_EQ(link->path("vhs_x"), "/download/link?t=vhs_x");
+    link->access_mode = AccessMode::EmailValidated;
+    EXPECT_EQ(link->path("vhs_x"), "/share#vhs_x");
+}
+
 TEST_F(ShareManagerTest, UnmatchedEmailRecipientFailsClosedBeforeVerification) {
     const auto created = create(AccessMode::EmailValidated);
     auto challenge = manager->startEmailChallenge(StartEmailChallengeRequest{

@@ -226,9 +226,26 @@ template <typename Answer>
 
 }
 
+namespace {
+
+// The link opens on its page. Somebody who was sent the download's address, before its sender restricted it to addresses,
+// comes out there.
+[[nodiscard]] model::preview::Response toItsPage(const request& req, const std::string& token) {
+    auto response = plainText(req, status::see_other, "This link opens on a page of its own.\n");
+    std::get<string_response>(response).set(field::location, std::string(share::kPublicSharePath) + token);
+    return response;
+}
+
+}
+
 model::preview::Response directLink(request&& req) {
-    return tokenLink(std::move(req), "/download/link", [&](const std::string& token) {
-        const auto caller = access::authenticateDirectLink(req, token);
+    return tokenLink(std::move(req), "/download/link", [&](const std::string& token) -> model::preview::Response {
+        access::Caller caller;
+        try {
+            caller = access::authenticateDirectLink(req, token);
+        } catch (const access::OpensOnItsPage&) {
+            return toItsPage(req, token);
+        }
         const auto resolved = access::resolve(caller, {{"share", "1"}, {"path", "/"}}, access::Need::Download,
                                               access::Expect::Any);
         return resolved.file ? serveFile(req, caller, resolved, false) : directory(req, caller, resolved);

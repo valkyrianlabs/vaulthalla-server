@@ -1,16 +1,18 @@
 'use client'
 
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Button } from '@/components/ui/Button'
 import { ClockIcon, DownloadIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime } from '@/lib/format'
 import type { Entry } from '@/features/files/entries'
 import type { FsSource } from '@/features/files/source'
-import { startDownload } from '@/features/files/transfers'
+import { startDownload, useTransfers } from '@/features/files/transfers'
 import { rootDownload, sessionlessUrl } from '@/features/share/recipient'
+import { useShareSession } from '@/features/share/shareSession'
 import type { PublicShare } from '@/models/linkShare'
 
-// The whole page of a download link: what it is and one button. Nothing here lists a folder or previews a file.
+// The whole page of a download link: what it is and one button. Nothing here lists a folder or previews a file. Whoever
+// had to confirm their address for it has pressed enough: their download starts by itself.
 export const DownloadOnly = ({ source, share, token }: { source: FsSource; share: PublicShare; token: string }) => {
   const isDir = share.target_type === 'directory'
   // undefined while a single file is being described; a folder is never looked into.
@@ -34,10 +36,24 @@ export const DownloadOnly = ({ source, share, token }: { source: FsSource; share
   }, [source, isDir])
 
   const from = useMemo(() => {
-    const url = sessionlessUrl(share, token)
-    return url ? { ...source, downloadUrl: () => url, contentUrl: () => url } : source
+    // Asked for with each download: reopening the link may have given this visitor another session.
+    const url = () => sessionlessUrl(share, token, useShareSession.getState().sessionToken) ?? source.downloadUrl('/')
+    return { ...source, downloadUrl: url, contentUrl: url }
   }, [source, share, token])
   const { target, label } = rootDownload(share.target_type, source.rootLabel, file ?? null)
+  const download = useCallback(() => {
+    setStarted(true)
+    void startDownload(from, target, label, isDir)
+  }, [from, target, label, isDir])
+
+  const saving = useTransfers(state => state.tasks.some(t => t.sourceKey === source.key && t.status === 'done'))
+
+  const described = file !== undefined
+  useEffect(() => {
+    if (!described || !useShareSession.getState().justConfirmed) return
+    useShareSession.setState({ justConfirmed: false })
+    download()
+  }, [described, download])
 
   return (
     <article className="panel mx-auto mt-10 max-w-xl px-6 py-8 text-center sm:px-10 sm:py-10">
@@ -57,13 +73,11 @@ export const DownloadOnly = ({ source, share, token }: { source: FsSource; share
         variant="primary"
         size="lg"
         className="mt-6 w-full"
-        disabled={file === undefined}
-        onClick={() => {
-          setStarted(true)
-          void startDownload(from, target, label, isDir)
-        }}>
+        disabled={!described}
+        onClick={download}>
         <DownloadIcon aria-hidden /> {started ? 'Download again' : 'Download'}
       </Button>
+      {saving ? <p className="mt-3 text-xs text-fg-subtle">Your browser is saving it. If it stops, continue it from your browser’s downloads.</p> : null}
     </article>
   )
 }

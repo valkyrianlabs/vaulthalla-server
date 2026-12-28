@@ -1,6 +1,6 @@
 ---
 title: Gifts
-description: Pick files and folders from a vault, wrap them up, and send one person a link with a single download.
+description: Pick files and folders from a vault, wrap them up, and send one person or several a link with a single download.
 order: 410
 status: published
 tags:
@@ -11,7 +11,7 @@ tags:
 
 # Gifts
 
-A gift is a set of files and folders you put together for somebody. They get a link to a page with its name, your message, what is inside, and one download. They can't browse your vault, pick single files or see anything outside the gift.
+A gift is a set of files and folders you put together for one person or several. They get a link to a page with its title, your message, what is inside, and one download. They can't browse your vault, pick single files or see anything outside the gift. For a single file or folder without a message, a [share link](/sharing) is quicker.
 
 Nothing is copied: the download is put together from your vault while it is sent. That makes gifts a good way to send a lot, such as a few hundred gigabytes of home videos.
 
@@ -25,7 +25,7 @@ Open **Gifts › New gift** and tick files and folders anywhere in the vault. A 
 
 ### Wrap it up
 
-Give it a name, say whom it is for and from, and add a message. Choose how long it stays active, and whether the person has to confirm their email address first.
+Say who can open it: anyone with the link, or only the people whose email addresses you list. Give it a title, and if you like a name on it, whom it is from and a message. Choose how long it stays active.
 
 ### Send the link
 
@@ -69,12 +69,14 @@ A gift holds files of one vault, up to 50,000 files and folders. To pack somethi
 
 ## Who can open it
 
-Anyone with the link, unless you turn on **Confirm by email**. Then only the addresses you list can open it: a visitor enters their address and gets a 6-digit code. Until they enter it, the page says nothing about the gift. An address that isn't on the list gets the same reply and no email.
+**Anyone with the link**, or **Only people I name**. If you name people, only the addresses you list can open it: a visitor enters their address and gets a 6-digit code. Until they enter it, the page says nothing about the gift. An address that isn't on the list gets the same reply and no email.
 
-This needs [operator email](/admin/operator-emails). Without it you can still send gifts, and the option says why it's unavailable.
+List as many people as you like, one by one or pasted all at once. They all get the same link, and each confirms their own address. **Name on the gift** is only printed on it, as in “For Alex”, and changes nothing about who can open it.
+
+Naming people needs [operator email](/admin/operator-emails). Without it you can still send gifts, and the option says why it's unavailable.
 
 :::callout[A link is a key]{variant="warning"}
-Without **Confirm by email**, everyone the link is passed on to can download the files until the gift ends.
+If you don't name people, everyone the link is passed on to can download the files until the gift ends.
 :::
 
 ## If nobody can reach your server

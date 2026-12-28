@@ -235,7 +235,7 @@ test.describe.serial('console', () => {
     const browseUrl = ((await page.locator('code').first().textContent()) ?? '').trim()
     expect(browseUrl).toMatch(/\/share#vhs_/)
     await page.getByRole('button', { name: 'Create another' }).click()
-    await page.getByRole('radio', { name: /upload dropbox/i }).click()
+    await page.getByRole('radio', { name: 'Let people upload' }).click()
     await page.getByRole('button', { name: 'Create link' }).click()
     const dropUrl = ((await page.locator('code').first().textContent()) ?? '').trim()
     await page.keyboard.press('Escape')

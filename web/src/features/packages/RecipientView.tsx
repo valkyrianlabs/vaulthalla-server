@@ -117,7 +117,7 @@ export const EmailGateCard = ({
       <h1 className="text-xl font-semibold tracking-tight text-fg">{gate.step === 'email' ? `Someone sent you a ${NAME.one}` : 'Check your email'}</h1>
       <p className="mx-auto mt-2 max-w-sm text-sm text-pretty text-fg-subtle">
         {gate.step === 'email' ?
-          'It is meant for you alone. Enter the address it was sent to and we’ll email you a code to open it.'
+          'It opens only for the people its sender listed. Enter the email address you are listed with, and we’ll send you a code.'
         : `If ${gate.email} is on the list, a code is on its way. It works for a few minutes.`}
       </p>
     </div>

@@ -35,6 +35,8 @@ struct Unauthorized final : std::runtime_error { using std::runtime_error::runti
 struct Forbidden final : std::runtime_error { using std::runtime_error::runtime_error; };     // 403
 struct NotFound final : std::runtime_error { using std::runtime_error::runtime_error; };      // 404
 struct LinkUnavailable final : std::runtime_error { using std::runtime_error::runtime_error; };  // 404, direct links
+// A link that opens, but on its page: it asks for a confirmed address, or has something else to offer than a download.
+struct OpensOnItsPage final : std::runtime_error { using std::runtime_error::runtime_error; };   // 303, direct links
 struct TooManyRequests final : std::runtime_error { using std::runtime_error::runtime_error; };  // 429
 struct BadRequest final : std::runtime_error { using std::runtime_error::runtime_error; };    // 400
 
@@ -98,10 +100,12 @@ private:
 // device principal in scope.
 [[nodiscard]] Caller authenticate(const Request& req, const Params& params);
 
-// The caller behind a direct download link (GET /download/link?t=<public share token>): no cookie, a share session
-// opened for the link and reused for the same client, so resumed and parallel requests stay one logical download.
-// Every refusal is LinkUnavailable (unknown, expired, revoked, email-verified, sharing off): one answer, no oracle.
-[[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& publicToken);
+// The caller behind a direct download link (GET /download/link?t=<token>), without a cookie. The token is the link's
+// public one: a share session is opened for it and reused for the same client, so resumed and parallel requests stay one
+// logical download. For an email-validated link it is the session of somebody who confirmed their address on its page.
+// Every refusal is LinkUnavailable (unknown, expired, revoked, sharing off): one answer, no oracle. A link that is open but
+// can't be downloaded like that is OpensOnItsPage, which its page tells whoever has it anyway.
+[[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& token);
 
 // Who is asking for a link, as this node's own proxy names them.
 [[nodiscard]] std::string visitorAddress(const Request& req);
