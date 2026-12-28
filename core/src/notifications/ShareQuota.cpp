@@ -59,11 +59,11 @@ void tell(const std::string& kind, nlohmann::json data, const std::string& title
     const auto& cfg = config::Registry::get();
     if (!cfg.operator_emails.enabled || !cfg.email.enabled) return;
     email::templates::AccountSecurityEmailContext ctx{.instance = instance(), .title = title, .summary = summary, .severity = "warning",
-                                                      .occurredAt = static_cast<std::uint64_t>(std::time(nullptr)), .advice = advice,
+                                                      .occurredAt = static_cast<std::uint64_t>(std::time(nullptr)), .facts = {}, .advice = advice,
                                                       .baseUrl = share::address::console()};
     ctx.heading = "Vaulthalla share links";
     if (!OperatorNotificationBus::instance().enqueue({.eventKey = "share.quota." + kind, .eventType = "sharing", .severity = ctx.severity,
-                                                      .recipientGroup = "alerts", .fingerprint = "share-quota:" + kind,
+                                                      .recipientGroup = "alerts", .explicitRecipients = {}, .fingerprint = "share-quota:" + kind,
                                                       .rendered = email::templates::renderAccountSecurityEmail(ctx),
                                                       .tags = {{"event_type", "sharing"}, {"severity", ctx.severity}}}))
         log::Registry::runtime()->warn("[ShareQuota] An email ('{}') was dropped: the queue is full", title);
