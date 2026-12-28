@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { NOW, scriptWs, type Frame } from './helpers/scriptedWs'
 import { VPS, atVps, servers, standing, thisServer, vps } from './helpers/through'
 
@@ -6,11 +6,12 @@ import { VPS, atVps, servers, standing, thisServer, vps } from './helpers/throug
 // answers. Needs no daemon (VAULTHALLA_E2E_OFFLINE=1). VAULTHALLA_E2E_SHOTS=<directory> saves the screens there at desktop and phone
 // width.
 
-const show = async (page: Page, name: string, of?: string) => {
+const show = async (page: Page, name: string, of?: string, see?: Locator) => {
   const dir = process.env.VAULTHALLA_E2E_SHOTS
   if (!dir) return
   for (const [size, width] of [['desktop', 1280], ['phone', 390]] as const) {
     await page.setViewportSize({ width, height: 900 })
+    await see?.scrollIntoViewIfNeeded()
     await (of ? page.locator(of) : page).screenshot({ path: `${dir}/proxy-mirror-${name}-${size}.png` })
   }
   await page.setViewportSize({ width: 1280, height: 900 })
@@ -54,9 +55,8 @@ test('Share through, in the dialog of a link', async ({ page }) => {
       el.size = 7
       el.style.height = 'auto'
     })
-    await menu.scrollIntoViewIfNeeded()
   }
-  await show(page, 'dropdown')
+  await show(page, 'dropdown', undefined, menu)
 })
 
 test('the switches of a pair, and the question at the other end', async ({ page }) => {
