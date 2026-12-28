@@ -685,6 +685,7 @@ void Handler::registerShareManagementHandlers(const std::shared_ptr<Router>& r) 
     r->registerPayload("share.link.update", &handler::share::Links::update);
     r->registerPayload("share.link.revoke", &handler::share::Links::revoke);
     r->registerPayload("share.link.rotate_token", &handler::share::Links::rotateToken);
+    r->registerHandler("share.address.check", &handler::PeerPackages::checkAddress);
 }
 
 void Handler::registerPackageHandlers(const std::shared_ptr<Router>& r) {

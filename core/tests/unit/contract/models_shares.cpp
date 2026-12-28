@@ -11,6 +11,7 @@
 #include "protocols/ws/handler/share/Sessions.hpp"
 #include "protocols/ws/handler/share/Upload.hpp"
 #include "share/Link.hpp"
+#include "share/Packages.hpp"
 #include "share/Principal.hpp"
 
 namespace vh::test_contract_models_shares {
@@ -81,7 +82,8 @@ void checkShareModels(Checker& c) {
 
     const auto full = links::fullShareLink();
     const auto bare = links::bareShareLink();
-    c.check(Links::managementJson(full), "ShareLink", "share.link.get (every optional member set)");
+    const share::packages::Front front{.node_id = "a-node", .name = "front", .url = "https://files.example.com"};
+    c.check(Links::managementJson(full, &front, true), "ShareLink", "share.link.get (every optional member set)");
     c.check(Links::managementJson(bare), "ShareLink", "share.link.get (defaults)");
     c.check(Sessions::publicLinkJson(full, 17u), "SharePublicLink", "share.session.open (ready)");
     c.check(Sessions::publicLinkJson(bare, std::nullopt), "SharePublicLink", "share.session.open (email_required)");

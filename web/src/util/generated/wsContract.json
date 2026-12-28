@@ -19723,6 +19723,48 @@
           ]
         },
         {
+          "description": "The linked server whose address it has; null: this server's own.",
+          "fields": [
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "null: it doesn't hand it out at the moment.",
+              "name": "url",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "via",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "true: its maker may not send files of the vault through a linked server any more, so it doesn't open.",
+          "name": "via_denied",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
           "description": "The link's free-form JSON metadata (the creator's; {} when none or unparsable).",
           "name": "metadata",
           "required": true,
@@ -19907,6 +19949,15 @@
           "required": true,
           "types": [
             "boolean"
+          ]
+        },
+        {
+          "description": "https://host[:port] where other people reach this server: the address of its links. null: links have the address their maker uses. Absent from older clients' settings updates: unchanged.",
+          "name": "public_url",
+          "required": false,
+          "types": [
+            "string",
+            "null"
           ]
         }
       ],
@@ -35729,7 +35780,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "eb5e28169f26ea9ccaac34c173b8dfc905d3edc04721e203d52e7012ff32311b",
+  "models_hash": "ec4f9689b49d24a448253dced6b60b90a1f8eb072354b9de0c8dc61c51258382",
   "protocol": {
     "min": 1,
     "version": 1
@@ -52844,6 +52895,15 @@
           "required": true,
           "types": [
             "object"
+          ]
+        },
+        {
+          "description": "https://host[:port] of the web console: email.base_url, else the first https address passkeys are used at (auth.webauthn.origins), else sharing.public_url. null: none is set, or nobody is signed in on this connection.",
+          "name": "console_url",
+          "required": true,
+          "types": [
+            "string",
+            "null"
           ]
         }
       ],
@@ -71240,7 +71300,7 @@
           "description": "null while it is a draft or its server is away, and for anybody but its sender.",
           "fields": [
             {
-              "description": "https://… of the linked server that hands it out; null: this server's own address.",
+              "description": "https://… of the linked server that hands it out, else this server's sharing.public_url; null: this server has no public address, so it is whatever the client is using.",
               "name": "origin",
               "required": true,
               "types": [
@@ -71609,7 +71669,7 @@
       ],
       "response": [
         {
-          "description": "https://… of the linked server that hands it out; null: this server's own address.",
+          "description": "https://… of the linked server that hands it out, else this server's sharing.public_url; null: this server has no public address, so it is whatever the client is using.",
           "name": "origin",
           "required": true,
           "types": [
@@ -71677,7 +71737,7 @@
       ],
       "response": [
         {
-          "description": "https://… of the linked server that hands it out; null: this server's own address.",
+          "description": "https://… of the linked server that hands it out, else this server's sharing.public_url; null: this server has no public address, so it is whatever the client is using.",
           "name": "origin",
           "required": true,
           "types": [
@@ -71792,6 +71852,15 @@
           ]
         },
         {
+          "description": "This server's own public address (sharing.public_url).",
+          "name": "origin",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "description": "Linked servers a package can be given to: switched on on both (peer.packages.set).",
           "fields": [
             {
@@ -71814,6 +71883,14 @@
               "types": [
                 "string",
                 "null"
+              ]
+            },
+            {
+              "description": "Share links that are just a download too (share.link.create via).",
+              "name": "share_links",
+              "required": true,
+              "types": [
+                "boolean"
               ]
             }
           ],
@@ -71935,6 +72012,18 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "What the token opens: a share link that is just a download, shown as a package of one thing. Absent: a package.",
+          "enum": [
+            "share_link"
+          ],
+          "name": "kind",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
@@ -72048,6 +72137,18 @@
           "types": [
             "string"
           ]
+        },
+        {
+          "description": "What the token opens: a share link that is just a download, shown as a package of one thing. Absent: a package.",
+          "enum": [
+            "share_link"
+          ],
+          "name": "kind",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
         }
       ],
       "refusal_codes": [
@@ -72130,6 +72231,18 @@
           "required": false,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "What the token opens: a share link that is just a download, shown as a package of one thing. Absent: a package.",
+          "enum": [
+            "share_link"
+          ],
+          "name": "kind",
+          "required": false,
+          "types": [
+            "string",
+            "null"
           ]
         }
       ],
@@ -72426,7 +72539,7 @@
           "description": "null while it is a draft or its server is away, and for anybody but its sender.",
           "fields": [
             {
-              "description": "https://… of the linked server that hands it out; null: this server's own address.",
+              "description": "https://… of the linked server that hands it out, else this server's sharing.public_url; null: this server has no public address, so it is whatever the client is using.",
               "name": "origin",
               "required": true,
               "types": [
@@ -82815,6 +82928,17 @@
           ]
         },
         {
+          "description": "What the token opens: a share link that is just a download, asked only of a server whose peer.hello names the feature share_links. Absent: a package.",
+          "enum": [
+            "share_link"
+          ],
+          "name": "kind",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
           "description": "Who came to the sender, in its words: for limits and the audit trail.",
           "fields": [
             {
@@ -82859,7 +82983,7 @@
         {
           "fields": [
             {
-              "description": "200, 206, 304, 404, 409 (archived), 412, 416, 429 or 503.",
+              "description": "200, 206, 303 (a share link whose page asks for an address first), 304, 404, 409 (archived), 412, 416, 429 or 503.",
               "minimum": 0,
               "name": "status",
               "required": true,
@@ -83043,6 +83167,17 @@
         },
         {
           "name": "code",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What the token opens: a share link that is just a download, asked only of a server whose peer.hello names the feature share_links. Absent: a package.",
+          "enum": [
+            "share_link"
+          ],
+          "name": "kind",
           "required": false,
           "types": [
             "string"
@@ -96112,6 +96247,80 @@
       "variants": []
     },
     {
+      "auth": "human",
+      "client_timeout_ms": 30000,
+      "command": "share.address.check",
+      "confirmations": [],
+      "description": "Whether links open at their address: this server asks it over the internet for a number only it can answer. For share links and packages alike. An answer holds for half a minute.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The node id of a linked server (package.options servers); null: this server's own address.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "unauthorized",
+        "conflict",
+        "package_server_away"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "unauthorized",
+        "conflict",
+        "package_server_away"
+      ],
+      "response": [
+        {
+          "description": "opens: it leads here, over a public address. opens_inside: it does, but from here that is a private address, so outside is another matter. no_address: none is set (sharing.public_url). no_name: the name isn't known. no_answer: nothing answers, which many home routers do to their own address. certificate: browsers warn. elsewhere: something else answers. away: the linked server doesn't reach this one now.",
+          "enum": [
+            "opens",
+            "opens_inside",
+            "no_address",
+            "no_name",
+            "no_answer",
+            "certificate",
+            "elsewhere",
+            "away"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "origin",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "For whoever is about to send a link.",
+          "name": "message",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
       "auth": "share",
       "client_timeout_ms": 15000,
       "command": "share.download.cancel",
@@ -97039,6 +97248,15 @@
           ]
         },
         {
+          "description": "The node id of a linked server whose address the link has (package.options servers with share_links). Only for link_type download. null: this server's own.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "description": "The vault role every share session gets.",
           "fields": [
             {
@@ -97398,7 +97616,9 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
@@ -97406,7 +97626,9 @@
         "not_found",
         "conflict",
         "unauthorized",
-        "identity_check_shares_not_allowed"
+        "identity_check_shares_not_allowed",
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -97425,7 +97647,16 @@
           ]
         },
         {
-          "description": "The address to send, behind the server's: /download/link?t=<token> for a public download (it starts at once), else the link's page, /share#<token>. Returned once, like the token.",
+          "description": "https://… the link opens at: the linked server's that hands it out, else this server's sharing.public_url. null: this server has no public address, so it is whatever the client is using.",
+          "name": "origin",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The address to send, behind `origin`: /download/link?t=<token> for a public download (it starts at once), else the link's page, /share#<token>. At a linked server it names this one (&via=<node id>, .<node id>). Returned once, like the token.",
           "name": "url_path",
           "required": true,
           "types": [
@@ -97719,13 +97950,17 @@
         "denied",
         "not_found",
         "invalid",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
         "not_found",
         "invalid",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -97744,7 +97979,16 @@
           ]
         },
         {
-          "description": "The address to send, behind the server's: /download/link?t=<token> for a public download (it starts at once), else the link's page, /share#<token>. Returned once, like the token.",
+          "description": "https://… the link opens at: the linked server's that hands it out, else this server's sharing.public_url. null: this server has no public address, so it is whatever the client is using.",
+          "name": "origin",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "The address to send, behind `origin`: /download/link?t=<token> for a public download (it starts at once), else the link's page, /share#<token>. At a linked server it names this one (&via=<node id>, .<node id>). Returned once, like the token.",
           "name": "url_path",
           "required": true,
           "types": [
@@ -98031,6 +98275,15 @@
           "types": [
             "object",
             "string"
+          ]
+        },
+        {
+          "description": "The node id of a linked server whose address the link has (package.options servers with share_links). Only for link_type download. null: this server's own.",
+          "name": "via",
+          "required": false,
+          "types": [
+            "string",
+            "null"
           ]
         },
         {
@@ -98391,13 +98644,17 @@
         "denied",
         "not_found",
         "invalid",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "refusal_kinds": [
         "denied",
         "not_found",
         "invalid",
-        "unauthorized"
+        "unauthorized",
+        "package_server_unavailable",
+        "package_server_denied"
       ],
       "response": [
         {
@@ -112624,5 +112881,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "0bccab00bd1502fed9f18d3297391ec8810f93161310eeba3b942484c0896ab1"
+  "ws_hash": "f68e84afdf61629b84f1c86c178223cee4f8d8ed356620c46f3b2aaf514bf8d8"
 }

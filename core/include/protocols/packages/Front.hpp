@@ -57,6 +57,7 @@ struct Refused final : std::runtime_error {
 // A visitor wants a package of the linked server `server` (its node id). `token` is whatever the page or the link gave them.
 struct Wanted {
     std::string token{};
+    bool share_link{false};  // a share link that is just a download, not a package
     bool head{false};
     std::string range{}, if_range{}, if_match{}, if_none_match{};
     Visitor visitor{};

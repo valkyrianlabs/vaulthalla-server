@@ -34,7 +34,7 @@ export const ShareDialog = ({ vaultId, target, onGift, onClose }: { vaultId: num
             {made ? (
               <div className="space-y-4">
                 <IdentityWarnings warnings={made.warnings} />
-                <OneTimeUrl url={made.url} sees={made.sees} />
+                <OneTimeUrl url={made.url} sees={made.sees} via={made.via} />
                 <div className="flex justify-end gap-2">
                   <Button variant="ghost" onClick={() => setMade(null)}>
                     Create another

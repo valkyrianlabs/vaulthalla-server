@@ -79,6 +79,80 @@ Both integrations generate the same routes:
 
 The proxy passes the original `Host` and sets `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Real-IP`.
 
+### Let Only Links Through
+
+You may want people to open the links you send, and nobody outside to reach your sign-in page. Put a proxy of your own in front that
+passes on these paths, and answer everything else with 404:
+
+::docs-table[Paths that links need]{kind="generic"}
+| Path | Goes to | For |
+| --- | --- | --- |
+| `/share`, `/gift` | Web console (`127.0.0.1:36968`) | The pages behind links and gifts. |
+| `/_next/` | Web console | Their scripts, styles and pictures. |
+| `/ws/share` | WebSocket server (`127.0.0.1:36969`) | What these pages ask. Not `/ws`: that is the console's. |
+| `/download/link`, `/download/package` | HTTP server (`127.0.0.1:36970`) | Links that just download, and gifts. |
+| `/download`, `/preview` | HTTP server | Only for links that let people browse. |
+| `/upload` | HTTP server | Only for links that let people upload. |
+
+- **Pass on only the visitor's cookie, `share_refresh`.** The console's own cookie then can't be used from outside, even in a browser
+  that is signed in.
+- **Don't log query strings.** The token of a download link is in one, and whoever reads it can use the link. Don't log `Referer`
+  either.
+- **Don't buffer `/download`, and give it time.** A file that is only in a bucket is fetched before its first byte is sent.
+- Set `X-Real-IP` to the visitor's address. Limits on tries count by it.
+
+With nginx:
+
+```nginx
+map $request_uri $links_log_uri {
+    ~^(?<links_path>[^?]*)\?  "$links_path?[redacted]";
+    default                   $request_uri;
+}
+log_format links '$remote_addr [$time_local] "$request_method $links_log_uri" $status $body_bytes_sent';
+
+server {
+    listen 443 ssl;
+    server_name files.example.com;
+    # ssl_certificate and ssl_certificate_key of your certificate
+    access_log /var/log/nginx/links.log links;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Cookie "share_refresh=$cookie_share_refresh";
+
+    location = /share  { proxy_pass http://127.0.0.1:36968; }
+    location = /gift   { proxy_pass http://127.0.0.1:36968; }
+    location /_next/   { proxy_pass http://127.0.0.1:36968; }
+
+    location = /ws/share {
+        proxy_pass http://127.0.0.1:36969;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Cookie "share_refresh=$cookie_share_refresh";
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    # /download/link and /download/package; without the two names, links that let people browse work too.
+    location ~ ^/download/(link|package)$ {
+        proxy_pass http://127.0.0.1:36970;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
+
+    location / { return 404; }
+}
+```
+
+Then set the address as the server's [public address](/sharing#where-links-open), so that every link starts with it.
+
+### Vaulthalla Desktop
+
 Vaulthalla Desktop isn't routed through the proxy at all. It connects to the device listener directly, or through a layer-4 TLS passthrough on port 443 ([nginx](/https/nginx#share-port-443-with-vaulthalla-desktop)).
 
 ## Cloudflare In Front Of The Console

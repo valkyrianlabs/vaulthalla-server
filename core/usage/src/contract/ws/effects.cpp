@@ -409,6 +409,7 @@ std::vector<WsEffect> effectTable() {
         {"setup.guide.recommended", "write"},
         {"setup.guide.state", "read"},
         {"setup.guide.update", "write"},
+        {"share.address.check", "read"},
         {"share.download.cancel", "read"},
         {"share.download.chunk", "read"},
         {"share.download.start", "read"},

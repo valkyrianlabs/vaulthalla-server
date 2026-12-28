@@ -36,8 +36,14 @@ WsField directUrlPath() {
 
 // The one to send. The two others are the same link in other forms, for clients that offer them.
 WsField shareUrlPath() {
-    return str("url_path").desc("The address to send, behind the server's: /download/link?t=<token> for a public download "
-                                "(it starts at once), else the link's page, /share#<token>. Returned once, like the token.");
+    return str("url_path").desc("The address to send, behind `origin`: /download/link?t=<token> for a public download "
+                                "(it starts at once), else the link's page, /share#<token>. At a linked server it names this one "
+                                "(&via=<node id>, .<node id>). Returned once, like the token.");
+}
+
+WsField shareOrigin() {
+    return str("origin").nullable().desc("https://… the link opens at: the linked server's that hands it out, else this server's "
+                                         "sharing.public_url. null: this server has no public address, so it is whatever the client is using.");
 }
 
 WsField shareLinkId() { return str("id").gen(gen::ref("share", {"id"})).desc("Share link id."); }
@@ -45,6 +51,12 @@ WsField shareLinkId() { return str("id").gen(gen::ref("share", {"id"})).desc("Sh
 // Typed refusals (data.code): share::Manager and the handler refuse with ops::Denied (no permission, sharing off),
 // ops::NotFound (no such link) and ops::Invalid (malformed request).
 std::vector<std::string> shareLinkRefusals() { return {"denied", "not_found", "invalid", "unauthorized"}; }
+
+// A link that opens at a linked server: it doesn't hand this one's out now, or its maker may not send files that way.
+std::vector<std::string> shareServerRefusals(std::vector<std::string> codes) {
+    codes.insert(codes.end(), {"package_server_unavailable", "package_server_denied"});
+    return codes;
+}
 
 const std::vector<std::string>& shareLinkOps() {
     static const std::vector<std::string> ops = {"metadata", "list", "preview", "download", "upload", "mkdir",
@@ -88,6 +100,8 @@ std::vector<WsField> shareLinkMutableFields() {
                 .alternatives({alt({"object"}).desc("Free-form JSON metadata, stored as given."),
                                alt({"string"}).desc("JSON text, stored as-is (text that does not parse reads back as {}).")})
                 .desc("The link's free-form metadata; ShareLink.metadata returns it parsed."),
+            str("via").opt().nullable().desc("The node id of a linked server whose address the link has (package.options servers with "
+                                             "share_links). Only for link_type download. null: this server's own."),
             object("public_role_assignment", "", shareRoleAssignmentFields()).opt().nullable().desc(
                 "The vault role every share session gets."),
             objectArray("recipient_role_assignments", "",
@@ -118,14 +132,14 @@ std::vector<WsCommandUsage> shareCommands() {
         .command = "share.link.create",
         .description = "Create a share link on a file or directory. The public token is returned once.",
         .payload = std::move(createPayload),
-        .response = {shareLinkObject(), str("public_token"), shareUrlPath(), str("public_url_path"), directUrlPath(),
+        .response = {shareLinkObject(), str("public_token"), shareOrigin(), shareUrlPath(), str("public_url_path"), directUrlPath(),
                      strArray("warnings").opt().desc(
                          "A vault that needs an identity check and allows share links (design/core/identity-gates.md): "
                          "\"Share links bypass the identity check and are not recommended for protected vaults.\"")},
         .refusal_codes = [] {
             auto codes = opsRefusals();
             codes.emplace_back("identity_check_shares_not_allowed");  // a protected vault that doesn't allow them
-            return codes;
+            return shareServerRefusals(std::move(codes));
         }(),
         .operation = "shares.create",
         .client_timeout = kDefaultTimeout,
@@ -172,7 +186,7 @@ std::vector<WsCommandUsage> shareCommands() {
                            "root_path, target_type, counters and timestamps are immutable (refused).",
             .payload = std::move(payload),
             .response = {shareLinkObject()},
-            .refusal_codes = shareLinkRefusals(),
+            .refusal_codes = shareServerRefusals(shareLinkRefusals()),
                 .client_timeout = kDefaultTimeout,
         });
     }
@@ -182,9 +196,26 @@ std::vector<WsCommandUsage> shareCommands() {
         .description = "Issue a new public token (returned once); the old URL and every session of the link stop "
                        "working.",
         .payload = {shareLinkId()},
-        .response = {shareLinkObject(), str("public_token"), shareUrlPath(), str("public_url_path"), directUrlPath()},
-        .refusal_codes = shareLinkRefusals(),
+        .response = {shareLinkObject(), str("public_token"), shareOrigin(), shareUrlPath(), str("public_url_path"), directUrlPath()},
+        .refusal_codes = shareServerRefusals(shareLinkRefusals()),
         .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "share.address.check",
+        .description = "Whether links open at their address: this server asks it over the internet for a number only it can answer. "
+                       "For share links and packages alike. An answer holds for half a minute.",
+        .payload = {str("via").opt().nullable().desc("The node id of a linked server (package.options servers); null: this server's own "
+                                                     "address.")},
+        .response = {str("state").oneOf({"opens", "opens_inside", "no_address", "no_name", "no_answer", "certificate", "elsewhere", "away"})
+                         .desc("opens: it leads here, over a public address. opens_inside: it does, but from here that is a private "
+                               "address, so outside is another matter. no_address: none is set (sharing.public_url). no_name: the "
+                               "name isn't known. no_answer: nothing answers, which many home routers do to their own address. "
+                               "certificate: browsers warn. elsewhere: something else answers. away: the linked server doesn't "
+                               "reach this one now."),
+                     str("origin").nullable(), str("message").desc("For whoever is about to send a link.")},
+        .refusal_codes = {"denied", "invalid", "unauthorized", "conflict", "package_server_away"},
+        .client_timeout = std::chrono::seconds(30),
     });
 
     out.push_back({
@@ -233,7 +264,10 @@ std::vector<WsCommandUsage> metaCommands() {
                          .desc("version: what this session speaks from now on; min/max: the daemon's range."),
                      strArray("capabilities").desc("Capability names, sorted (vh_usage --json `capabilities`)."),
                      strArray("commands").desc("Every ws command this daemon registers, sorted."),
-                     contractIdentity("contract").desc("What meta.contract.get answers.")},
+                     contractIdentity("contract").desc("What meta.contract.get answers."),
+                     str("console_url").nullable().desc("https://host[:port] of the web console: email.base_url, else the first https address "
+                                                        "passkeys are used at (auth.webauthn.origins), else sharing.public_url. null: none "
+                                                        "is set, or nobody is signed in on this connection.")},
         .refusal_codes = {"invalid", "protocol_unsupported"},
         .client_timeout = kDefaultTimeout,
     }, {

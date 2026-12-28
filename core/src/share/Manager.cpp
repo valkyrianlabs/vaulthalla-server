@@ -1148,7 +1148,6 @@ ConfirmEmailChallengeResult Manager::confirmEmailChallenge(ConfirmEmailChallenge
     auto loadedChallenge = store_->getEmailChallenge(request.challenge_id);
     if (!loadedChallenge) throw ops::NotFound("Share email challenge not found");
 
-    if (request.session_id.empty() && request.kind == LinkKind::Share) throw std::invalid_argument("Share session id is required");
     if (request.session_token.empty()) throw std::invalid_argument("Share session token is required");
 
     auto loadedSession = sessionFromToken(*store_, request.session_token, now(options_));

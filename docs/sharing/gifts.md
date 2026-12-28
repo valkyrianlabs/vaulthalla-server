@@ -81,7 +81,7 @@ If you don't name people, everyone the link is passed on to can download the fil
 
 ## If nobody can reach your server
 
-A gift's link normally has your server's own address, so whoever gets it has to be able to reach your server. If yours is at home behind a router, a [linked server with a public address](/mirroring/gifts-through-a-server) can hand out your gifts. Choose it under **Link opens at** when you wrap one up. The files stay on your server and are sent while they are downloaded. You need a [permission of its own](/mirroring/gifts-through-a-server#who-may-send-through-it) for this, because whoever runs the other server could read what passes through it.
+A gift's link normally has your server's own [public address](/sharing#where-links-open), so whoever gets it has to be able to reach your server. If yours is at home behind a router, a [linked server with a public address](/mirroring/gifts-through-a-server) can hand out your gifts. It is already chosen under **Link opens at** when your server has no public address. Next to the link, the server says whether it opens there. The files stay on your server and are sent while they are downloaded. You need a [permission of its own](/mirroring/gifts-through-a-server#who-may-send-through-it) for this, because whoever runs the other server could read what passes through it.
 
 ## Pause, extend, end
 

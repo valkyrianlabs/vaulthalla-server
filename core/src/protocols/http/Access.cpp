@@ -22,6 +22,7 @@
 #include "rbac/resolver/Vault.hpp"
 #include "runtime/Deps.hpp"
 #include "share/Manager.hpp"
+#include "share/Packages.hpp"
 #include "share/Principal.hpp"
 #include "share/RateLimiter.hpp"
 #include "share/Session.hpp"
@@ -478,12 +479,24 @@ struct Visitor {
     return caller;
 }
 
+// At a linked server, a link that was given to that one.
+template <typename Which>
+void requireGivenTo(const Which& link, const std::optional<std::string>& front) {
+    try {
+        share::packages::requireFront(link, front);
+    } catch (const ops::Refused& e) {
+        throw LinkUnavailable(e.what());
+    }
+}
+
 // Checked on every request, before anything is written: a revoked, expired or rotated link stops at once, and a wrong
 // token costs no session row and no audit row.
-[[nodiscard]] Caller openLink(const Visitor& visitor, const std::string& publicToken, const share::LinkKind kind) {
+[[nodiscard]] Caller openLink(const Visitor& visitor, const std::string& publicToken, const share::LinkKind kind,
+                              const std::optional<std::string>& front = std::nullopt) {
     try {
         const auto link = visitor.manager->resolvePublicLink(publicToken, kind);
         if (!link || (kind == share::LinkKind::Package && link->requiresEmail())) throw LinkUnavailable("not a direct download link");
+        if (kind == share::LinkKind::Share) requireGivenTo(*link, front);
         if (kind == share::LinkKind::Share && !link->allowsDirectDownload()) throw OpensOnItsPage("not a direct download link");
         const auto direct = directSession(*visitor.manager, publicToken, visitor.address, visitor.userAgent, kind);
         return shareCaller(visitor, direct.id, direct.token, direct.client);
@@ -512,12 +525,13 @@ struct Visitor {
 
 }
 
-Caller authenticateDirectLink(const Request& req, const std::string& token) {
+Caller authenticateDirectLink(const Request& req, const std::string& token, const std::optional<std::string>& front) {
     const auto visitor = visitorOf(req);
-    if (!isSessionToken(token)) return openLink(visitor, token, share::LinkKind::Share);
+    if (!isSessionToken(token)) return openLink(visitor, token, share::LinkKind::Share, front);
     auto [caller, principal] = confirmedVisitor(visitor, token);
     if (principal->grant.target_type == share::TargetType::Package || !principal->email_verified)
         throw LinkUnavailable("not the session of a share link's confirmed visitor");
+    requireGivenTo(principal->share_id, front);
     return std::move(caller);
 }
 

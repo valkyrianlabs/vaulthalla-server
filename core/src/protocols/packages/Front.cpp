@@ -425,7 +425,7 @@ constexpr std::array kKnownRefusals{
 
 // The package as home describes it: exactly the members the page has a place for, and a download address that is this
 // server's own. Throws on anything else.
-[[nodiscard]] json packageFrom(const json& j, const std::string& server, const std::string& token) {
+[[nodiscard]] json packageFrom(const json& j, const std::string& server, const std::string& token, const bool shareLink) {
     auto items = json::array();
     const auto& given = j.at("items");
     if (!given.is_array()) throw std::runtime_error("no items");
@@ -441,7 +441,8 @@ constexpr std::array kKnownRefusals{
             {"message", line(j, "message", 16 * 1024)}, {"until", ends ? json(line(j, "until", 64)) : json(nullptr)},
             {"items", std::move(items)}, {"files", count(j, "files")}, {"size_bytes", count(j, "size_bytes")},
             {"filename", line(j, "filename", 1024)},
-            {"download_path", "/download/package?via=" + queryEscape(server) + "&t=" + queryEscape(token)}};
+            {"download_path", std::string(shareLink ? "/download/link" : "/download/package") + "?via=" + queryEscape(server) + "&t=" +
+                                  queryEscape(token)}};
 }
 
 }
@@ -458,14 +459,14 @@ Answer fetch(const std::string& server, const Wanted& wanted) {
     // Waited for before home is asked: its connection may be here before its answer.
     detail::Expected expected{.request = detail::lane::newRequest(), .passage = std::make_shared<detail::Passage>(row->id)};
     if (!wanted.head) detail::desk().expect(expected.request, expected.passage);
-    const auto reply = detail::send(row->id, detail::lane::kFetch,
-                                    {{"request", expected.request}, {"method", wanted.head ? "HEAD" : "GET"},
-                                     {"token", detail::plain(wanted.token, 256)}, {"range", detail::plain(wanted.range, 256)},
-                                     {"if_range", detail::plain(wanted.if_range, 256)},
-                                     {"if_match", detail::plain(wanted.if_match, 256)},
-                                     {"if_none_match", detail::plain(wanted.if_none_match, 256)},
-                                     {"visitor", detail::visitorJson(wanted.visitor)}},
-                                    kSilence);  // cut short when the link goes down
+    detail::json question{{"request", expected.request}, {"method", wanted.head ? "HEAD" : "GET"},
+                          {"token", detail::plain(wanted.token, 256)}, {"range", detail::plain(wanted.range, 256)},
+                          {"if_range", detail::plain(wanted.if_range, 256)},
+                          {"if_match", detail::plain(wanted.if_match, 256)},
+                          {"if_none_match", detail::plain(wanted.if_none_match, 256)},
+                          {"visitor", detail::visitorJson(wanted.visitor)}};
+    if (wanted.share_link) question["kind"] = detail::lane::kShareLink;
+    const auto reply = detail::send(row->id, detail::lane::kFetch, std::move(question), kSilence);  // cut short when the link goes down
     if (!reply) detail::away();
     if (!reply->ok) {
         if (reply->code == detail::lane::kUnavailable) throw Refused(Trouble::Unavailable, "the linked server refused");
@@ -493,6 +494,10 @@ nlohmann::json ask(const std::string& server, const std::string_view step, const
     if (!row) throw ops::Refused(std::string(detail::lane::kUnavailable), std::string(detail::kKnownRefusals[0].text));
     auto question = detail::question(step, payload);
     question["visitor"] = detail::visitorJson(visitor);
+    const auto kind = payload.find("kind");
+    const bool shareLink = kind != payload.end() && !kind->is_null();
+    if (shareLink && *kind != detail::lane::kShareLink) throw ops::Invalid("kind is not valid");
+    if (shareLink) question["kind"] = detail::lane::kShareLink;
     const auto from = detail::countedAs(visitor.address);
     if (!detail::asks().check(from, detail::kAsks).allowed) throw ops::Conflict("Too many tries. Wait a minute, then try again.");
     if (!detail::desk().startPage(row->id, from)) throw ops::Conflict("Too many visitors at once. Try again in a moment.");
@@ -526,7 +531,7 @@ nlohmann::json ask(const std::string& server, const std::string_view step, const
         // the session that confirmed it. Home says which by the token it answers with: one of the two it was asked with.
         const auto used = detail::line(data, "download_token", 256);
         if (used != payload.value("token", "") && used != payload.value("session_token", "")) throw std::runtime_error("an unknown token");
-        return {{"status", status}, {"package", detail::packageFrom(data.at("package"), server, used)}};
+        return {{"status", status}, {"package", detail::packageFrom(data.at("package"), server, used, shareLink)}};
     } catch (const std::exception& e) {
         log::Registry::http()->warn("[Packages] Linked server {} gave an answer that isn't one ({})", row->id, e.what());
         throw unreachable();

@@ -1007,6 +1007,7 @@ export interface WebSocketCommandMap {
   'share.session.open': { payload: { public_token: string; session_token?: string }; response: ShareSessionOpenResponse }
 
   // Packages (design/sharing/packages.md; features/packages). The public three are the recipient's page, on `/ws/share`.
+  'share.address.check': WsContract['share.address.check']
   'package.options': WsContract['package.options']
   'package.list': WsContract['package.list']
   'package.get': WsContract['package.get']

@@ -105,7 +105,9 @@ private:
 // logical download. For an email-validated link it is the session of somebody who confirmed their address on its page.
 // Every refusal is LinkUnavailable (unknown, expired, revoked, sharing off): one answer, no oracle. A link that is open but
 // can't be downloaded like that is OpensOnItsPage, which its page tells whoever has it anyway.
-[[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& token);
+// `front`: the linked server the visitor came to, by node id; the link has to be given to it.
+[[nodiscard]] Caller authenticateDirectLink(const Request& req, const std::string& token,
+                                            const std::optional<std::string>& front = std::nullopt);
 
 // Who is asking for a link, as this node's own proxy names them.
 [[nodiscard]] std::string visitorAddress(const Request& req);

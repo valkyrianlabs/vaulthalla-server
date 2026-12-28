@@ -1,16 +1,16 @@
 # Packages handed out by a linked server
 
-How a package ([`packages.md`](packages.md)) of a server that accepts no connection from the internet (**home**) opens at the
-address of a linked one that does (**front**), and what each of them may see and do. The link between them is
+How a package ([`packages.md`](packages.md)), or a share link that is just a download ([`links.md`](links.md)), of a server that
+accepts no connection from the internet (**home**) opens at the address of a linked one that does (**front**), and what each of them may see and do. The link between them is
 [`../peers/link.md`](../peers/link.md).
 
 Code: `peer/PackageLane` (what they say to each other), `protocols/packages/Front` and `protocols/packages/Home` (the two ends),
-`protocols/ws/handler/PeerPackages.cpp`, `http::Session::handle_peer_package`, migration 208. Proof: `PackageDeliveryTest`,
-`PackageLane`, and `vhh drill packages` with two real daemons behind the packaged nginx site.
+`protocols/ws/handler/PeerPackages.cpp`, `http::Session::handle_peer_package`, migrations 208 and 218. Proof: `PackageDeliveryTest`,
+`ShareLinkDeliveryTest`, `PackageLane`, and `vhh drill packages` with two real daemons behind the packaged nginx site.
 
 ## Given
 
-- Only packages. No console, no sign-in, no API, no share link passes.
+- Only packages, and share links that are just a download. No console, no sign-in, no API passes, and no link to browse or upload.
 - Nothing of the content on front's disk, in its logs or caches. Bounded memory for each download; the slowest end sets the
   pace.
 - Off by default. A super admin switches it on on both servers, and it applies only to the packages whose sender chose it.
@@ -69,6 +69,24 @@ permission of its own on top: `vault.fs.files.share.through_server` and `vault.f
 `https://<front>/gift#<token>.<home's node id>`. The page is front's own. Everything behind `#` stays in the browser, which sends
 the two parts over `/ws/share` as `token` and `via`. The download is `/download/package?via=<node id>&t=<token>`: a path the
 packaged nginx site already streams without buffering or logging its query.
+
+## Share links
+
+A share link of the type `download` can be given to front as well (`share_link.via_node_id`, migration 218; `via` in
+`share.link.create` and `.update`), under every rule on this page: the switches, the permission, `via_denied`, `frontGuard`. It
+opens at `https://<front>/download/link?t=<token>&via=<node id>`, or, for people its sender names, at `/share#<token>.<node id>`,
+where the page asks for their address with the same three questions.
+
+Both messages carry `kind: "share_link"` then, and home answers with `http::handler::directLink` instead of `package`. A share link's
+key opens no package and the other way round. A front says that it knows them in `peer.hello` (feature `share_links`); one that is
+connected and doesn't is offered for packages only. A public link that was changed to ask for an address answers `303`, and front
+sends the visitor to its own `/share#<token>.<node id>`; home can't name another place.
+
+Links to browse and to upload stay with home. They need far more of it than one file's bytes (listings, previews, uploads with
+their own state), and each of those would be another thing that front can ask for.
+
+`share.address.check` goes the same way: home makes up a number, asks front's address for `/download/link?t=<number>&via=<itself>`,
+and gets back the answer only it knows (`share/Address.hpp`).
 
 ## A visitor's questions
 

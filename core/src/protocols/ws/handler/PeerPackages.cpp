@@ -10,6 +10,7 @@
 #include "protocols/ws/Envelope.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/core/handler_templates.hpp"
+#include "share/Address.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -29,7 +30,7 @@ struct Threads {
     std::string_view busy;  // the code of a refusal
     std::atomic<int> count{0};
 };
-Threads forServers{vh::peer::package_lane::kBusy}, forVisitors{"conflict"};
+Threads forServers{vh::peer::package_lane::kBusy}, forVisitors{"conflict"}, forAddresses{"conflict"};
 
 // Runs `work` on a thread of the link service, which joins them when it stops, and answers `msg` with what it returns or
 // refuses with. `work` gets the answer to send early, when it goes on after it.
@@ -103,6 +104,17 @@ void PeerPackages::fetch(nlohmann::json&& msg, const std::shared_ptr<Session>& s
                     [front = pp::linkedServer(session)](const nlohmann::json& payload, const pp::Answer& answer) {
                         protocols::packages::home::fetch(*front, payload, answer);
                     });
+}
+
+void PeerPackages::checkAddress(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
+    pp::answerLater(pp::forAddresses, "share.address.check", std::move(msg), session, [session](const nlohmann::json& payload, const pp::Answer& answer) {
+        if (!session || !session->user) throw ops::Denied("Links are made by people who are signed in");
+        const auto via = payload.is_object() ? payload.find("via") : payload.end();
+        const bool own = !payload.is_object() || via == payload.end() || via->is_null();
+        if (!own && !via->is_string()) throw ops::Invalid("via is a server's node id or null");
+        const auto check = share::address::check(own ? std::nullopt : std::make_optional(via->get<std::string>()));
+        answer({{"state", share::address::to_string(check.state)}, {"origin", check.origin}, {"message", check.message}});
+    });
 }
 
 Router::Handler PeerPackages::visitorCommand(const std::string& command, Router::RawPayloadHandler here) {

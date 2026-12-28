@@ -38,6 +38,27 @@ for an address, `/download/link` with its token answers `303` to its page: whoev
 they can confirm theirs. Unknown, expired, revoked and refused stay one answer, 404, so the redirect says nothing about links that
 don't open.
 
+## Where it opens
+
+An address has two parts: `origin` and `url_path`. The server says both. `origin` is, in this order (`share/Address.hpp`,
+`share::packages::address`):
+
+1. The linked server's that the link was given to ([`linked-delivery.md`](linked-delivery.md)). Only for "Just the download".
+2. `sharing.public_url`: where other people reach this server. One setting for every link and gift, whoever makes it and from where.
+3. Nothing. The client then uses the address it talks to the server at, and says that the link reaches no further.
+
+A new link starts at the first of these that people can reach: this server's own public address, else the linked server's, else here.
+What somebody chose last wins over both.
+
+**The check.** A setting can be wrong, a router or a certificate can stand in the way, and nobody notices until the person who got the
+link complains. So `share.address.check` asks the address, over the internet and as a stranger would: `HEAD /download/link?t=<a random
+number>`, good for one answer within half a minute. The right server answers with an `ETag` only it can know; a router's login page
+can't. No redirect is followed, the certificate has to be good, and only the configured address, or a linked server's, is ever asked,
+so the command can't be used to reach anything else.
+
+It is honest about what it can't see. A server in a home network often can't reach its own public address (the router doesn't turn the
+connection around), or reaches it at a private one. Both are said as such (`no_answer`, `opens_inside`) and not as a failure.
+
 ## The people it lists
 
 `share_validated_recipient.email` holds the address (migration 217), so that a link's sender can see and change its list. Gifts have

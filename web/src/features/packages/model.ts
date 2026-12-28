@@ -1,6 +1,7 @@
 import type { Tone } from '@/lib/tone'
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Rule, Selection } from '@/features/packages/selection'
+import type { LinkServer } from '@/features/shares/linkAddress'
 
 export type PackageState = WsModels['Package']['state']
 
@@ -9,12 +10,6 @@ export interface Contents {
   kind: 'file' | 'dir'
   files: number
   size: number
-}
-
-export interface Server {
-  node_id: string
-  name: string
-  url: string | null
 }
 
 export interface PackageInfo {
@@ -42,7 +37,7 @@ export interface PackageInfo {
   lastDownload: string | null
   created: string
   // The linked server that hands it out. No url: not at the moment, and its link doesn't work until it does.
-  via: Server | null
+  via: LinkServer | null
   // Its sender may not send through it any more: its link there doesn't open, but it can be given back to this server.
   viaDenied: boolean
   // Whose it is. Somebody else's: listed for who manages sharing in the vault, without what is in it.

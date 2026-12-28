@@ -68,6 +68,10 @@ std::vector<WsModel> shareModels() {
          strArray("blocked_mime_types"),
          strArray("allowed_extensions"),
          strArray("blocked_extensions"),
+         object("via", "", {str("node_id"), str("name"), str("url").nullable().desc("null: it doesn't hand it out at the moment.")})
+             .nullable()
+             .desc("The linked server whose address it has; null: this server's own."),
+         boolean("via_denied").desc("true: its maker may not send files of the vault through a linked server any more, so it doesn't open."),
          shareModelMetadata()}));
 
     out.push_back(model("SharePublicLink",

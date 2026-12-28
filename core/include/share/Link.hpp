@@ -64,6 +64,7 @@ struct Link {
     std::vector<std::string> allowed_extensions;
     std::vector<std::string> blocked_extensions;
     std::string metadata{"{}"};
+    std::optional<std::string> front{};  // the linked server it opens at, by node id; none: this one (design/sharing/links.md)
     // For whoever manages the link; only Manager's management calls fill them in (ShareStore::loadAudience).
     std::vector<Recipient> recipients{};
     std::optional<uint32_t> vault_role_id{};  // what the link's own visitors get
@@ -81,7 +82,8 @@ struct Link {
     // file (or a folder's ZIP, which also lists) needs.
     [[nodiscard]] bool allowsDirectDownload() const;
     // Where the link opens, behind the server's address: a public download starts at once, everything else has a page.
-    [[nodiscard]] std::string path(std::string_view publicToken) const;
+    // At a linked server's, `home` is this server's node id: that is whom the other one asks.
+    [[nodiscard]] std::string path(std::string_view publicToken, std::string_view home = {}) const;
     [[nodiscard]] nlohmann::json toManagementJson() const;
     [[nodiscard]] nlohmann::json toPublicJson() const;
 };

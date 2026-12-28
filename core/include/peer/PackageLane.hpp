@@ -26,6 +26,8 @@ inline constexpr std::string_view kPrefix = "/peer/package/";
 inline constexpr std::string_view kOffer = "peer.package.offer";
 inline constexpr std::string_view kVisit = "peer.package.visit";
 inline constexpr std::string_view kFetch = "peer.package.fetch";
+// `kind` in both questions of front, for a share link that is just a download (#670) instead of a package.
+inline constexpr std::string_view kShareLink = "share_link";
 
 // Home's one refusal to front whatever the reason: no such package, not one front may hand out, or switched off.
 inline constexpr std::string_view kUnavailable = "package_unavailable";

@@ -315,7 +315,7 @@ export const SECTIONS: SectionDef[] = [
   {
     key: 'sharing',
     label: 'Sharing',
-    description: 'Which share links can be made and opened.',
+    description: 'Which links can be made and opened, and the address they have.',
     applies:
       'Applies right away, to new links and to links already handed out (they stop opening while their kind is off and work again when it is turned back on).',
     fields: [
@@ -326,6 +326,13 @@ export const SECTIONS: SectionDef[] = [
         label: 'Verified-email shares',
         hint: 'Links whose recipients confirm an invited address.',
         type: bool,
+      },
+      {
+        key: 'public_url',
+        label: 'Public address',
+        hint: 'Where other people reach this server, e.g. https://files.example.com. Links and gifts start with it, wherever you make them. Empty: they have the address you are using at the time.',
+        type: { kind: 'optionalText', mono: true, placeholder: 'https://files.example.com' },
+        changeWarning: 'Links that are already out keep the address they were sent with. They stop working if this server can’t be reached there any more.',
       },
     ],
   },

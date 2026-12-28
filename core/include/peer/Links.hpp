@@ -100,6 +100,8 @@ inline constexpr std::string_view kFeaturePriceStandby = "price_standby";
 // Asks for the packages it may hand out and takes the bytes on the package lane; and answers when it is the one asked
 // (peer.package.*, peer/PackageLane.hpp).
 inline constexpr std::string_view kFeaturePackages = "packages";
+// The same for share links that are just a download (kind share_link in peer.package.visit and .fetch, #670).
+inline constexpr std::string_view kFeatureShareLinks = "share_links";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the

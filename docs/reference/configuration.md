@@ -308,6 +308,7 @@ Sharing settings decide which share links can be created and opened:
 | `sharing.enabled` | `true` | Every share link. |
 | `sharing.enable_anonymous` | `true` | Public links: anyone with the URL. |
 | `sharing.enable_email_validated` | `true` | Links whose recipients verify an invited email address. |
+| `sharing.public_url` | — | Where other people reach this server, such as `https://files.example.com`: links and gifts start with it. Without it they have the address you use when you make them. See [Where Links Open](/sharing#where-links-open). |
 
 Turning a switch off also stops links of that kind that were already handed out; turning it back on restores them. `enable_email_validated` was called `enable_public_links` before; the old name is still read, with a deprecation warning, and the new name wins if both are set. See [Sharing](/sharing#turning-sharing-off).
 

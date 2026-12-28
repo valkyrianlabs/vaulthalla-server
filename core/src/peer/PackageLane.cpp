@@ -97,7 +97,7 @@ nlohmann::json toJson(const Head& head) {
 std::optional<Head> headFrom(const nlohmann::json& j) {
     if (!j.is_object()) return std::nullopt;
     const auto status = lane_detail::number(j, "status");
-    constexpr std::array<uint64_t, 9> known{200, 206, 304, 404, 409, 412, 416, 429, 503};
+    constexpr std::array<uint64_t, 10> known{200, 206, 303, 304, 404, 409, 412, 416, 429, 503};
     if (!status || std::ranges::find(known, *status) == known.end()) return std::nullopt;
     Head head{.status = static_cast<unsigned>(*status)};
     if (head.delivers() || head.status == 304) {

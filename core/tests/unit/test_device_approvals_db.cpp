@@ -965,6 +965,7 @@ TEST_F(DeviceApprovalsDb, ADeviceSessionNeverPromptsForARoutineCommand) {
         {"device.remote.disable", "writes the daemon's config file; turning remote off is never stepped up"},
         {"auth.logout", "a device has no sign-out (the router refuses it)"},
         {"stats.vault", "runs on the stats thread pool, which this test process doesn't start; a read"},
+        {"share.address.check", "asks this server's address over the network, on a thread of its own; a read"},
         {"storage.vault.sync", "starts the vault's sync engine, which this test process doesn't run; routine sync"},
     };
 

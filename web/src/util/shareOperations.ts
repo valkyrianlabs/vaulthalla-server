@@ -60,11 +60,6 @@ export const managementStatusLabel = (share: Pick<ShareLink, 'revoked_at' | 'dis
   return 'active'
 }
 
-export const shareUrl = (publicUrlPath: string) => {
-  if (typeof window === 'undefined') return publicUrlPath
-  return new URL(publicUrlPath, window.location.origin).toString()
-}
-
 export const formatShareDate = (value?: string | null) => {
   if (!value) return 'No expiration'
   const parsed = Date.parse(value)

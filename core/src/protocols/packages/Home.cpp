@@ -10,6 +10,7 @@
 #include "protocols/http/handler/Handlers.hpp"
 #include "protocols/ws/handler/share/Packages.hpp"
 #include "share/Link.hpp"
+#include "share/Manager.hpp"
 #include "share/RateLimiter.hpp"
 #include "share/Token.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -67,6 +68,13 @@ struct Visitor {
     const auto it = payload.find("visitor");
     if (it == payload.end() || !it->is_object()) throw ops::Invalid("visitor is required");
     return {.address = value(*it, "address", 64), .user_agent = value(*it, "user_agent", 512)};
+}
+
+// A share link that is just a download goes the same way as a package. Its key opens no package, and a package's no share.
+[[nodiscard]] bool isShareLink(const json& payload) {
+    const auto kind = text(payload, "kind", 16);
+    if (!kind.empty() && kind != lane::kShareLink) throw ops::Invalid("kind is not valid");
+    return !kind.empty();
 }
 
 // The other server limits its visitors, and names them. These limits hold whatever it says: per package for everybody who
@@ -144,7 +152,7 @@ void requireRate(const std::string& step, const std::string& token, const Visito
     }
     switch (status) {
         case 416: head.size = sizeOf(field(response, http::field::content_range)).value_or(0); return head;
-        case 304: case 412: case 409: case 429: return head;
+        case 303: case 304: case 412: case 409: case 429: return head;
         // Whatever stands in the way of who asks, there is no such package for them.
         case 400: case 401: case 403: case 404: case 410: return {.status = 404};
         default: return {.status = 503};
@@ -224,7 +232,8 @@ nlohmann::json visit(const peer::Principal& front, const nlohmann::json& payload
     const auto some = [](const std::string& text) { return text.empty() ? std::nullopt : std::make_optional(text); };
     auto answer = ws::handler::share::PackageVisitor::answer(
         "package.public." + step, payload,
-        {.address = some(visitor.address), .userAgent = some(visitor.user_agent), .front = row.node_id});
+        {.address = some(visitor.address), .userAgent = some(visitor.user_agent), .front = row.node_id,
+         .shareLink = detail::isShareLink(payload)});
     if (const auto package = answer.find("package"); package != answer.end()) {
         const auto path = package->at("download_path").get<std::string>();
         answer["download_token"] = path.substr(path.find('=') + 1);
@@ -252,7 +261,9 @@ void fetch(const peer::Principal& front, const nlohmann::json& payload, const st
         detail::refuseUnavailable();
     const auto visitor = detail::visitorFrom(payload);
 
-    http::request req{method == "HEAD" ? http::verb::head : http::verb::get, "/download/package?t=" + token, 11};
+    const bool shareLink = detail::isShareLink(payload);
+    http::request req{method == "HEAD" ? http::verb::head : http::verb::get,
+                      std::string(shareLink ? vh::share::kDirectDownloadPath : vh::share::kPackageDownloadPath) + token, 11};
     req.set("X-Real-IP", visitor.address);
     req.set(http::field::user_agent, visitor.user_agent);
     for (const auto& [name, header] : {std::pair{"range", http::field::range}, {"if_range", http::field::if_range},
@@ -260,7 +271,9 @@ void fetch(const peer::Principal& front, const nlohmann::json& payload, const st
         if (const auto text = detail::value(payload, name); !text.empty()) req.set(header, text);
 
     const auto& serve = detail::serveHook();
-    auto response = serve ? serve(std::move(req), row.node_id) : http::handler::package(std::move(req), row.node_id);
+    auto response = serve       ? serve(std::move(req), row.node_id)
+                    : shareLink ? http::handler::directLink(std::move(req), row.node_id)
+                                : http::handler::package(std::move(req), row.node_id);
     const auto head = detail::headOf(response);
     auto* stream = std::get_if<http::model::preview::StreamResponse>(&response);
     const bool bytes = stream && head.delivers() && !stream->headOnly && stream->reader && head.length > 0;

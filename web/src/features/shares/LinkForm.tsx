@@ -11,7 +11,9 @@ import { DownloadIcon, EyeIcon, UploadIcon } from '@/components/ui/icons'
 import type { ShareLink } from '@/models/linkShare'
 import { useSharingPolicy } from '@/features/shares/policy'
 import { DEFAULT_LINK_DAYS, defaultLinkEnd, localDateTime } from '@/features/shares/expiry'
-import { PRESETS, presetOf, presetOperations, presetText, publicUrl, whatTheySee, type SharePreset } from '@/features/shares/shareMeta'
+import { PRESETS, presetOf, presetOperations, presetText, whatTheySee, type SharePreset } from '@/features/shares/shareMeta'
+import { OpensAt, useOpensAt } from '@/features/shares/OpensAt'
+import { addressOf } from '@/features/shares/linkAddress'
 import { ANYONE, WhoCanOpen, isComplete, type Audience } from '@/features/shares/WhoCanOpen'
 
 const PRESET_ICONS = { access: EyeIcon, download: DownloadIcon, upload: UploadIcon }
@@ -26,6 +28,8 @@ export interface LinkTarget {
 export interface MadeLink {
   url: string
   sees: string
+  // The linked server it opens at; '' is this one.
+  via: string
   warnings: string[]
 }
 
@@ -58,7 +62,11 @@ export const LinkForm = ({
   const before = link ? audienceOf(link) : null
   // People whose address the server never kept: they stay on the list unless it is changed.
   const unnamed = (link?.recipients ?? []).filter(r => !r.email).length
-  const [preset, setPreset] = useState<SharePreset>(link ? presetOf(link) : isDirectory ? 'access' : 'download')
+  const at = useOpensAt({ vaultId, current: link && (link.via ?? null), denied: link?.via_denied, linksOnly: true })
+  // A linked server hands out downloads and nothing else, so that is what a new link there starts as.
+  const [chosenPreset, setPreset] = useState<SharePreset | null>(link ? presetOf(link) : null)
+  const preset = chosenPreset ?? (isDirectory && !at.via ? 'access' : 'download')
+  const via = preset === 'download' ? at.via : ''
   // Named people from the start where this server makes no other links.
   const { modes } = useSharingPolicy()
   const [chosen, setAudience] = useState<Audience | null>(before)
@@ -114,6 +122,7 @@ export const LinkForm = ({
           ...(presetChanged ? what : {}),
           ...(roleChanged ? everyone : {}),
           ...((roleChanged || listChanged) && !keepsUnnamed ? people : {}),
+          ...(via !== (link.via?.node_id ?? '') ? { via: via || null } : {}),
         })
         await invalidate('share.link.list')
         onChanged?.()
@@ -127,11 +136,13 @@ export const LinkForm = ({
         ...rules,
         ...what,
         duplicate_policy: 'reject',
+        via: via || null,
         ...everyone,
         ...people,
       })
+      if (preset === 'download') at.remember()
       await invalidate('share.link.list')
-      onMade?.({ url: publicUrl(res.url_path), sees: whatTheySee({ preset, named: audience.named, isDirectory }), warnings: res.warnings ?? [] })
+      onMade?.({ url: addressOf(res), via, sees: whatTheySee({ preset, named: audience.named, isDirectory }), warnings: res.warnings ?? [] })
     } catch (err) {
       setError(err)
     } finally {
@@ -200,6 +211,8 @@ export const LinkForm = ({
           </Field>
         )}
       </div>
+
+      <OpensAt id="share-via" at={at} only={preset === 'download' ? undefined : `A linked server can only hand out “${PRESETS.download.title}”, so this link opens at this server.`} />
 
       <details className="group rounded-card border border-line bg-surface-1 px-3 py-2">
         <summary className="cursor-pointer text-[13px] text-fg-muted select-none">More options</summary>

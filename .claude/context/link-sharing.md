@@ -87,6 +87,15 @@ one. It is generated only when neither exists. Downgrading below this release br
 generates a fresh plaintext pepper). Restore without the master key: the operator deletes the sealed row on purpose
 (docs/vaults/backup-and-recovery.md).
 
+## Where links open (#670)
+
+`share/Address.{hpp,cpp}`: `own()` is `sharing.public_url` (validated by `config::publicUrl`; a bad one in config.yaml is logged and
+ignored), `console()` is for `meta.hello`'s `console_url`, `check()` is `share.address.check`: a one-time number asked for at the address
+as `/download/link?t=`, answered by `http::handler::directLink` before it looks for a link. `share::packages::address(Link|Package)` gives
+`origin` and the node id for `Link::path`. A share link of type download can be given to a linked server (`Link::front`, column
+`share_link.via_node_id`, wire `via`); not named `front_node_id`, because `share_package`'s is read in the same row. In the console,
+`features/shares/OpensAt.tsx` and `linkAddress.ts` serve share links and gifts.
+
 ## Packages ("gifts" in the console)
 
 `design/sharing/packages.md` is the spec: a feature of its own whose `share_link` row (`target_type` package, `allowed_ops` 0)
@@ -110,7 +119,7 @@ is only the key. What must stay true:
 `design/sharing/linked-delivery.md`: a linked server with a public address hands out packages of one that has none (migration 208;
 `peer/PackageLane`, `protocols/packages/{Front,Home}`). The home server decides everything and is the only one that dials; the front
 passes bytes through one 256 KiB buffer, builds the response header itself, and can ask for nothing but a package that was given to
-it (`share::packages::requireFront`). Two switches on the `peer` row, one on each server (`peer.packages.set`), and a right of the sender beside the one to share
+it (`share::packages::requireFront`). Share links that are just a download go the same way (`kind: share_link`). Two switches on the `peer` row, one on each server (`peer.packages.set`), and a right of the sender beside the one to share
 (`share.through_server`, vl-rbac `SharePermissions::ThroughServer`; in no built-in vault role, granted to nobody by the upgrade), asked for
 when a package is given to front and on everything front asks (`stillGoesThrough`, `frontGuard`). Proof with two real
 daemons and the packaged nginx: `sudo tools/harness/vhh.sh drill packages --build build`.

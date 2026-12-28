@@ -153,7 +153,7 @@ test('changing the words of a sent one leaves its contents alone; other picks pa
   expect(last(sent, 'package.update')?.picks).toEqual([{ entry_id: 10, include: true }, { entry_id: 30, include: true }])
 })
 
-test('its link can open at a linked server, which is remembered for the next one', async ({ page }) => {
+test('its link opens at a linked server where this one has no public address, and the last choice is remembered', async ({ page }) => {
   const sent = await console_(page, frame =>
     frame.command === 'package.options' ? { data: { email: { available: true, reason: null }, server_vaults: [4], servers: [VPS] } }
     : frame.command === 'package.create' ? { data: { package: pack({ via: VPS }), link: THERE } }
@@ -165,8 +165,8 @@ test('its link can open at a linked server, which is remembered for the next one
     await page.getByLabel('Title', { exact: true }).fill('Films')
   }
   await wrap()
-  await expect(page.getByLabel('Link opens at')).toHaveValue('')
-  await page.getByLabel('Link opens at').selectOption({ label: 'vps (files.example.com)' })
+  await expect(page.getByLabel('Link opens at')).toHaveValue(VPS.node_id)
+  await expect(page.getByLabel('Link opens at').locator('option:checked')).toHaveText('vps (files.example.com)')
   await expect(page.getByText('keeps nothing, but whoever runs it could read them')).toBeVisible()
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect(page.getByText(`https://files.example.com/gift#${TOKEN}.${HOME}`)).toBeVisible()
@@ -176,6 +176,8 @@ test('its link can open at a linked server, which is remembered for the next one
   await page.getByLabel('Link opens at').selectOption('')
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect.poll(() => last(sent, 'package.create')?.via).toBeNull()
+  await wrap()
+  await expect(page.getByLabel('Link opens at')).toHaveValue('')
 })
 
 test('a server that stopped handing out is said, and no link that leads nowhere is offered', async ({ page }) => {
@@ -227,7 +229,7 @@ test('whoever loses the right to send through a linked server is told, and can l
   await page.goto(`/gifts/${pack().id}?step=wrap`)
   await expect(page.getByLabel('Link opens at')).toHaveValue(VPS.node_id)
   await expect(page.getByLabel('Link opens at').locator('option')).toHaveText([/^This server/, 'vps (not allowed any more)'])
-  await expect(page.getByText('ask an admin for the permission “Send gifts through a linked server”')).toBeVisible()
+  await expect(page.getByText('ask an admin for the permission “Send files through a linked server”')).toBeVisible()
   await page.getByLabel('Link opens at').selectOption('')
   await page.getByRole('button', { name: 'Save changes' }).click()
   await expect.poll(() => last(sent, 'package.update')).toMatchObject({ via: null })

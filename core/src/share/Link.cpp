@@ -95,7 +95,8 @@ Link::Link(pqxx::row_ref row)
       blocked_mime_types(link_model_detail::parse_pg_text_array(row, "blocked_mime_types")),
       allowed_extensions(link_model_detail::parse_pg_text_array(row, "allowed_extensions")),
       blocked_extensions(link_model_detail::parse_pg_text_array(row, "blocked_extensions")),
-      metadata(row["metadata"].as<std::string>()) {}
+      metadata(row["metadata"].as<std::string>()),
+      front(row["via_node_id"].as<std::optional<std::string>>()) {}
 
 Grant Link::grant() const {
     Grant g;
@@ -122,9 +123,11 @@ bool Link::isDisabled() const { return disabled_at.has_value(); }
 bool Link::isActive(const std::time_t now) const { return !isExpired(now) && !isRevoked() && !isDisabled(); }
 bool Link::requiresEmail() const { return access_mode == AccessMode::EmailValidated; }
 
-std::string Link::path(const std::string_view publicToken) const {
+std::string Link::path(const std::string_view publicToken, const std::string_view home) const {
     const bool direct = link_type == LinkType::Download && allowsDirectDownload();
-    return std::string(direct ? kDirectDownloadPath : kPublicSharePath) + std::string(publicToken);
+    auto out = std::string(direct ? kDirectDownloadPath : kPublicSharePath) + std::string(publicToken);
+    if (!home.empty()) out += (direct ? "&via=" : ".") + std::string(home);
+    return out;
 }
 
 bool Link::allowsDirectDownload() const {

@@ -7,6 +7,7 @@
 #include "ops/Error.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/core/handler_templates.hpp"
+#include "share/Address.hpp"
 
 #include <version.h>
 
@@ -99,12 +100,15 @@ json Meta::hello(const json& payload, const std::shared_ptr<Session>& session,
         session->setHello(*version, std::move(info));
     }
 
+    // For an app that wants to show something in the console: the people who sign in here, and their paired devices.
+    const auto console = session && session->user ? vh::share::address::console() : std::nullopt;
     return {{"server", {{"name", "vaulthalla"}, {"version", VH_VERSION}}},
             {"protocol",
              {{"version", *version}, {"min", vh::contract::kProtocolMin}, {"max", vh::contract::kProtocolVersion}}},
             {"capabilities", vh::contract::capabilityNames()},
             {"commands", commands},
-            {"contract", contract()}};
+            {"contract", contract()},
+            {"console_url", console}};
 }
 
 }

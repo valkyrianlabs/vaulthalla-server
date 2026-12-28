@@ -946,7 +946,8 @@ std::vector<std::string> ownFeatures() {
     return {std::string(kFeatureOpaqueCopy), std::string(kFeatureOpaqueClaim), std::string(kFeatureOpaqueClaimKit),
             std::string(kFeatureOpaqueKeepCopy), std::string(kFeatureOpaqueRetention),
             std::string(kFeatureMirrorRetention), std::string(kFeatureDiscovery), std::string(kFeaturePriceArtifact),
-            std::string(kFeaturePriceStandby), std::string(kFeatureIntroductions), std::string(kFeaturePublishers), std::string(kFeaturePackages)};
+            std::string(kFeaturePriceStandby), std::string(kFeatureIntroductions), std::string(kFeaturePublishers), std::string(kFeaturePackages),
+            std::string(kFeatureShareLinks)};
 }
 
 std::vector<std::string> featuresFrom(const json& hello) {

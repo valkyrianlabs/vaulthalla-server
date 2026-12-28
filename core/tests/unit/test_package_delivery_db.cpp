@@ -8,12 +8,16 @@
 #include "db/query/peer/Peer.hpp"
 #include "ops/FsRestore.hpp"
 #include "ops/Peers.hpp"
+#include "peer/Links.hpp"
 #include "peer/PackageLane.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/packages/Front.hpp"
 #include "protocols/packages/Home.hpp"
 #include "protocols/ws/core/Refusal.hpp"
+#include "protocols/ws/handler/share/Links.hpp"
+#include "share/Address.hpp"
+#include "share/Link.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -731,7 +735,9 @@ TEST_F(PackageDeliveryTest, WhoMayBeChosenAndWhatTheLinkLooksLike) {
     const auto session = sessionOf(sender);
     const json here{{"node_id", frontRow.node_id}, {"name", "front"}, {"url", kAddress}};
     const auto options = Commands::options({}, session);
-    EXPECT_NE(std::ranges::find(options["servers"], here), options["servers"].end());
+    auto offered = here;
+    offered["share_links"] = true;
+    EXPECT_NE(std::ranges::find(options["servers"], offered), options["servers"].end());
     EXPECT_EQ(problemsOf("package.options", options), "");
 
     const auto made = Commands::create({{"vault_id", engine->vault->id}, {"name", "x"}, {"draft", false}, {"via", frontRow.node_id},
@@ -915,6 +921,232 @@ TEST_F(PackageDeliveryTest, OnlyASuperAdminSwitchesItOn) {
     lowTrust.api_only = true;
     const auto prices = Peers::insert(lowTrust);
     EXPECT_THROW((void)ops::peers::setPackages(superUser, prices.node_id, {.send = true}), ops::Denied);
+}
+
+// ---- share links that are just a download (#670, design/sharing/links.md): the same way, the same rules
+
+class ShareLinkDeliveryTest : public PackageDeliveryTest {
+protected:
+    using Links = protocols::ws::handler::share::Links;
+
+    void SetUp() override {
+        PackageDeliveryTest::SetUp();
+        if (IsSkipped()) return;
+        auto on = config;
+        on.sharing.public_url = kOwn;
+        config::Registry::set(on);
+    }
+
+    static constexpr const char* kOwn = "https://home.example.com";
+
+    [[nodiscard]] json payload(const std::string& path, const json& more = json::object()) const {
+        const auto entry = db::query::fs::Entry::getFSEntryByPath(engine->vault->id, path);
+        const bool folder = !std::dynamic_pointer_cast<fs::model::File>(entry);
+        json out{{"vault_id", engine->vault->id}, {"root_entry_id", entry->id}, {"root_path", path},
+                 {"target_type", folder ? "directory" : "file"}, {"link_type", "download"}, {"access_mode", "public"},
+                 {"allowed_ops", folder ? json{"metadata", "list", "download"} : json{"metadata", "download"}},
+                 {"public_role_assignment", {{"vault_role_name", "share_download_only"}}}, {"via", frontRow.node_id}};
+        out.update(more);
+        return out;
+    }
+    [[nodiscard]] json make(const std::string& path, const json& more = json::object()) const {
+        const auto made = Links::create(payload(path, more), sessionOf(sender));
+        EXPECT_EQ(problemsOf("share.link.create", made), "");
+        return made;
+    }
+    // Asks an address the way a browser would, at the server that has it: this process is both.
+    [[nodiscard]] static model::preview::Response get(const std::string& target, const Headers& headers = {}, const verb method = verb::get) {
+        request req{method, target, 11};
+        for (const auto& [name, value] : headers) req.set(name, value);
+        return Router::route(std::move(req));
+    }
+    [[nodiscard]] static std::pair<status, std::string> download(const std::string& target, const Headers& headers = {}) {
+        auto response = get(target, headers);
+        const auto code = std::visit([](const auto& res) { return res.result(); }, response);
+        std::string body;
+        if (auto* stream = std::get_if<model::preview::StreamResponse>(&response); stream && stream->reader) {
+            body.resize(stream->length);
+            std::size_t done = 0;
+            while (done < body.size()) {
+                const auto n = stream->reader->read(stream->offset + done, std::span(reinterpret_cast<uint8_t*>(body.data()), body.size()).subspan(done));
+                if (n == 0) break;
+                done += n;
+            }
+            body.resize(done);
+            if (stream->onFinish) stream->onFinish(done, done == stream->length);
+        }
+        return {code, body};
+    }
+    [[nodiscard]] static std::string location(const std::string& target) {
+        return std::visit([](const auto& res) { return std::string(res[field::location]); }, get(target));
+    }
+    [[nodiscard]] static std::string refusal(const std::function<void()>& work) {
+        try {
+            work();
+            return "";
+        } catch (...) {
+            return protocols::ws::core::describeCurrentError().data.value("code", "none");
+        }
+    }
+};
+
+TEST_F(ShareLinkDeliveryTest, ADownloadOpensAtTheLinkedServer) {
+    const auto made = make("/films/a.mkv");
+    const std::string token = made["public_token"];
+    EXPECT_EQ(made["origin"], kAddress);
+    EXPECT_EQ(made["url_path"], "/download/link?t=" + token + "&via=" + homeRow.node_id);
+    EXPECT_EQ(made["share"]["via"], (json{{"node_id", frontRow.node_id}, {"name", "front"}, {"url", kAddress}}));
+    EXPECT_EQ(made["share"]["via_denied"], false);
+
+    EXPECT_EQ(download(made["url_path"]), (std::pair{status::ok, std::string("first film")}));
+    EXPECT_EQ(download(made["url_path"], {{field::range, "bytes=6-"}}), (std::pair{status::partial_content, std::string("film")}));
+    EXPECT_EQ(connections, 2);
+    // It counts here, where the link is.
+    const std::string id = made["share"]["id"];
+    waitFor([&] { return sql("SELECT download_count::text FROM share_link WHERE id::text = $1", id) != "0"; }, "the download is counted");
+
+    // A folder is its ZIP.
+    const auto folder = make("/films");
+    const auto [code, zip] = download(folder["url_path"]);
+    EXPECT_EQ(code, status::ok);
+    EXPECT_TRUE(zip.starts_with("PK"));
+
+    // It is this server's link as well, and the other one's only while it is given to it.
+    EXPECT_EQ(download("/download/link?t=" + token).first, status::ok);
+    const auto back = Links::update({{"id", id}, {"via", nullptr}}, sessionOf(sender));
+    EXPECT_EQ(back["share"]["via"], nullptr);
+    EXPECT_EQ(download(made["url_path"]).first, status::not_found);
+    const auto turned = Links::rotateToken({{"id", id}}, sessionOf(sender));
+    EXPECT_EQ(problemsOf("share.link.rotate_token", turned), "");
+    EXPECT_EQ(turned["origin"], kOwn);
+    EXPECT_EQ(turned["url_path"], "/download/link?t=" + turned["public_token"].get<std::string>());
+}
+
+TEST_F(ShareLinkDeliveryTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
+    auto withEmail = config::Registry::get();
+    withEmail.email.enabled = true;
+    withEmail.email.provider = config::EmailProviderKind::Resend;
+    config::Registry::set(withEmail);
+    const auto outbox = std::make_shared<Outbox>();
+    const auto manager = [&] { return std::make_shared<share::Manager>(share::ManagerOptions{.challenge_code_sender = outbox}); };
+    Visitor::setManagerFactoryForTesting(manager);
+    Links::setManagerFactoryForTesting(manager);
+    const auto made = make("/films/a.mkv", {{"access_mode", "email_validated"},
+                                            {"recipient_role_assignments", {{{"email", "oma@example.com"}, {"role_assignment", {{"vault_role_name", "share_download_only"}}}}}}});
+    Links::resetManagerFactoryForTesting();
+    const std::string token = made["public_token"];
+    EXPECT_EQ(made["url_path"], "/share#" + token + "." + homeRow.node_id);
+
+    // Its download's address leads to the page, and the page says nothing before the address is confirmed.
+    const auto direct = "/download/link?via=" + homeRow.node_id + "&t=";
+    EXPECT_EQ(std::visit([](const auto& res) { return res.result(); }, get(direct + token)), status::see_other);
+    EXPECT_EQ(location(direct + token), "/share#" + token + "." + homeRow.node_id);
+    json question{{"token", token}, {"kind", "share_link"}};
+    EXPECT_EQ(page("open", question), (json{{"status", "email_required"}}));
+    question["email"] = "oma@example.com";
+    const auto challenge = page("code", question);
+    ASSERT_EQ(outbox->sent.size(), 1u);
+    auto answer = question;
+    answer.erase("email");
+    answer.update(challenge);
+    answer["code"] = outbox->sent[0].code;
+    const auto opened = page("confirm", answer);
+    EXPECT_EQ(problemsOf("package.public.confirm", opened), "");
+    EXPECT_EQ(opened["status"], "ready");
+    EXPECT_EQ(opened["package"]["name"], "a.mkv");
+    EXPECT_EQ(opened["package"]["filename"], "a.mkv");
+    EXPECT_EQ(opened["package"]["files"], 1);
+    const std::string session = challenge["session_token"];
+    EXPECT_EQ(opened["package"]["download_path"], "/download/link?via=" + homeRow.node_id + "&t=" + session);
+    EXPECT_EQ(download(opened["package"]["download_path"]).second, "first film");
+    EXPECT_EQ(page("open", {{"token", token}, {"session_token", session}, {"kind", "share_link"}})["status"], "ready");
+
+    // Taken back from that server, nobody's confirmed address opens it there.
+    (void)Links::update({{"id", made["share"]["id"]}, {"via", nullptr}}, sessionOf(sender));
+    EXPECT_EQ(download(opened["package"]["download_path"]).first, status::not_found);
+}
+
+TEST_F(ShareLinkDeliveryTest, NothingButADownloadGoesThatWay) {
+    const auto session = sessionOf(sender);
+    for (const auto& more : {json{{"link_type", "access"}}, json{{"link_type", "upload"}, {"allowed_ops", {"metadata", "list", "upload"}}}})
+        EXPECT_EQ(refusal([&] { (void)Links::create(payload("/films", more), session); }), "invalid") << more;
+    const auto made = make("/films");
+    const std::string id = made["share"]["id"], token = made["public_token"];
+    EXPECT_EQ(refusal([&] { (void)Links::update({{"id", id}, {"link_type", "access"}}, session); }), "invalid");
+    EXPECT_EQ(refusal([&] { (void)Links::create(payload("/films", {{"via", "nobody"}}), session); }), "package_server_unavailable");
+
+    // A share link's key opens no package there, a package's no share link, and one that wasn't given to that server is unknown.
+    const auto gift = sendThroughFront({"+/films"});
+    EXPECT_EQ(refusalOf("open", {{"token", token}}), "package_unavailable");
+    EXPECT_EQ(refusalOf("open", {{"token", gift.token}, {"kind", "share_link"}}), "package_unavailable");
+    EXPECT_EQ(refusalOf("open", {{"token", token}, {"kind", "folder"}}), "invalid");
+    EXPECT_EQ(open(via(token)).code, status::not_found);
+    EXPECT_EQ(download("/download/link?via=" + homeRow.node_id + "&t=" + gift.token).first, status::not_found);
+    const auto kept = make("/films", {{"via", nullptr}});
+    EXPECT_EQ(kept["origin"], kOwn);
+    EXPECT_EQ(download("/download/link?via=" + homeRow.node_id + "&t=" + kept["public_token"].get<std::string>()).first, status::not_found);
+}
+
+TEST_F(ShareLinkDeliveryTest, ItTakesTheRightToSendThroughAServerThroughout) {
+    const auto made = make("/films/a.mkv");
+    const std::string id = made["share"]["id"];
+    giveRole(sender, "power_user");
+    EXPECT_EQ(refusal([&] { (void)Links::create(payload("/films/a.mkv"), sessionOf(sender)); }), "package_server_denied");
+    EXPECT_EQ(download(made["url_path"]).first, status::not_found);
+    EXPECT_EQ(Links::get({{"id", id}}, sessionOf(sender))["share"]["via_denied"], true);
+    EXPECT_EQ(refusal([&] { (void)Links::rotateToken({{"id", id}}, sessionOf(sender)); }), "package_server_denied");
+    EXPECT_EQ(download("/download/link?t=" + made["public_token"].get<std::string>()).first, status::ok) << "and wasn't replaced";
+}
+
+TEST_F(ShareLinkDeliveryTest, TheAddressIsAskedBeforeALinkIsSent) {
+    using share::address::Fetched;
+    using share::address::State;
+    std::vector<std::string> fetched;
+    std::string ip = "203.0.113.20";
+    const auto real = [&](const std::string& url) {
+        fetched.push_back(url);
+        const auto host = url.find('/', url.find("//") + 2);
+        return std::visit([&](const auto& res) {
+            return Fetched{.status = static_cast<unsigned>(res.result_int()), .etag = std::string(res[field::etag]), .ip = ip};
+        }, get(url.substr(host), {}, verb::head));
+    };
+    const auto check = [&](const std::optional<std::string>& through, const share::address::Fetch& fetch) {
+        share::address::setFetchForTesting(fetch);
+        const auto out = share::address::check(through);
+        EXPECT_FALSE(out.message.empty());
+        return out;
+    };
+    // Its own address, and a linked server's, all the way to here and back. Nobody knows the number a second time.
+    const auto own = check(std::nullopt, real);
+    EXPECT_EQ(own.state, State::Opens);
+    EXPECT_EQ(own.origin, kOwn);
+    ASSERT_EQ(fetched.size(), 1u);
+    const auto spent = fetched[0];
+    EXPECT_EQ(real(spent).status, 404u);
+    EXPECT_EQ(check(frontRow.node_id, real).state, State::Opens);
+    EXPECT_TRUE(fetched.back().starts_with(std::string(kAddress) + "/download/link?t=")) << fetched.back();
+    away = true;
+    EXPECT_EQ(check(frontRow.node_id, real).state, State::Away);
+    away = false;
+    // What it says holds for a moment: a hundred people opening the dialog ask once.
+    const auto before = fetched.size();
+    (void)check(std::nullopt, real);
+    (void)share::address::check();
+    EXPECT_EQ(fetched.size(), before + 1);
+    for (const auto* inside : {"10.0.0.5", "192.168.1.2", "172.20.0.1", "127.0.0.1", "fd00::1", "::ffff:10.0.0.5"}) {
+        ip = inside;
+        EXPECT_EQ(check(std::nullopt, real).state, State::OpensInside) << inside;
+    }
+    const auto says = [](const Fetched& answer) { return [answer](const std::string&) { return answer; }; };
+    EXPECT_EQ(check(std::nullopt, says({.trouble = Fetched::Trouble::Name})).state, State::NoName);
+    EXPECT_EQ(check(std::nullopt, says({.trouble = Fetched::Trouble::Connection})).state, State::NoAnswer);
+    EXPECT_EQ(check(std::nullopt, says({.trouble = Fetched::Trouble::Certificate})).state, State::Certificate);
+    EXPECT_EQ(check(std::nullopt, says({.status = 200, .etag = "\"1\""})).state, State::Elsewhere) << "a router's page, for one";
+    auto none = config::Registry::get();
+    none.sharing.public_url.reset();
+    config::Registry::set(none);
+    EXPECT_EQ(check(std::nullopt, real).state, State::NoAddress);
+    share::address::setFetchForTesting({});
 }
 
 }
