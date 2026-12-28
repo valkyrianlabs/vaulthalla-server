@@ -66,7 +66,7 @@ Email validation limits a link to named people. It needs [operator email](/admin
 | Preset | What recipients can do | Operations |
 | --- | --- | --- |
 | **Browse & download** | Open folders, preview and download. | details, browse (folders only), preview, download |
-| **Download only** | A direct download handoff with no browsing. | details, download (and browse, for a folder) |
+| **Download only** | See the name and download it with one button. No list of files and no previews; a folder arrives as one ZIP. | details, download (and browse, for a folder) |
 | **Upload dropbox** | Drop files in. They can't see what's already there. Folders only. | upload |
 | Custom role | An operator-selected operation set. | Any of the operations below |
 
@@ -123,7 +123,7 @@ A direct download link downloads the file as soon as it's opened: no Vaulthalla 
 https://vault.example.com/download/link?t=vhs_…
 ```
 
-It's an ordinary public share link in another form: it appears under **Shares** with its download count, can be revoked or rotated there, and stops working when it expires. Creating a **Download only** or **Browse & download** public link in the share dialog shows its direct link too.
+It's an ordinary public share link in another form: it appears under **Shares** with its download count, can be revoked or rotated there, and stops working when it expires. Creating a **Download only** or **Browse & download** public link in the share dialog shows its direct link too. The button on the page of a public **Download only** link uses the same address.
 
 - Anyone who has the link can download until it expires or is revoked. The token in it is a 256-bit random secret, so it can't be guessed.
 - A link that's expired, revoked or wrong gives the same answer, so it says nothing about what exists.
@@ -155,12 +155,13 @@ A preview-only link is therefore safe for "look but don't take" sharing of photo
 
 ## Interrupted Downloads
 
-A download that breaks off continues where it stopped: a single file and a folder ZIP alike. Browsers do this by themselves or with **Resume** in their download list. On a command line:
+A download from a direct link, or from the page of a public **Download only** link, continues where it stopped when it breaks off, also after the server restarted or the page was closed: a single file and a folder ZIP alike. Browsers do this by themselves or with **Resume** in their download list. On a command line:
 
 ```bash
 curl -C - -o recordings.zip 'https://vault.example.com/download/link?t=vhs_…'
 ```
 
+- **Email-validated and Browse & download links** tie a download to the visitor's open page. While it stays connected, a download continues too. Once the connection was lost (the page was closed, the computer slept, the server restarted), **Resume** is refused and the browser starts over. For something large, use a public **Download only** link or a [gift](/sharing/gifts).
 - **Same content only.** Each answer carries an `ETag` that changes when anything in the ZIP changes: a file's content, a name, a time, an item added or removed. Browsers send it back, and get the whole new ZIP instead of a mix of two. `curl -C -` doesn't check: add `-H 'If-Match: "…"'` with the `ETag` of the first answer, or compare the size.
 - **Not counted again.** Continuing within a day of the last byte belongs to the same download, for `max_downloads` too. The recipient's address and browser have to be the same.
 - **It may pause near the end.** A ZIP holds a checksum of every file in it. The server remembers those of the files it has sent, across restarts for files from 64 MiB. Whatever it doesn't know, it reads again while the rest is being sent, and the download waits if that takes longer. For a vault whose files are only in a bucket, that means downloading them from the bucket again.

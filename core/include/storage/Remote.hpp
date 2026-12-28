@@ -13,8 +13,10 @@
 #include "vault/model/RemoteRef.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <ctime>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -38,6 +40,7 @@ namespace s3 {
     struct ObjectVersionPage;
     struct ObjectVersionHead;
     struct GetObjectResult;
+    class ManifestStore;
 }
 
 // One bucket of an S3 vault and everything that belongs to it (design/storage/several-buckets.md §2): its API key and
@@ -79,7 +82,17 @@ public:
     // The gate allows it, and the remote isn't paused.
     [[nodiscard]] bool allowsReads() const;
     [[nodiscard]] bool allowsWrites() const;
-    void requireWrite(std::string_view operation) const;   // throws remote_access::Restricted
+    // Throws remote_access::Restricted. The first one after a start also asks the bucket whether this server knows what it
+    // holds (storage/BucketAhead.hpp): a restored server must not write to a bucket that has moved on.
+    void requireWrite(std::string_view operation) const;
+    // The same for a sync pass, before it does anything at all; a pass that applies roots (`apply`) also takes in a state a
+    // person accepted. Throws sync::model::SyncStalled while the bucket waits for a decision. An outage is left to the
+    // requests that follow, which it refuses too.
+    void requireKnownState(bool apply) const;
+    // Asks the bucket now whether it is ahead of this server, and what taking its state in would do here. nullopt when it
+    // isn't, or can't be told (a vault without a manifest). Throws sync::vault_manifest::ApplyStopped while a pass is taking
+    // it in, and the request's own failures.
+    [[nodiscard]] std::optional<sync::vault_manifest::AheadReport> previewAhead() const;
 
     // ---- request budget ----------------------------------------------------------------------------------------------
     void configureS3RequestBudget(const s3::S3RequestBudget& budget) const;
@@ -133,7 +146,15 @@ public:
         bool requires_restore{};      // archive tier without a completed restore (archive.blocksRead())
         std::optional<std::string> content_hash;  // Vaulthalla's content-hash metadata, when present
         s3::archive::Status archive{};
+        std::optional<std::time_t> last_modified{};
     };
+    // What one HEAD says the object is now, as an index row.
+    [[nodiscard]] static std::shared_ptr<vh::fs::model::File> indexRowOf(const std::string& key, const ObjectHead& head);
+    // The index learns what the bucket has under that key now (one HEAD): the object, or that there is none. Whether it is.
+    bool relearnObject(const std::string& key) const;
+    // How far the provider's clock is ahead of this server's, by its last answer to a HEAD: what it says of an object's time
+    // is compared with a file's only after that is taken off.
+    [[nodiscard]] std::chrono::seconds clockAhead() const { return std::chrono::seconds(clockAhead_.load()); }
     // One metered HEAD by object key (a leading '/' ignored); nullopt when the object does not exist. Under opaque_v1
     // an o/<uid> object always counts as sealed (it carries no metadata; its header names the generation).
     [[nodiscard]] std::optional<ObjectHead> headObjectKey(const std::string& key) const;
@@ -144,7 +165,7 @@ public:
     [[nodiscard]] std::string getRemoteContentHash(const std::filesystem::path& rel_path) const;
 
     [[nodiscard]] std::unordered_map<std::u8string, std::shared_ptr<vh::fs::model::File>> getGroupedFilesFromS3(
-        const std::filesystem::path& prefix = {}) const;
+        const std::filesystem::path& prefix = {}, std::vector<vh::fs::model::OddObject>* odd = nullptr) const;
 
     // opaque_v1: one full listing of the bucket (no prefix: no name in the query), classified (spec 01 §4.4).
     // objects: the o/<uid> content objects as remote rows (path "/o/<uid>", object_uid set, sealed size, ETag,
@@ -199,7 +220,23 @@ public:
     // The recorded manifest root names a writer other than this server (remote_manifest_state.writers): a trash
     // is then purged here without a remote DELETE (sync::Local::removeTrashedFiles).
     [[nodiscard]] bool manifestNamesOtherWriters() const;
-    [[nodiscard]] bool refreshRemoteIndexFromManifestIfChanged() const;
+    [[nodiscard]] bool refreshRemoteIndexFromManifestIfChanged(bool passBegins = false) const;
+    // As the last refresh found it: the bucket's own index (index-v1.json, or an encrypted bucket's root) is there; or it is proven
+    // not to be, though this server had published one. Neither: the bucket gave no answer, or never had one.
+    [[nodiscard]] bool manifestSeen() const { return manifestSeen_; }
+    [[nodiscard]] bool manifestGone() const { return manifestGone_; }
+    // Encrypted: somebody decided that everything goes up again (db::query::sync::BucketRule::startOver), and no root was
+    // published since. An index that is there, but not this vault's: another vault's bucket.
+    [[nodiscard]] bool manifestStartsOver() const { return manifestStartsOver_; }
+    [[nodiscard]] bool manifestIsAnothers() const;
+    // Encrypted: this server published a root, and it should be there still.
+    [[nodiscard]] bool rootExpected() const;
+    // An encrypted bucket's root is missing, and nothing is written into the bucket before this: a pass has seen that it is the
+    // vault's bucket all the same (sync::Cloud::lookAtEncryptedBucket), or that it is to become it. The next publish writes what
+    // Vaulthalla keeps there: root, layout hint, and the recovery envelopes it lacks.
+    void writeRootAgain() const;
+    // Only the root: a vault that was just recovered from this bucket.
+    void letRootBeWritten() const { rootMayBeWritten_ = true; }
     void publishRemoteIndexManifest(const std::optional<std::string>& expectedETag = std::nullopt) const;
     void publishRemoteIndexManifestWithRetry() const;
     // The index was just rebuilt from a full LIST (Cloud::initBins): the pass's applyRemoteIndexMutation publishes
@@ -239,6 +276,8 @@ private:
     s3::provider::ProfilePtr profile_;
     std::optional<s3::provider::StorageTier> storageTier_;
     mutable std::atomic<vault::model::RemoteState> state_;
+    mutable std::atomic<int64_t> clockAhead_{0};
+    void noteClock(const std::unordered_map<std::string, std::string>& headers) const;
 
     struct DirectoryTiers {
         struct Entry {
@@ -253,6 +292,13 @@ private:
     mutable std::shared_ptr<const DirectoryTiers> directoryTiers_;
     [[nodiscard]] std::shared_ptr<const DirectoryTiers> directoryTiers() const;
 
+    // The bucket was asked since the start whether this server knows what it holds, and it does (requireWrite).
+    mutable std::atomic<bool> stateKnown_{false};
+    mutable std::atomic<bool> manifestSeen_{false}, manifestGone_{false}, manifestStartsOver_{false};
+    // The bucket's index names other objects than this database last agreed on: this server published it later and was restored
+    // since. What it says is noted before it takes the index's place (db::query::sync::BucketRule::published).
+    void notePublishedSince(const std::vector<std::shared_ptr<vh::fs::model::File>>& files) const;
+
     // markRemoteIndexRebuilt: the index holds a full LIST the manifest doesn't have yet.
     mutable std::atomic<bool> remoteIndexPublishPending_{false};
     // opaque_v1 vaults: the encrypted manifest v2 (#368, spec 03) replaces index-v1.json. Created on first use, and
@@ -260,12 +306,18 @@ private:
     mutable std::mutex manifestV2Mutex_;
     mutable std::shared_ptr<sync::vault_manifest::Service> manifestV2_;
     mutable vl::vaultfmt::manifest::WriteCapability manifestV2Mode_{vl::vaultfmt::manifest::WriteCapability::Unknown};
+    mutable std::shared_ptr<s3::ManifestStore> manifestStore_;   // the one behind it
+    mutable std::atomic<bool> rootMayBeWritten_{false};
+    // Before a publish writes anything: throws RootGone while the bucket lacks that root, or has one that isn't the vault's.
+    void requireRoot(s3::ManifestStore& store) const;
     [[nodiscard]] bool usesManifestV2() const;
     [[nodiscard]] std::shared_ptr<sync::vault_manifest::Service> manifestV2() const;
     // Publishes the vault's manifest v2 (and collects superseded segments once a day). A refused root (rollback,
     // fork) or repeated conflicts stall the pass (SyncStalled): nothing is written over a root the chain rules
     // refuse. onlyIfChanged: nothing is written when the vault's content equals what the last publish produced.
     void publishManifestV2(bool onlyIfChanged = false) const;
+    // An apply stopped: the pass stalls with its reason.
+    [[noreturn]] void stalledOn(const sync::vault_manifest::ApplyStopped& e) const;
 
     [[nodiscard]] uint32_t vaultId() const;
     // Resolves the tier the vault's model names with the provider's profile, and writes its normal form back.

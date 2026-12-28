@@ -14,6 +14,8 @@ interface SyncSignal {
   any: boolean
   // What the entry carries now.
   sign: NavSign | null
+  // Changes made in a bucket without Vaulthalla that wait for a decision (features/outside/OutsideWatch).
+  waiting: { count: number; text: string } | null
 }
 
-export const useSyncSignal = create<SyncSignal>(() => ({ any: false, sign: null }))
+export const useSyncSignal = create<SyncSignal>(() => ({ any: false, sign: null, waiting: null }))

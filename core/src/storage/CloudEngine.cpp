@@ -15,7 +15,10 @@
 #include "db/query/fs/File.hpp"
 #include "db/query/fs/Directory.hpp"
 #include "db/query/identities/User.hpp"
+#include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
+#include "db/encoding/u8.hpp"
+#include "storage/BucketCapability.hpp"
 #include "fs/ops/file.hpp"
 #include "preview/render/Service.hpp"
 #include "log/Registry.hpp"
@@ -165,12 +168,114 @@ uint64_t CloudEngine::uploadPutRequests(const std::shared_ptr<File>& f) const {
     return uploadPutRequests(storedSize, true);
 }
 
+std::optional<bool> CloudEngine::holdsObject(const File& f, const std::string& etag) const {
+    const auto wanted = s3::etag::unquoted(etag);
+    const auto dash = wanted.find('-');
+    const auto digest = wanted.substr(0, dash);
+    if (digest.size() != 32 || digest.find_first_not_of("0123456789abcdef") != std::string::npos) return std::nullopt;
+    const auto file = std::make_shared<File>(f);
+    file->backing_path = resolvedBackingPath(*this, file);
+    const bool sealed = s3Vault()->encrypt_upstream;
+    const auto size = sealed ? fs::file_size(file->backing_path) : f.size_bytes;
+    const auto partSize = dash == std::string::npos ? 0 : uploadPartSize(size, sealed);
+    if (partSize && wanted.substr(dash + 1) != std::to_string(vl::vaultfmt::keys::partCountFor(size, partSize))) return std::nullopt;
+    if (sealed) {
+        const bool same = s3::etag::of(file->backing_path, partSize) == wanted;
+        return same || !partSize ? std::optional(same) : std::nullopt;
+    }
+    s3::etag::Digest actual(partSize);
+    if (size) {
+        if (f.encryption_iv.empty()) return std::nullopt;
+        const auto reader = openLocalReader(file, {.integrity = IntegrityPolicy::Strict});
+        std::vector<uint8_t> chunk(std::min<uint64_t>(size, 4 * 1024 * 1024));
+        for (uint64_t offset = 0; offset < size;) {
+            const auto count = reader->read(offset, std::span(chunk).first(std::min<uint64_t>(chunk.size(), size - offset)));
+            if (!count) return std::nullopt;
+            actual.update(std::span(chunk).first(count));
+            offset += count;
+        }
+    }
+    const bool same = actual.finish() == wanted;
+    // Another ETag of one request is another content. Of several, their size may only have been another.
+    return same || !partSize ? std::optional(same) : std::nullopt;
+}
+
 bool CloudEngine::onDisk(const std::shared_ptr<File>& f) const {
     std::error_code ec;
     return fs::is_regular_file(resolvedBackingPath(*this, f), ec);
 }
 
-void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f) const {
+// An upload that may take the place of one object only.
+struct CloudEngine::Bound {
+    const Remote& remote;
+    std::string key;       // as the vault names it: "/folder/file"
+    std::string hash;      // of what is sent
+    Over over;
+    bool conditions{};     // the bucket checks it itself
+    bool moved{};          // something else is there
+
+    Bound(const Remote& to, const File& f, Over what)
+        : remote(to), key(db::encoding::to_utf8_string(makeAbsolute(f.path).u8string())), hash(f.content_hash.value_or("")),
+          over(std::move(what)), conditions(vl::vaultfmt::manifest::sendsPreconditions(to.writeCapability())) {}
+
+    // Without this an upload that is cut off and still arrives would look like somebody else's change: it isn't sent then.
+    void sending(const std::string& etag = {}) const { db::query::sync::BucketRule::sending(remote.ref(), key, hash, etag); }
+    void etagIs(const std::string& etag) const { db::query::sync::BucketRule::knowEtag(remote.ref(), key, hash, etag); }
+
+    [[nodiscard]] std::optional<std::string> ifMatch() const {
+        if (!over.etag || over.etag->empty()) return std::nullopt;
+        return '"' + s3::etag::unquoted(*over.etag) + '"';
+    }
+    [[nodiscard]] std::optional<std::string> ifNoneMatch() const {
+        return over.etag ? std::nullopt : std::make_optional<std::string>("*");
+    }
+    // Asks, where the bucket doesn't check it, and before a large upload is put together. One HEAD.
+    void look() {
+        if (over.etag && over.etag->empty()) return;   // nothing to compare it with
+        const auto head = remote.headObjectKeyStrict(key);
+        const bool same = over.etag ? head && s3::etag::unquoted(head->etag) == s3::etag::unquoted(*over.etag) : !head;
+        if (same) return;
+        moved = true;
+        throw s3::ConditionalRequestFailed("another object is there now");
+    }
+};
+
+namespace {
+[[noreturn]] void anotherIsThere(const Remote& remote, const std::string& key) {
+    remote.relearnObject(key);
+    throw SyncStalled(fmt::format("{} changed in the bucket while it was being uploaded; the next pass decides what becomes "
+                                  "of it", key));
+}
+}
+
+void CloudEngine::requireThere(const Remote& remote, const std::string& key, const Over& over) const {
+    if (over.etag && over.etag->empty()) return;   // nothing to compare it with
+    const auto head = remote.headObjectKeyStrict(key);
+    if (over.etag ? !head || s3::etag::unquoted(head->etag) != s3::etag::unquoted(*over.etag) : head.has_value())
+        anotherIsThere(remote, key);
+}
+
+void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, const std::optional<Over>& over) const {
+    if (!over || opaqueLayout()) {
+        uploadTo(remote, f, nullptr);
+        return;
+    }
+    if (!f->content_hash && f->id) f->content_hash = db::query::fs::File::getContentHash(vault->id, f->path);
+    Bound bound(remote, *f, *over);
+    const auto waits = [&] { anotherIsThere(remote, bound.key); };
+    try {
+        uploadTo(remote, f, &bound);
+    } catch (const s3::ConditionalRequestFailed&) {
+        waits();
+    } catch (const s3::PreconditionsUnsupported& e) {
+        throw SyncStalled(bucket_capability::noteChanged(remote.ref(), e.what()));
+    } catch (const std::exception&) {
+        if (!bound.moved) throw;   // a multipart upload gives its own reason
+        waits();
+    }
+}
+
+void CloudEngine::uploadTo(const Remote& remote, const std::shared_ptr<File>& f, Bound* bound) const {
     remote.requireWrite("upload");
     const auto backingPath = resolvedBackingPath(*this, f);
     if (!fs::exists(backingPath) || !fs::is_regular_file(backingPath))
@@ -182,7 +287,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f) c
 
     if (!s3Vault()->encrypt_upstream) {
         if (backingSize == 0 && f->size_bytes == 0) {
-            putContent(remote, s3Key, f, std::vector<uint8_t>{});
+            putContent(remote, s3Key, f, std::vector<uint8_t>{}, bound);
             return;
         }
         if (f->encryption_iv.empty())
@@ -190,7 +295,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f) c
         auto snapshot = std::make_shared<File>(*f);
         snapshot->backing_path = backingPath;
         auto reader = openLocalReader(snapshot, {.integrity = IntegrityPolicy::Strict});
-        putPlaintext(remote, s3Key, f, *reader);
+        putPlaintext(remote, s3Key, f, *reader, bound);
         return;
     }
 
@@ -199,7 +304,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f) c
             throw std::runtime_error("[CloudStorageEngine] Encryption manager unavailable for empty encrypted upload");
         const auto ciphertext = encryptionManager->encrypt({}, f);
         if (opaqueLayout()) requireOpaqueHeader(ciphertext, *f);
-        putContent(remote, s3Key, f, ciphertext);
+        putContent(remote, s3Key, f, ciphertext, bound);
         return;
     }
 
@@ -211,7 +316,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f) c
             throw std::runtime_error("[CloudStorageEngine] Could not read the sealed header of " + s3Key.string());
         requireOpaqueHeader(header, *f);
     }
-    putContent(remote, s3Key, f, backingPath, backingSize);
+    putContent(remote, s3Key, f, backingPath, backingSize, bound);
 }
 
 void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, const std::vector<uint8_t>& buffer,
@@ -276,39 +381,68 @@ bool CloudEngine::matchesPublishedUpload(const Remote& remote, const std::shared
 }
 
 void CloudEngine::putContent(const Remote& remote, const std::string& key, const std::shared_ptr<File>& f,
-                             const fs::path& source, const uint64_t size) const {
+                             const fs::path& source, const uint64_t size, Bound* bound) const {
     const bool single = size < s3::Controller::MIN_PART_SIZE;
+    if (bound && single) {
+        std::vector<uint8_t> bytes(size);
+        if (std::ifstream in(source, std::ios::binary);
+            size && !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)))
+            throw std::runtime_error("[CloudStorageEngine] Could not read the sealed file of " + key);
+        putContent(remote, key, f, bytes, bound);
+        return;
+    }
     const auto options = uploadOptionsFor(remote, single ? s3::provider::RequestOperation::PutObject
                                                          : s3::provider::RequestOperation::CreateMultipartUpload, f);
     auto own = remote.noteOwnWrite(key, false, size, f);
     const auto partSize = single ? 0 : uploadPartSize(size, s3Vault()->encrypt_upstream);
+    std::string expected;
     if (single) remote.controller()->uploadObjectWithMetadata(key, source, options);
-    else remote.controller()->uploadLargeObject(key, source, partSize, options);
+    else if (bound) {
+        std::ifstream in(source, std::ios::binary);
+        s3::etag::Digest digest(partSize);
+        bound->sending();
+        remote.controller()->uploadMultipart(key, size, partSize, options,
+                                             [&](const uint64_t offset, const std::span<uint8_t> out) -> std::size_t {
+            if (!in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(out.size()))) return 0;
+            digest.update(out);   // the parts are read once each, in order
+            if (offset + out.size() == size) {
+                bound->look();
+                expected = digest.finish();
+                bound->etagIs(expected);
+            }
+            return out.size();
+        });
+    } else remote.controller()->uploadLargeObject(key, source, partSize, options);
     own.done();
-    const bool verified = proveUpload(remote, key, s3::etag::of(source, partSize));
-    if (opaqueLayout()) recordStoredObject(f, verified);
+    recordStoredObject(f, proveUpload(remote, key, expected.empty() ? s3::etag::of(source, partSize) : expected));
 }
 
 void CloudEngine::putContent(const Remote& remote, const std::string& key, const std::shared_ptr<File>& f,
-                             const std::vector<uint8_t>& bytes) const {
+                             const std::vector<uint8_t>& bytes, Bound* bound) const {
     const bool single = bytes.size() < s3::Controller::MIN_PART_SIZE;
     const auto options = uploadOptionsFor(remote, single ? s3::provider::RequestOperation::PutObject
                                                          : s3::provider::RequestOperation::CreateMultipartUpload, f);
     auto own = remote.noteOwnWrite(key, false, bytes.size(), f);
     const auto partSize = single ? 0 : uploadPartSize(bytes.size(), s3Vault()->encrypt_upstream);
-    if (single) remote.controller()->uploadBufferWithMetadata(key, bytes, options);
+    const auto expected = s3::etag::of(bytes, partSize);
+    if (bound) {
+        if (!single || !bound->conditions) bound->look();
+        bound->sending(expected);
+    }
+    if (bound && bound->conditions && single)
+        remote.controller()->uploadBufferWithMetadataConditional(key, bytes, options, bound->ifMatch(), bound->ifNoneMatch());
+    else if (single) remote.controller()->uploadBufferWithMetadata(key, bytes, options);
     else remote.controller()->uploadLargeObject(key, bytes, partSize, options);
     own.done();
-    const bool verified = proveUpload(remote, key, s3::etag::of(bytes, partSize));
-    if (opaqueLayout() || !s3Vault()->encrypt_upstream) recordStoredObject(f, verified);
+    recordStoredObject(f, proveUpload(remote, key, expected));
 }
 
 void CloudEngine::putPlaintext(const Remote& remote, const std::string& key, const std::shared_ptr<File>& f,
-                               PlaintextReader& source) const {
+                               PlaintextReader& source, Bound* bound) const {
     const auto size = source.size();
     if (size != f->size_bytes) throw IntegrityError("Upload source size does not match the vault entry");
     if (size < s3::Controller::MIN_PART_SIZE) {
-        putContent(remote, key, f, source.readAllAuthenticated(s3::Controller::MIN_PART_SIZE));
+        putContent(remote, key, f, source.readAllAuthenticated(s3::Controller::MIN_PART_SIZE), bound);
         return;
     }
 
@@ -316,15 +450,24 @@ void CloudEngine::putPlaintext(const Remote& remote, const std::string& key, con
     auto own = remote.noteOwnWrite(key, false, size, f);
     const auto partSize = uploadPartSize(size, false);
     s3::etag::Digest digest(partSize);
+    std::string expected;
+    if (bound) bound->sending();
     remote.controller()->uploadMultipart(key, size, partSize, options,
-                                         [&source, &digest, size](const uint64_t offset, const std::span<uint8_t> out) {
+                                         [&](const uint64_t offset, const std::span<uint8_t> out) {
         const auto count = source.read(offset, out);
         digest.update(out.first(count));   // the parts are read once each, in order
-        if (count == out.size() && offset + count == size) source.requireAuthenticated();
+        if (count == out.size() && offset + count == size) {
+            source.requireAuthenticated();
+            expected = digest.finish();
+            if (bound) {
+                bound->look();
+                bound->etagIs(expected);
+            }
+        }
         return count;
     });
     own.done();
-    recordStoredObject(f, proveUpload(remote, key, digest.finish()));
+    recordStoredObject(f, proveUpload(remote, key, expected));
 }
 
 std::shared_ptr<File> CloudEngine::uploadBufferObject(
@@ -421,15 +564,17 @@ std::shared_ptr<File> CloudEngine::downloadFile(const Remote& remote, const fs::
     return downloadFileWithRemoteMetadata(remote, rel_path, nullptr);
 }
 
-std::shared_ptr<File> CloudEngine::downloadFile(const Remote& remote, const std::shared_ptr<File>& remoteFile) {
+std::shared_ptr<File> CloudEngine::downloadFile(const Remote& remote, const std::shared_ptr<File>& remoteFile,
+                                                const std::optional<std::string>& expectedSourceId) {
     if (!remoteFile) throw std::invalid_argument("[CloudStorageEngine] Cannot download null remote file");
-    return downloadFileWithRemoteMetadata(remote, remoteFile->path, remoteFile);
+    return downloadFileWithRemoteMetadata(remote, remoteFile->path, remoteFile, expectedSourceId);
 }
 
 std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
     const Remote& remote,
     const fs::path& rel_path,
-    const std::shared_ptr<File>& remoteFile) {
+    const std::shared_ptr<File>& remoteFile,
+    const std::optional<std::string>& expectedSourceId) {
     std::vector<uint8_t> buffer;
     if (opaqueLayout() && remoteFile && remoteFile->object_uid)
         remote.controller()->downloadToBuffer(vl::vaultfmt::keys::contentKey(*remoteFile->object_uid), buffer);
@@ -460,6 +605,7 @@ std::shared_ptr<File> CloudEngine::downloadFileWithRemoteMetadata(
             .engine = shared_from_this(),
             .user = owner,
             .overwrite = true,
+            .expected_source_id = expectedSourceId,
             .version_reason = recovery::local::Reason::Download,
             .mtime = mtime
         });
@@ -493,7 +639,8 @@ void refreshCachedRow(const unsigned int fileId, const fs::path& fusePath) {
 
 }
 
-std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, const std::shared_ptr<File>& listed) {
+std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, const std::shared_ptr<File>& listed,
+                                                      const std::optional<std::string>& expectedSourceId) {
     if (!listed) throw std::invalid_argument("[CloudStorageEngine] Cannot index null remote file");
     auto remoteFile = listed;
     if (opaqueLayout() && listed->object_uid && (listed->encryption_iv.empty() || listed->encrypted_with_key_version == 0)) {
@@ -514,6 +661,7 @@ std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, cons
     const auto rel_path = makeAbsolute(remoteFile->path);
     auto indexed = db::query::fs::File::getFileByPath(vault->id, rel_path);
     const bool existed = indexed != nullptr;
+    auto expected = expectedSourceId;
     if (!indexed) {
         indexed = Filesystem::createFile({
             .path = rel_path,
@@ -521,14 +669,23 @@ std::shared_ptr<File> CloudEngine::indexAndDeleteFile(const Remote& remote, cons
             .buffer = {},
             .engine = shared_from_this(),
             .user = owner,
-            .overwrite = true
+            .overwrite = true,
+            .expected_source_id = expected
         });
+        if (expected) expected = generationOf(*indexed).sourceId();
     }
 
     // Under the file's content lock with the row re-read: a seal or overwrite that renamed new bytes over the backing
     // file since the lookup would otherwise be retained (linked) under the old IV, then dropped as "index-only".
     std::scoped_lock contentLock(Filesystem::contentWriteMutex(indexed->id));
     if (auto fresh = db::query::fs::File::getFileById(indexed->id)) indexed = std::move(fresh);
+    else if (expected) throw ContentConflict("The file was removed meanwhile");
+    if (expected) {
+        if (indexed->path != rel_path || generationOf(*indexed).sourceId() != *expected)
+            throw ContentConflict("The file changed meanwhile");
+        if (indexed->inode && vh::fuse::WorkingCopies::instance().isOpen(*indexed->inode))
+            throw ContentConflict("The file is open through the mounted filesystem");
+    }
     // The local copy this download replaces (cache strategy: index-only), when it holds other content.
     std::optional<File> replaced;
     if (existed && !(remoteFile->encryption_iv == indexed->encryption_iv &&
@@ -861,7 +1018,8 @@ std::vector<uint8_t> CloudEngine::fetchRemotePlaintext(const Remote& remote, con
 }
 
 std::shared_ptr<File> CloudEngine::replaceLocalContent(const fs::path& rel_path, const std::vector<uint8_t>& plaintext,
-                                                       const std::string& expectedSourceId) {
+                                                       const std::string& expectedSourceId,
+                                                       const recovery::local::Reason reason) {
     const auto owner = vh::identities::manager().user(vault->owner_id);
     if (!owner) throw std::runtime_error("[CloudStorageEngine] Vault owner not found for file replacement");
     const auto path = makeAbsolute(rel_path);
@@ -873,7 +1031,7 @@ std::shared_ptr<File> CloudEngine::replaceLocalContent(const fs::path& rel_path,
         .user = owner,
         .overwrite = true,
         .expected_source_id = expectedSourceId,
-        .version_reason = recovery::local::Reason::Conflict
+        .version_reason = reason
     });
     preview::render::enqueueThumbnails(shared_from_this(), f, plaintext);
     return f;

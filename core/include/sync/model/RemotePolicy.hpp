@@ -30,17 +30,24 @@ enum class S3BudgetPreset {
 [[nodiscard]] std::optional<std::chrono::seconds> remoteIndexAgeFromString(const std::string& str);
 
 struct RemotePolicy final : public Policy {
-    enum class Strategy { Cache, Sync, Mirror };
+    // Hybrid: its top-level entries may be stored in the cloud only (vault/LocalSpace.hpp). Mirror was once a second one, "sync",
+    // which did the same: that name is still read everywhere, and never written.
+    enum class Strategy { Cache, Mirror, Hybrid };
 
     enum class ConflictPolicy {
         KeepLocal,
         KeepRemote,
-        KeepNewest,
+        Auto,        // the latest change wins, whichever side made it; its old name is keep_newest
         Ask
     };
 
     Strategy strategy{Strategy::Cache};
-    ConflictPolicy conflict_policy{ConflictPolicy::KeepLocal};
+    // Which side wins when both changed since the last sync; keep_local also puts back what only the bucket changed. For
+    // buckets whose files have readable names: in an encrypted one this server decides (Planner, .claude/context/bucket-rule.md).
+    ConflictPolicy conflict_policy{ConflictPolicy::Auto};
+    // How often such a bucket is listed: nullopt by its size (Cloud::listingDue), 0 never by itself.
+    std::optional<std::chrono::seconds> list_every{};
+    bool tell_unsent{false};   // rsync.tell_unsent; the pass that has said it clears it
     vh::storage::s3::S3RequestBudget s3_request_budget{};
     std::optional<std::chrono::seconds> max_remote_index_age{std::chrono::hours(24)};
 
@@ -51,16 +58,11 @@ struct RemotePolicy final : public Policy {
     void rehash_config() override;
     [[nodiscard]] bool resolve_conflict(const std::shared_ptr<Conflict>& conflict) const override;
 
-    [[nodiscard]] bool wantsEnsureDirectories() const;
-    [[nodiscard]] bool downloadRemoteOnly() const;
-    [[nodiscard]] bool uploadLocalOnly() const;
-    [[nodiscard]] bool deleteRemoteLeftovers() const;
-    // An upstream removal the provider notified (#96) removes a local copy unchanged since both sides last agreed,
-    // except under mirror + keep_local, where the local side is authoritative and the object is uploaded again.
-    [[nodiscard]] bool propagatesRemoteRemoval() const;
-    [[nodiscard]] bool deleteLocalLeftovers() const;
+    // Whether this server alone may write to the bucket: no other one can join the vault (vh vault join).
+    [[nodiscard]] static bool soleWriter(Strategy strategy) { return strategy == Strategy::Hybrid; }
+    [[nodiscard]] bool soleWriter() const { return soleWriter(strategy); }
+
     [[nodiscard]] std::optional<ActionType> decideForBoth(const std::shared_ptr<fs::model::File>& L, const std::shared_ptr<fs::model::File>& R) const;
-    void preflightSpaceForPlan(const std::weak_ptr<sync::Cloud>& ctx, const std::vector<Action>& plan) const;
 };
 
 void to_json(nlohmann::json& j, const RemotePolicy& s);

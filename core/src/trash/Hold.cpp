@@ -16,6 +16,7 @@
 #include "recovery/provider/State.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
+#include "sync/Outside.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "trash/Purge.hpp"
@@ -55,12 +56,6 @@ bool isInBucket(const storage::Engine& engine, const fs::model::File& file) {
 
 }
 
-bool syncReplaces(const storage::Engine& engine) {
-    using Strategy = sync::model::RemotePolicy::Strategy;
-    const auto policy = std::dynamic_pointer_cast<sync::model::RemotePolicy>(engine.sync);
-    return policy && (policy->strategy == Strategy::Cache || policy->strategy == Strategy::Sync);
-}
-
 namespace hold_detail {
 
 uintmax_t bytesHere(const fs::model::File& file) {
@@ -68,12 +63,6 @@ uintmax_t bytesHere(const fs::model::File& file) {
     if (file.backing_path.empty() || !std::filesystem::is_regular_file(file.backing_path, ec)) return 0;
     const auto bytes = std::filesystem::file_size(file.backing_path, ec);
     return ec ? 0 : bytes;
-}
-
-[[noreturn]] void waitForRoom(const storage::Engine& engine) {
-    throw sync::model::SyncStalled(fmt::format(
-        "waiting for room in the trash of {}: files that sync replaced or removed within the last hour fill it, and they stay "
-        "for that hour. Sync goes on when it is over, or with a higher limit (vh trash server --max-size)", engine.vault->name));
 }
 
 // The bytes the file has here, into the store; sealed first when an older build left them unsealed (the store never holds
@@ -133,9 +122,8 @@ Keep keepWith(const storage::Engine& engine, const std::optional<int64_t> settin
     Keep k;
     k.setting = setting;
     k.server = config::Registry::trash().keep;
-    k.floor = syncReplaces(engine);
-    k.time = setting ? std::chrono::seconds(*setting) : k.server;
-    if (k.floor) k.time = std::max(k.time, kFloor);
+    k.floor = engine.type() == storage::StorageType::Cloud ? kFloor : std::chrono::seconds(0);
+    k.time = std::max(setting ? std::chrono::seconds(*setting) : k.server, k.floor);
     return k;
 }
 
@@ -165,19 +153,18 @@ Hold Hold::stage(const storage::Engine& engine, const fs::model::File& file, con
     h.ends_ = fs::isUploadStagingName(file.name);
     h.copy_ = mirror::access::held(engine.vault->id);
     if (h.ends_ || file.size_bytes == 0) return h;
-    if (!h.copy_ && keepOf(engine).time.count() == 0) return h;
+    const bool bySync = (how.cause == "sync" || how.elsewhere) && !h.copy_;   // its room isn't the trash's to give (Room.hpp)
+    if (!h.copy_ && !bySync && keepOf(engine).time.count() == 0) return h;
 
     const auto bytes = hold_detail::bytesHere(file);
-    if (bytes == 0) return h;
-    const auto fits = needsNoRoom(engine, file) ? Fits::Yes
-        : makeRoomInTrash(engine, bytes, !h.copy_ && how.cause == "sync" && syncReplaces(engine),
-                          [&] { return h.copy_ || hold_detail::isInBucket(engine, file); });
-    switch (fits) {
-    case Fits::Yes: break;
-    case Fits::TooLarge:
+    if (bytes == 0) {
+        h.elsewhere_ = bySync && hold_detail::isInBucket(engine, file);
+        return h;
+    }
+    if (!bySync && !needsNoRoom(engine, file) &&
+        !makeRoomInTrash(engine, bytes, [&] { return h.copy_ || hold_detail::isInBucket(engine, file); })) {
         h.too_large_ = true;
         return h;
-    case Fits::Later: hold_detail::waitForRoom(engine);
     }
     try {
         auto staged = hold_detail::stageBytes(engine, h.vault_, file);
@@ -202,12 +189,14 @@ void Hold::trash(pqxx::work& txn, const std::optional<uint32_t> user) {
         db::query::fs::File::deleteFile(txn, user, file_);
         return;
     }
-    db::query::fs::File::Trashing row{.blob_id = std::nullopt, .cause = how_.cause, .by_program = how_.by_program};
+    db::query::fs::File::Trashing row{.blob_id = std::nullopt, .cause = how_.cause, .by_program = how_.by_program,
+                                       .elsewhere = how_.elsewhere};
     if (capture_) row.blob_id = capture_->attach(txn);
     if (resealed_)
         txn.exec("UPDATE files SET encryption_iv = $2, encrypted_with_key_version = $3, content_hash = NULL WHERE fs_entry_id = $1",
                  pqxx::params{file_->id, file_->encryption_iv, file_->encrypted_with_key_version});
-    db::query::fs::File::markFileAsTrashed(txn, user, file_->id, file_->backing_path, row);
+    const auto id = db::query::fs::File::markFileAsTrashed(txn, user, file_->id, file_->backing_path, row);
+    if (how_.cause == "sync" && !copy_ && (row.blob_id || file_->size_bytes == 0 || elsewhere_)) sync::outside::Recording::kept(txn, id);
     if (how_.by_program && !copy_) superseded_ = TrashQuery::thin(txn, vault_.id, file_->path.generic_string());
 }
 
@@ -260,13 +249,16 @@ Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& p
     using namespace hold_detail;
     Replaced r;
     if (!engine.vault || prior.id == 0 || prior.size_bytes == 0 || fs::isUploadStagingName(prior.name)) return r;
-    if (why.next && same(engine, prior, *why.next)) return r;
+    if (why.next && same(engine, prior, *why.next)) {
+        if (why.sync) sync::outside::Recording::unchanged();
+        return r;
+    }
     const auto notKept = [&](const std::string& reason) {
         if (why.must_keep)
             throw ops::Refused("not_kept", "What " + prior.path.string() + " holds now " + reason + ", so it would be gone for good. "
                                            "Nothing was changed. Restore the earlier content beside the file instead");
     };
-    if (mirror::access::held(engine.vault->id) || keepOf(engine).time.count() == 0) {
+    if (mirror::access::held(engine.vault->id) || (!why.sync && keepOf(engine).time.count() == 0)) {
         notKept("can't go to the trash, as this vault has none");
         return r;
     }
@@ -275,19 +267,16 @@ Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& p
         log::Registry::audit()->info("[trash] vault {}: what {} held before is larger than the trash may be, and is not kept",
                                      engine.vault->id, log::file(prior.id, prior.path));
     };
-    if (const auto bytes = bytesHere(prior); bytes && !needsNoRoom(engine, prior)) {
-        switch (makeRoomInTrash(engine, bytes, why.sync && syncReplaces(engine))) {
-        case Fits::Yes: break;
-        case Fits::TooLarge: tooLarge(); return r;
-        case Fits::Later: waitForRoom(engine);
-        }
+    if (const auto bytes = bytesHere(prior); bytes && !why.sync && !needsNoRoom(engine, prior) && !makeRoomInTrash(engine, bytes)) {
+        tooLarge();
+        return r;
     }
 
     r.vault_ = recovery::store::vaultRef(*engine.vault);
     r.path_ = prior.path.generic_string();
     r.user_ = why.user;
     r.sync_ = why.sync;
-    r.thin_ = !why.asked && !why.sync;   // what sync replaces is what the trash's least hour is there for
+    r.thin_ = !why.asked && !why.sync;   // what sync replaced has its own window
     try {
         auto staged = stageBytes(engine, r.vault_, prior);
         if (staged) {
@@ -318,9 +307,10 @@ Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& p
 void Replaced::attach(pqxx::work& txn) {
     using hold_detail::TrashQuery;
     if (!active()) return;
-    TrashQuery::addContent(txn, {.file_id = file_, .user = sync_ ? std::nullopt : user_,
+    const auto id = TrashQuery::addContent(txn, {.file_id = file_, .user = sync_ ? std::nullopt : user_,
                                  .blob_id = capture_ ? std::make_optional(capture_->attach(txn)) : std::nullopt,
                                  .cause = sync_ ? "sync" : "replaced", .by_program = thin_, .sealed = resealed_});
+    if (sync_) sync::outside::Recording::kept(txn, id);
     if (thin_) superseded_ = TrashQuery::thin(txn, vault_.id, path_);
 }
 

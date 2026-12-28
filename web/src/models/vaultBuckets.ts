@@ -56,7 +56,3 @@ export const bucketState = (bucket: Pick<Bucket, 'state'>): { label: string; ton
       return { label: String(bucket.state), tone: 'unknown', pulse: false }
   }
 }
-
-// A mirror that lets a bucket win deletes what that bucket lacks: the server refuses it with several buckets.
-export const MIRROR_NEEDS_LOCAL =
-  'A vault that mirrors to several buckets must keep the local copy when a file conflicts. Set “On conflict” to “Keep local”.'

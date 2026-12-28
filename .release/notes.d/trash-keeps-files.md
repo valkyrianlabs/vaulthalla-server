@@ -10,8 +10,7 @@ although the documentation and the apps said so.
   see how long each file has left, and what a restore takes when the content is only in a bucket or archived there.
 - **Choose the time** for all vaults with `vh trash server --keep 2h`, in Settings > Trash or with `trash.keep` in
   `config.yaml`. It counts without a restart, for every vault without a time of its own and for files that are in the trash
-  already. One vault can have its own time (`vh trash keep <vault> 7d`), or no trash (`off`). S3 vaults with the strategy
-  `cache` or `sync` keep files for at least an hour, because sync can replace files there.
+  already. One vault can have its own time (`vh trash keep <vault> 7d`), or no trash (`off`).
 - **It can't fill the disk.** The trash of all vaults takes at most 5 % of the disk (`trash.max_size`), and while less than
   10 % of the disk is free (`trash.low_space`) it is emptied early. The oldest files go first.
 - **You are told before**, when a file is too large for the trash and deleting it can't be undone, and when a low disk may
@@ -20,8 +19,8 @@ although the documentation and the apps said so.
   on the server and in the buckets, with a button to empty it.
 - **Delete for good** sooner with `vh trash empty`, or in the console.
 - **Files that sync removes** here, because they are gone from the bucket, go into the trash too, and so do files that
-  another one replaces when it is renamed over them. In `cache` and `sync` vaults what sync took away always stays for an
-  hour. If there is no room for it, sync waits and says why.
+  another one replaces when it is renamed over them. It always stays for at least 24 hours,
+  whatever time you choose, and doesn't count towards the limit. Only a full disk ends that early.
 
 After the upgrade:
 

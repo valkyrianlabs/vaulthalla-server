@@ -333,6 +333,7 @@ sudo tools/harness/vhh.sh drill opaque --build build [--files 300]   # opaque co
 sudo tools/harness/vhh.sh drill packages --build build [--size-mib 4096] # packages through a linked server, nginx in front (design/sharing/linked-delivery.md)
 sudo tools/harness/vhh.sh drill sync --build build [--mb 500]        # live sync progress over a slow line that fails once
 sudo tools/harness/drill_recover_r2.sh --drill sync --build build   # the same on live R2 (vh-test-sync-drill)
+sudo tools/harness/vhh.sh drill hybrid --build build                 # a hybrid vault: files that leave the disk once an archive has them, daemon killed meanwhile
 sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build <dir of .debs>  # upgrade rehearsal: real packages, apt, two worlds
 tools/harness/vhh.sh world oracle-check                            # RBAC model vs the fixture's 59 expectations
 bash tools/dev/verify.sh harness                                   # unit + self tests (CI tooling job)
@@ -620,7 +621,9 @@ Dev mode requires both `VH_BUILD_MODE=dev` and the gitignored `enable_dev_mode` 
   the commands down to ordinary passes, removal, and recovery from each bucket alone: `VaultBuckets*`
   (`test_vault_buckets.cpp`); their key rotation: `VaultRotationTest.*` (`test_vault_rotation.cpp`); what may leave the
   server's disk, one test per rule, what every job does with a freed file, and the background jobs that keep and free: `LocalSpaceTest.*`
-  (`test_local_space.cpp`; `VersionedBucket::blockHeads` and `blockBodies` hold a request until it is released or
+  (`test_local_space.cpp`), and for hybrid vaults `HybridVaultTest.*` (`test_hybrid_vaults.cpp`: no pass
+  sends, deletes or fetches a freed file, a vanished object, a crash at each step and a restart); both on the fixture
+  `tests/helpers/local_space.hpp` (`VersionedBucket::blockHeads` and `blockBodies` hold a request until it is released or
   cancelled). All use
   `tests/helpers/vault_buckets.hpp` (`Fixture::engine()` puts the fake buckets behind the storage manager's engine again
   after an engine swap); the engine and sync: `SyncRemotesDb.*`.
@@ -804,20 +807,33 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
 - **Stages** (`--stages`): `home-first` and `public-first` (both orders, a spell with mixed versions, a day's use, the
   archive rebuilt from its bucket and kit on an empty server); `home-back` (only the home server restored from its backup
   on the old release, beside a public one that moved on); `others` (beside a **control** that stays on the old release
-  and gets the same changes and rounds: a request only the upgraded server makes is a finding); `trash` (files deleted right
+  and gets the same changes and rounds: a request only the upgraded server makes is a finding, unless migration 211's rule
+  asks for it, `judge.since_211`; what each file, object and conflict has to be after changes on both sides comes from
+  that rule, `features.follow`; what a bucket deleted or replaced here has to wait in the trash for a day); `trash` (files deleted right
   before the upgrade, while no bucket answers, and after it, in every strategy × policy × layout, an archive tier, two
   buckets and a local vault: each waits its time here and in the bucket, comes back with its content, then goes from
-  everywhere, and the object of a name in use again stays); `interrupted` (killed inside
+  everywhere, and the object of a name in use again stays; from 210 on, what a file held before it was written over comes
+  back beside it); `busy` (apt stops the service in the middle of a large sync
+  over a slow line, `Provider.pace`: every file ends up on both sides, none is sent more than twice, no other object
+  changes); `full-disk` (less free than `disk.keep_free` after the upgrade: what is there stays, a refused save costs nobody
+  the file, a file from a bucket waits, and with room again everything arrives); `interrupted` (killed inside
   each new migration, power cut while apt works and right after the first start, no room on the disk, buckets that don't
-  answer); `way-back` (the old package over the upgraded server; the documented backup restored, with time and size);
-  `late-restore` (that backup restored after a day's work has reached the buckets, which no restore takes back);
+  answer); `way-back` (the old package over the upgraded server, which leaves vaults closed whose conflict setting is called `auto`
+  now; the documented backup restored, with time and size);
+  `late-restore` (that backup, on the old release, after a day's work has reached the buckets: with every bucket read-only
+  before the start, as documented, it writes nothing; what it does without that step is a fact in the report, not a check);
   `restored` (the same with a backup made on the *new* release and the documented way on: every bucket read-only before the
   start; encrypted vaults first as on new hardware, with the one question and `vh vault remote catch-up all`, then on the same
-  machine without a question; clear ones through `cache` and `ask`; nothing may be lost);
+  machine without a question; clear ones by themselves from 211 on, before it through `cache` and `ask`; nothing may be lost);
   `faults` (damage planted on purpose, each of which has to be found).
 - **A difference that is right** is not silenced: `Rehearsal.same(..., allow=)` takes a function that returns *why* a finding
   is expected, and the report counts it under "explained". What a migration changes on purpose goes into `judge.BY_DESIGN`
-  under its file name, and counts only while that migration is among the new ones.
+  under its file name, and counts only while that migration is among the new ones. What a migration has to leave on a server
+  that was in use goes into `judge.PROMISED` (a count of rows that break it), asked after every upgrade.
+- **How old a world is doesn't matter** (`world.last_upload`): every stage starts as if the last upload was an hour ago, and
+  the day's work after an upgrade comes after three quiet days. A world seeded the day before once stopped its encrypted
+  vaults (`max_remote_index_age`), and only the archive's rebuild showed it: now a round that ends `stalled` or in an error
+  is a finding by itself.
 - **A deletion waits since migration 209**, so an object is not gone after a pass. A check that expects it gone empties the
   trash (`world.empty_trash`) or lets its time pass (`world.trash_waited`, which moves `held_since`, not the clock), and asks
   `world.keeps_trash(server)` first: the control and one side of a mixed pair run the old release.
@@ -825,11 +841,10 @@ sudo tools/harness/vhh.sh drill upgrade --from 1.43.0 --build /path/to/candidate
   `plan.py` (raise `SHAPE`), its setup to `features.py`, its settings to `record.settings`, and what may differ from the old
   release as `allow` in the stage that sees it. New steps after the upgrade go into `Rehearsal.use_pair` and
   `features.after_use`; a new stage is a method and a name in `STAGES`.
-- **Red on 1.43.0 and on `main` at 0c09b236** (2026-12-26), none of it caused by the upgrade: in `others`, a vault listed with
-  `vh vault sync reconcile` can't be rebuilt from its bucket (the listing drops each object's IV from the index and so from
-  the manifest), and a file that reached a clear `cache` vault through its bucket is empty on the mount until a restart;
-  in `late-restore`, a server restored from an older backup deletes or overwrites newer files in clear `keep_local` buckets.
-  A check that turns green with a fix needs no change here but this line.
+- **Faults of 1.43.0 it showed** (2026-12-26), none caused by the upgrade: a vault listed with `vh vault sync reconcile`
+  couldn't be rebuilt from its bucket, and a file that reached a clear `cache` vault through its bucket was empty on the
+  mount until a restart (both fixed since, and green from 1.43.0 to `main` at 255eea61); a server restored from an older
+  backup without the read-only step deletes or overwrites newer files in clear `keep_local` buckets (212 on: it asks).
 - Seeding the full `pair` takes about 50 minutes (`Registry::cacheEntry` walks every cached path per file, so a server gets
   slower as it fills); keep the world with `--worlds`. `others` takes 3, and its stages can run side by side.
 - The judges, plans, provider and agent have unit tests without a server: `tests/test_upgrade_rehearsal.py`.

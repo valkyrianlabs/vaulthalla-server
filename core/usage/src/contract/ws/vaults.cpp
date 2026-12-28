@@ -22,11 +22,17 @@ WsField vaultSyncPatch() {
                                       alt({"string"}).desc("Interval text: \"15m\", \"1h 30m\", \"1d\".")})
                        .desc("How often the vault syncs (clamped to the minimum)."),
                    boolean("enabled").opt(),
-                   str("strategy").opt().oneOf({"cache", "sync", "mirror"}).desc("S3 vaults only."),
+                   str("strategy").opt().oneOf({"hybrid", "cache", "mirror", "sync"})
+                       .desc("S3 vaults only. sync: before 1.44, the same as mirror; read as that."),
                    str("conflict_policy")
                        .opt()
-                       .oneOf({"overwrite", "keep_both", "ask", "keep_local", "keep_remote", "keep_newest"})
-                       .desc("Local vaults: overwrite|keep_both|ask; S3 vaults: keep_local|keep_remote|keep_newest|ask."),
+                       .oneOf({"overwrite", "keep_both", "ask", "auto", "keep_local", "keep_remote", "keep_newest"})
+                       .desc("Local vaults: overwrite|keep_both|ask; S3 vaults: auto|keep_local|keep_remote|ask, for a file that "
+                             "changed on both sides, in a bucket whose files have readable names. keep_newest: before 1.44, auto."),
+                   anyOf("list_every_seconds", {"integer"})
+                       .opt().nullable()
+                       .desc("S3 vaults only: how often the bucket is listed, to notice what was changed there by hand; 0 only on "
+                             "request, null as Vaulthalla sees fit (hourly up to 100,000 objects, daily above)."),
                    uinteger("max_remote_index_age_seconds").opt().nullable().desc("S3 vaults only; null clears it."),
                    object("s3_request_budget", "",
                           {budgetLimit("list_requests"), budgetLimit("head_requests"), budgetLimit("get_requests"),
@@ -80,7 +86,10 @@ std::vector<std::string> remoteRefusals() {
 // Of an update: a client that doesn't know a vault may have several buckets changes "the" bucket.
 std::vector<std::string> updateRefusals() {
     auto out = capabilityRefusals();
-    out.emplace_back("remote_required");
+    // The strategy hybrid (sync.hybrid.review), and the way out of it.
+    for (const auto* code : {"hybrid_conflicts", "hybrid_files_in_cloud", "hybrid_needs_review", "hybrid_unavailable",
+                             "remote_required", "vault_replicated"})
+        out.emplace_back(code);
     return out;
 }
 

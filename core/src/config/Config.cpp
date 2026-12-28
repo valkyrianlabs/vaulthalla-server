@@ -49,21 +49,22 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     namespace {
-    constexpr std::array<std::string_view, 3> kRemoteSyncStrategies{"cache", "sync", "mirror"};
-    constexpr std::array<std::string_view, 4> kRemoteConflictPolicies{"keep_local", "keep_remote", "keep_newest", "ask"};
+    constexpr std::array<std::string_view, 3> kRemoteSyncStrategies{"hybrid", "cache", "mirror"};
+    constexpr std::array<std::string_view, 4> kRemoteConflictPolicies{"auto", "keep_local", "keep_remote", "ask"};
 
     void noteDeprecation(std::vector<std::string>* deprecations, std::string message) {
         if (deprecations) deprecations->push_back(std::move(message));
     }
 
-    void requireRemoteDefaults(const VaultsS3Config& s3) {
+    void requireRemoteDefaults(VaultsS3Config& s3) {
+        if (s3.default_remote_sync_strategy == "sync") s3.default_remote_sync_strategy = "mirror";   // its old name
         if (!isRemoteSyncStrategy(s3.default_remote_sync_strategy))
             throw std::invalid_argument("vaults.s3.default_remote_sync_strategy: unknown value '" +
-                                        s3.default_remote_sync_strategy + "' (cache, sync or mirror)");
+                                        s3.default_remote_sync_strategy + "' (hybrid, cache or mirror)");
         if (!isRemoteConflictPolicy(s3.default_remote_conflict_policy))
             throw std::invalid_argument("vaults.s3.default_remote_conflict_policy: unknown value '" +
                                         s3.default_remote_conflict_policy +
-                                        "' (keep_local, keep_remote, keep_newest or ask)");
+                                        "' (auto, keep_local, keep_remote or ask)");
     }
 
     // Keys renamed or moved by #164. config.yaml is never rewritten on upgrade, so the old spellings keep working:
@@ -115,11 +116,13 @@ Config& Config::operator=(Config&&) noexcept = default;
     }
 
     bool isRemoteSyncStrategy(const std::string_view value) {
-        return std::ranges::find(kRemoteSyncStrategies, value) != kRemoteSyncStrategies.end();
+        return value == "sync" ||   // mirror's old name
+               std::ranges::find(kRemoteSyncStrategies, value) != kRemoteSyncStrategies.end();
     }
 
     bool isRemoteConflictPolicy(const std::string_view value) {
-        return std::ranges::find(kRemoteConflictPolicies, value) != kRemoteConflictPolicies.end();
+        return value == "keep_newest" ||   // auto's name before 1.44, in a config.yaml that was never rewritten
+               std::ranges::find(kRemoteConflictPolicies, value) != kRemoteConflictPolicies.end();
     }
 
     // const: lookups of missing keys must never add nodes.
@@ -1130,11 +1133,17 @@ Config& Config::operator=(Config&&) noexcept = default;
             c.tpm_retention_window = parseDuration(j.at("tpm_retention_window").get<std::string>());
     }
 
+    void requireSmartVersioningLimit(const double limitGb) {
+        if (!(limitGb >= 0 && limitGb <= 1048576))   // NaN too
+            throw std::invalid_argument("vaults.smart_versioning.limit_gb must be 0 (off) to 1048576");
+    }
+
     void to_json(nlohmann::json &j, const VaultsConfig &c) {
         j = {
             {"retention_window", durationToString(c.retention_window)},
             {"tpm_retention_window", durationToString(c.tpm_retention_window)},
-            {"s3", c.s3}
+            {"s3", c.s3},
+            {"smart_versioning", {{"limit_gb", c.smart_versioning.limit_gb}}}
         };
     }
 
@@ -1143,6 +1152,10 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (j.contains("tpm_retention_window"))
             c.tpm_retention_window = parseDuration(j.at("tpm_retention_window").get<std::string>());
         if (j.contains("s3")) j.at("s3").get_to(c.s3);
+        if (const auto it = j.find("smart_versioning"); it != j.end()) {
+            c.smart_versioning.limit_gb = it->value("limit_gb", c.smart_versioning.limit_gb);
+            requireSmartVersioningLimit(c.smart_versioning.limit_gb);
+        }
     }
 
     void to_json(nlohmann::json &j, const ResendEmailConfig &c) {

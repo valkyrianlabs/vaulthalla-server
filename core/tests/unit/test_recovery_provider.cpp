@@ -585,7 +585,7 @@ TEST_F(RecoveryProviderTest, RestoreWorksAfterTheEnginesAreRebuilt) {
 }
 
 TEST_F(RecoveryProviderTest, SyncStrategyHydratesTheRestoredGenerationAtOnce) {
-    auto f = versionedVault(Strategy::Sync);
+    auto f = versionedVault(Strategy::Mirror);
     const auto rows = generations(f, "/sync/a.txt", {"first", "second"});
     const auto out = restoreVersion(f, rows[0]);
     ASSERT_EQ(out.outcome, "restored") << out.error.value_or("");

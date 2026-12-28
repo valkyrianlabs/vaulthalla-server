@@ -343,7 +343,7 @@ node alone, and the old node, whose own epoch is set, stops at its next publish 
 
 | Operation | `conditional` | `version_log` |
 |---|---|---|
-| Publish, no other writer | changed segments + 1 root PUT | the same + 1 `ListObjectVersions` |
+| Publish, no other writer | changed segments + 1 root PUT | the same + 1 `ListObjectVersions` + 1 HEAD of the root |
 | Publish that lost once | + root and segment GETs, a retry | + 1 DELETE, 1 GET per new version, segment GETs, a retry with its LIST |
 | Pass that changed nothing | 1 HEAD | 1 HEAD |
 | Another writer published | 1 root GET + changed segments | 1 HEAD + 1 LIST + 1 GET per new version (usually 1) + changed segments |
@@ -352,7 +352,9 @@ node alone, and the old node, whose own epoch is set, stops at its next publish 
 **As implemented** (measured on the fake bucket: `BucketCapabilityDbTest`, `ManifestPublishVersionLog*`): a solo
 publish costs the changed segments, 1 root PUT and 1 `ListObjectVersions`, no GET; a pass that changes nothing, 1
 HEAD; after a restart (database only) the first pass costs 1 HEAD, and the first publish 2 listings (the load from
-the settled anchor and the settling one), the settled root by version id and its segments, then the PUTs. The listing
+the settled anchor and the settling one), the settled root by version id and its segments, then the PUTs. The server's HEAD of
+the root before a publish's first PUT (`Remote::requireRoot`) stands in for `If-Match`: a publish never puts a root into a bucket
+that was emptied since (`.claude/context/bucket-rule.md`, "Another bucket"). The listing
 is one request while the root's history fits one page (1,000 versions; the janitor keeps a handful).
 
 ## 6. Correctness

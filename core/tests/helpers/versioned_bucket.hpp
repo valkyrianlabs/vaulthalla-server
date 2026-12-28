@@ -83,6 +83,7 @@
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
@@ -218,6 +219,8 @@ public:
     mutable std::atomic<bool> headEntered{false};
     std::atomic<bool> blockBodies{false};  // a GET stops after its first 16 KiB until released or cancelled the same way
     std::atomic<bool> failPuts{false};     // uploads throw before metering
+    std::function<void(const std::string& key)> beforePut{};   // on the uploading thread, before a file or buffer is stored; set it first
+    std::function<void(const std::string& key)> beforeGet{};   // on the downloading thread; the same
     std::atomic<bool> md5Etags{false};     // S3 MD5 ETags (see the header comment)
     mutable std::atomic<bool> corruptNextPut{false};  // the next buffer or file PUT stores (and answers for) other bytes
     std::atomic<bool> refuseDeletes{false};  // every DELETE answers 403 AccessDenied
@@ -490,6 +493,7 @@ public:
         std::ifstream in(file, std::ios::binary);
         if (!in) throw std::runtime_error("Failed to open file for upload: " + file.string());
         std::vector<uint8_t> body((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (beforePut) beforePut(key.string());
         recordRequest(RequestKind::Put);
         recordUploadBytes(body.size());
         putVersion(key.string(), std::move(body), options, std::nullopt, std::nullopt);
@@ -501,6 +505,7 @@ public:
         audit(Op::Put, storage::s3::RequestOp::Put, key.string(), &options);
         resetLastPutOutcome();
         if (failPuts.load()) throw std::runtime_error("upload refused (test)");
+        if (beforePut) beforePut(key.string());
         recordRequest(RequestKind::Put);
         recordUploadBytes(buffer.size());
         putVersion(key.string(), buffer, options, ifMatch, ifNoneMatch);
@@ -571,6 +576,7 @@ public:
     void downloadToBuffer(const std::filesystem::path& key, std::vector<uint8_t>& out) const override {
         audit(Op::Get, storage::s3::RequestOp::Get, key.string());
         recordRequest(RequestKind::Get);
+        if (beforeGet) beforeGet(key.string());
         std::vector<uint8_t> body;
         {
             std::scoped_lock lock(mutex_);
@@ -1333,6 +1339,7 @@ private:
 #include "sync/model/RemotePolicy.hpp"
 #include "sync/model/Throughput.hpp"
 #include "sync/tasks/Download.hpp"
+#include "sync/tasks/Follow.hpp"
 #include "sync/tasks/Upload.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -1354,7 +1361,7 @@ struct CloudVault {
 inline CloudVault makeCloudVault(const std::shared_ptr<rbac::identities::User>& owner, const std::string& prefix,
                                  const Versioning mode, const bool opaque,
                                  const sync::model::RemotePolicy::Strategy strategy =
-                                     sync::model::RemotePolicy::Strategy::Sync) {
+                                     sync::model::RemotePolicy::Strategy::Mirror) {
     auto apiKey = std::make_shared<vault::model::APIKey>(owner->id, prefix + "_key_" + vh::test::uniqueTag('c'),
                                                          vault::model::S3Provider::AWS, "AKIATESTACCESSKEY000",
                                                          "secret-value-0000000000000000000000000", "us-east-1",
@@ -1365,7 +1372,8 @@ inline CloudVault makeCloudVault(const std::shared_ptr<rbac::identities::User>& 
     const auto created = ops::vaults::create(owner, {.name = prefix + "_vault_" + vh::test::uniqueTag('c'),
                                                      .type = vault::model::VaultType::S3,
                                                      .s3 = ops::vaults::S3Spec{.api_key_id = keyId,
-                                                                               .bucket = v.bucketName}});
+                                                                               .bucket = v.bucketName},
+                                                     .sync = {.strategy = "cache"}});
     if (opaque)
         db::Transactions::exec("makeCloudVault::opaque", [&](pqxx::work& txn) {
             txn.exec("UPDATE s3 SET storage_layout = 'opaque_v1' WHERE vault_id = $1", pqxx::params{created->id});
@@ -1427,10 +1435,17 @@ inline SyncPass runSyncPass(const std::shared_ptr<storage::CloudEngine>& engine,
         out.ok = std::get<bool>(done.get()) && out.ok;
     };
     for (const auto& a : out.plan) {
-        if (a.type == AT::EnsureDirectories && options.remoteOnlyActions) {
+        const bool follows = !cloud->opaque && ((a.type == AT::Download && options.downloads) || a.type == AT::DeleteLocal ||
+                                                (a.type == AT::IndexRemoteOnly && options.remoteOnlyActions));
+        if (follows) {
+            run(sync::tasks::Follow(engine, cloud->changeOf(a), cloud->op(Metric::DOWNLOAD)));
+        } else if (!cloud->opaque && a.type != AT::Upload && a.type != AT::EnsureDirectories) {
+            continue;
+        } else if (a.type == AT::EnsureDirectories && options.remoteOnlyActions) {
             cloud->ensureDirectoriesFromRemote();
         } else if (a.type == AT::Upload) {
-            run(sync::tasks::Upload(engine, engine->onlyRemote(), a.local, cloud->op(Metric::UPLOAD)));
+            run(sync::tasks::Upload(engine, engine->onlyRemote(), a.local, cloud->op(Metric::UPLOAD), std::nullopt, {}, {},
+                                    cloud->over(*a.local, a.remote)));
         } else if (a.type == AT::Download && options.downloads) {
             run(sync::tasks::Download(engine, engine->onlyRemote(), a.remote, cloud->op(Metric::DOWNLOAD), false));
         } else if (a.type == AT::IndexRemoteOnly && options.remoteOnlyActions) {

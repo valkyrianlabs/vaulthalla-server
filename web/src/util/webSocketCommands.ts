@@ -361,6 +361,15 @@ export interface WebSocketCommandMap {
   'sync.progress.get': WsContract['sync.progress.get']
   'sync.progress.subscribe': WsContract['sync.progress.subscribe']
   'sync.progress.unsubscribe': WsContract['sync.progress.unsubscribe']
+  // What changed in a bucket without Vaulthalla (models/outside.ts). The code outside_upload asks for `confirm`.
+  'sync.outside.list': WsContract['sync.outside.list']
+  'sync.outside.files': WsContract['sync.outside.files']
+  'sync.outside.decide': WsContract['sync.outside.decide']
+  'sync.outside.hold': WsContract['sync.outside.hold']
+  'sync.hybrid.review': WsContract['sync.hybrid.review']
+  'sync.hybrid.convert': WsContract['sync.hybrid.convert']
+  'sync.bucket.get': WsContract['sync.bucket.get']
+  'sync.bucket.resend': WsContract['sync.bucket.resend']
   'sync.parity.get': WsContract['sync.parity.get']
   'sync.parity.missing': WsContract['sync.parity.missing']
 
@@ -957,6 +966,7 @@ export interface WebSocketCommandMap {
   'fs.keep.set': WsContract['fs.keep.set']
   'fs.keep.clear': WsContract['fs.keep.clear']
   'fs.keep.show': WsContract['fs.keep.show']
+  'fs.store.set': WsContract['fs.store.set']
   'fs.free': WsContract['fs.free']
   'fs.local.status': WsContract['fs.local.status']
   'fs.local.job.get': WsContract['fs.local.job.get']
@@ -1366,6 +1376,10 @@ export interface WebSocketCommandMap {
   'vault.remote.set': WsContract['vault.remote.set']
   // One of them goes; the bucket is left as it is. Only a report until `confirm` (a keys step-up).
   'vault.remote.remove': WsContract['vault.remote.remove']
+  // A server restored from an older backup takes in what its buckets hold. Only a report until `confirm` (a keys step-up).
+  'vault.remote.catch_up': WsContract['vault.remote.catch_up']
+  // The same for every encrypted vault, with one answer (Health → Storage).
+  'vault.remote.catch_up_all': WsContract['vault.remote.catch_up_all']
   // The linked account's recovery key (design/cloud/key-manager.md), behind the cloud.account_key capability. Status and
   // link status read the server's database; confirm answers only a paired device's session (cloud_key_requires_device
   // elsewhere) with a keys step-up; refresh asks the server's background check. No console page uses them yet.

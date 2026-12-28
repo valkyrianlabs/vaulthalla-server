@@ -6,12 +6,13 @@ import copy
 import http.client
 import os
 import tempfile
+import time
 import unittest
 import urllib.error
 import urllib.request
 from pathlib import Path
 
-from vhh.upgrade import agent, judge, plan, trash, trouble
+from vhh.upgrade import agent, busy, features, judge, plan, trash, trouble, world
 from vhh.upgrade.bucket import Provider, operation
 
 
@@ -303,6 +304,29 @@ class Plans(unittest.TestCase):
         got = {(v.strategy, v.policy, v.layout) for v in plan.others(0.1) if "/drift" in v.dirs}
         self.assertEqual(got, {(s, p, layout) for s in plan.STRATEGIES for p in plan.POLICIES for layout in ("opaque_v1", "transparent")})
 
+    def test_after_changes_on_both_sides_the_side_that_changed_is_followed(self):
+        def holds(policy: str, clear: bool = True) -> dict[str, str]:
+            v = next(v for v in plan.others(0.1) if (v.strategy, v.policy, v.layout == "transparent") == ("sync", policy, clear))
+            for side in ("local", "both"):   # as drift_here does
+                v.write(f"/drift/{side} 0.txt", 500, f"{v.name}:{side}:0:here1")
+            v.remove("/drift/gone here 0.txt")
+            features.follow(v)
+            may = features.drift_contents(v, v)
+            self.assertEqual([f.path for f in v.files if f.path in may and f.sha256 not in may[f.path]], [])
+            return {f.path[7:-6]: f.seed.rsplit(":", 1)[1] for f in v.files if f.path.startswith("/drift/") and "0.txt" in f.path}
+        followed = {"same": "0", "local": "here1", "remote": "there1", "both": "there1", "new there": "there1"}
+        self.assertEqual(holds("keep_newest"), followed)
+        self.assertEqual(holds("keep_remote"), followed)
+        self.assertEqual(holds("ask"), {**followed, "both": "here1"})
+        self.assertEqual(holds("keep_local"), {**followed, "remote": "0", "both": "here1", "gone there": "0"})
+        self.assertEqual(holds("ask", clear=False), {"same": "0", "local": "here1", "remote": "0", "both": "here1",
+                                                     "gone there": "0"})
+
+    def test_only_what_both_sides_changed_is_a_conflict(self):
+        got = features.drift_conflicts([v for v in plan.others(0.1) if v.strategy == "mirror"])
+        self.assertEqual(sorted(got), sorted((f"mirror {p} plain", f"/drift/both {k}.txt", how) for k in range(2) for p, how in (
+            ("keep local", "kept_local"), ("keep remote", "kept_remote"), ("keep newest", "kept_remote"), ("ask", "unresolved"))))
+
     def test_the_plan_follows_changes(self):
         v = plan.Vault("s", "v", [plan.File("/a/x", 1, "1"), plan.File("/a/y", 1, "2"), plan.File("/ab", 1, "3")], ["/a"])
         v.move("/a", "/b")
@@ -371,6 +395,117 @@ class TheProvider(unittest.TestCase):
                 ("PUT", "k", ["partNumber", "uploadId"], False, "UploadPart"), ("POST", "k", ["uploads"], False, "CreateMultipartUpload"),
                 ("DELETE", "k", ["versionId"], False, "DeleteObjectVersion"), ("DELETE", "k", ["uploadId"], False, "AbortMultipartUpload")):
             self.assertEqual(operation(method, key, query, copied), name)
+
+    def test_a_slow_line_lets_the_first_through(self):
+        p = Provider("127.0.0.1", 0)
+        try:
+            p.pace(2, 0.2)
+            took = []
+            for _ in range(3):
+                begin = time.monotonic()
+                p.take_time()
+                took.append(time.monotonic() - begin)
+            self.assertEqual([t > 0.15 for t in took], [False, False, True])
+            self.assertEqual(p.paced(), 3)
+            p.pace(None)
+            begin = time.monotonic()
+            p.take_time()
+            self.assertLess(time.monotonic() - begin, 0.15)
+        finally:
+            p.httpd.server_close()
+
+
+class InTheMiddleOfASync(unittest.TestCase):
+    @staticmethod
+    def held(body: str, version: str = "1", deleted: bool = False) -> list[dict]:
+        return [{"version": version, "size": len(body), "digest": body, "deleted": deleted, "etag": body, "class": None}]
+
+    def test_a_file_that_did_not_reach_its_bucket_is_named(self):
+        f = plan.File("/a", 3, "x")
+        there = {"clear": {"a": [{**self.held("abc")[0], "digest": f.sha256}], "b": self.held("abc")},
+                 "sealed": {"o/1": self.held("ab"), "o/2": self.held("abcd"), "o/3": self.held("abcd", deleted=True)}}
+        ask = [("clear", "a", f), ("clear", "b", f), ("sealed", "o/1", f), ("sealed", "o/2", f), ("sealed", "o/3", f), ("none", "x", f)]
+        self.assertEqual([x.split(": ")[0] for x in busy.not_in_the_bucket(ask, there, {"clear"})],
+                         ["clear/b", "sealed/o/1", "sealed/o/3", "none/x"])
+
+    def test_only_the_deleted_file_may_be_gone(self):
+        was = {"clear": {k: self.held(k) for k in "ab"}, "sealed": {f"o/{k}": self.held(k) for k in "abc"}}
+        rule = {"clear": "a", "sealed": False}
+        now = {"clear": {"b": self.held("b")}, "sealed": {k: x for k, x in was["sealed"].items() if k != "o/a"}}
+        self.assertEqual(busy.lost_objects(was, now, rule), [])
+        self.assertEqual(len(busy.lost_objects(was, {**now, "clear": {}}, rule)), 1)
+        self.assertEqual(len(busy.lost_objects(was, {**now, "sealed": {"o/c": self.held("c")}}, rule)), 2)
+        self.assertEqual(len(busy.lost_objects(was, {**now, "sealed": {**was["sealed"], "o/a": self.held("z", "2")}}, rule)), 2)
+
+    def test_which_mirrors_send_what_is_new(self):
+        def sends(strategy: str, policy: str, *new: str) -> bool:
+            return trouble.sends_new_files(plan.Vault("s", "v", strategy=strategy, policy=policy), list(new))
+        self.assertTrue(sends("cache", "ask") and sends("mirror", "keep_local") and sends("mirror", "ask", "211_hybrid.sql"))
+        self.assertFalse(sends("mirror", "ask", "209_trash_keeps.sql"))
+
+
+class WhatMigrationsPromise(unittest.TestCase):
+    def test_only_new_migrations_are_asked_and_a_broken_one_is_named(self):
+        asked = []
+
+        def count(query: str) -> int:
+            asked.append(query)
+            return 2 if "users" in query else 0
+        self.assertEqual(judge.broken_promises(["209_trash_keeps.sql", "213_setup_guide.sql"], count), [])
+        self.assertEqual(len(asked), 1)
+        self.assertEqual([x[:6] for x in judge.broken_promises(["210_replaced_files.sql"], count)], ["210: 2"])
+
+    def test_the_new_name_of_a_setting_explains_no_other_change(self):
+        was = {"policies": [{"name": "a", "policy": "keep_newest"}, {"name": "b", "policy": "keep_local"}]}
+        now = {"policies": [{"name": "a", "policy": "auto"}, {"name": "b", "policy": "auto"}]}
+        found = judge.compare_settings(was, now)
+        self.assertEqual([x for x in found if not judge.by_design(["211_bucket_vaults.sql"])(x)],
+                         [x for x in found if "keep_local" in x])
+        self.assertEqual(sum("keep_local" in x for x in found), 1)
+        self.assertFalse(any(judge.by_design(["210_replaced_files.sql"])(x) for x in found))
+
+
+class BesideTheControl(unittest.TestCase):
+    def test_only_what_the_rule_changed_is_explained(self):
+        more, less = judge.since_211([v for v in plan.others(0.1) if "/drift" in v.dirs])
+        for finding in ("PutObject vhh-sync-keep-remote-plain/drift/local 0.txt", "PutObject vhh-sync-keep-remote-sealed/o/…",
+                        "GetObject vhh-mirror-keep-local-plain/drift/new there 0.txt"):
+            self.assertTrue(more(finding), finding)
+            self.assertFalse(less(finding), finding)
+        for finding in ("GetObject vhh-cache-keep-remote-plain/drift/local 0.txt", "GetObject vhh-cache-keep-remote-sealed/o/abc",
+                        "DeleteObject vhh-mirror-keep-local-plain/drift/new there 0.txt",
+                        "PutObject vhh-cache-ask-plain/drift/gone there 0.txt"):
+            self.assertTrue(less(finding), finding)
+            self.assertFalse(more(finding), finding)
+        for finding in ("DeleteObject vhh-sync-ask-plain/drift/local 0.txt", "PutObject vhh-sync-ask-sealed/o/…",
+                        "DeleteObject vhh-sync-keep-remote-sealed/o/abc", "PutObject vhh-mirror-keep-local-plain/drift/gone there 0.txt",
+                        "GetObject vhh-freed/o/abc", "PutObject vhh-sync-keep-remote-plain/oak-00001.txt"):
+            self.assertFalse(more(finding) or less(finding), finding)
+
+    def test_a_round_that_did_nothing_is_named(self):
+        rows = [{"vault": "home/Archive", "status": "stalled", "stall": "remote index is stale", "error": None},
+                {"vault": "home/Site", "status": "success", "stall": None, "error": None},
+                {"vault": "home/Other", "status": "error", "stall": None, "error": None}]
+        self.assertEqual(world.unfinished(rows), ["home/Archive: stalled: remote index is stale",
+                                                  "home/Other: error: no reason given"])
+
+    def test_a_vault_the_old_release_leaves_closed_is_read_from_its_log(self):
+        line = ("[error] [storage] [StorageManager] Skipping vault mirror keep newest plain (ID: 23) after engine initialization "
+                "failed: Unknown conflict policy: auto\n[info] [vaulthalla] Starting runtime...")
+        self.assertEqual(trouble.SKIPPED.findall(line), [("mirror keep newest plain", "Unknown conflict policy: auto")])
+
+
+class ADayUnderAPolicy(unittest.TestCase):
+    def test_what_keep_remote_undid_is_not_expected_back(self):
+        day = {p: {"kind": "f", "size": 3333, "sha256": p} for p in ("/new", "/changed", "/other")}
+        did = {"new": "/new", "changed": "/changed"}
+        same = {p: dict(x) for p, x in day.items()}
+        self.assertEqual(judge.undone_by_policy(same, day, did), set())
+        self.assertEqual(same, day)
+        seen = {"/changed": {"kind": "f", "size": 5, "sha256": "before"}, "/other": {"sha256": "damaged"}}
+        self.assertEqual(judge.undone_by_policy(day, seen, did), {"changed", "new"})
+        self.assertEqual(day["/changed"], {"kind": "f", "size": 5, "sha256": "before"})
+        self.assertEqual((sorted(day), day["/other"]["sha256"]), (["/changed", "/other"], "/other"))
 
 
 class TheAgent(unittest.TestCase):

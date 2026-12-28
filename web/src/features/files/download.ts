@@ -45,7 +45,14 @@ export const download = async (source: FsSource, target: EntryRef, label: string
     sourceKey: source.key,
   })
   try {
-    const probe = await fetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' })
+    const ask = () => fetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' })
+    let probe = await ask()
+    // 401: the server no longer knows this visitor; 404: a link that has ended also answers this way.
+    if ((probe.status === 401 || probe.status === 404) && source.reopen) {
+      // Their page says what is needed (a new code, or that the link has ended).
+      if (!(await source.reopen())) return patch(id, { status: 'cancelled', finishedAt: Date.now(), detail: '' })
+      probe = await ask()
+    }
     // A HEAD carries no body: name the refusal from the status alone.
     if (!probe.ok) throw new HttpError(probe.status, refusal(probe.status, isDir))
     const size = Number(probe.headers.get('content-length') ?? '')

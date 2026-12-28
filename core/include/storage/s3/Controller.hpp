@@ -31,6 +31,9 @@ namespace vh::storage {
 namespace vh::storage::s3 {
     namespace fs = std::filesystem;
 
+    // "Wed, 12 Oct 2009 17:50:00 GMT" (HTTP Last-Modified and Date, RFC 7231 IMF-fixdate). Locale-independent.
+    [[nodiscard]] std::optional<std::time_t> parseHttpDate(const std::string& value);
+
     struct ValidateResult {
         bool ok;
         std::string msg;

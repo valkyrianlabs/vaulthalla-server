@@ -47,10 +47,6 @@ using Selector = std::variant<std::monostate, uint32_t, std::string>;
 // ops::Refused "remote_required" for a request that can't name one of the vault's remotes. `hint` says what does.
 [[noreturn]] void refuseUnnamed(const model::S3Vault& vault, std::string_view hint);
 
-// Whether a vault with several remotes may sync that way: a mirror that lets the bucket win deletes local files a bucket
-// lacks, and a new one lacks them all.
-[[nodiscard]] bool policyAllowsSeveral(const sync::model::Policy& policy);
-
 // Why a vault can't get another remote now: a stable code and a sentence.
 struct Blocker {
     std::string code;

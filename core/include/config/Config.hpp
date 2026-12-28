@@ -389,10 +389,10 @@ void validateTrash(const TrashConfig& c);
 // vaults.s3.*: defaults for S3/R2 (remote) vaults, used when a vault is created without an explicit sync strategy
 // or conflict policy. Lowercase spellings of sync::model::RemotePolicy (validated here, parsed by ops::vaults).
 struct VaultsS3Config {
-    // cache | sync | mirror
-    std::string default_remote_sync_strategy = "cache";  // @fact config:vaults.s3.default_remote_sync_strategy
-    // ask | keep_local | keep_remote | keep_newest (#187)
-    std::string default_remote_conflict_policy = "ask";  // @fact config:vaults.s3.default_remote_conflict_policy
+    // hybrid | cache | mirror (sync is read as mirror). Where it is hybrid, a vault without upstream encryption gets cache.
+    std::string default_remote_sync_strategy = "hybrid";  // @fact config:vaults.s3.default_remote_sync_strategy
+    // auto | keep_local | keep_remote | ask; keep_newest is read as auto
+    std::string default_remote_conflict_policy = "auto";  // @fact config:vaults.s3.default_remote_conflict_policy
     // Key retention for S3-backed vaults (#162): their data may stay in the bucket, so the key is kept longer.
     std::chrono::seconds tpm_retention_window = std::chrono::days(180);  // @fact config:vaults.s3.tpm_retention_window default=180d
 };
@@ -449,6 +449,16 @@ struct VaultsOpaqueConfig {
     uint32_t retained_generations = 5;  // @fact config:vaults.opaque.retained_generations
 };
 
+// vaults.smart_versioning.*: what this server keeps of files that were changed in their buckets without Vaulthalla, in vaults
+// that decide by time (conflict setting auto) and keep no versions, until somebody decides which version stays
+// (sync/Outside.hpp).
+struct VaultsSmartVersioningConfig {
+    // 0..1048576, of all vaults together. Never reserved: what is kept goes when the room is needed. 0: nothing is kept for a
+    // decision, and only the trash's own day for what sync replaced is left.
+    double limit_gb = 25;  // @fact config:vaults.smart_versioning.limit_gb
+};
+void requireSmartVersioningLimit(double limitGb);   // throws std::invalid_argument
+
 // vaults.* retention (#162). Durations are config duration strings ("30s", "5m", "12h", "90d", "2w"; util.hpp). A
 // window applies to vaults deleted after it changes: each deletion records its own purge and key-retention deadlines.
 struct VaultsConfig {
@@ -462,6 +472,7 @@ struct VaultsConfig {
     VaultsRemoteAttachConfig remote_attach;
     VaultsReadGrantsConfig read_grants;
     VaultsOpaqueConfig opaque;
+    VaultsSmartVersioningConfig smart_versioning;
 };
 
 enum class EmailProviderKind {

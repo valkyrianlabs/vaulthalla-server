@@ -122,6 +122,7 @@ protected:
 
     static void tearDownDbSuite() {
         if (skipTests) return;
+        vault::opaque::resetForTesting();   // by vault id, which the next suite's new schema hands out again
         std::error_code ec;
         std::filesystem::remove_all(root, ec);
     }

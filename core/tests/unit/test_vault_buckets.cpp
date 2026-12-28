@@ -240,9 +240,8 @@ TEST_F(VaultBucketsTest, AnOldStyleChangeOfTheBucketIsRefusedAndTheRestKeepsWork
                                     {"storage_tier_id", seen.at("storage_tier_id")}, {"description", "both"}}, session);
     }), "") << "nothing about the bucket changes";
     EXPECT_EQ(ops::vaults::get(superUser, f.vault).vault->description, "both");
-    EXPECT_EQ(codeOf([&] {
-        (void)ops::vaults::update(superUser, {.id = f.vault, .sync = {.strategy = "mirror", .conflict_policy = "keep_remote"}});
-    }), "several_remotes_unsupported") << "as vh vault sync set";
+    EXPECT_EQ(codeOf([&] { (void)ops::vaults::update(superUser, {.id = f.vault, .sync = {.strategy = "mirror"}}); }), "")
+        << "it goes from here to each of them, as ever";
     EXPECT_EQ(rows(f), 2u);
 }
 
@@ -560,10 +559,8 @@ TEST_F(VaultBucketsTest, TheOnlyCopyOfAFileKeepsItsBucketUntilItIsFetched) {
     EXPECT_EQ(read(f, "/only.txt"), "in the first bucket alone");
     EXPECT_FALSE(f.b->current(keyOf(f, "/only.txt")));
 
-    // The bucket that is left was still being filled: it goes on, and a mirror it could win is refused until then.
-    EXPECT_NE(codeOf([&] {
-        (void)ops::vaults::update(superUser, {.id = f.vault, .sync = {.strategy = "mirror", .conflict_policy = "keep_remote"}});
-    }).find("still being filled"), std::string::npos);
+    // The bucket that is left was still being filled: it goes on, also when the vault becomes a mirror meanwhile.
+    ASSERT_EQ(codeOf([&] { (void)ops::vaults::update(superUser, {.id = f.vault, .sync = {.strategy = "mirror"}}); }), "");
     fill(f);
     EXPECT_TRUE(f.b->current(keyOf(f, "/only.txt")));
 }

@@ -54,7 +54,7 @@ const Form = ({ server }: { server: TrashServer }) => {
   return (
     <div className="space-y-4" data-testid="server-trash-settings">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label="Keep files for" htmlFor={`${id}-keep`} hint="In every vault without a time of its own, on this server and in its buckets. A vault whose sync can replace files keeps them for at least an hour.">
+        <Field label="Keep files for" htmlFor={`${id}-keep`} hint="In every vault without a time of its own, on this server and in its buckets. A vault with a bucket keeps them for at least an hour.">
           <Select id={`${id}-keep`} value={String(keep)} disabled={busy} onChange={e => setKeep(Number(e.target.value))}>
             {choices.map(c => (
               <option key={c.seconds} value={c.seconds}>

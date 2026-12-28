@@ -13,6 +13,7 @@
 #include "../helpers/versioned_bucket.hpp"
 #include "../helpers/remote_of.hpp"
 
+#include "concurrency/ThreadPoolManager.hpp"
 #include <vl/keykit/kev1.hpp>
 #include <vl/keykit/seed.hpp>
 #include "crypto/id/ObjectUid.hpp"
@@ -23,6 +24,7 @@
 #include "db/query/recovery/Policy.hpp"
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
+#include "db/query/vault/BucketCapability.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
@@ -32,7 +34,9 @@
 #include "recovery/provider/Restore.hpp"
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/PlaintextReader.hpp"
+#include "storage/s3/Capability.hpp"
 #include "storage/s3/ManifestStore.hpp"
+#include "sync/Cloud.hpp"
 #include "sync/Planner.hpp"
 #include <vl/vaultfmt/manifest/Store.hpp>
 #include "sync/rotation/Runtime.hpp"
@@ -273,7 +277,7 @@ protected:
 
     // An encrypting cloud vault made opaque_v1 before it holds anything (opaque_v1 is internal: test mode only).
     static Vault opaqueVault(const bool localVersioning = false,
-                             const sync::model::RemotePolicy::Strategy strategy = sync::model::RemotePolicy::Strategy::Sync) {
+                             const sync::model::RemotePolicy::Strategy strategy = sync::model::RemotePolicy::Strategy::Mirror) {
         auto v = test_support::versioned::makeCloudVault(superUser, "ol", Versioning::Enabled, true, strategy);
         v.engine->remote_policy()->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::KeepLocal;
         db::Transactions::exec("OpaqueLayoutTest::bucketVersioning", [&](pqxx::work& txn) {
@@ -460,9 +464,16 @@ TEST_F(OpaqueLayoutTest, OpaqueRequestAudit) {
     EXPECT_EQ(restored.outcome, "restored") << restored.error.value_or("");
     (void)pass(v);
 
-    // delete: trashed, then purged by the next pass.
+    // delete: trashed, and purged by the first pass after the trash's time.
+    const auto deleted = v.engine->objectKeyOf(*row(v, "/big-quarterly-archive.bin"));
     fs::Filesystem::remove(v.engine->vaultPathToFusePath("/big-quarterly-archive.bin"), superUser->id);
     (void)pass(v);
+    EXPECT_TRUE(v.bucket->current(deleted));
+    db::Transactions::exec("test_opaque_layout::age", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files_trashed SET held_since = held_since - interval '25 hours' WHERE vault_id = $1", pqxx::params{v.id()});
+    });
+    (void)pass(v);
+    EXPECT_FALSE(v.bucket->current(deleted));
     (void)pass(v);
 
     // Requests are short: any name fragment, any case. Stored bytes are mostly ciphertext: whole names, exact case
@@ -525,6 +536,10 @@ TEST_F(OpaqueLayoutTest, OpaqueRequestAudit) {
     EXPECT_EQ(readLocal(v, "/Archive Quarterly/Copy Quarterly.pdf"), "quarterly board pack v4");
     EXPECT_EQ(remotePlaintext(v, row(v, "/Archive Quarterly/Copy Quarterly.pdf")), "quarterly board pack v4");
     EXPECT_FALSE(row(v, "/big-quarterly-archive.bin"));
+    // The deleted file's last content was in the bucket: the maintenance that settles it sends nothing.
+    const auto sent = v.bucket->history(deleted).size();
+    (void)recovery::local::backlog::settleOrphaned(*v.engine, 10, std::time(nullptr));
+    EXPECT_EQ(v.bucket->history(deleted).size(), sent);
     EXPECT_EQ(recovery::local::backlog::summary(v.id()).pending_versions, 0u);
 }
 
@@ -588,6 +603,66 @@ TEST_F(OpaqueLayoutTest, OpaqueRenameCostsNothing) {
     EXPECT_LE(t.segmentPut, 1u) << "the folder's entry changes one segment";
     EXPECT_EQ(t.list, 0u);
     EXPECT_EQ(readLocal(v, "/many-renamed/f999.txt"), "file 999");
+}
+
+// Days on which nobody adds anything: the index is as current as the root, which every pass checks. A vault that trusted only
+// the time of its last upload stopped after one such day (max_remote_index_age), and nothing written later reached the bucket.
+TEST_F(OpaqueLayoutTest, AVaultGoesOnSyncingAfterQuietDays) {
+    using Index = db::query::sync::RemoteObjectIndex;
+    // The daemon's own passes run their transfers there.
+    struct Pools {
+        Pools() { concurrency::ThreadPoolManager::instance().shutdown(); concurrency::ThreadPoolManager::instance().init(); }
+        ~Pools() { concurrency::ThreadPoolManager::instance().shutdown(); }
+    } const pools;
+    for (const bool backblaze : {false, true}) {
+        SCOPED_TRACE(backblaze ? "version log" : "conditional writes");
+        const auto v = opaqueVault();
+        if (backblaze) {
+            v.bucket->backblaze();
+            v.bucket->md5Etags = true;
+            db::query::vault::BucketCapability::record(vh::remoteOf(v.id()), storage::s3::probeBucket(*v.bucket));
+            v.engine->setS3ControllerForTesting(v.bucket);
+        }
+        const auto remote = vh::remoteOf(v.id());
+        const auto maxAge = v.engine->remote_policy()->max_remote_index_age;
+        ASSERT_TRUE(maxAge);
+        const auto daemonPass = [&] {
+            const auto task = std::make_shared<sync::Cloud>(v.engine);
+            (*task)();
+            return task->event;
+        };
+        const auto daysPass = [&] {
+            db::Transactions::exec("OpaqueLayoutTest::daysPass", [&](pqxx::work& txn) {
+                txn.exec("UPDATE remote_object_index SET indexed_at = indexed_at - interval '3 days' WHERE remote_id = $1",
+                         pqxx::params{remote.id});
+                txn.exec("UPDATE remote_manifest_state SET updated_at = updated_at - interval '3 days' WHERE remote_id = $1",
+                         pqxx::params{remote.id});
+            });
+        };
+        write(v, "/first.txt", "first");
+        (void)pass(v);
+        daysPass();
+        EXPECT_TRUE(Index::summary(remote).isStale(maxAge));
+
+        v.bucket->clearRequests();
+        const auto quiet = daemonPass();
+        EXPECT_EQ(quiet->status, sync::model::Event::Status::SUCCESS) << quiet->stall_reason << quiet->error_message;
+        const auto t = tally(v);
+        EXPECT_EQ(t.object + t.rootPut + t.segmentPut + t.list, 0u) << "and costs no more than any other quiet pass";
+        EXPECT_FALSE(Index::summary(remote).isStale(maxAge)) << "the console, dry runs and the gateway read the same";
+
+        daysPass();
+        write(v, "/later.txt", "written after the quiet days");
+        const auto after = daemonPass();
+        EXPECT_EQ(after->status, sync::model::Event::Status::SUCCESS) << after->stall_reason << after->error_message;
+        EXPECT_EQ(tally(v).objectPut, 1u) << "it reached the bucket";
+
+        if (backblaze) continue;
+        daysPass();   // the bucket has no root any more: nothing says that the index is current
+        v.bucket->deleteObject(std::string(vl::vaultfmt::manifest::kRootKey));
+        (void)v.engine->onlyRemote().refreshRemoteIndexFromManifestIfChanged();
+        EXPECT_TRUE(Index::summary(remote).isStale(maxAge));
+    }
 }
 
 // Spec 01 §5: the requests of each operation on opaque_v1 (a one-file rename: no object request, so no object or

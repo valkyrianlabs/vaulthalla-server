@@ -447,9 +447,9 @@ afresh. The same applies when the server that holds the copy no longer has it (`
 
 ## Limits
 
-- **A vault that keeps files only in its bucket is refused.** A vault with the `cache` sync strategy keeps its files in
-  its bucket and only caches them here, and a copy is published from the files this server holds. Switch it to `sync`
-  or `mirror` first (`vh vault update <vault> --sync-strategy sync`). A vault that still holds files in a legacy format
+- **A vault that keeps files only in its bucket is refused.** A copy is published from the files this server holds. A vault
+  with the `cache` sync strategy keeps them in its bucket and only caches them here: switch it to `mirror` first
+  (`vh vault update <vault> --sync-strategy mirror`). In a hybrid vault, store everything on disk first (`vh fs store`). A vault that still holds files in a legacy format
   is refused until its format conversion finishes.
 - **A key rotation re-uploads every object.** Rotating the vault's key re-seals every file, so each becomes a new object
   and the copy receives the whole vault again.

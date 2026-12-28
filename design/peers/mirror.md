@@ -1689,7 +1689,7 @@ Proven: `MirrorRelinkDbTest` (`test_mirror_relink_db.cpp`), `SqlDeployerHistoryD
   layout this is a new path: today a server refuses to rejoin a bucket that holds its own vault
   (`bucket_holds_this_vault`). On Backblaze B2 the admin is warned that the old core must be stopped, because B2
   cannot make two publishers safe.
-- **The one-way `mirror` sync strategy works** on a server-mirrored vault, since one server writes to the bucket.
+- **The `mirror` sync strategy works** on a server-mirrored vault, since one server writes to the bucket.
 
 ## Commands
 

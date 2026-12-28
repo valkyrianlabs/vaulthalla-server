@@ -39,6 +39,12 @@ File recovery (local snapshots, local versioning, AWS provider versioning, cost 
 The trash (how long deleted and replaced files wait, restore, low disk, repeated saves; `ops::trash`, migration 209) and
 uploading over a file (keyed content fingerprints, the file's own date, `fs.replace.check`; `ops::replace`, migration 210):
 `.claude/context/trash.md`.
+Smart versioning (what is kept when somebody changes a bucket without Vaulthalla, and deciding about it; `sync::outside`,
+`vh vault sync outside`, migration 214): `.claude/context/outside-changes.md`.
+Bucket vaults (one rule for buckets with readable names, conflict setting, what isn't taken over, a bucket that isn't the same,
+the trash's 24-hour window for what a bucket caused; migration 211): `.claude/context/bucket-rule.md`.
+Hybrid vaults (each top-level entry stored on disk or in the cloud only, conversions; migration 211):
+`.claude/context/hybrid-vaults.md`.
 Vault key backup and restoration (key check, `vault.keys.*`, `vh vault keys status|export|import`; Desktop S2/S6):
 `.claude/context/key-backup.md`.
 Filesystem change journal (migration 115 `fs_change_log`, `fs.changes.list`, ws push; Desktop File Provider):
@@ -61,6 +67,8 @@ claim in place (`--from-held`) and the claim verifier with orphans claimed over 
 `vh vault recover --from-orphan`, migration 192; a kit alone through claim envelopes, migration 193; `--keep-copy`
 re-binding the orphan to the claimant, migration 194; the proof bound to the holder's attestation key, migration 195):
 `.claude/context/opaque-mirror.md`.
+A server restored from an older backup and its buckets (its own newer state is taken in, else one question: `vh vault remote
+catch-up all`, migration 212): `design/sync/restored-server.md`.
 Other context: `.claude/context/environment.md` (VM topology: this box, the lab, dev-db, price bot), `link-sharing.md`
 (share model, invariants, open gaps), `history/stats-dashboard.md` (dashboard design log).
 `.claude/scratch/` is gitignored working notes, including the pre-migration Codex archive. Use it for

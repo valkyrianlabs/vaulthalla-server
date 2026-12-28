@@ -3,14 +3,33 @@
 #include <pqxx/pqxx>
 
 #include <string>
+#include <utility>
 
 namespace vh::test {
 
-// The schema as 1.43.0 leaves it, as far as the trash goes: without migrations 209, 210 and 216, so that applying the directory
+// Without migration 215: `sync` is a strategy of its own.
+inline void undoSharedVaults(pqxx::work& txn) {
+    txn.exec("ALTER TABLE files_trashed DROP COLUMN elsewhere");
+    txn.exec("ALTER TABLE remote_manifest_state DROP COLUMN joined_at");
+    for (const auto& [table, column] : {std::pair<std::string, std::string>{"rsync", "strategy"},
+                                        {"s3_gateway_upstream_profile", "sync_strategy"}}) {
+        const auto name = table + "_" + column + "_check";
+        txn.exec("ALTER TABLE " + table + " DROP CONSTRAINT " + name);
+        txn.exec("ALTER TABLE " + table + " ADD CONSTRAINT " + name + " CHECK (" + column +
+                 " IN ('cache', 'sync', 'mirror', 'hybrid'))");
+    }
+    txn.exec("DELETE FROM schema_migrations WHERE filename = '215_shared_vaults.sql'");
+}
+
+// The schema as 1.43.0 leaves it, as far as the trash goes: without migrations 209, 210, 214, 215 and 216, so that applying the directory
 // runs them.
 inline void undoTrashKeeps(pqxx::work& txn) {
+    txn.exec("DROP TABLE outside_change, outside_event CASCADE");
+    txn.exec("ALTER TABLE files_trashed DROP COLUMN outside");
+    txn.exec("DELETE FROM schema_migrations WHERE filename = '214_outside_changes.sql'");
     txn.exec("DROP TABLE replace_unasked");
     txn.exec("DELETE FROM schema_migrations WHERE filename = '216_replace_unasked.sql'");
+    undoSharedVaults(txn);
     txn.exec("DROP TABLE content_facts");
     txn.exec("ALTER TABLE users DROP COLUMN ask_before_replace");
     txn.exec("ALTER TABLE upload_session_file DROP COLUMN source_modified_at, DROP COLUMN confirmed");

@@ -64,8 +64,9 @@ std::vector<WsModel> s3GatewayModels() {
          str("api_key_name").nullable().desc("Null when the key can no longer be read."),
          str("provider").nullable().desc("The key's provider label."),
          boolean("encrypt_upstream"),
-         str("sync_strategy").oneOf({"cache", "sync", "mirror"}),
-         str("conflict_policy").oneOf({"keep_local", "keep_remote", "keep_newest", "ask"}),
+         str("sync_strategy").oneOf({"hybrid", "cache", "mirror"})
+             .desc("Servers before 1.44 also send sync. It does the same as mirror."),
+         str("conflict_policy").oneOf({"auto", "keep_local", "keep_remote", "ask", "keep_newest"}),
          str("bucket_prefix").desc("The upstream bucket is <bucket_prefix><gateway bucket>."),
          str("versioning").desc("What a bucket created through the profile keeps on the provider: off (only the latest "
                                 "version), indefinite or <N>d. Anything but off is Backblaze B2 only."),

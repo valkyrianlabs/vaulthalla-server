@@ -4,9 +4,11 @@ namespace vh::storage {
 
 ScopedS3RequestUsageCapture::ScopedS3RequestUsageCapture(
     const CloudEngine& engine,
-    std::optional<s3::S3RequestBudget> budget)
+    std::optional<s3::S3RequestBudget> budget,
+    const Counts counts)
     : engine_(&engine),
-      budget_(std::move(budget)) {
+      budget_(std::move(budget)),
+      counts_(counts) {
     s3::Controller::pushRequestUsageCapture(this);
 }
 

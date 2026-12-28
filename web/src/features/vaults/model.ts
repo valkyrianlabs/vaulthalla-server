@@ -5,8 +5,8 @@ import type { WsModels } from '@/util/generated/wsContract'
 import { vaultBuckets, type Bucket } from '@/models/vaultBuckets'
 
 export type VaultType = 'local' | 's3'
-export type SyncStrategy = 'cache' | 'sync' | 'mirror'
-export type ConflictPolicy = 'keep_local' | 'keep_remote' | 'keep_newest' | 'ask'
+export type SyncStrategy = 'hybrid' | 'cache' | 'mirror'
+export type ConflictPolicy = 'auto' | 'keep_local' | 'keep_remote' | 'ask'
 
 export interface S3RequestBudget {
   list_requests: number | null
@@ -23,6 +23,8 @@ export interface SyncPolicy {
   vault_id?: number
   strategy: SyncStrategy
   conflict_policy: ConflictPolicy
+  // How often the bucket is listed; null: as Vaulthalla sees fit, 0: only on request. Absent before 1.44.
+  list_every_seconds?: number | null
   // The daemon sends "10m 0s"; it accepts that form or a number of seconds.
   interval: number | string
   enabled: boolean

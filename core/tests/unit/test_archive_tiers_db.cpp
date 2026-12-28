@@ -169,7 +169,7 @@ TEST_F(ArchiveTiersTest, AnArchivedFileIsRefusedUntilItsRestoreHasFinished) {
     EXPECT_EQ(f.bucket->counters().get, 0u);
 
     // A strategy that wants every file here plans no download and doesn't fail.
-    f.engine->remote_policy()->strategy = Strategy::Sync;
+    f.engine->remote_policy()->strategy = Strategy::Mirror;
     EXPECT_EQ(transfers(runPass(f)), 0u);
     EXPECT_EQ(f.bucket->counters().body_gets, 0u);
 

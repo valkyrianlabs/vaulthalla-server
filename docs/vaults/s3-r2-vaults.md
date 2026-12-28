@@ -119,10 +119,12 @@ vh vault create archive \
   --s3 \
   --api-key r2-main \
   --bucket vaulthalla-archive \
-  --sync-strategy cache \
-  --on-sync-conflict keep_local \
   --encrypt
 ```
+
+The vault is a [hybrid](#hybrid-vaults) one: everything is stored on this server's disk and in the bucket, and you can choose
+for each file and folder at its top to store it in the cloud only. Name another [strategy](#sync-strategies) to change that,
+for example `--sync-strategy cache --on-sync-conflict keep_local`.
 
 ::docs-table[vh vault create options for S3/R2 vaults]{kind="options"}
 | Option | Type | Default | Summary |
@@ -130,8 +132,8 @@ vh vault create archive \
 | `--api-key` | `name\|id` | | Upstream provider credential. |
 | `--bucket` | `name` | | Upstream S3/R2 bucket name. |
 | `--storage-tier`, `--storage-class` | `class` | | The storage class new files are uploaded with, such as `standard`, `glacier_ir`, `deep_archive` or `infrequent_access`. See [Storage tiers](#storage-tiers). |
-| `--sync-strategy` | `cache\|sync\|mirror` | `vaults.s3.default_remote_sync_strategy` (`cache`) | How the vault and the bucket stay aligned. See [Sync strategies](#sync-strategies). |
-| `--on-sync-conflict` | `keep_local\|keep_remote\|keep_newest\|ask` | `vaults.s3.default_remote_conflict_policy` (`ask`) | Under `ask`, a file changed on both sides waits for `vh sync resolve` or the console; see [Sync](/vaults/sync#resolving-conflicts). |
+| `--sync-strategy` | `hybrid\|cache\|mirror` | `vaults.s3.default_remote_sync_strategy` (`hybrid`; without upstream encryption `cache`) | How the vault and the bucket stay aligned. See [Sync strategies](#sync-strategies). |
+| `--on-sync-conflict` | `auto\|keep_local\|keep_remote\|ask` | `vaults.s3.default_remote_conflict_policy` (`auto`) | For a file that changed here and in the bucket, in a vault with `--no-encrypt`. See [Conflict setting](/vaults/sync#conflict-setting). |
 | `--encrypt` | `flag` | | Encrypt upstream object bodies before upload. |
 | `--no-encrypt` | `flag` | | Store upstream object bodies without Vaulthalla encryption. |
 | `--interval` | `duration` | | Sync interval. |
@@ -165,8 +167,8 @@ The upload then runs in the background and continues after a restart. The vault 
 time: files that change while they are uploaded are sent again (up to `vaults.remote_attach.max_passes` times, see
 [Configuration](/reference/configuration#remote-attach)). Every object is verified, a sample is read back and
 decrypted, and the vault's encrypted manifest is published and read back from the bucket. Only then does the vault
-switch to its bucket, in one step. It starts in the `cache` sync strategy with every file still on disk, so nothing
-is downloaded, and anything that changed at the last moment uploads with its first sync pass.
+switch to its bucket, in one step. It starts with the configured sync strategy for new vaults (`hybrid` unless
+changed) and every file still on disk, so nothing is downloaded, and anything that changed at the last moment uploads with its first sync pass.
 
 `vh vault remote status <vault>` shows the state, the progress (files and bytes sent, the current rate and the time
 left when known), the cost estimate and the last error. The cost is checked against the
@@ -219,6 +221,10 @@ Then, in the background and while the vault stays an S3 vault that syncs as befo
 - every recovery envelope of the vault's recovery recipients is copied from the bucket into the server's database,
   where a local vault keeps them. A detach never leaves one behind: if an envelope can't be read from the bucket, the
   detach stops and the vault stays an S3 vault.
+
+If syncing stopped because the bucket [isn't the one the vault knew](/vaults/sync#a-bucket-that-isnt-the-same), the detach asks the
+bucket for nothing. Files that only the bucket had are lost: `vh vault remote status` lists them, and they leave the vault. The
+recovery envelopes are written anew. While files that aren't lost are only in the bucket, the detach is refused, and says what to do.
 
 Files that change meanwhile are checked again. Only when everything is held and verified does the vault switch, in one
 step, to a local vault. **The bucket and every object in it are left as they are**: a detach never writes to or
@@ -396,8 +402,7 @@ with it, the export carries the old key too.
 ### What A Vault Needs, And What It Can't Do Yet
 
 The vault must be encrypted with opaque object names, and be this server's alone: no replicas, no event-driven sync, no read
-grants, no provider versioning as its recovery mode, and not in managed storage. A `mirror` vault needs the conflict
-policy `keep_local`. The new bucket must be empty and used by no other vault.
+grants, no provider versioning as its recovery mode, and not in managed storage. The new bucket must be empty and used by no other vault.
 
 A vault with several buckets can't, for now:
 
@@ -525,17 +530,83 @@ every vault using it probe again.
 ::docs-table[Sync strategies at a glance]{kind="terms"}
 | Strategy | Meaning |
 | --- | --- |
-| `cache` | Keep a local cache and index remote-only objects without downloading every body up front. Bodies are fetched as needed, and can be [freed again](#what-stays-on-this-servers-disk). |
-| `sync` | Two-way synchronization between local and remote state. |
-| `mirror` | Local-to-remote mirror behavior. Remote changes are not treated as authoritative local changes. |
+| `hybrid` | Each file and folder at the top of the vault is stored on this server's disk and in the bucket, or in the cloud only, [as you choose](#hybrid-vaults). The default for new vaults. |
+| `cache` | The bucket has every file, and this server's disk what was used here. Bodies are fetched as needed, and can be [freed again](#what-stays-on-this-servers-disk). |
+| `mirror` | Every file is on this server and in the bucket. `sync` is its old name. |
 
 These are the S3/R2 sync strategies, set per vault. See [Sync](/vaults/sync#sync-strategies) before enabling one on an existing upstream bucket.
 
+## Hybrid Vaults
+
+In a hybrid vault you choose for each file and folder **at the top of the vault** where it is stored:
+
+- **Store on disk**: on this server and in the bucket. Everything starts like this.
+- **Store in cloud**: in the bucket only. Once the bucket is proven to have a file, its copy leaves this server's disk.
+
+Everything in a folder is stored as the folder is, and the folder keeps its choice when it is renamed. So one vault can hold the
+photos you want at hand and the films that only take up room.
+
+```bash
+vh fs store finance                       # how everything at the top is stored
+vh fs store finance /archive cloud        # what storing it in the cloud means, and what it costs to read it back
+vh fs store finance /archive cloud --yes  # do it
+vh fs store finance /archive disk --yes   # download it again, and keep it here
+vh fs store finance / cloud --yes         # what is added at the top from now on is stored in the cloud
+```
+
+In the web console and in Vaulthalla Desktop, open the menu of a file or folder at the top of the vault. A cloud beside the name
+means that it is stored in the cloud.
+
+- **Files leave by themselves.** What you put into a cloud folder is uploaded, and leaves this disk once every bucket of the
+  vault is proven to have it, by the [checks below](#what-goes-and-what-never-does), while later files are still being uploaded.
+- **What you open stays a while.** Opening a file that isn't here downloads all of it, which the provider bills. It then stays
+  for a day after its last use, or for a week when it had to be restored from an archive.
+- **Archived files are asked about.** If the bucket archives the files, opening one takes a restore that lasts hours and is
+  billed. The console and Desktop say so before you confirm, and `vh` asks for `--archived-ok`. Who agreed and when is kept with
+  the choice. If the tier becomes an archive later, files stay here until somebody agrees: [health](/admin/health) says so.
+- **Moving between folders.** What you move into a cloud folder leaves the disk like anything else there. What you move out of
+  one isn't downloaded: it shows a cloud until somebody opens it, or you choose **Store on disk** for its new folder. What you
+  move to the top of the vault stays stored as it was.
+- **Previews are made first.** Posters, photo details and thumbnails are made before a file goes, as they are never made from
+  a file that isn't here. They are kept in the preview cache: one that was dropped there is missing until the file is opened.
+
+This server alone decides what is in the bucket of a hybrid vault, so there are no sync conflicts. See
+[Encrypted Buckets](/vaults/sync#encrypted-buckets). If the only copy of a file is gone from the bucket or was
+replaced by another program, the file can't be read any more. Vaulthalla removes nothing then: the file stays listed, health
+reports an error, and `vh fs store <vault> /` names it. The server notices in the first sync after the bucket was listed
+(`vh vault sync reconcile`), when the bucket's [events](/vaults/event-sync) say so, or when somebody opens the file.
+
+A hybrid vault needs [upstream encryption](#upstream-encryption) and a bucket that no other server writes to. Nothing can be
+stored in the cloud only while the vault has local versioning, or a linked server mirrors it or holds an opaque copy of it.
+A snapshot of a folder leaves out files that aren't on this server and names them. A snapshot of the file itself downloads it.
+
+### Making An Existing Vault Hybrid
+
+```bash
+vh vault sync hybrid finance        # what would be stored where, and what ends
+vh vault sync hybrid finance --yes  # do it
+```
+
+In the console it is **Change to hybrid** on the vault's **Sync & cost** tab. The change moves no file, in either direction.
+
+- **From `mirror`**: everything is stored on disk, as it was.
+- **From `cache`**: you see for each file and folder at the top how much of it is here. What has nothing here is proposed as
+  stored in the cloud, everything else as stored on disk. A file of the latter that isn't here stays in the bucket until
+  somebody opens it. **Keep on server** settings below the top level and the limit for this server's disk end, and are listed first.
+- The conflict policy ends. Open conflicts have to be decided before.
+
+Back to `mirror` (`vh vault sync set <vault> --sync-strategy mirror`) needs every file on this server's disk. If some
+aren't, the change is refused and names the folders, the size, the cost of downloading them and the room there is. Back to
+`cache` is always possible; what was stored on disk is then kept on this server.
+
 ## What Stays On This Server's Disk
 
-In a vault with the sync strategy `cache`, a file that was written or opened here stays on this server's disk, and nothing
-removes it by itself. When the vault grows larger than the disk, you can free files that are safely in its buckets, by hand
-or with a limit, and choose what always stays. All of this is off until you use it.
+This is about vaults with the sync strategy `cache`. In a [hybrid](#hybrid-vaults) vault you choose by folder, and with `mirror`
+every file stays here.
+
+A file that was written or opened here stays on this server's disk, and nothing removes it by itself. When the vault grows larger
+than the disk, you can free files that are safely in its buckets, by hand or with a limit, and choose what always stays. All of
+this is off until you use it.
 
 A freed file is still in the vault. It is listed with its name and size, and can be renamed, moved, shared and deleted as
 before. Only its content is no longer on this disk, and opening it downloads it again from a bucket.
@@ -548,11 +619,11 @@ vh fs keep show finance /               # what is kept, and how much is on the d
 vh fs ls finance /tapes                 # the ON DISK column: yes, kept or no
 ```
 
-In the web console, open the item's menu in the file browser, or select several items and choose **On server**:
+In the web console, open the item's menu in the file browser, or select several items and choose **On server**. The menu has:
 
-- **Free server space** shows what can go, what stays and why, and frees it when you confirm.
 - **Keep on server** shows what has to be downloaded for it, from which bucket and at what price, and whether it fits. It
   sets nothing until you confirm. **Stop keeping on server** takes that back and deletes nothing.
+- **Free server space** is done once. It shows what can go, what stays and why, and frees it when you confirm.
 
 A cloud beside a name means that the file is in the buckets only, a disk that it is kept on this server. The details of a
 file show what each bucket has of it. These actions need the permission to change the vault, and downloading also needs the
@@ -565,16 +636,17 @@ for the rest.
 
 ### What Goes, And What Never Does
 
-A copy is deleted only when this server has just proven that every bucket of the vault can give the file back. If anything
+In a cache vault and in a hybrid one, a copy is deleted only when this server has just proven that every bucket of the vault can
+give the file back. If anything
 is unknown, out of reach or under way, the file stays. In particular these stay:
 
-- files you keep, and files that are open or still being written;
+- files you keep or store on disk, and files that are open or still being written;
 - files that a bucket doesn't have yet in their current state, or that its encrypted index doesn't name yet;
 - every file while one of the buckets is still filling, paused, limited in its [access](#remote-access) or being added or
   removed, and while the vault's key is being rotated;
 - files whose copies in the buckets are all in an archive tier. Opening one would need a restore that takes hours and is
   billed. `vh fs free <vault> <path> --archived-ok --yes --confirm <vault>` frees them for the path you name, after showing
-  the wait and the cost. Nothing automatic ever does;
+  the wait and the cost. By itself the server frees them only in a hybrid vault, when somebody agreed to it for the folder;
 - files a snapshot on this server shares: deleting them would free nothing;
 - files whose object in the bucket is gone or was replaced by another program, and files whose copy here is damaged. The
   server's log names them.
@@ -585,7 +657,7 @@ anything.
 
 Vaults with [local versioning](/vaults/recovery) keep everything here, since an earlier version is taken from this disk when
 a file is overwritten. So do vaults that another server mirrors or holds as an opaque copy, and vaults whose bucket has the
-files under their own names. With the strategies `sync` and `mirror` all files are on the disk anyway.
+files under their own names.
 
 ### Files That Always Stay
 

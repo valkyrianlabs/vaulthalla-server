@@ -75,6 +75,8 @@ std::shared_ptr<sync::model::RemotePolicy> remotePolicy(const bool limited) {
     p->created_at = kT0;
     p->updated_at = kT0 + 30;
     if (limited) {
+        p->strategy = sync::model::RemotePolicy::Strategy::Mirror;
+        p->list_every = std::chrono::hours(1);
         auto& b = p->s3_request_budget;
         b.max_list_requests = 10;
         b.max_head_requests = 20;
@@ -126,6 +128,9 @@ void checkVaultModels(Checker& c) {
                                                        {"last_root_sha256", nullptr}, {"last_published_at", nullptr},
                                                        {"cloud", "former"}}})},
                                                   {"writers_change", {{"kind", "add"}, {"node", "node-a"}}},
+                                                  {"ahead", {{"epoch", 9}, {"published_at", "2026-11-15T00:00:00Z"},
+                                                             {"found_at", 1'766'000'000}, {"moved", false},
+                                                             {"accepted", false}}},
                                                   {"behind", true},
                                                   {"cloud_only", json::array({{{"deployment_id", "dep-c"}, {"name", "C"},
                                                                                {"node_id", "node-c"},
@@ -146,7 +151,7 @@ void checkVaultModels(Checker& c) {
                                                                              {"last_root_sha256", std::string(64, 'b')},
                                                                              {"last_published_at", nullptr},
                                                                              {"cloud", nullptr}}})},
-                                                  {"writers_change", nullptr}, {"behind", false},
+                                                  {"writers_change", nullptr}, {"ahead", nullptr}, {"behind", false},
                                                   {"cloud_only", json::array()},
                                                   {"last_apply", {{"epoch", 8}, {"producer", "node-b"},
                                                                   {"recorded", false}, {"union_base", true},
