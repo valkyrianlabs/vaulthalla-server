@@ -64,7 +64,7 @@ A link to a file or a gift starts with your server's address. In the web console
 There are two ways out. Give your server an address that works from outside, with [HTTPS](/https). Or let a [linked server with a public address](/mirroring/gifts-through-a-server) hand out your gifts, while the files stay on yours. Whoever runs that server could read what passes through it. That second way is for gifts, not for ordinary share links.
 
 :::callout[Example]{variant="info"}
-You open the console at `https://192.168.1.20` and send your sister a link to the holiday pictures. It starts with that number, which means nothing outside your home, so her browser finds no server. Open the link on your phone with Wi-Fi off before you send one for the first time.
+You open the console at `https://192.168.1.20` and send a friend a link to the holiday pictures. It starts with that number, which means nothing outside your home, so your friend's browser finds no server. Open the link on your phone with Wi-Fi off before you send one for the first time.
 :::
 
 More: [Sharing](/sharing), [Gifts](/sharing/gifts).
