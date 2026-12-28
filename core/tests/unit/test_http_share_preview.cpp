@@ -10,6 +10,9 @@
 #include "config/Registry.hpp"
 #include "rbac/identities/User.hpp"
 #include "protocols/http/Access.hpp"
+#include "protocols/http/AccessHooks.hpp"
+#include "rbac/PolicyEpoch.hpp"
+#include "share/EmailChallenge.hpp"
 #include "protocols/http/Router.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/ws/Session.hpp"
@@ -937,15 +940,59 @@ TEST_F(HttpDirectLinkTest, RevokedExpiredAndUnknownLinksAnswerAlikeAndAWrongToke
     EXPECT_EQ(audits, store->audits.size());
 }
 
-TEST_F(HttpDirectLinkTest, RefusesLinksThatAreNotDirectDownloads) {
+TEST_F(HttpDirectLinkTest, LinksThatAreNotDirectDownloadsOpenOnTheirPage) {
+    const auto token = makeLink(kFileOps);
+    auto& link = *store->links.at("direct-1");
+    const auto isSentToItsPage = [&] {
+        const auto response = get(token);
+        const auto& page = std::get<string_response>(response);
+        return page.result() == status::see_other && page[field::location] == "/share#" + token;
+    };
+    link.access_mode = vh::share::AccessMode::EmailValidated;
+    EXPECT_TRUE(isSentToItsPage());
+    link.access_mode = vh::share::AccessMode::Public;
+    link.allowed_ops = vh::share::bit(vh::share::Operation::Preview);
+    EXPECT_TRUE(isSentToItsPage());
+    EXPECT_TRUE(store->sessions.empty());
+    link.revoked_at = std::time(nullptr);
+    EXPECT_EQ(status::not_found, responseStatus(get(token)));
+}
+
+// A download-only link for named people: their session, once they confirmed their address, is the download's key. It needs
+// no cookie and no open page, so a browser's Resume goes on with it.
+TEST_F(HttpDirectLinkTest, AConfirmedVisitorDownloadsWithTheirSession) {
     const auto token = makeLink(kFileOps);
     auto& link = *store->links.at("direct-1");
     link.access_mode = vh::share::AccessMode::EmailValidated;
-    EXPECT_EQ(status::not_found, responseStatus(get(token)));
-    link.access_mode = vh::share::AccessMode::Public;
-    link.allowed_ops = vh::share::bit(vh::share::Operation::Preview);
-    EXPECT_EQ(status::not_found, responseStatus(get(token)));
-    EXPECT_TRUE(store->sessions.empty());
+    const auto hash = vh::share::EmailChallenge::hashEmail("alex@example.com");
+    const auto recipient = store->upsertValidatedRecipient(link.id, "alex@example.com", hash);
+    store->upsertRecipientVaultRoleAssignment(link.id, link.vault_id, recipient, store->vault_roles.at(link.id)->id, {});
+    const auto opened = vh::protocols::http::access::hooks::shareManager()()->openPublicSession(token);
+    ASSERT_FALSE(opened.ready());
+    EXPECT_EQ(status::not_found, responseStatus(get(opened.session_token)));  // not confirmed yet
+    store->verifySession(opened.session->id, hash);
+    EXPECT_EQ(status::ok, responseStatus(get(opened.session_token)));
+    EXPECT_EQ(1u, store->links.at("direct-1")->download_count);
+    EXPECT_EQ(status::partial_content, responseStatus(get(opened.session_token, "a", "bytes=2-")));
+    EXPECT_EQ(1u, store->links.at("direct-1")->download_count);
+    link.revoked_at = std::time(nullptr);
+    vh::rbac::bumpPolicyEpoch();
+    EXPECT_EQ(status::not_found, responseStatus(get(opened.session_token)));
+}
+
+TEST_F(HttpDirectLinkTest, AConfirmedVisitorGetsAFolderAsAZip) {
+    using enum vh::share::Operation;
+    const auto token = makeLink(vh::share::bit(Metadata) | vh::share::bit(List) | vh::share::bit(Download), true);
+    auto& link = *store->links.at("direct-1");
+    link.access_mode = vh::share::AccessMode::EmailValidated;
+    const auto hash = vh::share::EmailChallenge::hashEmail("alex@example.com");
+    const auto recipient = store->upsertValidatedRecipient(link.id, "alex@example.com", hash);
+    store->upsertRecipientVaultRoleAssignment(link.id, link.vault_id, recipient, store->vault_roles.at(link.id)->id, {});
+    const auto opened = vh::protocols::http::access::hooks::shareManager()()->openPublicSession(token);
+    store->verifySession(opened.session->id, hash);
+    const auto response = get(opened.session_token);
+    EXPECT_EQ(status::ok, responseStatus(response));
+    EXPECT_NE(std::string::npos, responseHeader(response, field::content_disposition).find("shared.zip"));
 }
 
 TEST_F(HttpDirectLinkTest, LimitsNewSessionsPerLink) {

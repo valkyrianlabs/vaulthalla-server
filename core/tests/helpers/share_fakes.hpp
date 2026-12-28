@@ -106,6 +106,7 @@ public:
     std::unordered_map<uint32_t, std::shared_ptr<Role>> role_templates;
     std::unordered_map<std::string, uint32_t> role_template_by_name;
     std::unordered_map<std::string, uint32_t> recipients_by_hash;
+    std::unordered_map<std::string, std::string> recipient_emails;
     std::unordered_map<std::string, std::shared_ptr<Role>> recipient_roles;
     std::vector<std::shared_ptr<vh::share::AuditEvent>> audits;
 
@@ -245,8 +246,10 @@ public:
         vault_roles[shareId] = assigned;
     }
 
-    uint32_t upsertValidatedRecipient(const std::string& shareId, const std::vector<uint8_t>& emailHash) override {
+    uint32_t upsertValidatedRecipient(const std::string& shareId, const std::string& email,
+                                      const std::vector<uint8_t>& emailHash) override {
         const auto key = recipientKey(shareId, emailHash);
+        if (!email.empty()) recipient_emails[key] = email;
         if (recipients_by_hash.contains(key)) return recipients_by_hash.at(key);
         const auto id = next_recipient++;
         recipients_by_hash[key] = id;
@@ -275,7 +278,7 @@ public:
     ) override {
         std::vector<std::string> activeKeys;
         for (const auto& assignment : assignments) {
-            const auto recipientId = upsertValidatedRecipient(shareId, assignment.email_hash);
+            const auto recipientId = upsertValidatedRecipient(shareId, assignment.email, assignment.email_hash);
             activeKeys.push_back(recipientKey(shareId, assignment.email_hash));
             upsertRecipientVaultRoleAssignment(
                 shareId, vaultId, recipientId, assignment.vault_role_id, assignment.overrides);
@@ -284,6 +287,22 @@ public:
             return entry.first.starts_with(shareId + ":") &&
                    std::ranges::find(activeKeys, entry.first) == activeKeys.end();
         });
+    }
+
+    void loadAudience(const std::vector<std::shared_ptr<vh::share::Link>>& all) override {
+        for (const auto& link : all) {
+            link->recipients.clear();
+            for (const auto& [key, role] : recipient_roles)
+                if (key.starts_with(link->id + ":"))
+                    link->recipients.push_back({.email = recipient_emails.contains(key) ? std::make_optional(recipient_emails.at(key)) : std::nullopt,
+                                                .vault_role_id = role->id});
+            const auto role = vault_roles.find(link->id);
+            link->vault_role_id = role == vault_roles.end() ? std::nullopt : std::make_optional(role->second->id);
+        }
+    }
+
+    void rememberRecipient(const std::string& shareId, const std::string& email, const std::vector<uint8_t>& emailHash) override {
+        recipient_emails.try_emplace(recipientKey(shareId, emailHash), email);
     }
 
     void removeVaultRoleForShare(const std::string& shareId) override {

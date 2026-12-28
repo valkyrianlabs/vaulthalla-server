@@ -31,7 +31,6 @@ import {
   Grid2Icon,
   HardDriveIcon,
   HouseIcon,
-  LinkIcon,
   ListIcon,
   MagnifyingGlassIcon,
   PenIcon,
@@ -79,8 +78,6 @@ export interface FileBrowserProps {
   // Beside the path (a protected vault's lock state).
   status?: React.ReactNode
   onShare?: (target: Entry) => void
-  // Console only: a link that downloads the file (a folder: its zip) straight away.
-  onDownloadLink?: (target: Entry) => void
   // Console only: puts files and folders into a new package.
   onPack?: { label: string; start: (targets: Entry[]) => void }
   // Console only (FilesPage): opens the recovery history of a file or folder. Share pages never pass it.
@@ -100,7 +97,7 @@ const ROW_HEIGHT = 52
 
 const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
 
-export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onDownloadLink, onPack, onRecoveryHistory, onTrash, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
+export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onPack, onRecoveryHistory, onTrash, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
   const current = normalizePath(path)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
@@ -253,8 +250,6 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
         })
       if (!multi && source.caps.share && onShare)
         list.push({ key: 'share', label: 'Share link…', icon: ShareNodesIcon, onSelect: () => onShare(entry) })
-      if (!multi && source.caps.share && onDownloadLink)
-        list.push({ key: 'download-link', label: 'Download link…', icon: LinkIcon, onSelect: () => onDownloadLink(entry) })
       if (source.caps.share && onPack) list.push({ key: 'pack', label: onPack.label, icon: GiftIcon, onSelect: () => onPack.start(many) })
       if (!multi && onRecoveryHistory)
         list.push({ key: 'history', label: 'Recovery history…', icon: ClockIcon, onSelect: () => onRecoveryHistory(entry) })
@@ -294,7 +289,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
       }
       return list
     },
-    [download, onDownloadLink, onPack, onRecoveryHistory, onShare, open, remove, serverActions, source.caps.download, source.caps.mutate, source.caps.share],
+    [download, onPack, onRecoveryHistory, onShare, open, remove, serverActions, source.caps.download, source.caps.mutate, source.caps.share],
   )
 
   // ---------- selection & keyboard ----------

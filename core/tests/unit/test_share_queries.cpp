@@ -304,6 +304,28 @@ TEST_F(ShareQueryTest, ShareRecipientRoleReplacementDisablesAbsentRecipientsAndP
     EXPECT_NE(db::query::share::VaultRole::getRecipientAssignment(link->id, keptHash), nullptr);
     EXPECT_EQ(db::query::share::VaultRole::getRecipientAssignment(link->id, removedHash), nullptr);
 
+    // Who the link is for. This one's address was never kept (a link from before migration 217), until they use it.
+    const auto other = db::query::share::Link::create(makeLink());
+    db::query::share::VaultRole::loadAudience({link, other});
+    ASSERT_EQ(link->recipients.size(), 1u);
+    EXPECT_FALSE(link->recipients.front().email);
+    EXPECT_EQ(link->recipients.front().vault_role_id, reader->id);
+    EXPECT_EQ(link->vault_role_id, reader->id);
+    EXPECT_TRUE(other->recipients.empty());
+    EXPECT_FALSE(other->vault_role_id);
+    db::query::share::VaultRole::rememberRecipient(link->id, "kept@vaulthalla.test", keptHash);
+    db::query::share::VaultRole::rememberRecipient(link->id, "removed@vaulthalla.test", removedHash);  // no longer listed
+    db::query::share::VaultRole::loadAudience({link});
+    ASSERT_EQ(link->recipients.size(), 1u);
+    EXPECT_EQ(link->recipients.front().email, "kept@vaulthalla.test");
+    db::query::share::VaultRole::replaceRecipientAssignments(link->id, link->vault_id, {
+        db::query::share::VaultRole::RecipientAssignmentInput{.email = "removed@vaulthalla.test", .email_hash = removedHash,
+                                                              .vault_role_id = contributor->id, .overrides = {}}});
+    db::query::share::VaultRole::loadAudience({link});
+    ASSERT_EQ(link->recipients.size(), 1u);
+    EXPECT_EQ(link->recipients.front().email, "removed@vaulthalla.test");
+    EXPECT_EQ(link->recipients.front().vault_role_id, contributor->id);
+
     db::query::share::VaultRole::replaceRecipientAssignments(link->id, link->vault_id, {});
     EXPECT_NE(db::query::share::VaultRole::getPublicAssignment(link->id), nullptr);
     EXPECT_EQ(db::query::share::VaultRole::getRecipientAssignment(link->id, keptHash), nullptr);

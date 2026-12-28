@@ -5,6 +5,7 @@ import { reply, type Answer, type Frame } from './helpers/scriptedWs'
 // (VAULTHALLA_E2E_OFFLINE=1).
 
 const TOKEN = 'vhs_5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10_abcdefghjkmnpqrstvwxyz'
+const SESSION = 'vhss_7b3f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10_abcdefghjkmnpqrstvwxyz'
 const share = (over: Record<string, unknown> = {}) => ({
   id: 's-1', vault_id: 4, root_entry_id: 10, target_type: 'directory', link_type: 'download', access_mode: 'public',
   allowed_ops: ['metadata', 'list', 'download'], public_label: 'Oma & Opa: Tapes 100% #1', root_path: '/Tapes', expires_at: null, ...over,
@@ -14,15 +15,18 @@ const ready = (over?: Record<string, unknown>): Answer => ({ data: { status: 're
 // A visitor without any session. `known` is what the server knows of them: the session's /download answers 401 once it is
 // false, and `ended` makes the link's own address answer 404. Only the question before a download (HEAD) is seen here: the
 // browser fetches the download itself past page.route.
-const visitor = async (page: Page, open: () => Answer, server = { known: true, ended: false }) => {
+const visitor = async (page: Page, open: (frame: Frame) => Answer, server = { known: true, ended: false }) => {
   const sent: string[] = [], asked: string[] = []
   await page.context().clearCookies()
   await page.routeWebSocket(url => url.pathname === '/ws/share', ws => {
     ws.onMessage(message => {
       const frame = JSON.parse(String(message)) as Frame
       sent.push(frame.command)
+      if (frame.command === 'share.email.challenge.start')
+        return ws.send(reply(frame, { data: { status: 'challenge_created', challenge_id: 'c', session_id: 'a', session_token: SESSION, share: share({ access_mode: 'email_validated' }) } }))
+      if (frame.command === 'share.email.challenge.confirm') return ws.send(reply(frame, { data: { status: 'ready', verified: true, session_id: 'a' } }))
       if (frame.command !== 'share.session.open') return ws.send(reply(frame, { error: 'not scripted', code: 'invalid' }))
-      const answer = open()
+      const answer = open(frame)
       server.known = (answer.data as { status?: string } | undefined)?.status === 'ready'
       ws.send(reply(frame, answer))
     })
@@ -77,19 +81,31 @@ test('a link that ended while its page was open says so', async ({ page }) => {
   await expect(page.getByText('This link was revoked')).toBeVisible()
 })
 
-test('an email-checked link downloads in its session, and asks for the code again once that is gone', async ({ page }) => {
+test('named people confirm their address, and the download starts by itself', async ({ page }) => {
   const email = { access_mode: 'email_validated' }
-  let confirmed = true
-  const { asked, server } = await visitor(page, () =>
-    confirmed ? ready(email) : { data: { status: 'email_required', session_id: 'a', session_token: 'b', share: share(email) } })
+  // As the server does it: a visit that was confirmed is known by its session, and by nothing else.
+  let ended = false
+  const { asked, server } = await visitor(page, frame =>
+    !ended && frame.payload?.session_token === SESSION ? { data: { status: 'ready', session_id: 'a', session_token: SESSION, share: share(email) } }
+    : { data: { status: 'email_required', session_id: 'a', session_token: 'vhss_new', share: share(email) } })
   await page.goto(`/share#${TOKEN}`)
-  await expect(button(page)).toBeEnabled()
-  expect(await press(page)).toBe('/download?share=1&path=%2F')
-  // Forgotten, but the link opens again by itself (a reconnect the server still recognises).
+  await page.getByLabel('Email').fill('alex@example.com')
+  await page.getByRole('button', { name: 'Send me a code' }).click()
+  await page.getByLabel('Code').fill('123456')
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Confirm and download' }).click()])
+  expect(new URL(download.url()).search).toBe(`?t=${SESSION}`)
+  await expect(button(page)).toHaveText('Download again')
+  await expect(page.getByText('continue it from your browser’s downloads')).toBeVisible()
+
+  // The page's own connection plays no part in it, and a reload asks for no second code and starts nothing by itself.
   server.known = false
-  expect(await press(page)).toBe('/download?share=1&path=%2F')
-  expect(asked).toEqual(['200 /download?share=1&path=%2F', '401 /download?share=1&path=%2F', '200 /download?share=1&path=%2F'])
-  server.known = confirmed = false
+  await page.reload()
+  await expect(button(page)).toHaveText('Download')
+  expect(await press(page)).toBe(`/download/link?t=${SESSION}`)
+  expect(asked).toEqual([`200 /download/link?t=${SESSION}`, `200 /download/link?t=${SESSION}`])
+
+  // Taken off the list meanwhile.
+  server.ended = ended = true
   await button(page).click()
   await expect(page.getByRole('heading', { name: 'Confirm your email' })).toBeVisible()
   await expect(page.getByText(/sign in again/i)).toHaveCount(0)

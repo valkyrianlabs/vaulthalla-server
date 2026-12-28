@@ -53,6 +53,8 @@ share::Link fullShareLink() {
     l.allowed_extensions = {".pdf"};
     l.blocked_extensions = {".exe"};
     l.metadata = R"({"project":"audit"})";
+    l.recipients = {{.email = "alex@example.com", .vault_role_id = 3}, {.email = std::nullopt, .vault_role_id = 3}};
+    l.vault_role_id = 2;
     return l;
 }
 

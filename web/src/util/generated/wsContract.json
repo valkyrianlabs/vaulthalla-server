@@ -19472,6 +19472,44 @@
           ]
         },
         {
+          "description": "Who may open an email-validated link.",
+          "fields": [
+            {
+              "description": "Null: added before the server kept addresses, and not used since.",
+              "name": "email",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "vault_role_id",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "recipients",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "The role a public link's visitors get.",
+          "minimum": 0,
+          "name": "vault_role_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
           "description": "Bitmask of operations, bit i = the i-th of: metadata, list, preview, download, upload, mkdir, overwrite.",
           "minimum": 0,
           "name": "allowed_ops",
@@ -35691,7 +35729,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "311285adf80a2533fc321e029be37830ba43f88b37fb6a2b7611a81de835dfd3",
+  "models_hash": "eb5e28169f26ea9ccaac34c173b8dfc905d3edc04721e203d52e7012ff32311b",
   "protocol": {
     "min": 1,
     "version": 1
@@ -97387,6 +97425,14 @@
           ]
         },
         {
+          "description": "The address to send, behind the server's: /download/link?t=<token> for a public download (it starts at once), else the link's page, /share#<token>. Returned once, like the token.",
+          "name": "url_path",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
           "name": "public_url_path",
           "required": true,
           "types": [
@@ -97692,6 +97738,14 @@
         },
         {
           "name": "public_token",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The address to send, behind the server's: /download/link?t=<token> for a public download (it starts at once), else the link's page, /share#<token>. Returned once, like the token.",
+          "name": "url_path",
           "required": true,
           "types": [
             "string"
@@ -98460,7 +98514,7 @@
       "client_timeout_ms": 15000,
       "command": "share.session.open",
       "confirmations": [],
-      "description": "Open a share session from a public link token. A public link is ready at once (the socket switches to share mode); an email-validated link answers email_required with a pending session to verify through share.email.challenge.*. Reopening the socket's own ready share returns its session.",
+      "description": "Open a share session from a public link token. A public link is ready at once (the socket switches to share mode); an email-validated link answers email_required with a pending session to verify through share.email.challenge.*. Reopening the socket's own ready share returns its session. With the session_token of an earlier visit it goes on with that session, if it is still open and belongs to this link.",
       "effect": "write",
       "input": "payload",
       "operation": null,
@@ -98479,6 +98533,14 @@
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "name": "session_token",
+          "required": false,
+          "types": [
+            "string",
+            "null"
           ]
         }
       ],
@@ -112562,5 +112624,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "08e3deb980d9e794e4e03c297efe1012d617ff88a502d06d0692dd50d83289a5"
+  "ws_hash": "0bccab00bd1502fed9f18d3297391ec8810f93161310eeba3b942484c0896ab1"
 }

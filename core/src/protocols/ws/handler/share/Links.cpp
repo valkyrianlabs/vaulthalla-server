@@ -337,7 +337,8 @@ json Links::create(const json& payload, const std::shared_ptr<Session>& session)
     json out{
         {"share", safeLinkJson(*result.link)},
         {"public_token", result.public_token},
-        {"public_url_path", result.public_url_path}
+        {"public_url_path", result.public_url_path},
+        {"url_path", result.url_path}
     };
     if (result.link->allowsDirectDownload())
         out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + result.public_token;
@@ -416,7 +417,8 @@ json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& ses
     json out{
         {"share", safeLinkJson(*result.link)},
         {"public_token", result.public_token},
-        {"public_url_path", result.public_url_path}
+        {"public_url_path", result.public_url_path},
+        {"url_path", result.url_path}
     };
     if (result.link->allowsDirectDownload())
         out["direct_url_path"] = std::string(vh::share::kDirectDownloadPath) + result.public_token;

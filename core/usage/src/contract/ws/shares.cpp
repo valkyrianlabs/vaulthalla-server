@@ -34,6 +34,12 @@ WsField directUrlPath() {
                                              "the file (a folder: its ZIP) with no page. Returned once, like the token.");
 }
 
+// The one to send. The two others are the same link in other forms, for clients that offer them.
+WsField shareUrlPath() {
+    return str("url_path").desc("The address to send, behind the server's: /download/link?t=<token> for a public download "
+                                "(it starts at once), else the link's page, /share#<token>. Returned once, like the token.");
+}
+
 WsField shareLinkId() { return str("id").gen(gen::ref("share", {"id"})).desc("Share link id."); }
 
 // Typed refusals (data.code): share::Manager and the handler refuse with ops::Denied (no permission, sharing off),
@@ -112,7 +118,7 @@ std::vector<WsCommandUsage> shareCommands() {
         .command = "share.link.create",
         .description = "Create a share link on a file or directory. The public token is returned once.",
         .payload = std::move(createPayload),
-        .response = {shareLinkObject(), str("public_token"), str("public_url_path"), directUrlPath(),
+        .response = {shareLinkObject(), str("public_token"), shareUrlPath(), str("public_url_path"), directUrlPath(),
                      strArray("warnings").opt().desc(
                          "A vault that needs an identity check and allows share links (design/core/identity-gates.md): "
                          "\"Share links bypass the identity check and are not recommended for protected vaults.\"")},
@@ -176,7 +182,7 @@ std::vector<WsCommandUsage> shareCommands() {
         .description = "Issue a new public token (returned once); the old URL and every session of the link stop "
                        "working.",
         .payload = {shareLinkId()},
-        .response = {shareLinkObject(), str("public_token"), str("public_url_path"), directUrlPath()},
+        .response = {shareLinkObject(), str("public_token"), shareUrlPath(), str("public_url_path"), directUrlPath()},
         .refusal_codes = shareLinkRefusals(),
         .client_timeout = kDefaultTimeout,
     });

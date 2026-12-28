@@ -38,6 +38,11 @@ std::vector<WsModel> shareModels() {
          str("target_type").oneOf({"file", "directory"}),
          str("link_type").oneOf({"download", "upload", "access"}),
          str("access_mode").oneOf({"public", "email_validated"}),
+         objectArray("recipients", "",
+                     {str("email").nullable().desc("Null: added before the server kept addresses, and not used since."),
+                      uinteger("vault_role_id")})
+             .desc("Who may open an email-validated link."),
+         uinteger("vault_role_id").nullable().desc("The role a public link's visitors get."),
          shareModelAllowedOps(),
          str("name").nullable(),
          str("public_label").nullable(),

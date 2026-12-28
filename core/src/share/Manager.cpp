@@ -154,9 +154,22 @@ public:
 
     uint32_t upsertValidatedRecipient(
         const std::string& shareId,
+        const std::string& email,
         const std::vector<uint8_t>& emailHash
     ) override {
-        return db::query::share::VaultRole::upsertRecipient(shareId, emailHash);
+        return db::query::share::VaultRole::upsertRecipient(shareId, email, emailHash);
+    }
+
+    void rememberRecipient(
+        const std::string& shareId,
+        const std::string& email,
+        const std::vector<uint8_t>& emailHash
+    ) override {
+        db::query::share::VaultRole::rememberRecipient(shareId, email, emailHash);
+    }
+
+    void loadAudience(const std::vector<std::shared_ptr<Link>>& links) override {
+        db::query::share::VaultRole::loadAudience(links);
     }
 
     void upsertRecipientVaultRoleAssignment(
@@ -184,6 +197,7 @@ public:
         dbAssignments.reserve(assignments.size());
         for (const auto& assignment : assignments) {
             dbAssignments.push_back({
+                .email = assignment.email,
                 .email_hash = assignment.email_hash,
                 .vault_role_id = assignment.vault_role_id,
                 .overrides = assignment.overrides
@@ -577,6 +591,7 @@ std::vector<ShareStore::RecipientAssignmentInput> recipientAssignmentInputs(
         const auto emailHash = EmailChallenge::hashEmail(normalizedEmail);
         const auto role = roleTemplateForAssignment(store, std::make_optional(recipient.role));
         inputs.push_back({
+            .email = normalizedEmail,
             .email_hash = emailHash,
             .vault_role_id = role->id,
             .overrides = recipient.role.overrides
@@ -592,7 +607,7 @@ void persistRecipientAssignments(
 ) {
     if (link.id.empty()) throw std::runtime_error("Share link id is required for recipient assignment persistence");
     for (const auto& recipient : recipientAssignmentInputs(store, recipients)) {
-        const auto recipientId = store.upsertValidatedRecipient(link.id, recipient.email_hash);
+        const auto recipientId = store.upsertValidatedRecipient(link.id, recipient.email, recipient.email_hash);
         store.upsertRecipientVaultRoleAssignment(
             link.id,
             link.vault_id,
@@ -620,6 +635,19 @@ void persistRoleAssignments(
 ) {
     persistPublicAssignment(store, link, publicRole);
     persistRecipientAssignments(store, link, recipients);
+}
+
+// Whether a change takes the link away from somebody who could open it.
+[[nodiscard]] bool locksOut(const Link& existing, const Link& updated,
+                            const std::optional<std::vector<RecipientRoleAssignmentRequest>>& recipients) {
+    if (!updated.requiresEmail()) return false;
+    if (!existing.requiresEmail()) return true;
+    if (!recipients) return false;
+    return std::ranges::any_of(existing.recipients, [&](const Link::Recipient& was) {
+        return !was.email || std::ranges::none_of(*recipients, [&](const auto& now) {
+            return EmailChallenge::normalizeEmail(now.email) == *was.email;
+        });
+    });
 }
 
 [[nodiscard]] LinkKind kindOf(const Link& link) {
@@ -860,12 +888,14 @@ CreateLinkResult Manager::createLink(const rbac::Actor& actor, CreateLinkRequest
             store_->revokeLink(created->id, created->created_by);
             throw;
         }
+        store_->loadAudience({created});
         attachLink(*audit, *created);
         store_->appendAuditEvent(audit);
         return {
             .link = created,
             .public_token = token.raw,
-            .public_url_path = std::string(kPublicSharePath) + token.raw
+            .public_url_path = std::string(kPublicSharePath) + token.raw,
+            .url_path = created->path(token.raw)
         };
     } catch (...) {
         setDenied(*audit, "share_create_denied");
@@ -878,6 +908,7 @@ std::shared_ptr<Link> Manager::getLinkForManagement(const rbac::Actor& actor, co
     auto link = requirePtr(store_->getLink(id), "Share link not found");
     if (kindOf(*link) != LinkKind::Share) throw ops::NotFound("Share link not found");  // share::packages manages those
     requireAllowed(authorizer_->canManageLink(actor, *link), "get");
+    store_->loadAudience({link});
     return link;
 }
 
@@ -887,7 +918,9 @@ std::vector<std::shared_ptr<Link>> Manager::listLinksForUser(
 ) {
     const auto user = humanUser(actor);
     if (!user) throw ops::Denied("Share list denied: share_management_requires_human_user");
-    return store_->listLinksForUser(user->id, params);
+    auto links = store_->listLinksForUser(user->id, params);
+    store_->loadAudience(links);
+    return links;
 }
 
 std::vector<std::shared_ptr<Link>> Manager::listLinksForVault(
@@ -896,7 +929,9 @@ std::vector<std::shared_ptr<Link>> Manager::listLinksForVault(
     const db::model::ListQueryParams& params
 ) {
     requireAllowed(authorizer_->canListVaultLinks(actor, vaultId), "list vault");
-    return store_->listLinksForVault(vaultId, params);
+    auto links = store_->listLinksForVault(vaultId, params);
+    store_->loadAudience(links);
+    return links;
 }
 
 std::shared_ptr<Link> Manager::updateLink(const rbac::Actor& actor, UpdateLinkRequest request) {
@@ -928,9 +963,17 @@ std::shared_ptr<Link> Manager::updateLink(const rbac::Actor& actor, UpdateLinkRe
         if (updated->requiresEmail() && !existing->requiresEmail()) requireCodeDelivery();
         requireAllowed(authorizer_->canUpdateLink(actor, *existing, *updated), "update");
         if (request.public_role) persistPublicAssignment(*store_, *updated, request.public_role);
+        store_->loadAudience({existing});
+        const bool lockedOut = locksOut(*existing, *updated, request.recipients);
         if (request.recipients) replaceRecipientAssignments(*store_, *updated, *request.recipients);
         auto saved = store_->updateLink(updated);
         rbac::bumpPolicyEpoch();
+        // Whoever is still let in confirms their address again; a download that runs ends, as when a link is revoked.
+        if (lockedOut) {
+            store_->revokeSessionsForShare(saved->id);
+            rbac::bumpPolicyEpoch();
+        }
+        store_->loadAudience({saved});
         store_->appendAuditEvent(audit);
         return saved;
     } catch (...) {
@@ -973,7 +1016,8 @@ RotateLinkTokenResult Manager::rotateLinkToken(const rbac::Actor& actor, const s
     return {
         .link = rotated,
         .public_token = token.raw,
-        .public_url_path = std::string(kPublicSharePath) + token.raw
+        .public_url_path = std::string(kPublicSharePath) + token.raw,
+        .url_path = rotated->path(token.raw)
     };
 }
 
@@ -1072,6 +1116,8 @@ StartEmailChallengeResult Manager::startEmailChallenge(StartEmailChallengeReques
     // the link can't be used to mail strangers or to learn who its recipients are. A failed send is logged and audited,
     // not reported to the visitor (the reply would then differ for recipients); they can ask for a new code.
     if (isRecipient(*store_, *link, emailHash)) {
+        // Whoever made the link wrote this address; links from before migration 217 have only its hash.
+        if (kindOf(*link) == LinkKind::Share) store_->rememberRecipient(link->id, normalizedEmail, emailHash);
         try {
             codeSender_->send(ChallengeCodeMessage{
                 .to = normalizedEmail,

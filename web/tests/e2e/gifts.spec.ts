@@ -65,10 +65,10 @@ test('picks folders and files, leaves some out, and sends the rules', async ({ p
   await expect(item(page, 'Films').locator('input')).toHaveJSProperty('indeterminate', true)
 
   await page.getByRole('button', { name: 'Wrap it up' }).last().click()
-  await page.getByLabel('Name', { exact: true }).fill('Für Alex: 50% + 🎁')
-  await page.getByLabel('For', { exact: true }).fill('Alex')
-  await page.getByRole('switch').click()
-  await page.getByLabel('Addresses').fill('Alex@example.com\nsam@example.com')
+  await page.getByLabel('Title', { exact: true }).fill('Für Alex: 50% + 🎁')
+  await page.getByLabel('Name on the gift').fill('Alex')
+  await page.getByRole('radio', { name: 'Only people I name' }).click()
+  await page.getByLabel('Their email addresses').fill('Alex@example.com, sam@example.com')
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect(page.getByText('is ready')).toBeVisible()
   await expect(page.getByText(`/gift#${TOKEN}`)).toBeVisible()
@@ -77,6 +77,33 @@ test('picks folders and files, leaves some out, and sends the rules', async ({ p
   expect(payload).toMatchObject({ vault_id: 4, name: 'Für Alex: 50% + 🎁', recipient: 'Alex', sender: 'e2e-user', draft: false, emails: ['alex@example.com', 'sam@example.com'] })
   expect(payload?.picks).toEqual([{ entry_id: 10, include: true }, { entry_id: 13, include: false }, { entry_id: 30, include: true }])
   expect(new Date(String(payload?.until)).getTime()).toBeGreaterThan(Date.now() + 29 * 86_400_000)
+})
+
+test('one gift for several people: who may open it is asked first, and the printed name has no part in it', async ({ page }) => {
+  const sent = await console_(page)
+  await page.goto('/gifts/new')
+  await item(page, 'Films').locator('input').click()
+  await page.getByRole('button', { name: 'Wrap it up' }).last().click()
+  const box = page.getByLabel('Their email addresses')
+  await expect(box).toHaveCount(0)
+  await page.getByRole('radio', { name: 'Only people I name' }).click()
+
+  // Pasted as a mail program copies them, one typed, one taken off again.
+  await box.focus()
+  await box.evaluate(input => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text', 'Alex Smith <alex@example.com>; Sam <sam@example.com>\nnobody')
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  await expect(page.getByText('“nobody” is no email address.')).toBeVisible()
+  await box.fill('')
+  await box.pressSequentially('jo@example.com,')
+  await expect(page.getByRole('listitem').filter({ hasText: 'jo@example.com' })).toBeVisible()
+  await page.getByRole('button', { name: 'Remove sam@example.com' }).click()
+  await page.getByLabel('Title', { exact: true }).fill('Films')
+  await page.getByRole('button', { name: 'Create link' }).click()
+  await expect(page.getByText('Send this link to all 2 people you listed')).toBeVisible()
+  expect(last(sent, 'package.create')).toMatchObject({ emails: ['alex@example.com', 'jo@example.com'], recipient: '' })
 })
 
 test('a folder of thousands opens, by keyboard too, and only what is on screen exists', async ({ page }) => {
@@ -135,7 +162,7 @@ test('its link can open at a linked server, which is remembered for the next one
     await page.goto('/gifts/new')
     await item(page, 'Films').locator('input').click()
     await page.getByRole('button', { name: 'Wrap it up' }).last().click()
-    await page.getByLabel('Name', { exact: true }).fill('Films')
+    await page.getByLabel('Title', { exact: true }).fill('Films')
   }
   await wrap()
   await expect(page.getByLabel('Link opens at')).toHaveValue('')
@@ -175,7 +202,7 @@ test('who may not send through a linked server is not offered one', async ({ pag
   await page.goto('/gifts/new')
   await item(page, 'Films').locator('input').click()
   await page.getByRole('button', { name: 'Wrap it up' }).last().click()
-  await page.getByLabel('Name', { exact: true }).fill('Films')
+  await page.getByLabel('Title', { exact: true }).fill('Films')
   await expect(page.getByLabel('Stays active for')).toBeVisible()
   await expect(page.getByLabel('Link opens at')).toHaveCount(0)
   // Not even as what was chosen last.
@@ -212,7 +239,7 @@ test('without email the option says why', async ({ page }) => {
   await item(page, 'Films').locator('input').click()
   await page.getByRole('button', { name: 'Wrap it up' }).last().click()
   await expect(page.getByText('this server can’t send email yet')).toBeVisible()
-  await expect(page.getByRole('switch')).toBeDisabled()
+  await expect(page.getByRole('radio', { name: 'Only people I name' })).toBeDisabled()
 })
 
 test('a refusal is shown and nothing is lost', async ({ page }) => {
@@ -220,10 +247,10 @@ test('a refusal is shown and nothing is lost', async ({ page }) => {
   await page.goto('/gifts/new')
   await item(page, 'Films').locator('input').click()
   await page.getByRole('button', { name: 'Wrap it up' }).last().click()
-  await page.getByLabel('Name', { exact: true }).fill('Films')
+  await page.getByLabel('Title', { exact: true }).fill('Films')
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect(page.getByText('You can\'t send "Films/raw.dv"')).toBeVisible()
-  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('Films')
+  await expect(page.getByLabel('Title', { exact: true })).toHaveValue('Films')
 })
 
 test('the list pauses, ends and copies; somebody else’s shows no contents', async ({ page }) => {
@@ -258,11 +285,11 @@ test('what was saved keeps its meaning: an email check without addresses, an end
     frame.command === 'package.get' ? got(pack({ state: 'draft', until: '2026-01-01T00:00:00Z', opens: ++answers }), picks) : undefined)
   await page.goto(`/gifts/${pack().id}?step=wrap`)
   await expect(page.getByLabel('Stays active for')).toHaveValue('30')
-  await page.getByRole('switch').click()
-  await expect(page.getByText('Add at least one.')).toBeVisible()
+  await page.getByRole('radio', { name: 'Only people I name' }).click()
+  await expect(page.getByText('Add at least one address.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Save as draft' })).toBeDisabled()
   await expect(page.getByRole('button', { name: 'Create link' })).toBeDisabled()
-  await page.getByLabel('Addresses').fill('alex@example.com')
+  await page.getByLabel('Their email addresses').fill('alex@example.com')
   await page.getByRole('button', { name: 'Create link' }).click()
   await expect(page.getByText('is ready')).toBeVisible()
   expect(new Date(String(last(sent, 'package.update')?.until)).getTime()).toBeGreaterThan(Date.now())

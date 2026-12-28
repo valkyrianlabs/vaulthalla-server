@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '08e3deb980d9e794e4e03c297efe1012d617ff88a502d06d0692dd50d83289a5'
+export const WS_CONTRACT_HASH = '0bccab00bd1502fed9f18d3297391ec8810f93161310eeba3b942484c0896ab1'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '311285adf80a2533fc321e029be37830ba43f88b37fb6a2b7611a81de835dfd3'
+export const WS_MODELS_HASH = 'eb5e28169f26ea9ccaac34c173b8dfc905d3edc04721e203d52e7012ff32311b'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2934,6 +2934,8 @@ export interface WsModels {
     target_type: 'file' | 'directory'
     link_type: 'download' | 'upload' | 'access'
     access_mode: 'public' | 'email_validated'
+    recipients: { email: string | null; vault_role_id: number }[]
+    vault_role_id: number | null
     allowed_ops: number
     name: string | null
     public_label: string | null
@@ -12520,6 +12522,7 @@ export interface WsContract {
     response: {
       share: WsModels['ShareLink']
       public_token: string
+      url_path: string
       public_url_path: string
       direct_url_path?: string
       warnings?: string[]
@@ -12560,7 +12563,13 @@ export interface WsContract {
    */
   'share.link.rotate_token': {
     payload: { id: string }
-    response: { share: WsModels['ShareLink']; public_token: string; public_url_path: string; direct_url_path?: string }
+    response: {
+      share: WsModels['ShareLink']
+      public_token: string
+      url_path: string
+      public_url_path: string
+      direct_url_path?: string
+    }
   }
   /**
    * Patch a share link: absent members are left alone, null clears an optional one.
@@ -12650,10 +12659,12 @@ export interface WsContract {
   /**
    * Open a share session from a public link token. A public link is ready at once (the socket switches to
    * share mode); an email-validated link answers email_required with a pending session to verify through
-   * share.email.challenge.*. Reopening the socket's own ready share returns its session.
+   * share.email.challenge.*. Reopening the socket's own ready share returns its session. With the
+   * session_token of an earlier visit it goes on with that session, if it is still open and belongs to this
+   * link.
    */
   'share.session.open': {
-    payload: { public_token: string }
+    payload: { public_token: string; session_token?: string | null }
     response: {
       status: 'ready' | 'email_required'
       share: WsModels['SharePublicLink']

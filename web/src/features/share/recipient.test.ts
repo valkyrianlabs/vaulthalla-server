@@ -28,12 +28,13 @@ test('a file downloads its own entry, or the root when it was not described', ()
   assert.deepEqual(rootDownload('file', 'tape.mkv', null), { target: '/', label: 'tape.mkv', isDir: false })
 })
 
-test('only a public link downloads without a session', () => {
-  assert.equal(sessionlessUrl({ access_mode: 'public' }, 'vhs_a b'), '/download/link?t=vhs_a%20b')
-  assert.equal(sessionlessUrl({ access_mode: 'email_validated' }, 'vhs_a'), null)
+test('a download needs no open page: the link does it, or the session that confirmed an address', () => {
+  assert.equal(sessionlessUrl({ access_mode: 'public' }, 'vhs_a b', 'vhss_c'), '/download/link?t=vhs_a%20b')
+  assert.equal(sessionlessUrl({ access_mode: 'email_validated' }, 'vhs_a', 'vhss_c d'), '/download/link?t=vhss_c%20d')
+  assert.equal(sessionlessUrl({ access_mode: 'email_validated' }, 'vhs_a', null), null)
 })
 
-test('a download link is listed as download only', () => {
-  assert.equal(describeLink({ link_type: 'download', allowed_ops: ['metadata', 'list', 'download'] }), 'download only')
+test('a download link is listed as just the download', () => {
+  assert.equal(describeLink({ link_type: 'download', allowed_ops: ['metadata', 'list', 'download'] }), 'just the download')
   assert.equal(describeLink({ link_type: 'access', allowed_ops: ['metadata', 'list', 'download'] }), 'browse, download')
 })

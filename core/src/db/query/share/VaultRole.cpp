@@ -6,6 +6,7 @@
 #include "db/query/rbac/role/Vault.hpp"
 #include "rbac/permission/Override.hpp"
 #include "rbac/role/Vault.hpp"
+#include "share/Link.hpp"
 
 #include <pqxx/pqxx>
 
@@ -13,6 +14,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 
 namespace vh::db::query::share {
 namespace {
@@ -64,6 +66,7 @@ uint32_t upsertAssignmentRow(pqxx::work& txn, const VaultRole::AssignmentInput& 
 uint32_t upsertRecipientRow(
     pqxx::work& txn,
     const std::string& shareId,
+    const std::string& email,
     const std::vector<uint8_t>& emailHash
 ) {
     requireShareId(shareId);
@@ -71,7 +74,7 @@ uint32_t upsertRecipientRow(
 
     const auto res = txn.exec(
         pqxx::prepped{"share_validated_recipient_upsert"},
-        pqxx::params{shareId, vh::db::encoding::to_hex_bytea(emailHash)}
+        pqxx::params{shareId, vh::db::encoding::to_hex_bytea(emailHash), email.empty() ? std::nullopt : std::make_optional(email)}
     );
     if (res.empty()) throw std::runtime_error("Failed to persist share recipient");
     return res.one_row_ref()["id"].as<uint32_t>();
@@ -196,13 +199,45 @@ uint32_t VaultRole::upsertPublicAssignment(
 
 uint32_t VaultRole::upsertRecipient(
     const std::string& shareId,
+    const std::string& email,
     const std::vector<uint8_t>& emailHash
 ) {
     requireShareId(shareId);
     if (emailHash.empty()) throw std::invalid_argument("Share recipient email hash is required");
 
     return Transactions::exec("share::VaultRole::upsertRecipient", [&](pqxx::work& txn) {
-        return upsertRecipientRow(txn, shareId, emailHash);
+        return upsertRecipientRow(txn, shareId, email, emailHash);
+    });
+}
+
+void VaultRole::rememberRecipient(const std::string& shareId, const std::string& email, const std::vector<uint8_t>& emailHash) {
+    requireShareId(shareId);
+    Transactions::exec("share::VaultRole::rememberRecipient", [&](pqxx::work& txn) {
+        txn.exec(pqxx::prepped{"share_validated_recipient_remember"},
+                 pqxx::params{shareId, vh::db::encoding::to_hex_bytea(emailHash), email});
+    });
+}
+
+void VaultRole::loadAudience(const std::vector<std::shared_ptr<vh::share::Link>>& links) {
+    if (links.empty()) return;
+    std::unordered_map<std::string, vh::share::Link*> byId;
+    std::string ids = "{";
+    for (const auto& link : links) {
+        requireShareId(link->id);
+        if (ids.size() > 1) ids += ',';
+        ids += link->id;  // a uuid, as the database wrote it
+        link->recipients.clear();
+        link->vault_role_id.reset();
+        byId.emplace(link->id, link.get());
+    }
+    ids += '}';
+    Transactions::exec("share::VaultRole::loadAudience", [&](pqxx::work& txn) {
+        for (const auto& row : txn.exec(pqxx::prepped{"share_audience"}, pqxx::params{ids})) {
+            auto& link = *byId.at(row["share_id"].as<std::string>());
+            const auto role = row["vault_role_id"].as<uint32_t>();
+            if (row["recipient_id"].is_null()) link.vault_role_id = role;
+            else link.recipients.push_back({.email = row["email"].as<std::optional<std::string>>(), .vault_role_id = role});
+        }
     });
 }
 
@@ -236,7 +271,7 @@ void VaultRole::replaceRecipientAssignments(
         activeRecipientIds.reserve(assignments.size());
 
         for (const auto& assignment : assignments) {
-            const auto recipientId = upsertRecipientRow(txn, shareId, assignment.email_hash);
+            const auto recipientId = upsertRecipientRow(txn, shareId, assignment.email, assignment.email_hash);
             activeRecipientIds.push_back(recipientId);
             const auto assignmentId = upsertAssignmentRow(txn, {
                 .share_id = shareId,

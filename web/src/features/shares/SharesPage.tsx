@@ -15,7 +15,7 @@ export function SharesPage() {
     <>
       <PageHeader
         title="Shares"
-        description="Every share link across your vaults. Create new links from a file or folder in Files; full URLs are only shown when a link is created or rotated."
+        description="Every share link across your vaults. Make new ones from a file or folder in Files. A link’s address is only shown when it is made or replaced."
         actions={
           <div className="w-56">
             <Select aria-label="Filter by vault" value={vaultId ?? ''} onChange={event => setVaultId(event.target.value ? Number(event.target.value) : undefined)}>

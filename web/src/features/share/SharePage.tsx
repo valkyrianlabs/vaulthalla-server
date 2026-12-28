@@ -104,6 +104,7 @@ export function SharePage() {
 
 const EmailGate = () => {
   const challengeId = useShareSession(state => state.challengeId)
+  const download = useShareSession(state => state.share?.link_type === 'download')
   const [email, setEmail] = useState('')
   const [code, setCode] = useState('')
   const [busy, setBusy] = useState(false)
@@ -129,7 +130,9 @@ const EmailGate = () => {
         </div>
         <h1 className="text-lg font-semibold text-fg">Confirm your email</h1>
         <p className="mt-1 text-sm text-fg-subtle">
-          {challengeId ? 'Enter the code we sent to your inbox.' : 'This share is limited to specific people. We’ll send you a one-time code.'}
+          {challengeId ?
+            download ? 'Enter the code we sent you, and the download starts.' : 'Enter the code we sent to your inbox.'
+          : 'This link opens only for the people its sender listed. Enter the email address you are listed with, and we’ll send you a code.'}
         </p>
       </div>
       <form
@@ -149,7 +152,7 @@ const EmailGate = () => {
         )}
         <InlineError error={error} />
         <Button type="submit" variant="primary" className="w-full" loading={busy}>
-          {challengeId ? 'Verify' : 'Send code'}
+          {challengeId ? (download ? 'Confirm and download' : 'Confirm') : 'Send me a code'}
         </Button>
         {challengeId ? (
           <button type="button" className="w-full text-center text-xs text-fg-subtle hover:text-fg" onClick={() => void run(() => startEmailChallenge(email.trim()))}>

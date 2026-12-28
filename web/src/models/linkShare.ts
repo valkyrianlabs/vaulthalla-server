@@ -73,8 +73,10 @@ export interface ShareLink {
   allowed_extensions?: string[]
   blocked_extensions?: string[]
   metadata?: Record<string, unknown>
-  public_role_assignment?: ShareRoleAssignmentPayload | null
-  recipient_role_assignments?: ShareRecipientRoleAssignmentPayload[]
+  // Who an email-validated link is for; no address of one that was added before the server kept them.
+  recipients?: { email: string | null; vault_role_id: number }[]
+  // The role a public link's visitors get.
+  vault_role_id?: number | null
 }
 
 export interface PublicShare {
@@ -124,6 +126,9 @@ export type ShareLinkUpdatePayload = Partial<Omit<ShareLinkCreatePayload, 'vault
 export interface ShareLinkTokenResponse {
   share: ShareLink
   public_token: string
+  // The address to send, behind the server's.
+  url_path: string
+  // The link's page.
   public_url_path: string
   // /download/link?t=…: downloads with no page. Absent when the link can't (email-validated, no download).
   direct_url_path?: string

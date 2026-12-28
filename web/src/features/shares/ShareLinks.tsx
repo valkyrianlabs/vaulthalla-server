@@ -1,24 +1,29 @@
 'use client'
 
 import React, { useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useWs, invalidate } from '@/lib/query'
 import { api } from '@/lib/session'
 import type { ShareLink } from '@/models/linkShare'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
+import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { DropdownMenu } from '@/components/ui/Menu'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
 import { QueryState, EmptyState } from '@/components/ui/State'
-import { CopyIcon, EllipsisIcon, ArrowsRotateIcon, BanIcon, LinkIcon, CheckIcon } from '@/components/ui/icons'
+import { CopyIcon, EllipsisIcon, ArrowsRotateIcon, BanIcon, LinkIcon, CheckIcon, PenIcon } from '@/components/ui/icons'
 import { formatDate, formatInt, formatRelative } from '@/lib/format'
-import { describeLink, publicUrl, shareState, shareStateTone } from '@/features/shares/shareMeta'
+import { describeAudience, describeLink, presetOf, publicUrl, shareState, shareStateTone, whatTheySee } from '@/features/shares/shareMeta'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
 import { cn } from '@/util/cn'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 
-// The one-time URL, shown right after create or rotate (the server never returns it again).
-export const OneTimeUrl = ({ url, onDismiss }: { url: string; onDismiss?: () => void }) => {
+const LinkForm = dynamic(() => import('@/features/shares/LinkForm').then(m => m.LinkForm), { ssr: false })
+
+// The link's one address, shown right after create or rotate (the server never returns it again), and what happens when
+// somebody opens it.
+export const OneTimeUrl = ({ url, sees, onDismiss }: { url: string; sees?: string; onDismiss?: () => void }) => {
   const [copied, setCopied] = useState(false)
   const copy = async () => {
     try {
@@ -33,7 +38,7 @@ export const OneTimeUrl = ({ url, onDismiss }: { url: string; onDismiss?: () => 
     <div className="rounded-card border border-accent-line bg-accent-soft p-3.5">
       <div className="mb-2 flex items-center gap-2 text-sm font-medium text-fg">
         <LinkIcon className="size-4 text-accent-text" aria-hidden />
-        Link ready — copy it now
+        The link is ready. Copy it now
         {onDismiss ? (
           <button type="button" className="ml-auto text-xs text-fg-subtle hover:text-fg" onClick={onDismiss}>
             Dismiss
@@ -49,26 +54,40 @@ export const OneTimeUrl = ({ url, onDismiss }: { url: string; onDismiss?: () => 
           {copied ? 'Copied' : 'Copy'}
         </Button>
       </div>
-      <p className="mt-2 text-xs text-fg-subtle">For security, the full link is only shown once. Rotate it later to get a new one.</p>
+      {sees ? <p className="mt-2.5 text-[13px] text-fg-muted">{sees}</p> : null}
+      <p className="mt-2 text-xs text-fg-subtle">
+        <a href={url} target="_blank" rel="noreferrer" className="text-accent-text hover:underline">
+          Open it as they do
+        </a>
+        . It is only shown once; “Replace link” makes a new one later.
+      </p>
     </div>
   )
 }
 
-export const useShareActions = (onUrl: (url: string) => void) => {
+interface NewUrl {
+  url: string
+  sees: string
+}
+
+const seesOf = (share: ShareLink) =>
+  whatTheySee({ preset: presetOf(share), named: share.access_mode === 'email_validated', isDirectory: share.target_type === 'directory' })
+
+export const useShareActions = (onUrl: (made: NewUrl) => void) => {
   const rotate = async (share: ShareLink) => {
     const ok = await confirm({
-      title: 'Rotate this link?',
-      description: 'Anyone using the current link loses access immediately. You’ll get a new link to send.',
-      confirmLabel: 'Rotate link',
+      title: 'Replace this link?',
+      description: 'The link people have now stops working at once. You get a new one to send, with the same settings.',
+      confirmLabel: 'Replace link',
     })
     if (!ok) return
     try {
       const res = await api.send('share.link.rotate_token', { id: share.id })
-      onUrl(publicUrl(res.public_url_path))
+      onUrl({ url: publicUrl(res.url_path), sees: seesOf(share) })
       await invalidate('share.link.list')
-      notify.success('Link rotated')
+      notify.success('Link replaced')
     } catch (error) {
-      notify.error(error, 'Could not rotate the link')
+      notify.error(error, 'Could not replace the link')
     }
   }
   const revoke = async (share: ShareLink) => {
@@ -89,7 +108,17 @@ export const useShareActions = (onUrl: (url: string) => void) => {
   return { rotate, revoke }
 }
 
-export const ShareLinkRow = ({ share, vaultName, onUrl }: { share: ShareLink; vaultName?: string; onUrl: (url: string) => void }) => {
+const usesOf = (share: ShareLink) => {
+  const downloads = share.download_count ?? 0
+  return [
+    `${formatInt(share.access_count ?? 0)} opens`,
+    share.link_type === 'upload' ? `${formatInt(share.upload_count ?? 0)} uploads`
+    : share.max_downloads ? `${formatInt(downloads)} of ${formatInt(share.max_downloads)} downloads`
+    : `${formatInt(downloads)} downloads`,
+  ].join(' · ')
+}
+
+export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: ShareLink; vaultName?: string; onUrl: (made: NewUrl) => void; onChange: () => void }) => {
   const state = shareState(share)
   const { rotate, revoke } = useShareActions(onUrl)
   return (
@@ -99,17 +128,15 @@ export const ShareLinkRow = ({ share, vaultName, onUrl }: { share: ShareLink; va
           <span className="min-w-0 truncate font-medium text-fg">{share.public_label || share.name || share.root_path}</span>
           <Badge tone={shareStateTone[state]}>{state}</Badge>
           <Badge tone="neutral">{describeLink(share)}</Badge>
-          {share.access_mode === 'email_validated' ? <Badge tone="info">email verified</Badge> : null}
         </div>
         <div className="mt-1 truncate text-xs text-fg-subtle">
           {vaultName ? `${vaultName} · ` : ''}
           <span className="font-mono">{share.root_path}</span>
         </div>
         <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-fg-faint tabular">
-          <span>
-            {formatInt(share.access_count ?? 0)} opens · {formatInt(share.download_count ?? 0)} downloads · {formatInt(share.upload_count ?? 0)} uploads
-          </span>
-          <span>{share.expires_at ? `Expires ${formatDate(share.expires_at)}` : 'No expiry'}</span>
+          <span title={(share.recipients ?? []).flatMap(r => r.email ?? []).join(', ') || undefined}>{describeAudience(share)}</span>
+          <span>{usesOf(share)}</span>
+          <span>{share.expires_at ? `Until ${formatDate(share.expires_at)}` : 'No end date'}</span>
           <span>Last used {formatRelative(share.last_accessed_at, 'never')}</span>
         </div>
       </div>
@@ -117,7 +144,8 @@ export const ShareLinkRow = ({ share, vaultName, onUrl }: { share: ShareLink; va
         <DropdownMenu
           label="Link actions"
           entries={[
-            { key: 'rotate', label: 'Rotate link…', icon: ArrowsRotateIcon, onSelect: () => void rotate(share) },
+            { key: 'change', label: 'Change…', icon: PenIcon, onSelect: onChange },
+            { key: 'rotate', label: 'Replace link…', icon: ArrowsRotateIcon, onSelect: () => void rotate(share) },
             { key: 'revoke', label: 'Revoke…', icon: BanIcon, danger: true, onSelect: () => void revoke(share) },
           ]}
           trigger={
@@ -157,12 +185,34 @@ export const ShareLinkList = ({
   emptyText?: string
 }) => {
   const query = useWs('share.link.list', vaultId ? { vault_id: vaultId, limit: 500 } : { limit: 500 })
-  const [url, setUrl] = useState<string | null>(null)
+  const [made, setMade] = useState<NewUrl | null>(null)
+  const [changing, setChanging] = useState<ShareLink | null>(null)
   return (
     <div className="space-y-3">
       <SharingNotice />
       <IdentityWarnings warnings={query.data?.warnings} />
-      {url ? <OneTimeUrl url={url} onDismiss={() => setUrl(null)} /> : null}
+      {made ? <OneTimeUrl {...made} onDismiss={() => setMade(null)} /> : null}
+      {changing ? (
+        <Dialog open onOpenChange={open => !open && setChanging(null)}>
+          <DialogContent size="lg" title={`Change the link to “${changing.public_label || changing.name || changing.root_path}”`} description="The address stays the same, so nobody needs a new link.">
+            <LinkForm
+              vaultId={changing.vault_id}
+              target={{
+                id: changing.root_entry_id,
+                name: changing.root_path.split('/').filter(Boolean).at(-1) ?? '',
+                path: changing.root_path,
+                isDirectory: changing.target_type === 'directory',
+              }}
+              link={changing}
+              onChanged={() => {
+                setChanging(null)
+                notify.success('Link changed')
+              }}
+              onCancel={() => setChanging(null)}
+            />
+          </DialogContent>
+        </Dialog>
+      ) : null}
       <QueryState query={query}>
         {data => {
           const shares = (data.shares ?? []).filter(s => rootEntryId === undefined || s.root_entry_id === rootEntryId)
@@ -170,7 +220,7 @@ export const ShareLinkList = ({
           return (
             <div className="panel overflow-hidden">
               {shares.map(share => (
-                <ShareLinkRow key={share.id} share={share} vaultName={vaultNames?.get(share.vault_id)} onUrl={setUrl} />
+                <ShareLinkRow key={share.id} share={share} vaultName={vaultNames?.get(share.vault_id)} onUrl={setMade} onChange={() => setChanging(share)} />
               ))}
             </div>
           )

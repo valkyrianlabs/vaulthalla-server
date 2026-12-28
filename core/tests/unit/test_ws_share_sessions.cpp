@@ -1,4 +1,5 @@
 #include "../helpers/share_fakes.hpp"
+#include "rbac/PolicyEpoch.hpp"
 #include "auth/model/RefreshToken.hpp"
 #include "auth/model/TokenPair.hpp"
 #include "auth/session/Manager.hpp"
@@ -394,6 +395,27 @@ TEST_F(WsShareSessionsTest, ChallengeStartAndConfirmEstablishShareModeWithoutRet
     ASSERT_NE(session->sharePrincipal(), nullptr);
     EXPECT_TRUE(session->sharePrincipal()->email_verified);
     expectNoSecretFields(confirmed);
+}
+
+// A reload goes on with the visit it had: nobody is mailed a second code for it. The session of another link, or one that
+// has ended, is no use.
+TEST_F(WsShareSessionsTest, OpenGoesOnWithAnEarlierVisit) {
+    const auto created = create(vh::share::AccessMode::EmailValidated);
+    auto first = publicSession();
+    const auto started = Sessions::startEmailChallenge({{"public_token", created.public_token}, {"email", "recipient@example.com"}}, first);
+    const auto token = started.at("session_token").get<std::string>();
+    const auto open = [&](const std::string& publicToken) {
+        auto session = publicSession();
+        return Sessions::open({{"public_token", publicToken}, {"session_token", token}}, session).at("status").get<std::string>();
+    };
+    EXPECT_EQ("email_required", open(created.public_token)) << "not confirmed yet";
+    (void)Sessions::confirmEmailChallenge({{"challenge_id", started.at("challenge_id")}, {"session_id", started.at("session_id")},
+                                           {"session_token", token}, {"code", kChallengeCode}}, first);
+    EXPECT_EQ("ready", open(created.public_token));
+    EXPECT_EQ("email_required", open(create(vh::share::AccessMode::EmailValidated).public_token));
+    store->revokeSessionsForShare(created.link->id);
+    vh::rbac::bumpPolicyEpoch();
+    EXPECT_EQ("email_required", open(created.public_token));
 }
 
 TEST_F(WsShareSessionsTest, ChallengeFlowRejectsInvalidStates) {

@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation'
 import { formatDate } from '@/lib/format'
 import { useSession } from '@/lib/session'
 import { Button } from '@/components/ui/Button'
-import { SwitchRow } from '@/components/ui/Choice'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
@@ -20,6 +19,7 @@ import { countFiles, groupTotals, groupsOf, totals, type Selection } from '@/fea
 import { RecipientCard, RecipientFrame } from '@/features/packages/RecipientView'
 import { VaultTree } from '@/features/packages/VaultTree'
 import { savePackage, searchVault, usePackageOptions } from '@/features/packages/api'
+import { WhoCanOpen, isComplete, type Audience } from '@/features/shares/WhoCanOpen'
 
 const DAY = 86_400_000
 const LIFETIMES = [
@@ -36,8 +36,6 @@ export const untilOf = (lifetime: string, date: string, current: string | null) 
   : lifetime === 'date' ? (date ? new Date(`${date}T23:59:59`).toISOString() : null)
   : lifetime ? new Date(Date.now() + Number(lifetime) * DAY).toISOString()
   : null
-
-const addresses = (text: string) => [...new Set(text.split(/[\s,;]+/).map(a => a.trim().toLowerCase()).filter(Boolean))]
 
 type Step = 'pick' | 'wrap'
 
@@ -79,7 +77,6 @@ export const PackageEditor = ({
   const router = useRouter()
   const me = useSession(s => s.user?.name ?? '')
   const options = usePackageOptions().data
-  const email = options?.email
   const [step, setStep] = useState<Step>(startStep)
   const [vaultId, setVaultId] = useState(pack?.vaultId ?? vaults.find(v => v.id === startVault)?.id ?? vaults[0]?.id)
   const vault = vaults.find(v => v.id === vaultId) ?? vaults[0]
@@ -93,9 +90,8 @@ export const PackageEditor = ({
     // A draft can lie longer than it was meant to stay active.
     lifetime: pack && !(pack.state === 'draft' && isOver(pack.until)) ? KEEP : '30',
     date: '',
-    byEmail: Boolean(pack?.emails.length),
-    emails: pack?.emails.join('\n') ?? '',
   })
+  const [audience, setAudience] = useState<Audience>({ named: Boolean(pack?.emails.length), emails: pack?.emails ?? [] })
   // The server whose address the link has, by node id; '' is this one. A new one starts with what its sender chose last.
   // Offered only to who may send files of this vault that way; the one it has stays in the list, to choose this server instead.
   const servers = serversFor(options?.server_vaults.includes(vault.id) ? options.servers : [], pack?.via)
@@ -127,9 +123,9 @@ export const PackageEditor = ({
     files,
     size,
   }
-  const emails = form.byEmail ? addresses(form.emails) : []
+  const emails = audience.named ? audience.emails : []
   // Nobody listed would mean that anybody can open it, so not even a draft is saved like that.
-  const savable = selection.length > 0 && Boolean(form.name.trim()) && (!form.byEmail || emails.length > 0)
+  const savable = selection.length > 0 && Boolean(form.name.trim()) && isComplete(audience)
   const ready = savable && (form.lifetime !== 'date' || Boolean(form.date))
 
   const save = async (draft: boolean) => {
@@ -232,14 +228,15 @@ export const PackageEditor = ({
               if (ready) void save(false)
             }}>
             <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 scrollbar-thin">
-              <Field label="Name" htmlFor="package-name" hint="The title they see, and the name of the file they download.">
+              <WhoCanOpen value={audience} onChange={setAudience} error={isComplete(audience) ? null : 'Add at least one address.'} />
+              <Field label="Title" htmlFor="package-name" className="border-t border-line pt-5" hint="What they see first, and the name of the file they download.">
                 <Input id="package-name" value={form.name} maxLength={160} autoFocus placeholder="Films for Alex" onChange={e => set('name', e.target.value)} />
               </Field>
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="For" htmlFor="package-for">
+                <Field label="Name on the gift" htmlFor="package-for" hint="Optional. Printed on it, as in “For Alex”. It changes nothing about who can open it.">
                   <Input id="package-for" value={form.recipient} maxLength={160} placeholder="Alex" onChange={e => set('recipient', e.target.value)} />
                 </Field>
-                <Field label="From" htmlFor="package-from">
+                <Field label="From" htmlFor="package-from" hint="Optional. Also printed on it.">
                   <Input id="package-from" value={form.sender} maxLength={160} onChange={e => set('sender', e.target.value)} />
                 </Field>
               </div>
@@ -282,31 +279,6 @@ export const PackageEditor = ({
                   </Select>
                 </Field>
               ) : null}
-              <div className="space-y-3">
-                <SwitchRow
-                  id="package-email"
-                  label="Confirm by email"
-                  hint={
-                    email?.available !== false ? 'Only the people you list can open it. They get a one-time code by email.'
-                    : (
-                      <>
-                        {email.reason === 'disabled' ? 'Not available: links with an email check are switched off on this server.' : 'Not available: this server can’t send email yet.'}{' '}
-                        <Link href="/settings" className="text-accent-text hover:underline">
-                          {email.reason === 'disabled' ? 'Open settings' : 'Set up email'}
-                        </Link>
-                      </>
-                    )
-                  }
-                  checked={form.byEmail}
-                  disabled={!email || (!email.available && !form.byEmail)}
-                  onCheckedChange={on => set('byEmail', on)}
-                />
-                {form.byEmail ? (
-                  <Field label="Addresses" htmlFor="package-emails" hint={emails.length ? 'One per line.' : 'One per line. Add at least one.'}>
-                    <Textarea id="package-emails" rows={2} value={form.emails} onChange={e => set('emails', e.target.value)} placeholder="alex@example.com" />
-                  </Field>
-                ) : null}
-              </div>
               <InlineError error={error} />
             </div>
             <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3.5">
@@ -360,7 +332,7 @@ const Ready = ({ url, name, recipient, until, emails }: { url: string; name: str
       </div>
       <h1 className="mt-5 text-xl font-semibold tracking-tight text-fg">“{name}” is ready</h1>
       <p className="mx-auto mt-2 max-w-sm text-sm text-pretty text-fg-subtle">
-        Send this link to {recipient || 'whoever it is for'}. {emails.length ? 'Only the addresses you listed can open it' : 'Whoever has it can download the files'}
+        {emails.length > 1 ? `Send this link to all ${emails.length} people you listed. Only they can open it` : `Send this link to ${recipient || 'whoever it is for'}. ${emails.length ? `Only ${emails[0]} can open it` : 'Whoever has it can download the files'}`}
         {until ? ` until ${formatDate(until)}` : ', until you end it'}.
       </p>
       <CopyUrl url={url} className="mt-6 text-left" />

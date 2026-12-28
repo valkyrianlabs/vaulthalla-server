@@ -3,7 +3,7 @@
 Files and folders of one vault, put together for one person, who gets them as one finished download. The console calls them
 gifts (`web/src/features/packages/name.ts`); the code, the wire and the database say package.
 
-It is a feature of its own, not a kind of share link. A share link gives somebody a part of a vault to look around in. A
+It is a feature of its own, not a kind of share link ([links.md](links.md) says when to use which). A share link gives somebody a part of a vault to look around in. A
 package is like a present: its sender decided what is in it, and the person who gets it opens it. They see its name, whom it
 is from, a message, what is at the top of it and how big it is, and one download. No folder opens, no file is offered on its
 own, and nothing says what else the vault holds.

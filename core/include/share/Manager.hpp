@@ -42,6 +42,7 @@ public:
 class ShareStore {
 public:
     struct RecipientAssignmentInput {
+        std::string email;
         std::vector<uint8_t> email_hash;
         uint32_t vault_role_id{};
         std::vector<rbac::permission::Override> overrides;
@@ -123,7 +124,7 @@ public:
         role->fs.overrides = overrides;
         upsertVaultRoleForShare(shareId, vaultId, role);
     }
-    virtual uint32_t upsertValidatedRecipient(const std::string&, const std::vector<uint8_t>&) {
+    virtual uint32_t upsertValidatedRecipient(const std::string&, const std::string& /*email*/, const std::vector<uint8_t>&) {
         throw std::logic_error("Share recipient store is unavailable");
     }
     virtual void upsertRecipientVaultRoleAssignment(
@@ -143,6 +144,10 @@ public:
     virtual void removeVaultRoleForShare(const std::string&) {}
     // Whether the package `shareId` opens is for the person with this address (EmailChallenge::hashEmail).
     virtual bool isPackageRecipient(const std::string&, const std::vector<uint8_t>&) { return false; }
+    // Fills in who the links are for (Link::recipients, Link::vault_role_id).
+    virtual void loadAudience(const std::vector<std::shared_ptr<Link>>&) {}
+    // The address of a recipient of whom only the hash was kept.
+    virtual void rememberRecipient(const std::string& /*shareId*/, const std::string& /*email*/, const std::vector<uint8_t>&) {}
 
     virtual std::shared_ptr<Session> createSession(const std::shared_ptr<Session>& session) = 0;
     virtual std::shared_ptr<Session> getSession(const std::string& id) = 0;
@@ -225,14 +230,6 @@ struct CreateLinkRequest {
     std::vector<RecipientRoleAssignmentRequest> recipients{};
 };
 
-// The console path a link opens at. The token goes in the URL fragment, which browsers never send to the server or
-// put in `Referer`, so it stays out of access logs and other sites (#327).
-inline constexpr std::string_view kPublicSharePath = "/share#";
-
-// A public link's direct download: the file (or the folder as a ZIP) with no page in between. The recipient's browser
-// must send the token, so it travels in the query, which the packaged nginx site never logs (#327).
-inline constexpr std::string_view kDirectDownloadPath = "/download/link?t=";
-
 // Where a package opens (the web console's page for its recipient), and where it is downloaded; the tokens travel as above.
 inline constexpr std::string_view kPackagePath = "/gift#";
 inline constexpr std::string_view kPackageDownloadPath = "/download/package?t=";
@@ -243,7 +240,8 @@ inline constexpr std::time_t kDownloadSessionSeconds = 24 * 3600;
 struct CreateLinkResult {
     std::shared_ptr<Link> link;
     std::string public_token;
-    std::string public_url_path;
+    std::string public_url_path;  // the link's page
+    std::string url_path;         // the address to send: Link::path
 };
 
 struct UpdateLinkRequest {
@@ -256,6 +254,7 @@ struct RotateLinkTokenResult {
     std::shared_ptr<Link> link;
     std::string public_token;
     std::string public_url_path;
+    std::string url_path;
 };
 
 // What a public token is presented for. The key of a package opens no share, and a share's no package.
