@@ -53225,7 +53225,7 @@
           ]
         },
         {
-          "description": "https://host[:port] of the web console: email.base_url, else the first https address passkeys are used at (auth.webauthn.origins), else sharing.public_url. null: none is set, or nobody is signed in on this connection.",
+          "description": "https://host[:port] of the web console: email.base_url, else the first https address passkeys are used at (auth.webauthn.origins), else the first of sharing.public_urls. null: none is set, or nobody is signed in on this connection.",
           "name": "console_url",
           "required": true,
           "types": [
@@ -113916,5 +113916,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "65437b72cee327f63b65bcfc734e7e65d4b2561381a70be24624f042f7c448db"
+  "ws_hash": "6aeef3237f65870da6d8179fc0e8feac51b1fab4de9e9d6ee88f5f0a98b285d2"
 }
