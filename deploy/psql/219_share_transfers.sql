@@ -5,6 +5,7 @@
 --   visitor                who, for telling one download from another: the visitor's session, or a digest of the link, the
 --                          address and the browser on a link that anybody may open
 --   sent                   the bytes that went out, "0-100,200-300": what was sent twice counts once
+--   served                 how many went out in all: what was sent twice counts twice
 --   state, reason          running, interrupted, complete; and why it stopped
 --   notice, noticed_at     what its sender was told
 -- share_link.notify        whether its maker wants to be told
@@ -23,6 +24,7 @@ CREATE TABLE share_transfer
     etag        TEXT        NOT NULL,
     size_bytes  BIGINT      NOT NULL CHECK (size_bytes >= 0),
     sent        TEXT        NOT NULL DEFAULT '',
+    served      BIGINT      NOT NULL DEFAULT 0,
     speed       BIGINT      NOT NULL DEFAULT 0,
     state       VARCHAR(16) NOT NULL DEFAULT 'running' CHECK (state IN ('running', 'interrupted', 'complete')),
     reason      VARCHAR(16) NOT NULL DEFAULT 'none'

@@ -54,7 +54,6 @@ using FsAction = rbac::permission::vault::FilesystemAction;
 
 constexpr auto kPrincipalTtl = std::chrono::seconds(15);
 constexpr auto kAuditWindow = std::chrono::minutes(30);
-constexpr auto kContinueWindow = std::chrono::hours(24);     // since the interrupted download last moved
 constexpr auto kKeepSessionEvery = std::chrono::minutes(5);
 constexpr auto kGuardRetry = std::chrono::seconds(15);
 
@@ -98,7 +97,6 @@ std::unordered_map<std::string, Clock::time_point>& recentAccess() {
 struct ShareAccessSlot {
     Clock::time_point at;
     std::shared_future<bool> allowed;
-    Clock::time_point moved{};  // the last request or byte of it
 };
 
 std::unordered_map<std::string, ShareAccessSlot>& shareAccess() {
@@ -115,7 +113,7 @@ void pruneLocked(const Clock::time_point now) {
         std::erase_if(cached, [now](const auto& item) { return now - item.second.at > kPrincipalTtl; });
     auto& shares = shareAccess();
     if (shares.size() > 4096)
-        std::erase_if(shares, [now](const auto& item) { return now - item.second.moved > kContinueWindow; });
+        std::erase_if(shares, [now](const auto& item) { return now - item.second.at > kAuditWindow; });
 }
 
 // True the first time `key` is seen within the window (and records it).
@@ -692,7 +690,7 @@ namespace {
 
 }
 
-std::function<bool()> shareDownloadGuard(const Target& target, const std::string_view eventType) {
+std::function<bool()> shareDownloadGuard(const Target& target) {
     if (!target.share || !target.share->principal || !target.share->manager || !target.entry) return {};
     struct State {
         std::optional<uint64_t> epoch{};  // unset: the link is asked about once more as the first byte goes out
@@ -700,8 +698,7 @@ std::function<bool()> shareDownloadGuard(const Target& target, const std::string
         Clock::time_point retryAt{};
     };
     // Everything that ends a link early moves the policy epoch, so the database is asked only then.
-    return [manager = target.share->manager, principal = target.share->principal, key = shareAccessKey(target, eventType),
-            state = std::make_shared<State>()]() {
+    return [manager = target.share->manager, principal = target.share->principal, state = std::make_shared<State>()]() {
         const auto now = Clock::now();
         if (const auto epoch = rbac::policyEpoch(); epoch != state->epoch && now >= state->retryAt) {
             try {
@@ -719,10 +716,6 @@ std::function<bool()> shareDownloadGuard(const Target& target, const std::string
         }
         if (now >= state->keepAt) {
             state->keepAt = now + kKeepSessionEvery;
-            {
-                std::scoped_lock lock(cacheMutex());
-                if (const auto it = shareAccess().find(key); it != shareAccess().end()) it->second.moved = now;
-            }
             try {
                 manager->keepDownloadSession(*principal);
             } catch (const std::exception& e) {
@@ -734,41 +727,45 @@ std::function<bool()> shareDownloadGuard(const Target& target, const std::string
 }
 
 bool recordShareAccess(const Target& target, const std::string_view eventType, const bool countsAsDownload,
-                       const std::optional<uint64_t> bytes, const bool continues, const std::function<bool()>& onRecord) {
+                       const std::optional<uint64_t> bytes, const std::function<bool()>& goesOn) {
     if (!target.share || !target.share->principal || !target.share->manager || !target.entry) return true;
     const auto& principal = *target.share->principal;
     const auto key = shareAccessKey(target, eventType);
 
     std::promise<bool> decision;
     std::shared_future<bool> pending;
-    {
+    // The decision of the last half hour, if there was one. Else `decide` makes this request the one that takes it.
+    const auto known = [&](const bool decide) {
         const auto now = Clock::now();
         std::scoped_lock lock(cacheMutex());
         pruneLocked(now);
         auto& shares = shareAccess();
-        if (const auto it = shares.find(key);
-            it != shares.end() && (now - it->second.at < kAuditWindow ||
-                                   (continues && now - it->second.moved < kContinueWindow))) {
-            it->second.moved = now;
-            pending = it->second.allowed;
-        } else {
-            shares[key] = ShareAccessSlot{now, decision.get_future().share(), now};
+        if (const auto it = shares.find(key); it != shares.end() && now - it->second.at < kAuditWindow) pending = it->second.allowed;
+        else if (decide) shares[key] = ShareAccessSlot{now, decision.get_future().share()};
+        return pending.valid();
+    };
+    if (goesOn && !known(false)) {
+        try {
+            // It leaves no decision behind: a request for something else, such as all of it from the start, takes its own.
+            if (goesOn()) return true;
+        } catch (const std::exception& e) {
+            log::Registry::http()->warn("[HttpAccess] What a share download goes on with is not known (refusing): {}", e.what());
+            return false;
         }
     }
-    if (pending.valid()) {
+    if (pending.valid() || known(true)) {
         // Another request owns this logical download's decision; follow it (fail closed if it never settles).
         return pending.wait_for(std::chrono::seconds(30)) == std::future_status::ready && pending.get();
     }
 
-    bool allowed = true, known = false;
+    bool allowed = true;
     try {
-        known = continues && onRecord && onRecord();
-        if (countsAsDownload && !known) allowed = target.share->manager->consumeDownload(principal);
+        if (countsAsDownload) allowed = target.share->manager->consumeDownload(principal);
     } catch (const std::exception& e) {
         log::Registry::http()->warn("[HttpAccess] Share download accounting failed (refusing): {}", e.what());
         allowed = false;
     }
-    if (allowed && !known) {
+    if (allowed) {
         try {
             target.share->manager->appendAccessAuditEvent(principal, {
                 .event_type = std::string(eventType),

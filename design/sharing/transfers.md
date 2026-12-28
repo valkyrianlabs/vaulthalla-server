@@ -31,12 +31,21 @@ Whether the file is also good on their disk is theirs to check. Their page says 
 
 **Whose record a request belongs to.** The same visitor's (their session, or on a link for anybody the link, address and browser) for
 the same version of the same thing (its `ETag`). Somebody who goes on in the middle from somewhere else, such as another network or a
-new visit, is matched by the address they confirmed, or by the same browser, if their part begins where a record stopped. Two people
-behind one router with the same browser who download the same public link at the same time are seen as one. Naming people tells them
-apart.
+new visit, is matched by the address they confirmed, or by the same browser, if their part begins about where a record stopped
+(`stoppedAbout`): no further back than what can have been on its way, and never further than what they say they have. So nobody takes
+over a download from its first bytes. Whoever changes the network within the first few MB starts over. Two people behind one router
+with the same browser who download the same public link at the same time are seen as one. Naming people tells them apart.
 
-A complete download that is asked for again within half an hour is the same one, as `recordShareAccess` counts it. Later it is a new
-one.
+A complete download that is asked for again from the start within half an hour is the same one, as `recordShareAccess` counts it. Later
+it is a new one.
+
+**Going on has limits,** or a range that leaves out the first byte would be a way around `max_downloads`:
+
+- What goes out twice is counted (`served`, against `sent`). A record takes as much again as the download is, or ten times that up to
+  256 MB (`Tracker::freeAgain`). A broken connection costs what was on its way: 1 to 10 MB in tests, more on a fast line. What would go
+  beyond the limit is another download, whoever asks.
+- The end of a complete one can be asked for again for a day (`kLateEnd`), within the same limit.
+- `recordShareAccess` keeps a decision for half an hour from when it was made. Using it doesn't extend it.
 
 ## Restarts
 

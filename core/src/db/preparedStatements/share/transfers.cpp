@@ -4,7 +4,7 @@ void vh::db::Connection::initPreparedShareTransfers() const {
     // Times as Unix seconds. The link's part only where it is asked for.
     const std::string columns =
         "t.id, t.share_id::text AS share_id, t.event, t.visitor, t.email, t.user_agent, t.entry_id, t.path, t.name, t.etag, "
-        "t.size_bytes, t.sent, t.speed, t.state, t.reason, t.resumes, extract(epoch FROM t.started_at)::bigint AS started_at, "
+        "t.size_bytes, t.sent, t.served, t.speed, t.state, t.reason, t.resumes, extract(epoch FROM t.started_at)::bigint AS started_at, "
         "extract(epoch FROM t.moved_at)::bigint AS moved_at, extract(epoch FROM t.ended_at)::bigint AS ended_at, t.notice, "
         "extract(epoch FROM t.noticed_at)::bigint AS noticed_at ";
     const std::string link = ", COALESCE(l.name, l.public_label, '') AS link_name, l.vault_id, l.target_type = 'package' AS package ";
@@ -19,7 +19,7 @@ void vh::db::Connection::initPreparedShareTransfers() const {
                    "(SELECT id FROM share_transfer WHERE share_id = $1 ORDER BY moved_at DESC, id DESC OFFSET $2)");
     conn_->prepare("share_transfer_save",
                    "UPDATE share_transfer SET visitor = $2, user_agent = $3, sent = $4, speed = $5, state = $6, reason = $7, resumes = $8, "
-                   "moved_at = to_timestamp($9::bigint), ended_at = to_timestamp($10::bigint) WHERE id = $1");
+                   "moved_at = to_timestamp($9::bigint), ended_at = to_timestamp($10::bigint), served = $11 WHERE id = $1");
     conn_->prepare("share_transfer_candidates",
                    "SELECT " + columns + "FROM share_transfer t WHERE t.share_id = $1 AND t.etag = $2 AND t.path = $3 "
                    "AND (t.visitor = $4 OR (t.state <> 'complete' AND "

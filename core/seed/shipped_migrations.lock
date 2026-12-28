@@ -170,5 +170,5 @@ current    222ac82d2fc0783d3a8b3d90ed0f05c44fc7dea193026f9fc97fc5e87f1bc822  215
 current    3d6a1ba2fe752621b948f52c0e4d821077d22250053a97bc4f6e0a6459787cbc  216_replace_unasked.sql  unreleased
 current    8f85f1dae74119a915e15fb1ac759910723838d36b6e66394ad78813e8f56089  217_share_recipients.sql  unreleased
 current    6bf4c0e6847051a08734b33920dfed22b0381dfc62af46d9246b2d39b42f9150  218_share_link_address.sql  unreleased
-current    f2900a194f27a454fd1f0e8a8bc63a8282d4f3f67b9380e5c094edd3d28bf0c6  219_share_transfers.sql  unreleased
+current    58fc45da1da9f567ee9d50243f8a51c773a642224eaf6b4ee21e102814e27857  219_share_transfers.sql  unreleased
 current    889490a36d7dfdabdb8e26d00d80165b9b6709ca22447f88ec3f583e17c94ab5  220_proxy_mirror.sql  unreleased

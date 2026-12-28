@@ -4,6 +4,7 @@
 #include "db/Fwd.hpp"
 #include "share/Fwd.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <ctime>
@@ -32,6 +33,8 @@ public:
     [[nodiscard]] bool has(uint64_t at) const;
     // Where the last range that begins before `at` ends; 0: there is none.
     [[nodiscard]] uint64_t endBefore(uint64_t at) const;
+    // How much from `at` on went out in one piece; 0: `at` itself didn't.
+    [[nodiscard]] uint64_t after(uint64_t at) const;
     [[nodiscard]] std::string text() const;  // "0-100,200-300"
     [[nodiscard]] static ByteRanges parse(std::string_view text);
 
@@ -59,6 +62,7 @@ struct Transfer {
     std::string etag;
     uint64_t size{};
     ByteRanges sent{};
+    uint64_t served{};       // how many bytes went out in all, those that went out twice included
     uint64_t speed{};        // bytes a second; the last known one, unless it runs
     State state{State::Running};
     Reason reason{Reason::None};
@@ -76,6 +80,9 @@ struct Transfer {
 
     Transfer() = default;
     explicit Transfer(pqxx::row_ref row);
+
+    // What went out more than once.
+    [[nodiscard]] uint64_t again() const { return served - std::min(served, sent.size()); }
 
     // Management JSON (ShareTransfer). Never the visitor's key.
     [[nodiscard]] nlohmann::json toJson() const;
@@ -120,11 +127,22 @@ public:
     static constexpr unsigned kNoticesADay = 20;  // for one link
     // One that is complete and asked for again within this time is the same download, as the link counts it.
     static constexpr std::chrono::minutes kSameDownload{30};
+    // Its end can still be asked for this long: what a proxy or a socket had taken, and the visitor never got.
+    static constexpr std::chrono::hours kLateEnd{24};
+    // What may go out a second time before it is another download. A connection that breaks costs what was on its way, a few MB at
+    // most, over and over for a small file. So: as much again as the download is, or ten times that up to 256 MB.
+    [[nodiscard]] static constexpr uint64_t freeAgain(const uint64_t size) {
+        constexpr uint64_t kSmall = 256ULL << 20U;
+        return std::max(size, size < kSmall / 10 ? size * 10 : kSmall);
+    }
 
     // One connection's part.
     class Connection {
     public:
-        Connection(Tracker& tracker, uint64_t id, uint64_t first, uint64_t length, bool counts);
+        // Counts: what goes out is news. Repeats: somebody asks once more for parts of what is complete. Nothing: for all of it.
+        enum class Kind { Counts, Repeats, Nothing };
+
+        Connection(Tracker& tracker, uint64_t id, uint64_t first, uint64_t length, Kind kind);
         ~Connection();  // without an end: as if the visitor had left
         Connection(const Connection&) = delete;
         Connection& operator=(const Connection&) = delete;
@@ -135,7 +153,7 @@ public:
     private:
         Tracker& tracker_;
         const uint64_t id_, first_, length_;
-        const bool counts_;  // false: it repeats a download that is complete
+        const Kind kind_;
         uint64_t sent_{0};
         bool over_{false};
     };
@@ -145,7 +163,7 @@ public:
 
     // Bytes [first, first + length) are about to go out.
     [[nodiscard]] std::shared_ptr<Connection> begin(const Request& request, uint64_t first, uint64_t length);
-    // Whether a request from `first` on goes on with a download that is on record, after a restart too: it is not another one.
+    // Whether a request from `first` on goes on with a download that is on record: it is not another one, for max_downloads either.
     [[nodiscard]] bool goesOn(const Request& request, uint64_t first);
 
     // What is known of links, the latest state included.
@@ -185,7 +203,7 @@ private:
 
     [[nodiscard]] std::optional<Transfer> find(const Request& request, const std::string& visitor,
                                                const std::optional<std::string>& email, uint64_t first);
-    void moved(uint64_t id, uint64_t from, uint64_t to);
+    void moved(uint64_t id, uint64_t from, uint64_t to, bool news);
     void over(uint64_t id, uint64_t first, uint64_t length, uint64_t sent, Transfer::Reason why);
     void settle(Live& live, Transfer::Reason why, std::vector<std::function<void()>>& after);
     void save(const std::vector<Transfer>& transfers);

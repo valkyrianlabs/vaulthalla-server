@@ -72,6 +72,12 @@ void sayPresence(Response& res, const Presence presence) {
             .name = std::move(name), .etag = spec.etag, .size = spec.size};
 }
 
+// Whether a request from `offset` on goes on with a download on record; empty: it asks for the beginning, so it doesn't.
+[[nodiscard]] std::function<bool()> goingOn(const share::transfers::Request& transfer, const uint64_t offset) {
+    if (offset == 0) return {};
+    return [&transfer, offset] { return share::transfers::Tracker::instance()->goesOn(transfer, offset); };
+}
+
 // Keeps count of what goes out. A record that can't be kept is no reason not to send it.
 [[nodiscard]] std::function<void(model::preview::StreamResponse&)> counted(share::transfers::Request transfer) {
     return [transfer = std::move(transfer)](model::preview::StreamResponse& res) {
@@ -114,13 +120,12 @@ void sayPresence(Response& res, const Presence presence) {
     const auto transfer = target.share ? transferOf(target, spec, filename) : share::transfers::Request{};
     spec.admit = [&](const uint64_t offset) {
         if (target.share)
-            return access::recordShareAccess(target, downloadEvent(target), true, std::nullopt, offset > 0,
-                                             [&] { return share::transfers::Tracker::instance()->goesOn(transfer, offset); });
+            return access::recordShareAccess(target, downloadEvent(target), true, std::nullopt, goingOn(transfer, offset));
         access::recordHumanAccess(caller, target, "download.archive");
         return true;
     };
     if (target.share) spec.follow = counted(transfer);
-    spec.mayContinue = access::shareDownloadGuard(target, downloadEvent(target));
+    spec.mayContinue = access::shareDownloadGuard(target);
     spec.openRange = [&](const uint64_t offset, const uint64_t length) {
         const auto open = [engine = target.engine](const archive::Member& member) {
             return std::shared_ptr<storage::PlaintextReader>(engine->openPlaintextReader(member.file));
@@ -179,14 +184,14 @@ void sayPresence(Response& res, const Presence presence) {
     spec.open = [engine, file]() -> std::shared_ptr<storage::PlaintextReader> {
         return engine->openPlaintextReader(file);
     };
-    if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved, downloadEvent(resolved));
+    if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved);
     const bool follows = resolved.share && !inlineDisposition;
     const auto transfer = follows ? transferOf(resolved, spec, file->name) : share::transfers::Request{};
     spec.admit = [&](const uint64_t offset) {
         if (resolved.share)
             return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : downloadEvent(resolved),
-                                             true, resolved.file->size_bytes, follows && offset > 0,
-                                             [&] { return share::transfers::Tracker::instance()->goesOn(transfer, offset); });
+                                             true, resolved.file->size_bytes,
+                                             follows ? goingOn(transfer, offset) : std::function<bool()>{});
         access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
         return true;
     };
