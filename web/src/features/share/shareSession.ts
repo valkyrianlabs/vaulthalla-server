@@ -39,9 +39,10 @@ export const shareApi = new WsClient({
   },
 })
 
-export const openShare = async (publicToken: string) => {
+// `quiet` keeps the page as it is until the answer is there.
+export const openShare = async (publicToken: string, { quiet = false } = {}) => {
   const seq = ++openSeq
-  useShareSession.setState({ status: 'opening', publicToken, error: null })
+  useShareSession.setState(quiet ? { publicToken, error: null } : { status: 'opening', publicToken, error: null })
   try {
     const response = await shareApi.send('share.session.open', { public_token: publicToken })
     if (seq !== openSeq) return
@@ -61,6 +62,14 @@ export const openShare = async (publicToken: string) => {
       error: message,
     })
   }
+}
+
+// The server forgets a recipient when their socket closes (a laptop that slept, a restart), and refuses their downloads
+// with 401 until the link is opened again. False when that takes the recipient: the page then shows what (a code by
+// email, or that the link has ended).
+export const reopenShare = async (publicToken: string) => {
+  await openShare(publicToken, { quiet: true })
+  return useShareSession.getState().status === 'ready'
 }
 
 export const startEmailChallenge = async (email: string) => {
