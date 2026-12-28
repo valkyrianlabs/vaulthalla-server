@@ -1174,6 +1174,8 @@ export interface WebSocketCommandMap {
   'peer.get': WsContract['peer.get']
   'peer.introduction.set': WsContract['peer.introduction.set']
   'peer.proxy.set': WsContract['peer.proxy.set']
+  'peer.proxy.list': WsContract['peer.proxy.list']
+  'peer.proxy.stop': WsContract['peer.proxy.stop']
   'peer.rename': WsContract['peer.rename']
   'peer.unlink': WsContract['peer.unlink']
   // A linked server's default vault role here (migration 162; no console page yet).
@@ -1191,6 +1193,7 @@ export interface WebSocketCommandMap {
   'peer.proxy.offer': WsContract['peer.proxy.offer']
   'peer.proxy.visit': WsContract['peer.proxy.visit']
   'peer.proxy.fetch': WsContract['peer.proxy.fetch']
+  'peer.proxy.links': WsContract['peer.proxy.links']
   'peer.unlinked': WsContract['peer.unlinked']
   'mirror.add': WsContract['mirror.add']
   'mirror.pending': WsContract['mirror.pending']

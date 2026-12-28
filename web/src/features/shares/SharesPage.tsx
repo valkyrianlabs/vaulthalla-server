@@ -1,10 +1,13 @@
 'use client'
 
 import React, { useMemo, useState } from 'react'
+import dynamic from 'next/dynamic'
 import { useWs } from '@/lib/query'
 import { PageHeader } from '@/components/ui/Panel'
 import { Select } from '@/components/ui/Field'
 import { ShareLinkList } from '@/features/shares/ShareLinks'
+
+const SharedThrough = dynamic(() => import('@/features/peers/SharedThrough').then(m => m.SharedThrough), { ssr: false })
 
 export function SharesPage() {
   const vaults = useWs('storage.vault.list', null, { staleTime: 60_000 })
@@ -30,6 +33,7 @@ export function SharesPage() {
         }
       />
       <ShareLinkList vaultId={vaultId} vaultNames={names} emptyText="No share links yet. Share a file or folder from Files." />
+      <SharedThrough only="links" />
     </>
   )
 }

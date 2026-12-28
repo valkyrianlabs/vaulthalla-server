@@ -61,14 +61,19 @@ test('Share through, in the dialog of a link', async ({ page }) => {
 
 test('the switches of a pair, and the question at the other end', async ({ page }) => {
   let mirror = { serve: null as boolean | null, allow: true as boolean | null, peer_serves: true as boolean | null, peer_allows: null as boolean | null, addresses: ['https://files.example.com', 'https://files.example.org'], asks: [] as string[] }
-  await scriptWs(page, c => c.startsWith('peer.') || c.startsWith('share.'), frame => {
+  const sent = await scriptWs(page, c => c.startsWith('peer.') || c.startsWith('share.'), frame => {
     if (frame.command === 'peer.list') return { data: { peers: [peer({ proxy_mirror: mirror })] } }
+    if (frame.command === 'peer.proxy.set') return { data: { peer: peer() } }
     if (frame.command === 'share.through.options') return servers(thisServer({ addresses: [HOME_ADDRESS] }))
   }, { superAdmin: true })
   await page.goto('/linked-servers')
   await page.getByRole('button', { name: 'Proxy Mirror on' }).click()
   await expect(page.getByText('It hands them out at files.example.com and files.example.org.')).toBeVisible()
+  await page.getByLabel('Speed limit').fill('5')
+  await page.getByLabel('Unit').selectOption('MB')
   await show(page, 'switches')
+  await page.getByRole('button', { name: 'Save', exact: true }).click()
+  await expect.poll(() => last(sent, 'peer.proxy.set')).toEqual({ peer: '3', speed: 5_000_000 })
   mirror = { ...mirror, allow: null, asks: ['allow'] }
   await page.goto('/linked-servers')
   await expect(page.getByTestId('proxy-asks-allow')).toBeVisible()
@@ -114,6 +119,70 @@ test('public addresses are added by hand, checked, and put in order', async ({ p
   await expect.poll(() => JSON.stringify(last(sent, 'settings.update'))).toContain('"public_urls":["https://files.example.org","https://files.example.com"]')
 })
 
+// ---- what goes through this server for linked ones
+
+const through = (n: number, over: Record<string, unknown> = {}) => ({
+  id: `5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d${String(n).padStart(2, '0')}`, kind: 'download', name: 'Concert.zip', address: 'https://files.example.com', expires_at: NOW + 14 * 86_400, used_at: NOW - 5400,
+  running: 0, stopped_at: null, stopped_by: null, period_bytes: 0, month_bytes: 0, ...over,
+})
+const overview = (links: object[], over: Record<string, unknown> = {}) => ({
+  period: '1d', own: { period_bytes: 1_240_000_000, month_bytes: 31_000_000_000 },
+  servers: [{ peer: 3, node_id: HOME, name: 'home', connected: true, serving: true, answered: true, running: 1, links, period_bytes: 64_200_000_000, month_bytes: 318_000_000_000, ...over }],
+})
+
+test('an admin of the public server sees what goes through it, and stops it', async ({ page }) => {
+  let links = [
+    through(1, { running: 1, period_bytes: 41_000_000_000, month_bytes: 212_000_000_000 }),
+    through(2, { kind: 'access', name: 'Summer 1999', used_at: NOW - 86_400, period_bytes: 0, month_bytes: 18_500_000_000 }),
+    through(3, { kind: 'upload', name: 'For the family album', expires_at: null, used_at: null }),
+    through(4, { kind: 'package', name: 'Christmas 1999', address: 'https://files.example.org', period_bytes: 23_200_000_000, month_bytes: 87_500_000_000 }),
+  ]
+  const sent = await scriptWs(page, c => c.startsWith('peer.') || c.startsWith('share.') || c.startsWith('package.'), frame => {
+    if (frame.command === 'peer.list') return { data: { peers: [peer({ node_id: HOME, name: 'home', proxy_mirror: { serve: true, allow: null, peer_serves: null, peer_allows: true, addresses: [], asks: [], speed: null } })] } }
+    if (frame.command === 'share.through.options') return servers(thisServer())
+    if (frame.command === 'share.link.list') return { data: { shares: [] } }
+    if (frame.command === 'package.list') return { data: { packages: [] } }
+    if (frame.command === 'peer.proxy.list') return { data: overview(links) }
+    if (frame.command === 'peer.proxy.stop') {
+      links = links.map(l => (l.id === frame.payload?.link_id ? { ...l, running: 0, stopped_at: (frame.payload?.stopped ? NOW - 20 : null) as never, stopped_by: 'cora' as never } : l))
+      return { data: { stopped: frame.payload?.stopped } }
+    }
+    if (frame.command === 'peer.proxy.set') return { data: { peer: peer() } }
+  }, { superAdmin: true })
+  await page.goto('/linked-servers')
+  const section = page.getByTestId('shared-through')
+  await expect(section.getByText('Concert.zip')).toBeVisible()
+  await expect(section.getByText('4 open · 1 running · 64.2 GB today, 318 GB in 30 days')).toBeVisible()
+  await show(page, 'through', undefined, section)
+  await section.getByRole('button', { name: 'Stop Concert.zip' }).click()
+  await page.getByRole('button', { name: 'Stop it' }).click()
+  await expect(section.getByText('Stopped here').filter({ visible: true })).toBeVisible()
+  expect(last(sent, 'peer.proxy.stop')).toEqual({ server: HOME, link_id: through(1).id, stopped: true })
+  await show(page, 'through-stopped', undefined, section)
+  await section.getByRole('button', { name: 'Allow', exact: true }).click()
+  await expect.poll(() => last(sent, 'peer.proxy.stop')?.stopped).toBe(false)
+
+  // Links and gifts apart, below this server's own.
+  await page.goto('/shares')
+  await expect(section.getByText('Summer 1999')).toBeVisible()
+  await expect(section.getByText('Christmas 1999')).toHaveCount(0)
+  await page.goto('/gifts')
+  await expect(section.getByText('Christmas 1999')).toBeVisible()
+  await expect(section.getByText('Summer 1999')).toHaveCount(0)
+  await show(page, 'through-gifts', undefined, section)
+  await section.getByRole('button', { name: 'Stop all' }).click()
+  await page.getByRole('alertdialog').or(page.getByRole('dialog')).getByRole('button', { name: 'Stop all' }).click()
+  await expect.poll(() => last(sent, 'peer.proxy.set')).toEqual({ peer: HOME, serve: false })
+})
+
+test('without a server to hand out for, and for others, there is no such list', async ({ page }) => {
+  const sent = await scriptWs(page, c => c.startsWith('peer.') || c.startsWith('share.'), frame => (frame.command === 'share.link.list' ? { data: { shares: [] } } : undefined), { superAdmin: false })
+  await page.goto('/shares')
+  await expect(page.getByText('No share links yet.')).toBeVisible()
+  await expect(page.getByTestId('shared-through')).toHaveCount(0)
+  expect(sent.some(f => f.command === 'peer.proxy.list')).toBe(false)
+})
+
 test('what is in the way of a link is said in the list', async ({ page }) => {
   const link = (over: Record<string, unknown>) => ({
     id: `s-${String(over.name)}`, vault_id: 4, root_entry_id: 10, root_path: `/${String(over.name)}`, target_type: 'file', link_type: 'download', access_mode: 'public', allowed_ops: ['metadata', 'download'], public_label: over.name,
@@ -125,6 +194,7 @@ test('what is in the way of a link is said in the list', async ({ page }) => {
         link({ name: 'Concert.zip', through: atVps() }),
         link({ name: 'Plans.pdf', through: atVps({ address: 'https://old.example.com', problem: 'address_gone', message: 'old.example.com isn’t a public address of vps any more, so the link may not open. Move it to another address.' }) }),
         link({ name: 'Notes.txt', through: atVps({ problem: 'away', message: 'vps isn’t connected.' }) }),
+        link({ name: 'Tickets.pdf', through: atVps({ problem: 'stopped', message: 'An admin of vps has ended this link there, so it doesn’t open. Let it open at another server, or ask them.' }) }),
         link({ name: 'Report.pdf', through: standing({ address: HOME_ADDRESS }) }),
       ] } }
     : undefined, { superAdmin: true })
@@ -132,6 +202,7 @@ test('what is in the way of a link is said in the list', async ({ page }) => {
   await expect(page.getByText('Opens at home.example.com', { exact: true })).toBeVisible()
   await expect(page.getByTitle(/isn’t a public address of vps any more/)).toHaveText('old address')
   await expect(page.getByText('not connected', { exact: true })).toBeVisible()
+  await expect(page.getByTitle(/has ended this link there/)).toHaveText('stopped by vps')
   await show(page, 'links')
 })
 

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '0af006eb26872839123d8ff3aa9d87e350e980fdc9191293f3dc9f7dc8065d38'
+export const WS_CONTRACT_HASH = '4d6951c4e38197b9643eb0577063cc787bfe4fb7df8ff06825361d42b6f48f84'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '78f7e2be71769b80ad6ecdbb40ad435cf7b09288330f5024ac0ffced3efce6bd'
+export const WS_MODELS_HASH = '332bb3ed36534e4f707b0efa962d589c088c20eaf07797d28db192b9de5f8feb'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2996,7 +2996,7 @@ export interface WsModels {
     node_id: string | null
     name: string
     address: string | null
-    problem: 'unlinked' | 'update' | 'off' | 'asked' | 'declined' | 'no_address' | 'denied' | 'address_gone' | 'away' | null
+    problem: 'unlinked' | 'update' | 'off' | 'asked' | 'declined' | 'no_address' | 'stopped' | 'denied' | 'address_gone' | 'away' | null
     message: string | null
   }
   /**
@@ -9745,6 +9745,7 @@ export interface WsContract {
           peer_allows: boolean | null
           addresses: string[]
           asks: ('serve' | 'allow')[]
+          speed: number | null
         }
         sharing: 'identities' | 'full'
         approved_by: number | null
@@ -9821,6 +9822,7 @@ export interface WsContract {
           peer_allows: boolean | null
           addresses: string[]
           asks: ('serve' | 'allow')[]
+          speed: number | null
         }
         sharing: 'identities' | 'full'
         approved_by: number | null
@@ -9934,6 +9936,7 @@ export interface WsContract {
           peer_allows: boolean | null
           addresses: string[]
           asks: ('serve' | 'allow')[]
+          speed: number | null
         }
         sharing: 'identities' | 'full'
         approved_by: number | null
@@ -10914,6 +10917,7 @@ export interface WsContract {
           peer_allows: boolean | null
           addresses: string[]
           asks: ('serve' | 'allow')[]
+          speed: number | null
         }
         sharing: 'identities' | 'full'
         approved_by: number | null
@@ -11103,6 +11107,64 @@ export interface WsContract {
         pages?: number
       }
       json?: { status: number; body: string; retry_after?: string; etag?: string }
+      link?: {
+        id: string
+        kind: 'download' | 'upload' | 'access' | 'package'
+        address: string | null
+        expires_at: number | null
+      }
+    }
+  }
+  /**
+   * Which links and gifts of the receiver the sender was given to hand out, for the sender's admins to look
+   * at. The names are to be shown, not kept.
+   */
+  'peer.proxy.links': {
+    payload: null
+    response: {
+      links: {
+        id: string
+        kind: 'download' | 'upload' | 'access' | 'package'
+        name?: string
+        address: string | null
+        expires_at: number | null
+      }[]
+    }
+  }
+  /**
+   * What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other
+   * servers, which are in no vault and on no list of its own. Asks those servers for the names, so it can
+   * take some seconds.
+   */
+  'peer.proxy.list': {
+    payload: null
+    response: {
+      period: string
+      servers: {
+        peer: number | null
+        node_id: string
+        name: string
+        connected: boolean
+        serving: boolean
+        answered: boolean
+        running: number
+        links: {
+          id: string
+          kind: 'download' | 'upload' | 'access' | 'package'
+          name: string | null
+          address: string | null
+          expires_at: number | null
+          used_at: number | null
+          running: number
+          stopped_at: number | null
+          stopped_by: string | null
+          period_bytes: number
+          month_bytes: number
+        }[]
+        period_bytes: number
+        month_bytes: number
+      }[]
+      own: { period_bytes: number; month_bytes: number }
     }
   }
   /**
@@ -11110,7 +11172,7 @@ export interface WsContract {
    * server whose peer.hello names the feature proxy_mirror, and when it changes.
    */
   'peer.proxy.offer': {
-    payload: { serves: boolean | null; allows: boolean | null; addresses?: string[] }
+    payload: { serves: boolean | null; allows: boolean | null; addresses?: string[]; stopped?: string[] }
     response: { noted: boolean }
   }
   /**
@@ -11122,7 +11184,7 @@ export interface WsContract {
    * "asks": ["serve", "allow"]}} (no requestId).
    */
   'peer.proxy.set': {
-    payload: { peer: string; serve?: boolean | null; allow?: boolean | null }
+    payload: { peer: string; serve?: boolean | null; allow?: boolean | null; speed?: number | null }
     response: {
       peer: {
         id: number
@@ -11144,6 +11206,7 @@ export interface WsContract {
           peer_allows: boolean | null
           addresses: string[]
           asks: ('serve' | 'allow')[]
+          speed: number | null
         }
         sharing: 'identities' | 'full'
         approved_by: number | null
@@ -11156,6 +11219,16 @@ export interface WsContract {
         revoked: boolean
       }
     }
+  }
+  /**
+   * End a link or a gift of a linked server at this one, or allow it again. What runs of it ends within
+   * seconds, and whoever opens it is told what they are told about any link that doesn't open. It stays so
+   * until a super admin of this server allows it again; the server it belongs to is told, and its owner can
+   * move the link. A whole server: peer.proxy.set with serve false.
+   */
+  'peer.proxy.stop': {
+    payload: { server: string; link_id: string; stopped: boolean }
+    response: { stopped: boolean }
   }
   /**
    * What the page of a package or a share link of the receiver asks first, for a visitor of the sender:
@@ -11184,6 +11257,12 @@ export interface WsContract {
       share?: object
       package?: object
       download_token?: string
+      link: {
+        id: string
+        kind: 'download' | 'upload' | 'access' | 'package'
+        address: string | null
+        expires_at: number | null
+      }
     }
   }
   /**
@@ -11212,6 +11291,7 @@ export interface WsContract {
           peer_allows: boolean | null
           addresses: string[]
           asks: ('serve' | 'allow')[]
+          speed: number | null
         }
         sharing: 'identities' | 'full'
         approved_by: number | null
@@ -11252,6 +11332,7 @@ export interface WsContract {
           peer_allows: boolean | null
           addresses: string[]
           asks: ('serve' | 'allow')[]
+          speed: number | null
         }
         sharing: 'identities' | 'full'
         approved_by: number | null
@@ -14980,8 +15061,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.policy.set',
   'peer.prices.artifact',
   'peer.proxy.fetch',
+  'peer.proxy.links',
+  'peer.proxy.list',
   'peer.proxy.offer',
   'peer.proxy.set',
+  'peer.proxy.stop',
   'peer.proxy.visit',
   'peer.rename',
   'peer.unlink',
@@ -15429,6 +15513,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'peer.mirror.relink.prepare': 120000,
   'peer.prices.artifact': 35000,
   'peer.proxy.fetch': 21600000,
+  'peer.proxy.list': 30000,
   'peer.proxy.visit': 30000,
   'pricing.budget.preflight': 60000,
   'recovery.costs': 60000,

@@ -1,7 +1,7 @@
 // "Share through" (design/sharing/proxy-mirror.md): where a link or a gift opens. At one of this server's public addresses, or at one
 // of a linked server that hands out its links. Pure: see linkAddress.test.ts.
 
-export type Problem = 'unlinked' | 'update' | 'off' | 'asked' | 'declined' | 'no_address' | 'denied' | 'address_gone' | 'away'
+export type Problem = 'unlinked' | 'update' | 'off' | 'asked' | 'declined' | 'no_address' | 'denied' | 'address_gone' | 'away' | 'stopped'
 
 export interface Place {
   // The linked server; null: this one.
@@ -62,6 +62,7 @@ const SHORT: Record<Problem, string> = {
   asked: 'waiting for an answer there',
   declined: 'switched off there',
   no_address: 'has no public address',
+  stopped: 'stopped there',
   denied: 'you may not share this way',
   address_gone: 'not its address any more',
   away: 'not connected right now',

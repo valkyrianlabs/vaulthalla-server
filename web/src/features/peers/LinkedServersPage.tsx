@@ -12,6 +12,8 @@ import { PeersGate, PeersTabs } from '@/features/peers/Gate'
 import { PeerTable } from '@/features/peers/PeerTable'
 import { ProxyRequests } from '@/features/peers/proxyMirror'
 
+const SharedThrough = dynamic(() => import('@/features/peers/SharedThrough').then(m => m.SharedThrough), { ssr: false })
+
 // The two pairing dialogs (Radix Dialog, their pollers, the number matching) load only when someone opens one.
 const AcceptLinkDialog = dynamic(() => import('@/features/peers/AcceptLinkDialog'), { ssr: false })
 const LinkServerDialog = dynamic(() => import('@/features/peers/LinkServerDialog'), { ssr: false })
@@ -64,6 +66,7 @@ const LinkedServers = () => {
               peers={data.peers}
               empty={<EmptyState icon={ServerIcon} title={PEERS_COPY.emptyTitle} description={PEERS_COPY.emptyBody} />}
             />
+            <SharedThrough />
           </>
         )}
       </QueryState>

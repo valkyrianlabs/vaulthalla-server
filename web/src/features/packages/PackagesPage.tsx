@@ -29,6 +29,7 @@ import { packageAction, packageUrl, repack, replaceLink, usePackages } from '@/f
 
 // Only once one is opened, so the list doesn't wait for it.
 const PackageDetails = dynamic(() => import('@/features/packages/PackageDetails').then(m => m.PackageDetails), { ssr: false })
+const SharedThrough = dynamic(() => import('@/features/peers/SharedThrough').then(m => m.SharedThrough), { ssr: false })
 
 type Shown = 'all' | 'live' | 'over'
 const LIVE = new Set(['draft', 'active', 'paused'])
@@ -186,6 +187,7 @@ export const PackagesPage = () => {
           )
         }
       </QueryState>
+      <SharedThrough only="gifts" />
       <Dialog open={Boolean(detail)} onOpenChange={open => !open && setOpened(null)}>
         {detail ? (
           <PackageDetails

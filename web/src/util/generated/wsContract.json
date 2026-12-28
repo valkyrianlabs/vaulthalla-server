@@ -19928,6 +19928,7 @@
             "asked",
             "declined",
             "no_address",
+            "stopped",
             "denied",
             "address_gone",
             "away"
@@ -36107,7 +36108,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "78f7e2be71769b80ad6ecdbb40ad435cf7b09288330f5024ac0ffced3efce6bd",
+  "models_hash": "332bb3ed36534e4f707b0efa962d589c088c20eaf07797d28db192b9de5f8feb",
   "protocol": {
     "min": 1,
     "version": 1
@@ -73215,6 +73216,16 @@
                   "types": [
                     "array"
                   ]
+                },
+                {
+                  "description": "How fast this server sends through that one: bytes a second, for everything together. null: no limit.",
+                  "minimum": 0,
+                  "name": "speed",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
+                  ]
                 }
               ],
               "name": "proxy_mirror",
@@ -73980,6 +73991,16 @@
                   "required": true,
                   "types": [
                     "array"
+                  ]
+                },
+                {
+                  "description": "How fast this server sends through that one: bytes a second, for everything together. null: no limit.",
+                  "minimum": 0,
+                  "name": "speed",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
                   ]
                 }
               ],
@@ -74962,6 +74983,16 @@
                   "required": true,
                   "types": [
                     "array"
+                  ]
+                },
+                {
+                  "description": "How fast this server sends through that one: bytes a second, for everything together. null: no limit.",
+                  "minimum": 0,
+                  "name": "speed",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
                   ]
                 }
               ],
@@ -83951,6 +83982,16 @@
                   "types": [
                     "array"
                   ]
+                },
+                {
+                  "description": "How fast this server sends through that one: bytes a second, for everything together. null: no limit.",
+                  "minimum": 0,
+                  "name": "speed",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
+                  ]
                 }
               ],
               "name": "proxy_mirror",
@@ -85609,6 +85650,386 @@
           "types": [
             "object"
           ]
+        },
+        {
+          "description": "With a head of 200 or 206, except with kind page.",
+          "fields": [
+            {
+              "name": "id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "download",
+                "upload",
+                "access",
+                "package"
+              ],
+              "name": "kind",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "address",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "name": "expires_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "name": "link",
+          "required": false,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.proxy.links",
+      "confirmations": [],
+      "description": "Which links and gifts of the receiver the sender was given to hand out, for the sender's admins to look at. The names are to be shown, not kept.",
+      "effect": "read",
+      "input": "none",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "invalid",
+        "package_unavailable"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "package_unavailable"
+      ],
+      "response": [
+        {
+          "description": "At most 1000, the newest first.",
+          "fields": [
+            {
+              "name": "id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "download",
+                "upload",
+                "access",
+                "package"
+              ],
+              "name": "kind",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": false,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "address",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "name": "expires_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "links",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 30000,
+      "command": "peer.proxy.list",
+      "confirmations": [],
+      "description": "What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other servers, which are in no vault and on no list of its own. Asks those servers for the names, so it can take some seconds.",
+      "effect": "read",
+      "input": "none",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "conflict",
+        "denied",
+        "invalid",
+        "proxy_away"
+      ],
+      "refusal_kinds": [
+        "conflict",
+        "denied",
+        "invalid",
+        "proxy_away"
+      ],
+      "response": [
+        {
+          "description": "What period_bytes covers, such as 1d.",
+          "name": "period",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "description": "null: it isn't linked any more, and links of it are still ended here.",
+              "name": "peer",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "name": "node_id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "name",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "connected",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "description": "This server hands out its links.",
+              "name": "serving",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "description": "links is what it says it has given out. false: what this server remembers of those that came by.",
+              "name": "answered",
+              "required": true,
+              "types": [
+                "boolean"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "running",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "fields": [
+                {
+                  "description": "The other server's.",
+                  "name": "id",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "enum": [
+                    "download",
+                    "upload",
+                    "access",
+                    "package"
+                  ],
+                  "name": "kind",
+                  "required": true,
+                  "types": [
+                    "string"
+                  ]
+                },
+                {
+                  "description": "What it is called there, asked just now and not kept here. null: it has none, or that server doesn't answer.",
+                  "name": "name",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "The address it was given. null: this server's first.",
+                  "name": "address",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "name": "expires_at",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "When something was last downloaded or uploaded with it.",
+                  "name": "used_at",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "Downloads and uploads under way.",
+                  "minimum": 0,
+                  "name": "running",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "An admin of this server has ended it here.",
+                  "name": "stopped_at",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                {
+                  "name": "stopped_by",
+                  "required": true,
+                  "types": [
+                    "string",
+                    "null"
+                  ]
+                },
+                {
+                  "description": "To and from visitors, in the last `period`.",
+                  "minimum": 0,
+                  "name": "period_bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                },
+                {
+                  "description": "In the last 30 days.",
+                  "minimum": 0,
+                  "name": "month_bytes",
+                  "required": true,
+                  "types": [
+                    "integer"
+                  ]
+                }
+              ],
+              "items": "object",
+              "name": "links",
+              "required": true,
+              "types": [
+                "array"
+              ]
+            },
+            {
+              "description": "To and from visitors, in the last `period`.",
+              "minimum": 0,
+              "name": "period_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "In the last 30 days.",
+              "minimum": 0,
+              "name": "month_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "items": "object",
+          "name": "servers",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "This server's own links and gifts.",
+          "fields": [
+            {
+              "description": "To and from visitors, in the last `period`.",
+              "minimum": 0,
+              "name": "period_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "In the last 30 days.",
+              "minimum": 0,
+              "name": "month_bytes",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "own",
+          "required": true,
+          "types": [
+            "object"
+          ]
         }
       ],
       "response_model": null,
@@ -85659,6 +86080,15 @@
           "description": "Its public addresses, at most 16, when it serves.",
           "items": "string",
           "name": "addresses",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Ids of the receiver's links that an admin there has ended, at most 1000.",
+          "items": "string",
+          "name": "stopped",
           "required": false,
           "types": [
             "array"
@@ -85733,6 +86163,16 @@
           "required": false,
           "types": [
             "boolean",
+            "null"
+          ]
+        },
+        {
+          "description": "How fast this server sends through that one: bytes a second, for everything together, from the next bytes on. At least 16000; 0: no limit.",
+          "minimum": 0,
+          "name": "speed",
+          "required": false,
+          "types": [
+            "integer",
             "null"
           ]
         }
@@ -85948,6 +86388,16 @@
                   "types": [
                     "array"
                   ]
+                },
+                {
+                  "description": "How fast this server sends through that one: bytes a second, for everything together. null: no limit.",
+                  "minimum": 0,
+                  "name": "speed",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
+                  ]
                 }
               ],
               "name": "proxy_mirror",
@@ -86038,6 +86488,90 @@
           "required": true,
           "types": [
             "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "peer.proxy.stop",
+      "confirmations": [],
+      "description": "End a link or a gift of a linked server at this one, or allow it again. What runs of it ends within seconds, and whoever opens it is told what they are told about any link that doesn't open. It stays so until a super admin of this server allows it again; the server it belongs to is told, and its owner can move the link. A whole server: peer.proxy.set with serve false.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "As peer; or the node id of a server that was linked.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "peer",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "server",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "proxy_link",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "link_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "true"
+            ]
+          },
+          "name": "stopped",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "not_found",
+        "conflict",
+        "unauthorized",
+        "peer_forbidden"
+      ],
+      "response": [
+        {
+          "name": "stopped",
+          "required": true,
+          "types": [
+            "boolean"
           ]
         }
       ],
@@ -86244,6 +86778,51 @@
           "required": false,
           "types": [
             "string"
+          ]
+        },
+        {
+          "fields": [
+            {
+              "name": "id",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "enum": [
+                "download",
+                "upload",
+                "access",
+                "package"
+              ],
+              "name": "kind",
+              "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "name": "address",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "name": "expires_at",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            }
+          ],
+          "name": "link",
+          "required": true,
+          "types": [
+            "object"
           ]
         }
       ],
@@ -86497,6 +87076,16 @@
                   "required": true,
                   "types": [
                     "array"
+                  ]
+                },
+                {
+                  "description": "How fast this server sends through that one: bytes a second, for everything together. null: no limit.",
+                  "minimum": 0,
+                  "name": "speed",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
                   ]
                 }
               ],
@@ -86830,6 +87419,16 @@
                   "required": true,
                   "types": [
                     "array"
+                  ]
+                },
+                {
+                  "description": "How fast this server sends through that one: bytes a second, for everything together. null: no limit.",
+                  "minimum": 0,
+                  "name": "speed",
+                  "required": true,
+                  "types": [
+                    "integer",
+                    "null"
                   ]
                 }
               ],
@@ -114071,5 +114670,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "0af006eb26872839123d8ff3aa9d87e350e980fdc9191293f3dc9f7dc8065d38"
+  "ws_hash": "4d6951c4e38197b9643eb0577063cc787bfe4fb7df8ff06825361d42b6f48f84"
 }

@@ -90,7 +90,7 @@ export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: Sha
           <Badge tone="neutral">{describeLink(share)}</Badge>
           {state === 'active' && share.through?.problem ? (
             <Badge tone="warn" title={share.through.message ?? undefined}>
-              {share.through.problem === 'away' ? 'not connected' : share.through.problem === 'address_gone' ? 'old address' : 'doesn’t open'}
+              {share.through.problem === 'away' ? 'not connected' : share.through.problem === 'address_gone' ? 'old address' : share.through.problem === 'stopped' ? `stopped by ${share.through.name}` : 'doesn’t open'}
             </Badge>
           ) : null}
         </div>
