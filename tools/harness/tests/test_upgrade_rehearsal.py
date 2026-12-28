@@ -222,6 +222,18 @@ class TheRest(unittest.TestCase):
         self.assertIsNone(allow("table permission: 142 rows, now 140"))
         self.assertIsNone(allow("table share_link: 140 rows, now 142"))
 
+    def test_a_vault_of_the_type_sync_is_a_mirror_from_215_on(self):
+        def rows(strategy):
+            return {"strategies": [{"name": "a vault with a name that is quite long", "strategy": strategy,
+                                    "max_remote_index_age_seconds": 86400}]}
+        allow = judge.by_design(["215_shared_vaults.sql"])
+        self.assertTrue(all(allow(x) for x in judge.compare_settings(rows("sync"), rows("mirror"))))
+        for was, now in (("cache", "mirror"), ("sync", "cache"), ("mirror", "hybrid")):
+            self.assertTrue([x for x in judge.compare_settings(rows(was), rows(now)) if not allow(x)], f"{was} to {now}")
+        self.assertIsNone(judge.by_design([])(judge.compare_settings(rows("sync"), rows("mirror"))[0]))
+        self.assertEqual(judge.broken_promises(["215_shared_vaults.sql"], lambda query: 0), [])
+        self.assertEqual(len(judge.broken_promises(["215_shared_vaults.sql"], lambda query: 2)), 1)
+
     def test_a_file_with_content_nobody_wrote_is_found(self):
         may = {"v": {"/a": {"here", "there"}, "/gone": {"x"}}}
         for digest in ("here", "there"):
