@@ -3,6 +3,8 @@
 #include "vault/LocalSpaceMover.hpp"
 #include "vault/RemoteFill.hpp"
 #include "vault/model/S3Vault.hpp"
+#include "db/query/sync/ManifestApply.hpp"
+#include "storage/BucketAhead.hpp"
 #include "storage/RemoteAccess.hpp"
 
 #include "storage/CloudEngine.hpp"
@@ -223,6 +225,10 @@ void Cloud::operator()() {
                                           access.reason ? " (" + *access.reason + ")" : std::string{}));
         const ScopedS3RequestBudget s3Budget(*bucket, cloudEngine()->remote_policy()->s3_request_budget);
 
+        // Before anything else, the trash included: a server restored from an older backup must not change a bucket that has
+        // moved on (storage/BucketAhead.hpp). One that isn't the vault's any more is asked nothing.
+        if (!Rule::bucket(bucket->ref()).stopped_at) bucket->requireKnownState(/*apply=*/!scope);
+
         loadRemovedKeys();
 
         // A scoped pass reconciles the named keys only: the vault-wide maintenance (at-rest repair, trash purge,
@@ -251,6 +257,11 @@ void Cloud::operator()() {
             fillTally.total() == 0 && event->num_failed_ops == 0)
             (void)vh::vault::remotes::finishFilling(*cloudEngine(), *bucket);
 
+        // Nothing left open: no conflict, and no change that waits for an open file (it may become one).
+        if (!scope && mergingAhead && !passEnded() && event->num_failed_ops == 0 &&
+            db::query::sync::ManifestApply::deferred(vaultId()).empty() &&
+            db::query::sync::Conflict::listOpen(std::vector<uint32_t>{vaultId()}).empty())
+            vh::storage::bucket_ahead::merged(bucket->ref());
         // Files that stay unsent, or aren't what the bucket has, because of a rule: no pass calls that a success.
         if (!scope && tally.held && event->status == Event::Status::RUNNING) {
             event->status = Event::Status::STALLED;
@@ -684,7 +695,10 @@ void Cloud::initBins() {
     opaque = cloud->opaqueLayout();
     if (cloud->remotes().size() > 1 && !opaque)
         throw SyncStalled("several_remotes_unsupported: only a vault with opaque object names can have several remotes");
-    askTwoSided = opaque && remote().manifestNamesOtherWriters() && !remote().keepsVersions();
+    // Files changed both here and in the bucket: also asked about while the state of a bucket that was ahead of this server
+    // is merged (storage/BucketAhead.hpp).
+    mergingAhead = opaque && vh::storage::bucket_ahead::merging(remote().ref());
+    askTwoSided = mergingAhead || (opaque && remote().manifestNamesOtherWriters() && !remote().keepsVersions());
     opaqueTally = {};
     const auto policy = cloud->remote_policy();
     requireNotStopped();
@@ -825,6 +839,7 @@ void Cloud::hideTrashed() {
 void Cloud::initScopedBins() {
     opaque = cloudEngine()->opaqueLayout();
     opaqueTally = {};
+    askTwoSided = mergingAhead = opaque && vh::storage::bucket_ahead::merging(remote().ref());
     requireNotStopped();
     if (opaque) {
         // opaque_v1: the scope names object keys; the file with that uid is the local side, and foreign keys are

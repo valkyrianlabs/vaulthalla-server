@@ -48,6 +48,10 @@ struct State {
 // reads, for the files that are fetched from it first. In memory only: vault_remote has the state, and an engine that is
 // built takes it from there.
 void follow(vault::model::RemoteRef remote, vault::model::RemoteState state);
+// The bucket holds a newer state of the vault than this server remembers (storage/BucketAhead.hpp): it is only read until
+// release(). Beside what is set for it and what its state allows; in memory only.
+void hold(vault::model::RemoteRef remote);
+void release(vault::model::RemoteRef remote) noexcept;
 // The remote was removed: what was set for it is forgotten, and nothing that still knows it can send it a request.
 void close(vault::model::RemoteRef remote) noexcept;
 
@@ -66,7 +70,7 @@ State set(vault::model::RemoteRef remote, Mode mode, const std::optional<std::st
 // The gate refused a request: the remote's access does not allow it. Not a provider error, never retried.
 class Restricted final : public std::runtime_error {
 public:
-    // `held`: the remote's state is the reason ("paused").
+    // `held`: the remote's state is the reason ("paused"), or that its bucket is ahead of this server.
     Restricted(uint32_t vaultId, Mode mode, std::string_view operation, std::string_view held = {});
     [[nodiscard]] uint32_t vaultId() const noexcept { return vaultId_; }
     [[nodiscard]] Mode mode() const noexcept { return mode_; }

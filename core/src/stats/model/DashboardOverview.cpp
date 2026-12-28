@@ -21,6 +21,7 @@
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
+#include "sync/Outside.hpp"
 #include "config/Registry.hpp"
 #include "vault/LocalSpaceMover.hpp"
 
@@ -28,6 +29,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <exception>
 #include <map>
 #include <memory>
@@ -597,6 +599,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     }
     addOpaqueVaultFigures(card, stats);
     addSyncFailingFinding(card, vh::db::query::sync::Event::vaultsFailing());
+    addBucketAheadFinding(card, vh::db::query::vault::RemoteAhead::waiting());
     addOpaqueCopyBehindFinding(card, vh::db::query::mirror::OpaqueLinkPublish::behindSince(
                                          static_cast<std::time_t>(dashboardOverviewUnixTimestamp()) -
                                          static_cast<std::time_t>(std::chrono::duration_cast<std::chrono::seconds>(
@@ -608,6 +611,7 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     addCloudStaysFinding(card, vh::vault::local_space::Mover::instance()->stuck());
     using BucketRule = vh::db::query::sync::BucketRule;
     addBucketFindings(card, BucketRule::stoppedVaults(), BucketRule::held(), BucketRule::toldUnsent(), BucketRule::joinedVaults());
+    addOutsideChangesFinding(card, vh::sync::outside::pressing());
     addLowDiskFinding(card, vh::trash::diskState());
 
     return card;
@@ -1363,6 +1367,44 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigne
                                   " failed every recent sync. Changes may not be reaching the upstream storage.",
                               "vaults");
     card.severity = "error";
+}
+
+void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<vh::storage::bucket_ahead::Row>& buckets) {
+    std::vector<unsigned int> restored, copied;   // vaults, each once
+    for (const auto& b : buckets) {
+        if (b.accepted()) continue;   // the next pass takes it in
+        auto& of = b.moved() ? copied : restored;
+        if (of.empty() || of.back() != b.vault_id) of.push_back(b.vault_id);
+    }
+    const auto subject = [](const std::vector<unsigned int>& ids) {
+        std::string list;
+        for (std::size_t i = 0; i < ids.size(); ++i)
+            list += (i == 0 ? "" : i + 1 == ids.size() ? " and " : ", ") + std::to_string(ids[i]);
+        return (ids.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + list;
+    };
+    std::string message;
+    if (!copied.empty())
+        message = subject(copied) + (copied.size() == 1 ? " keeps" : " keep") + " changing under this server's name: another "
+                  "server is running with a copy of this server's database. Switch one of the two off.";
+    if (!restored.empty())
+        message += (message.empty() ? "" : " ") + subject(restored) + (restored.size() == 1 ? " holds" : " hold") + " a newer "
+                   "state than this server remembers, most likely because it was restored from an older backup.";
+    if (message.empty()) return;
+    dashboardOverviewAddIssue(card, "system.storage.bucket_ahead", "error",
+                              message + " Nothing is written there until someone decides, once for all of them: vh vault remote "
+                                        "catch-up all.",
+                              "vaults");
+    card.severity = "error";
+}
+
+void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events) {
+    if (events.empty()) return;
+    std::string text;
+    for (const auto& e : events)
+        text += (text.empty() ? "" : " ") + vh::sync::outside::describe(e, std::to_string(e.vault_id), std::time(nullptr));
+    dashboardOverviewAddIssue(card, "system.storage.outside_changes", "warning",
+                              text + " Decide on the Sync page, or with vh vault sync outside.", "vaults");
+    if (card.severity == "healthy") card.severity = "warning";
 }
 
 void addLowDiskFinding(DashboardCardSummary& card, const std::optional<vh::trash::DiskState>& state) {

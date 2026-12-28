@@ -72,9 +72,9 @@ public:
         bool elsewhere{false};                  // another server that writes to the same bucket deleted it
     };
     // In the caller's transaction. Only trash::Hold calls it: that is what keeps the content. `backingPath` is what the
-    // trash row records; the caller removes the bytes once the transaction has committed. Throws when the file is gone.
-    static void markFileAsTrashed(pqxx::work& txn, std::optional<unsigned int> userId, unsigned int fsId,
-                                  const std::filesystem::path& backingPath, const Trashing& how);
+    // trash row records; the caller removes the bytes once the transaction has committed. The row's id. Throws when the file is gone.
+    static uint32_t markFileAsTrashed(pqxx::work& txn, std::optional<unsigned int> userId, unsigned int fsId,
+                                      const std::filesystem::path& backingPath, const Trashing& how);
 
     static void markRemoteFileAsTrashed(
         unsigned int userId,

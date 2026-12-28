@@ -465,7 +465,8 @@ before anything is applied:
   `windowIntruders` back to `windowBroken` (every intruder refuses).
 - *OwnUnexplained*: names this node and vault but fails the rest. No publish of this server leaves one (every publish
   builds on `known`, and a moved head is applied or adopted before the next), so another installation is publishing
-  under this identity: `ApplyStopped`, never guessed.
+  under this identity, or this one was restored from an older backup: `ApplyStopped` (`bucket_ahead`), never guessed. A
+  person can decide to take that root in; it is then applied like a foreign one ([restored-server.md](restored-server.md)).
 - *Foreign*: anything else, including this node's root for another vault id (a restore beside the original on one
   server).
 

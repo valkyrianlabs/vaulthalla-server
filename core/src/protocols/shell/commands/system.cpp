@@ -6,11 +6,13 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/SystemHealth.hpp"
+#include "sync/Outside.hpp"
 #include "trash/Room.hpp"
 #include "usage/include/UsageManager.hpp"
 
 #include <version.h>
 
+#include <ctime>
 #include <exception>
 #include <sstream>
 #include <string>
@@ -51,6 +53,18 @@ std::string diskWarning() {
     } catch (const std::exception&) {   // vh status answers without the database too
         return {};
     }
+}
+
+// What the health finding system.storage.outside_changes says, an event per line.
+std::vector<std::string> outsideChanges() {
+    std::vector<std::string> out;
+    try {
+        for (const auto& e : ::vh::sync::outside::pressing())
+            out.push_back(::vh::sync::outside::describe(e, std::to_string(e.vault_id), std::time(nullptr)));
+    } catch (const std::exception&) {
+        out.clear();
+    }
+    return out;
 }
 
 // Nothing when the database doesn't answer: the snapshot says that.
@@ -195,6 +209,11 @@ CommandResult handleStatus(const CommandCall& call) {
     for (const auto v : buckets.joined)
         out << "vault " << v << ": another server joined it. What is changed or deleted there happens here, too; what it deletes "
                "goes to the trash. See which: vh vault sync info " << v << "\n";
+    if (const auto changes = health.database && health.database->reachable ? outsideChanges() : std::vector<std::string>{}; !changes.empty()) {
+        out << "changed in a bucket, not through Vaulthalla:\n";
+        for (const auto& line : changes) out << "  - " << line << "\n";
+        out << "  decide which versions stay: vh vault sync outside\n";
+    }
     if (const auto disk = health.database && health.database->reachable ? diskWarning() : std::string{}; !disk.empty())
         out << "disk: " << disk << "\n  see what the trash takes: vh trash server\n";
     if (health.cloudAccountKey)

@@ -138,12 +138,15 @@ void undoVaultRemotes(pqxx::work& txn) {
     txn.exec("DELETE FROM s3");
     txn.exec("TRUNCATE vault_remote CASCADE");
     txn.exec("DROP TABLE remote_key_envelope, trash_remote_purge, sync_sent, sync_left, sync_not_taken");
+    txn.exec("ALTER TABLE files_trashed DROP COLUMN outside");
+    txn.exec("DROP TABLE outside_change, outside_event");
     txn.exec("DROP FUNCTION vh_remote_short_name(TEXT)");
     txn.exec("ALTER TABLE remote_object_index DROP COLUMN verified");
     for (const auto* t : {"remote_object_index", "remote_manifest_state", "remote_manifest_root", "remote_manifest_gc",
                           "remote_manifest_base", "remote_manifest_pending", "sync_file_baseline", "vault_remote_access",
                           "directory_storage_tier", "upstream_object_version", "vault_upstream_usage_daily", "sync_event"})
         txn.exec(std::string("ALTER TABLE ") + t + " DROP COLUMN remote_id");
+    txn.exec("DROP TABLE remote_ahead");   // 212, which refers to it
     txn.exec("DROP TABLE vault_remote");
     txn.exec(R"SQL(
         ALTER TABLE remote_object_index ADD UNIQUE (vault_id, object_key);
@@ -4153,7 +4156,8 @@ TEST_F(SqlDeployerHistoryDb, TrashKeeps209GivesWaitingFilesTheFullTimeAndTheirOb
 
         migseed::SqlDeployReport report;
         ASSERT_NO_THROW(report = migseed::SqlDeployer::applyDir(txn, repoPsqlDir()));
-        EXPECT_EQ(report.applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql", "215_shared_vaults.sql", "216_replace_unasked.sql"}));
+        EXPECT_EQ(report.applied, (std::vector<std::string>{"209_trash_keeps.sql", "210_replaced_files.sql", "214_outside_changes.sql",
+                                                                   "215_shared_vaults.sql", "216_replace_unasked.sql"}));
         const auto waits = [&](const int id) {
             return txn.exec("SELECT concat_ws('|', held_since = now(), trashed_at < now() - interval '8 days', cause, by_program, "
                             "COALESCE(remote_etag, '-'), encryption_iv, encrypted_with_key_version, content_hash, "

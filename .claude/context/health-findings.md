@@ -23,6 +23,10 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
   (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
+- **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
+  vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
+  watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by
+  `vh vault remote catch-up`. Tests: `RestoredServerDb.*`.
 - **`system.storage.low_disk`** (card `system.storage`, warning, an error once new files are refused, notifies, remedy
   Health › Storage › Disk and trash): one per node, from `trash::diskState()` (`addLowDiskFinding`): less free than
   `trash.low_space`, or rows that ended with `emptied_why` disk within `trash::kTellFor` (24 h), because emptying the trash
@@ -44,6 +48,10 @@ valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
   `test_bucket_rule.cpp`.
 - **`system.storage.server_joined`** (card `system.storage`, warning, doesn't notify): vaults that another server joined within the
   last week, so that its changes apply here (`BucketRule::joinedVaults`). Test: `MirrorAndSync.DoTheSameWithAServerThatJoined`.
+- **`system.storage.outside_changes`** (card `system.storage`, warning, notifies, remedy `/sync`): large changes made in a bucket without
+  Vaulthalla, those whose kept versions have an end, and those whose versions had to go (`sync::outside::pressing`,
+  `addOutsideChangesFinding`, `outside-changes.md`). Vault ids and counts, no file's name. The operator's email about it is
+  `sync::outside::tick`'s own. Test: `OutsideChangesTest.TheHealthOfTheServerNamesTheVaultButNoFile`.
 - **`system.storage.cloud_stays`** (card `system.storage`, warning, doesn't notify): hybrid vaults with files stored in the cloud
   that can't leave this disk for a reason that doesn't pass by itself, such as an archive tier nobody agreed to
   (`vault::local_space::Mover::stuck`, `addCloudStaysFinding`).

@@ -181,6 +181,69 @@ std::vector<WsCommandUsage> syncCommands() {
         .client_timeout = 60s,
     });
 
+    const auto eventId = [] {
+        return uinteger("event_id").gen(gen::ref("sync.outside", {"id"})).desc("An event (sync.outside.list).");
+    };
+    out.push_back({
+        .command = "sync.outside.list",
+        .description = "What was changed in buckets without Vaulthalla and waits for somebody's decision, the newest first, with what "
+                       "this server kept of it (smart versioning: vaults whose conflict policy is auto and that keep no versions). Of "
+                       "every vault, or one; files the caller may not see are left out.",
+        .payload = {uinteger("vault_id").opt().nullable().gen(gen::ref("vault", {"id"}))},
+        .response = {integer("now").desc("The server's clock, epoch seconds."), objectArray("events", "OutsideEvent"),
+                     objectArray("often", "", {uinteger("vault_id"), str("vault_name"), uinteger("events")})
+                         .desc("Vaults on auto with three such events or more in 30 days, for a caller who may change their conflict "
+                               "policy: keep_local or keep_remote may fit better.")},
+        .refusal_codes = opsRefusals(),
+        .client_timeout = 60s,
+    });
+
+    out.push_back({
+        .command = "sync.outside.files",
+        .description = "The files of one event that nobody has decided about, by path.",
+        .payload = {eventId(), uinteger("offset").opt().nullable(),
+                    uinteger("limit").opt().nullable().desc("At most 200, the default.")},
+        .response = modelFields("OutsideFiles"),
+        .refusal_codes = opsRefusals(),
+        .response_model = "OutsideFiles",
+        .client_timeout = 60s,
+    });
+
+    auto outsideRefusals = opsRefusals();
+    outsideRefusals.insert(outsideRefusals.end(), {"outside_no_room", "outside_not_kept"});
+    std::ranges::sort(outsideRefusals);
+    out.push_back({
+        .command = "sync.outside.decide",
+        .description = "Decide which version of an event's files stays. What a decision replaces, and what was kept and isn't needed any "
+                       "more, goes to the trash. Needs Overwrite on each file; the result has what went wrong per file, and those stay "
+                       "open. Works for about 20 seconds and in the order of ids: while result.left isn't 0, send it again, with only the last so "
+                       "many of ids. Audited sync.outside.decide.",
+        .payload = {eventId(), intArray("ids").opt().nullable().desc("Some of its files (OutsideFiles.files[].id); without it all. All "
+                                                                     "leaves out what was saved here again since."),
+                    str("decision").oneOf({"keep", "mine", "theirs"})
+                        .desc("keep: as it is now; mine: the last version made through Vaulthalla; theirs: the bucket's, where this "
+                              "server's version won."),
+                    boolean("confirm").opt().nullable()},
+        .response = {object("result", "OutsideResult")},
+        .refusal_codes = outsideRefusals,
+        .confirmations = {{.code = "outside_upload",
+                           .accept_field = "confirm",
+                           .description = "Bringing the versions back sends 1 GiB or 1000 files and more to the bucket again. The message "
+                                          "has the amount and its list price."}},
+        .client_timeout = 120s,
+    });
+
+    out.push_back({
+        .command = "sync.outside.hold",
+        .description = "Keep what doesn't fit into this server's limit for such versions (OutsideEvent.ends_at) all the same, until "
+                       "somebody decides or the room is needed. Refused with outside_no_room while the disk is low. Audited "
+                       "sync.outside.hold.",
+        .payload = {eventId()},
+        .response = {uinteger("event_id")},
+        .refusal_codes = outsideRefusals,
+        .client_timeout = kDefaultTimeout,
+    });
+
     return out;
 }
 

@@ -7,6 +7,7 @@ import { EmptyState, ErrorState } from '@/components/ui/State'
 import { ArrowsRotateIcon } from '@/components/ui/icons'
 import { CopiesKey, VaultCopies } from '@/features/vaults/progress/Copies'
 import { Rounds } from '@/features/vaults/progress/SyncProgress'
+import { OutsideChanges } from '@/features/outside/OutsideChanges'
 import { useSyncProgress } from '@/features/vaults/progress/push'
 import { byName, overviewText, vaultRounds } from '@/features/vaults/progress/model'
 
@@ -36,6 +37,7 @@ export const SyncPage = () => {
           <EmptyState icon={ArrowsRotateIcon} title="No vault here syncs to a provider" description="Vaults with a bucket that you may see show up here." />
         </div>
       : <div className="space-y-4">
+          <OutsideChanges />
           <Rounds rounds={vaultRounds(vaults)} serverNow={query.data.now} at={query.dataUpdatedAt} named />
           <Panel title="Copies" description="How complete each vault is at every provider. Looking costs no request to one.">
             <div className="divide-y divide-line/60" data-testid="sync-copies">

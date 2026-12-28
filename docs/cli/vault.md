@@ -652,7 +652,9 @@ makes the vault local, leaving the bucket as it is; `abort` stops a detach befor
 S3/R2 vault may do with its bucket (read-only: no uploads, deletes or manifest publish; none: no request at all); see
 [Remote Access](/vaults/s3-r2-vaults#remote-access). `add`, `list`, `set` and `remove` give an encrypted vault that has a
 bucket further ones, show and change them, and take one away again; see
-[Several Buckets For One Vault](/vaults/s3-r2-vaults#several-buckets-for-one-vault).
+[Several Buckets For One Vault](/vaults/s3-r2-vaults#several-buckets-for-one-vault). `catch-up` is for a server that was
+restored from an older backup and finds its bucket newer than itself; see
+[Buckets That Have Moved On](/vaults/backup-and-recovery#buckets-that-have-moved-on).
 
 ```bash
 vh vault remote attach <vault> --api-key <key> --bucket <name> [--storage-tier <tier>] [--accept-unpriced]
@@ -663,6 +665,7 @@ vh vault remote add <vault> --api-key <key> --bucket <name> [--name <remote>] [-
 vh vault remote list <vault>
 vh vault remote set <vault> <remote> --read-rank <n>|auto | --pause | --resume | --tier <tier>
 vh vault remote remove <vault> <remote> [--fetch-first] [--archived-ok] [--confirm <vault name>]
+vh vault remote catch-up <vault>|all [--other-server-off] [--confirm <vault name>|all]
 ```
 
 ::docs-table[vh vault remote]{#vh-vault-remote-commands kind="commands" from="cli:vault remote" complete omit="join, leave, replica"}
@@ -677,6 +680,7 @@ vh vault remote remove <vault> <remote> [--fetch-first] [--archived-ok] [--confi
 | `list` | `<vault>` | `ls` | read | Show a vault's buckets: the name, provider, bucket, storage tier and state (filling, active or paused) of each, in which order it is read, and with several how many files it holds, what is still to be sent and why something waits. |
 | `set` | `<vault> <remote>` |  | write | Change the settings of one of a vault's buckets. |
 | `remove` | `<vault> <remote>` |  | destructive | Take one of a vault's several buckets away. |
+| `catch-up` | `<vault>` |  | destructive | After this server was restored from an older backup: take in what an encrypted vault's bucket gained since. |
 
 ### `vh vault remote attach`
 
@@ -798,6 +802,27 @@ itself is never changed. See [Taking A Bucket Away](/vaults/s3-r2-vaults#taking-
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
 | `--json` | `-j` | `flag` |  | Output in JSON format. |
 
+### `vh vault remote catch-up`
+
+::usage[vh vault remote catch-up <vault>|all [--owner id|name] [--remote <remote>] [--confirm <name>] [--json] [--other-server-off]]
+
+When this server can prove that it published the bucket's newer state itself, it takes that in on its own, and this command
+isn't needed. For the rest, `all` asks about every vault of the server at once, and one answer (`--confirm all`) covers them.
+
+Without `--confirm` nothing changes: the command asks the bucket, and shows how many files would come in, be replaced, or go
+to the trash here because they were deleted after the backup was made. With it, the next sync, which starts at once, takes in
+exactly the state that was shown. Only encrypted vaults with opaque storage can tell that their bucket is newer. See
+[Buckets That Have Moved On](/vaults/backup-and-recovery#buckets-that-have-moved-on).
+
+::docs-table[vh vault remote catch-up]{kind="options" from="cli:vault remote catch-up" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--remote` |  | `remote` |  | Which of the vault's buckets, by its remote's name or ID or the bucket's name (`vh vault remote list`); needed only with several. |
+| `--confirm` |  | `name` |  | The vault's name (or `all`), confirming that the bucket's state is taken in; without it the command only reports. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+| `--other-server-off` |  | `flag` |  | The other server that wrote to the bucket is switched off. |
+
 ## `vh vault sync`
 
 ::usage[vh vault sync <vault> [--owner id|name] [--remote <remote>]]
@@ -825,6 +850,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 | `reconcile` | `<vault>` |  | write | Refresh the remote S3 object index using an explicit ListObjectsV2 reconciliation pass. |
 | `hybrid` | `<vault>` |  | destructive | Make an S3 vault hybrid: each file and folder at its top is then stored on disk or in the cloud as a whole (vh fs store). |
 | `bucket` | `<vault>` |  | write | Show how a vault and its bucket get on: when the bucket was last listed, what was changed there by hand and taken over or put back, which files wait, and which objects are not taken over and why. When a bucket turns out not to be the one the vault knew, syncing stops and nothing is removed here: --upload-again takes the bucket for a new one and sends every file. |
+| `outside` |  |  | write | What was changed in a bucket without Vaulthalla, and which version stays: `list`, `show`, `keep`, `mine`, `theirs`, `hold`. |
 | `inventory` | `<vault>` | `import-inventory, inventory-import` | write | Import a local S3 Inventory CSV into the remote object index without downloading object bodies. |
 | `events` | `<vault>` | `ingest-events, event` | write | Feed saved S3 Event Notifications JSON (or an SQS message dump) through the event pipeline: stored in the durable inbox, applied to the remote object index, then synced by a pass scoped to the affected keys. |
 | `set` | `<vault>` | `update, modify, edit` | write | Set or update synchronization settings for a specific vault. |
@@ -891,6 +917,56 @@ See [Making An Existing Vault Hybrid](/vaults/s3-r2-vaults#making-an-existing-va
 
 It answers from the server's records and makes no request to the provider. See
 [When The Bucket Changes](/vaults/sync#when-the-bucket-changes).
+
+### `vh vault sync outside`
+
+What was changed in a bucket without Vaulthalla, and which version stays. See [Smart Versioning](/vaults/sync#smart-versioning).
+`vh vault sync outside` alone lists what waits for a decision in every vault.
+
+::usage[vh vault sync outside list [vault] [--owner id|name] [--json]]
+
+::docs-table[vh vault sync outside list]{kind="options" from="cli:vault sync outside list" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside show <event> [--offset count] [--json]]
+
+::docs-table[vh vault sync outside show]{kind="options" from="cli:vault sync outside show" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--offset` |  | `count` |  | Go on after this many files. |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside keep <event> [file] [--json]]
+
+::docs-table[vh vault sync outside keep]{kind="options" from="cli:vault sync outside keep" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside mine <event> [file] [--yes] [--json]]
+
+::docs-table[vh vault sync outside mine]{kind="options" from="cli:vault sync outside mine" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--yes` |  | `flag` |  | Don't ask: confirm the upload (for scripts). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside theirs <event> [file] [--yes] [--json]]
+
+::docs-table[vh vault sync outside theirs]{kind="options" from="cli:vault sync outside theirs" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--yes` |  | `flag` |  | Don't ask: confirm the upload (for scripts). |
+| `--json` | `-j` | `flag` |  | Output in JSON format. |
+
+::usage[vh vault sync outside hold <event>]
+
+`keep`, `mine` and `theirs` take the ids of files, as `show` prints them, or decide about the whole event. `mine` brings back the
+last versions made through Vaulthalla. `theirs` takes the bucket's version of files that changed on both sides. `hold` keeps the
+versions of an event that is larger than the server's limit until somebody decides.
 
 ### `vh vault sync inventory`
 

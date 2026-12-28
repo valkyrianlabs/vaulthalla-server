@@ -405,7 +405,7 @@ TEST_F(MirrorAndSync, BothStopAtAServerThatDidNotJoin) {
             (*task)();
             EXPECT_EQ(task->event->status, sync::model::Event::Status::STALLED);
             const auto reason = task->event->stall_reason;
-            EXPECT_NE(reason.find(copy ? "a cloned database" : "names other writers, not this server"), std::string::npos) << reason;
+            EXPECT_NE(reason.find(copy ? "another server is running with a copy of its database" : "names other writers, not this server"), std::string::npos) << reason;
             EXPECT_EQ(v.stands(), before) << "nothing is taken in, and nothing goes";
         }
 }

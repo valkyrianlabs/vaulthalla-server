@@ -384,6 +384,18 @@ export const SECTIONS: SectionDef[] = [
           },
         ],
       },
+      {
+        key: 'smart_versioning',
+        label: 'Files changed in their bucket, not through Vaulthalla',
+        fields: [
+          {
+            key: 'limit_gb',
+            label: 'Keep the versions from before, up to',
+            hint: 'For vaults on Automatic that keep no versions: they stay until somebody decides on the Sync page. The space is never reserved, and is freed as soon as it is needed. A larger change stays for 24 hours. With 0 nothing is kept, and Automatic decides without a safety net.',
+            type: { kind: 'decimal', unit: 'GB' },
+          },
+        ],
+      },
     ],
   },
   {

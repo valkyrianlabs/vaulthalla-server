@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'bb593c66f993652d569922f6d600b7faa21d4c63ce9d8c978e67ad44fe64e1f1'
+export const WS_CONTRACT_HASH = '51d2e1bcc7fe56d729d660a76b0f4825dc15cf0c698d53f7671395610955e527'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '7be73099ee318f9032b18e0223d3e151cddd2bae4312909e8b4db8a96f211890'
+export const WS_MODELS_HASH = 'bc8848ca6db4696c3350c48a2bb92084e628906c2531ef7036978ef94ee03251'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -46,6 +46,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'packages.v1',
   'setup.guide',
   'sync.bucket_rule',
+  'sync.outside',
   'sync.progress',
   'vaults.hybrid',
   'ws.envelope.optional_payload',
@@ -1593,6 +1594,67 @@ export interface WsModels {
     alerting: WsModels['OperatorEmailAlertingConfig']
     weekly_digest: WsModels['OperatorEmailDigestConfig']
     security_alerts: WsModels['OperatorEmailSecurityAlertsConfig']
+  }
+  /**
+   * What somebody changed in a vault's bucket without Vaulthalla, together: ops::outside::toJson. The figures
+   * are of the files nobody has decided about and that the caller may see.
+   */
+  'OutsideEvent': {
+    id: number
+    vault_id: number
+    vault_name: string
+    remote_id: number | null
+    remote_name: string
+    provider: string | null
+    bucket: string | null
+    started_at: number
+    last_at: number
+    files: number
+    changed: number
+    deleted: number
+    both: number
+    kept_files: number
+    kept_bytes: number
+    not_here: number
+    not_fetched: number
+    let_go: number
+    share: number | null
+    large: boolean
+    ends_at: number | null
+    held: boolean
+    limit_bytes: number
+    can_hold: boolean
+    may_decide: boolean
+    free_bytes: number | null
+    trash_room_bytes: number | null
+  }
+  /**
+   * A page of an event's files: ops::outside::toJson(Files).
+   */
+  'OutsideFiles': {
+    total: number
+    offset: number
+    files: {
+      id: number
+      path: string
+      what: 'changed' | 'deleted' | 'both'
+      now: 'bucket' | 'server'
+      mine: { bytes: number; modified_at: number } | null
+      theirs: { bytes: number; modified_at: number } | null
+      state: 'kept' | 'not_here' | 'not_fetched' | 'let_go'
+      in_between: number
+    }[]
+  }
+  /**
+   * What sync.outside.decide did: ops::outside::toJson(Report).
+   */
+  'OutsideResult': {
+    files: number
+    back: number
+    no_version: number
+    failed: number
+    errors: { path: string; error: string }[]
+    left: number
   }
   /**
    * A package as the people who send it, or manage sharing in its vault, see it. Never carries its token
@@ -3537,7 +3599,7 @@ export interface WsModels {
   /**
    * What trash.empty did (ops::trash::toJson(EmptyReport)).
    */
-  'TrashEmptyResult': { files: number; bytes: number; kept: number }
+  'TrashEmptyResult': { files: number; bytes: number; kept: number; undecided?: number }
   /**
    * A file in the trash (ops::trash::toJson(Listing)).
    */
@@ -3550,6 +3612,7 @@ export interface WsModels {
     trashed_by: string | null
     cause: 'deleted' | 'replaced' | 'sync'
     seconds_left: number | null
+    undecided?: boolean
     name_in_use: boolean
     earlier_content: boolean
     file: string | null
@@ -3580,6 +3643,7 @@ export interface WsModels {
     files: number
     bytes: number
     here_bytes: number
+    undecided_bytes?: number
     bucket_bytes: number
     items: WsModels['TrashItem'][]
     next: number | null
@@ -3624,6 +3688,7 @@ export interface WsModels {
     files: number
     bytes: number
     here_bytes: number
+    undecided_bytes?: number
     bucket_bytes: number
     vaults: {
       vault_id: number
@@ -4369,6 +4434,7 @@ export interface WsModels {
     last_apply: WsModels['ManifestApplyReport'] | null
     replicas: WsModels['ManifestReplica'][]
     writers_change: WsModels['ManifestWritersChange'] | null
+    ahead: { epoch: number | null; published_at: string | null; found_at: number; moved: boolean; accepted: boolean } | null
     behind: boolean
     cloud_only: WsModels['ManifestCloudOnly'][]
   }
@@ -4645,6 +4711,50 @@ export interface WsModels {
     } | null
     first_pass: { status: string; started_at: number | null; finished_at: number | null; error: string | null } | null
     last_error: string | null
+  }
+  /**
+   * ops::vault_remote::toJson(CatchUpResult): the vault's buckets that hold a newer state than this server
+   * remembers, what taking it in would change here, and whether it was started.
+   */
+  'VaultRemoteCatchUp': {
+    vault_id: number
+    vault_name: string
+    started: boolean
+    buckets: {
+      remote_id: number
+      remote: string
+      bucket: string
+      epoch: number | null
+      published_at: string | null
+      known_epoch: number | null
+      known_at: string | null
+      found_at: number
+      moved_at: number | null
+      blockers: {
+        code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
+        message: string
+      }[]
+      plan: {
+        files_new: number
+        bytes_new: number
+        files_changed: number
+        files_deleted: number
+        moved: number
+        folders_new: number
+        folders_deleted: number
+        conflicts: number
+        nothing_deleted: boolean
+      } | null
+    }[]
+  }
+  /**
+   * ops::vault_remote::toJson(CatchUpAllResult): the same for the whole server.
+   */
+  'VaultRemoteCatchUpAll': {
+    started: boolean
+    second_server: boolean
+    vaults: WsModels['VaultRemoteCatchUp'][]
+    unasked: { vault_id: number; vault_name: string; message: string }[]
   }
   /**
    * A vault's remote detach, or the removal of one of its buckets (vault_remote_detach).
@@ -5011,7 +5121,12 @@ export interface WsModels {
    * vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are
    * config duration strings ("30s", "5m", "12h", "90d", "2w").
    */
-  'VaultsConfig': { retention_window: string; tpm_retention_window: string; s3: WsModels['VaultsS3Config'] }
+  'VaultsConfig': {
+    retention_window: string
+    tpm_retention_window: string
+    s3: WsModels['VaultsS3Config']
+    smart_versioning?: WsModels['VaultsSmartVersioningConfig']
+  }
   /**
    * vaults.s3.*: defaults for new S3/R2 vaults (Config.cpp to_json(VaultsS3Config)).
    */
@@ -5020,6 +5135,11 @@ export interface WsModels {
     default_remote_conflict_policy: string
     tpm_retention_window: string
   }
+  /**
+   * vaults.smart_versioning.*: what the server keeps of files changed in their buckets without Vaulthalla,
+   * until somebody decides (Config.cpp to_json(VaultsConfig)).
+   */
+  'VaultsSmartVersioningConfig': { limit_gb: number }
   /**
    * auth.webauthn.* (Config.cpp to_json(WebAuthnConfig), #355): the passkey relying party, explicit
    * configuration only (never derived from request headers). An empty rp_id means passkeys are unavailable.
@@ -13105,6 +13225,63 @@ export interface WsContract {
     }
   }
   /**
+   * Decide which version of an event's files stays. What a decision replaces, and what was kept and isn't
+   * needed any more, goes to the trash. Needs Overwrite on each file; the result has what went wrong per
+   * file, and those stay open. Works for about 20 seconds and in the order of ids: while result.left isn't 0,
+   * send it again, with only the last so many of ids. Audited sync.outside.decide.
+   */
+  'sync.outside.decide': {
+    payload: {
+      event_id: number
+      ids?: number[] | null
+      decision: 'keep' | 'mine' | 'theirs'
+      confirm?: boolean | null
+    }
+    response: { result: WsModels['OutsideResult'] }
+  }
+  /**
+   * The files of one event that nobody has decided about, by path.
+   */
+  'sync.outside.files': {
+    payload: { event_id: number; offset?: number | null; limit?: number | null }
+    response: {
+      total: number
+      offset: number
+      files: {
+        id: number
+        path: string
+        what: 'changed' | 'deleted' | 'both'
+        now: 'bucket' | 'server'
+        mine: { bytes: number; modified_at: number } | null
+        theirs: { bytes: number; modified_at: number } | null
+        state: 'kept' | 'not_here' | 'not_fetched' | 'let_go'
+        in_between: number
+      }[]
+    }
+  }
+  /**
+   * Keep what doesn't fit into this server's limit for such versions (OutsideEvent.ends_at) all the same,
+   * until somebody decides or the room is needed. Refused with outside_no_room while the disk is low. Audited
+   * sync.outside.hold.
+   */
+  'sync.outside.hold': {
+    payload: { event_id: number }
+    response: { event_id: number }
+  }
+  /**
+   * What was changed in buckets without Vaulthalla and waits for somebody's decision, the newest first, with
+   * what this server kept of it (smart versioning: vaults whose conflict policy is auto and that keep no
+   * versions). Of every vault, or one; files the caller may not see are left out.
+   */
+  'sync.outside.list': {
+    payload: { vault_id?: number | null }
+    response: {
+      now: number
+      events: WsModels['OutsideEvent'][]
+      often: { vault_id: number; vault_name: string; events: number }[]
+    }
+  }
+  /**
    * How much of a vault each of its buckets holds in its current content, what says so for each file (the
    * provider's list, its checksum, or only this server's records), and what is missing and why.
    */
@@ -13988,6 +14165,68 @@ export interface WsContract {
     }
   }
   /**
+   * Buckets that hold a newer state of the vault than this server remembers, written under its own name
+   * (design/sync/restored-server.md): the server was restored from an older backup, or another one runs with
+   * a copy of its database. A state that this server can prove to have published itself is taken in by the
+   * next pass without a question; for any other one nothing is written to the bucket until someone decides.
+   * Asks the buckets now. Without confirm it only reports what was found and what taking it in would change
+   * here. With confirm (the vault's name) exactly the reported state is taken in by the vault's next sync
+   * pass, which is started: what changed there comes in, what is gone there goes to the trash here, and what
+   * changed here since is kept and sent. Refused (bucket_still_changing) once the bucket changed while this
+   * server only watched, unless other_server_off says that the other server is switched off. With a keys
+   * step-up bound to the vault (#359) to start. The permissions of vault.remote.detach.
+   */
+  'vault.remote.catch_up': {
+    payload: { vault_id: number; remote_id?: number | null; confirm?: string | null; other_server_off?: boolean }
+    response: {
+      vault_id: number
+      vault_name: string
+      started: boolean
+      buckets: {
+        remote_id: number
+        remote: string
+        bucket: string
+        epoch: number | null
+        published_at: string | null
+        known_epoch: number | null
+        known_at: string | null
+        found_at: number
+        moved_at: number | null
+        blockers: {
+          code: 'bucket_still_changing' | 'manifest_key_missing' | 'manifest_key_mismatch' | 'manifest_head_incomplete' | 'manifest_writer_floor' | 'remote_access_limited' | 'sync_disabled'
+          message: string
+        }[]
+        plan: {
+          files_new: number
+          bytes_new: number
+          files_changed: number
+          files_deleted: number
+          moved: number
+          folders_new: number
+          folders_deleted: number
+          conflicts: number
+          nothing_deleted: boolean
+        } | null
+      }[]
+    }
+  }
+  /**
+   * vault.remote.catch_up for the whole server, which was restored as a whole: asks the buckets of every
+   * encrypted vault the user may decide about, and one confirm takes them all in. A vault with a blocker is
+   * left out (its started stays false), and the others start. Refused as a whole (bucket_still_changing) when
+   * one of the buckets shows that another server is running, unless other_server_off says that it is switched
+   * off. With a keys step-up to start.
+   */
+  'vault.remote.catch_up_all': {
+    payload: { confirm?: boolean; other_server_off?: boolean }
+    response: {
+      started: boolean
+      second_server: boolean
+      vaults: WsModels['VaultRemoteCatchUp'][]
+      unasked: { vault_id: number; vault_name: string; message: string }[]
+    }
+  }
+  /**
    * Detach the remote of an S3 vault (design/storage/attach-remote.md, "The reverse"): the vault keeps its
    * id, keys, permissions, shares and files and becomes a local vault in place. Checks the preconditions now
    * (an S3 vault with its keys loaded, no attach, layout migration, key rotation or salvage running, no
@@ -14598,6 +14837,10 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'sync.conflicts.summary',
   'sync.hybrid.convert',
   'sync.hybrid.review',
+  'sync.outside.decide',
+  'sync.outside.files',
+  'sync.outside.hold',
+  'sync.outside.list',
   'sync.parity.get',
   'sync.parity.missing',
   'sync.progress.get',
@@ -14650,6 +14893,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'vault.remote.abort',
   'vault.remote.add',
   'vault.remote.attach',
+  'vault.remote.catch_up',
+  'vault.remote.catch_up_all',
   'vault.remote.detach',
   'vault.remote.list',
   'vault.remote.remove',
@@ -14692,6 +14937,7 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   ],
   'storage.vault.update': [{ code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' }],
   'sync.hybrid.convert': [{ code: 'archived_only', accept_field: 'archived_ok' }],
+  'sync.outside.decide': [{ code: 'outside_upload', accept_field: 'confirm' }],
   'trash.empty': [{ code: 'trash_empty', accept_field: 'confirm' }],
   'trash.keep.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'trash.server.set': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
@@ -14818,6 +15064,8 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   'vault.remote.abort': 'keys',
   'vault.remote.add': 'keys',
   'vault.remote.attach': 'keys',
+  'vault.remote.catch_up': 'keys',
+  'vault.remote.catch_up_all': 'keys',
   'vault.remote.detach': 'keys',
   'vault.remote.remove': 'keys',
 }
@@ -14888,6 +15136,9 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'sync.conflicts.resolve': 600000,
   'sync.hybrid.convert': 180000,
   'sync.hybrid.review': 180000,
+  'sync.outside.decide': 120000,
+  'sync.outside.files': 60000,
+  'sync.outside.list': 60000,
   'sync.parity.get': 60000,
   'sync.parity.missing': 60000,
   'trash.empty': 60000,
@@ -14919,6 +15170,8 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'vault.remote.abort': 60000,
   'vault.remote.add': 120000,
   'vault.remote.attach': 120000,
+  'vault.remote.catch_up': 60000,
+  'vault.remote.catch_up_all': 120000,
   'vault.remote.detach': 60000,
   'vault.remote.remove': 60000,
   'vault.storage.probe': 60000,

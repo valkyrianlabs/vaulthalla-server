@@ -6,6 +6,7 @@
 #include "ops/Hybrid.hpp"
 #include "ops/BucketRule.hpp"
 #include "ops/Conflicts.hpp"
+#include "ops/Outside.hpp"
 #include "ops/SyncStatus.hpp"
 #include "sync/Progress.hpp"
 
@@ -156,6 +157,24 @@ void checkSyncModels(Checker& c) {
                                   .lost_first = {{"/only-there.bin", 12}}, .names_hidden = false}),
             "SyncBucketStatus", "sync.bucket.get");
     c.check(br::toJson(br::Status{}), "SyncBucketStatus", "sync.bucket.resend");
+
+    namespace out = ops::outside;
+    c.check(out::toJson(out::Event{.id = 5, .vault_id = 3, .vault_name = "films", .remote_id = 2, .remote_name = "main",
+                                   .provider = "AWS", .bucket = "films-bucket", .started_at = 1760000000, .last_at = 1760000100,
+                                   .files = 3, .changed = 1, .deleted = 1, .both = 1, .kept_files = 2, .kept_bytes = 90, .not_here = 1,
+                                   .share = 1.5, .ends_at = 1760086500, .limit_bytes = 1000, .can_hold = true, .may_decide = true,
+                                   .free_bytes = 5000, .trash_room_bytes = 40}),
+            "OutsideEvent", "sync.outside.list");
+    c.check(out::toJson(out::Event{}), "OutsideEvent", "sync.outside.list (nothing known)");
+    c.check(out::toJson(out::Files{.total = 2, .offset = 0,
+                                   .files = {{.id = 7, .path = "/a.txt", .what = "both", .now = "server",
+                                              .mine = out::File::Version{.bytes = 5, .modified_at = 1760000000},
+                                              .theirs = out::File::Version{.bytes = 6, .modified_at = 1760000001}, .state = "kept",
+                                              .in_between = 1},
+                                             {.id = 8, .path = "/b.txt", .what = "deleted", .now = "bucket", .state = "not_here"}}}),
+            "OutsideFiles", "sync.outside.files");
+    c.check(out::toJson(out::Report{.files = 2, .back = 1, .no_version = 1, .failed = 1, .errors = {{.path = "/c", .error = "denied"}},
+                                    .left = 4}), "OutsideResult", "sync.outside.decide");
 
     namespace hy = ops::hybrid;
     c.check(hy::toJson(hy::Review{.vault_id = 3, .vault_name = "films", .from = "cache",

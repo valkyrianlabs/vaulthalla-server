@@ -26,6 +26,7 @@ const RequestGuardrailFields = dynamic(() => import('@/features/vaults/sync/Sync
 const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
 const SyncProgress = dynamic(() => import('@/features/vaults/progress/SyncProgress'), { ssr: false })
 const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false })
+const OutsideChanges = dynamic(() => import('@/features/outside/OutsideChanges').then(m => m.OutsideChanges), { ssr: false })
 const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false })
 const BucketStatus = dynamic(() => import('@/features/vaults/sync/BucketStatus'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
@@ -40,6 +41,7 @@ export const VaultSync = () => {
       <div className="min-w-0 space-y-4">
         {vault.type === 's3' ? (
           <>
+            <OutsideChanges vaultId={vault.id} />
             <BucketStatus vault={vault} readable={isReadable(vault)} />
             {/* Both show nothing on a server without the sync.progress capability. */}
             <SyncProgress vaultId={vault.id} />

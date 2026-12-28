@@ -16,6 +16,7 @@
 #include "recovery/provider/State.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/Engine.hpp"
+#include "sync/Outside.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "trash/Purge.hpp"
@@ -156,7 +157,10 @@ Hold Hold::stage(const storage::Engine& engine, const fs::model::File& file, con
     if (!h.copy_ && !bySync && keepOf(engine).time.count() == 0) return h;
 
     const auto bytes = hold_detail::bytesHere(file);
-    if (bytes == 0) return h;
+    if (bytes == 0) {
+        h.elsewhere_ = bySync && hold_detail::isInBucket(engine, file);
+        return h;
+    }
     if (!bySync && !needsNoRoom(engine, file) &&
         !makeRoomInTrash(engine, bytes, [&] { return h.copy_ || hold_detail::isInBucket(engine, file); })) {
         h.too_large_ = true;
@@ -191,7 +195,8 @@ void Hold::trash(pqxx::work& txn, const std::optional<uint32_t> user) {
     if (resealed_)
         txn.exec("UPDATE files SET encryption_iv = $2, encrypted_with_key_version = $3, content_hash = NULL WHERE fs_entry_id = $1",
                  pqxx::params{file_->id, file_->encryption_iv, file_->encrypted_with_key_version});
-    db::query::fs::File::markFileAsTrashed(txn, user, file_->id, file_->backing_path, row);
+    const auto id = db::query::fs::File::markFileAsTrashed(txn, user, file_->id, file_->backing_path, row);
+    if (how_.cause == "sync" && !copy_ && (row.blob_id || file_->size_bytes == 0 || elsewhere_)) sync::outside::Recording::kept(txn, id);
     if (how_.by_program && !copy_) superseded_ = TrashQuery::thin(txn, vault_.id, file_->path.generic_string());
 }
 
@@ -244,7 +249,10 @@ Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& p
     using namespace hold_detail;
     Replaced r;
     if (!engine.vault || prior.id == 0 || prior.size_bytes == 0 || fs::isUploadStagingName(prior.name)) return r;
-    if (why.next && same(engine, prior, *why.next)) return r;
+    if (why.next && same(engine, prior, *why.next)) {
+        if (why.sync) sync::outside::Recording::unchanged();
+        return r;
+    }
     const auto notKept = [&](const std::string& reason) {
         if (why.must_keep)
             throw ops::Refused("not_kept", "What " + prior.path.string() + " holds now " + reason + ", so it would be gone for good. "
@@ -299,9 +307,10 @@ Replaced Replaced::stage(const storage::Engine& engine, const fs::model::File& p
 void Replaced::attach(pqxx::work& txn) {
     using hold_detail::TrashQuery;
     if (!active()) return;
-    TrashQuery::addContent(txn, {.file_id = file_, .user = sync_ ? std::nullopt : user_,
+    const auto id = TrashQuery::addContent(txn, {.file_id = file_, .user = sync_ ? std::nullopt : user_,
                                  .blob_id = capture_ ? std::make_optional(capture_->attach(txn)) : std::nullopt,
                                  .cause = sync_ ? "sync" : "replaced", .by_program = thin_, .sealed = resealed_});
+    if (sync_) sync::outside::Recording::kept(txn, id);
     if (thin_) superseded_ = TrashQuery::thin(txn, vault_.id, path_);
 }
 

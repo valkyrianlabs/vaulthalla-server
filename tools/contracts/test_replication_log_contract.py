@@ -62,6 +62,9 @@ TRASH_WRITERS: dict[str, dict[str, int]] = {
     # the row after the live file is back under its uid: `restore`.
     # finishRestored ends replaced content (no object_uid): nothing.
     "core/src/db/query/fs/Trash.cpp": {"UPDATE": 13},
+    # record (a version of a change made outside Vaulthalla: which change it is kept for), addTheirs (the bucket's version, no
+    # object_uid), decide, reconcile, letInBetweenGo (its time in the trash starts): this server's own, nothing.
+    "core/src/db/query/sync/OutsideChange.cpp": {"INSERT INTO": 1, "UPDATE": 4},
     # cutover (a waiting file's object was re-sealed for the new layout): its generation, nothing logged.
     "core/src/db/query/vault/LayoutMigration.cpp": {"UPDATE": 1},
     # finish (every bucket of the vault has deleted the object): `purge`.

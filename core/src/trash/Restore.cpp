@@ -27,6 +27,7 @@
 #include "storage/s3/Archive.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "trash/Purge.hpp"
+#include "trash/Room.hpp"
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/Vault.hpp"
@@ -167,6 +168,7 @@ std::unordered_map<uint32_t, Whereabouts> whereabouts(const storage::Engine& eng
 Restored restore(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& file,
                  const std::shared_ptr<rbac::identities::User>& user) {
     using namespace restore_detail;
+    const Reading reading(file.id);
     const auto& cache = runtime::Deps::get().fsCache;
     const auto ref = store::vaultRef(*engine->vault);
     const auto cloud = std::dynamic_pointer_cast<storage::CloudEngine>(engine);
@@ -262,6 +264,7 @@ std::shared_ptr<fs::model::File> fileOf(const fs::model::file::Trashed& content)
 Restored putBack(const std::shared_ptr<storage::Engine>& engine, const fs::model::file::Trashed& content,
                  const fs::model::File& into, const std::shared_ptr<rbac::identities::User>& user) {
     using namespace restore_detail;
+    const Reading reading(content.id);
     const auto ref = store::vaultRef(*engine->vault);
     auto row = std::make_shared<Trashed>(content);
     if (!row->blob_id) {
@@ -281,7 +284,7 @@ Restored putBack(const std::shared_ptr<storage::Engine>& engine, const fs::model
                            .version_reason = recovery::local::Reason::Restore, .asked = true, .must_keep = true};
     ctx.sealed = [&](const sfs::path& dst) -> fs::SealedContent {
         const auto& b = blob->row;
-        if (b.key_version == engine->encryptionManager->currentKey().version) {
+        if (b.key_version == engine->encryptionManager->currentKey().version && row->storedUid() == into.object_uid) {
             linkOrCopy(*blob, dst);
             return {.encryption_iv = b.encryption_iv, .key_version = b.key_version, .plaintext_size = b.plaintext_bytes,
                     .mime_type = row->mime_type, .content_hash = b.content_hash, .facts = {}};

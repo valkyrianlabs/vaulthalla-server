@@ -492,8 +492,9 @@ std::vector<Action> Planner::build(
     std::optional<ReadablePlan> readable;
     if (!ctx->opaque) readable.emplace(ctx, *policy, planningNotes);
     // opaque_v1: this server decides, unless another one publishes to the bucket too (design/sync/manifest-applier.md): what
-    // that one changed comes here through the manifest, and its content through the branches below.
-    const bool alone = ctx->opaque && (policy->soleWriter() || !ctx->remote().manifestNamesOtherWriters());
+    // that one changed comes here through the manifest, and its content through the branches below. So does what this server
+    // wrote itself before it was restored from an older backup (storage/BucketAhead.hpp): no damage, but the newer state.
+    const bool alone = ctx->opaque && !ctx->mergingAhead && (policy->soleWriter() || !ctx->remote().manifestNamesOtherWriters());
 
     const auto keys = ctx->allKeysSorted();
     plan.reserve(keys.size() + 8);

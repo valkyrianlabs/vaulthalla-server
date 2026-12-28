@@ -5,7 +5,9 @@
 #include "db/query/mirror/OpaqueChain.hpp"
 #include "db/query/mirror/OpaqueLink.hpp"
 #include "db/query/sync/BucketRule.hpp"
+#include "db/query/sync/OutsideChange.hpp"
 #include "stats/model/StorageBackendStats.hpp"
+#include "storage/BucketAhead.hpp"
 #include "storage/s3/pricing/PriceBotSupervisor.hpp"
 #include "vault/Fwd.hpp"
 #include "trash/Room.hpp"
@@ -160,6 +162,8 @@ void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& 
 
 // system.storage.local_limit_unmet: the vaults with more on this server's disk than their limit, and nothing left that may
 // be freed (vault/LocalSpace.hpp).
+// system.storage.outside_changes: what sync::outside::pressing found. Vaults by their id, no file's name.
+void addOutsideChangesFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::OutsideChange::Event>& events);
 // system.storage.low_disk: a warning, and an error once new files are refused.
 void addLowDiskFinding(DashboardCardSummary& card, const std::optional<trash::DiskState>& state);
 void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::Unmet>& vaults);
@@ -169,6 +173,10 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<db::query
 void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vault::local_space::Stuck>& vaults);
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<unsigned int>& vaultIds);
+
+// system.storage.bucket_ahead (storage/BucketAhead.hpp): the vaults whose bucket holds a newer state than this server
+// remembers, so that nothing is written to it until a person decides.
+void addBucketAheadFinding(DashboardCardSummary& card, const std::vector<storage::bucket_ahead::Row>& buckets);
 
 // system.storage.opaque_copy_behind (#554 slice E2): one finding per node listing the accepted opaque copies on this
 // server's core side that need attention (db::query::mirror::OpaqueLinkPublish::behindSince): each failed one (a reason
