@@ -154,6 +154,10 @@ std::vector<Capability> capabilities() {
          .description = "A vault and its bucket follow each other (.claude/context/bucket-rule.md): the conflict policy auto, "
                         "RemoteSyncPolicy.list_every_seconds, sync.bucket.get, sync.bucket.resend and "
                         "SyncRemoteParity.bucket_changes."},
+        {.name = "sync.outside",
+         .since = "1.44.0",
+         .description = "Smart versioning (.claude/context/outside-changes.md): what was changed in a bucket without Vaulthalla, and the "
+                        "versions the server kept of it. sync.outside.list, .files, .decide and .hold."},
         {.name = "vaults.hybrid",
          .since = "1.44.0",
          .description = "The sync strategy hybrid: each file and folder at the top of a vault is stored on disk or in the cloud "

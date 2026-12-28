@@ -320,6 +320,12 @@ vaults:
     max_retained_generations: 5                # 1 to 1000: the most this server keeps of a vault it hosts
     retained_generations: 5                    # 1 to 1000: what this server asks each copy of its own vaults to keep
 
+  # Files that were changed or deleted in their bucket without Vaulthalla. A vault that keeps no versions, and whose conflict
+  # setting is auto, keeps the version it had until somebody decides on the Sync page (or with vh vault sync outside), or
+  # until the room is needed.
+  smart_versioning:
+    limit_gb: 25                               # Of all vaults together; never reserved. 0: off, such changes just win
+
 
 # === ⚡ Caching & Previews ===
 # Caching improves performance by storing frequently accessed files and thumbnails.

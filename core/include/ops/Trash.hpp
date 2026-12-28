@@ -1,6 +1,8 @@
 #pragma once
 
 #include "ops/Actor.hpp"
+#include "ops/RecoveryAccess.hpp"
+#include "trash/Restore.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -78,6 +80,7 @@ struct Server {
     uint64_t files{}, bytes{};
     uint64_t here_bytes{};                          // of the disk (used_bytes has them in it), also of deleted vaults that can
                                                     // be restored, which aren't in `vaults`
+    uint64_t undecided_bytes{};                     // of here_bytes, what waits for a decision (Item::undecided): it can be freed
     uint64_t bucket_bytes{};                        // in all buckets, which bill them
     struct Vault {
         uint32_t id{};
@@ -104,7 +107,9 @@ struct Item {
     std::time_t trashed_at{};
     std::optional<std::string> trashed_by{};        // the account's name; none: sync, or an account that is gone
     std::string cause{};                            // deleted | replaced | sync
-    std::optional<int64_t> seconds_left{};          // none: this server doesn't end it (another one's vault)
+    std::optional<int64_t> seconds_left{};          // none: this server doesn't end it (another one's vault), or not yet
+    bool undecided{false};                          // changed in the bucket without Vaulthalla: kept until somebody decides on the
+                                                    // Sync page (ops/Outside.hpp)
     bool name_in_use{false};                        // it comes back beside the file that has its name now
     // Not a file, but what a file held until it was replaced: where that file is now, which can have it back.
     bool earlier_content{false};
@@ -120,6 +125,7 @@ struct Listing {
     Keep keep{};
     uint64_t files{}, bytes{};                      // everything in the trash the caller may see (and that matches)
     uint64_t here_bytes{};                          // what the vault's trash takes of this disk, whoever may see it
+    uint64_t undecided_bytes{};                     // of here_bytes, what waits for a decision: it can be freed
     uint64_t bucket_bytes{};                        // and of its buckets, which bill it
     std::vector<Item> items{};                      // the newest first
     std::optional<uint32_t> next{};                 // more: list again before this id
@@ -153,6 +159,10 @@ struct RestoreReport {
 // and when that file is gone, it comes back as a file beside it.
 RestoreReport restore(const Actor& actor, uint32_t vaultId, const std::vector<uint32_t>& ids, bool inPlace = false);
 
+// One file of it, for whoever found it (ops::outside): into this file, or without one where it was. Throws what stops it.
+vh::trash::Restored restoreOne(const Actor& actor, const std::shared_ptr<vh::storage::Engine>& engine, recovery::access::Gate& gate,
+                               const vh::fs::model::file::Trashed& row, const std::shared_ptr<vh::fs::model::File>& into);
+
 struct EmptyAsk {
     std::vector<uint32_t> ids{};                    // empty with `all`: everything the caller may delete
     bool all{false};
@@ -161,6 +171,7 @@ struct EmptyAsk {
 struct EmptyReport {
     uint64_t files{}, bytes{};
     uint64_t kept{};                                // `all`: the caller sees these but may not delete them
+    uint64_t undecided{};                           // `all`: these wait for a decision (Item::undecided), and stay
 };
 EmptyReport empty(const Actor& actor, uint32_t vaultId, const EmptyAsk& ask);
 

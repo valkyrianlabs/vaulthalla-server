@@ -352,7 +352,12 @@ std::vector<WsModel> adminSettingsModels() {
     out.push_back(model("VaultsConfig",
         "vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are "
         "config duration strings (\"30s\", \"5m\", \"12h\", \"90d\", \"2w\").",
-        {str("retention_window"), str("tpm_retention_window"), object("s3", "VaultsS3Config")}));
+        {str("retention_window"), str("tpm_retention_window"), object("s3", "VaultsS3Config"),
+         object("smart_versioning", "VaultsSmartVersioningConfig").opt().desc("Absent from older clients' settings updates: unchanged.")}));
+    out.push_back(model("VaultsSmartVersioningConfig",
+        "vaults.smart_versioning.*: what the server keeps of files changed in their buckets without Vaulthalla, until somebody "
+        "decides (Config.cpp to_json(VaultsConfig)).",
+        {number("limit_gb").desc("Of all vaults together, in GiB. 0: nothing is kept for a decision.")}));
     out.push_back(model("VaultsS3Config",
         "vaults.s3.*: defaults for new S3/R2 vaults (Config.cpp to_json(VaultsS3Config)).",
         {str("default_remote_sync_strategy").desc("hybrid | cache | sync | mirror."),

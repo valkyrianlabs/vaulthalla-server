@@ -361,6 +361,11 @@ export interface WebSocketCommandMap {
   'sync.progress.get': WsContract['sync.progress.get']
   'sync.progress.subscribe': WsContract['sync.progress.subscribe']
   'sync.progress.unsubscribe': WsContract['sync.progress.unsubscribe']
+  // What changed in a bucket without Vaulthalla (models/outside.ts). The code outside_upload asks for `confirm`.
+  'sync.outside.list': WsContract['sync.outside.list']
+  'sync.outside.files': WsContract['sync.outside.files']
+  'sync.outside.decide': WsContract['sync.outside.decide']
+  'sync.outside.hold': WsContract['sync.outside.hold']
   'sync.hybrid.review': WsContract['sync.hybrid.review']
   'sync.hybrid.convert': WsContract['sync.hybrid.convert']
   'sync.bucket.get': WsContract['sync.bucket.get']
@@ -1371,6 +1376,10 @@ export interface WebSocketCommandMap {
   'vault.remote.set': WsContract['vault.remote.set']
   // One of them goes; the bucket is left as it is. Only a report until `confirm` (a keys step-up).
   'vault.remote.remove': WsContract['vault.remote.remove']
+  // A server restored from an older backup takes in what its buckets hold. Only a report until `confirm` (a keys step-up).
+  'vault.remote.catch_up': WsContract['vault.remote.catch_up']
+  // The same for every encrypted vault, with one answer (Health → Storage).
+  'vault.remote.catch_up_all': WsContract['vault.remote.catch_up_all']
   // The linked account's recovery key (design/cloud/key-manager.md), behind the cloud.account_key capability. Status and
   // link status read the server's database; confirm answers only a paired device's session (cloud_key_requires_device
   // elsewhere) with a keys step-up; refresh asks the server's background check. No console page uses them yet.

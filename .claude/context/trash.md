@@ -99,6 +99,8 @@ a day per path. What a person does (console, `vh`, Desktop, uploads) is never th
 - `content_facts` (`vault::facts`): per sealed generation a fingerprint of the plain content and the file's own modification
   date. The fingerprint is keyed BLAKE2b under a key from the vault key, over the generation and the content's BLAKE2b-256, so
   the database doesn't even show which files are equal. Rows without one (older contents) are "not known", never "different".
+  **Decided by Cooper 2026-12-26: keyed BLAKE2b, tied to the vault's key and bound to each sealed copy** (not HMAC-SHA-256, not
+  without a fingerprint). The decision covers this one use. The options are in vaulthalla-server#661.
 - `fs.replace.check` (`ops::replace`) answers what the window says. A client sends the digest of its file only where
   `comparable` says a content of that size is known; whether it is the same is told only to who may read the file. `older`
   compares the two files' own dates and is false when either isn't known. It never uses the time of an upload.
@@ -145,7 +147,10 @@ opaque lane (503 busy, which every key owner retries), and the space checks of o
 trash give way first. What was accepted is finished whatever the disk has left (`NewFileContext::accepted`: a mount's
 unsaved changes, an upload's commit), so an upload asks for its staged and its sealed copy when it begins (`Engine::takes`).
 The S3 gateway stages a body before it knows whose it is: that may use half of the reserve (`disk::fitsStaged`), and is refused
-by the announced length. Visitors of a share link get no figures (`whyNoRoom` is for accounts). Nothing that deletes or
+by the announced length. Visitors of a share link get no figures (`whyNoRoom` is for accounts). Most programs save by emptying a
+file and writing it anew, so `WorkingCopyHooks::emptying` refuses O_TRUNC and a truncate to nothing while the file is whole, when
+what it holds wouldn't fit again. Where a write is refused later in such a save (`writeRefused`), the copy is never sealed over
+the file: close and fsync say the error, and the last release drops it (found by the upgrade rehearsal, stage `full-disk`). Nothing that deletes or
 restores from this disk asks. `Engine::MIN_FREE_SPACE` (10 MB) is only a quota's remainder now. A sync pass whose downloads don't fit is STALLED
 with the reason while it is the disk that is short, not failed (a full quota is a failure); the planner refuses the whole plan then, uploads included.
 

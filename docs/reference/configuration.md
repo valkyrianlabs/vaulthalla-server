@@ -565,6 +565,16 @@ are uploaded; files that change meanwhile are sent again, up to `max_passes` tim
 its bucket, and anything still newer on disk uploads with its first sync pass. Read from `config.yaml` at startup; not
 changed from the web console.
 
+## Smart Versioning
+
+::docs-table[Smart versioning]{#smart-versioning-keys kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `vaults.smart_versioning.limit_gb` | `25` | How much of this server's disk, for all vaults together, may hold the versions it keeps of files that were changed or deleted in their bucket without Vaulthalla, 0 to 1048576. Nothing is reserved. `0` keeps nothing for such changes. |
+
+It counts in vaults whose conflict setting is `auto` and that keep no versions. See
+[Smart Versioning](/vaults/sync#smart-versioning).
+
 ## Opaque Vaults
 
 ::docs-table[Opaque vaults]{#opaque-vault-keys kind="fields" from="config:"}

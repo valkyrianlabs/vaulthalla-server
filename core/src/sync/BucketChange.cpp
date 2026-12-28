@@ -11,6 +11,7 @@
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/ETagProof.hpp"
+#include "sync/Outside.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/tasks/Baseline.hpp"
 #include "vault/EncryptionManager.hpp"
@@ -138,9 +139,11 @@ Result add(storage::CloudEngine& engine, const Change& c) {
 }
 
 Result follow(storage::CloudEngine& engine, const Change& change) {
+    outside::Recording recording(engine, change);   // what it replaces or removes waits for a person's decision
     auto result = change.what == Change::What::Added      ? add(engine, change)
                   : change.what == Change::What::Replaced ? replace(engine, change)
                                                           : remove(engine, change);
+    if (result.outcome == Outcome::Followed) recording.followed(result.file);
     if (result.outcome == Outcome::Followed && change.what != Change::What::Added)
         log::Registry::audit()->info("[bucket] vault {}: {} was {} here because it was in remote {} (pass {})", engine.vault->id,
                                      log::file(change.previous->id, change.previous->path),
@@ -153,6 +156,7 @@ void beforeOverwrite(storage::CloudEngine& engine, const Change& change) {
     log::Registry::audit()->info("[bucket] vault {}: {} was changed in remote {}, and this server's version goes over it (pass {})",
                                  engine.vault->id, log::file(change.previous->id, change.previous->path),
                                  change.remote.row().name, change.event.id);
+    outside::keepTheirs(engine, change);
 }
 
 }

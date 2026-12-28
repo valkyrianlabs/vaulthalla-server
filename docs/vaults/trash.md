@@ -100,6 +100,9 @@ goes into the trash, and you are asked.
 
 Replacing needs the **Overwrite** permission. A visitor with a share link can't replace a file.
 
+Files that were changed in a bucket without Vaulthalla can wait here for a decision instead of a time. They are marked, and
+emptying the trash leaves them out. See [Smart Versioning](/vaults/sync#smart-versioning).
+
 ## How Long Files Stay
 
 `trash.keep` in `config.yaml` sets it for every vault: `24h` by default, or for example `2h`, `90m`, `7d` or `off`. A vault
@@ -148,8 +151,9 @@ in `vh status` and `vh trash server`, also when nothing is left in the trash. It
 latest a day after the last file went early.
 
 When even less is free, 5 GB on most servers (`disk.keep_free`), the server takes no new files: uploads are refused with the
-reason, and downloads from buckets and copies of linked servers' vaults wait. Reading and deleting go on, and deleting for
-good or emptying the trash makes room at once.
+reason, and downloads from buckets and copies of linked servers' vaults wait. A program that saves over a file on the mounted
+drive gets an error, also when the disk gets too full in the middle of the save, and the file stays as it was. Reading and
+deleting go on, and deleting for good or emptying the trash makes room at once.
 
 ## What Sync Takes Away
 

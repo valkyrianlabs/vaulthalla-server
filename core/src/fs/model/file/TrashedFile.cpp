@@ -33,7 +33,6 @@ Trashed::Trashed(pqxx::row_ref row)
       held_since(timeOf(row, "held_since").value_or(0)),
       cause(try_get<std::string>(row, "cause").value_or("deleted")),
       by_program(try_get<bool>(row, "by_program").value_or(false)),
-      elsewhere(try_get<bool>(row, "elsewhere").value_or(false)),
       blob_id(try_get<int64_t>(row, "blob_id")),
       emptied_at(timeOf(row, "emptied_at")),
       remote_etag(try_get<std::string>(row, "remote_etag")),

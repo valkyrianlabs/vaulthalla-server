@@ -11,6 +11,7 @@ object is never deleted. Both changed: the conflict setting.** Which kind of buc
 | readable names (`transparent`; `path_v0` for old vaults with encrypted content) | the rule: `ReadablePlan` in `core/src/sync/Planner.cpp` |
 | `opaque_v1` (every hybrid) | this server: a missing or unreadable object is damage and put back; without a copy here it is recorded in `file_lost`; foreign objects follow `foreign_objects` |
 | several buckets, or another server that writes to it | `planForOneOfSeveral`; the manifest applier (`design/sync/manifest-applier.md`) |
+| `opaque_v1` that was ahead of a server restored from a backup | the same applier, until nothing is open (`Cloud::mergingAhead`, `design/sync/restored-server.md`): what differs is newer there and no damage |
 
 There are three strategies: `hybrid`, `cache`, `mirror`. `sync` is an old name of `mirror` (migration 215): read everywhere
 (`strategyFromString`, `config.yaml`, ws, `vh`), written and offered nowhere. `soleWriter()`: hybrid refuses a second server.
@@ -18,11 +19,11 @@ There are three strategies: `hybrid`, `cache`, `mirror`. `sync` is an old name o
 **A server that joined** (`vh vault join`, experimental; encrypted only): with `mirror` and `cache` its changes apply here,
 deletions included. The strategy is each server's own: a shared root doesn't carry it (`Manifest::collect`), and one from an older
 server is ignored (`ManifestApply::setVault`). What the other server trashed keeps the cause `deleted`, as both manifests describe
-it, and has `files_trashed.elsewhere`: with that it waits like cause `sync` (24 h, outside the limits: `Trashed::bySync`,
-`kInSyncWindow`). What it erased or replaced has the cause `sync`. None of this is an event of `bucket_change`. Joining is told for a
+it, and has `files_trashed.elsewhere`: with that it waits like cause `sync` (24 h, outside the limits:
+`kInSyncWindow`). What it erased or replaced has the cause `sync`. None of this is an event of `bucket_change` or a change made outside (`outside-changes.md`). Joining is told for a
 week (`remote_manifest_state.joined_at`, health `system.storage.server_joined`, `SyncBucketStatus.server_joined_at`). Every
 strategy stops at a root that this server isn't a writer of (`manifest_superseded`) and at one under its own node id that it didn't
-publish (`manifest_apply_stopped`: a copy of its database). A producer that isn't among the writers its root names is one that left
+publish (`bucket_ahead`: restored from a backup, or a copy of its database). A producer that isn't among the writers its root names is one that left
 (`vh vault leave`), so that is no reason to stop.
 
 ## Where things are
@@ -32,8 +33,8 @@ publish (`manifest_apply_stopped`: a copy of its database). A producer that isn'
   needs a 404), puts the previous content into the trash (`trash::Hold` / `trash::Replaced`, cause `sync`) or a version, and answers
   Followed, PutBack or Later. Anything that has to act on such a change belongs there. `Change::event` is the same for everything one
   check found (`Cloud::eventOf`: the pass, how many files here it concerns, `large()`). Where this server's version goes over somebody
-  else's (`Action::overrules`), `bucket_change::beforeOverwrite` is called on the uploading thread first; it only writes the audit
-  line so far. A file that didn't fit is no part of the event of that pass.
+  else's (`Action::overrules`), `bucket_change::beforeOverwrite` is called on the uploading thread first: it writes the audit
+  line and lets smart versioning fetch their version (`outside-changes.md`). A file that didn't fit is no part of the event of that pass.
 - **What the rule remembers**: `db::query::sync::BucketRule`: `sync_sent` (written before each upload, so that one that was cut off
   and arrives later is known as ours; `vh-published`/`vh-removed` for a restored server), `sync_left` (the object at a file's former
   name), `sync_not_taken` (and why), `vault_remote.listed_at/stopped_at/unsent_*`. `sync_file_baseline.object_key` says where the
@@ -72,7 +73,7 @@ low and only such content is left, sync brings in nothing more (`whyNoRoomForSyn
 - Deleted here and changed there since: comes back as a new file, under every setting.
 - Changed here and deleted there under `ask`: uploaded without asking.
 - `auto` compares the provider's `Last-Modified`, corrected by its `Date` header, with the file's time here. A tie goes to this server.
-- A local winner overwrites the bucket's version without fetching it first (smart versioning will, `.claude/context/trash.md`).
+- A local winner overwrites the bucket's version without fetching it first, unless smart versioning keeps it (`outside-changes.md`).
 - `opaque_v1` with an emptied bucket uploads everything again and doesn't stop.
 
 Tests: `core/tests/unit/test_bucket_rule.cpp` (whole passes against `VersionedBucket`), `test_sync_conflicts.cpp` (`ask`),

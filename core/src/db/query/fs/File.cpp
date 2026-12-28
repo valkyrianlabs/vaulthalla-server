@@ -265,17 +265,18 @@ std::vector<File::TrashedFilePtr> File::listTrashedFiles(unsigned int vaultId) {
     });
 }
 
-void File::markFileAsTrashed(pqxx::work& txn, const std::optional<unsigned int> userId, const unsigned int fsId,
+uint32_t File::markFileAsTrashed(pqxx::work& txn, const std::optional<unsigned int> userId, const unsigned int fsId,
                              const std::filesystem::path& backingPath, const Trashing& how) {
     const auto row = txn.exec(pqxx::prepped{"get_file_parent_id_and_size"}, fsId).one_row();
     const auto parentId = row["parent_id"].as<std::optional<unsigned int>>();
     const auto sizeBytes = row["size_bytes"].as<std::uint64_t>();
 
-    txn.exec(pqxx::prepped{"mark_file_trashed_by_id"},
-             pqxx::params{userId, to_utf8_string(backingPath.u8string()), how.blob_id, std::string(how.cause),
-                          how.by_program, how.elsewhere, fsId});
+    const auto id = txn.exec(pqxx::prepped{"mark_file_trashed_by_id"},
+                             pqxx::params{userId, to_utf8_string(backingPath.u8string()), how.blob_id, std::string(how.cause),
+                                          how.by_program, how.elsewhere, fsId}).one_field().as<uint32_t>();
 
     updateParentStats(txn, parentId, sizeBytes);
+    return id;
 }
 
 void File::markRemoteFileAsTrashed(

@@ -1133,11 +1133,17 @@ Config& Config::operator=(Config&&) noexcept = default;
             c.tpm_retention_window = parseDuration(j.at("tpm_retention_window").get<std::string>());
     }
 
+    void requireSmartVersioningLimit(const double limitGb) {
+        if (!(limitGb >= 0 && limitGb <= 1048576))   // NaN too
+            throw std::invalid_argument("vaults.smart_versioning.limit_gb must be 0 (off) to 1048576");
+    }
+
     void to_json(nlohmann::json &j, const VaultsConfig &c) {
         j = {
             {"retention_window", durationToString(c.retention_window)},
             {"tpm_retention_window", durationToString(c.tpm_retention_window)},
-            {"s3", c.s3}
+            {"s3", c.s3},
+            {"smart_versioning", {{"limit_gb", c.smart_versioning.limit_gb}}}
         };
     }
 
@@ -1146,6 +1152,10 @@ Config& Config::operator=(Config&&) noexcept = default;
         if (j.contains("tpm_retention_window"))
             c.tpm_retention_window = parseDuration(j.at("tpm_retention_window").get<std::string>());
         if (j.contains("s3")) j.at("s3").get_to(c.s3);
+        if (const auto it = j.find("smart_versioning"); it != j.end()) {
+            c.smart_versioning.limit_gb = it->value("limit_gb", c.smart_versioning.limit_gb);
+            requireSmartVersioningLimit(c.smart_versioning.limit_gb);
+        }
     }
 
     void to_json(nlohmann::json &j, const ResendEmailConfig &c) {
