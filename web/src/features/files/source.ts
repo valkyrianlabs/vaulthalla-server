@@ -1,5 +1,5 @@
 import { api } from '@/lib/session'
-import { shareApi } from '@/features/share/shareSession'
+import { reopenShare, shareApi } from '@/features/share/shareSession'
 import { shareOperations } from '@/util/shareOperations'
 import type { PublicShare } from '@/models/linkShare'
 import { normalizePath, toEntry, type Entry } from '@/features/files/entries'
@@ -47,6 +47,9 @@ export interface FsSource {
   textSaveUrl: ((target: EntryRef) => string) | null
   uploadQuery: string
   uploadSessionBody: (vaultFields: { path: string; filename: string; size: number; mime: string | null; fileId: string }[]) => unknown
+  // Share links: opens the link again when the server no longer knows this recipient. False when the page now asks
+  // them for something first.
+  reopen?: () => Promise<boolean>
 }
 
 const query = (params: Record<string, string | number>) => new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)])).toString()
@@ -147,6 +150,7 @@ export const shareSource = (publicToken: string, share: PublicShare): FsSource =
     derivedUrl: (target, kind) => `/preview/derived?${query({ share: 1, ...addressOf(target), kind })}`,
     textSaveUrl: null,
     uploadQuery: '?share=1',
+    reopen: () => reopenShare(publicToken),
     uploadSessionBody: files => ({
       files: files.map(f => ({ file_id: f.fileId, mime_type: f.mime, duplicate_policy: 'reject', path: normalizePath(f.path), filename: f.filename, size_bytes: f.size })),
     }),
