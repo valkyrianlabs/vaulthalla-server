@@ -1,7 +1,9 @@
 #include "ops/Peers.hpp"
 
 #include "audit/Trail.hpp"
+#include "auth/session/Manager.hpp"
 #include "auth/stepup/StepUp.hpp"
+#include "config/Registry.hpp"
 #include "db/query/device/Device.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "device/Crypto.hpp"
@@ -13,12 +15,13 @@
 #include "ops/PeerPolicy.hpp"
 #include "peer/Crypto.hpp"
 #include "peer/Keys.hpp"
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 #include "peer/PriceArtifact.hpp"
 #include "storage/s3/pricing/NodePublisherKey.hpp"
-#include "protocols/packages/Front.hpp"
-#include "protocols/packages/Home.hpp"
+#include "protocols/proxy/Front.hpp"
+#include "protocols/proxy/Home.hpp"
 #include "protocols/ws/Session.hpp"
+#include "runtime/Deps.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -158,6 +161,21 @@ std::shared_ptr<vh::peer::LinkService> links() {
 
 }
 
+namespace {
+
+[[nodiscard]] bool proxyOn(const vh::peer::ProxySwitches& proxy) { return proxy.serve.value_or(false) || proxy.allow.value_or(false); }
+
+// Whether these switches can be set on a link: only between servers that trust each other fully, and one without a public
+// address has nothing to hand links out at.
+void requireProxyFits(const vh::peer::ProxySwitches& proxy, const std::string& trust = "full") {
+    if (!proxyOn(proxy)) return;
+    if (trust == "api") throw Invalid("a server linked for prices only can't hand out links");
+    if (proxy.serve.value_or(false) && config::Registry::get().sharing.public_urls.empty())
+        throw Refused(kProxyNoAddress, "This server has no public address yet, and the links would open there. Add one under Settings, Sharing.");
+}
+
+}
+
 // ---- pairing, the side that opens a window
 
 OpenWindow openWindow(const Actor& actor) {
@@ -194,15 +212,16 @@ PendingLinks pending(const Actor& actor) {
 }
 
 Record approve(const Actor& actor, const std::string& requestId, const std::string& code,
-               const std::optional<std::string>& expectSpki, const std::string& trust) {
+               const std::optional<std::string>& expectSpki, const std::string& trust, const vh::peer::ProxySwitches& proxy) {
     requireLinker(actor, "link servers");
+    requireProxyFits(proxy, trust);
     const auto expect = normalizedSpki(expectSpki);
     auto& pairing = vh::peer::Pairing::instance();
     // A wrong code (or key) denies the request before anything is asked of the person.
     const auto checked = pairing.check(actor->id, requestId, code, expect, vh::device::PairingClock::now());
     if (checked.trust != trust) throw Invalid("select the same trust level as the requesting server");
     auth::stepup::requireForServerLink("peer.pairing.approve:" + requestId + ":" + checked.spki_sha256 + ":" +
-                                       codeDigest(code) + ":" + trust);
+                                       codeDigest(code) + ":" + trust + (proxyOn(proxy) ? ":proxy" : ""));
     const auto claim = pairing.begin(actor->id, requestId, code, expect, vh::device::PairingClock::now());
     Record row;
     try {
@@ -212,7 +231,7 @@ Record approve(const Actor& actor, const std::string& requestId, const std::stri
                              .attest_public_keys = claim.card.attest_public_keys,
                              .wrap_public_key = claim.card.wrap_public_key, .endpoints = {}, .approved_by = actor->id,
                              .compared_by = comparedByCaller(), .peer_protocol = claim.card.peer_protocol,
-                             .product_version = claim.card.product_version, .api_only = trust == "api"};
+                             .product_version = claim.card.product_version, .api_only = trust == "api", .proxy = proxy};
         row = claim.upgrade_id ? Peers::upgrade(claim.upgrade_id, peer) : Peers::insert(peer);
     } catch (...) {
         pairing.abort(requestId, vh::device::PairingClock::now());
@@ -243,8 +262,10 @@ void deny(const Actor& actor, const std::string& requestId) {
 // ---- pairing, the dialling side
 
 vh::peer::LinkAttempt linkStart(const Actor& actor, const std::vector<vh::peer::Endpoint>& endpoints,
-                                const std::optional<std::string>& expectSpki, const std::string& trust) {
+                                const std::optional<std::string>& expectSpki, const std::string& trust,
+                                const vh::peer::ProxySwitches& proxy) {
     requireLinker(actor, "link servers");
+    requireProxyFits(proxy, trust);
     if (endpoints.empty()) throw Invalid("name where the other server is: at least one endpoint {host, port}");
     if (endpoints.size() > vh::peer::kMaxEndpoints) throw Invalid("at most 32 endpoints");
     const auto expect = normalizedSpki(expectSpki);
@@ -258,9 +279,9 @@ vh::peer::LinkAttempt linkStart(const Actor& actor, const std::vector<vh::peer::
         upgradeId = existing->id;
     } else if (trust != "api" && trust != "full") throw Invalid("trust must be api, full or upgrade");
     auth::stepup::requireForServerLink("peer.link.start:" + expect.value_or("tofu") + ":" +
-                                       addressTarget(vh::peer::toString(endpoints.front())) + ":" + trust);
+                                       addressTarget(vh::peer::toString(endpoints.front())) + ":" + trust + (proxyOn(proxy) ? ":proxy" : ""));
     const auto service = links();
-    const auto id = service->startLink(actor->id, endpoints, expect, comparedByCaller(), trust, upgradeId);
+    const auto id = service->startLink(actor->id, endpoints, expect, comparedByCaller(), trust, upgradeId, proxy);
     return service->attempt(id).value_or(vh::peer::LinkAttempt{.id = id, .owner_id = actor->id});
 }
 
@@ -339,36 +360,28 @@ Record introduce(const Actor& actor, const std::string& ref, const std::string& 
     return row;
 }
 
-Record setPackages(const Actor& actor, const std::string& ref, const PackageChanges& changes) {
-    requireLinker(actor, "decide who hands out packages");
+Record setProxy(const Actor& actor, const std::string& ref, const vh::peer::ProxySwitches& changes) {
+    requireLinker(actor, "decide who hands out links");
     auto row = resolveRef(ref);
     if (row.revoked()) throw Conflict("that server is no longer linked");
-    const auto before = row.packages;
-    if (changes.serve_url) {
-        row.packages.serve_url.reset();
-        if (*changes.serve_url) {
-            row.packages.serve_url = vh::peer::package_lane::publicAddress(**changes.serve_url);
-            if (!row.packages.serve_url)
-                throw Invalid("enter the https address of this server's web console, such as https://files.example.com");
-        }
-    }
-    if (changes.send) row.packages.send = *changes.send;
-    const auto wanted = row.packages;
-    if (wanted.serve_url == before.serve_url && wanted.send == before.send) return row;
-    if ((wanted.serve_url && wanted.serve_url != before.serve_url) || (wanted.send && !before.send))
-        auth::stepup::requireForServerLink("peer.packages.set:" + std::to_string(row.id) + ":" + wanted.serve_url.value_or("-") + ":" +
-                                           (wanted.send ? "send" : "keep"));
+    const auto before = row.proxy;
+    const auto serve = changes.serve ? changes.serve : before.serve, allow = changes.allow ? changes.allow : before.allow;
+    if (serve == before.serve && allow == before.allow) return row;
+    const bool serves = serve.value_or(false) && !before.serving(), allows = allow.value_or(false) && !before.allowed();
+    if (serves) requireProxyFits(changes);
+    if (serves || allows)
+        auth::stepup::requireForServerLink("peer.proxy.set:" + std::to_string(row.id) + ":" + (serve.value_or(false) ? "serve" : "-") + ":" +
+                                           (allow.value_or(false) ? "allow" : "-"));
     // Only what was asked for: somebody else may have switched the other one off meanwhile.
-    row = Peers::setPackages(row.id, changes.serve_url ? std::make_optional(wanted.serve_url) : std::nullopt, changes.send);
-    const auto& now = row.packages;
-    if (!now.serve_url) protocols::packages::front::cancel(row.id);
-    if (!now.send) protocols::packages::home::cancel(row.id);
-    if (const auto service = vh::peer::linkService(); service && now.serve_url != before.serve_url) service->offerPackages(row.id);
-    audit::record({.action = "peer.packages.set", .actor_id = actor->id, .actor = actor->name(),
-                   .details = {{"peer", row.id}, {"serve_url", now.serve_url ? json(*now.serve_url) : json(nullptr)}, {"send", now.send}}},
-                  fmt::format("[peer] {}: packages of linked server {} are {} here; packages of this server {} there", actor->name(),
-                              row.id, now.serve_url ? "handed out at " + *now.serve_url : "not handed out",
-                              now.send ? "may be handed out" : "stay out of reach"));
+    row = Peers::setProxy(row.id, changes);
+    const auto& now = row.proxy;
+    if (!now.serving()) protocols::proxy::front::cancel(row.id);
+    if (!now.allowed()) protocols::proxy::home::cancel(row.id);
+    if (const auto service = vh::peer::linkService()) service->offerProxy(row.id);
+    audit::record({.action = "peer.proxy.set", .actor_id = actor->id, .actor = actor->name(),
+                   .details = {{"peer", row.id}, {"serve", now.serving()}, {"allow", now.allowed()}}},
+                  fmt::format("[peer] {}: Proxy Mirror with linked server {}: its links are {} here, this server's {} there", actor->name(),
+                              row.id, now.serving() ? "handed out" : "not handed out", now.allowed() ? "may be handed out" : "stay out of reach"));
     return row;
 }
 
@@ -530,16 +543,43 @@ void identityRotateReceived(const std::shared_ptr<protocols::ws::Session>& sessi
                               nextHex.substr(0, 16), counter));
 }
 
-void packageOfferReceived(const std::shared_ptr<protocols::ws::Session>& session, const json& payload) {
+namespace {
+
+// For the super admins who are signed in, wherever they are in the console: the list of linked servers has it for the others.
+void tellAdminsOfProxyRequest(const Record& row) {
+    const auto& sessions = runtime::Deps::get().sessionManager;
+    if (!sessions) return;
+    const json event{{"command", "peer.proxy.asked"},
+                     {"data", {{"peer", row.id}, {"name", row.name}, {"asks", vh::peer::toJson(row.proxy).at("asks")}}}};
+    for (const auto& [_, s] : sessions->getActive())
+        if (s && !s->closing() && s->user && s->user->isSuperAdmin()) s->pushEvent(event);
+}
+
+}
+
+void proxyOfferReceived(const std::shared_ptr<protocols::ws::Session>& session, const json& payload) {
     const auto& principal = linkedOf(session);
-    if (!payload.is_object() || !payload.contains("url") || !(payload.at("url").is_null() || payload.at("url").is_string()))
-        throw Invalid("url is required (an address or null)");
-    std::optional<std::string> url;
-    if (payload.at("url").is_string()) {
-        url = vh::peer::package_lane::publicAddress(payload.at("url").get<std::string>());
-        if (!url) throw Invalid("url is not an https address");
+    if (!payload.is_object()) throw Invalid("an object is expected");
+    const auto said = [&](const char* field) -> std::optional<bool> {
+        const auto it = payload.find(field);
+        if (it == payload.end() || it->is_null()) return std::nullopt;
+        if (!it->is_boolean()) throw Invalid(std::string(field) + " is true, false or null");
+        return it->get<bool>();
+    };
+    const auto serves = said("serves"), allows = said("allows");
+    std::vector<std::string> addresses;
+    if (const auto it = payload.find("addresses"); serves.value_or(false) && it != payload.end()) {
+        if (!it->is_array() || it->size() > config::kMaxPublicUrls) throw Invalid("addresses is a list of at most 16");
+        for (const auto& one : *it) {
+            const auto address = one.is_string() ? vh::peer::proxy_lane::publicAddress(one.get<std::string>()) : std::nullopt;
+            if (!address) throw Invalid("addresses holds something that is not an https address");
+            if (std::ranges::find(addresses, *address) == addresses.end()) addresses.push_back(*address);
+        }
     }
-    Peers::setPackageOffer(principal.peer_id, url);
+    const auto offer = Peers::setProxyOffer(principal.peer_id, serves, allows, addresses);
+    if (!offer) return;
+    const auto &was = offer->before.proxy, &now = offer->now.proxy;
+    if ((now.asksToServe() && !was.asksToServe()) || (now.asksForServing() && !was.asksForServing())) tellAdminsOfProxyRequest(offer->now);
 }
 
 void unlinkedReceived(const std::shared_ptr<protocols::ws::Session>& session) {

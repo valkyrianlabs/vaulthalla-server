@@ -342,12 +342,17 @@ CommandResult handleList(const CommandCall& call) {
     });
 }
 
-std::string packagesText(const Record& r) {
-    const auto theirs = r.packages.serve_url ? "handed out at " + *r.packages.serve_url : std::string("not handed out");
-    const auto ours = !r.packages.send ? std::string("stay out of its reach")
-                      : r.packages.offer_url ? "may be handed out there, at " + *r.packages.offer_url
-                                             : std::string("may be handed out there, once it is switched on there too");
-    return fmt::format("  packages    its own are {} here; this server's {}\n", theirs, ours);
+std::string proxyText(const vh::peer::ProxyMirror& p) {
+    const auto direction = [](const bool here, const std::optional<bool>& mine, const std::optional<bool>& theirs, const std::string& on) {
+        if (mine.value_or(false) && theirs.value_or(false)) return on;
+        if (mine.value_or(false)) return std::string(theirs ? "switched on here, off there" : "switched on here, waiting for an admin there");
+        if (theirs.value_or(false) && !mine) return std::string("asked for: answer with --") + (here ? "serve" : "allow") + " on or off";
+        return std::string("off");
+    };
+    std::string at;
+    for (const auto& address : p.addresses) at += (at.empty() ? ", at " : ", ") + address;
+    return fmt::format("  proxy mirror  this server hands out its links: {}\n                it hands out this server's links: {}\n",
+                       direction(true, p.serve, p.peer_allows, "on"), direction(false, p.allow, p.peer_serves, "on" + at));
 }
 
 CommandResult handleInfo(const CommandCall& call) {
@@ -371,25 +376,24 @@ CommandResult handleInfo(const CommandCall& call) {
             out += fmt::format("  prices      {} ({} hops, {})\n", offer.at("publisher_id").get<std::string>(),
                                offer.at("hops").get<uint32_t>(), offer.at("paired").get<bool>() ? "paired" : "discovered");
         if (r.introduction_address) out += "  introduces  " + *r.introduction_address + "\n";
-        if (r.packages.serve_url || r.packages.send) out += packagesText(r);
+        if (r.proxy.serve || r.proxy.allow || r.proxy.peer_serves || r.proxy.peer_allows) out += proxyText(r.proxy);
         for (const auto& e : r.endpoints) out += fmt::format("  endpoint    {} ({})\n", vh::peer::toString(e), e.kind);
         return out;
     });
 }
 
-CommandResult handlePackages(const CommandCall& call) {
-    validatePositionals(call, resolveUsage({"peer", "packages"}));
-    peers::PackageChanges changes;
-    if (const auto serve = optVal(call, "serve"))
-        changes.serve_url = *serve == "off" ? std::optional<std::string>{} : std::make_optional(*serve);
-    if (const auto send = optVal(call, "send")) {
-        if (*send != "on" && *send != "off") return invalid("peer packages: --send is on or off");
-        changes.send = *send == "on";
-    }
-    return runOp("peer packages", [&] {
+CommandResult handleProxyMirror(const CommandCall& call) {
+    validatePositionals(call, resolveUsage({"peer", "proxy-mirror"}));
+    vh::peer::ProxySwitches changes;
+    for (const auto& [name, into] : {std::pair{"serve", &changes.serve}, std::pair{"allow", &changes.allow}})
+        if (const auto value = optVal(call, name)) {
+            if (*value != "on" && *value != "off") return invalid(std::string("peer proxy-mirror: --") + name + " is on or off");
+            *into = *value == "on";
+        }
+    return runOp("peer proxy-mirror", [&] {
         const auto& ref = call.positionals.at(0);
-        return changes.serve_url || changes.send ? peers::setPackages(call.user, ref, changes) : peers::get(call.user, ref).record;
-    }, [](const Record& r) { return fmt::format("Linked server {}: \"{}\"\n{}", r.id, r.name, packagesText(r)); });
+        return changes.serve || changes.allow ? peers::setProxy(call.user, ref, changes) : peers::get(call.user, ref).record;
+    }, [](const Record& r) { return fmt::format("Linked server {}: \"{}\"\n{}", r.id, r.name, proxyText(r.proxy)); });
 }
 
 CommandResult handleIntroduce(const CommandCall& call) {
@@ -507,7 +511,7 @@ CommandResult handlePeer(const CommandCall& call) {
                      [](const std::string& pem) { return pem; });
     }
     if (is("introduce")) return handleIntroduce(subcall);
-    if (is("packages")) return handlePackages(subcall);
+    if (is("proxy-mirror")) return handleProxyMirror(subcall);
     if (is("rename")) return handleRename(subcall);
     if (is("unlink")) return handleUnlink(subcall);
     if (is("policy")) return handlePolicy(subcall);

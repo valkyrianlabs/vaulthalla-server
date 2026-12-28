@@ -1,12 +1,13 @@
-#include "protocols/ws/handler/PeerPackages.hpp"
+#include "protocols/ws/handler/PeerProxy.hpp"
 
 #include "ops/Error.hpp"
 #include "ops/Peers.hpp"
 #include "peer/Links.hpp"
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 #include "peer/Peer.hpp"
-#include "protocols/packages/Front.hpp"
-#include "protocols/packages/Home.hpp"
+#include "rbac/identities/User.hpp"
+#include "protocols/proxy/Front.hpp"
+#include "protocols/proxy/Home.hpp"
 #include "protocols/ws/Envelope.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/core/handler_templates.hpp"
@@ -14,12 +15,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <atomic>
 #include <utility>
 
 namespace vh::protocols::ws::handler {
 
-namespace peer_packages_detail {
+namespace peer_proxy_detail {
 
 using nlohmann::json;
 
@@ -30,7 +32,7 @@ struct Threads {
     std::string_view busy;  // the code of a refusal
     std::atomic<int> count{0};
 };
-Threads forServers{vh::peer::package_lane::kBusy}, forVisitors{"conflict"}, forAddresses{"conflict"};
+Threads forServers{vh::peer::proxy_lane::kBusy}, forVisitors{"conflict"}, forAddresses{"conflict"};
 
 // Runs `work` on a thread of the link service, which joins them when it stops, and answers `msg` with what it returns or
 // refuses with. `work` gets the answer to send early, when it goes on after it.
@@ -58,7 +60,7 @@ void answerLater(Threads& threads, const std::string_view command, json&& msg, c
                                json{{"code", threads.busy}}, "Too many at once. Try again in a moment.")(session);
     const auto links = vh::peer::linkService();
     if (!links || !links->transfers().spawn(std::move(job)))
-        model::Response(std::string(command), std::move(request), model::Status::ERROR, json{{"code", "package_server_away"}},
+        model::Response(std::string(command), std::move(request), model::Status::ERROR, json{{"code", "proxy_away"}},
                         "This server isn't connected to others right now")(session);
 }
 
@@ -70,54 +72,61 @@ void answerLater(Threads& threads, const std::string_view command, json&& msg, c
 }
 
 }
-namespace pp = peer_packages_detail;
+namespace pp = peer_proxy_detail;
 
-nlohmann::json PeerPackages::set(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
-    if (!session || !session->user) throw ops::Denied("not authenticated");
-    if (!payload.is_object() || !payload.contains("peer") || !payload.at("peer").is_string()) throw ops::Invalid("peer is required (a string)");
-    ops::peers::PackageChanges changes;
-    if (const auto it = payload.find("serve_url"); it != payload.end()) {
-        if (!it->is_null() && !it->is_string()) throw ops::Invalid("serve_url is an address or null");
-        changes.serve_url = it->is_null() ? std::optional<std::string>{} : std::make_optional(it->get<std::string>());
-    }
-    if (const auto it = payload.find("send"); it != payload.end() && !it->is_null()) {
-        if (!it->is_boolean()) throw ops::Invalid("send is true or false");
-        changes.send = it->get<bool>();
-    }
-    return {{"peer", ops::peers::setPackages(session->user, payload.at("peer").get<std::string>(), changes)}};
+vh::peer::ProxySwitches PeerProxy::switchesFrom(const nlohmann::json& payload) {
+    const auto flag = [&](const char* field) -> std::optional<bool> {
+        const auto it = payload.find(field);
+        if (it == payload.end() || it->is_null()) return std::nullopt;
+        if (!it->is_boolean()) throw ops::Invalid(std::string(field) + " is true or false");
+        return it->get<bool>();
+    };
+    return {.serve = flag("serve"), .allow = flag("allow")};
 }
 
-nlohmann::json PeerPackages::offer(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
-    ops::peers::packageOfferReceived(session, payload);
+nlohmann::json PeerProxy::set(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
+    if (!session || !session->user) throw ops::Denied("not authenticated");
+    if (!payload.is_object() || !payload.contains("peer") || !payload.at("peer").is_string()) throw ops::Invalid("peer is required (a string)");
+    return {{"peer", ops::peers::setProxy(session->user, payload.at("peer").get<std::string>(), switchesFrom(payload))}};
+}
+
+nlohmann::json PeerProxy::offer(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
+    ops::peers::proxyOfferReceived(session, payload);
     return {{"noted", true}};
 }
 
-void PeerPackages::visit(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
-    pp::answerLater(pp::forServers, vh::peer::package_lane::kVisit, std::move(msg), session,
+void PeerProxy::visit(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
+    pp::answerLater(pp::forServers, vh::peer::proxy_lane::kVisit, std::move(msg), session,
                     [front = pp::linkedServer(session)](const nlohmann::json& payload, const pp::Answer& answer) {
-                        answer(protocols::packages::home::visit(*front, payload));
+                        answer(protocols::proxy::home::visit(*front, payload));
                     });
 }
 
-void PeerPackages::fetch(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
-    pp::answerLater(pp::forServers, vh::peer::package_lane::kFetch, std::move(msg), session,
+void PeerProxy::fetch(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
+    pp::answerLater(pp::forServers, vh::peer::proxy_lane::kFetch, std::move(msg), session,
                     [front = pp::linkedServer(session)](const nlohmann::json& payload, const pp::Answer& answer) {
-                        protocols::packages::home::fetch(*front, payload, answer);
+                        protocols::proxy::home::fetch(*front, payload, answer);
                     });
 }
 
-void PeerPackages::checkAddress(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
+void PeerProxy::checkAddress(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
     pp::answerLater(pp::forAddresses, "share.address.check", std::move(msg), session, [session](const nlohmann::json& payload, const pp::Answer& answer) {
         if (!session || !session->user) throw ops::Denied("Links are made by people who are signed in");
-        const auto via = payload.is_object() ? payload.find("via") : payload.end();
-        const bool own = !payload.is_object() || via == payload.end() || via->is_null();
-        if (!own && !via->is_string()) throw ops::Invalid("via is a server's node id or null");
-        const auto check = share::address::check(own ? std::nullopt : std::make_optional(via->get<std::string>()));
+        auto place = payload.is_object() ? share::through::placeFrom({{"through", payload}}).value_or(share::through::Place{}) : share::through::Place{};
+        if (place.address) {
+            place.address = vh::peer::proxy_lane::publicAddress(*place.address);
+            if (!place.address) throw ops::Invalid("Use an address like https://files.example.com, with nothing behind it");
+            // An address nobody has added yet is only looked at for those who may add it.
+            const auto known = place.server ? share::through::server(*place.server).addresses : share::through::thisServer().addresses;
+            if (std::ranges::find(known, *place.address) == known.end() && (place.server || !session->user->isSuperAdmin()))
+                throw ops::Invalid(*place.address + " is not an address of that server");
+        }
+        const auto check = share::address::check(place);
         answer({{"state", share::address::to_string(check.state)}, {"origin", check.origin}, {"message", check.message}});
     });
 }
 
-Router::Handler PeerPackages::visitorCommand(const std::string& command, Router::RawPayloadHandler here) {
+Router::Handler PeerProxy::visitorCommand(const std::string& command, Router::RawPayloadHandler here) {
     return [command, here = core::makePayloadHandler(command, std::move(here))](nlohmann::json&& msg,
                                                                                const std::shared_ptr<Session>& session) mutable {
         const auto& payload = envelope::payloadOf(msg);
@@ -126,11 +135,11 @@ Router::Handler PeerPackages::visitorCommand(const std::string& command, Router:
         if (!via->is_string())
             return model::Response(std::string(command), std::move(msg), model::Status::ERROR, {{"code", "invalid"}},
                                    "via must be a string")(session);
-        const protocols::packages::front::Visitor visitor{.address = session->recordedClientAddress(), .user_agent = session->userAgent};
+        const protocols::proxy::front::Visitor visitor{.address = session->recordedClientAddress(), .user_agent = session->userAgent};
         pp::answerLater(pp::forVisitors, command, std::move(msg), session,
                         [server = via->get<std::string>(), step = command.substr(command.rfind('.') + 1), visitor](
                             const nlohmann::json& asked, const pp::Answer& answer) {
-                            answer(protocols::packages::front::ask(server, step, asked, visitor));
+                            answer(protocols::proxy::front::ask(server, step, asked, visitor));
                         });
     };
 }

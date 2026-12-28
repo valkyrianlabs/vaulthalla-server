@@ -68,6 +68,24 @@ std::vector<WsField> pcHealthFields() {
             str("last_error").nullable(), integer("last_error_at").nullable(), integer("next_attempt_at").nullable()};
 }
 
+std::vector<WsField> pcProxyFields() {
+    return {boolean("serve").nullable().desc("This server hands out that one's links. null: nobody here has answered yet."),
+            boolean("allow").nullable().desc("That server may hand out this one's links. null: nobody here has answered yet."),
+            boolean("peer_serves").nullable().desc("What that server last said about the second: it hands them out."),
+            boolean("peer_allows").nullable().desc("What it last said about the first: this server may."),
+            strArray("addresses").desc("Its public addresses, while it hands out this server's links."),
+            strArray("asks", {"serve", "allow"}).desc("Which of this server's two it waits for an answer to: it has said yes and nobody here "
+                                                      "has said anything. Answered with peer.proxy.set, true or false.")};
+}
+
+// `proxy` of approving or starting a link.
+WsField pcProxyChoice() {
+    return object("proxy", "", {boolean("serve").opt().nullable(), boolean("allow").opt().nullable()})
+        .opt()
+        .nullable()
+        .desc("Proxy Mirror from the start, as peer.proxy.set. Not with trust api.");
+}
+
 std::vector<WsField> pcPeerFields(const bool withHealth) {
     std::vector<WsField> f{uinteger("id"), str("node_id"), str("name"), pcHex64("spki_sha256").desc("The pin."),
                            pcHex64("next_spki_sha256").nullable().desc("A key it announced and isn't using yet."),
@@ -75,13 +93,9 @@ std::vector<WsField> pcPeerFields(const bool withHealth) {
                            objectArray("endpoints", "", pcEndpointFields()).desc("Last good first."),
                            boolean("api_only").opt(), str("introduction_address").opt().nullable(),
                            uinteger("price_pair_permissions").max(7).opt(), uinteger("price_pair_radius").max(16).opt(),
-                           object("packages", "",
-                                  {str("serve_url").nullable().desc("This server hands out that one's packages at this address of "
-                                                                    "its own; null: it doesn't."),
-                                   boolean("send").desc("That server may hand out this one's packages."),
-                                   str("offer_url").nullable().desc("Where that server says it hands them out; null: it doesn't.")})
-                               .opt()
-                               .desc("Handing out each other's packages. Both servers switch it on, each for itself."),
+                           object("proxy_mirror", "", pcProxyFields()).opt().desc(
+                               "Proxy Mirror: which of the two hands out the other's links and gifts at its public address. Each "
+                               "direction takes a yes from an admin of both."),
                            str("sharing").oneOf({"identities", "full"}), integer("approved_by").nullable(),
                            str("compared_by").oneOf({"person", "desktop", "price_policy"}), uinteger("peer_protocol"),
                            str("product_version"), uinteger("linked_at"), integer("last_seen_at").nullable(),
@@ -176,7 +190,7 @@ std::vector<WsCommandUsage> peerCommands() {
                        "closes the window. A device.trust step-up in the console; none on a full-access device's "
                        "session or `vh`.",
         .payload = {pcRequestIdField(), str("code").gen(gen::ref("peer.pairing_request", {"code"})).desc("Six digits."),
-                    pcHex64("expect_spki").opt().nullable(), pcTrust()},
+                    pcHex64("expect_spki").opt().nullable(), pcTrust(), pcProxyChoice()},
         .response = {pcPeerObject(false)},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -204,7 +218,7 @@ std::vector<WsCommandUsage> peerCommands() {
                                                   str("kind").opt().nullable()})
                         .gen(gen::ref("peer.endpoint", {"endpoints"}))
                         .desc("1-32 of {host, port}, tried in order."),
-                    pcHex64("expect_spki").opt().nullable(), pcTrust()},
+                    pcHex64("expect_spki").opt().nullable(), pcTrust(), pcProxyChoice()},
         .response = {pcLinkObject()},
         .refusal_codes = pcPeerRefusals(),
         .client_timeout = kDefaultTimeout,
@@ -263,16 +277,24 @@ std::vector<WsCommandUsage> peerCommands() {
     });
 
     out.push_back({
-        .command = "peer.packages.set",
-        .description = "Who hands out whose packages (package.*): one server has the files, the other a public address. Absent "
-                       "members are left alone. Switching one off ends the downloads that run through it. Not for an API-only link.",
+        .command = "peer.proxy.set",
+        .description = "Proxy Mirror: whether one of two linked servers hands out the other's share links and gifts at its public address. "
+                       "One has the files, the other passes them on and stores nothing. true asks the other server when nobody there has "
+                       "agreed, and answers it when it asked; false declines, and ends what runs that way. Absent or null: left alone. "
+                       "Not for an API-only link. When another server asks, super admins who are signed in get the unsolicited frame "
+                       "{\"command\": \"peer.proxy.asked\", \"data\": {\"peer\": id, \"name\": string, \"asks\": [\"serve\", \"allow\"]}} (no "
+                       "requestId).",
         .payload = {pcPeerRef(),
-                    str("serve_url").opt().nullable().desc(
-                        "Hand out that server's packages at this https address, the one this server's web console has for visitors; "
-                        "null: stop. This server sees what passes, and stores none of it."),
-                    boolean("send").opt().desc("Whether that server may hand out packages of this one, where their senders choose it.")},
+                    boolean("serve").opt().nullable().desc("This server hands out that one's links, at its own public addresses "
+                                                           "(sharing.public_urls; without one: proxy_no_address)."),
+                    boolean("allow").opt().nullable().desc("That server may hand out this one's links, where whoever shares picks it. "
+                                                           "Whoever controls it could read what passes.")},
         .response = {pcPeerObject(false)},
-        .refusal_codes = pcPeerRefusals(),
+        .refusal_codes = [] {
+            auto codes = pcPeerRefusals();
+            codes.emplace_back("proxy_no_address");
+            return codes;
+        }(),
         .client_timeout = kDefaultTimeout,
     });
 
@@ -497,22 +519,24 @@ std::vector<WsCommandUsage> peerCommands() {
             .desc("Who came to the sender, in its words: for limits and the audit trail.");
     };
     const auto pcPackageKind = [] {
-        return str("kind").opt().oneOf({"share_link"}).desc("What the token opens: a share link that is just a download, asked only of a "
-                                                            "server whose peer.hello names the feature share_links. Absent: a package.");
+        return str("kind").opt().oneOf({"share_link"}).desc("What the token opens: a share link that is just a download, absent: a "
+                                                            "package.");
     };
     out.push_back({
-        .command = "peer.package.offer",
-        .description = "The address the sender hands the receiver's packages out at, or null. Said on every new link to a server "
-                       "whose peer.hello names the feature packages, and when it changes.",
+        .command = "peer.proxy.offer",
+        .description = "What an admin of the sender said about the Proxy Mirror with the receiver. Said on every new link to a server whose "
+                       "peer.hello names the feature proxy_mirror, and when it changes.",
         .auth = "peer",
-        .payload = {str("url").nullable().gen(gen::constant("https://files.example.com"))},
+        .payload = {boolean("serves").nullable().desc("It hands out the receiver's links; null: nobody there has answered."),
+                    boolean("allows").nullable().desc("The receiver may hand out the sender's."),
+                    strArray("addresses").opt().desc("Its public addresses, at most 16, when it serves.")},
         .response = {boolean("noted")},
         .refusal_codes = pcWireRefusals(),
         .client_timeout = kDefaultTimeout,
     });
 
     out.push_back({
-        .command = "peer.package.visit",
+        .command = "peer.proxy.visit",
         .description = "What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with the "
                        "visitor named. Answered only where a super admin of the receiver let the sender hand out its packages, "
                        "and for packages given to it; anything else is package_unavailable.",
@@ -523,14 +547,14 @@ std::vector<WsCommandUsage> peerCommands() {
         .response = {str("status").oneOf({"ready", "email_required"}).opt(), str("challenge_id").opt(), str("session_token").opt(),
                      object("package", "").opt().desc("PackageForRecipient without its download_path."),
                      str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request.")},
-        .refusal_codes = {"invalid", "conflict", "package_busy", "package_code_refused", "package_unavailable", "share_email_unavailable"},
+        .refusal_codes = {"invalid", "conflict", "proxy_busy", "package_code_refused", "package_unavailable", "share_email_unavailable"},
         .client_timeout = std::chrono::seconds(30),
     });
 
     out.push_back({
-        .command = "peer.package.fetch",
+        .command = "peer.proxy.fetch",
         .description = "A visitor of the sender wants the download of a package of the receiver. The answer says what they get. When "
-                       "bytes belong to it, the receiver sends exactly those as PUT /peer/package/<request> on the sender's "
+                       "bytes belong to it, the receiver sends exactly those as PUT /peer/proxy/<request> on the sender's "
                        "device listener, over a connection it opens, and lets it break where it can't go on.",
         .auth = "peer",
         .payload = {str("request").gen(gen::constant("00112233445566778899aabbccddeeff")).desc("32 hex digits, random, for one body."),
@@ -541,7 +565,7 @@ std::vector<WsCommandUsage> peerCommands() {
                             {uinteger("status").desc("200, 206, 303 (a share link whose page asks for an address first), 304, 404, 409 (archived), 412, 416, 429 or 503."),
                              str("filename").opt(), str("content_type").opt(), str("etag").opt(),
                              uinteger("size").opt().desc("Of the whole download."), uinteger("first").opt(), uinteger("length").opt()})},
-        .refusal_codes = {"invalid", "package_busy", "package_unavailable"},
+        .refusal_codes = {"invalid", "proxy_busy", "package_unavailable"},
         .client_timeout = std::chrono::minutes(10),
     });
 

@@ -106,11 +106,11 @@ void checkShareModels(Checker& c) {
 
     const auto full = links::fullShareLink();
     const auto bare = links::bareShareLink();
-    const share::packages::Front front{.node_id = "a-node", .name = "front", .url = "https://files.example.com"};
+    const share::through::Standing front{.place = {.server = "a-node"}, .name = "front", .address = "https://files.example.com"};
     const auto download = links::fullTransfer();
-    c.check(Links::managementJson(full, {.running = 1, .latest = download}, &front, true), "ShareLink",
+    c.check(Links::managementJson(full, {.running = 1, .latest = download}, front), "ShareLink",
             "share.link.get (every optional member set)");
-    c.check(Links::managementJson(bare, {}), "ShareLink", "share.link.get (defaults)");
+    c.check(Links::managementJson(bare, {}, {}), "ShareLink", "share.link.get (defaults)");
     c.check(share::transfers::toJson({.running = 1, .latest = download}), "ShareTransfers", "share.link.get transfers");
     c.check(download.toJson(), "ShareTransfer", "share.transfer.list");
     c.check(share::Transfer{}.toJson(), "ShareTransfer", "share.transfer.list (defaults)");

@@ -26,6 +26,7 @@ struct NewPeer {
     uint32_t peer_protocol{vh::peer::kPeerProtocol};
     std::string product_version{};
     bool api_only{false};
+    vh::peer::ProxySwitches proxy{};
 };
 
 class Peers {
@@ -51,11 +52,16 @@ public:
     // ops::Conflict when a live row has this node id or key.
     [[nodiscard]] static Record upgrade(uint32_t id, const NewPeer& p);
     static void setIntroduction(uint32_t id, const std::optional<std::string>& address, uint32_t permissions, uint32_t radius);
-    // This server's own two switches for packages, left out: as it is; ops::Conflict when the row is no longer live. The row
-    // as it is then.
-    static Record setPackages(uint32_t id, const std::optional<std::optional<std::string>>& serveUrl, std::optional<bool> send);
-    // What the linked server said (peer.package.offer).
-    static void setPackageOffer(uint32_t id, const std::optional<std::string>& url);
+    // This server's own two switches of the Proxy Mirror, left out: as it is; ops::Conflict when the row is no longer live.
+    // The row as it is then.
+    static Record setProxy(uint32_t id, const vh::peer::ProxySwitches& switches);
+    // What the linked server said (peer.proxy.offer). A no from here is taken back when it asks anew, so that it can be
+    // answered again. The row before and after; none when it isn't live.
+    struct ProxyOffer {
+        vh::peer::Record before, now;
+    };
+    static std::optional<ProxyOffer> setProxyOffer(uint32_t id, const std::optional<bool>& serves, const std::optional<bool>& allows,
+                                                   const std::vector<std::string>& addresses);
     // The newest row of a node, live or not: what a server that is unlinked by now was called.
     [[nodiscard]] static std::optional<Record> latestByNodeId(const std::string& nodeId);
     [[nodiscard]] static Record insert(const NewPeer& p);

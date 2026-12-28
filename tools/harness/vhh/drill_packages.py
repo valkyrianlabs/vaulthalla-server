@@ -466,7 +466,7 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             page = world.visit("package.public.open", {"token": token, "via": world.home_id})
             status, header, text = world.answer(nginx.base() + path)
             report.check("5: front says that home is away, on the page and to the download",
-                         page.get("data", {}).get("code") == "package_server_away" and status == 503 and header.get("retry-after") == "30"
+                         page.get("data", {}).get("code") == "proxy_away" and status == 503 and header.get("retry-after") == "30"
                          and "another server" in text, json.dumps([page.get("data"), status, text]))
             home.inst.restart(kill=True)
             _wait("the link back", lambda: _connected(front, world.home_id) and _connected(home, world.front_id), timeout=180)
@@ -494,7 +494,7 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
                          json.dumps([status, page.get("data")]))
             _wait("home being told", lambda: world.offered() is None, timeout=30, every=0.3)
             again = world.as_console(lambda session: session.send("package.link", {"id": package["id"]}))
-            report.check("6: home gives out no link that leads nowhere", again["data"].get("code") == "package_server_unavailable",
+            report.check("6: home gives out no link that leads nowhere", again["data"].get("code") == "proxy_unavailable",
                          json.dumps(again["data"].get("code")))
             world.switch_on()
             whole = Download(world.curl(nginx.base(True) + film_path, h2=True)).result()
@@ -543,7 +543,7 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             offered = as_sender("package.options", {})
             refused = as_sender("package.create", {**wrap, "via": world.front_id})
             report.check("8: without the permission home offers no server and refuses one",
-                         offered.get("server_vaults") == [] and refused.get("code") == "package_server_denied", json.dumps([offered, refused]))
+                         offered.get("server_vaults") == [] and refused.get("code") == "proxy_denied", json.dumps([offered, refused]))
             own = as_sender("package.create", wrap)
             report.check("8: an ordinary gift is made as ever, with home's own address",
                          own.get("link", {}).get("origin", "none") is None, json.dumps(own.get("link", {}).get("origin", "none")))
@@ -569,7 +569,7 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             seen = as_sender("package.get", {"id": gift}).get("package", {})
             again = as_sender("package.link", {"id": gift})
             report.check("8: its sender is told, and gets no link", seen.get("via_denied") is True
-                         and again.get("code") == "package_server_denied", json.dumps([seen.get("via_denied"), again.get("code")]))
+                         and again.get("code") == "proxy_denied", json.dumps([seen.get("via_denied"), again.get("code")]))
             moved = as_sender("package.update", {"id": gift, "via": None})
             direct = Download(["curl", "-sS", f"http://127.0.0.1:{home.inst.target.http_port}/download/package?t={their_token}"]).result()
             report.check("8: moved to home's own address it works again", moved.get("link", {}).get("origin", "none") is None

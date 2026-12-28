@@ -31,12 +31,7 @@ std::vector<WsModel> packageModels() {
          str("state").oneOf({"draft", "active", "paused", "expired", "ended"}),
          str("until").nullable().desc("ISO-8601 UTC; null: until somebody ends it."),
          strArray("emails").desc("Who may open it with a one-time code; none: whoever has the link."),
-         object("via", "", {str("node_id"), str("name"),
-                            str("url").nullable().desc("null: that server doesn't hand out packages of this one at the moment.")})
-             .nullable()
-             .desc("The linked server whose address its link has; null: this server's own."),
-         boolean("via_denied").desc("true: its sender may not send files of the vault through a linked server any more, so its link there "
-                                    "doesn't open. It can be given back to this server (package.update via: null)."),
+         object("through", "ShareThrough"),
          packageItems().desc("As in PackageForRecipient; empty for somebody who isn't its sender."),
          uinteger("files"),
          uinteger("size_bytes"),

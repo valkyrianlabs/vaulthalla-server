@@ -13,7 +13,7 @@
 #include "protocols/device/PeerObject.hpp"
 #include "protocols/device/PeerOpaque.hpp"
 #include "protocols/device/Transfer.hpp"
-#include "protocols/packages/Front.hpp"
+#include "protocols/proxy/Front.hpp"
 #include "protocols/http/upload/Resumable.hpp"
 #include "protocols/ws/ConnectionLimit.hpp"
 #include "protocols/ws/Session.hpp"
@@ -464,11 +464,11 @@ bool Session::serve(HeaderParser& parser) {
         if (device_->connection.linked) {
             ++device_->linkedRequests;
             const bool opaqueLane = protocols::device::peer_opaque::isTarget(target);
-            const bool packageLane = protocols::packages::front::isTarget(target);
+            const bool packageLane = protocols::proxy::front::isTarget(target);
             if (!opaqueLane && !packageLane && !protocols::device::peer_object::isTarget(target))
                 return refuse("Not found", status::not_found);
             if (stopping()) return false;
-            if (packageLane) return handle_peer_package(parser);
+            if (packageLane) return handle_peer_proxy(parser);
             return opaqueLane ? handle_peer_opaque(parser) : handle_peer_object(parser);
         }
         const bool transfer = protocols::device::transfer::isTarget(target);
@@ -893,16 +893,16 @@ std::function<std::size_t(std::span<char>)> Session::pullBody(HeaderParser& pars
     };
 }
 
-// PUT /peer/package/<request> (protocols/packages/Front.hpp): the bytes go from this connection to a visitor's as they
+// PUT /peer/proxy/<request> (protocols/proxy/Front.hpp): the bytes go from this connection to a visitor's as they
 // come. One request per connection.
-bool Session::handle_peer_package(HeaderParser& parser) {
+bool Session::handle_peer_proxy(HeaderParser& parser) {
     auto req = make_request_from_parser(parser);
     const auto contentLength = parser.chunked() || !parser.content_length()
                                    ? std::optional<uint64_t>{}
                                    : std::make_optional(static_cast<uint64_t>(*parser.content_length()));
     try {
-        auto response = protocols::packages::front::receive(req, *device_->connection.linked, contentLength,
-                                                             pullBody(parser, req, protocols::packages::front::kSilence));
+        auto response = protocols::proxy::front::receive(req, *device_->connection.linked, contentLength,
+                                                             pullBody(parser, req, protocols::proxy::front::kSilence));
         std::visit([](auto& res) { res.keep_alive(false); }, response);
         (void)write_response(std::move(response));
     } catch (const std::exception& e) {

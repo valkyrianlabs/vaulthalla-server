@@ -1,6 +1,6 @@
 #pragma once
 
-// The account, vault and download helpers of the suites about packages (test_packages_db.cpp, test_package_delivery_db.cpp).
+// The account, vault and download helpers of the suites about packages (test_packages_db.cpp, test_proxy_mirror_db.cpp).
 #include "contract_model_check.hpp"
 #include "db_suite.hpp"
 #include "zip_check.hpp"

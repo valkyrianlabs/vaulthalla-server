@@ -125,9 +125,9 @@ is only the key. What must stay true:
   (`picksNow`), so a replaced file that was left out stays out; the polled list never runs the identity gate (`listsSharing`).
 
 `design/sharing/linked-delivery.md`: a linked server with a public address hands out packages of one that has none (migration 208;
-`peer/PackageLane`, `protocols/packages/{Front,Home}`). The home server decides everything and is the only one that dials; the front
+`peer/ProxyLane`, `protocols/proxy/{Front,Home}`). The home server decides everything and is the only one that dials; the front
 passes bytes through one 256 KiB buffer, builds the response header itself, and can ask for nothing but a package that was given to
-it (`share::packages::requireFront`). Share links that are just a download go the same way (`kind: share_link`). Two switches on the `peer` row, one on each server (`peer.packages.set`), and a right of the sender beside the one to share
+it (`share::packages::requireFront`). Share links that are just a download go the same way (`kind: share_link`). Two switches on the `peer` row, one on each server (`peer.proxy.set`), and a right of the sender beside the one to share
 (`share.through_server`, vl-rbac `SharePermissions::ThroughServer`; in no built-in vault role, granted to nobody by the upgrade), asked for
 when a package is given to front and on everything front asks (`stillGoesThrough`, `frontGuard`). Proof with two real
 daemons and the packaged nginx: `sudo tools/harness/vhh.sh drill packages --build build`.

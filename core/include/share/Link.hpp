@@ -65,6 +65,7 @@ struct Link {
     std::vector<std::string> blocked_extensions;
     std::string metadata{"{}"};
     std::optional<std::string> front{};  // the linked server it opens at, by node id; none: this one (design/sharing/links.md)
+    std::optional<std::string> address{};  // which public address of that server; none: its first. A package's as well
     bool notify{true};  // its maker wants to know what became of downloads (share/Transfers.hpp)
     // For whoever manages the link; only Manager's management calls fill them in (ShareStore::loadAudience).
     std::vector<Recipient> recipients{};

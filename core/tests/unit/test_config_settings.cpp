@@ -125,10 +125,14 @@ sharing:
 // A typo in the address of links is said in the log. The server starts, and links have the address their maker uses.
 TEST_F(ConfigSettingsTest, AnAddressThatIsNoneIsIgnoredAndReported) {
     std::vector<std::string> deprecations;
-    EXPECT_EQ(load("sharing:\n  public_url: https://files.example.com/\n", &deprecations).sharing.public_url, "https://files.example.com");
-    EXPECT_EQ(load("sharing:\n  public_url:\n", &deprecations).sharing.public_url, std::nullopt);
+    using Urls = std::vector<std::string>;
+    EXPECT_EQ(load("sharing:\n  public_urls: https://files.example.com/\n", &deprecations).sharing.public_urls, Urls{"https://files.example.com"});
+    EXPECT_EQ(load("sharing:\n  public_urls:\n", &deprecations).sharing.public_urls, Urls{});
+    EXPECT_EQ(load("sharing:\n  public_urls: [https://a.example.com, https://B.example.com]\n", &deprecations).sharing.public_urls,
+              (Urls{"https://a.example.com", "https://b.example.com"}));
     EXPECT_TRUE(deprecations.empty());
-    EXPECT_EQ(load("sharing:\n  public_url: files.example.com\n", &deprecations).sharing.public_url, std::nullopt);
+    EXPECT_EQ(load("sharing:\n  public_urls:\n    - files.example.com\n    - https://a.example.com\n", &deprecations).sharing.public_urls,
+              Urls{"https://a.example.com"});
     ASSERT_EQ(deprecations.size(), 1u);
     EXPECT_TRUE(mentions(deprecations, "'files.example.com' is ignored"));
 }
@@ -235,26 +239,31 @@ TEST(ConfigSettingsSerialization, YamlRoundTripWritesOnlyTheNewKeys) {
     EXPECT_EQ(json(vaultsBack), json(cfg.vaults));
 }
 
-// sharing.public_url: an https address and nothing behind it, however it is written. A client that doesn't know it leaves it.
-TEST(ConfigSettingsSerialization, ThePublicAddressIsAnAddressOrNone) {
-    EXPECT_EQ(config::publicUrl("https://Files.Example.com/"), "https://files.example.com");
-    EXPECT_EQ(config::publicUrl("https://files.example.com:8443"), "https://files.example.com:8443");
-    EXPECT_EQ(config::publicUrl(" "), std::nullopt);
+// sharing.public_urls: https addresses and nothing behind them, however they are written. A client that doesn't know them leaves
+// them.
+TEST(ConfigSettingsSerialization, PublicAddressesAreAddressesOrNone) {
+    using Urls = std::vector<std::string>;
+    EXPECT_EQ(config::publicUrls({"https://Files.Example.com/", " ", "https://files.example.com", "https://files.example.com:8443"}),
+              (Urls{"https://files.example.com", "https://files.example.com:8443"}));
+    EXPECT_EQ(config::publicUrls({""}), Urls{});
     for (const auto* bad : {"files.example.com", "http://files.example.com", "https://files.example.com/vault", "https://a b"})
-        EXPECT_THROW((void)config::publicUrl(bad), std::invalid_argument) << bad;
+        EXPECT_THROW((void)config::publicUrls({bad}), std::invalid_argument) << bad;
+    Urls many;
+    for (int i = 0; i < 17; ++i) many.push_back("https://" + std::to_string(i) + ".example.com");
+    EXPECT_THROW((void)config::publicUrls(many), std::invalid_argument);
 
     config::SharingConfig sharing;
-    json{{"public_url", "https://Files.example.com/"}}.get_to(sharing);
-    EXPECT_EQ(sharing.public_url, "https://files.example.com");
+    json{{"public_urls", {"https://Files.example.com/", "https://files.example.org"}}}.get_to(sharing);
+    const Urls both{"https://files.example.com", "https://files.example.org"};
+    EXPECT_EQ(sharing.public_urls, both);
     json{{"enabled", true}}.get_to(sharing);
-    EXPECT_EQ(sharing.public_url, "https://files.example.com");
+    EXPECT_EQ(sharing.public_urls, both);
     config::SharingConfig back;
     ASSERT_TRUE(YAML::convert<config::SharingConfig>::decode(YAML::Load(YAML::Dump(YAML::convert<config::SharingConfig>::encode(sharing))), back));
-    EXPECT_EQ(back.public_url, sharing.public_url);
-    json{{"public_url", nullptr}}.get_to(sharing);
-    EXPECT_EQ(sharing.public_url, std::nullopt);
+    EXPECT_EQ(back.public_urls, both);
+    json{{"public_urls", json::array()}}.get_to(sharing);
     ASSERT_TRUE(YAML::convert<config::SharingConfig>::decode(YAML::Load(YAML::Dump(YAML::convert<config::SharingConfig>::encode(sharing))), back));
-    EXPECT_EQ(back.public_url, std::nullopt);
+    EXPECT_EQ(back.public_urls, Urls{});
 }
 
 // Sizes come back from a saved file as they were set, whole MiB or not (they were saved under a key nothing read).

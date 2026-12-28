@@ -6,8 +6,8 @@
 #include "protocols/ws/Fwd.hpp"
 #include "share/Fwd.hpp"
 
-namespace vh::share::packages {
-struct Front;
+namespace vh::share::through {
+struct Standing;
 }
 namespace vh::share::transfers {
 struct Summary;
@@ -26,11 +26,13 @@ struct Links {
     static json update(const json& payload, const std::shared_ptr<Session>& session);
     static json revoke(const json& payload, const std::shared_ptr<Session>& session);
     static json rotateToken(const json& payload, const std::shared_ptr<Session>& session);
+    // share.through.options: the "Share through" menu (share/Through.hpp).
+    static json throughOptions(const json& payload, const std::shared_ptr<Session>& session);
 
-    // A link as its managers see it: the management JSON without token material (ShareLink). `via`: the linked server it
-    // opens at, and whether its maker may not send files that way any more. `transfers`: what became of its downloads.
+    // A link as its managers see it: the management JSON without token material (ShareLink). `transfers`: what became of its
+    // downloads. `through`: where it opens.
     static json managementJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers,
-                               const vh::share::packages::Front* via = nullptr, bool viaDenied = false);
+                               const vh::share::through::Standing& through);
 
     static void setManagerFactoryForTesting(ManagerFactory factory);
     static void resetManagerFactoryForTesting();

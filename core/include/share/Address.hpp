@@ -1,15 +1,17 @@
 #pragma once
 
+#include "share/Through.hpp"
+
 #include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 
-// Where the links of this server open (#670, design/sharing/links.md): at its own public address (config sharing.public_url),
-// or at a linked server's. And whether one of them really leads here.
+// The addresses links open at (#670, design/sharing/links.md): this server's own (config sharing.public_urls) or a linked
+// server's (share/Through.hpp). And whether one of them really leads here.
 namespace vh::share::address {
 
-// https://<host>[:port]; none: nobody set one, so a link has whatever address its maker uses.
+// The first one, https://<host>[:port]; none: nobody set one, so a link has whatever address its maker uses.
 [[nodiscard]] std::optional<std::string> own();
 // Where the web console is, for an app that wants to open it: the address emails link to (email.base_url), else the first one
 // passkeys are used at, else own(), behind which a proxy may let nothing but links through.
@@ -33,8 +35,8 @@ struct Check {
     std::optional<std::string> origin{};
     std::string message{};  // for the person who is about to send a link
 };
-// `through`: a linked server's address instead of this one's own, by node id. An answer holds for half a minute.
-[[nodiscard]] Check check(const std::optional<std::string>& through = std::nullopt);
+// The first address of that server when the place names none. An answer holds for half a minute.
+[[nodiscard]] Check check(const through::Place& place = {});
 
 // The answer to a number `check` sent out: once, within its time. Everything else is a visitor's token.
 [[nodiscard]] std::optional<std::string> answerTo(const std::string& token);

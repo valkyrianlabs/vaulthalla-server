@@ -97,11 +97,9 @@ inline constexpr std::string_view kFeaturePriceArtifact = "price_artifact";
 inline constexpr std::string_view kFeatureIntroductions = "price_introductions";
 inline constexpr std::string_view kFeaturePublishers = "price_publishers";
 inline constexpr std::string_view kFeaturePriceStandby = "price_standby";
-// Asks for the packages it may hand out and takes the bytes on the package lane; and answers when it is the one asked
-// (peer.package.*, peer/PackageLane.hpp).
-inline constexpr std::string_view kFeaturePackages = "packages";
-// The same for share links that are just a download (kind share_link in peer.package.visit and .fetch, #670).
-inline constexpr std::string_view kFeatureShareLinks = "share_links";
+// Can be either end of a Proxy Mirror: hands out the other's links and gifts, and answers for its own (peer.proxy.*,
+// peer/ProxyLane.hpp, #671).
+inline constexpr std::string_view kFeatureProxyMirror = "proxy_mirror";
 inline constexpr std::size_t kMaxPeerFeatures = 32;
 [[nodiscard]] std::vector<std::string> ownFeatures();
 // The `features` of a peer.hello: at most kMaxPeerFeatures names of 1-32 characters [a-z0-9_.]; anything else in the
@@ -142,6 +140,7 @@ struct LinkAttempt {
     std::optional<std::string> expect_spki{};
     std::string trust{"full"};
     uint32_t upgrade_id{};
+    ProxySwitches proxy{};                  // what the row starts with
     // Who compares the code (person | desktop): from the channel of the peer.link.start call; the row gets it.
     std::string compared_by{"person"};
     std::string address{};                  // the endpoint that answered
@@ -224,7 +223,7 @@ public:
     // (person | desktop) is who compares the code, from the starting call's channel; the row written here gets it.
     [[nodiscard]] std::string startLink(uint32_t ownerId, std::vector<Endpoint> endpoints,
                                         std::optional<std::string> expectSpki, std::string comparedBy,
-                                        std::string trust = "full", uint32_t upgradeId = 0);
+                                        std::string trust = "full", uint32_t upgradeId = 0, ProxySwitches proxy = {});
     [[nodiscard]] std::optional<LinkAttempt> attempt(const std::string& id) const;
     // Stops an attempt that has not finished; false when there is none to stop.
     bool cancelLink(const std::string& id);
@@ -261,9 +260,10 @@ public:
     // Sends a notice on the peer's link and does not wait for (or read) its answer. False without a link.
     bool notify(uint32_t peerId, const std::string& command, nlohmann::json payload);
 
-    // Tells a linked server at which address this one hands out its packages, or that it doesn't (peer.package.offer).
-    // Nothing without a link, or to a server that doesn't know packages; each new link says it again.
-    void offerPackages(uint32_t peerId);
+    // Tells a linked server what an admin here said about handing out each other's links, and this server's public addresses
+    // (peer.proxy.offer). Nothing without a link, or to a server that doesn't know it; each new link says it again.
+    void offerProxy(uint32_t peerId);
+    void offerProxyToAll();
 
     // Tests: dials started since construction (invariant 6: none without peer rows).
     [[nodiscard]] std::size_t dialsStarted() const noexcept { return dials_.load(std::memory_order_relaxed); }

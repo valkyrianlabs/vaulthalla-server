@@ -1,4 +1,4 @@
-#include "protocols/packages/Front.hpp"
+#include "protocols/proxy/Front.hpp"
 
 #include "db/query/peer/Peer.hpp"
 #include "log/Registry.hpp"
@@ -20,11 +20,11 @@
 #include <utility>
 #include <vector>
 
-namespace vh::protocols::packages::front {
+namespace vh::protocols::proxy::front {
 
 namespace front_detail {
 
-namespace lane = vh::peer::package_lane;
+namespace lane = vh::peer::proxy_lane;
 using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 
@@ -294,7 +294,7 @@ private:
 [[nodiscard]] std::optional<vh::peer::Record> served(const std::string& server) {
     if (server.empty() || server.size() > 64) return std::nullopt;
     auto row = db::query::peer::Peers::liveByNodeId(server);
-    if (!row || row->api_only || !row->packages.serve_url) return std::nullopt;
+    if (!row || row->api_only || !row->proxy.serving()) return std::nullopt;
     return row;
 }
 
@@ -509,7 +509,7 @@ nlohmann::json ask(const std::string& server, const std::string_view step, const
 
     const auto reply = detail::send(row->id, detail::lane::kVisit, std::move(question), detail::kAsk);
     const auto unreachable = [] {
-        return ops::Refused("package_server_away", "The files are on another server, and it can't be reached at the moment. "
+        return ops::Refused("proxy_away", "The files are on another server, and it can't be reached at the moment. "
                                                    "The link still works: try again in a little while.");
     };
     if (!reply) throw unreachable();
@@ -547,7 +547,7 @@ http::model::preview::Response receive(const http::request& req, const peer::Pri
         return detail::refusal(req, status::method_not_allowed, "method_not_allowed", "PUT only");
     const auto request = detail::lane::parseTarget(std::string_view(req.target().data(), req.target().size()));
     const auto row = db::query::peer::Peers::byId(caller.peer_id);
-    const bool allowed = row && !row->revoked() && !row->api_only && row->packages.serve_url && row->spki_sha256 == caller.spki_hex;
+    const bool allowed = row && !row->revoked() && !row->api_only && row->proxy.serving() && row->spki_sha256 == caller.spki_hex;
     const auto passage = request && allowed && contentLength.value_or(0) > 0 ? detail::desk().claim(*request, caller.peer_id) : nullptr;
     if (!passage || !passage->arrive(*contentLength))
         return detail::refusal(req, status::not_found, "not_found", "Nobody is waiting for that");

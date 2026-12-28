@@ -4,9 +4,9 @@ How a package ([`packages.md`](packages.md)), or a share link that is just a dow
 accepts no connection from the internet (**home**) opens at the address of a linked one that does (**front**), and what each of them may see and do. The link between them is
 [`../peers/link.md`](../peers/link.md).
 
-Code: `peer/PackageLane` (what they say to each other), `protocols/packages/Front` and `protocols/packages/Home` (the two ends),
-`protocols/ws/handler/PeerPackages.cpp`, `http::Session::handle_peer_package`, migrations 208 and 218. Proof: `PackageDeliveryTest`,
-`ShareLinkDeliveryTest`, `PackageLane`, and `vhh drill packages` with two real daemons behind the packaged nginx site.
+Code: `peer/ProxyLane` (what they say to each other), `protocols/proxy/Front` and `protocols/proxy/Home` (the two ends),
+`protocols/ws/handler/PeerProxy.cpp`, `http::Session::handle_peer_proxy`, migrations 208 and 218. Proof: `PackageDeliveryTest`,
+`ShareLinkDeliveryTest`, `ProxyLane`, and `vhh drill packages` with two real daemons behind the packaged nginx site.
 
 ## Given
 
@@ -36,15 +36,15 @@ Three columns of the `peer` row:
 | --- | --- | --- |
 | `packages_serve_url` | front | It hands out this linked server's packages, at this address. |
 | `packages_send` | home | This linked server may hand out home's packages. |
-| `packages_offer_url` | home | What front said about the first (`peer.package.offer`: on every new link, and when it changes). |
+| `packages_offer_url` | home | What front said about the first (`peer.proxy.offer`: on every new link, and when it changes). |
 
-`peer.packages.set` (`vh peer packages`, **Linked servers**) sets the first two: super admin, step-up to open something,
+`peer.proxy.set` (`vh peer packages`, **Linked servers**) sets the first two: super admin, step-up to open something,
 audited, never on an API-only link. Switching off and unlinking end the downloads that are running, on both sides. A new link
 starts with both off.
 
 Once both are on, a package's sender may choose where its link opens, if they have the right to. The choice is stored with the
 package as front's node id (`share_package.front_node_id`), so it survives linking the same server again. While front doesn't offer to hand out
-packages, home gives out no link for it (`package_server_unavailable`) and the console says why. Home's own address keeps
+packages, home gives out no link for it (`proxy_unavailable`) and the console says why. Home's own address keeps
 working for those who can reach it.
 
 ## Who may send this way
@@ -57,7 +57,7 @@ permission of its own on top: `vault.fs.files.share.through_server` and `vault.f
   built-in vault role, and migration 208 gives it to nobody. Only the shapes with every right over a vault have it
   (`role::vault::Base::Full`, `VaultGlobals::Full`).
 - **Home asks for it** when a package is given to front or its files, its recipients or its time are changed there
-  (`package_server_denied`), and again on every question and download that comes from front, of the package's sender. A download
+  (`proxy_denied`), and again on every question and download that comes from front, of the package's sender. A download
   that is running ends too, within seconds (`share::packages::frontGuard`).
 - **Losing it** stops the sender's links at front at once. Home's own address keeps working, and the sender may move the package
   there (`via: null`), which takes nothing but the ordinary right. The console says so (`via_denied`), and gives out no link that
@@ -91,7 +91,7 @@ and gets back the answer only it knows (`share/Address.hpp`).
 ## A visitor's questions
 
 ```
-page ── package.public.open {token, via} ──▶ front ── peer.package.visit {step, token, visitor} ──▶ home
+page ── package.public.open {token, via} ──▶ front ── peer.proxy.visit {step, token, visitor} ──▶ home
 ```
 
 Front passes on the three steps of the page (`open`, `code`, `confirm`) and nothing else. Home answers them with the code that
@@ -103,9 +103,9 @@ Front reads the answer member by member and builds the visitor's from what it kn
 ## A download
 
 ```
-visitor ──HTTPS──▶ front ── peer.package.fetch {request, token, range…, visitor} ──▶ home: decides, opens the files
+visitor ──HTTPS──▶ front ── peer.proxy.fetch {request, token, range…, visitor} ──▶ home: decides, opens the files
    ▲                 │ ◀───────────────── {head} ─────────────────────────────────── │
-   └── front's header,└──◀── PUT /peer/package/<request>, the body and nothing else ──┘ a new connection, dialled by home
+   └── front's header,└──◀── PUT /peer/proxy/<request>, the body and nothing else ──┘ a new connection, dialled by home
        the bytes
 ```
 

@@ -1,11 +1,11 @@
-#include "protocols/packages/Home.hpp"
+#include "protocols/proxy/Home.hpp"
 
 #include "db/query/peer/Peer.hpp"
 #include "db/query/share/Link.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/http/handler/Handlers.hpp"
 #include "protocols/ws/handler/share/Packages.hpp"
@@ -24,11 +24,11 @@
 #include <optional>
 #include <utility>
 
-namespace vh::protocols::packages::home {
+namespace vh::protocols::proxy::home {
 
 namespace home_detail {
 
-namespace lane = vh::peer::package_lane;
+namespace lane = vh::peer::proxy_lane;
 namespace object = vh::peer::object;
 using json = nlohmann::json;
 
@@ -41,7 +41,7 @@ constexpr std::chrono::seconds kNoProgress{150};
 // The linked server as it is now, when it may hand out packages of this one.
 [[nodiscard]] vh::peer::Record requireFront(const vh::peer::Principal& front) {
     auto row = db::query::peer::Peers::byId(front.peer_id);
-    if (!row || row->revoked() || row->api_only || row->spki_sha256 != front.spki_hex || !row->packages.send) refuseUnavailable();
+    if (!row || row->revoked() || row->api_only || row->spki_sha256 != front.spki_hex || !row->proxy.allowed()) refuseUnavailable();
     return std::move(*row);
 }
 

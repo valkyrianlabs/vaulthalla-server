@@ -13,7 +13,7 @@ import { PeerError } from './parts'
 
 const ownAddress = () => (window.location.protocol === 'https:' ? window.location.origin : '')
 
-// Who hands out whose packages (peer.packages.set). One server has the files, the other an address the recipients reach.
+// Who hands out whose packages (peer.proxy.set). One server has the files, the other an address the recipients reach.
 export default function PackagesDialog({ peer, close }: { peer: LinkedPeer; close: () => void }) {
   const now = peer.packages
   const name = peerLabel(peer)
@@ -22,7 +22,7 @@ export default function PackagesDialog({ peer, close }: { peer: LinkedPeer; clos
   const [typed, setUrl] = useState(now?.serve_url ?? null)
   const url = typed ?? own ?? ownAddress()
   const [sends, setSends] = useState(Boolean(now?.send))
-  const save = useWsMutation('peer.packages.set', {
+  const save = useWsMutation('peer.proxy.set', {
     toPayload: (serve_url: string | null) => ({ peer: String(peer.id), serve_url, send: sends }),
     invalidates: [...PEER_READS, 'package.options', 'package.list', 'package.get'],
     onSuccess: close,

@@ -68,13 +68,23 @@ std::vector<WsModel> shareModels() {
          strArray("blocked_mime_types"),
          strArray("allowed_extensions"),
          strArray("blocked_extensions"),
-         object("via", "", {str("node_id"), str("name"), str("url").nullable().desc("null: it doesn't hand it out at the moment.")})
-             .nullable()
-             .desc("The linked server whose address it has; null: this server's own."),
-         boolean("via_denied").desc("true: its maker may not send files of the vault through a linked server any more, so it doesn't open."),
+         object("through", "ShareThrough"),
          boolean("notify").desc("Whether its maker is told when a download is complete or stays interrupted."),
          object("transfers", "ShareTransfers"),
          shareModelMetadata()}));
+
+    out.push_back(model("ShareThrough",
+        "Where a share link or a package opens, and what is in the way (share::through::Standing, design/sharing/proxy-mirror.md).",
+        {str("node_id").nullable().desc("The linked server that hands it out; null: this one."),
+         str("name").desc("What that server is called."),
+         str("address").nullable().desc("https://host[:port]. null: this server has no public address, so it is whatever its maker uses."),
+         str("problem")
+             .nullable()
+             .oneOf({"unlinked", "update", "off", "asked", "declined", "no_address", "denied", "address_gone", "away"})
+             .desc("null: nothing. away: that server isn't connected right now, and the link opens again as soon as it is. address_gone: "
+                   "the address isn't one of that server's any more. The others as in share.through.options; with them it doesn't open "
+                   "there, and moving it (`through` of share.link.update, package.update) is the way out."),
+         str("message").nullable().desc("The problem in words, for whoever sent it.")}));
 
     out.push_back(model("ShareTransfers",
         "What became of the downloads of a share link or a package, in short (design/sharing/transfers.md). A download that was "

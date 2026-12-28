@@ -26,7 +26,7 @@ const subscribeHash = (onChange: () => void) => {
 const AWAY = 'It can’t be reached at the moment. Your link still works: try again in a little while.'
 
 const isOver = (error: unknown) => isWsError(error) && error.code === 'package_unavailable'
-const isAway = (error: unknown) => isWsError(error, 'disconnected', 'timeout') || (isWsError(error) && error.code === 'package_server_away')
+const isAway = (error: unknown) => isWsError(error, 'disconnected', 'timeout') || (isWsError(error) && error.code === 'proxy_away')
 
 // Who confirmed their address stays let in for as long as the tab is open.
 const remembered = (token: string) => `vh.package.${token}`

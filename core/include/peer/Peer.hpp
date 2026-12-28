@@ -68,16 +68,23 @@ inline bool apiCommand(std::string_view command) {
            command == "peer.identity.rotate" || command == "peer.unlinked" || command == "peer.prices.artifact";
 }
 
-// What this server and a linked one do for each other's packages (design/sharing/linked-delivery.md). Both sides switch it
-// on, each for itself.
-struct PackageDelivery {
-    std::optional<std::string> serve_url{};  // this server hands out that one's, at this address of its own
-    bool send{false};                        // that one may hand out this server's
-    std::optional<std::string> offer_url{};  // where it said it would; none: it doesn't
-
-    // Whether a package of this server can be given an address there.
-    [[nodiscard]] bool usable() const noexcept { return send && offer_url.has_value(); }
+// Proxy Mirror (design/sharing/proxy-mirror.md): which of two linked servers hands out the other's links and gifts at its
+// public address. Each direction takes a yes from both, given by an admin of each. None: nobody answered yet.
+struct ProxySwitches {
+    std::optional<bool> serve{};  // this server hands out that one's links
+    std::optional<bool> allow{};  // that one may hand out this server's
 };
+struct ProxyMirror : ProxySwitches {
+    std::optional<bool> peer_serves{}, peer_allows{};  // the same two of the other server, as it last said
+    std::vector<std::string> addresses{};              // and its public addresses
+
+    [[nodiscard]] bool serving() const noexcept { return serve.value_or(false); }
+    [[nodiscard]] bool allowed() const noexcept { return allow.value_or(false); }
+    // The other one said yes and waits for the answer of an admin here.
+    [[nodiscard]] bool asksToServe() const noexcept { return peer_serves.value_or(false) && !allow; }
+    [[nodiscard]] bool asksForServing() const noexcept { return peer_allows.value_or(false) && !serve; }
+};
+[[nodiscard]] nlohmann::json toJson(const ProxyMirror& proxy);
 
 // One `peer` row.
 struct Record {
@@ -102,7 +109,7 @@ struct Record {
     std::optional<std::string> introduction_address{};
     uint32_t price_pair_permissions{};
     uint32_t price_pair_radius{3};
-    PackageDelivery packages{};
+    ProxyMirror proxy{};
 
     [[nodiscard]] bool revoked() const noexcept { return revoked_at.has_value(); }
     [[nodiscard]] std::string shortId() const { return spki_sha256.substr(0, 16); }

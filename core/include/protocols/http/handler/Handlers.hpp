@@ -17,7 +17,7 @@ namespace vh::protocols::http::handler {
 
 // GET|HEAD /download/package    ?t=<token>: a package (share/Packages.hpp) as one ZIP, or the one file it is. The token is
 //                               the package's public one, or the session of a visitor who confirmed their address. With
-//                               &via=<node id> it is a linked server's, which is asked for it (protocols/packages/Front.hpp).
+//                               &via=<node id> it is a linked server's, which is asked for it (protocols/proxy/Front.hpp).
 // `front`: asked for by the linked server with that node id, for a visitor who came to it.
 [[nodiscard]] model::preview::Response package(request&& req, const std::optional<std::string>& front = std::nullopt);
 

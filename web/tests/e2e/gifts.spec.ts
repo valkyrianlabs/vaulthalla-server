@@ -459,7 +459,7 @@ test('an address is confirmed before anything is shown, once per tab', async ({ 
 test('one of a linked server is asked for by that server’s id', async ({ page }) => {
   let away = true
   const download_path = `/download/package?via=${HOME}&t=${TOKEN}`
-  const sent = await visitor(page, () => (away ? { error: 'away', code: 'package_server_away' } : { data: { status: 'ready', package: forRecipient({ download_path }) } }))
+  const sent = await visitor(page, () => (away ? { error: 'away', code: 'proxy_away' } : { data: { status: 'ready', package: forRecipient({ download_path }) } }))
   await page.goto(`/gift#${TOKEN}.${HOME}`)
   await expect(page.getByText('Your link still works')).toBeVisible()
   away = false

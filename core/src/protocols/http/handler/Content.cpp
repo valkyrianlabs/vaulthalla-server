@@ -8,7 +8,7 @@
 #include "protocols/http/Range.hpp"
 #include "protocols/http/handler/Archive.hpp"
 #include "protocols/http/handler/Common.hpp"
-#include "protocols/packages/Front.hpp"
+#include "protocols/proxy/Front.hpp"
 #include "share/Address.hpp"
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
@@ -281,7 +281,7 @@ constexpr std::string_view kServerBusy =
 
 [[nodiscard]] model::preview::Response tryLater(const request& req, const std::string_view message) {
     auto response = plainText(req, status::service_unavailable, message);
-    std::get<string_response>(response).set(field::retry_after, std::to_string(packages::front::kRetryAfter.count()));
+    std::get<string_response>(response).set(field::retry_after, std::to_string(proxy::front::kRetryAfter.count()));
     return response;
 }
 
@@ -319,16 +319,16 @@ constexpr std::string_view kServerBusy =
 [[nodiscard]] model::preview::Response passedOn(const request& req, const std::string& server, const std::string& token,
                                                 const bool shareLink) {
     const auto text = [&](const field name) { return std::string(req[name]); };
-    packages::front::Answer answer;
+    proxy::front::Answer answer;
     try {
-        answer = packages::front::fetch(server, {.token = token, .share_link = shareLink, .head = req.method() == verb::head, .range = text(field::range),
+        answer = proxy::front::fetch(server, {.token = token, .share_link = shareLink, .head = req.method() == verb::head, .range = text(field::range),
                                                  .if_range = text(field::if_range), .if_match = text(field::if_match),
                                                  .if_none_match = text(field::if_none_match),
                                                  .visitor = {.address = access::visitorAddress(req), .user_agent = text(field::user_agent)}});
-    } catch (const packages::front::Refused& e) {
+    } catch (const proxy::front::Refused& e) {
         log::Registry::http()->debug("[a linked server's link] {}", e.what());
-        if (e.why == packages::front::Trouble::Unavailable) throw access::LinkUnavailable(e.what());
-        return tryLater(req, e.why == packages::front::Trouble::Busy ? kServerBusy : kServerAway);
+        if (e.why == proxy::front::Trouble::Unavailable) throw access::LinkUnavailable(e.what());
+        return tryLater(req, e.why == proxy::front::Trouble::Busy ? kServerBusy : kServerAway);
     }
     const auto& head = answer.head;
     switch (head.status) {

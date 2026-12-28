@@ -5,7 +5,7 @@
 #include "fs/model/Directory.hpp"
 #include "fs/model/File.hpp"
 #include "ops/Error.hpp"
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/RequestErrors.hpp"
 #include "db/query/share/Link.hpp"
@@ -56,10 +56,6 @@ using vh::share::packages::UserPtr;
             {"url_path", std::string(vh::share::kPackagePath) + token + (address.home.empty() ? "" : "." + address.home)}};
 }
 
-[[nodiscard]] json frontJson(const vh::share::packages::Front& front) {
-    return {{"node_id", front.node_id}, {"name", front.name}, {"url", front.url ? json(*front.url) : json(nullptr)}};
-}
-
 [[nodiscard]] std::string idOf(const json& payload) { return payload.at("id").get<std::string>(); }
 
 [[nodiscard]] std::optional<std::string> text(const json& payload, const char* field) {
@@ -82,8 +78,7 @@ using vh::share::packages::UserPtr;
         for (const auto& pick : *it)
             changes.picks->push_back({.entry_id = pick.at("entry_id").get<uint32_t>(), .include = pick.at("include").get<bool>()});
     }
-    if (const auto it = payload.find("via"); it != payload.end())
-        changes.front = it->is_null() ? std::optional<std::string>{} : std::make_optional(it->get<std::string>());
+    changes.place = vh::share::through::placeFrom(payload);
     if (const auto it = payload.find("draft"); it != payload.end() && !it->is_null()) changes.draft = it->get<bool>();
     if (const auto it = payload.find("notify"); it != payload.end() && !it->is_null()) changes.notify = it->get<bool>();
     return changes;
@@ -100,8 +95,7 @@ using vh::share::packages::UserPtr;
     if (details.mine && package->published_at) try {
             link = linkJson(vh::share::packages::token(user, id), vh::share::packages::address(*package));
         } catch (const ops::Refused&) {
-            // The server that hands it out doesn't at the moment, or its sender may not send through it any more: its `via` and
-            // `via_denied` say so.
+            // Its `through` says why.
         }
     return {{"package", Packages::packageJson(details, transfersOf(id))}, {"link", std::move(link)}};
 }
@@ -127,8 +121,7 @@ json Packages::packageJson(const vh::share::packages::Overview& overview, const 
         {"state", vh::share::to_string(package.state(std::time(nullptr)))},
         {"until", packages_detail::timeJson(link.expires_at)},
         {"emails", package.emails},
-        {"via", overview.via ? packages_detail::frontJson(*overview.via) : json(nullptr)},
-        {"via_denied", overview.via_denied},
+        {"through", vh::share::through::toJson(overview.through)},
         {"items", overview.mine ? packages_detail::itemsJson(overview.items) : json::array()},
         {"files", files},
         {"size_bytes", bytes},
@@ -148,17 +141,9 @@ json Packages::packageJson(const vh::share::packages::Overview& overview, const 
 }
 
 json Packages::options(const json&, const std::shared_ptr<Session>& session) {
-    const auto& user = packages_detail::userOf(session);
+    (void)packages_detail::userOf(session);
     const auto email = vh::share::packages::emailOption();
-    auto servers = json::array();
-    for (const auto& front : vh::share::packages::fronts()) {
-        servers.push_back(packages_detail::frontJson(front));
-        servers.back()["share_links"] = front.share_links;
-    }
-    return {{"email", {{"available", email.available}, {"reason", email.available ? json(nullptr) : json(email.reason)}}},
-            {"origin", vh::share::address::own()},
-            {"server_vaults", servers.empty() ? json::array() : json(vh::share::packages::vaultsThroughFronts(user))},
-            {"servers", std::move(servers)}};
+    return {{"email", {{"available", email.available}, {"reason", email.available ? json(nullptr) : json(email.reason)}}}};
 }
 
 json Packages::list(const json&, const std::shared_ptr<Session>& session) {
@@ -270,7 +255,7 @@ namespace packages_handler_detail {
     if (!session) throw std::runtime_error("A package's page needs a websocket session");
     const auto some = [](const std::string& value) { return value.empty() ? std::nullopt : std::make_optional(value); };
     const auto kind = payload.is_object() ? text(payload, "kind") : std::nullopt;
-    if (kind && *kind != peer::package_lane::kShareLink) throw ops::Invalid("kind is not valid");
+    if (kind && *kind != peer::proxy_lane::kShareLink) throw ops::Invalid("kind is not valid");
     return {.address = some(session->recordedClientAddress()), .userAgent = some(session->userAgent), .shareLink = kind.has_value()};
 }
 

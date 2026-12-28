@@ -352,9 +352,9 @@ std::vector<WsModel> adminSettingsModels() {
         "sharing.*: the share-link switches (Config.cpp to_json(SharingConfig)). enabled gates every link; "
         "enable_anonymous gates access_mode public, enable_email_validated access_mode email_validated.",
         {boolean("enabled"), boolean("enable_anonymous"), boolean("enable_email_validated"),
-         str("public_url").nullable().opt().desc("https://host[:port] where other people reach this server: the address of its links. "
-                                                 "null: links have the address their maker uses. Absent from older clients' settings "
-                                                 "updates: unchanged.")}));
+         strArray("public_urls").opt().desc("https://host[:port] where other people reach this server, at most 16: the addresses its links "
+                                           "can have, the first one unless their maker picks another. Empty: links have the address their "
+                                           "maker uses. Absent from older clients' settings updates: unchanged.")}));
     out.push_back(model("VaultsConfig",
         "vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are "
         "config duration strings (\"30s\", \"5m\", \"12h\", \"90d\", \"2w\").",

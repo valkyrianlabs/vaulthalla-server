@@ -1,4 +1,4 @@
-#include "peer/PackageLane.hpp"
+#include "peer/ProxyLane.hpp"
 
 #include <nlohmann/json.hpp>
 #include <sodium.h>
@@ -9,7 +9,7 @@
 #include <charconv>
 #include <limits>
 
-namespace vh::peer::package_lane {
+namespace vh::peer::proxy_lane {
 
 namespace lane_detail {
 
