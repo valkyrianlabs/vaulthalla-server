@@ -115,13 +115,15 @@ export const useShareActions = (onUrl: (made: NewUrl) => void) => {
   return { rotate, revoke }
 }
 
+const count = (n: number, what: string) => `${formatInt(n)} ${what}${n === 1 ? '' : 's'}`
+
 const usesOf = (share: ShareLink) => {
   const downloads = share.download_count ?? 0
   return [
-    `${formatInt(share.access_count ?? 0)} opens`,
-    share.link_type === 'upload' ? `${formatInt(share.upload_count ?? 0)} uploads`
+    count(share.access_count ?? 0, 'open'),
+    share.link_type === 'upload' ? count(share.upload_count ?? 0, 'upload')
     : share.max_downloads ? `${formatInt(downloads)} of ${formatInt(share.max_downloads)} downloads`
-    : `${formatInt(downloads)} downloads`,
+    : count(downloads, 'download'),
   ].join(' · ')
 }
 
