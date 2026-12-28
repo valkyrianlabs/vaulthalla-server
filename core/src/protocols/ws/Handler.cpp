@@ -49,6 +49,7 @@
 #include "protocols/ws/handler/share/Packages.hpp"
 #include "protocols/ws/handler/share/Preview.hpp"
 #include "protocols/ws/handler/share/Sessions.hpp"
+#include "protocols/ws/handler/share/Transfers.hpp"
 #include "protocols/ws/handler/share/Upload.hpp"
 #include "protocols/ws/handler/lockbox/Lockboxes.hpp"
 #include "protocols/ws/handler/lockbox/Public.hpp"
@@ -686,6 +687,8 @@ void Handler::registerShareManagementHandlers(const std::shared_ptr<Router>& r) 
     r->registerPayload("share.link.revoke", &handler::share::Links::revoke);
     r->registerPayload("share.link.rotate_token", &handler::share::Links::rotateToken);
     r->registerHandler("share.address.check", &handler::PeerPackages::checkAddress);
+    r->registerPayload("share.transfer.list", &handler::share::Transfers::list);
+    r->registerPayload("share.transfer.notices", &handler::share::Transfers::notices);
 }
 
 void Handler::registerPackageHandlers(const std::shared_ptr<Router>& r) {

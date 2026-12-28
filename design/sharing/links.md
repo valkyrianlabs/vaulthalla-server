@@ -59,6 +59,10 @@ so the command can't be used to reach anything else.
 It is honest about what it can't see. A server in a home network often can't reach its own public address (the router doesn't turn the
 connection around), or reaches it at a private one. Both are said as such (`no_answer`, `opens_inside`) and not as a failure.
 
+## Whether it arrived
+
+Every download through a link or a gift is on record, with how much of it was sent: [`transfers.md`](transfers.md).
+
 ## The people it lists
 
 `share_validated_recipient.email` holds the address (migration 217), so that a link's sender can see and change its list. Gifts have

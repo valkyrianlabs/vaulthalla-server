@@ -734,7 +734,7 @@ std::function<bool()> shareDownloadGuard(const Target& target, const std::string
 }
 
 bool recordShareAccess(const Target& target, const std::string_view eventType, const bool countsAsDownload,
-                       const std::optional<uint64_t> bytes, const bool continues) {
+                       const std::optional<uint64_t> bytes, const bool continues, const std::function<bool()>& onRecord) {
     if (!target.share || !target.share->principal || !target.share->manager || !target.entry) return true;
     const auto& principal = *target.share->principal;
     const auto key = shareAccessKey(target, eventType);
@@ -760,14 +760,15 @@ bool recordShareAccess(const Target& target, const std::string_view eventType, c
         return pending.wait_for(std::chrono::seconds(30)) == std::future_status::ready && pending.get();
     }
 
-    bool allowed = true;
+    bool allowed = true, known = false;
     try {
-        if (countsAsDownload) allowed = target.share->manager->consumeDownload(principal);
+        known = continues && onRecord && onRecord();
+        if (countsAsDownload && !known) allowed = target.share->manager->consumeDownload(principal);
     } catch (const std::exception& e) {
         log::Registry::http()->warn("[HttpAccess] Share download accounting failed (refusing): {}", e.what());
         allowed = false;
     }
-    if (allowed) {
+    if (allowed && !known) {
         try {
             target.share->manager->appendAccessAuditEvent(principal, {
                 .event_type = std::string(eventType),

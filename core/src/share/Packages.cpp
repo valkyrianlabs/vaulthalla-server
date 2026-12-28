@@ -308,6 +308,7 @@ Effect apply(Package& package, const Changes& changes, const std::time_t now) {
     if (changes.recipient) package.recipient = plainText(*changes.recipient, "The recipient", 160);
     if (changes.sender) package.sender = plainText(*changes.sender, "The sender", 160);
     if (changes.message) package.message = plainText(*changes.message, "The message", 2000, true);
+    if (changes.notify) link.notify = *changes.notify;
     if (changes.until) {
         if (*changes.until && **changes.until <= now) throw ops::Invalid("Pick a time that is still to come");
         link.expires_at = *changes.until;
@@ -478,7 +479,7 @@ PackagePtr update(const UserPtr& user, const std::string& id, const Changes& cha
     auto package = packages_detail::requirePackage(user, id);
     auto& link = *package->link;
     if (changes.name || changes.recipient || changes.sender || changes.message || changes.emails || changes.picks || changes.front ||
-        changes.draft)
+        changes.draft || changes.notify)
         packages_detail::requireSender(user, *package);
     const auto engine = packages_detail::engineOf(link.vault_id);
     const bool mine = link.created_by == user->id;

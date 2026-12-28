@@ -72,7 +72,49 @@ std::vector<WsModel> shareModels() {
              .nullable()
              .desc("The linked server whose address it has; null: this server's own."),
          boolean("via_denied").desc("true: its maker may not send files of the vault through a linked server any more, so it doesn't open."),
+         boolean("notify").desc("Whether its maker is told when a download is complete or stays interrupted."),
+         object("transfers", "ShareTransfers"),
          shareModelMetadata()}));
+
+    out.push_back(model("ShareTransfers",
+        "What became of the downloads of a share link or a package, in short (design/sharing/transfers.md). A download that was "
+        "interrupted and went on is one.",
+        {uinteger("running"),
+         uinteger("interrupted"),
+         uinteger("complete"),
+         object("latest", "ShareTransfer").nullable().desc("One that runs now, else the one that moved last; null: nobody downloaded it "
+                                                           "since the server keeps this record (1.44).")}));
+
+    out.push_back(model("ShareTransfer",
+        "One download through a share link or a package, over however many connections and visits it takes.",
+        {uinteger("id"),
+         str("share_id"),
+         str("name").desc("What it is called where it arrives."),
+         str("email").nullable().desc("The address they confirmed; null: a link that anybody may open."),
+         str("user_agent").nullable(),
+         uinteger("size_bytes"),
+         uinteger("sent_bytes").desc("How much of it was sent. What was sent twice counts once."),
+         uinteger("speed").nullable().desc("Bytes a second; null unless it runs."),
+         str("state").oneOf({"running", "interrupted", "complete"}).desc(
+             "complete: every byte was sent. interrupted: it stopped, and may still go on where it did."),
+         str("reason").nullable().oneOf({"left", "stalled", "link_closed", "server_stopped", "unreadable"}).desc(
+             "Why it is interrupted. left: the other end closed the connection, or it broke off. stalled: nothing was taken for too "
+             "long. link_closed: the link was paused, ended or changed. unreadable: a file couldn't be read."),
+         uinteger("resumes").desc("How often it went on after an interruption."),
+         integer("started_at").desc("Epoch seconds, as all times here."),
+         integer("moved_at").desc("When the last byte went out."),
+         integer("ended_at").nullable().desc("When it was complete, or stopped.")}));
+
+    out.push_back(model("ShareTransferNotice",
+        "What whoever made a link is told about a download of it.",
+        {uinteger("id").desc("The download's; it can be told about twice, interrupted and then complete."),
+         str("kind").oneOf({"complete", "interrupted"}),
+         integer("at").desc("When they were told, epoch seconds."),
+         str("share_id"),
+         str("share_name").desc("The link's or package's name; may be empty."),
+         boolean("package"),
+         uinteger("vault_id"),
+         object("transfer", "ShareTransfer")}));
 
     out.push_back(model("SharePublicLink",
         "A share link's public view, what a share session sees: share::Link::toPublicJson() (core/src/share/Link.cpp) "

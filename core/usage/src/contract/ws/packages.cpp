@@ -62,6 +62,7 @@ std::vector<WsField> packageFields(const bool creating) {
         "Who may open it, with a one-time code sent to them; none: whoever has the link. At most 50."));
     out.push_back(str("via").opt().nullable().desc("The node id of the linked server that hands it out (package.options servers): its "
                                                    "link then has that server's address. null: this server does."));
+    out.push_back(boolean("notify").opt().desc("Whether you are told when a download is complete, or stays interrupted for half an hour. Default true."));
     out.push_back(boolean("draft").opt().desc(
         creating ? "true: keep it to work on; its link doesn't work yet. Default true."
                  : "false: from now on its link works. A package that was sent stays sent."));

@@ -146,6 +146,11 @@
       "since": "1.44.0"
     },
     {
+      "description": "What became of downloads through share links and packages (design/sharing/transfers.md): share.transfer.list, share.transfer.notices with the unsolicited share.transfer.noticed event, `transfers` and `notify` of ShareLink and Package.",
+      "name": "share.transfers",
+      "since": "1.44.0"
+    },
+    {
       "description": "A vault and its bucket follow each other (.claude/context/bucket-rule.md): the conflict policy auto, RemoteSyncPolicy.list_every_seconds, sync.bucket.get, sync.bucket.resend and SyncRemoteParity.bucket_changes.",
       "name": "sync.bucket_rule",
       "since": "1.44.0"
@@ -11580,6 +11585,22 @@
           "types": [
             "boolean"
           ]
+        },
+        {
+          "description": "Whether its sender is told when a download is complete or stays interrupted.",
+          "name": "notify",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "model": "ShareTransfers",
+          "name": "transfers",
+          "required": true,
+          "types": [
+            "object"
+          ]
         }
       ],
       "name": "Package"
@@ -19765,6 +19786,22 @@
           ]
         },
         {
+          "description": "Whether its maker is told when a download is complete or stays interrupted.",
+          "name": "notify",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "model": "ShareTransfers",
+          "name": "transfers",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        },
+        {
           "description": "The link's free-form JSON metadata (the creator's; {} when none or unparsable).",
           "name": "metadata",
           "required": true,
@@ -19871,6 +19908,254 @@
         }
       ],
       "name": "SharePublicLink"
+    },
+    {
+      "description": "One download through a share link or a package, over however many connections and visits it takes.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "share_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What it is called where it arrives.",
+          "name": "name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The address they confirmed; null: a link that anybody may open.",
+          "name": "email",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "user_agent",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "size_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "How much of it was sent. What was sent twice counts once.",
+          "minimum": 0,
+          "name": "sent_bytes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Bytes a second; null unless it runs.",
+          "minimum": 0,
+          "name": "speed",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "complete: every byte was sent. interrupted: it stopped, and may still go on where it did.",
+          "enum": [
+            "running",
+            "interrupted",
+            "complete"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Why it is interrupted. left: the other end closed the connection, or it broke off. stalled: nothing was taken for too long. link_closed: the link was paused, ended or changed. unreadable: a file couldn't be read.",
+          "enum": [
+            "left",
+            "stalled",
+            "link_closed",
+            "server_stopped",
+            "unreadable"
+          ],
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "How often it went on after an interruption.",
+          "minimum": 0,
+          "name": "resumes",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Epoch seconds, as all times here.",
+          "name": "started_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "When the last byte went out.",
+          "name": "moved_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "When it was complete, or stopped.",
+          "name": "ended_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "name": "ShareTransfer"
+    },
+    {
+      "description": "What whoever made a link is told about a download of it.",
+      "fields": [
+        {
+          "description": "The download's; it can be told about twice, interrupted and then complete.",
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "enum": [
+            "complete",
+            "interrupted"
+          ],
+          "name": "kind",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "When they were told, epoch seconds.",
+          "name": "at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "share_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The link's or package's name; may be empty.",
+          "name": "share_name",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "package",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "model": "ShareTransfer",
+          "name": "transfer",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "ShareTransferNotice"
+    },
+    {
+      "description": "What became of the downloads of a share link or a package, in short (design/sharing/transfers.md). A download that was interrupted and went on is one.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "running",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "interrupted",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "complete",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "One that runs now, else the one that moved last; null: nobody downloaded it since the server keeps this record (1.44).",
+          "model": "ShareTransfer",
+          "name": "latest",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "name": "ShareTransfers"
     },
     {
       "description": "The file a finished share upload created, as the share sees it: protocols::ws::handler::share::Upload::uploadedFileJson.",
@@ -35780,7 +36065,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "ec4f9689b49d24a448253dced6b60b90a1f8eb072354b9de0c8dc61c51258382",
+  "models_hash": "d76a6c205cc85be67df5676fb9395492784f545637e71e2256fa5144ae4080d5",
   "protocol": {
     "min": 1,
     "version": 1
@@ -71257,6 +71542,14 @@
           ]
         },
         {
+          "description": "Whether you are told when a download is complete, or stays interrupted for half an hour. Default true.",
+          "name": "notify",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
           "description": "true: keep it to work on; its link doesn't work yet. Default true.",
           "name": "draft",
           "required": false,
@@ -72493,6 +72786,14 @@
           "types": [
             "string",
             "null"
+          ]
+        },
+        {
+          "description": "Whether you are told when a download is complete, or stays interrupted for half an hour. Default true.",
+          "name": "notify",
+          "required": false,
+          "types": [
+            "boolean"
           ]
         },
         {
@@ -97257,6 +97558,14 @@
           ]
         },
         {
+          "description": "Whether you are told when a download is complete, or stays interrupted for half an hour. Default true.",
+          "name": "notify",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
           "description": "The vault role every share session gets.",
           "fields": [
             {
@@ -98287,6 +98596,14 @@
           ]
         },
         {
+          "description": "Whether you are told when a download is complete, or stays interrupted for half an hour. Default true.",
+          "name": "notify",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
           "description": "The vault role every share session gets.",
           "fields": [
             {
@@ -98849,6 +99166,142 @@
           "required": true,
           "types": [
             "string"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "share.transfer.list",
+      "confirmations": [],
+      "description": "The downloads of a share link or a package: those that run, then the latest first. For whoever may see the link.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The link's id, or the package's.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "share",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "name": "share_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "At most 500. Default 100. The server keeps the latest 500 of a link.",
+          "minimum": 0,
+          "name": "limit",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "not_found",
+        "invalid",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "not_found",
+        "invalid",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "ShareTransfer",
+          "name": "transfers",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "name": "notify",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
+      "command": "share.transfer.notices",
+      "confirmations": [],
+      "description": "What you were told about downloads of your own links and packages since a point in time, oldest first: that one is complete, or has been interrupted for half an hour. A session that is signed in when it happens gets the unsolicited frame {\"command\": \"share.transfer.noticed\", \"data\": {\"notice\": ShareTransferNotice}} (no requestId). Links whose `notify` is off say nothing, and no link more than 20 times a day.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Epoch seconds: the `now` of the last answer.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "0"
+            ]
+          },
+          "name": "since",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "At most 500. Default 100.",
+          "minimum": 0,
+          "name": "limit",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "ShareTransferNotice",
+          "name": "notices",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "name": "now",
+          "required": true,
+          "types": [
+            "integer"
           ]
         }
       ],
@@ -112881,5 +113334,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "f68e84afdf61629b84f1c86c178223cee4f8d8ed356620c46f3b2aaf514bf8d8"
+  "ws_hash": "ed5b6b1029aa739064b118844d78346739a1ecbfb4b67ffcebdec801558bae19"
 }

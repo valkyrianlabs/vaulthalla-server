@@ -25,6 +25,7 @@ import { STATE, toPackage, type PackageInfo } from '@/features/packages/model'
 import { Since, sinceText, tells } from '@/features/packages/Since'
 import { countFiles } from '@/features/packages/selection'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
+import { TransferLine } from '@/features/transfers/TransferLine'
 import { packageAction, packageUrl, repack, replaceLink, usePackage, usePackageLink, usePackages } from '@/features/packages/api'
 
 type Shown = 'all' | 'live' | 'over'
@@ -145,8 +146,9 @@ export const PackagesPage = () => {
                   sortValue: p => p.downloads,
                   className: 'tabular',
                   cell: p => (
-                    <span className="text-fg-muted" title={`Opened ${formatInt(p.opens)} times`}>
+                    <span className="block max-w-64 text-fg-muted" title={`Opened ${formatInt(p.opens)} times`}>
                       {p.state === 'draft' ? '' : p.downloads ? formatInt(p.downloads) : <span className="text-fg-subtle">Not yet</span>}
+                      <TransferLine id={p.id} name={p.name} transfers={p.transfers} />
                     </span>
                   ),
                 },
@@ -290,6 +292,7 @@ const Details = ({ pack: p, onEdit }: { pack: PackageInfo; onEdit: () => void })
             ...(p.via ? [['Link opens at', p.via.url ? `${p.via.name} (${new URL(p.via.url).host})` : p.via.name] as [React.ReactNode, React.ReactNode]] : []),
             ...(p.mine ? [] : [['Sent by', p.owner] as [React.ReactNode, React.ReactNode]]),
             ['Downloads', p.downloads ? `${formatInt(p.downloads)}, last ${formatRelative(p.lastDownload)}` : `None yet${p.opens ? `, opened ${formatInt(p.opens)} times` : ''}`],
+            ...(p.transfers.latest ? [['Latest download', <TransferLine key="t" id={p.id} name={p.name} transfers={p.transfers} />] as [React.ReactNode, React.ReactNode]] : []),
           ]}
         />
         {p.mine ? <ContentsList pack={p} /> : null}

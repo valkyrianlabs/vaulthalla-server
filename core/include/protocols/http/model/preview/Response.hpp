@@ -13,6 +13,21 @@ namespace vh::protocols::http::model::preview {
 
 namespace http = boost::beast::http;
 
+// How a body ended.
+struct StreamEnd {
+    enum class Why {
+        Sent,      // all of it went out
+        Left,      // the client closed the connection, or it broke off
+        Stalled,   // the client took nothing for too long
+        Refused,   // mayContinue said no
+        Stopping,  // this server stops
+        Failed,    // the content couldn't be read
+    };
+    uint64_t sent{};
+    Why why{Why::Sent};
+    [[nodiscard]] bool complete() const { return why == Why::Sent; }
+};
+
 // A body produced incrementally from a PlaintextReader: the session writes the header, then pulls bounded
 // chunks (TCP backpressure via blocking writes with timeouts) and stops at the first write error, so a client
 // that goes away stops the read/decrypt work. Content-Length must already be set to `length`.
@@ -21,8 +36,10 @@ struct StreamResponse : http::response_header<> {
     uint64_t offset{};
     uint64_t length{};
     bool headOnly{false};
-    // Called once when the response ends: bytes of body sent and whether all `length` bytes went out.
-    std::function<void(uint64_t sent, bool complete)> onFinish;
+    // Called once when the response ends: bytes of body sent, and why it ended.
+    std::function<void(const StreamEnd& end)> onFinish;
+    // Called after every chunk with what went out so far (so it must be cheap).
+    std::function<void(uint64_t sent)> onSent;
     // Asked before every chunk (so it must be cheap): false ends the response where it is, and the client sees a failed
     // download. Unset: nothing can end it.
     std::function<bool()> mayContinue;

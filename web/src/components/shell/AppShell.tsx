@@ -207,7 +207,11 @@ const PaletteMount = () => {
 
 const SyncMount = () => (useHelloCapability('sync.progress') ? <NavSync /> : null)
 
+// Says what became of downloads of this account's links and gifts.
+const TransferNotices = dynamic(() => import('@/features/transfers/TransferNotices').then(m => m.TransferNotices), { ssr: false })
+
 const OutsideMount = () => (useHelloCapability('sync.outside') ? <OutsideWatch /> : null)
+const TransfersMount = () => (useHelloCapability('share.transfers') ? <TransferNotices /> : null)
 
 export const AppShell = ({ children }: { children: React.ReactNode }) => (
   <div className="flex min-h-dvh">
@@ -225,6 +229,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => (
     </div>
     <PaletteMount />
     <SyncMount />
+    <TransfersMount />
     <StepUpMount />
   </div>
 )

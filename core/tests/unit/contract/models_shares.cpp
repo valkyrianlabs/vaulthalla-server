@@ -13,8 +13,32 @@
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
+#include "share/Transfers.hpp"
+#include "protocols/ws/handler/share/Transfers.hpp"
 
 namespace vh::test_contract_models_shares {
+
+// One download with every optional member set: it stopped, and runs again.
+share::Transfer fullTransfer() {
+    share::Transfer t;
+    t.id = 7;
+    t.share_id = "0b9c6a40-5d3e-4a39-9a43-6f1e7f2c1d11";
+    t.email = "alex@example.com";
+    t.user_agent = "Example/1.0";
+    t.name = "Quarterly.zip";
+    t.size = 1000;
+    t.sent.add(0, 400);
+    t.speed = 50;
+    t.reason = share::Transfer::Reason::Left;
+    t.resumes = 1;
+    t.started_at = t.moved_at = 1762000000;
+    t.ended_at = 1762000100;
+    t.link_name = "Quarterly";
+    t.vault_id = 4;
+    t.notice = share::Transfer::State::Complete;
+    t.noticed_at = 1762000100;
+    return t;
+}
 
 // A link with every optional member set.
 share::Link fullShareLink() {
@@ -83,8 +107,14 @@ void checkShareModels(Checker& c) {
     const auto full = links::fullShareLink();
     const auto bare = links::bareShareLink();
     const share::packages::Front front{.node_id = "a-node", .name = "front", .url = "https://files.example.com"};
-    c.check(Links::managementJson(full, &front, true), "ShareLink", "share.link.get (every optional member set)");
-    c.check(Links::managementJson(bare), "ShareLink", "share.link.get (defaults)");
+    const auto download = links::fullTransfer();
+    c.check(Links::managementJson(full, {.running = 1, .latest = download}, &front, true), "ShareLink",
+            "share.link.get (every optional member set)");
+    c.check(Links::managementJson(bare, {}), "ShareLink", "share.link.get (defaults)");
+    c.check(share::transfers::toJson({.running = 1, .latest = download}), "ShareTransfers", "share.link.get transfers");
+    c.check(download.toJson(), "ShareTransfer", "share.transfer.list");
+    c.check(share::Transfer{}.toJson(), "ShareTransfer", "share.transfer.list (defaults)");
+    c.check(protocols::ws::handler::share::Transfers::noticeJson(download), "ShareTransferNotice", "share.transfer.notices");
     c.check(Sessions::publicLinkJson(full, 17u), "SharePublicLink", "share.session.open (ready)");
     c.check(Sessions::publicLinkJson(bare, std::nullopt), "SharePublicLink", "share.session.open (email_required)");
 

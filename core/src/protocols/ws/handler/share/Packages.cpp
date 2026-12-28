@@ -85,7 +85,12 @@ using vh::share::packages::UserPtr;
     if (const auto it = payload.find("via"); it != payload.end())
         changes.front = it->is_null() ? std::optional<std::string>{} : std::make_optional(it->get<std::string>());
     if (const auto it = payload.find("draft"); it != payload.end() && !it->is_null()) changes.draft = it->get<bool>();
+    if (const auto it = payload.find("notify"); it != payload.end() && !it->is_null()) changes.notify = it->get<bool>();
     return changes;
+}
+
+[[nodiscard]] vh::share::transfers::Summary transfersOf(const std::string& id) {
+    return vh::share::transfers::Tracker::instance()->summaries({id})[id];
 }
 
 [[nodiscard]] json saved(const UserPtr& user, const PackagePtr& package) {
@@ -98,13 +103,13 @@ using vh::share::packages::UserPtr;
             // The server that hands it out doesn't at the moment, or its sender may not send through it any more: its `via` and
             // `via_denied` say so.
         }
-    return {{"package", Packages::packageJson(details)}, {"link", std::move(link)}};
+    return {{"package", Packages::packageJson(details, transfersOf(id))}, {"link", std::move(link)}};
 }
 
 }
 namespace packages_detail = packages_handler_detail;
 
-json Packages::packageJson(const vh::share::packages::Overview& overview) {
+json Packages::packageJson(const vh::share::packages::Overview& overview, const vh::share::transfers::Summary& transfers) {
     const auto& package = *overview.package;
     const auto& link = *package.link;
     uint64_t files = 0, bytes = 0;
@@ -136,7 +141,9 @@ json Packages::packageJson(const vh::share::packages::Overview& overview) {
         {"created_at", packages_detail::timeJson(link.created_at)},
         {"packed_at", packages_detail::timeJson(package.packed_at)},
         {"owner", overview.owner},
-        {"mine", overview.mine}
+        {"mine", overview.mine},
+        {"notify", link.notify},
+        {"transfers", vh::share::transfers::toJson(transfers)}
     };
 }
 
@@ -156,8 +163,11 @@ json Packages::options(const json&, const std::shared_ptr<Session>& session) {
 
 json Packages::list(const json&, const std::shared_ptr<Session>& session) {
     auto out = json::array();
-    for (const auto& overview : vh::share::packages::list(packages_detail::userOf(session)))
-        out.push_back(packageJson(overview));
+    const auto packages = vh::share::packages::list(packages_detail::userOf(session));
+    std::vector<std::string> ids;
+    for (const auto& overview : packages) ids.push_back(overview.package->link->id);
+    auto transfers = vh::share::transfers::Tracker::instance()->summaries(ids);
+    for (const auto& overview : packages) out.push_back(packageJson(overview, transfers[overview.package->link->id]));
     return {{"packages", std::move(out)}};
 }
 
@@ -176,7 +186,7 @@ json Packages::get(const json& payload, const std::shared_ptr<Session>& session)
     auto moved = json::array();
     for (const auto& one : details.moved_paths)
         if (moved.size() < kNamed) moved.push_back({{"path", one.path}, {"to", one.to}});
-    return {{"package", packageJson(details)}, {"picks", std::move(picks)}, {"missing_paths", named(details.missing_paths)},
+    return {{"package", packageJson(details, packages_detail::transfersOf(details.package->link->id))}, {"picks", std::move(picks)}, {"missing_paths", named(details.missing_paths)},
             {"changed_paths", named(details.changed_paths)}, {"moved_paths", std::move(moved)},
             {"added", details.added_paths.size()}, {"added_paths", named(details.added_paths)}};
 } catch (...) {

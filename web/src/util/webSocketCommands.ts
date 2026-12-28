@@ -1008,6 +1008,8 @@ export interface WebSocketCommandMap {
 
   // Packages (design/sharing/packages.md; features/packages). The public three are the recipient's page, on `/ws/share`.
   'share.address.check': WsContract['share.address.check']
+  'share.transfer.list': WsContract['share.transfer.list']
+  'share.transfer.notices': WsContract['share.transfer.notices']
   'package.options': WsContract['package.options']
   'package.list': WsContract['package.list']
   'package.get': WsContract['package.get']

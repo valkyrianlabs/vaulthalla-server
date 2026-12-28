@@ -1,4 +1,5 @@
 import type { IPreviewPlan } from '@/models/file'
+import type { WsModels } from '@/util/generated/wsContract'
 
 export type ShareTargetType = 'file' | 'directory'
 export type ShareLinkType = 'download' | 'upload' | 'access'
@@ -81,6 +82,9 @@ export interface ShareLink {
   via?: { node_id: string; name: string; url: string | null } | null
   // Its maker may not send files that way any more, so it doesn't open.
   via_denied?: boolean
+  // Whether its maker is told what became of downloads, and what did.
+  notify?: boolean
+  transfers?: WsModels['ShareTransfers']
 }
 
 export interface PublicShare {
@@ -123,6 +127,7 @@ export interface ShareLinkCreatePayload {
   recipient_role_assignments?: ShareRecipientRoleAssignmentPayload[]
   // The linked server it opens at, by node id; null: this one.
   via?: string | null
+  notify?: boolean
 }
 
 export type ShareLinkUpdatePayload = Partial<Omit<ShareLinkCreatePayload, 'vault_id' | 'root_entry_id' | 'root_path' | 'target_type'>> & {

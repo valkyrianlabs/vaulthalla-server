@@ -275,11 +275,12 @@ model::preview::Response serve(const request& req, ServeSpec spec) {
     res.headOnly = head;
 
     if (!head) {
-        if (spec.admit && !spec.admit(offset == 0))
+        if (spec.admit && !spec.admit(offset))
             return jsonError(req, status::forbidden, "max_downloads_reached", "This link's download limit was reached");
         if (length > 0) {
             res.reader = spec.openRange ? spec.openRange(offset, length) : spec.open ? spec.open() : nullptr;
             if (!res.reader) throw std::runtime_error("No content reader");
+            if (spec.follow) spec.follow(res);
         }
     }
     return res;

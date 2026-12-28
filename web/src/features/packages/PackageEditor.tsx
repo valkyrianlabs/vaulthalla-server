@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation'
 import { formatDate } from '@/lib/format'
 import { useSession } from '@/lib/session'
 import { Button } from '@/components/ui/Button'
+import { Checkbox } from '@/components/ui/Choice'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
@@ -86,6 +87,7 @@ export const PackageEditor = ({
   })
   const [audience, setAudience] = useState<Audience>({ named: Boolean(pack?.emails.length), emails: pack?.emails ?? [] })
   const at = useOpensAt({ vaultId: vault.id, current: pack && pack.via, denied: pack?.viaDenied })
+  const [tellMe, setTellMe] = useState(pack?.notify ?? true)
   const set = <K extends keyof typeof form>(key: K, value: (typeof form)[K]) => setForm(f => ({ ...f, [key]: value }))
   const [busy, setBusy] = useState<'draft' | 'send' | null>(null)
   const [error, setError] = useState<unknown>(null)
@@ -131,6 +133,7 @@ export const PackageEditor = ({
         message,
         emails,
         via: at.via || null,
+        notify: tellMe,
         // An end that was passed already is left alone: only a new one is checked.
         ...(form.lifetime === KEEP ? {} : { until }),
         ...(sent ? {} : { draft }),
@@ -249,6 +252,9 @@ export const PackageEditor = ({
                 ) : null}
               </div>
               <OpensAt id="package-via" at={at} />
+              <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">
+                <Checkbox checked={tellMe} onCheckedChange={setTellMe} /> Tell me when it was downloaded, or when a download stops halfway
+              </label>
               <InlineError error={error} />
             </div>
             <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 py-3.5">

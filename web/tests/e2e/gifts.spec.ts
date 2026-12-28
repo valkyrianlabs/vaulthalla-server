@@ -23,7 +23,8 @@ const VAULT = { id: 4, name: 'Family', slug: 'family', type: 'local', is_active:
 const pack = (over: Record<string, unknown> = {}) => ({
   id: '5a1f3c62-8f4b-4b1d-9f27-0c6f2b7a9d10', vault_id: 4, name: 'Films from the old tapes', recipient: 'Alex', sender: 'Cooper', message: 'Enjoy!', state: 'active',
   until: '2099-01-31T12:00:00Z', emails: [], items: [{ name: 'Films', type: 'directory', files: 2, size_bytes: 118 * GB }], files: 2, size_bytes: 118 * GB, missing: 0, changed: 0, moved: 0, opens: 3, downloads: 1,
-  last_download_at: '2026-12-01T12:00:00Z', created_at: '2026-11-01T12:00:00Z', packed_at: '2026-11-01T12:00:00Z', via: null, via_denied: false, owner: 'e2e-user', mine: true, ...over,
+  last_download_at: '2026-12-01T12:00:00Z', created_at: '2026-11-01T12:00:00Z', packed_at: '2026-11-01T12:00:00Z', via: null, via_denied: false, owner: 'e2e-user', mine: true,
+  notify: true, transfers: { running: 0, interrupted: 0, complete: 0, latest: null }, ...over,
 })
 
 // The answer of package.get.

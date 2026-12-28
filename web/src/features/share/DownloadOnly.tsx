@@ -9,6 +9,7 @@ import type { FsSource } from '@/features/files/source'
 import { startDownload, useTransfers } from '@/features/files/transfers'
 import { rootDownload, sessionlessUrl } from '@/features/share/recipient'
 import { useShareSession } from '@/features/share/shareSession'
+import { DownloadHelp } from '@/features/transfers/DownloadHelp'
 import type { PublicShare } from '@/models/linkShare'
 
 // The whole page of a download link: what it is and one button. Nothing here lists a folder or previews a file. Whoever
@@ -78,6 +79,7 @@ export const DownloadOnly = ({ source, share, token }: { source: FsSource; share
         <DownloadIcon aria-hidden /> {started ? 'Download again' : 'Download'}
       </Button>
       {saving ? <p className="mt-3 text-xs text-fg-subtle">Your browser is saving it. If it stops, continue it from your browser’s downloads.</p> : null}
+      {described ? <DownloadHelp href={() => from.downloadUrl()} zip={isDir} /> : null}
     </article>
   )
 }

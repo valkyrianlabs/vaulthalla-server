@@ -29,6 +29,7 @@ struct Changes {
     std::optional<std::vector<PackagePick>> picks{};    // packs again, with what the picked folders hold now
     std::optional<std::optional<std::string>> front{};  // the linked server that hands it out, by node id; null: this one
     std::optional<bool> draft{};                        // false: from now on its link works; a sent one stays sent
+    std::optional<bool> notify{};                       // whether its sender is told what became of downloads
 };
 
 // A linked server that can hand out this one's packages (design/sharing/linked-delivery.md).

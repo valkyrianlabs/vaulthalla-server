@@ -20,6 +20,8 @@ import { addressOf, hostOf } from '@/features/shares/linkAddress'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
 import { cn } from '@/util/cn'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
+import { TransferLine } from '@/features/transfers/TransferLine'
+import { anyRunning } from '@/features/transfers/model'
 
 const LinkForm = dynamic(() => import('@/features/shares/LinkForm').then(m => m.LinkForm), { ssr: false })
 
@@ -150,6 +152,7 @@ export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: Sha
           <span>{share.expires_at ? `Until ${formatDate(share.expires_at)}` : 'No end date'}</span>
           <span>Last used {formatRelative(share.last_accessed_at, 'never')}</span>
         </div>
+        <TransferLine id={share.id} name={share.public_label || share.name || share.root_path} transfers={share.transfers} className="mt-1.5" />
       </div>
       {state === 'revoked' ? null : (
         <DropdownMenu
@@ -195,7 +198,9 @@ export const ShareLinkList = ({
   vaultNames?: Map<number, string>
   emptyText?: string
 }) => {
-  const query = useWs('share.link.list', vaultId ? { vault_id: vaultId, limit: 500 } : { limit: 500 })
+  const query = useWs('share.link.list', vaultId ? { vault_id: vaultId, limit: 500 } : { limit: 500 }, {
+    refetchInterval: q => (anyRunning((q.state.data?.shares ?? []).map(s => s.transfers)) ? 4_000 : 30_000),
+  })
   const [made, setMade] = useState<NewUrl | null>(null)
   const [changing, setChanging] = useState<ShareLink | null>(null)
   return (

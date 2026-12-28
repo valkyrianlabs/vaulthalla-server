@@ -13,6 +13,7 @@
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
+#include "share/Transfers.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ContentChecksum.hpp"
 #include "storage/Engine.hpp"
@@ -50,6 +51,42 @@ void sayPresence(Response& res, const Presence presence) {
     return target.share ? target.share->downloadEvent : std::string_view{};
 }
 
+[[nodiscard]] share::Transfer::Reason reasonOf(const model::preview::StreamEnd::Why why) {
+    using Why = model::preview::StreamEnd::Why;
+    using Reason = share::Transfer::Reason;
+    switch (why) {
+        case Why::Sent: return Reason::None;
+        case Why::Left: return Reason::Left;
+        case Why::Stalled: return Reason::Stalled;
+        case Why::Refused: return Reason::LinkClosed;
+        case Why::Stopping: return Reason::ServerStopped;
+        case Why::Failed: return Reason::Unreadable;
+    }
+    return Reason::Left;
+}
+
+// A share's download, as its record knows it (share/Transfers.hpp).
+[[nodiscard]] share::transfers::Request transferOf(const access::Target& target, const ServeSpec& spec, std::string name) {
+    return {.principal = target.share->principal, .client = target.share->client, .event = std::string(downloadEvent(target)),
+            .entry_id = target.entry ? std::make_optional(target.entry->id) : std::nullopt, .path = target.vaultPath,
+            .name = std::move(name), .etag = spec.etag, .size = spec.size};
+}
+
+// Keeps count of what goes out. A record that can't be kept is no reason not to send it.
+[[nodiscard]] std::function<void(model::preview::StreamResponse&)> counted(share::transfers::Request transfer) {
+    return [transfer = std::move(transfer)](model::preview::StreamResponse& res) {
+        std::shared_ptr<share::transfers::Tracker::Connection> connection;
+        try {
+            connection = share::transfers::Tracker::instance()->begin(transfer, res.offset, res.length);
+        } catch (const std::exception& e) {
+            log::Registry::http()->warn("[HttpAccess] A download of share {} is not on record: {}", transfer.principal->share_id, e.what());
+        }
+        if (!connection) return;
+        res.onSent = [connection](const uint64_t sent) { connection->sent(sent); };
+        res.onFinish = [connection](const model::preview::StreamEnd& end) { connection->ended(end.sent, reasonOf(end.why)); };
+    };
+}
+
 // `members` of the target's vault as one ZIP. No file byte is read until the body is pulled. HEAD stops here, with the
 // exact length (STORE + known plaintext sizes) and the same refusals as GET.
 [[nodiscard]] model::preview::Response zip(const request& req, const access::Caller& caller, const access::Target& target,
@@ -74,12 +111,15 @@ void sayPresence(Response& res, const Presence presence) {
     spec.contentDisposition = contentDisposition(false, filename);
     spec.cacheControl = "no-store";
     spec.extraHeaders.emplace_back("X-Content-Type-Options", "nosniff");
-    spec.admit = [&](const bool startsAtZero) {
+    const auto transfer = target.share ? transferOf(target, spec, filename) : share::transfers::Request{};
+    spec.admit = [&](const uint64_t offset) {
         if (target.share)
-            return access::recordShareAccess(target, downloadEvent(target), true, std::nullopt, !startsAtZero);
+            return access::recordShareAccess(target, downloadEvent(target), true, std::nullopt, offset > 0,
+                                             [&] { return share::transfers::Tracker::instance()->goesOn(transfer, offset); });
         access::recordHumanAccess(caller, target, "download.archive");
         return true;
     };
+    if (target.share) spec.follow = counted(transfer);
     spec.mayContinue = access::shareDownloadGuard(target, downloadEvent(target));
     spec.openRange = [&](const uint64_t offset, const uint64_t length) {
         const auto open = [engine = target.engine](const archive::Member& member) {
@@ -140,13 +180,17 @@ void sayPresence(Response& res, const Presence presence) {
         return engine->openPlaintextReader(file);
     };
     if (!inlineDisposition) spec.mayContinue = access::shareDownloadGuard(resolved, downloadEvent(resolved));
-    spec.admit = [resolved, caller, inlineDisposition](const bool startsAtZero) {
+    const bool follows = resolved.share && !inlineDisposition;
+    const auto transfer = follows ? transferOf(resolved, spec, file->name) : share::transfers::Request{};
+    spec.admit = [&](const uint64_t offset) {
         if (resolved.share)
             return access::recordShareAccess(resolved, inlineDisposition ? "share.content.http" : downloadEvent(resolved),
-                                             true, resolved.file->size_bytes, !inlineDisposition && !startsAtZero);
+                                             true, resolved.file->size_bytes, follows && offset > 0,
+                                             [&] { return share::transfers::Tracker::instance()->goesOn(transfer, offset); });
         access::recordHumanAccess(caller, resolved, inlineDisposition ? "content" : "download");
         return true;
     };
+    if (follows) spec.follow = counted(transfer);
     auto response = serve(req, std::move(spec));
     if (req.method() == verb::head && !resolved.share)
         std::visit([&](auto& res) { sayPresence(res, presence); }, response);

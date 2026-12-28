@@ -204,6 +204,31 @@ curl -C - -o recordings.zip 'https://vault.example.com/download/link?t=vhs_…'
 
 Rights are looked up when a download starts and each time it continues.
 
+## See Whether It Arrived
+
+**Shares** and **Gifts** show under each link how far its latest download is: how much of it and how fast while it runs, where and when
+it stopped, or that it's complete. Select that line for all of a link's downloads, with who it was (the address they confirmed, or
+their browser) and why it stopped.
+
+::docs-table[States of a download]{kind="terms"}
+| State | Meaning |
+| --- | --- |
+| Downloading | It's running now. |
+| Interrupted | Nobody took anything for half a minute. It goes on where it stopped as soon as they come back, as long as the link works. |
+| Complete | Every byte was sent, over however many connections and interruptions. What was sent twice counts once. |
+
+You are told when a download is complete, and when one has been interrupted for half an hour: in the web console, in Vaulthalla
+Desktop, and by email if your account has an address and [operator emails](/admin/operator-emails) are on. To switch that off for a
+link, clear **Tell me when it was downloaded** when you make or change it.
+
+- On a link for anyone, two people behind the same router with the same browser are shown as one. Name people to tell them apart.
+- "Complete" says that everything was sent. For something large, the page of a gift or link tells the recipient how to check the file
+  they have: its exact size, and a test of the ZIP.
+- Starts, interruptions and ends are in the [audit trail](/admin/audit-trail) as `share.transfer.`, with the bytes sent.
+- Files that people view or play on a link's page aren't downloads.
+
+The server keeps the latest 500 downloads of a link, for as long as the link is in the list.
+
 ## Download Counting And Limits
 
 Share access is recorded once per **logical** access, not per HTTP request: one audit event per share session, file version and kind of access (viewing in the browser, downloading, a server conversion, or a preview) within 30 minutes. Every access that needs `download` also uses one unit of the link's download count, including playing a video or viewing a text file in the browser; previews never do. Playing and seeking through a video issues many small range requests, and those count once; the `HEAD` checks the console makes before a download don't count at all. Downloading a folder as a ZIP counts once, however many files it holds. Changing the file starts a new count for it.

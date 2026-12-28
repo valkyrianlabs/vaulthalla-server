@@ -8,6 +8,7 @@ import { InlineError } from '@/components/ui/State'
 import { ClockIcon, DownloadIcon, EnvelopeIcon, GiftIcon, LockIcon } from '@/components/ui/icons'
 import { PickedIcon } from '@/features/packages/Contents'
 import { NAME } from '@/features/packages/name'
+import { DownloadHelp } from '@/features/transfers/DownloadHelp'
 import { countFiles } from '@/features/packages/selection'
 import type { Contents } from '@/features/packages/model'
 import Logo from '@/public/vaulthalla-logo.png'
@@ -89,6 +90,7 @@ export const RecipientCard = ({ pack, single, onDownload, href, started, shareLi
           <ClockIcon className="size-3.5" aria-hidden /> Yours to download until {formatDate(pack.until)}
         </p>
       ) : null}
+      {href ? <DownloadHelp href={() => href} zip={!single} /> : null}
     </article>
   )
 }

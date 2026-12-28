@@ -14,6 +14,7 @@
 #include "share/Link.hpp"
 #include "share/Manager.hpp"
 #include "share/Packages.hpp"
+#include "share/Transfers.hpp"
 #include "share/Types.hpp"
 
 #include <algorithm>
@@ -246,6 +247,7 @@ void applyMutableFields(vh::share::Link& link, const json& payload) {
     applyStringArrayIfPresent(link.allowed_extensions, payload, "allowed_extensions");
     applyStringArrayIfPresent(link.blocked_extensions, payload, "blocked_extensions");
     applyMetadataIfPresent(link.metadata, payload);
+    if (payload.contains("notify") && !payload.at("notify").is_null()) link.notify = payload.at("notify").get<bool>();
 }
 
 [[nodiscard]] vh::share::Link linkFromCreatePayload(const json& payload) {
@@ -310,16 +312,23 @@ void rejectImmutableUpdateFields(const json& payload) {
 }
 
 // The linked server a link opens at, and whether it still does: its maker may have lost the right to send files that way.
-[[nodiscard]] json safeLinkJson(const vh::share::Link& link) {
-    if (!link.front) return Links::managementJson(link);
+[[nodiscard]] json safeLinkJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers) {
+    if (!link.front) return Links::managementJson(link, transfers);
     const auto front = vh::share::packages::front(*link.front);
-    return Links::managementJson(link, &front, !vh::share::packages::mayStillGoThrough(link));
+    return Links::managementJson(link, transfers, &front, !vh::share::packages::mayStillGoThrough(link));
+}
+[[nodiscard]] json safeLinkJson(const vh::share::Link& link) {
+    return safeLinkJson(link, vh::share::transfers::Tracker::instance()->summaries({link.id})[link.id]);
 }
 
 [[nodiscard]] json safeLinksJson(const std::vector<std::shared_ptr<vh::share::Link>>& links) {
     auto out = json::array();
+    std::vector<std::string> ids;
     for (const auto& link : links)
-        if (link) out.push_back(safeLinkJson(*link));
+        if (link) ids.push_back(link->id);
+    auto transfers = vh::share::transfers::Tracker::instance()->summaries(ids);
+    for (const auto& link : links)
+        if (link) out.push_back(safeLinkJson(*link, transfers[link->id]));
     return out;
 }
 
@@ -345,12 +354,14 @@ void addAddress(json& out, const vh::share::Link& link, const std::string& token
 }
 }
 
-json Links::managementJson(const vh::share::Link& link, const vh::share::packages::Front* via, const bool viaDenied) {
+json Links::managementJson(const vh::share::Link& link, const vh::share::transfers::Summary& transfers,
+                           const vh::share::packages::Front* via, const bool viaDenied) {
     auto out = link.toManagementJson();
     out.erase("token_lookup_id");
     out.erase("token_hash");
     out["via"] = via ? json{{"node_id", via->node_id}, {"name", via->name}, {"url", via->url}} : json(nullptr);
     out["via_denied"] = viaDenied;
+    out["transfers"] = vh::share::transfers::toJson(transfers);
     return out;
 }
 

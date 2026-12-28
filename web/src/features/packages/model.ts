@@ -2,6 +2,7 @@ import type { Tone } from '@/lib/tone'
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Rule, Selection } from '@/features/packages/selection'
 import type { LinkServer } from '@/features/shares/linkAddress'
+import type { Transfers } from '@/features/transfers/model'
 
 export type PackageState = WsModels['Package']['state']
 
@@ -43,6 +44,9 @@ export interface PackageInfo {
   // Whose it is. Somebody else's: listed for who manages sharing in the vault, without what is in it.
   owner: string
   mine: boolean
+  // Whether its sender is told what became of downloads, and what did.
+  notify: boolean
+  transfers: Transfers
 }
 
 type WireItem = { name: string; type: 'file' | 'directory'; files: number; size_bytes: number }
@@ -74,6 +78,8 @@ export const toPackage = (p: WsModels['Package']): PackageInfo => ({
   viaDenied: p.via_denied,
   owner: p.owner,
   mine: p.mine,
+  notify: p.notify,
+  transfers: p.transfers,
 })
 
 type WirePick = Omit<WireItem, 'type'> & { entry_id: number; include: boolean; path: string; type: 'file' | 'directory' }

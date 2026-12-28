@@ -425,6 +425,8 @@ std::vector<WsEffect> effectTable() {
         {"share.link.update", "write"},
         {"share.preview.get", "read"},
         {"share.session.open", "write"},
+        {"share.transfer.list", "read"},
+        {"share.transfer.notices", "read"},
         {"share.upload.cancel", "write"},
         {"share.upload.finish", "write"},
         {"share.upload.start", "write"},

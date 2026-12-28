@@ -42,6 +42,8 @@ One ZIP file with everything in it, under the folders and names you picked. If t
 
 A download that breaks off goes on where it stopped, in the browser's downloads. That works for a week after the last time they were there, and as long as the gift is active.
 
+Their page says what to do when a download stops, and how to check that all of it arrived. You see how far they are under **Downloads** in the list, and you're told when it's complete: see [See Whether It Arrived](/sharing#see-whether-it-arrived).
+
 ## What is in it stays the same
 
 The contents are written down when you create the gift.

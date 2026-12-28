@@ -5,6 +5,7 @@ import { useWs, invalidate } from '@/lib/query'
 import { api } from '@/lib/session'
 import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
+import { Checkbox } from '@/components/ui/Choice'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { DownloadIcon, EyeIcon, UploadIcon } from '@/components/ui/icons'
@@ -74,6 +75,7 @@ export const LinkForm = ({
   const [label, setLabel] = useState(link?.public_label || target.name || 'Shared files')
   const [expires, setExpires] = useState(() => (link ? (link.expires_at ? localDateTime(new Date(link.expires_at)) : '') : defaultLinkEnd(new Date())))
   const [downloads, setDownloads] = useState(link?.max_downloads ? String(link.max_downloads) : '')
+  const [tellMe, setTellMe] = useState(link?.notify ?? true)
   const [chosenRole, setChosenRole] = useState<number | null>(null)
   const [busy, setBusy] = useState(false)
   const [tried, setTried] = useState(false)
@@ -113,6 +115,7 @@ export const LinkForm = ({
       public_label: label,
       expires_at: expires ? new Date(expires).toISOString() : null,
       max_downloads: preset !== 'upload' && downloads ? Number(downloads) : null,
+      notify: tellMe,
     }
     try {
       if (link) {
@@ -213,6 +216,12 @@ export const LinkForm = ({
       </div>
 
       <OpensAt id="share-via" at={at} only={preset === 'download' ? undefined : `A linked server can only hand out “${PRESETS.download.title}”, so this link opens at this server.`} />
+
+      {preset === 'upload' ? null : (
+        <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">
+          <Checkbox checked={tellMe} onCheckedChange={setTellMe} /> Tell me when it was downloaded, or when a download stops halfway
+        </label>
+      )}
 
       <details className="group rounded-card border border-line bg-surface-1 px-3 py-2">
         <summary className="cursor-pointer text-[13px] text-fg-muted select-none">More options</summary>

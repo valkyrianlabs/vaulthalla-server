@@ -102,6 +102,7 @@ std::vector<WsField> shareLinkMutableFields() {
                 .desc("The link's free-form metadata; ShareLink.metadata returns it parsed."),
             str("via").opt().nullable().desc("The node id of a linked server whose address the link has (package.options servers with "
                                              "share_links). Only for link_type download. null: this server's own."),
+            boolean("notify").opt().desc("Whether you are told when a download is complete, or stays interrupted for half an hour. Default true."),
             object("public_role_assignment", "", shareRoleAssignmentFields()).opt().nullable().desc(
                 "The vault role every share session gets."),
             objectArray("recipient_role_assignments", "",
@@ -216,6 +217,29 @@ std::vector<WsCommandUsage> shareCommands() {
                      str("origin").nullable(), str("message").desc("For whoever is about to send a link.")},
         .refusal_codes = {"denied", "invalid", "unauthorized", "conflict", "package_server_away"},
         .client_timeout = std::chrono::seconds(30),
+    });
+
+    out.push_back({
+        .command = "share.transfer.list",
+        .description = "The downloads of a share link or a package: those that run, then the latest first. For whoever may see the link.",
+        .payload = {str("share_id").gen(gen::ref("share", {"id"})).desc("The link's id, or the package's."),
+                    uinteger("limit").opt().desc("At most 500. Default 100. The server keeps the latest 500 of a link.")},
+        .response = {objectArray("transfers", "ShareTransfer"), boolean("notify")},
+        .refusal_codes = shareLinkRefusals(),
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "share.transfer.notices",
+        .description = "What you were told about downloads of your own links and packages since a point in time, oldest first: that one is "
+                       "complete, or has been interrupted for half an hour. A session that is signed in when it happens gets the "
+                       "unsolicited frame {\"command\": \"share.transfer.noticed\", \"data\": {\"notice\": ShareTransferNotice}} (no "
+                       "requestId). Links whose `notify` is off say nothing, and no link more than 20 times a day.",
+        .payload = {integer("since").gen(gen::constant("0")).desc("Epoch seconds: the `now` of the last answer."),
+                    uinteger("limit").opt().desc("At most 500. Default 100.")},
+        .response = {objectArray("notices", "ShareTransferNotice"), integer("now")},
+        .refusal_codes = {"denied", "invalid", "unauthorized"},
+        .client_timeout = kDefaultTimeout,
     });
 
     out.push_back({

@@ -141,9 +141,11 @@ void requireHumanChild(const Caller& caller, const Target& root, const std::shar
 // one audit event (and, for downloads, one max_downloads unit) per share session, file generation and kind of
 // access within a window. Returns false when a new download would exceed the link's max_downloads.
 // `continues`: the request goes on with a download that was interrupted (its range starts later than the first byte). It
-// belongs to the one this client was seen with in the last day, and is counted only when there was none.
+// belongs to the one this client was seen with in the last day, and is counted only when there was none. `onRecord` is asked
+// then, after a restart: whether the download is known from before.
 [[nodiscard]] bool recordShareAccess(const Target& target, std::string_view eventType, bool countsAsDownload,
-                                     std::optional<uint64_t> bytes, bool continues = false);
+                                     std::optional<uint64_t> bytes, bool continues = false,
+                                     const std::function<bool()>& onRecord = {});
 
 // For StreamResponse::mayContinue of a share's download: false once its link was revoked, disabled or rotated, or sharing
 // was switched off. An expiry that passes meanwhile lets it finish. While it runs, it keeps the visitor's session alive,

@@ -24,6 +24,7 @@
 #include "protocols/ws/ChangeNotifier.hpp"
 #include "protocols/ws/HealthNotifier.hpp"
 #include "protocols/ws/SyncNotifier.hpp"
+#include "share/Transfers.hpp"
 #include "protocols/shell/Server.hpp"
 #include "protocols/ws/ConnectionLifecycleManager.hpp"
 #include "runtime/Deps.hpp"
@@ -77,6 +78,7 @@ constexpr std::array kBaseStartOrder{
     "FsChangeNotifier",
     "HealthNotifier",
     "SyncNotifier",
+    "ShareTransfers",
     "ConnectionLifecycleManager",
     "ProtocolService",
     "DeviceServer",
@@ -103,6 +105,7 @@ constexpr std::array kBaseStopOrder{
     "ProtocolService",
     "ShellServer",
     "ConnectionLifecycleManager",
+    "ShareTransfers",
     "SyncNotifier",
     "HealthNotifier",
     "FsChangeNotifier",
@@ -185,6 +188,7 @@ Manager::Manager()
     services_["FsChangeNotifier"] = protocols::ws::ChangeNotifier::instance();
     services_["HealthNotifier"] = protocols::ws::HealthNotifier::instance();
     services_["SyncNotifier"] = protocols::ws::SyncNotifier::instance();
+    services_["ShareTransfers"] = share::transfers::Tracker::instance();
     services_["MirrorSequencer"] = vh::mirror::Sequencer::instance();
     services_["MirrorFollower"] = vh::mirror::follow::Follower::instance();
     services_["MirrorAccessWatcher"] = vh::rbac::mirrored::Watcher::instance();

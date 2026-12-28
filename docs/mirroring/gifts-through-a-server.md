@@ -89,6 +89,8 @@ You can change this later: copy a gift's new link and send it again; for a share
 choose it for can't be opened there. If there is nothing to choose, no linked server hands out your links, or you may not send files
 of this vault that way.
 
+How far a download is, and whether it was complete, is shown on your home server: it sends the files.
+
 A link for people you name works too. They confirm their address on the public server's page, and the download starts.
 
 Your home server has to be on and connected while somebody downloads. If it isn't, the page says that the files can't be reached

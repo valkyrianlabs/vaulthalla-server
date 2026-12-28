@@ -18,6 +18,7 @@
 #include "protocols/ws/handler/share/Links.hpp"
 #include "share/Address.hpp"
 #include "share/Link.hpp"
+#include "share/Transfers.hpp"
 #include "storage/s3/provider/Registry.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -973,7 +974,8 @@ protected:
                 done += n;
             }
             body.resize(done);
-            if (stream->onFinish) stream->onFinish(done, done == stream->length);
+            using enum model::preview::StreamEnd::Why;
+            if (stream->onFinish) stream->onFinish({.sent = done, .why = done == stream->length ? Sent : Left});
         }
         return {code, body};
     }
@@ -1058,7 +1060,24 @@ TEST_F(ShareLinkDeliveryTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
     EXPECT_EQ(opened["package"]["files"], 1);
     const std::string session = challenge["session_token"];
     EXPECT_EQ(opened["package"]["download_path"], "/download/link?via=" + homeRow.node_id + "&t=" + session);
+    EXPECT_EQ(download(opened["package"]["download_path"], {{field::range, "bytes=6-"}}).second, "film");
+    // The record is here, where the vault is: who it was, and that it wasn't all of it.
+    const std::string id = made["share"]["id"];
+    const auto record = [&](const share::Transfer::State wanted) {
+        std::vector<share::Transfer> all;
+        waitFor([&] {
+            all = share::transfers::Tracker::instance()->ofLink(id, 10);
+            return !all.empty() && all.front().sent.size() == (wanted == share::Transfer::State::Complete ? 10u : 4u);
+        }, "home has what was sent");
+        EXPECT_EQ(all.size(), 1u);
+        return all.empty() ? share::Transfer{} : all.front();
+    };
+    const auto part = record(share::Transfer::State::Running);
+    EXPECT_EQ(part.email, "oma@example.com");
+    EXPECT_EQ(part.name, "a.mkv");
+    EXPECT_NE(part.state, share::Transfer::State::Complete);
     EXPECT_EQ(download(opened["package"]["download_path"]).second, "first film");
+    EXPECT_EQ(record(share::Transfer::State::Complete).state, share::Transfer::State::Complete);
     EXPECT_EQ(page("open", {{"token", token}, {"session_token", session}, {"kind", "share_link"}})["status"], "ready");
 
     // Taken back from that server, nobody's confirmed address opens it there.

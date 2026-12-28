@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { useWs, useWsMutation } from '@/lib/query'
+import { describeAgent } from '@/lib/agent'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
@@ -23,32 +24,6 @@ const METHOD_LABELS: Record<string, string> = {
 }
 
 const methods = (session: AuthSession) => session.amr.map(m => METHOD_LABELS[m] ?? m).join(' + ') || 'Unknown'
-
-// "Mozilla/5.0 (Macintosh; …) … Chrome/131…" → "Chrome on macOS". A hint only: the user agent is what the browser said.
-export const describeAgent = (agent: string) => {
-  const browser = /Edg\//.test(agent)
-    ? 'Edge'
-    : /Firefox\//.test(agent)
-      ? 'Firefox'
-      : /Chrome\//.test(agent)
-        ? 'Chrome'
-        : /Safari\//.test(agent)
-          ? 'Safari'
-          : null
-  const os = /Windows/.test(agent)
-    ? 'Windows'
-    : /iPhone|iPad/.test(agent)
-      ? 'iOS'
-      : /Mac OS X|Macintosh/.test(agent)
-        ? 'macOS'
-        : /Android/.test(agent)
-          ? 'Android'
-          : /Linux/.test(agent)
-            ? 'Linux'
-            : null
-  if (browser && os) return `${browser} on ${os}`
-  return browser ?? os ?? (agent || 'Unknown browser')
-}
 
 export const SessionsPanel = () => {
   const query = useWs('auth.sessions.list', null)

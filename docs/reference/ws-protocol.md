@@ -186,6 +186,16 @@ With the capability `sync.progress`, a client can show the sync of vaults with a
 
 `sync.parity.get` answers how complete each bucket's copy is, and `sync.parity.missing` lists what it lacks.
 
+## Following Downloads Of Links
+
+With the capability `share.transfers`, whoever made a share link or a gift hears what became of its downloads. A session that is signed in as them gets an unsolicited frame when a download is complete, or has been interrupted for half an hour:
+
+```json
+{"command": "share.transfer.noticed", "data": {"notice": {"id": 7, "kind": "complete", "at": 1798200000, "share_name": "Films"}}}
+```
+
+`share.transfer.notices` answers what happened since a point in time (`since`), for a client that was away. Send the `now` of the last answer next time. `share.transfer.list` lists all downloads of one link. See [See Whether It Arrived](/sharing#see-whether-it-arrived).
+
 ## Breaking And Additive Changes
 
 Within one protocol version the WebSocket API only grows.

@@ -452,7 +452,7 @@ RenderedEmail renderAccountSecurityEmail(const AccountSecurityEmailContext& ctx)
         << "<div style=\"background:#172033;color:#ffffff;padding:20px 24px;border-top:5px solid "
         << accent << ";\">"
         << "<div style=\"font-size:13px;letter-spacing:0;text-transform:uppercase;color:#a7b5c8;\">"
-        << "Vaulthalla account security</div>"
+        << escapeHtml(ctx.heading) << "</div>"
         << "<h1 style=\"margin:8px 0 0;font-size:24px;line-height:1.25;\">"
         << escapeHtml(ctx.title) << "</h1>"
         << "</div>"

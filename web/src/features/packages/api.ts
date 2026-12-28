@@ -8,8 +8,12 @@ import { toEntry, type Entry } from '@/features/files/entries'
 import { toPackage, type PackageInfo } from '@/features/packages/model'
 import type { Selection } from '@/features/packages/selection'
 import { addressOf } from '@/features/shares/linkAddress'
+import { anyRunning } from '@/features/transfers/model'
 
-export const usePackages = () => useWs<'package.list', PackageInfo[]>('package.list', {}, { select: ({ packages }) => packages.map(toPackage), refetchInterval: 30_000 })
+export const usePackages = () => useWs<'package.list', PackageInfo[]>('package.list', {}, {
+    select: ({ packages }) => packages.map(toPackage),
+    refetchInterval: q => (anyRunning((q.state.data?.packages ?? []).map(p => p.transfers)) ? 4_000 : 30_000),
+  })
 
 export const usePackage = (id?: string) => useWs('package.get', { id: id ?? '' }, { enabled: Boolean(id), staleTime: 0, gcTime: 0 })
 

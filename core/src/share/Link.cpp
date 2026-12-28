@@ -96,7 +96,8 @@ Link::Link(pqxx::row_ref row)
       allowed_extensions(link_model_detail::parse_pg_text_array(row, "allowed_extensions")),
       blocked_extensions(link_model_detail::parse_pg_text_array(row, "blocked_extensions")),
       metadata(row["metadata"].as<std::string>()),
-      front(row["via_node_id"].as<std::optional<std::string>>()) {}
+      front(row["via_node_id"].as<std::optional<std::string>>()),
+      notify(row["notify"].as<bool>()) {}
 
 Grant Link::grant() const {
     Grant g;
@@ -175,7 +176,8 @@ nlohmann::json Link::toManagementJson() const {
         {"blocked_mime_types", blocked_mime_types},
         {"allowed_extensions", allowed_extensions},
         {"blocked_extensions", blocked_extensions},
-        {"metadata", link_model_detail::parse_metadata(metadata)}
+        {"metadata", link_model_detail::parse_metadata(metadata)},
+        {"notify", notify}
     };
 }
 

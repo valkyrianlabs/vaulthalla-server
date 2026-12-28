@@ -31,6 +31,7 @@
 #include "share/Manager.hpp"
 #include "share/Packages.hpp"
 #include "share/Token.hpp"
+#include "share/Transfers.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
@@ -88,6 +89,7 @@ protected:
         if (IsSkipped()) return;
         share::Token::setPepperForTesting(std::vector<uint8_t>(32, 0x57));
         access::clearCachesForTesting();
+        share::transfers::Tracker::instance()->forgetForTesting();  // every suite's numbers start over
         const auto vault = ops::vaults::create(superUser, {.name = vh::test::uniqueTag('p'), .type = vault::model::VaultType::Local});
         engine = runtime::Deps::get().storageManager->getEngine(vault->id);
         giveRole(sender, "power_user");

@@ -96,6 +96,14 @@ as `/download/link?t=`, answered by `http::handler::directLink` before it looks 
 `share_link.via_node_id`, wire `via`); not named `front_node_id`, because `share_package`'s is read in the same row. In the console,
 `features/shares/OpensAt.tsx` and `linkAddress.ts` serve share links and gifts.
 
+## Whether it arrived (#673)
+
+`design/sharing/transfers.md` is the spec. `share/Transfers.hpp` `Tracker` (service `ShareTransfers`) counts what goes out, by range, and
+keeps one `share_transfer` row per download. It is fed by `ServeSpec::follow` in `http/handler/Content.cpp` (`counted`), which sets
+`StreamResponse::onSent`/`onFinish`; `packages/Home.cpp` calls both for what goes through a linked server. A new way to send a share's
+download has to go through them. `StreamEnd::Why` says why a body ended. "Complete" is a promise: when in doubt, it isn't. The link's
+`notify` switches the notices off; `notifications/ShareDownloads.cpp` sends them.
+
 ## Packages ("gifts" in the console)
 
 `design/sharing/packages.md` is the spec: a feature of its own whose `share_link` row (`target_type` package, `allowed_ops` 0)
