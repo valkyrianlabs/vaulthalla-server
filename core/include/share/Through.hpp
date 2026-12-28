@@ -6,6 +6,7 @@
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -47,6 +48,11 @@ struct Server {
     // A server that is away can still be given a link: it opens as soon as it is back.
     [[nodiscard]] bool takesLinks() const noexcept { return problem.empty() || problem == kAway; }
 };
+// How a linked server can be reached now, which the link service knows.
+enum class Reach : uint8_t { Ready, Away, Outdated };
+using ReachOf = std::function<Reach(uint32_t peerId)>;
+void setReachForTesting(ReachOf reach);  // empty: the link service again
+
 [[nodiscard]] Server thisServer();
 // The linked server with this node id, whatever it does now; named by the bare id when this server doesn't know it.
 [[nodiscard]] Server server(const std::string& nodeId);

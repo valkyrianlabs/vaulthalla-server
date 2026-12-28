@@ -23,6 +23,19 @@ void trouble(Server& server, const std::string_view problem, std::string message
     server.message = std::move(message);
 }
 
+[[nodiscard]] Reach reachFromLinks(const uint32_t peerId) {
+    const auto links = vh::peer::linkService();
+    if (!links) return Reach::Away;
+    const auto health = links->health(peerId);
+    if (!health.connected) return Reach::Away;
+    return std::ranges::find(health.features, vh::peer::kFeatureProxyMirror) == health.features.end() ? Reach::Outdated : Reach::Ready;
+}
+
+ReachOf& reachHook() {
+    static ReachOf hook = reachFromLinks;
+    return hook;
+}
+
 [[nodiscard]] Server from(const vh::peer::Record& row) {
     Server out{.node_id = row.node_id, .peer_id = row.id, .name = row.name, .addresses = row.proxy.addresses};
     const auto& proxy = row.proxy;
@@ -30,10 +43,8 @@ void trouble(Server& server, const std::string_view problem, std::string message
         trouble(out, kUnlinked, "This server isn't linked with " + row.name + " any more, so the link doesn't open there.");
         return out;
     }
-    const auto links = vh::peer::linkService();
-    const auto health = links ? std::make_optional(links->health(row.id)) : std::nullopt;
-    const bool connected = !health || health->connected;
-    if (health && health->connected && std::ranges::find(health->features, vh::peer::kFeatureProxyMirror) == health->features.end())
+    const auto reach = reachHook()(row.id);
+    if (reach == Reach::Outdated)
         trouble(out, kUpdate, row.name + " has an older version of Vaulthalla, which can't hand out links of this server. Update it first.");
     else if (!proxy.allowed())
         trouble(out, kOff, proxy.peer_serves.value_or(false)
@@ -45,7 +56,7 @@ void trouble(Server& server, const std::string_view problem, std::string message
         trouble(out, kDeclined, row.name + " doesn't hand out this server's links. An admin of it can switch it on under Linked servers.");
     else if (proxy.addresses.empty())
         trouble(out, kNoAddress, row.name + " has no public address. An admin of it can add one under Settings, Sharing.");
-    else if (!connected)
+    else if (reach == Reach::Away)
         trouble(out, kAway, row.name + " isn't connected to this server right now. Links through it open again as soon as it is.");
     return out;
 }
@@ -58,6 +69,8 @@ void trouble(Server& server, const std::string_view problem, std::string message
 
 }
 namespace detail = through_detail;
+
+void setReachForTesting(ReachOf reach) { detail::reachHook() = reach ? std::move(reach) : detail::reachFromLinks; }
 
 Server thisServer() {
     return {.node_id = {}, .name = vh::peer::keys::serverName(), .addresses = config::Registry::get().sharing.public_urls};

@@ -543,6 +543,7 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
                               "peer.opaque.claim", "peer.opaque.claim.end",
                               "peer.opaque.claim.envelopes", "peer.opaque.rebind", "peer.opaque.rebind.state"}},
             {"bucket_not_stopped", {"sync.bucket.resend"}},
+            {"proxy_no_address", {"peer.proxy.set"}},
             {"outside_no_room", {"sync.outside.decide", "sync.outside.hold"}},
             {"outside_not_kept", {"sync.outside.decide", "sync.outside.hold"}},
             {"mirror_already", {"mirror.add"}}, {"mirror_start_running", {"mirror.add"}},

@@ -4,6 +4,7 @@
 // the visitor comes, and `home`, which has the files. Everything between them is real except the network: what one sends the
 // other goes through a function here. The invariants of the design are the tests below.
 #include "../helpers/packages_suite.hpp"
+#include "../helpers/parity.hpp"
 #include "../helpers/recovery_provider_harness.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "ops/FsRestore.hpp"
@@ -14,12 +15,16 @@
 #include "protocols/device/Endpoints.hpp"
 #include "protocols/proxy/Front.hpp"
 #include "protocols/proxy/Home.hpp"
+#include "protocols/shell/Router.hpp"
+#include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/core/Refusal.hpp"
 #include "protocols/ws/handler/share/Links.hpp"
 #include "share/Address.hpp"
 #include "share/Link.hpp"
+#include "share/Through.hpp"
 #include "share/Transfers.hpp"
 #include "storage/s3/provider/Registry.hpp"
+#include "usage/include/UsageManager.hpp"
 #include "vault/model/S3Vault.hpp"
 
 #include <atomic>
@@ -67,6 +72,7 @@ protected:
     std::atomic<uint64_t> pulled{0};                // bytes home gave to those connections
     std::atomic<uint64_t> breakAfter{UINT64_MAX};   // the connection fails here
     std::atomic<bool> away{false}, neverConnects{false};
+    share::through::Reach reach{share::through::Reach::Ready};  // the other server, as the link service would say
     std::atomic<bool> stalls{false};                // the connection stands, and nothing comes
     std::function<json(json)> tamper;               // what a home that can't be trusted answers
     std::optional<uint64_t> announced;              // a body length other than the answer's
@@ -119,6 +125,7 @@ protected:
         Peers::setProxy(frontRow.id, {.allow = true});
         (void)Peers::setProxyOffer(frontRow.id, true, std::nullopt, {kAddress, kSecond});
         refresh();
+        share::through::setReachForTesting([this](uint32_t) { return reach; });
         front::setPatienceForTesting(5s);
         front::resetLimitsForTesting();
         front::setRequestForTesting([this](const uint32_t peerId, const std::string& command, json payload, std::chrono::milliseconds) {
@@ -131,10 +138,11 @@ protected:
     void TearDown() override {
         front::cancel(homeRow.id);
         for (auto& sender : senders) sender.join();
-        (void)Peers::revoke(homeRow.id);  // one live link a server, and the next test makes its own
+        for (const auto& row : Peers::listLive()) (void)Peers::revoke(row.id);  // the next test makes its own
         front::setRequestForTesting({});
         home::setSendForTesting({});
         front::setPatienceForTesting(front::kPatience);
+        share::through::setReachForTesting({});
         PackagesDbTest::TearDown();
     }
 
@@ -836,6 +844,13 @@ TEST_F(ProxyMirrorTest, TheMenuSaysWhyAServerCantBeUsed) {
         return optionOf(Links::throughOptions({{"vault_id", engine->vault->id}}, sessionOf(sender)));
     };
     expect("", "", "all is well");
+    reach = share::through::Reach::Away;
+    expect("away", "", "it isn't connected");
+    EXPECT_EQ(refusal([&] { (void)sendThroughFront({"+/films"}); }), "") << "which it will be again";
+    reach = share::through::Reach::Outdated;
+    expect("update", "", "an older version there");
+    EXPECT_EQ(refusal([&] { (void)sendThroughFront({"+/films"}); }), "proxy_unavailable");
+    reach = share::through::Reach::Ready;
     Peers::setProxy(frontRow.id, {.allow = false});
     EXPECT_EQ(expect("off", "allow", "not allowed here"), nullptr) << "nobody else is told about it";
     Peers::setProxy(frontRow.id, {.allow = true});
@@ -850,12 +865,14 @@ TEST_F(ProxyMirrorTest, TheMenuSaysWhyAServerCantBeUsed) {
     const auto denied = optionOf(Links::throughOptions({{"vault_id", engine->vault->id}}, sessionOf(sender)));
     EXPECT_EQ(denied["problem"], "denied");
     EXPECT_EQ(denied["fix"], nullptr);
-    EXPECT_EQ(refusal([&] { (void)Links::throughOptions({}, sessionOf(nullptr)); }), "denied");
+    giveRole(sender, kThrough);
     // An admin without an address of their own is shown where to add one.
-    EXPECT_EQ(Links::throughOptions({}, sessionOf(superUser))["servers"][0]["fix"], "add_address");
+    const auto servers = [&](const UserPtr& user) { return Links::throughOptions(json::object(), sessionOf(user))["servers"]; };
+    withPublicAddresses({});
+    EXPECT_EQ(servers(superUser)[0]["fix"], "add_address");
     withPublicAddresses({kAddress});
-    EXPECT_EQ(Links::throughOptions({}, sessionOf(superUser))["servers"][0]["fix"], nullptr);
-    EXPECT_EQ(Links::throughOptions({}, sessionOf(sender))["servers"][0]["addresses"], (json{kAddress}));
+    EXPECT_EQ(servers(superUser)[0]["fix"], nullptr);
+    EXPECT_EQ(servers(sender)[0]["addresses"], (json{kAddress}));
 }
 
 // One server, two addresses: a link has one of them, moving it is a new link, and an address that is gone is said on it.
@@ -1227,6 +1244,61 @@ TEST_F(ProxyMirrorLinksTest, ItTakesTheRightToSendThroughAServerThroughout) {
     EXPECT_EQ(Links::get({{"id", id}}, sessionOf(sender))["share"]["through"]["problem"], "denied");
     EXPECT_EQ(refusal([&] { (void)Links::rotateToken({{"id", id}}, sessionOf(sender)); }), "proxy_denied");
     EXPECT_EQ(download("/download/link?t=" + made["public_token"].get<std::string>()).first, status::ok) << "and wasn't replaced";
+}
+
+// `vh share` and `vh peer proxy-mirror`: the same links and the same switches at the command line.
+TEST_F(ProxyMirrorLinksTest, TheCommandLineDoesTheSame) {
+    static const auto router = [] {
+        if (!runtime::Deps::get().shellUsageManager) runtime::Deps::get().shellUsageManager = std::make_shared<protocols::shell::UsageManager>();
+        auto out = std::make_shared<protocols::shell::Router>();
+        protocols::shell::commands::registerAllCommands(out);
+        return out;
+    }();
+    const auto vh = [&](const std::string& line, const UserPtr& user) { return vh::test::parity::cli(*router, line, user); };
+    const auto vault = std::to_string(engine->vault->id);
+    const auto made = [&](const std::string& options) {
+        const auto [code, text] = vh("share create " + vault + " /films/a.mkv --json" + options, sender);
+        EXPECT_EQ(code, 0) << text;
+        return code ? json::object() : json::parse(text);
+    };
+    EXPECT_NE(vh("share servers " + vault, sender).second.find("files.example.org"), std::string::npos);
+    EXPECT_EQ(json::parse(vh("share servers --json", superUser).second)["servers"][0]["addresses"], json{kOwn});
+
+    const auto own = made("");
+    EXPECT_EQ(own["origin"], kOwn);
+    EXPECT_EQ(download(own["url_path"]).second, "first film");
+    EXPECT_FALSE(own["share"]["expires_at"].is_null()) << "a month, when nothing is said";
+    EXPECT_EQ(made(" --through files.example.org --expires never --max-downloads 2")["origin"], kSecond);
+    const auto through = made(" --through FRONT --name \"For Oma\"");
+    EXPECT_EQ(through["origin"], kAddress);
+    EXPECT_EQ(through["share"]["public_label"], "For Oma");
+    EXPECT_EQ(download(through["url_path"]).second, "first film");
+    for (const std::string wrong : {" --through nowhere.example.com", " --expires soon", " --type music", " --max-downloads none"})
+        EXPECT_NE(vh("share create " + vault + " /films/a.mkv" + wrong, sender).first, 0) << wrong;
+    EXPECT_NE(vh("share create " + vault + " /films/missing.mkv", sender).second.find("There is nothing at"), std::string::npos);
+    EXPECT_NE(vh("share create " + vault + " /films/a.mkv --type upload", sender).second.find("into a folder"), std::string::npos);
+    EXPECT_NE(vh("share create " + vault + " /films/a.mkv", other).first, 0);
+
+    const auto id = through["share"]["id"].get<std::string>().substr(0, 8);
+    EXPECT_NE(vh("share list", sender).second.find(id), std::string::npos);
+    EXPECT_NE(vh("share move " + id + " --through here", sender).second.find("--yes"), std::string::npos) << "it asks first";
+    EXPECT_EQ(download(through["url_path"]).first, status::ok);
+    const auto [code, text] = vh("share move " + id + " --through here --yes", sender);
+    EXPECT_EQ(code, 0) << text;
+    EXPECT_TRUE(text.starts_with(kOwn)) << text;
+    EXPECT_EQ(download(through["url_path"]).first, status::not_found);
+    EXPECT_NE(vh("share move " + id + " --through here --yes", sender).second.find("already"), std::string::npos);
+    EXPECT_NE(vh("share end " + id + " --yes", other).first, 0) << "not theirs";
+    EXPECT_EQ(vh("share end " + id + " --yes", sender).first, 0);
+    EXPECT_EQ(vh("share list", sender).second.find(id), std::string::npos);
+    EXPECT_NE(vh("share list --all", sender).second.find(id), std::string::npos);
+
+    const auto peer = "peer proxy-mirror " + std::to_string(frontRow.id);
+    EXPECT_NE(vh(peer, superUser).second.find("it hands out this server's links: on, at " + std::string(kAddress)), std::string::npos) << vh(peer, superUser).second;
+    EXPECT_EQ(vh(peer + " --allow off", superUser).first, 0);
+    EXPECT_FALSE(Peers::byId(frontRow.id)->proxy.allowed());
+    EXPECT_NE(vh(peer + " --allow maybe", superUser).first, 0);
+    EXPECT_NE(vh(peer + " --allow on", sender).first, 0);
 }
 
 TEST_F(ProxyMirrorLinksTest, TheAddressIsAskedBeforeALinkIsSent) {

@@ -32,8 +32,3 @@ ALTER TABLE share_link
     ADD COLUMN address TEXT CHECK (address LIKE 'https://%' AND char_length(address) <= 200),
     DROP CONSTRAINT share_link_via_check,
     ADD CONSTRAINT share_link_via_check CHECK (via_node_id IS NULL OR target_type <> 'package');
-
-UPDATE permission
-SET description = 'Allows sharing through a linked server (Proxy Mirror), on top of the right to share by link. The files pass through '
-                  'the other server''s memory decrypted, and whoever controls that server could read them; they aren''t written to its disk.'
-WHERE name IN ('vault.fs.files.share.through_server', 'vault.fs.directories.share.through_server');

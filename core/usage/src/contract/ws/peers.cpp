@@ -527,8 +527,8 @@ std::vector<WsCommandUsage> peerCommands() {
         .description = "What an admin of the sender said about the Proxy Mirror with the receiver. Said on every new link to a server whose "
                        "peer.hello names the feature proxy_mirror, and when it changes.",
         .auth = "peer",
-        .payload = {boolean("serves").nullable().desc("It hands out the receiver's links; null: nobody there has answered."),
-                    boolean("allows").nullable().desc("The receiver may hand out the sender's."),
+        .payload = {boolean("serves").nullable().gen(gen::constant("true")).desc("It hands out the receiver's links; null: nobody there has answered."),
+                    boolean("allows").nullable().gen(gen::constant("null")).desc("The receiver may hand out the sender's."),
                     strArray("addresses").opt().desc("Its public addresses, at most 16, when it serves.")},
         .response = {boolean("noted")},
         .refusal_codes = pcWireRefusals(),

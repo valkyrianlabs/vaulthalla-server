@@ -49,10 +49,13 @@ namespace {
     return payload;
 }
 
-[[nodiscard]] vh::rbac::Actor actorFromSession(const std::shared_ptr<Session>& session) {
-    if (!session || !session->user)
-        throw vh::ops::Denied("Share management requires an authenticated user");
-    return vh::rbac::Actor::human(session->user);
+using UserPtr = Links::UserPtr;
+
+[[nodiscard]] UserPtr userOf(const std::shared_ptr<Session>& session) { return session ? session->user : nullptr; }
+
+[[nodiscard]] vh::rbac::Actor actorOf(const UserPtr& user) {
+    if (!user) throw vh::ops::Denied("Share management requires an authenticated user");
+    return vh::rbac::Actor::human(user);
 }
 
 [[nodiscard]] std::string requiredString(const json& payload, const char* field) {
@@ -380,12 +383,12 @@ json Links::managementJson(const vh::share::Link& link, const vh::share::transfe
     return out;
 }
 
-json Links::create(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::createFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     auto link = linkFromCreatePayload(body);
-    (void)applyPlace(link, body, session->user);
+    (void)applyPlace(link, body, user);
     auto result = mgr->createLink(actor, {
         .link = std::move(link),
         .public_role = parseRoleAssignment(body, "public_role_assignment"),
@@ -403,9 +406,9 @@ json Links::create(const json& payload, const std::shared_ptr<Session>& session)
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::get(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::getFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     const auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
     return {{"share", safeLinkJson(*link)}};
@@ -413,9 +416,9 @@ json Links::get(const json& payload, const std::shared_ptr<Session>& session) tr
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::list(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::listFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     const auto params = listParamsFromPayload(body);
     if (body.contains("vault_id") && !body.at("vault_id").is_null()) {
@@ -429,16 +432,16 @@ json Links::list(const json& payload, const std::shared_ptr<Session>& session) t
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::update(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::updateFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
     rejectImmutableUpdateFields(body);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
 
     auto link = mgr->getLinkForManagement(actor, requiredString(body, "id"));
     auto updated = std::make_shared<vh::share::Link>(*link);
     applyMutableFields(*updated, body);
-    const bool moved = applyPlace(*updated, body, session->user);
+    const bool moved = applyPlace(*updated, body, user);
 
     std::optional<std::vector<vh::share::RecipientRoleAssignmentRequest>> recipients;
     if (body.contains("recipient_role_assignments"))
@@ -456,9 +459,9 @@ json Links::update(const json& payload, const std::shared_ptr<Session>& session)
     rethrowRequestErrorsAsInvalid();
 }
 
-json Links::revoke(const json& payload, const std::shared_ptr<Session>& session) try {
+json Links::revokeFor(const json& payload, const UserPtr& user) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(user);
     auto mgr = manager();
     mgr->revokeLink(actor, requiredString(body, "id"));
     return {{"revoked", true}};
@@ -466,9 +469,16 @@ json Links::revoke(const json& payload, const std::shared_ptr<Session>& session)
     rethrowRequestErrorsAsInvalid();
 }
 
+// The console's and the app's commands: for whoever is signed in.
+json Links::create(const json& payload, const std::shared_ptr<Session>& session) { return createFor(payload, userOf(session)); }
+json Links::get(const json& payload, const std::shared_ptr<Session>& session) { return getFor(payload, userOf(session)); }
+json Links::list(const json& payload, const std::shared_ptr<Session>& session) { return listFor(payload, userOf(session)); }
+json Links::update(const json& payload, const std::shared_ptr<Session>& session) { return updateFor(payload, userOf(session)); }
+json Links::revoke(const json& payload, const std::shared_ptr<Session>& session) { return revokeFor(payload, userOf(session)); }
+
 json Links::rotateToken(const json& payload, const std::shared_ptr<Session>& session) try {
     const auto& body = objectPayload(payload);
-    const auto actor = actorFromSession(session);
+    const auto actor = actorOf(userOf(session));
     auto mgr = manager();
     // Its address first: a link that can't be given out must not replace one that works.
     if (const auto now = mgr->getLinkForManagement(actor, requiredString(body, "id")); now->front) (void)vh::share::packages::address(*now);
