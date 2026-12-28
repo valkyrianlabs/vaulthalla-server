@@ -45,10 +45,20 @@ publish (`manifest_apply_stopped`: a copy of its database). A producer that isn'
   Otherwise the pass stalls or leaves it, and the next one decides.
 - **Uploads never go over something unseen**: `storage::Over{etag}` (`storage/Over.hpp`): If-Match, or a HEAD first where the provider
   has no conditional writes. A lost race is `Later`, not a failure.
-- **Another bucket**: `Cloud::requireSameBucket(plan)`: known objects are gone and the vault's own index
-  (`remote_manifest::INDEX_V1_KEY`) too. Stops (`stopped_at`), throws `SyncStalled`, removes nothing. No path may write the index into
-  such a bucket (`Remote::publishRemoteIndexManifest*` HEAD first): it would make it look like the vault's. `ops::bucket_rule::resend`
-  forgets baselines and index and starts anew.
+- **Another bucket**: known objects are gone and the vault's own index too (`remote_manifest::INDEX_V1_KEY`, or an encrypted
+  bucket's manifest root). `Cloud::stopSyncing` sets `stopped_at`, throws `SyncStalled`, removes nothing, and records what only that
+  bucket had as lost (`file_lost`), so that it is named before anybody decides. No path may write the index into such a bucket: it would
+  make it look like the vault's.
+  - Readable: `Cloud::requireSameBucket(plan)`; `Remote::publishRemoteIndexManifest*` HEAD first.
+  - Encrypted: `Cloud::lookAtEncryptedBucket`, at the start of a pass that finds no usable root (`Remote::manifestGone`), or for an event
+    about a missing object. It lists the bucket, which nothing else does there. All objects are there: only the root is damaged and is
+    written again, with the layout hint and the recovery envelopes that are missing (`Remote::writeRootAgain`). A publish by itself
+    replaces a missing root without a word (vl-vaultfmt), so `Remote::requireRoot` stops it before it writes (`s3::RootGone`, through
+    `ManifestStore::watchRoot`). Of several buckets only the one concerned stops.
+  - `ops::bucket_rule::resend` → `Rule::startOver`: forgets the index, and for readable names the baselines. An encrypted one keeps them, so
+    that objects that are there all the same aren't sent again, and the chain's position: `remote_manifest_state.etag` NULL beside a
+    `root_sha256` means "starts over" (`Remote::manifestStartsOver`). A root in it that the vault's keys don't open is another vault's:
+    nothing is written (`bucket_unknown`).
 - **Fits**: `ReadablePlan::fit`: smallest first, within `trash::roomFor` and what is left of the budget. The rest is `sync_not_taken`.
   Keys no file can have never enter the index: `filesFromS3XML(xml, odd*)` separates them (`isPlainKey`).
 - **A pass never reports success while files stay unsent because of the rule**: it is STALLED with the reason
@@ -73,7 +83,7 @@ low and only such content is left, sync brings in nothing more (`whyNoRoomForSyn
 - Changed here and deleted there under `ask`: uploaded without asking.
 - `auto` compares the provider's `Last-Modified`, corrected by its `Date` header, with the file's time here. A tie goes to this server.
 - A local winner overwrites the bucket's version without fetching it first (smart versioning will, `.claude/context/trash.md`).
-- `opaque_v1` with an emptied bucket uploads everything again and doesn't stop.
+- `opaque_v1`: objects that go missing beside an intact root are only noticed by a listing (`vh vault sync reconcile`) or an event, as before.
 
 Tests: `core/tests/unit/test_bucket_rule.cpp` (whole passes against `VersionedBucket`), `test_sync_conflicts.cpp` (`ask`),
-`test_mirror_and_sync.cpp` (both names, readable, encrypted and with a server that joined or didn't).
+`test_encrypted_bucket.cpp` (an emptied encrypted bucket), `test_mirror_and_sync.cpp` (both names, readable, encrypted and with a server that joined or didn't).

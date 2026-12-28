@@ -173,7 +173,8 @@ std::vector<WsCommandUsage> syncCommands() {
         .description = "Take the bucket for a new one and upload every file again, once syncing with it stopped "
                        "(SyncBucketStatus.stopped_at). Needs vault Edit and the right to change the vault's sync settings. Refused "
                        "with bucket_not_stopped otherwise. Audited vault.sync.bucket.resend.",
-        .payload = {vaultId()},
+        .payload = {vaultId(), str("bucket").opt().nullable()
+                                   .desc("SyncBucketStatus.bucket as the person saw it: refused when that one isn't stopped.")},
         .response = modelFields("SyncBucketStatus"),
         .refusal_codes = bucketRefusals,
         .response_model = "SyncBucketStatus",

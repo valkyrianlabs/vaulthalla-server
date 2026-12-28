@@ -175,8 +175,13 @@ bool BucketRule::startOver(const RemoteRef remote) {
         if (txn.exec("UPDATE vault_remote SET stopped_at = NULL, listed_at = NULL WHERE id = $1 AND stopped_at IS NOT NULL", id)
                 .affected_rows() == 0)
             return false;
-        for (const auto* table : {"sync_file_baseline", "remote_object_index", "remote_manifest_state", "sync_sent", "sync_left", "sync_not_taken"})
+        const bool encrypted = txn.exec("UPDATE remote_manifest_state SET etag = NULL WHERE remote_id = $1 AND root_sha256 "
+                                        "IS NOT NULL", id).affected_rows() > 0;
+        for (const auto* table : {"remote_object_index", "sync_sent", "sync_left", "sync_not_taken"})
             txn.exec(std::string("DELETE FROM ") + table + " WHERE remote_id = $1", id);
+        if (!encrypted)
+            for (const auto* table : {"sync_file_baseline", "remote_manifest_state"})
+                txn.exec(std::string("DELETE FROM ") + table + " WHERE remote_id = $1", id);
         return true;
     });
 }
@@ -191,10 +196,11 @@ void BucketRule::tellUnsent(const RemoteRef remote, const uint64_t files, const 
     });
 }
 
-uint64_t BucketRule::filesOf(const uint32_t vaultId) {
+BucketRule::Files BucketRule::filesOf(const uint32_t vaultId) {
     return Transactions::exec("BucketRule::filesOf", [&](pqxx::work& txn) {
-        return txn.exec("SELECT count(*) FROM files f JOIN fs_entry e ON e.id = f.fs_entry_id WHERE e.vault_id = $1",
-                        pqxx::params{vaultId}).one_field_ref().as<uint64_t>();
+        const auto r = txn.exec("SELECT count(*), COALESCE(sum(f.size_bytes), 0)::bigint FROM files f JOIN fs_entry e "
+                                "ON e.id = f.fs_entry_id WHERE e.vault_id = $1", pqxx::params{vaultId}).one_row();
+        return Files{.files = r[0].as<uint64_t>(), .bytes = r[1].as<uint64_t>()};
     });
 }
 

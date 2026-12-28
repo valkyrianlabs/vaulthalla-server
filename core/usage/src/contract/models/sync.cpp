@@ -144,7 +144,8 @@ std::vector<WsModel> syncModels() {
     out.push_back(model("SyncBucketStatus",
         "How a vault and its bucket get on: ops::bucket_rule::toJson. From the server's records: asking makes no request to the "
         "provider.",
-        {uinteger("vault_id"), str("vault_name"), str("bucket"),
+        {uinteger("vault_id"), str("vault_name"),
+         str("bucket").desc("Of several: the first that is stopped, else the first. The rest is about this one."),
          boolean("readable").desc("Its objects have their files' names, so somebody can change them by hand: the conflict policy and "
                                   "the listing apply. false: an encrypted bucket, where this server puts back what is damaged."),
          str("conflict_policy").nullable().oneOf({"auto", "keep_local", "keep_remote", "ask"}),
@@ -154,6 +155,13 @@ std::vector<WsModel> syncModels() {
              .desc("Since when the vault doesn't sync with it, as it isn't the bucket the vault knew: files that were there are gone, "
                    "and Vaulthalla's own index with them. Nothing was removed here. sync.bucket.resend uploads everything again, "
                    "vault.remote.detach disconnects it."),
+         object("to_send", "", {uinteger("files"), uinteger("bytes")}).opt().nullable()
+             .desc("While stopped: what sync.bucket.resend sends at the most. Absent before 1.44."),
+         object("lost", "",
+                {uinteger("files"), uinteger("bytes"),
+                 objectArray("first", "", {str("path"), uinteger("bytes")}).desc("Up to 100 of them, by path.")}).opt().nullable()
+             .desc("While stopped: files that are not on this server's disk and were in this bucket alone. Nothing here can send "
+                   "them again: say so before sync.bucket.resend. Absent before 1.44."),
          object("never_sent", "", {uinteger("files"), uinteger("bytes"), syncTime("at")}).nullable()
              .desc("Files the bucket never had that an upgraded mirror began to upload, for a week."),
          syncTime("server_joined_at").nullable()
@@ -170,7 +178,7 @@ std::vector<WsModel> syncModels() {
                  uinteger("followed"), syncTime("last_at").nullable(), uinteger("held").desc("As the last round left them.")})
              .desc("What was changed in the bucket by hand (SyncRemoteParity.bucket_changes)."),
          uinteger("conflicts").desc("Files that changed on both sides and wait for somebody (sync.conflicts.list)."),
-         boolean("names_hidden").desc("not_taken.first is left out: the caller may not be told the vault's names.")}));
+         boolean("names_hidden").desc("not_taken.first and lost.first are left out: the caller may not be told the vault's names.")}));
 
     out.push_back(model("SyncHybridReview",
         "What a vault is as a hybrid one: ops::hybrid::toJson. From the server's records: asking makes no request to the provider.",

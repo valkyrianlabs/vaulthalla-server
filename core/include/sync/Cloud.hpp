@@ -6,6 +6,7 @@
 #include "fs/Fwd.hpp"
 #include "storage/Fwd.hpp"
 #include "storage/Over.hpp"
+#include "storage/Remote.hpp"
 #include "sync/BucketChange.hpp"
 #include "sync/Fwd.hpp"
 #include "sync/Progress.hpp"
@@ -219,8 +220,16 @@ namespace vh::sync {
         // Readable names: whether this is the bucket the vault knew. Vaulthalla's own index went together with files it had:
         // the vault stops syncing with it, which SyncStalled says. Without an answer nothing is removed here (`plan`).
         void requireSameBucket(std::vector<model::Action> &plan);
+        // An encrypted bucket that lacks the vault's manifest root: the same question. It is listed, as only that tells what went with
+        // the root. Files it had are missing: the vault stops syncing with it. They are all there, or it starts over: the root is
+        // written again, with the list to go by. Throws SyncStalled where that can't be told.
+        [[nodiscard]] storage::Remote::OpaqueListing lookAtEncryptedBucket(bool startsOver);
         // A bucket that was stopped stays so until somebody decides: throws SyncStalled.
         void requireNotStopped() const;
+        // It isn't the vault's any more, with `gone` files that were there. Those it had alone are recorded as lost, for whoever
+        // decides what to do about it, and the vault stops syncing with it (SyncStalled).
+        [[noreturn]] void stopSyncing(uint64_t gone, const std::vector<std::shared_ptr<fs::model::File>> &files,
+                                      const std::function<bool(const fs::model::File &)> &there);
         // opaque_v1: foreign keys of a listing or an event scope, reported or imported (see `opaque`).
         void handleForeignObjects(const std::vector<std::string>& keys);
 

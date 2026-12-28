@@ -4,6 +4,7 @@
 #include "sync/vault_manifest/Applier.hpp"
 #include "vault/Fwd.hpp"
 
+#include <atomic>
 #include <cstdint>
 #include <ctime>
 #include <memory>
@@ -63,6 +64,8 @@ public:
     // when nothing was applied; a solo vault's pass costs its one HEAD. Rethrows ChainRejected and ApplyStopped (a head
     // above this server's writer revision stops before reconcile: manifest_writer_floor).
     std::optional<ApplyReport> applyRemote(const ApplyOptions& options = {});
+    // As applyRemote last found it: the bucket has no root, or none this vault's keys open.
+    [[nodiscard]] bool noRoot() const { return noRoot_; }
 
     // Shared-vault trash this server purged locally (migration 148): each object older than `grace` is deleted from the
     // bucket when the recorded root is still the bucket's head (HEAD, again right before each DELETE), and neither it,
@@ -88,6 +91,7 @@ private:
     // session's mutex, never while it is held (the session releases it before HeadMoved reaches publishRounds); held
     // only on sync and publish paths, never in a FUSE callback or ws handler.
     std::mutex applyMutex_;
+    std::atomic<bool> noRoot_{false};
     db::query::RemoteRef remote_;
     uint32_t vaultId_;
     uint32_t writerRevision_;

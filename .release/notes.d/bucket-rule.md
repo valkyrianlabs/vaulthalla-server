@@ -11,7 +11,8 @@ sync works, it doesn't need to.
 - **What a bucket replaces or removes here stays in the trash for at least 24 hours**, whatever the trash's time is, and doesn't
   count towards its size.
 - **A bucket that was emptied or replaced takes nothing away.** If files are gone and Vaulthalla's own index too, syncing stops,
-  health reports an error, and you choose: upload everything again, or disconnect the bucket.
+  health reports an error, and you choose: upload everything again, or disconnect the bucket. Files that only the bucket had are
+  named as lost first. This goes for encrypted buckets, too: until now they were taken for complete although they were empty.
 - **Nothing in the bucket is deleted because the vault doesn't know it.** What can't be taken over is listed with the reason:
   archived, no space, over the budget, or a name that no file can have.
 - `vh vault sync bucket <vault>` and the vault's **Sync & cost** tab show all of this.

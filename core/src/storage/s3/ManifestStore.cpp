@@ -43,6 +43,14 @@ ManifestStore::ManifestStore(std::shared_ptr<Controller> s3, const vl::vaultfmt:
 
 std::optional<vl::vaultfmt::manifest::StoredObject> ManifestStore::get(const std::string& key,
                                                                const std::optional<std::string>& versionId) {
+    const bool current = !versionId && watch_.beforeWriting && key == vl::vaultfmt::manifest::kRootKey;
+    const auto read = [&](Root root) {
+        if (current) {
+            root_ = root;
+            rootRead_ = true;
+        }
+        return root;
+    };
     vl::vaultfmt::manifest::StoredObject out;
     GetObjectOptions options;
     options.version_id = versionId;
@@ -54,9 +62,16 @@ std::optional<vl::vaultfmt::manifest::StoredObject> ManifestStore::get(const std
         out.etag = result.etag;
         out.version_id = versionId;
     } catch (const ObjectNotFound&) {
-        return std::nullopt;
+        return read(std::nullopt);
     }
-    return out;
+    return read(std::move(out));
+}
+
+void ManifestStore::askBeforeWriting() {
+    if (!watch_.beforeWriting || asked_) return;
+    watch_.beforeWriting(*this);
+    asked_ = true;
+    root_.reset();
 }
 
 std::optional<std::vector<uint8_t>> ManifestStore::getRange(const std::string& key, const uint64_t offset,
@@ -77,8 +92,14 @@ std::optional<std::vector<uint8_t>> ManifestStore::getRange(const std::string& k
 }
 
 std::optional<std::string> ManifestStore::headEtag(const std::string& key) {
+    Controller::resetLastHeadOutcome();
     const auto head = s3_->getHeadObject(key);
-    if (!head) return std::nullopt;
+    if (!head) {
+        const auto answer = Controller::lastHeadOutcome();
+        if (watch_.missing && key == vl::vaultfmt::manifest::kRootKey && answer.performed && answer.transport_ok && answer.http_status == 404)
+            watch_.missing();
+        return std::nullopt;
+    }
     for (const auto& [name, value] : *head)
         if (name.size() == 4 && (name[0] == 'E' || name[0] == 'e') && (name[1] == 'T' || name[1] == 't') &&
             (name[2] == 'a' || name[2] == 'A') && (name[3] == 'g' || name[3] == 'G'))
@@ -88,6 +109,9 @@ std::optional<std::string> ManifestStore::headEtag(const std::string& key) {
 
 std::string ManifestStore::put(const std::string& key, const std::vector<uint8_t>& bytes,
                          const std::optional<std::string>& ifMatch, const std::optional<std::string>& ifNoneMatch) {
+    // Where the provider checks conditions, the root's own PUT asks for the one that was there. So only a publish that found no
+    // usable one, or creates one, has to be stopped here, which costs no request.
+    if (rootRead_ || (ifNoneMatch && key == vl::vaultfmt::manifest::kRootKey)) askBeforeWriting();
     try {
         s3_->uploadBufferWithMetadataConditional(key, bytes, manifest_store_detail::optionsFor(key), ifMatch, ifNoneMatch);
     } catch (const ConditionalRequestFailed& e) {
@@ -99,6 +123,7 @@ std::string ManifestStore::put(const std::string& key, const std::vector<uint8_t
 }
 
 vl::vaultfmt::manifest::PutResult ManifestStore::put(const std::string& key, const std::vector<uint8_t>& bytes) {
+    askBeforeWriting();
     try {
         s3_->uploadBufferWithMetadataConditional(key, bytes, manifest_store_detail::optionsFor(key), std::nullopt,
                                                  std::nullopt);

@@ -462,8 +462,8 @@ std::vector<WsModel> vaultKeyModels() {
                    "locally; cutover: the vault is local and its engine is switched; done; failed: something failed "
                    "before the cutover, the vault is still an S3 vault (start the detach again to resume); aborted."),
          str("mode").oneOf({"hydrate", "in_place"})
-             .desc("hydrate: every file is fetched and verified first; in_place (managed storage, the bucket out of "
-                   "reach): no request to the bucket, files held only there are listed in lost."),
+             .desc("hydrate: every file is fetched and verified first; in_place (the bucket isn't the one the vault "
+                   "knew, or managed storage out of reach): no request to the bucket, files held only there are listed in lost."),
          object("removal", "", {uinteger("remote_id"), str("name"),
                                 boolean("fetch_first").desc("Files only this bucket had are fetched first."),
                                 boolean("archived_ok")})

@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '30dcfafd7f23548597ae1cd9cf5ff5284ccb5cdd19bb93d3be44f905e57b8fb1'
+export const WS_CONTRACT_HASH = 'bb593c66f993652d569922f6d600b7faa21d4c63ce9d8c978e67ad44fe64e1f1'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '5df3f11fb723a4e486d3272bdf6c6a2285f58b01f8fac9ab12ec7ce02335944f'
+export const WS_MODELS_HASH = '7be73099ee318f9032b18e0223d3e151cddd2bae4312909e8b4db8a96f211890'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3018,6 +3018,8 @@ export interface WsModels {
     list_every_seconds: number | null
     listed_at: number | null
     stopped_at: number | null
+    to_send?: { files: number; bytes: number } | null
+    lost?: { files: number; bytes: number; first: { path: string; bytes: number }[] } | null
     never_sent: { files: number; bytes: number; at: number } | null
     server_joined_at: number | null
     not_taken: {
@@ -12955,6 +12957,8 @@ export interface WsContract {
       list_every_seconds: number | null
       listed_at: number | null
       stopped_at: number | null
+      to_send?: { files: number; bytes: number } | null
+      lost?: { files: number; bytes: number; first: { path: string; bytes: number }[] } | null
       never_sent: { files: number; bytes: number; at: number } | null
       server_joined_at: number | null
       not_taken: {
@@ -12973,7 +12977,7 @@ export interface WsContract {
    * Refused with bucket_not_stopped otherwise. Audited vault.sync.bucket.resend.
    */
   'sync.bucket.resend': {
-    payload: { vault_id: number }
+    payload: { vault_id: number; bucket?: string | null }
     response: {
       vault_id: number
       vault_name: string
@@ -12983,6 +12987,8 @@ export interface WsContract {
       list_every_seconds: number | null
       listed_at: number | null
       stopped_at: number | null
+      to_send?: { files: number; bytes: number } | null
+      lost?: { files: number; bytes: number; first: { path: string; bytes: number }[] } | null
       never_sent: { files: number; bytes: number; at: number } | null
       server_joined_at: number | null
       not_taken: {

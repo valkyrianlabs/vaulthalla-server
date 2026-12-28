@@ -134,7 +134,10 @@ std::vector<Action> planForOneOfSeveral(const std::shared_ptr<Cloud>& ctx, S3Cos
     const auto engine = ctx->cloudEngine();
     for (auto& [L, R, onDisk, elsewhere, _] : vh::vault::remotes::lackingIn(*engine, &remote, query)) {
         // It had this content and no longer does.
-        if (const auto* base = ctx->baselineFor(L->id); base && base->remote_etag && !localChangedSince(*L, *base)) ++damaged;
+        const auto* base = ctx->baselineFor(L->id);
+        const bool had = base && base->remote_etag && !localChangedSince(*L, *base);
+        if (had) ++damaged;
+        if (had && (onDisk || elsewhere == Elsewhere::Readable)) ++ctx->tally.put_back;
 
         const EntryKey k{vh::fs::model::makeAbsolute(engine->objectKeyOf(*L)).u8string()};
         if (onDisk) {

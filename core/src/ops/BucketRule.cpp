@@ -1,6 +1,7 @@
 #include "ops/BucketRule.hpp"
 
 #include "audit/Trail.hpp"
+#include "db/query/fs/LocalSpace.hpp"
 #include "db/query/sync/Conflict.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/vault/Vault.hpp"
@@ -23,6 +24,7 @@
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <memory>
 
 namespace vh::ops::bucket_rule {
@@ -52,8 +54,15 @@ std::shared_ptr<storage::CloudEngine> bucketEngine(const Actor& actor, const uin
     return engine;
 }
 
+// Of several buckets the first that is stopped, else the first.
+const storage::Remote& toldAbout(const storage::CloudEngine& engine) {
+    for (const auto& r : engine.remotes())
+        if (Rule::bucket(r->ref()).stopped_at) return *r;
+    return *engine.remotes().front();
+}
+
 Status statusOf(const storage::CloudEngine& engine, const uint64_t offset, const Names& names) {
-    const auto& remote = *engine.remotes().front();
+    const auto& remote = toldAbout(engine);
     const auto policy = engine.remote_policy();
     Status s{.vault_id = engine.vault->id, .vault_name = engine.vault->name, .bucket = remote.row().bucket,
              .readable = !engine.opaqueLayout(), .state = Rule::bucket(remote.ref()),
@@ -66,9 +75,20 @@ Status statusOf(const storage::CloudEngine& engine, const uint64_t offset, const
                                                   : sync::Cloud::listedEvery(objects).count();
     }
     s.conflicts = db::query::sync::Conflict::openForVault(engine.vault->id).size();
+    if (s.state.stopped_at) {
+        s.to_send = Rule::filesOf(engine.vault->id);
+        for (const auto& f : db::query::fs::LocalSpace::lost(engine.vault->id)) {
+            ++s.lost.files;
+            s.lost.bytes += f.size_bytes;
+            if (s.lost_first.size() < kNamed) s.lost_first.emplace_back(f.path.string(), f.size_bytes);
+        }
+        s.to_send.files -= std::min(s.to_send.files, s.lost.files);
+        s.to_send.bytes -= std::min(s.to_send.bytes, s.lost.bytes);
+    }
     if (names && !names(*engine.vault)) {
-        s.names_hidden = !s.not_taken.first.empty();
+        s.names_hidden = !s.not_taken.first.empty() || !s.lost_first.empty();
         s.not_taken.first.clear();
+        s.lost_first.clear();
     }
     return s;
 }
@@ -79,10 +99,10 @@ Status get(const Actor& actor, const uint32_t vaultId, const uint64_t offset, co
     return statusOf(*bucketEngine(actor, vaultId, false), offset, names);
 }
 
-Status resend(const Actor& actor, const uint32_t vaultId, const Names& names) {
+Status resend(const Actor& actor, const uint32_t vaultId, const std::optional<std::string>& bucket, const Names& names) {
     const auto engine = bucketEngine(actor, vaultId, true);
-    const auto& remote = *engine->remotes().front();
-    if (!Rule::startOver(remote.ref()))
+    const auto& remote = toldAbout(*engine);
+    if ((bucket && *bucket != remote.row().bucket) || !Rule::startOver(remote.ref()))
         throw Refused("bucket_not_stopped", "vault " + engine->vault->name + " syncs with its bucket: there is nothing to send again");
     vh::audit::record({.action = "vault.sync.bucket.resend", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                    .actor = actor->name(), .vault_id = vaultId, .details = {{"bucket", remote.row().bucket}}},
@@ -104,7 +124,13 @@ nlohmann::json toJson(const Status& s) {
                        {"not_taken", {{"files", s.not_taken.total}, {"bytes", s.not_taken.bytes}, {"first", std::move(first)}}},
                        {"changes", {{"days", s.changes.days}, {"put_back", s.changes.put_back}, {"followed", s.changes.followed},
                                     {"last_at", time(s.changes.last_at)}, {"held", s.changes.held}}},
-                       {"conflicts", s.conflicts}, {"names_hidden", s.names_hidden}};
+                       {"conflicts", s.conflicts}, {"names_hidden", s.names_hidden}, {"to_send", nullptr}, {"lost", nullptr}};
+    if (s.state.stopped_at) {
+        out["to_send"] = {{"files", s.to_send.files}, {"bytes", s.to_send.bytes}};
+        auto lost = nlohmann::json::array();
+        for (const auto& [path, bytes] : s.lost_first) lost.push_back({{"path", path}, {"bytes", bytes}});
+        out["lost"] = {{"files", s.lost.files}, {"bytes", s.lost.bytes}, {"first", std::move(lost)}};
+    }
     if (const auto& u = s.state.unsent) out["never_sent"] = {{"files", u->files}, {"bytes", u->bytes}, {"at", u->at}};
     return out;
 }

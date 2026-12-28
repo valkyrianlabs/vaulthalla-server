@@ -6,6 +6,9 @@
 #include "auth/stepup/StepUp.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/cloud/Storage.hpp"
+#include "db/query/fs/File.hpp"
+#include "db/query/fs/LocalSpace.hpp"
+#include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Policy.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "db/query/vault/APIKey.hpp"
@@ -13,6 +16,7 @@
 #include "db/query/vault/RemoteAttach.hpp"
 #include "db/query/vault/RemoteDetach.hpp"
 #include "db/query/vault/Vault.hpp"
+#include "fs/model/File.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Pricing.hpp"
@@ -190,6 +194,22 @@ void requireOneToDetach(const vault::model::Vault& vault) {
 
 nlohmann::json partJson(const vault::remotes::FillEstimate::Part& part) {
     return {{"files", part.files}, {"bytes", part.bytes}, {"estimated_cost", opt(part.cost)}};
+}
+
+// The bucket isn't the vault's any more (sync::Cloud::stopSyncing), so the vault leaves it in place, without a request: what it
+// lost is listed and goes. A file that is still there and only there would go with it.
+void requireNothingLeftToFetch(const storage::CloudEngine& engine) {
+    std::set<uint32_t> lost;
+    for (const auto& f : db::query::fs::LocalSpace::lost(engine.vault->id)) lost.insert(f.file_id);
+    const auto files = db::query::fs::File::listFilesInDir(engine.vault->id);
+    const auto left = std::ranges::count_if(files, [&](const std::shared_ptr<vh::fs::model::File>& f) {
+        return f && f->size_bytes && !lost.contains(f->id) && !engine.onDisk(f);
+    });
+    if (left)
+        throw Refused("files_in_bucket", fmt::format(
+            "{} file(s) of vault '{}' are still in the bucket and not on this server, while others are gone from it. Upload everything "
+            "again first (vh vault sync bucket {} --upload-again): that finds them there, and the vault can leave the bucket then",
+            left, engine.vault->name, engine.vault->id));
 }
 
 // An engine refusal as the ops error a client acts on: its own code where the caller can do something about it.
@@ -419,13 +439,17 @@ Status detach(const Actor& actor, const DetachRequest& request) {
         if (e.code() == "not_s3" || e.code() == "vault_unavailable") throw Conflict(text);
         throw Refused(e.code(), text);
     }
+    const auto s3 = std::static_pointer_cast<vault::model::S3Vault>(vault);
+    const auto& remote = s3->onlyRemote();
+    const bool gone = db::query::sync::BucketRule::bucket(s3->refOf(remote)).stopped_at.has_value();
+    if (gone) d::requireNothingLeftToFetch(static_cast<const storage::CloudEngine&>(*engine));
     auth::stepup::require(auth::stepup::Family::Keys, "vault.remote.detach:" + std::to_string(vault->id));
 
-    const auto& remote = std::static_pointer_cast<vault::model::S3Vault>(vault)->onlyRemote();
     const auto started = d::DQ::start({.vault_id = vault->id,
                                        .api_key_id = remote.api_key_id ? std::make_optional(remote.api_key_id)
                                            : std::nullopt,
-                                       .bucket = remote.bucket, .started_by = actor->id});
+                                       .bucket = remote.bucket, .started_by = actor->id,
+                                       .mode = gone ? d::rd::Mode::InPlace : d::rd::Mode::Hydrate});
     if (started.outcome == d::DQ::StartOutcome::Busy)
         throw Conflict("vault '" + vault->name + "' already has a remote detach");
     const bool resumed = started.outcome == d::DQ::StartOutcome::Resumed;

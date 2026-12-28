@@ -192,6 +192,7 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
     std::scoped_lock lock(applyMutex_);
     (void)finishDeferred(remote_, options);
     auto verified = session_.verifyRemote();
+    noRoot_ = !verified;
     if (verified && verified->own_unexplained)
         throw ApplyStopped(fmt::format("the bucket's root of epoch {} names this server and vault as its producer but is "
                                        "not a root this server published on its recorded one: another installation "

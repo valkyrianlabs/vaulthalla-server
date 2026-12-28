@@ -425,6 +425,20 @@ TEST_F(BucketRuleTest, AnotherBucketTakesNothingAwayAndStopsTheSync) {
     EXPECT_EQ(v.here("/a.txt"), "-") << "it is the vault's bucket now";
 }
 
+TEST_F(BucketRuleTest, WhatOnlyTheOtherBucketHadIsNamedBeforeAnybodyDecides) {
+    auto v = vault({{"/a.txt", "a"}}, Setting::Auto, Strategy::Cache);
+    v.put("/there.txt", "there");
+    v.sync();
+    ASSERT_EQ(v.here("/there.txt"), "(record)");
+    for (const auto& key : v.bucket->keys()) v.bucket->seedDeleteMarker(key);
+    EXPECT_EQ(v.pass()->status, Status::STALLED);
+    EXPECT_EQ(v.here("/there.txt"), "(record)");
+    const auto s = ops::bucket_rule::get(superUser, v.id());
+    EXPECT_EQ(s.lost_first, (std::vector<std::pair<std::string, uint64_t>>{{"/there.txt", 5}}));
+    EXPECT_EQ(s.to_send.files, 1u);
+    EXPECT_EQ(s.to_send.bytes, 1u);
+}
+
 // Whatever else may write the index, on a provider with conditional writes or without: only a pass that has looked does it.
 TEST_F(BucketRuleTest, NothingMarksAnotherBucketAsTheVaults) {
     for (const bool conditional : {true, false}) {
