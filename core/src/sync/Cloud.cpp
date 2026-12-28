@@ -52,6 +52,7 @@
 #include "sync/Controller.hpp"
 #include "sync/events/Subscriptions.hpp"
 #include <vl/vaultfmt/ObjectKeys.hpp>
+#include <vl/vaultfmt/manifest/Objects.hpp>
 #include "db/query/sync/ObjectIdentity.hpp"
 #include "db/query/sync/BucketRule.hpp"
 #include "fs/ops/file.hpp"
@@ -225,8 +226,8 @@ void Cloud::operator()() {
         const ScopedS3RequestBudget s3Budget(*bucket, cloudEngine()->remote_policy()->s3_request_budget);
 
         // Before anything else, the trash included: a server restored from an older backup must not change a bucket that has
-        // moved on (storage/BucketAhead.hpp).
-        bucket->requireKnownState(/*apply=*/!scope);
+        // moved on (storage/BucketAhead.hpp). One that isn't the vault's any more is asked nothing.
+        if (!Rule::bucket(bucket->ref()).stopped_at) bucket->requireKnownState(/*apply=*/!scope);
 
         loadRemovedKeys();
 
@@ -595,13 +596,11 @@ void Cloud::requireSameBucket(std::vector<Action>& plan) {
     }
     // A regular pass asked when it began; one for an event asks now.
     const bool gone = scope ? !remote().headObjectKeyStrict(manifest::INDEX_V1_KEY) : remote().manifestGone();
-    if (gone && known()) {
-        if (Rule::stop(remote().ref()))
-            log::Registry::sync()->error("[CloudSync] Vault {}: {} file(s) are gone from bucket {}, and so is Vaulthalla's own index: "
-                                         "it isn't the bucket this vault knew. Syncing with it stops, and nothing is removed here",
-                                         vaultId(), tally.gone, remote().row().bucket);
-        requireNotStopped();
-    }
+    if (gone && known())
+        stopSyncing(tally.gone, localFiles, [&](const File& f) {
+            return s3Map.contains(vh::fs::model::makeAbsolute(f.path).u8string()) ||
+                   (scope && db::query::sync::RemoteObjectIndex::getFile(remote().ref(), f.path));
+        });
     if (scope ? !gone : remote().manifestSeen()) return;
     // Nothing of Vaulthalla's was ever seen there, or the bucket gave no answer: no proof that it is the same one.
     const auto held = std::erase_if(plan, follows);
@@ -611,6 +610,66 @@ void Cloud::requireSameBucket(std::vector<Action>& plan) {
     if (!known()) remote().markRemoteIndexRebuilt();   // the next pass has something to go by
     log::Registry::sync()->warn("[CloudSync] Vault {}: {} file(s) are gone from the bucket; whether it is still the same bucket "
                                 "couldn't be told, so they stay here until the next pass", vaultId(), held);
+}
+
+void Cloud::stopSyncing(const uint64_t gone, const std::vector<std::shared_ptr<File>>& files,
+                        const std::function<bool(const File&)>& there) {
+    using Lost = db::query::fs::LocalSpace::Lost;
+    const auto cloud = cloudEngine();
+    lostFiles.clear();
+    for (const auto& f : files)
+        if (f && f->size_bytes && !cloud->onDisk(f) && !there(*f) &&
+            cloud->elsewhere(*f, &remote(), {}, /*ask=*/false).first == vh::storage::CloudEngine::Elsewhere::Nowhere)
+            lostFiles.emplace(f->id, Lost::Missing);
+    db::query::fs::LocalSpace::recordLost(vaultId(), lostFiles, scope == nullptr || opaque);
+    if (Rule::stop(remote().ref()))
+        log::Registry::sync()->error("[CloudSync] Vault {}: {} file(s) are gone from bucket {}, and so is Vaulthalla's own index: it "
+                                     "isn't the bucket this vault knew. Syncing with it stops, and nothing is removed here. {} of them "
+                                     "were in no other place", vaultId(), gone, remote().row().bucket, lostFiles.size());
+    requireNotStopped();
+    throw std::logic_error("a stopped bucket goes on");
+}
+
+vh::storage::Remote::OpaqueListing Cloud::lookAtEncryptedBucket(const bool startsOver) {
+    namespace keys = vl::vaultfmt::keys;
+    using Index = db::query::sync::RemoteObjectIndex;
+    const auto& name = remote().row().bucket;
+    const auto objects = Index::count(remote().ref());
+    if (const auto& limit = cloudEngine()->remote_policy()->s3_request_budget.max_list_requests; limit && objects / 1000 + 1 > *limit)
+        throw SyncStalled(fmt::format("bucket_unknown: Vaulthalla's own index is gone from {}. Listing the bucket would tell whether it "
+                                      "is still the vault's, which takes about {} requests; a pass may use {}", name,
+                                      objects / 1000 + 1, *limit));
+    auto listing = remote().listOpaqueBucket();
+    std::unordered_set<std::u8string> there, indexed;
+    for (const auto& o : listing.objects) there.insert(vh::fs::model::makeAbsolute(o->path).u8string());
+    for (const auto& o : Index::listFiles(remote().ref())) indexed.insert(vh::fs::model::makeAbsolute(o->path).u8string());
+    const auto agreed = db::query::sync::Conflict::baselines(remote().ref());
+    const auto keyOf = [](const File& f) { return vh::fs::model::makeAbsolute(keys::contentKey(*f.object_uid)).u8string(); };
+
+    auto files = db::query::fs::File::listFilesInDir(vaultId());
+    std::erase_if(files, [](const std::shared_ptr<File>& f) { return !f || !f->object_uid; });
+    uint64_t known = 0, gone = 0;
+    for (const auto& f : files) {
+        const auto base = agreed.find(f->id);
+        const auto key = keyOf(*f);
+        if (!indexed.contains(key) &&
+            (base == agreed.end() || !base->second.remote_etag || model::localChangedSince(*f, base->second)))
+            continue;   // never sent, as it is now
+        ++known;
+        if (!there.contains(key)) ++gone;
+    }
+    if (gone && !startsOver) {
+        Index::replaceFromListObjects(remote().ref(), listing.objects);   // what is said of its files is true from now on
+        stopSyncing(gone, files, [&](const File& f) { return there.contains(keyOf(f)); });
+    }
+    if (known == gone && remote().manifestIsAnothers())   // nothing else says that it is this vault's
+        throw SyncStalled(fmt::format("bucket_unknown: {} has an index of Vaulthalla's that this vault's keys don't open. It seems to be "
+                                      "another vault's bucket, and nothing is sent", name));
+    log::Registry::sync()->warn("[CloudSync] Vault {}: Vaulthalla's own index is gone from bucket {}, which has {} of the {} file(s) "
+                                "it had: it is written again{}", vaultId(), name, known - gone, known,
+                                startsOver ? ", and the files that are missing are sent" : "");
+    remote().writeRootAgain();
+    return listing;
 }
 
 bool Cloud::listingDue(const uint64_t objects, const bool keptFresh) const {
@@ -647,7 +706,10 @@ void Cloud::initBins() {
     const auto vaultId = engine->vault->id;
     // Adoption with events (#96): one full listing after the subscription exists, whatever the index holds.
     const bool baseline = hooks.baselineNeeded && hooks.baselineNeeded(vaultId);
-    const bool manifestRefreshed = !baseline && remote().refreshRemoteIndexFromManifestIfChanged(/*passBegins=*/true);
+    const bool manifestRefreshed = (!baseline || opaque) && remote().refreshRemoteIndexFromManifestIfChanged(/*passBegins=*/true);
+    std::optional<vh::storage::Remote::OpaqueListing> looked;
+    if (const bool again = opaque && remote().manifestStartsOver(); again || (opaque && remote().manifestGone()))
+        looked = lookAtEncryptedBucket(again);   // before anything is written there
     // Recovery recipients (#370): envelopes an enrollment or a rotation couldn't write (the bucket was unreachable).
     try {
         (void)cloud->ensureRecoveryEnvelopes(remote());
@@ -660,7 +722,7 @@ void Cloud::initBins() {
     };
 
     if (!opaque) Rule::forgetOld(remote().ref());
-    if (!baseline && (manifestRefreshed || indexSummary.object_count > 0) && !listingDue(indexSummary.object_count, keptFresh())) {
+    if (!baseline && !looked && (manifestRefreshed || indexSummary.object_count > 0) && !listingDue(indexSummary.object_count, keptFresh())) {
         if (!manifestRefreshed && indexSummary.isStale(policy->max_remote_index_age) && !keptFresh()) {
             const auto age = indexSummary.indexed_at
                 ? std::to_string(std::time(nullptr) - *indexSummary.indexed_at) + "s old"
@@ -673,7 +735,7 @@ void Cloud::initBins() {
     } else {
         const auto listStartedAt = std::time(nullptr);
         if (opaque) {
-            auto listing = remote().listOpaqueBucket();
+            const auto listing = looked ? *std::move(looked) : remote().listOpaqueBucket();
             s3Map = groupEntriesByPath(listing.objects);
             handleForeignObjects(listing.foreign);
         } else {
@@ -803,6 +865,11 @@ void Cloud::initScopedBins() {
         keyByObjectUid();
         s3Files = uMap2Vector(s3Map);
         loadConflictState();
+        // An object that was there is gone: with the root it is more than damage.
+        const auto gone = [&](const auto& entry) { return !s3Map.contains(entry.first) && baselineFor(entry.second->id); };
+        if (std::ranges::any_of(localMap, gone) && remote().rootExpected() &&
+            !remote().headObjectKeyStrict(std::string(vl::vaultfmt::manifest::kRootKey)))
+            (void)lookAtEncryptedBucket(/*startsOver=*/false);
         log::Registry::sync()->debug("[CloudSync] Vault {}: scoped opaque pass over {} key(s) ({} remote, {} local, {} removed)",
                                      engine->vault->id, scope->keys.size(), s3Map.size(), localMap.size(),
                                      removedKeys.size());
@@ -950,7 +1017,7 @@ bucket_change::Event Cloud::eventOf(const std::vector<Action>& plan) const {
         if (a.local && (a.overrules || a.type == ActionType::Download || a.type == ActionType::IndexRemoteOnly ||
                         a.type == ActionType::DeleteLocal))
             ++out.changes;
-    if (out.changes) out.vault_files = scope ? Rule::filesOf(vaultId()) : localMap.size();   // a pass over some keys knows of those only
+    if (out.changes) out.vault_files = scope ? Rule::filesOf(vaultId()).files : localMap.size();   // a pass over some keys knows of those only
     return out;
 }
 

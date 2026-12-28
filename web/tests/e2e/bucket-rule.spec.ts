@@ -39,6 +39,12 @@ const status = (over: Record<string, unknown> = {}) => ({
   stopped_at: null, never_sent: null, server_joined_at: null, conflicts: 0, not_taken: { files: 0, bytes: 0, first: [] }, names_hidden: false, ...over,
 })
 
+const FULL = { bucket: 'studio-aws', mode: 'full', upload: true, download: true, reason: null, set_at: null }
+const REMOTE = {
+  id: 1, name: 'aws', api_key_id: 1, bucket: 'studio-aws', storage_tier: null, state: 'active', read_rank: null, added_at: NOW - 86_400 * 90,
+  active_at: NOW - 86_400 * 90, provider: 'AWS', publish: null, access: FULL, last_pass: null, fill: null, last_error: null,
+}
+
 const server = (over: { status?: Record<string, unknown>; vault?: Record<string, unknown> } = {}) => {
   const state = { status: status(over.status), vault: vault(over.vault) }
   const answer = (frame: Frame): Answer | undefined => {
@@ -52,6 +58,14 @@ const server = (over: { status?: Record<string, unknown>; vault?: Record<string,
       case 'sync.bucket.resend':
         state.status = status()
         return { data: state.status }
+      case 'vault.remote.list':
+        return { data: { vault_id: 5, vault_name: 'Studio', remotes: [REMOTE] } }
+      case 'vault.remote.status':
+        return {
+          data: {
+            vaults: [{ vault_id: 5, vault_name: 'Studio', type: 's3', remote: 'attached', access: FULL, remotes: [REMOTE], attach: null, detach: null, progress: null, items: null }],
+          },
+        }
       case 'storage.vault.sync.update':
       case 'storage.vault.update':
         return { data: { vault: state.vault } }
@@ -60,6 +74,8 @@ const server = (over: { status?: Record<string, unknown>; vault?: Record<string,
   }
   return { answer, state }
 }
+
+const ADMIN = ['admin.vaults.self.edit', 'admin.vaults.user.edit', 'admin.keys.encryption.rotate'] // what the settings of a bucket need
 
 const open = async (page: Page, s: ReturnType<typeof server>, role: true | string[] = true) => {
   const sent = await scriptWs(page, command => command !== 'auth.refresh', s.answer, { superAdmin: role })
@@ -127,19 +143,54 @@ test('what was not taken over is listed with its reason, and what never was in t
 })
 
 test('a bucket that isn’t the same one: nothing was removed, and everything can be uploaded again', async ({ page }) => {
-  const sent = await open(page, server({ status: { stopped_at: NOW - 600 } }))
+  const sent = await open(page, server({ status: { stopped_at: NOW - 600, to_send: { files: 1204, bytes: 312 * GB }, lost: { files: 0, bytes: 0, first: [] } } }))
   const panel = page.getByTestId('bucket-stopped')
   await expect(panel).toContainText('Nothing was removed on this server.')
   await expect(panel.getByRole('link', { name: 'Disconnect the bucket…' })).toHaveAttribute('href', '/vaults/5/settings')
+  await expect(page.getByTestId('bucket-lost')).toHaveCount(0)
   await panel.scrollIntoViewIfNeeded()
   await shot(page, '42-another-bucket')
   await panel.getByRole('button', { name: 'Upload everything again…' }).click()
   const dialog = page.getByRole('dialog')
-  await expect(dialog).toContainText('Every file of “Studio” on this server goes to “studio-aws”.')
+  await expect(dialog).toContainText('Every file of “Studio” on this server goes to “studio-aws”: up to 1,204 files, 312 GB.')
   await shot(page, '43-upload-again')
   expect(sent.some(f => f.command === 'sync.bucket.resend')).toBe(false)
   await dialog.getByRole('button', { name: 'Upload everything' }).click()
   await expect(dialog).toHaveCount(0)
   await expect(panel).toHaveCount(0)
-  expect(sent.find(f => f.command === 'sync.bucket.resend')?.payload).toEqual({ vault_id: 5 })
+  expect(sent.find(f => f.command === 'sync.bucket.resend')?.payload).toEqual({ vault_id: 5, bucket: 'studio-aws' })
+})
+
+test('an emptied encrypted bucket stops too, and what only it had is named before the choice', async ({ page }) => {
+  await open(page, server({
+    vault: { encrypt_upstream: true, storage_layout: 'opaque_v1', sync: { ...vault().sync, strategy: 'hybrid' } },
+    status: {
+      readable: false, conflict_policy: null, list_every_seconds: null, stopped_at: NOW - 600, to_send: { files: 1204, bytes: 312 * GB },
+      lost: { files: 3, bytes: 131 * GB, first: [
+        { path: '/Archive/reel-01.mov', bytes: 96 * GB }, { path: '/Archive/reel-02.mov', bytes: 34 * GB }, { path: '/Papers/scan.pdf', bytes: GB },
+      ] },
+    },
+  }), ADMIN)
+  const panel = page.getByTestId('bucket-stopped')
+  await expect(panel).toContainText('Nothing was removed on this server.')
+  const lost = page.getByTestId('bucket-lost')
+  await expect(lost).toContainText('Lost: 3 files (131 GB)')
+  await expect(lost).toContainText('Uploading everything again doesn’t bring them back.')
+  await expect(lost.getByRole('listitem')).toHaveText([/reel-01\.mov/, /reel-02\.mov/, /scan\.pdf/])
+  const upload = panel.getByRole('button', { name: 'Upload everything again…' })
+  expect((await lost.boundingBox())!.y).toBeLessThan((await upload.boundingBox())!.y)
+  await panel.scrollIntoViewIfNeeded()
+  await shot(page, '46-encrypted-bucket-emptied')
+  await upload.click()
+  await expect(page.getByRole('dialog')).toContainText('3 files were only in the bucket and stay lost.')
+  await shot(page, '47-encrypted-upload-again')
+
+  // The other choice fetches nothing, and says what goes with the bucket.
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await panel.getByRole('link', { name: 'Disconnect the bucket…' }).click()
+  await page.getByTestId('remote-detach').click()
+  const leaving = page.getByRole('alertdialog').or(page.getByRole('dialog'))
+  await expect(leaving).toContainText('Nothing is fetched, as this isn’t the bucket the vault knew.')
+  await expect(leaving).toContainText('3 file(s) that only the bucket had are lost, and leave the vault.')
+  await shot(page, '48-encrypted-disconnect')
 })

@@ -294,6 +294,7 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
         store_->headEtag(std::string(vl::vaultfmt::manifest::kRootKey)) == before->etag)
         throw ApplyStopped(ahead::message(*before), ahead::kStop);   // still the same: not loaded again every pass
     const auto [verified, sealed] = look(before);
+    noRoot_ = !verified && !sealed;
     if (sealed) throw ApplyStopped(ahead::message(*sealed), ahead::kStop);
     const bool ownUnknown = verified && verified->own_unexplained;
     if (ownUnknown) {

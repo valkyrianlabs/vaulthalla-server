@@ -153,7 +153,8 @@ void checkSyncModels(Checker& c) {
                                   .not_taken = {.total = 1, .bytes = 10,
                                                 .first = {{.key = "/cold.bin", .why = "archived", .bytes = 10, .since = 1760000000}}},
                                   .changes = {.days = 30, .put_back = 2, .followed = 1, .last_at = 1760000050, .held = 1},
-                                  .conflicts = 1, .names_hidden = false}),
+                                  .conflicts = 1, .to_send = {.files = 7, .bytes = 90}, .lost = {.files = 1, .bytes = 12},
+                                  .lost_first = {{"/only-there.bin", 12}}, .names_hidden = false}),
             "SyncBucketStatus", "sync.bucket.get");
     c.check(br::toJson(br::Status{}), "SyncBucketStatus", "sync.bucket.resend");
 

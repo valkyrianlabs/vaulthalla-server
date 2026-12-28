@@ -14,6 +14,7 @@
 #include "db/query/sync/Manifest.hpp"
 #include "db/query/sync/RemoteObjectIndex.hpp"
 #include "db/query/upstream/WriteIntent.hpp"
+#include "db/query/vault/RecoveryGrants.hpp"
 #include "db/query/vault/Remote.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/Path.hpp"
@@ -39,7 +40,9 @@
 #include "vault/model/S3Vault.hpp"
 
 #include <fmt/format.h>
+#include <vl/keykit/kev1.hpp>
 #include <vl/vaultfmt/ObjectKeys.hpp>
+#include <vl/vaultfmt/manifest/Objects.hpp>
 #include <vl/vaultfmt/manifest/Reader.hpp>
 #include <vl/vaultfmt/manifest/Store.hpp>
 
@@ -117,6 +120,8 @@ void Remote::requireWrite(const std::string_view operation) const {
         if (manifestV2()->bucketAhead()) remote_access::requireWrite(ref(), operation);   // held now: refused
     } catch (const vl::vaultfmt::manifest::ChainRejected&) {
         // A root the chain rules refuse is the pass's to stop on; it isn't this server's own.
+    } catch (const s3::RootGone&) {
+        // So is a missing one (sync::Cloud::lookAtEncryptedBucket), and no publish writes a new one before that.
     }
     stateKnown_ = true;
 }
@@ -260,12 +265,53 @@ std::shared_ptr<vh::sync::vault_manifest::Service> Remote::manifestV2() const {
     std::scoped_lock lock(manifestV2Mutex_);
     if (!manifestV2_ || manifestV2Mode_ != mode) {
         if (!vault->uid) throw std::runtime_error("an opaque_v1 vault without a uid can't publish its manifest");
-        manifestV2_ = std::make_shared<vh::sync::vault_manifest::Service>(
-            ref(), *vault->uid, std::make_shared<vh::storage::s3::ManifestStore>(controller_, mode),
-            engine_.encryptionManager);
+        manifestStore_ = std::make_shared<s3::ManifestStore>(controller_, mode);
+        manifestStore_->watchRoot({.beforeWriting = [this](auto& store) { requireRoot(store); },
+                                   .missing = [this] {
+                                       if (rootExpected()) throw s3::RootGone("the bucket's manifest root is gone");
+                                   }});
+        manifestV2_ = std::make_shared<vh::sync::vault_manifest::Service>(ref(), *vault->uid, manifestStore_,
+                                                                          engine_.encryptionManager);
         manifestV2Mode_ = mode;
     }
     return manifestV2_;
+}
+
+void Remote::requireRoot(s3::ManifestStore& store) const {
+    namespace mf = vl::vaultfmt::manifest;
+    if (rootMayBeWritten_) return;
+    const auto known = db::query::sync::Manifest::state(ref());
+    if (!known.root_sha256) return;   // the vault's first
+    const auto read = store.rootRead();
+    if (!read && known.etag && store.headEtag(std::string(mf::kRootKey)) == known.etag) return;
+    const auto root = read ? *read : store.get(std::string(mf::kRootKey), std::nullopt);
+    if (!root && !known.etag) return;   // it starts over
+    if (root) try {
+            (void)mf::openRoot(root->bytes, *engine_.vault->uid, vh::sync::vault_manifest::keyLookupOf(engine_.encryptionManager));
+            return;
+        } catch (const vl::vaultfmt::vhf1::Error&) {
+        } catch (const mf::FormatError&) {
+        }
+    throw s3::RootGone("the bucket's manifest root is gone");
+}
+
+bool Remote::rootExpected() const {
+    if (rootMayBeWritten_) return false;
+    const auto known = db::query::sync::Manifest::state(ref());
+    return known.root_sha256 && known.etag;
+}
+
+bool Remote::manifestIsAnothers() const {
+    return manifestV2()->noRoot() && headObjectKeyStrict(std::string(vl::vaultfmt::manifest::kRootKey));
+}
+
+void Remote::writeRootAgain() const {
+    std::vector<std::string> envelopes;
+    for (const auto& o : [&] { (void)manifestV2(); return manifestStore_->list(std::string(vl::keykit::kev1::kObjectPrefix)); }())
+        envelopes.push_back(o.key.substr(vl::keykit::kev1::kObjectPrefix.size()));
+    db::query::vault::RecoveryGrants::keepStored(ref(), envelopes);
+    letRootBeWritten();
+    requestManifestPublish();
 }
 
 vl::vaultfmt::manifest::Content Remote::loadManifestFromBucket() const {
@@ -292,10 +338,23 @@ void Remote::stalledOn(const vh::sync::vault_manifest::ApplyStopped& e) const {
 }
 
 void Remote::publishManifestV2(const bool onlyIfChanged) const {
+    if (db::query::sync::BucketRule::bucket(ref()).stopped_at) return;   // it isn't the vault's any more
     try {
-        if (onlyIfChanged) (void)manifestV2()->publishIfChanged();
-        else (void)manifestV2()->publish();
+        const auto manifest = manifestV2();
+        manifestStore_->publishBegins();
+        if (onlyIfChanged) (void)manifest->publishIfChanged();
+        else (void)manifest->publish();
         remoteIndexPublishPending_ = false;
+        if (rootMayBeWritten_.exchange(false)) try {   // a chain that goes on doesn't write the hint again
+                const auto hint = vl::vaultfmt::manifest::layoutHint(*engine_.vault->uid);
+                (void)manifestStore_->putOnce(std::string(vl::vaultfmt::manifest::kLayoutKey), {hint.begin(), hint.end()});
+            } catch (const vl::vaultfmt::manifest::PreconditionFailed&) {
+            }
+    } catch (const s3::RootGone&) {
+        remoteIndexPublishPending_ = true;
+        log::Registry::cloud()->warn("[CloudStorageEngine] Vault {}: the bucket's manifest root is gone; nothing is written before "
+                                     "the next pass has looked at the bucket", vaultId());
+        return;
     } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
         throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what());
     } catch (const vl::vaultfmt::manifest::PublishConflict& e) {
@@ -340,8 +399,16 @@ bool Remote::refreshRemoteIndexFromManifestIfChanged(const bool passBegins) cons
         // The v2 manifest is verified (chain rules, operator alert on rollback or fork) and, when another writer's
         // root is the head, applied to the database (design/sync/manifest-applier.md): its index rows are written
         // there, so the pass reads its index as before (never the path-keyed manifest load below).
+        const auto known = db::query::sync::Manifest::state(ref());
+        manifestSeen_ = manifestGone_ = false;
+        manifestStartsOver_ = known.root_sha256 && !known.etag;
         try {
-            (void)manifestV2()->applyRemote();
+            const auto manifest = manifestV2();
+            (void)manifest->applyRemote();
+            manifestGone_ = known.root_sha256 && manifest->noRoot();
+            manifestSeen_ = known.root_sha256 && !manifestGone_;
+        } catch (const s3::RootGone&) {
+            manifestGone_ = true;
         } catch (const vl::vaultfmt::manifest::ChainRejected& e) {
             throw sync::model::SyncStalled(std::string("the bucket's manifest root was refused: ") + e.what());
         } catch (const vh::sync::vault_manifest::ApplyStopped& e) {
@@ -416,6 +483,7 @@ void Remote::notePublishedSince(const std::vector<std::shared_ptr<vh::fs::model:
 
 void Remote::publishRemoteIndexManifest(const std::optional<std::string>& expectedETag) const {
     using namespace object_headers;
+    if (usesManifestV2() && db::query::sync::BucketRule::bucket(ref()).stopped_at) return;   // not even asked
     requireWrite("manifest publish");
     if (usesManifestV2()) {
         publishManifestV2();

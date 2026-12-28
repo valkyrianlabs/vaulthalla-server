@@ -222,6 +222,10 @@ Then, in the background and while the vault stays an S3 vault that syncs as befo
   where a local vault keeps them. A detach never leaves one behind: if an envelope can't be read from the bucket, the
   detach stops and the vault stays an S3 vault.
 
+If syncing stopped because the bucket [isn't the one the vault knew](/vaults/sync#a-bucket-that-isnt-the-same), the detach asks the
+bucket for nothing. Files that only the bucket had are lost: `vh vault remote status` lists them, and they leave the vault. The
+recovery envelopes are written anew. While files that aren't lost are only in the bucket, the detach is refused, and says what to do.
+
 Files that change meanwhile are checked again. Only when everything is held and verified does the vault switch, in one
 step, to a local vault. **The bucket and every object in it are left as they are**: a detach never writes to or
 deletes from the bucket. Deleting the bucket, if you want to, is a separate step.

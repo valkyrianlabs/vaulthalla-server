@@ -89,7 +89,12 @@ json SyncProgress::bucketGet(const json& payload, const std::shared_ptr<Session>
 }
 
 json SyncProgress::bucketResend(const json& payload, const std::shared_ptr<Session>& session) {
-    return ops::bucket_rule::toJson(ops::bucket_rule::resend(syncProgressActor(session), syncProgressVault(payload),
+    std::optional<std::string> bucket;
+    if (const auto it = payload.find("bucket"); it != payload.end() && !it->is_null()) {
+        if (!it->is_string()) throw ops::Invalid("bucket must be a string");
+        bucket = it->get<std::string>();
+    }
+    return ops::bucket_rule::toJson(ops::bucket_rule::resend(syncProgressActor(session), syncProgressVault(payload), bucket,
                                                              SyncNotifier::namesFor(session)));
 }
 

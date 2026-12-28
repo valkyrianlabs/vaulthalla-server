@@ -57,10 +57,19 @@ std::string detachText(const vrops::Status& s) {
     if (s.detach_items.envelopes)
         out += fmt::format("  envelopes:     {} held in the database ({} copied from the bucket)\n",
                            s.detach_items.envelopes, s.detach_items.envelopes_copied);
+    if (r.lost && r.lost->contains("files") && !r.lost->at("files").empty()) {
+        constexpr size_t kNamed = 20;
+        const auto& files = r.lost->at("files");
+        out += fmt::format("  lost:          {} file(s) that only the bucket had\n", files.size());
+        for (size_t i = 0; i < std::min(files.size(), kNamed); ++i)
+            out += "                 " + files[i].value("path", std::string{}) + "\n";
+        if (files.size() > kNamed) out += fmt::format("                 and {} more\n", files.size() - kNamed);
+    }
     if (r.estimate) {
         const auto e = rd::estimateFromJson(*r.estimate);
-        out += fmt::format("  estimate:      {} file(s) to fetch ({})\n", e.files_remote_only,
-                           vh::fs::ops::bytesToSize(e.bytes_remote_only));
+        if (r.mode != rd::Mode::InPlace)
+            out += fmt::format("  estimate:      {} file(s) to fetch ({})\n", e.files_remote_only,
+                               vh::fs::ops::bytesToSize(e.bytes_remote_only));
         if (e.history_in_bucket_only)
             out += fmt::format("  history:       {} earlier version(s) are kept only in the bucket's history\n",
                                e.history_in_bucket_only);

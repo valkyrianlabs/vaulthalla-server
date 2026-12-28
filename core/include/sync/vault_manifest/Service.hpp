@@ -77,6 +77,8 @@ public:
     // bucket is released. A root sealed with a newer key than this server has (the backup is from before a key rotation) is
     // held the same way, whoever wrote it, until the key is back.
     std::optional<ApplyReport> applyRemote(const ApplyOptions& options = {});
+    // As applyRemote last found it: the bucket has no root, or none this vault's keys open.
+    [[nodiscard]] bool noRoot() const { return noRoot_; }
 
     // Whether the bucket's head is such a root now, recorded and held if so: one HEAD while the head is the recorded root.
     // Applies nothing, also when it was accepted. Rethrows ChainRejected and the store's errors.
@@ -121,6 +123,7 @@ private:
     // session's mutex, never while it is held (the session releases it before HeadMoved reaches publishRounds); held
     // only on sync and publish paths, never in a FUSE callback or ws handler.
     std::mutex applyMutex_;
+    std::atomic<bool> noRoot_{false};
     db::query::RemoteRef remote_;
     uint32_t vaultId_;
     uint32_t writerRevision_;

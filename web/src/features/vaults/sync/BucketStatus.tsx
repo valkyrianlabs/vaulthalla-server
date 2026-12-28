@@ -30,8 +30,8 @@ const BucketStatus = ({ vault, readable }: { vault: { id: number; name: string }
   const status = useWs('sync.bucket.get', { vault_id: vault.id, offset }, { retry: false, refetchInterval: 60_000 })
   const s = status.data
   if (!s) return null
-  if (!readable) return s.server_joined_at ? <Joined at={s.server_joined_at} /> : null
   if (s.stopped_at) return <Stopped vault={vault} status={s} />
+  if (!readable) return s.server_joined_at ? <Joined at={s.server_joined_at} /> : null
   if (!s.never_sent && !s.conflicts && !s.not_taken.files) return null
   return (
     <Panel title="Files that aren’t the same here and in the bucket" description={s.listed_at ? `As the bucket was listed ${formatRelative(s.listed_at)}.` : undefined}>
@@ -106,6 +106,35 @@ const NotTaken = ({ status, offset, onPage }: { status: Status; offset: number; 
   )
 }
 
+// What only the bucket had. It comes before the choice: nothing here can send it again.
+const Lost = ({ lost }: { lost: NonNullable<Status['lost']> }) => (
+  <section className="rounded-control border border-danger-line bg-danger-soft p-3" data-testid="bucket-lost">
+    <h3 className="font-medium text-danger">
+      Lost: {files(lost.files)} <span className="font-normal">({formatBytes(lost.bytes)})</span>
+    </h3>
+    <p className="mt-0.5 text-fg">
+      {lost.files === 1 ? 'It was' : 'They were'} only in this bucket, not on this server. Uploading everything again doesn’t bring{' '}
+      {lost.files === 1 ? 'it' : 'them'} back. If the provider kept versions, or you have another copy of the bucket, put{' '}
+      {lost.files === 1 ? 'it' : 'them'} back there first.
+    </p>
+    {lost.first.length ?
+      <ul className="mt-2 max-h-48 divide-y divide-line/60 overflow-y-auto rounded-control border border-line bg-surface">
+        {lost.first.map(file => (
+          <li key={file.path} className="flex items-baseline justify-between gap-4 px-3 py-1.5">
+            <span className="min-w-0 truncate text-fg" title={file.path}>
+              {file.path}
+            </span>
+            <span className="shrink-0 text-xs text-fg-subtle tabular">{formatBytes(file.bytes)}</span>
+          </li>
+        ))}
+      </ul>
+    : <p className="mt-1 text-xs text-fg-subtle">Open the vault to see their names.</p>}
+    {lost.first.length && lost.first.length < lost.files ?
+      <p className="mt-1 text-xs text-fg-subtle">and {formatInt(lost.files - lost.first.length)} more</p>
+    : null}
+  </section>
+)
+
 const Stopped = ({ vault, status }: { vault: { id: number; name: string }; status: Status }) => {
   const [asking, setAsking] = useState(false)
   const resend = useWsMutation('sync.bucket.resend', {
@@ -122,6 +151,9 @@ const Stopped = ({ vault, status }: { vault: { id: number; name: string }; statu
           Files that were in “{status.bucket}” are gone, and Vaulthalla’s own index with them. Syncing stopped{' '}
           {status.stopped_at ? formatDateTime(status.stopped_at) : ''}. Nothing was removed on this server.
         </p>
+        {status.lost?.files ?
+          <Lost lost={status.lost} />
+        : null}
         <p className="text-fg-muted">
           If the bucket was emptied or made anew on purpose, upload everything again. If the vault should be on this server only, disconnect the bucket.
         </p>
@@ -143,16 +175,26 @@ const Stopped = ({ vault, status }: { vault: { id: number; name: string }; statu
                 <Button variant="ghost" onClick={() => setAsking(false)}>
                   Cancel
                 </Button>
-                <Button variant="primary" loading={resend.isPending} onClick={() => resend.mutate({ vault_id: vault.id })}>
+                <Button variant="primary" loading={resend.isPending} onClick={() => resend.mutate({ vault_id: vault.id, bucket: status.bucket })}>
                   Upload everything
                 </Button>
               </>
             }>
             <div className="space-y-3 text-sm text-fg-muted">
               <p>
-                Every file of “{vault.name}” on this server goes to “{status.bucket}”. What is in the bucket already stays, and is taken over where this
-                server has no file of that name. The provider may charge for the requests.
+                Every file of “{vault.name}” on this server goes to “{status.bucket}”
+                {status.to_send ? `: up to ${files(status.to_send.files)}, ${formatBytes(status.to_send.bytes)}` : ''}. The provider may charge for the
+                requests and the storage.
               </p>
+              <p>
+                What is in the bucket already stays
+                {status.readable ? ', and is taken over where this server has no file of that name' : '. Files of this vault that are still there aren’t sent again'}.
+              </p>
+              {status.lost?.files ?
+                <p className="text-danger">
+                  {files(status.lost.files)} {status.lost.files === 1 ? 'was' : 'were'} only in the bucket and {status.lost.files === 1 ? 'stays' : 'stay'} lost.
+                </p>
+              : null}
               <InlineError error={resend.error} />
             </div>
           </DialogContent>

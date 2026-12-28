@@ -214,12 +214,17 @@ They are never deleted. What fits later is taken over later.
 ### A Bucket That Isn't The Same
 
 When files are gone from the bucket and Vaulthalla's own index is gone too, it was emptied, made anew or replaced by another one.
-Then nothing is removed here, syncing with it stops, and health reports an error. You decide:
+This goes for encrypted buckets as well. Then nothing is removed here and nothing is sent, syncing with the bucket stops, and health
+reports an error. You decide:
 
 ```bash
 vh vault sync bucket <vault> --upload-again   # it was on purpose: upload every file again
 vh vault remote detach <vault>                # keep the vault on this server only
 ```
+
+First look at which files are lost. Files that were only in that bucket, and not on this server, can't be uploaded again.
+`vh vault sync bucket <vault>` and the **Sync & cost** tab name them. If the provider kept versions, or you have another copy of the
+bucket, put them back there before you choose. What is in the bucket already isn't uploaded again.
 
 ### After The Upgrade To 1.44
 

@@ -360,7 +360,7 @@ std::vector<WsCommandUsage> vaultKeyCommands() {
             .response = modelFields("VaultRemoteStatus"),
             .refusal_codes = remoteRefusals({"attach_running", "layout_migration_running", "key_rotation_running",
                                              "key_salvage_running", "legacy_content", "key_version_missing",
-                                             "event_sync_active", "sync_conflicts_open",
+                                             "event_sync_active", "sync_conflicts_open", "files_in_bucket",
                                              "several_remotes_unsupported"}),
             .response_model = "VaultRemoteStatus",
             .client_timeout = std::chrono::milliseconds(60'000),

@@ -931,11 +931,22 @@ static CommandResult handle_vault_sync_bucket(const CommandCall& call) {
     const auto title = fmt::format("vault '{}' (ID {}), bucket {}", s.vault_name, s.vault_id, s.bucket);
     const auto size = [](const uint64_t bytes) { return vh::fs::ops::bytesToSize(bytes); };
     if (again) return ok(title + ": every file is being uploaded again. vh vault sync progress " + id + " shows how far it is");
-    if (s.state.stopped_at)
-        return ok(title + " isn't the bucket this vault knew: files that were there are gone, and Vaulthalla's own index with them. "
-                  "Syncing stopped " + db::encoding::timestampToString(*s.state.stopped_at) + ". Nothing was removed here.\n\n"
-                  "To upload every file to it again:  vh vault sync bucket " + id + " --upload-again\n"
-                  "To disconnect the bucket:          vh vault detach-remote " + id);
+    if (s.state.stopped_at) {
+        std::string out = title + " isn't the bucket this vault knew: files that were there are gone, and Vaulthalla's own index with "
+                          "them. Syncing stopped " + db::encoding::timestampToString(*s.state.stopped_at) + ". Nothing was removed here.\n";
+        if (s.lost.files) {
+            out += fmt::format("\nLOST: {} file(s), {}, were only in this bucket. Uploading again doesn't bring them back. If the "
+                               "provider kept versions or you have another copy of the bucket, put them back there first:\n",
+                               s.lost.files, size(s.lost.bytes));
+            for (const auto& [path, bytes] : s.lost_first) out += "  " + path + " (" + size(bytes) + ")\n";
+            if (s.lost_first.size() < s.lost.files) out += fmt::format("  and {} more\n", s.lost.files - s.lost_first.size());
+        }
+        const auto cloud = std::dynamic_pointer_cast<CloudEngine>(eLkp.ptr);
+        const bool several = cloud && cloud->remotes().size() > 1;
+        return ok(out + fmt::format("\nTo upload every file to it again ({} file(s), {}):  vh vault sync bucket {} --upload-again\n"
+                                    "To disconnect the bucket:  {}", s.to_send.files, size(s.to_send.bytes), id,
+                                    several ? "vh vault remote remove " + id + " <remote>" : "vh vault detach-remote " + id));
+    }
     std::string out = title + "\n";
     if (s.readable) {
         out += "\nWhat changes on one side, the other side follows. Where both changed: " + s.conflict_policy + "\n";

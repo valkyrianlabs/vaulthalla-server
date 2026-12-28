@@ -1481,8 +1481,8 @@ void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& 
                                   std::string(parts.size() == 1 ? "The bucket of vault " : "The buckets of vaults ") + listed(parts) +
                                       (parts.size() == 1 ? " isn't the one it knew" : " aren't the ones they knew") +
                                       ": files that were there are gone, and Vaulthalla's own index with them. Syncing stopped, and "
-                                      "nothing was removed here. Upload everything again, or disconnect the bucket: vh vault sync "
-                                      "bucket <vault>.", "vaults");
+                                      "nothing was removed here. Files that only the bucket had are lost. See which, then upload "
+                                      "everything again or disconnect the bucket: vh vault sync bucket <vault>.", "vaults");
     }
     if (!held.empty()) {
         parts.clear();

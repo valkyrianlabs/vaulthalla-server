@@ -39,8 +39,11 @@ public:
     // changes puts them there (Conflict.cpp, upsertBaselineTxn).
     [[nodiscard]] static std::unordered_map<std::string, std::string> left(RemoteRef remote);
 
-    // How many files the vault has now.
-    [[nodiscard]] static uint64_t filesOf(uint32_t vaultId);
+    // What the vault has now.
+    struct Files {
+        uint64_t files{}, bytes{};
+    };
+    [[nodiscard]] static Files filesOf(uint32_t vaultId);
 
     // What was on its way or left behind too long ago to matter.
     static void forgetOld(RemoteRef remote);
@@ -82,7 +85,9 @@ public:
     static void listed(RemoteRef remote);
     // It isn't the bucket the vault knew. True: it wasn't stopped already.
     static bool stop(RemoteRef remote);
-    // Everything here goes up again, as to a bucket that never had anything: nothing is remembered of it. False: not stopped.
+    // Everything here goes up again, as to a bucket that never had anything: nothing is remembered of it. Of an encrypted one what
+    // each object was, so those that are there all the same aren't sent again, and where its chain of roots was, as another server
+    // of the vault refuses one that begins anew. False: not stopped.
     static bool startOver(RemoteRef remote);
     // The first pass of an upgraded mirror that sends files of its own (rsync.tell_unsent, which ends).
     static void tellUnsent(RemoteRef remote, uint64_t files, uint64_t bytes);

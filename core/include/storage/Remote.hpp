@@ -40,6 +40,7 @@ namespace s3 {
     struct ObjectVersionPage;
     struct ObjectVersionHead;
     struct GetObjectResult;
+    class ManifestStore;
 }
 
 // One bucket of an S3 vault and everything that belongs to it (design/storage/several-buckets.md §2): its API key and
@@ -220,10 +221,22 @@ public:
     // is then purged here without a remote DELETE (sync::Local::removeTrashedFiles).
     [[nodiscard]] bool manifestNamesOtherWriters() const;
     [[nodiscard]] bool refreshRemoteIndexFromManifestIfChanged(bool passBegins = false) const;
-    // Readable names, as the last refresh found it: the bucket's index-v1.json is there; or it is proven not to be, though this
-    // server had published it. Neither: the bucket gave no answer, or never had one.
+    // As the last refresh found it: the bucket's own index (index-v1.json, or an encrypted bucket's root) is there; or it is proven
+    // not to be, though this server had published one. Neither: the bucket gave no answer, or never had one.
     [[nodiscard]] bool manifestSeen() const { return manifestSeen_; }
     [[nodiscard]] bool manifestGone() const { return manifestGone_; }
+    // Encrypted: somebody decided that everything goes up again (db::query::sync::BucketRule::startOver), and no root was
+    // published since. An index that is there, but not this vault's: another vault's bucket.
+    [[nodiscard]] bool manifestStartsOver() const { return manifestStartsOver_; }
+    [[nodiscard]] bool manifestIsAnothers() const;
+    // Encrypted: this server published a root, and it should be there still.
+    [[nodiscard]] bool rootExpected() const;
+    // An encrypted bucket's root is missing, and nothing is written into the bucket before this: a pass has seen that it is the
+    // vault's bucket all the same (sync::Cloud::lookAtEncryptedBucket), or that it is to become it. The next publish writes what
+    // Vaulthalla keeps there: root, layout hint, and the recovery envelopes it lacks.
+    void writeRootAgain() const;
+    // Only the root: a vault that was just recovered from this bucket.
+    void letRootBeWritten() const { rootMayBeWritten_ = true; }
     void publishRemoteIndexManifest(const std::optional<std::string>& expectedETag = std::nullopt) const;
     void publishRemoteIndexManifestWithRetry() const;
     // The index was just rebuilt from a full LIST (Cloud::initBins): the pass's applyRemoteIndexMutation publishes
@@ -281,7 +294,7 @@ private:
 
     // The bucket was asked since the start whether this server knows what it holds, and it does (requireWrite).
     mutable std::atomic<bool> stateKnown_{false};
-    mutable std::atomic<bool> manifestSeen_{false}, manifestGone_{false};
+    mutable std::atomic<bool> manifestSeen_{false}, manifestGone_{false}, manifestStartsOver_{false};
     // The bucket's index names other objects than this database last agreed on: this server published it later and was restored
     // since. What it says is noted before it takes the index's place (db::query::sync::BucketRule::published).
     void notePublishedSince(const std::vector<std::shared_ptr<vh::fs::model::File>>& files) const;
@@ -293,6 +306,10 @@ private:
     mutable std::mutex manifestV2Mutex_;
     mutable std::shared_ptr<sync::vault_manifest::Service> manifestV2_;
     mutable vl::vaultfmt::manifest::WriteCapability manifestV2Mode_{vl::vaultfmt::manifest::WriteCapability::Unknown};
+    mutable std::shared_ptr<s3::ManifestStore> manifestStore_;   // the one behind it
+    mutable std::atomic<bool> rootMayBeWritten_{false};
+    // Before a publish writes anything: throws RootGone while the bucket lacks that root, or has one that isn't the vault's.
+    void requireRoot(s3::ManifestStore& store) const;
     [[nodiscard]] bool usesManifestV2() const;
     [[nodiscard]] std::shared_ptr<sync::vault_manifest::Service> manifestV2() const;
     // Publishes the vault's manifest v2 (and collects superseded segments once a day). A refused root (rollback,
