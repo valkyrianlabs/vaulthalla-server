@@ -411,6 +411,7 @@ std::vector<std::string> peerWireSet() {
             "peer.prices.artifact",
             // handing out each other's packages
             "peer.proxy.offer", "peer.proxy.visit", "peer.proxy.fetch", "peer.proxy.links",
+            "peer.proxy.refused", "peer.proxy.room",
             // starting a mirror (mirror phase 2 wave 3, piece A)
             "peer.mirror.offer", "peer.mirror.answer", "peer.mirror.keys", "peer.mirror.begin",    "peer.mirror.grant",
             "peer.mirror.cancel",

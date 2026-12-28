@@ -3,6 +3,7 @@
 #include "ops/Actor.hpp"
 #include "peer/Fwd.hpp"
 #include "peer/ProxyLane.hpp"
+#include "share/Quota.hpp"
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -17,7 +18,7 @@
 namespace vh::ops::proxy_mirror {
 
 struct Volume {
-    uint64_t period{}, month{};  // bytes to and from visitors: in the last day, and in 30
+    uint64_t period{}, month{};  // bytes to and from visitors: in the quota's period, and in 30 days
 };
 struct Link {
     vh::peer::proxy_lane::LinkInfo info{};  // its name only while the server that has it answers
@@ -36,7 +37,8 @@ struct Server {
     std::vector<Link> links{};
 };
 struct Overview {
-    std::string period{"1d"};
+    std::string period{"1d"};                          // sharing.max_share_bandwidth_period
+    std::optional<share::quota::Standing> quota{};     // none: switched off
     std::vector<Server> servers{};
     Volume own{};  // this server's own links
 };

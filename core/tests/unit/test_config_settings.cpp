@@ -266,6 +266,32 @@ TEST(ConfigSettingsSerialization, PublicAddressesAreAddressesOrNone) {
     EXPECT_EQ(back.public_urls, Urls{});
 }
 
+// The quota for links: a day, a week or a month, and never "no limit" by a volume of 0.
+TEST_F(ConfigSettingsTest, TheShareQuotaIsReadAsItIsWritten) {
+    const auto none = load("sharing:\n  enabled: true\n").sharing;
+    EXPECT_FALSE(none.enable_max_share_bandwidth);
+    EXPECT_EQ(none.max_share_bandwidth_period, "1d");
+    EXPECT_EQ(none.max_share_bandwidth_volume_bytes, 3'000'000'000'000u);
+    const auto quota = load("sharing:\n  enable_max_share_bandwidth: true\n  max_share_bandwidth_period: 1mo\n  max_share_bandwidth_volume: 50G\n").sharing;
+    EXPECT_TRUE(quota.enable_max_share_bandwidth);
+    EXPECT_EQ(quota.max_share_bandwidth_period, "1m");
+    EXPECT_EQ(quota.max_share_bandwidth_volume_bytes, 50'000'000'000u);
+    EXPECT_EQ(load("sharing:\n  max_share_bandwidth_volume: 3TiB\n").sharing.max_share_bandwidth_volume_bytes, 3ULL << 40);
+    for (const std::string bad : {"max_share_bandwidth_volume: 0", "max_share_bandwidth_volume: 50", "max_share_bandwidth_period: 1y", "max_share_bandwidth_period: 30m"})
+        EXPECT_ANY_THROW((void)load("sharing:\n  " + bad + "\n")) << bad;
+
+    config::SharingConfig sharing, back;
+    json{{"enable_max_share_bandwidth", true}, {"max_share_bandwidth_period", "1w"}, {"max_share_bandwidth_volume_bytes", 7'500'000'000'000}}.get_to(sharing);
+    ASSERT_TRUE(YAML::convert<config::SharingConfig>::decode(YAML::Load(YAML::Dump(YAML::convert<config::SharingConfig>::encode(sharing))), back));
+    EXPECT_EQ(json(back), json(sharing));
+    // A client that doesn't know it leaves it.
+    json{{"enabled", true}}.get_to(sharing);
+    EXPECT_TRUE(sharing.enable_max_share_bandwidth);
+    EXPECT_EQ(sharing.max_share_bandwidth_period, "1w");
+    EXPECT_THROW(json({{"max_share_bandwidth_volume_bytes", 0}}).get_to(sharing), std::invalid_argument);
+    EXPECT_THROW(json({{"max_share_bandwidth_period", "2d"}}).get_to(sharing), std::invalid_argument);
+}
+
 // Sizes come back from a saved file as they were set, whole MiB or not (they were saved under a key nothing read).
 TEST(ConfigSettingsSerialization, SizesSurviveASavedFile) {
     for (const uintmax_t size : {uintmax_t{512} << 20, uintmax_t{1'000'000}}) {

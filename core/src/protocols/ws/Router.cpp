@@ -299,6 +299,8 @@ bool Router::isPeerWireCommand(const std::string_view command) {
         std::string_view{"peer.proxy.visit"},
         std::string_view{"peer.proxy.fetch"},
         std::string_view{"peer.proxy.links"},
+        std::string_view{"peer.proxy.refused"},
+        std::string_view{"peer.proxy.room"},
         // Mirror phase 2 wave 3, piece A: starting a mirror (handler/Mirrors.hpp).
         std::string_view{"peer.mirror.offer"},
         std::string_view{"peer.mirror.answer"},

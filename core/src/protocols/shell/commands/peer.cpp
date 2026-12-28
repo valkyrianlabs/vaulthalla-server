@@ -358,6 +358,8 @@ std::string proxyText(const vh::peer::ProxyMirror& p) {
                        p.speed ? "                as fast as " + units::rateText(*p.speed) + "\n" : std::string{});
 }
 
+[[nodiscard]] std::string periodName(const std::string& period) { return period == "1w" ? "7 days" : period == "1m" ? "30 days" : "24 hours"; }
+
 // `vh peer proxy-mirror <server> --links`
 CommandResult listProxyLinks(const CommandCall& call, const std::string& ref) {
     return runOp("peer proxy-mirror", [&] {
@@ -370,13 +372,17 @@ CommandResult listProxyLinks(const CommandCall& call, const std::string& ref) {
         const auto& server = all.servers.front();
         const auto day = [](const std::optional<std::time_t>& time) { return time ? clock(*time) : std::string("-"); };
         Table table({{.header = "Link"}, {.header = "Kind"}, {.header = "Name"}, {.header = "Until"}, {.header = "Last used"}, {.header = "Running"},
-                     {.header = "Today"}, {.header = "30 days"}, {.header = "State"}});
+                     {.header = periodName(all.period)}, {.header = "30 days"}, {.header = "State"}});
         for (const auto& l : server.links)
             table.add_row({l.info.id, l.info.kind, l.info.name.empty() ? "?" : l.info.name, day(l.info.expires_at), day(l.used_at), std::to_string(l.running),
                            units::sizeText(l.volume.period), units::sizeText(l.volume.month),
                            l.stopped_at ? "ended here by " + l.stopped_by : "works"});
-        return fmt::format("{}: {} today, {} in 30 days{}\n", server.name, units::sizeText(server.volume.period), units::sizeText(server.volume.month),
-                           server.answered ? "" : ". It doesn't answer: these are the links that came by") + table.render();
+        std::string out = fmt::format("{}: {} in {}, {} in 30 days{}\n", server.name, units::sizeText(server.volume.period), periodName(all.period),
+                                      units::sizeText(server.volume.month), server.answered ? "" : ". It doesn't answer: these are the links that came by");
+        if (all.quota)
+            out += fmt::format("Quota for all links and gifts: {} of {} used, {} left\n", units::sizeText(all.quota->used + all.quota->reserved),
+                               units::sizeText(all.quota->volume), units::sizeText(all.quota->left()));
+        return out + table.render();
     });
 }
 

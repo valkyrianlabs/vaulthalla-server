@@ -770,6 +770,9 @@ struct convert<SharingConfig> {
         node["enable_anonymous"] = rhs.enable_anonymous;
         node["enable_email_validated"] = rhs.enable_email_validated;
         node["public_urls"] = rhs.public_urls;
+        node["enable_max_share_bandwidth"] = rhs.enable_max_share_bandwidth;
+        node["max_share_bandwidth_period"] = rhs.max_share_bandwidth_period;
+        encodeSize(node, "max_share_bandwidth_volume", rhs.max_share_bandwidth_volume_bytes);
         return node;
     }
 
@@ -785,6 +788,10 @@ struct convert<SharingConfig> {
         rhs.public_urls = !urls || urls.IsNull() ? std::vector<std::string>{}
                           : urls.IsScalar()      ? std::vector{urls.as<std::string>()}
                                                  : urls.as<std::vector<std::string>>();
+        const SharingConfig defaults;
+        rhs.enable_max_share_bandwidth = node["enable_max_share_bandwidth"].as<bool>(defaults.enable_max_share_bandwidth);
+        rhs.max_share_bandwidth_period = node["max_share_bandwidth_period"].as<std::string>(defaults.max_share_bandwidth_period);
+        rhs.max_share_bandwidth_volume_bytes = decodeSize(node, "max_share_bandwidth_volume", defaults.max_share_bandwidth_volume_bytes);
         return true;
     }
 };

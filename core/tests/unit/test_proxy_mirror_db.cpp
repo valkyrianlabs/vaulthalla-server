@@ -7,6 +7,7 @@
 #include "../helpers/parity.hpp"
 #include "../helpers/recovery_provider_harness.hpp"
 #include "db/query/peer/Peer.hpp"
+#include "notifications/ShareQuota.hpp"
 #include "ops/FsRestore.hpp"
 #include "ops/Peers.hpp"
 #include "ops/ProxyMirror.hpp"
@@ -27,6 +28,7 @@
 #include "share/Address.hpp"
 #include "share/Link.hpp"
 #include "share/Through.hpp"
+#include "share/Quota.hpp"
 #include "share/Traffic.hpp"
 #include "share/Transfers.hpp"
 #include "storage/s3/provider/Registry.hpp"
@@ -40,6 +42,7 @@
 #include <mutex>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <thread>
 
 namespace vh::test_packages_db {
@@ -176,6 +179,7 @@ protected:
             try {
                 if (command == lane::kVisit) reply(home::visit(frontCaller, payload));
                 else if (command == lane::kLinks) reply(home::links(frontCaller));
+                else if (command == lane::kRefused) reply(home::refused(frontCaller, payload));
                 else home::fetch(frontCaller, payload, reply);
             } catch (...) {
                 if (!answered) promise->set_value({.ok = false, .data = {}, .code = protocols::ws::core::describeCurrentError().data.value("code", "")});
@@ -1913,6 +1917,352 @@ TEST_F(ProxyMirrorControlTest, TwoDownloadsShareTheSpeed) {
     EXPECT_EQ(ops::peers::setProxy(superUser, frontRow.node_id, {.speed = 0}).proxy.speed, std::nullopt);
     EXPECT_EQ(slow.wait_for(10s), std::future_status::ready);
     slow.get();
+}
+
+// ---- the quota for links (share/Quota.hpp)
+
+class ProxyMirrorQuotaTest : public ProxyMirrorControlTest {
+protected:
+    void SetUp() override {
+        ProxyMirrorControlTest::SetUp();
+        if (IsSkipped()) return;
+        clear();
+        withPublicAddresses({kAddress});
+    }
+    void TearDown() override {
+        if (skipTests) return;
+        share::quota::setKeptForTesting(share::quota::kKept);
+        share::through::setAskRoomForTesting({});
+        quota(3'000'000'000'000, "1d", false);
+        ProxyMirrorControlTest::TearDown();
+    }
+
+    template <class... Values>
+    static std::string run(const std::string& statement, const Values&... values) {
+        return db::Transactions::exec("ProxyMirrorQuotaTest::run", [&](pqxx::work& txn) {
+            const auto rows = txn.exec(statement, pqxx::params{values...});
+            return rows.empty() ? std::string{} : rows[0][0].as<std::string>("");
+        });
+    }
+    static void clear() {
+        (void)run("DELETE FROM share_traffic");
+        restart();
+        notifications::share_quota::forgetForTesting();
+    }
+    // Everything a server that starts again has forgotten.
+    static void restart() {
+        share::traffic::Meter::instance()->forgetForTesting();
+        share::quota::forgetForTesting();
+    }
+    static void quota(const uint64_t volume, const std::string& period = "1d", const bool on = true) {
+        auto config = config::Registry::get();
+        config.sharing.enable_max_share_bandwidth = on;
+        config.sharing.max_share_bandwidth_volume_bytes = volume;
+        config.sharing.max_share_bandwidth_period = period;
+        config::Registry::set(config);
+    }
+    // What had gone through in the hour that long ago.
+    static void used(const int hoursAgo, const uint64_t bytes) {
+        share::traffic::Meter::instance()->flush();
+        (void)run("INSERT INTO share_traffic (hour, node_id, link_id, bytes) VALUES (date_trunc('hour', now()) - make_interval(hours => $1::int), 'before', '', $2::bigint) "
+                  "ON CONFLICT (hour, node_id, link_id) DO UPDATE SET bytes = EXCLUDED.bytes", hoursAgo, bytes);
+        share::traffic::Meter::instance()->forgetForTesting();
+    }
+    [[nodiscard]] static std::time_t hour(const int fromNow) {
+        const auto now = std::time(nullptr);
+        return now - now % 3600 + fromNow * 3600;
+    }
+
+    struct Refusal {
+        status code{};
+        std::map<std::string, std::string> said{};  // X-Vaulthalla-Quota
+        std::string text{}, retryAfter{}, location{};
+        [[nodiscard]] uint64_t number(const std::string& name) const { return said.contains(name) ? std::stoull(said.at(name)) : 0; }
+    };
+    [[nodiscard]] static Refusal refused(const model::preview::Response& response) {
+        Refusal out;
+        std::string header;
+        std::visit([&](const auto& res) {
+            out.code = res.result();
+            header = std::string(res["X-Vaulthalla-Quota"]);
+            out.retryAfter = std::string(res[field::retry_after]);
+            out.location = std::string(res[field::location]);
+        }, response);
+        if (const auto* res = std::get_if<protocols::http::string_response>(&response)) out.text = res->body();
+        std::istringstream parts(header);
+        for (std::string part; std::getline(parts >> std::ws, part, ';');)
+            if (const auto at = part.find('='); at != std::string::npos) out.said.emplace(part.substr(0, at), part.substr(at + 1));
+        return out;
+    }
+    // Somebody else, somewhere else.
+    [[nodiscard]] static model::preview::Response getFrom(const std::string& address, const std::string& target, const std::string& range = {}) {
+        request req{verb::get, target, 11};
+        req.set("X-Real-IP", address);
+        if (!range.empty()) req.set(field::range, range);
+        return Router::route(std::move(req));
+    }
+};
+
+TEST_F(ProxyMirrorQuotaTest, SwitchedOffItOnlyCounts) {
+    quota(5, "1d", false);
+    const auto made = make("/films/a.mkv");
+    EXPECT_EQ(download(made["url_path"]).first, status::ok);
+    const auto all = overview();
+    EXPECT_EQ(all["quota"], nullptr);
+    EXPECT_EQ(all["period"], "1d");
+    EXPECT_EQ(fromHome(all)["period_bytes"], 10);
+    EXPECT_EQ(front::room(homeCaller)["quota"], nullptr);
+    // Switched on, it knows what went through before.
+    quota(100);
+    EXPECT_EQ(overview()["quota"], (json{{"volume", 100}, {"used", 10}, {"reserved", 0}, {"left", 90}}));
+    EXPECT_EQ(front::room(homeCaller)["quota"], (json{{"volume", 100}, {"left", 90}, {"period", "1d"}}));
+    EXPECT_THROW((void)front::room(frontCaller), ops::Refused) << "it hands out nothing for that one";
+}
+
+TEST_F(ProxyMirrorQuotaTest, WhatDoesNotFitNeverStarts) {
+    quota(100);
+    used(20, 3);
+    used(5, 92);
+    const auto made = make("/films/a.mkv", {{"max_downloads", 1}});
+    const std::string id = made["share"]["id"], url = made["url_path"], token = made["public_token"];
+
+    // A program: all of it in a few lines, and never as the file.
+    const auto program = refused(get(url));
+    EXPECT_EQ(program.code, status::service_unavailable);
+    EXPECT_EQ(program.number("needs"), 10u);
+    EXPECT_EQ(program.number("left"), 5u);
+    EXPECT_EQ(program.number("volume"), 100u);
+    EXPECT_EQ(program.said.at("period"), "1d");
+    // The three bytes of twenty hours ago aren't enough; those of five hours ago are, when that hour is a day old.
+    EXPECT_EQ(static_cast<std::time_t>(program.number("room")), hour(-5 + 1 + 24));
+    EXPECT_NEAR(std::stod(program.retryAfter), static_cast<double>(hour(20) - std::time(nullptr)), 5);
+    const auto reference = program.said.at("reference");
+    for (const std::string words : {"needs 10 B", "5 B left of 100 B per day", "files.example.com", "There should be room from about", "Reference: "})
+        EXPECT_NE(program.text.find(words), std::string::npos) << words << "\n" << program.text;
+    EXPECT_NE(program.text.find(reference), std::string::npos);
+    // The question of a page, and a browser, which comes out on the link's page.
+    const auto question = refused(get(url, {}, verb::head));
+    EXPECT_EQ(question.code, status::service_unavailable);
+    EXPECT_EQ(question.said, program.said) << "the same reference, too";
+    const auto browser = refused(get(url, {{field::accept, "text/html,application/xhtml+xml"}}));
+    EXPECT_EQ(browser.code, status::see_other);
+    EXPECT_EQ(browser.location, "/share#" + token + "." + homeRow.node_id);
+
+    // Home began nothing: it isn't one of the downloads the link allows. Its sender hears of it.
+    EXPECT_EQ(connections, 0);
+    EXPECT_EQ(sql("SELECT download_count::text FROM share_link WHERE id::text = $1", id), "0");
+    waitFor([&] { return run("SELECT count(*)::text FROM share_refusal") == "1"; }, "home is told");
+    auto seen = Links::get({{"id", id}}, sessionOf(sender))["share"]["transfers"]["refused"];
+    ASSERT_TRUE(seen.is_object()) << seen.dump();
+    EXPECT_EQ(seen["reference"], reference);
+    EXPECT_EQ(seen["needs"], 10);
+    EXPECT_EQ(problemsOf("share.link.get", Links::get({{"id", id}}, sessionOf(sender))), "");
+
+    // It still fits a little one, and this server's own links go on.
+    EXPECT_EQ(download(url, {{field::range, "bytes=6-"}}), (std::pair{status::partial_content, std::string("film")}));
+    EXPECT_EQ(download(make("/films/a.mkv", {{"through", nullptr}})["url_path"]).first, status::ok);
+
+    // Bigger than all of it: there is no time to name.
+    quota(9);
+    const auto never = refused(get(url));
+    EXPECT_EQ(never.code, status::service_unavailable);
+    EXPECT_FALSE(never.said.contains("room"));
+    EXPECT_EQ(never.retryAfter, "");
+    EXPECT_NE(never.text.find("can never start"), std::string::npos);
+}
+
+TEST_F(ProxyMirrorQuotaTest, ItIsSaidWhereverADownloadCanBegin) {
+    quota(12);
+    used(1, 5);
+    const auto folder = make("/films", browse());
+    const auto visitor = opened(folder["public_token"]);
+    EXPECT_FALSE(namesIn(list(visitor, "/")).empty()) << "looking around goes on";
+    for (const auto method : {verb::get, verb::head}) {
+        const auto file = refused(get("/download?share=1&path=/a.mkv", {}, method));
+        EXPECT_EQ(file.code, status::service_unavailable);
+        EXPECT_EQ(file.number("needs"), 10u);
+        EXPECT_EQ(refused(get("/download?share=1&path=/", {}, method)).code, status::service_unavailable) << "all of it, as a ZIP";
+    }
+    EXPECT_EQ(json::parse(refused(get("/download?share=1&path=/a.mkv")).text)["code"], "share_quota");
+    EXPECT_EQ(refused(get("/download/content?share=1&path=/a.mkv")).code, status::service_unavailable);
+
+    const auto gift = sendThroughFront({"+/films/a.mkv"});
+    EXPECT_EQ(refusalOf("open", {{"token", gift.token}}), "") << "the page opens, and says it";
+    const auto asked = refused(get("/download/package?t=" + via(gift.token), {}, verb::head));
+    EXPECT_EQ(asked.code, status::service_unavailable);
+    EXPECT_GE(asked.number("needs"), 10u);
+
+    // Nobody who the link doesn't open for hears any of it.
+    const auto stranger = refused(get("/download/link?via=" + homeRow.node_id + "&t=nothing"));
+    EXPECT_EQ(stranger.code, status::not_found);
+    EXPECT_TRUE(stranger.said.empty());
+}
+
+TEST_F(ProxyMirrorQuotaTest, TwoAreNotPromisedTheSameRoom) {
+    write("/big.bin", std::string(kBig, 'x'));
+    quota(kBig + kBig / 2);
+    const auto made = make("/big.bin");
+    auto running = streamOf(getFrom("203.0.113.7", made["url_path"]));
+    std::vector<uint8_t> buffer(64 * 1024);
+    uint64_t got = running.reader->read(0, buffer);
+    const auto second = refused(getFrom("198.51.100.1", made["url_path"]));
+    EXPECT_EQ(second.code, status::service_unavailable);
+    EXPECT_EQ(second.number("left"), kBig / 2) << "what the first will still take is not left";
+    const auto now = overview()["quota"];
+    EXPECT_EQ(now["reserved"].get<uint64_t>() + now["used"].get<uint64_t>(), kBig);
+    while (got < kBig) got += running.reader->read(got, buffer);
+    running.reader.reset();
+    EXPECT_EQ(overview()["quota"]["reserved"], 0);
+    // One that nobody took a byte of keeps nothing.
+    quota(3 * kBig);
+    { const auto unread = streamOf(getFrom("198.51.100.1", made["url_path"])); }
+    EXPECT_EQ(overview()["quota"]["reserved"], 0);
+}
+
+TEST_F(ProxyMirrorQuotaTest, WhatHasStartedAlsoEnds) {
+    write("/big.bin", std::string(kBig, 'x'));
+    quota(kBig + 1000);
+    const auto made = make("/big.bin");
+    std::vector<uint8_t> buffer(64 * 1024);
+    uint64_t got = 0;
+    const auto take = [&](const char* address, const uint64_t first, const uint64_t most) {
+        auto stream = streamOf(getFrom(address, made["url_path"], first ? "bytes=" + std::to_string(first) + "-" : ""));
+        for (uint64_t had = 0; stream.reader && had < most && had < stream.length;) {
+            const auto n = stream.reader->read(stream.offset + had, buffer);
+            had += n;
+            got = std::max(got, stream.offset + had);
+        }
+    };
+    take("203.0.113.7", 0, kBig / 2);
+    ASSERT_GE(got, kBig / 2);
+    EXPECT_EQ(overview()["quota"]["reserved"], kBig - got);
+    // This server's own links have used up the rest since.
+    used(1, 5000);
+    EXPECT_EQ(overview()["quota"]["left"], 0);
+    EXPECT_EQ(refused(getFrom("198.51.100.1", made["url_path"])).code, status::service_unavailable) << "nobody else begins";
+    // What was lost on the way is asked for again, from another network even.
+    take("198.51.100.77", got - 30'000, 100'000);
+    EXPECT_GT(got, kBig / 2);
+    take("198.51.100.77", got, kBig);
+    EXPECT_EQ(got, kBig);
+    EXPECT_EQ(overview()["quota"]["reserved"], 0);
+
+    // Nobody waits for ever for somebody who left.
+    quota(4 * kBig);
+    got = 0;
+    take("203.0.113.7", 0, kBig / 2);
+    EXPECT_GT(overview()["quota"]["reserved"], 0);
+    share::quota::setKeptForTesting(0ms);
+    EXPECT_EQ(overview()["quota"]["reserved"], 0);
+}
+
+TEST_F(ProxyMirrorQuotaTest, RoomComesBackWithTime) {
+    quota(100, "1d");
+    used(23, 95);
+    const auto made = make("/films/a.mkv");
+    EXPECT_EQ(refused(get(made["url_path"])).code, status::service_unavailable);
+    restart();
+    EXPECT_EQ(refused(get(made["url_path"])).code, status::service_unavailable) << "it is written down";
+    const auto told = [&] { return Links::get({{"id", made["share"]["id"]}}, sessionOf(sender))["share"]["transfers"]["refused"]; };
+    waitFor([&] { return told().is_object(); }, "its sender sees that it was refused");
+    (void)run("UPDATE share_refusal SET refused_at = refused_at - interval '2 seconds'");  // starts are kept in whole seconds
+    clear();
+    used(26, 95);
+    EXPECT_EQ(download(made["url_path"]).first, status::ok);
+    waitFor([&] { return told().is_null(); }, "and no more, once a download has started since");
+    // A longer look has them again.
+    quota(100, "1w");
+    EXPECT_EQ(overview()["quota"]["used"], 105);
+    EXPECT_EQ(refused(get(made["url_path"])).said.at("period"), "1w");
+    clear();
+    used(24 * 8, 95);
+    EXPECT_EQ(overview()["quota"]["used"], 0);
+    quota(100, "1m");
+    EXPECT_EQ(overview()["quota"]["used"], 95);
+}
+
+TEST_F(ProxyMirrorQuotaTest, AnUploadIsLetInAsAWhole) {
+    auto small = config::Registry::get();
+    small.transfer.part_min_bytes = 1024;
+    config::Registry::set(small);
+    quota(250'000);
+    const auto made = make("/other", {{"link_type", "upload"}, {"allowed_ops", {"upload"}}, {"public_role_assignment", {{"vault_role_name", "share_upload_dropbox"}}}});
+    const auto visitor = opened(made["public_token"]);
+    const auto post = [&](const std::string& target, const json& body) {
+        request req{verb::post, target, 11};
+        req.set(field::content_type, "application/json");
+        req.body() = body.dump();
+        req.prepare_payload();
+        return Router::route(std::move(req));
+    };
+    const auto part = [&](const std::string& upload, const std::string& file, const std::size_t offset, const std::size_t length) {
+        std::size_t given = 0;
+        request req{verb::put, "/upload/sessions/" + upload + "/files/" + file + "?share=1&offset=" + std::to_string(offset), 11};
+        return refused(protocols::http::handler::throughPage(req, *visitor.socket->through(), length, [&, given](const std::span<char> out) mutable -> std::size_t {
+            const auto n = std::min(out.size(), length - given);
+            std::ranges::fill(out.first(n), 'u');
+            given += n;
+            return n;
+        })).code;
+    };
+    // Two that fit one by one, and not together.
+    const auto tooMuch = refused(post("/upload/sessions?share=1", {{"files", {{{"file_id", "a"}, {"path", "/a.bin"}, {"size", 150'000}},
+                                                                             {{"file_id", "b"}, {"path", "/b.bin"}, {"size_bytes", 150'000}}}}}));
+    EXPECT_EQ(tooMuch.code, status::service_unavailable);
+    EXPECT_EQ(tooMuch.number("needs"), 300'000u);
+    EXPECT_EQ(tooMuch.said.at("upload"), "1");
+    EXPECT_EQ(json::parse(tooMuch.text)["error"]["code"], "share_quota") << "in the shape the uploading page reads";
+    EXPECT_NE(tooMuch.text.find("This upload"), std::string::npos);
+    EXPECT_EQ(run("SELECT count(*)::text FROM upload_session"), "0") << "home was asked nothing";
+
+    const auto begun = post("/upload/sessions?share=1", {{"files", {{{"file_id", "a"}, {"path", "/a.bin"}, {"size", 200'000}}}}});
+    const auto* res = std::get_if<protocols::http::string_response>(&begun);
+    ASSERT_TRUE(res);
+    ASSERT_EQ(res->result(), status::created) << res->body();
+    const std::string upload = json::parse(res->body())["upload_id"];
+    EXPECT_EQ(overview()["quota"]["reserved"], 200'000);
+    used(1, 1'000'000);
+    EXPECT_EQ(part(upload, "a", 0, 120'000), status::ok) << "it was let in, so it ends";
+    EXPECT_EQ(overview()["quota"]["reserved"], 80'000);
+    EXPECT_EQ(part(upload, "a", 120'000, 80'000), status::ok);
+    EXPECT_EQ(refused(post("/upload/sessions/" + upload + "/finish?share=1", json::object())).code, status::ok);
+    EXPECT_EQ(overview()["quota"]["reserved"], 0);
+}
+
+TEST_F(ProxyMirrorQuotaTest, WhoeverSharesHearsOfItFirst) {
+    share::through::setAskRoomForTesting([this](const uint32_t peerId) -> std::optional<json> {
+        EXPECT_EQ(peerId, frontRow.id);
+        return away ? std::nullopt : std::make_optional(front::room(homeCaller));
+    });
+    EXPECT_EQ(share::through::room(frontRow.node_id), (json{{"quota", nullptr}}));
+    quota(1000, "1w");
+    used(3, 400);
+    const auto room = share::through::room(frontRow.node_id);
+    EXPECT_EQ(problemsOf("share.through.room", room), "");
+    EXPECT_EQ(room["quota"], (json{{"volume", 1000}, {"left", 600}, {"period", "1w"}}));
+    away = true;
+    EXPECT_EQ(refusal([&] { (void)share::through::room(frontRow.node_id); }), "proxy_away");
+    EXPECT_THROW((void)share::through::room("somebody"), ops::Invalid);
+
+    // What the other server says of a refusal is checked like everything it says.
+    away = false;
+    const auto made = make("/films/a.mkv");
+    const std::string id = made["share"]["id"];
+    json said{{"link_id", id}, {"upload", false}, {"needs", 10}, {"left", 5}, {"volume", 100}, {"period", "1d"}, {"room", 1'900'000'000}, {"reference", "7F3K-92QD"}};
+    EXPECT_EQ(problemsOf("peer.proxy.refused", home::refused(frontCaller, said)), "");
+    for (const auto& [name, value] : std::map<std::string, json>{{"needs", -1}, {"volume", 0}, {"period", "1y"}, {"reference", "<b>"}, {"link_id", "x"}}) {
+        auto wrong = said;
+        wrong[name] = value;
+        EXPECT_THROW((void)home::refused(frontCaller, wrong), ops::Error) << name;
+    }
+    const auto own = make("/films/a.mkv", {{"through", nullptr}});
+    said["link_id"] = own["share"]["id"];
+    EXPECT_THROW((void)home::refused(frontCaller, said), ops::Error) << "it wasn't given that one";
+    const auto standing = [&] { return Links::get({{"id", id}}, sessionOf(sender))["share"]["transfers"]["refused"]; };
+    EXPECT_EQ(standing()["reference"], "7F3K-92QD");
+    // Moved to another server, it is no news any more.
+    (void)Links::update({{"id", id}, {"through", json::object()}}, sessionOf(sender));
+    EXPECT_EQ(standing(), nullptr);
 }
 
 }

@@ -124,6 +124,22 @@ nlohmann::json PeerProxy::stop(const nlohmann::json& payload, const std::shared_
     return {{"stopped", *stopped}};
 }
 
+nlohmann::json PeerProxy::refused(const nlohmann::json& payload, const std::shared_ptr<Session>& session) {
+    return protocols::proxy::home::refused(*pp::linkedServer(session), payload);
+}
+nlohmann::json PeerProxy::roomHere(const nlohmann::json&, const std::shared_ptr<Session>& session) {
+    return protocols::proxy::front::room(*pp::linkedServer(session));
+}
+
+void PeerProxy::room(nlohmann::json&& msg, const std::shared_ptr<Session>& session) {
+    pp::answerLater(pp::forAddresses, "share.through.room", std::move(msg), session, [session](const nlohmann::json& payload, const pp::Answer& answer) {
+        if (!session || !session->user) throw ops::Denied("Links are made by people who are signed in");
+        const auto node = payload.is_object() && payload.contains("node_id") && payload.at("node_id").is_string() ? payload.at("node_id").get<std::string>() : "";
+        if (node.empty()) throw ops::Invalid("node_id is required (a string)");
+        answer(share::through::room(node));
+    });
+}
+
 nlohmann::json PeerProxy::links(const nlohmann::json&, const std::shared_ptr<Session>& session) {
     return protocols::proxy::home::links(*pp::linkedServer(session));
 }

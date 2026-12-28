@@ -113,9 +113,18 @@ void ShareTraffic::add(const std::map<Key, uint64_t>& bytes) {
 std::map<ShareTraffic::Party, uint64_t> ShareTraffic::since(const std::time_t from) {
     return Transactions::exec("ShareTraffic::since", [&](pqxx::work& txn) {
         std::map<Party, uint64_t> out;
-        for (const auto row : txn.exec("SELECT node_id, link_id, sum(bytes)::bigint AS bytes FROM share_traffic WHERE hour > to_timestamp($1::bigint) "
+        for (const auto row : txn.exec("SELECT node_id, link_id, sum(bytes)::bigint AS bytes FROM share_traffic WHERE hour > to_timestamp($1::bigint) - interval '1 hour' "
                                        "GROUP BY node_id, link_id", pqxx::params{static_cast<int64_t>(from)}))
             out[{row["node_id"].as<std::string>(), row["link_id"].as<std::string>()}] = row["bytes"].as<uint64_t>();
+        return out;
+    });
+}
+
+std::map<std::time_t, uint64_t> ShareTraffic::hours() {
+    return Transactions::exec("ShareTraffic::hours", [&](pqxx::work& txn) {
+        std::map<std::time_t, uint64_t> out;
+        for (const auto row : txn.exec("SELECT extract(epoch FROM hour)::bigint AS at, sum(bytes)::bigint AS bytes FROM share_traffic GROUP BY hour"))
+            out[static_cast<std::time_t>(row["at"].as<int64_t>())] = row["bytes"].as<uint64_t>();
         return out;
     });
 }

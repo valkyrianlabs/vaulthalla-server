@@ -6,6 +6,7 @@
 #include "db/query/share/Link.hpp"
 #include "db/query/share/Session.hpp"
 #include "log/Registry.hpp"
+#include "notifications/ShareDownloads.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
 #include "peer/ProxyLane.hpp"
@@ -28,6 +29,7 @@
 #include "share/RateLimiter.hpp"
 #include "share/Session.hpp"
 #include "share/Token.hpp"
+#include "share/Transfers.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/curl/Http.hpp"
 
@@ -781,6 +783,17 @@ nlohmann::json links(const peer::Principal& front) {
         out.push_back(std::move(item));
     }
     return {{"links", std::move(out)}};
+}
+
+nlohmann::json refused(const peer::Principal& front, const nlohmann::json& payload) {
+    const auto row = detail::requireFront(front);
+    const auto id = payload.is_object() && payload.contains("link_id") && payload.at("link_id").is_string() ? payload.at("link_id").get<std::string>() : "";
+    auto refusal = vh::share::transfers::refusalFrom(payload);
+    if (!detail::lane::isLinkId(id) || !refusal) throw ops::Invalid("that says of no link what was refused");
+    vh::share::packages::requireFront(id, row.node_id);
+    refusal->node_id = row.node_id;
+    notifications::share_downloads::refused(id, row.name, *refusal);
+    return {{"noted", true}};
 }
 
 void setSpeed(const uint32_t peerId, const std::optional<uint64_t> bytesPerSecond) { detail::pace(peerId)->limit(bytesPerSecond.value_or(0)); }

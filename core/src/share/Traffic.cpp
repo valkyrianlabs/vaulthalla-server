@@ -1,6 +1,7 @@
 #include "share/Traffic.hpp"
 
 #include "log/Registry.hpp"
+#include "notifications/ShareQuota.hpp"
 
 #include <utility>
 
@@ -29,7 +30,9 @@ void Meter::add(const Party& party, const uint64_t bytes) noexcept {
     if (bytes == 0) return;
     try {
         std::scoped_lock lock(mutex_);
-        fresh_[{.hour = traffic_detail::hourOf(std::chrono::system_clock::now()), .party = party}] += bytes;
+        const auto hour = traffic_detail::hourOf(std::chrono::system_clock::now());
+        fresh_[{.hour = hour, .party = party}] += bytes;
+        if (hours_) (*hours_)[hour] += bytes;
     } catch (const std::exception& e) {
         log::Registry::http()->warn("[Traffic] {} bytes were not counted: {}", bytes, e.what());
     }
@@ -57,6 +60,19 @@ std::map<Party, uint64_t> Meter::since(const std::chrono::system_clock::time_poi
     return db::query::peer::ShareTraffic::since(std::chrono::system_clock::to_time_t(from));
 }
 
+std::map<std::time_t, uint64_t> Meter::hours() {
+    {
+        std::scoped_lock lock(mutex_);
+        if (hours_) return *hours_;
+    }
+    std::scoped_lock flushing(flushing_);  // nothing is written down meanwhile, so nothing is counted twice
+    auto known = db::query::peer::ShareTraffic::hours();
+    std::scoped_lock lock(mutex_);
+    for (const auto& [key, bytes] : fresh_) known[key.hour] += bytes;
+    hours_ = std::move(known);
+    return *hours_;
+}
+
 void Meter::start() { AsyncService::start(); }
 
 void Meter::stop() {
@@ -73,10 +89,13 @@ void Meter::runLoop() {
     while (!shouldStop()) {
         try {
             flush();
+            notifications::share_quota::watch();
             if (const auto now = std::chrono::steady_clock::now(); now - pruned > traffic_detail::kPrune) {
                 pruned = now;
                 db::query::peer::ShareTraffic::prune();
                 db::query::peer::ProxyLink::prune();
+                std::scoped_lock lock(mutex_);
+                hours_.reset();  // read again when somebody asks, without what is too old
             }
         } catch (const std::exception& e) {
             log::Registry::http()->warn("[Traffic] What went through was not written down yet: {}", e.what());
@@ -88,6 +107,7 @@ void Meter::runLoop() {
 void Meter::forgetForTesting() {
     std::scoped_lock lock(mutex_);
     fresh_.clear();
+    hours_.reset();
 }
 
 std::function<void(uint64_t)> counting(Party party, std::function<void(uint64_t)> next) {

@@ -5,10 +5,12 @@
 
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <functional>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 // How much goes to and from visitors of links and gifts (design/sharing/proxy-mirror.md): of this server's own, and of those it
@@ -29,6 +31,8 @@ public:
     void flush();
     // Per link since `from`, what isn't written down yet included.
     [[nodiscard]] std::map<Party, uint64_t> since(std::chrono::system_clock::time_point from);
+    // Everybody's together, by the hour it began in, of the last month at least. From memory: asked for before every download.
+    [[nodiscard]] std::map<std::time_t, uint64_t> hours();
 
     void start() override;
     void stop() override;
@@ -41,6 +45,7 @@ private:
     std::mutex flushing_;  // before mutex_
     std::mutex mutex_;
     Rows fresh_;
+    std::optional<std::map<std::time_t, uint64_t>> hours_;  // read once, then kept up
 };
 
 inline void add(const Party& party, const uint64_t bytes) noexcept { Meter::instance()->add(party, bytes); }

@@ -330,9 +330,18 @@ std::vector<WsCommandUsage> peerCommands() {
     out.push_back({
         .command = "peer.proxy.list",
         .description = "What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other servers, "
-                       "which are in no vault and on no list of its own. Asks those servers for the names, so it can take some seconds.",
+                       "which are in no vault and on no list of its own. Asks those servers for the names, so it can take some seconds. Where there "
+                       "is a quota, they get the unsolicited frame {\"command\": \"share.quota.noticed\", \"data\": {\"kind\": \"filling\" (80 %) | "
+                       "\"full\" | \"refused\", \"volume\", \"left\", \"period\"}} (no requestId); refused has peer, server (its name), link_id, upload, "
+                       "needs, room and reference as well.",
         .input = "none",
-        .response = {str("period").desc("What period_bytes covers, such as 1d."), objectArray("servers", "", pcProxyServerFields()),
+        .response = {str("period").oneOf({"1d", "1w", "1m"}).desc("What period_bytes covers (sharing.max_share_bandwidth_period): the last 24 "
+                                                                  "hours, 7 days or 30 days."),
+                     object("quota", "", {uinteger("volume"), uinteger("used").desc("By links and gifts, this server's own too."),
+                                          uinteger("reserved").desc("Put aside for what is under way or broke off a moment ago."), uinteger("left")})
+                         .nullable()
+                         .desc("sharing.max_share_bandwidth_volume and what there is of it; null: switched off."),
+                     objectArray("servers", "", pcProxyServerFields()),
                      object("own", "", [] {
                          std::vector<WsField> f;
                          pcVolume(f);
@@ -603,6 +612,30 @@ std::vector<WsCommandUsage> peerCommands() {
         .response = {objectArray("links", "", {str("id"), str("kind").oneOf({"download", "upload", "access", "package"}), str("name").opt(),
                                                str("address").nullable(), integer("expires_at").nullable()}).desc("At most 1000, the newest first.")},
         .refusal_codes = {"invalid", "package_unavailable"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.proxy.refused",
+        .description = "The sender hands out the receiver's links, has a quota for that, and had no room for a download or an upload of this one: "
+                       "nothing of it began.",
+        .auth = "peer",
+        .payload = {str("link_id").gen(gen::constant("00000000-0000-4000-8000-000000000000")), boolean("upload").gen(gen::constant("false")),
+                    uinteger("needs").gen(gen::constant("1000")), uinteger("left").gen(gen::constant("0")), uinteger("volume").gen(gen::constant("1000")),
+                    str("period").oneOf({"1d", "1w", "1m"}).gen(gen::constant("1d")), integer("room").opt().nullable(),
+                    str("reference").gen(gen::constant("7F3K-92QD"))},
+        .response = {boolean("noted")},
+        .refusal_codes = {"invalid", "package_unavailable"},
+        .client_timeout = kDefaultTimeout,
+    });
+
+    out.push_back({
+        .command = "peer.proxy.room",
+        .description = "What the receiver's quota for links leaves, asked by a server whose links it hands out.",
+        .auth = "peer",
+        .input = "none",
+        .response = {object("quota", "ShareQuota").nullable().desc("null: it has none.")},
+        .refusal_codes = {"package_unavailable"},
         .client_timeout = kDefaultTimeout,
     });
 

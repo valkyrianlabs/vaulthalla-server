@@ -967,6 +967,7 @@ TEST_F(DeviceApprovalsDb, ADeviceSessionNeverPromptsForARoutineCommand) {
         {"stats.vault", "runs on the stats thread pool, which this test process doesn't start; a read"},
         {"share.address.check", "asks this server's address over the network, on a thread of its own; a read"},
         {"peer.proxy.list", "asks linked servers, on a thread of its own; a read"},
+        {"share.through.room", "asks a linked server, on a thread of its own; a read"},
         {"storage.vault.sync", "starts the vault's sync engine, which this test process doesn't run; routine sync"},
     };
 

@@ -23,6 +23,8 @@
 //                                 which it dials: PUT /peer/proxy/<request> on front's device listener, the body and nothing
 //                                 else. What a visitor uploads comes the same way round: home asks for it with GET.
 //   peer.proxy.links {}           front -> home: which links front was given, with their names, for an admin of front who looks.
+//   peer.proxy.refused {link_id, needs, left, …}   front -> home: front has a quota for links, and no room for a download of this one.
+//   peer.proxy.room {}            home -> front: how much of that quota there is, for whoever is about to give front a link.
 //
 // Home's answers to a visit and a fetch say which link it was (LinkInfo): front has no other way to know, and refuses the ones an
 // admin of its own has ended.
@@ -36,6 +38,8 @@ inline constexpr std::string_view kOffer = "peer.proxy.offer";
 inline constexpr std::string_view kVisit = "peer.proxy.visit";
 inline constexpr std::string_view kFetch = "peer.proxy.fetch";
 inline constexpr std::string_view kLinks = "peer.proxy.links";
+inline constexpr std::string_view kRefused = "peer.proxy.refused";
+inline constexpr std::string_view kRoom = "peer.proxy.room";
 // `kind` in front's questions. Without one: a package.
 inline constexpr std::string_view kShareLink = "share_link";  // the bare address of a link that is just a download
 inline constexpr std::string_view kPage = "page";             // the share page: a session of a link's visitor

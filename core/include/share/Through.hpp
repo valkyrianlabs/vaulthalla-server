@@ -3,7 +3,7 @@
 #include "rbac/identities/Fwd.hpp"
 #include "share/Fwd.hpp"
 
-#include <nlohmann/json_fwd.hpp>
+#include <nlohmann/json.hpp>
 
 #include <cstdint>
 #include <functional>
@@ -92,5 +92,11 @@ using Servers = std::map<std::string, Server>;
 [[nodiscard]] Standing standing(const Place& place, const Link& link, Servers& known);
 // {node_id, name, address, problem, message}
 [[nodiscard]] nlohmann::json toJson(const Standing& standing);
+
+// What the quota for links at this linked server leaves (share/Quota.hpp, over there): {quota: {volume, left, period} | null}. Asks it, and
+// waits some seconds. Throws ops::Refused "proxy_away".
+[[nodiscard]] nlohmann::json room(const std::string& nodeId);
+using AskRoom = std::function<std::optional<nlohmann::json>(uint32_t peerId)>;
+void setAskRoomForTesting(AskRoom ask);
 
 }

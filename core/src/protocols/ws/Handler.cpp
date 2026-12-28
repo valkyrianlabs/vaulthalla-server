@@ -156,6 +156,8 @@ void Handler::registerPeerHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("peer.proxy.stop", &handler::PeerProxy::stop);
     r->registerPayload("peer.proxy.offer", &handler::PeerProxy::offer);
     r->registerPayload("peer.proxy.links", &handler::PeerProxy::links);
+    r->registerPayload("peer.proxy.refused", &handler::PeerProxy::refused);
+    r->registerPayload("peer.proxy.room", &handler::PeerProxy::roomHere);
     r->registerHandler("peer.proxy.visit", &handler::PeerProxy::visit);
     r->registerHandler("peer.proxy.fetch", &handler::PeerProxy::fetch);
     r->registerPayload("peer.introduction.set", &handler::Peers::introduce);
@@ -692,6 +694,7 @@ void Handler::registerShareManagementHandlers(const std::shared_ptr<Router>& r) 
     r->registerPayload("share.link.rotate_token", &handler::share::Links::rotateToken);
     r->registerPayload("share.through.options", &handler::share::Links::throughOptions);
     r->registerHandler("share.address.check", &handler::PeerProxy::checkAddress);
+    r->registerHandler("share.through.room", &handler::PeerProxy::room);
     r->registerSessionOnlyHandler("share.address.suggestions", &handler::PeerProxy::suggestAddresses);
     r->registerPayload("share.transfer.list", &handler::share::Transfers::list);
     r->registerPayload("share.transfer.notices", &handler::share::Transfers::notices);

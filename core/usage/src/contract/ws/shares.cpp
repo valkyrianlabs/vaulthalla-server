@@ -263,6 +263,19 @@ std::vector<WsCommandUsage> shareCommands() {
     });
 
     out.push_back({
+        .command = "share.through.room",
+        .description = "What the quota for links leaves at a linked server that hands out this one's (Proxy Mirror), so that whoever is about to give "
+                       "it something bigger hears of it first. This server asks it. A server's own links have no quota. A download or an "
+                       "upload there that has no room is refused before it starts; the maker of the link is told, with the unsolicited frame "
+                       "{\"command\": \"share.download.refused\", \"data\": {\"share_id\", \"share_name\", \"package\", \"vault_id\", \"server\": its name, "
+                       "\"refused\": ShareRefusal}} (no requestId), once an hour at most for each link.",
+        .payload = {str("node_id").gen(gen::constant("0123456789abcdef")).desc("The linked server, as in share.through.options.")},
+        .response = {object("quota", "ShareQuota").nullable().desc("null: it has none.")},
+        .refusal_codes = {"denied", "invalid", "unauthorized", "conflict", "proxy_away"},
+        .client_timeout = std::chrono::seconds(20),
+    });
+
+    out.push_back({
         .command = "share.transfer.list",
         .description = "The downloads of a share link or a package: those that run, then the latest first. For whoever may see the link.",
         .payload = {str("share_id").gen(gen::ref("share", {"id"})).desc("The link's id, or the package's."),

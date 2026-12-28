@@ -1,6 +1,7 @@
 #include "ops/ProxyMirror.hpp"
 
 #include "audit/Trail.hpp"
+#include "config/Registry.hpp"
 #include "db/query/peer/Peer.hpp"
 #include "db/query/peer/ProxyLink.hpp"
 #include "ops/Error.hpp"
@@ -52,12 +53,14 @@ Overview list(const Actor& actor) {
     mirror_detail::requireAdmin(actor);
     const auto now = std::chrono::system_clock::now();
     const auto meter = share::traffic::Meter::instance();
-    const auto period = meter->since(now - std::chrono::hours(24)), month = meter->since(now - std::chrono::hours(24 * 30));
+    const auto& rule = vh::config::Registry::get().sharing;
+    const auto period = meter->since(now - vh::config::shareBandwidthHours(rule.max_share_bandwidth_period));
+    const auto month = meter->since(now - std::chrono::hours(24 * 30));
     const auto volumeOf = [&](const std::string& node, const std::optional<std::string>& link = std::nullopt) {
         return Volume{.period = mirror_detail::bytesOf(period, node, link), .month = mirror_detail::bytesOf(month, node, link)};
     };
 
-    Overview out{.own = volumeOf("")};
+    Overview out{.period = rule.max_share_bandwidth_period, .quota = share::quota::standing(), .own = volumeOf("")};
     std::set<std::string> here;
     for (const auto& row : db::query::peer::Peers::listLive())
         if (row.proxy.serving() && here.insert(row.node_id).second)
@@ -132,7 +135,11 @@ nlohmann::json toJson(const Overview& overview) {
                                 {"running", server.running}, {"links", std::move(links)}},
                                server.volume));
     }
-    return {{"period", overview.period}, {"servers", std::move(servers)}, {"own", with(nlohmann::json::object(), overview.own)}};
+    const auto& quota = overview.quota;
+    return {{"period", overview.period},
+            {"quota", quota ? nlohmann::json{{"volume", quota->volume}, {"used", quota->used}, {"reserved", quota->reserved}, {"left", quota->left()}}
+                            : nlohmann::json(nullptr)},
+            {"servers", std::move(servers)}, {"own", with(nlohmann::json::object(), overview.own)}};
 }
 
 void setStopped(const Actor& actor, const std::string& server, const std::string& linkId, const bool stopped) {

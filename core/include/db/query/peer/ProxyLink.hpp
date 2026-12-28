@@ -49,7 +49,10 @@ struct ShareTraffic {
     static constexpr unsigned kKeptDays = 40;
 
     static void add(const std::map<Key, uint64_t>& bytes);
+    // An hour counts until the last minute of it is before `from`.
     [[nodiscard]] static std::map<Party, uint64_t> since(std::time_t from);
+    // Everybody's together, by the hour, all there is.
+    [[nodiscard]] static std::map<std::time_t, uint64_t> hours();
     static void prune();
 };
 

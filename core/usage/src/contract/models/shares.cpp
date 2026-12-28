@@ -93,7 +93,22 @@ std::vector<WsModel> shareModels() {
          uinteger("interrupted"),
          uinteger("complete"),
          object("latest", "ShareTransfer").nullable().desc("One that runs now, else the one that moved last; null: nobody downloaded it "
-                                                           "since the server keeps this record (1.44).")}));
+                                                           "since the server keeps this record (1.44)."),
+         object("refused", "ShareRefusal").nullable().desc("The last download or upload that a linked server refused for its quota, in the last "
+                                                           "week; null: none, or something has begun since, or the link opens elsewhere now.")}));
+
+    out.push_back(model("ShareQuota",
+        "What a server's quota leaves for the links of linked servers it hands out (sharing.max_share_bandwidth_volume in the last "
+        "period). What starts has its bytes put aside, so `left` is free for something new.",
+        {uinteger("volume"), uinteger("left"), str("period").oneOf({"1d", "1w", "1m"})}));
+
+    out.push_back(model("ShareRefusal",
+        "A download or an upload that never began: the linked server the link opens at (`through`) has a quota for links and gifts, and "
+        "no room for it. `through.name` is whose administrator can help.",
+        {integer("at"), boolean("upload"), uinteger("needs").desc("Bytes."), uinteger("left").desc("What there was left of volume."), uinteger("volume"),
+         str("period").oneOf({"1d", "1w", "1m"}).desc("volume is for this long: a day, a week, a month (30 days)."),
+         integer("room").nullable().desc("When there should be enough again. null: never, with that setting."),
+         str("reference").desc("What the visitor was shown. That server's audit trail and log have it.")}));
 
     out.push_back(model("ShareTransfer",
         "One download through a share link or a package, over however many connections and visits it takes.",

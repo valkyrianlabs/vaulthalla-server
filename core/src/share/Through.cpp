@@ -6,13 +6,16 @@
 #include "peer/Keys.hpp"
 #include "peer/Links.hpp"
 #include "peer/Peer.hpp"
+#include "peer/ProxyLane.hpp"
 #include "rbac/identities/User.hpp"
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
+#include "share/Quota.hpp"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 
 namespace vh::share::through {
 
@@ -29,6 +32,11 @@ void trouble(Server& server, const std::string_view problem, std::string message
     const auto health = links->health(peerId);
     if (!health.connected) return Reach::Away;
     return std::ranges::find(health.features, vh::peer::kFeatureProxyMirror) == health.features.end() ? Reach::Outdated : Reach::Ready;
+}
+
+AskRoom& askRoomHook() {
+    static AskRoom hook;
+    return hook;
 }
 
 ReachOf& reachHook() {
@@ -77,6 +85,32 @@ ReachOf& reachHook() {
 namespace detail = through_detail;
 
 void setReachForTesting(ReachOf reach) { detail::reachHook() = reach ? std::move(reach) : detail::reachFromLinks; }
+
+void setAskRoomForTesting(AskRoom ask) { detail::askRoomHook() = std::move(ask); }
+
+nlohmann::json room(const std::string& nodeId) {
+    const auto row = db::query::peer::Peers::liveByNodeId(nodeId);
+    if (!row || row->api_only || !row->proxy.allowed()) throw ops::Invalid("That server hands out no links of this one");
+    std::optional<nlohmann::json> said;
+    if (detail::askRoomHook()) {
+        said = detail::askRoomHook()(row->id);
+    } else if (const auto links = vh::peer::linkService()) {
+        if (auto answer = links->request(row->id, std::string(vh::peer::proxy_lane::kRoom), nlohmann::json::object(), std::chrono::seconds(8)); answer && answer->ok)
+            said = std::move(answer->data);
+    }
+    const auto quota = said && said->is_object() ? said->find("quota") : nlohmann::json::iterator{};
+    if (!said || !said->is_object() || quota == said->end()) throw ops::Refused("proxy_away", row->name + " doesn't answer right now");
+    if (quota->is_null()) return {{"quota", nullptr}};
+    const auto bytes = [&](const char* name) {
+        const auto it = quota->is_object() ? quota->find(name) : quota->end();
+        if (it == quota->end() || !it->is_number_unsigned()) throw ops::Refused("proxy_away", row->name + " gave an answer that isn't one");
+        return it->get<uint64_t>();
+    };
+    const auto volume = bytes("volume"), left = bytes("left");
+    const auto period = quota->value("period", "");
+    if (period != "1d" && period != "1w" && period != "1m") throw ops::Refused("proxy_away", row->name + " gave an answer that isn't one");
+    return {{"quota", quota::roomJson(volume, left, period)}};
+}
 
 Server thisServer() {
     return {.node_id = {}, .name = vh::peer::keys::serverName(), .addresses = config::Registry::get().sharing.public_urls};

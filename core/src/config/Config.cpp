@@ -178,6 +178,11 @@ Config& Config::operator=(Config&&) noexcept = default;
         });
         if (cfg.sharing.public_urls.size() > kMaxPublicUrls) cfg.sharing.public_urls.resize(kMaxPublicUrls);
         cfg.sharing.public_urls = publicUrls(cfg.sharing.public_urls);
+        try {
+            validateSharing(cfg.sharing);
+        } catch (const std::invalid_argument& e) {
+            throw std::invalid_argument(std::string("config.yaml: ") + e.what());
+        }
         if (auto node = root["lockbox"]) {
             YAML::convert<LockboxConfig>::decode(node, cfg.lockbox);
             try {
@@ -1132,8 +1137,31 @@ Config& Config::operator=(Config&&) noexcept = default;
             {"enabled", c.enabled},
             {"enable_anonymous", c.enable_anonymous},
             {"enable_email_validated", c.enable_email_validated},
-            {"public_urls", c.public_urls}
+            {"public_urls", c.public_urls},
+            {"enable_max_share_bandwidth", c.enable_max_share_bandwidth},
+            {"max_share_bandwidth_period", c.max_share_bandwidth_period},
+            {"max_share_bandwidth_volume_bytes", c.max_share_bandwidth_volume_bytes}
         };
+    }
+
+    std::string shareBandwidthPeriod(const std::string& text) {
+        std::string period(text);
+        std::ranges::transform(period, period.begin(), [](const unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        if (period == "1mo") period = "1m";
+        if (period != "1d" && period != "1w" && period != "1m")
+            throw std::invalid_argument("sharing.max_share_bandwidth_period: '" + text + "' is none of 1d (a day), 1w (a week) and 1m (a month)");
+        return period;
+    }
+    std::chrono::hours shareBandwidthHours(const std::string& period) {
+        return std::chrono::hours(24 * (period == "1w" ? 7 : period == "1m" ? 30 : 1));
+    }
+
+    void validateSharing(SharingConfig& c) {
+        c.max_share_bandwidth_period = shareBandwidthPeriod(c.max_share_bandwidth_period);
+        // Up to 2^53, which a JSON number holds.
+        if (c.max_share_bandwidth_volume_bytes == 0 || c.max_share_bandwidth_volume_bytes > (1ULL << 53))
+            throw std::invalid_argument("sharing.max_share_bandwidth_volume: give a size such as 50G or 3T. "
+                                        "For no limit, switch it off: sharing.enable_max_share_bandwidth: false");
     }
 
     std::vector<std::string> publicUrls(const std::vector<std::string>& texts) {
@@ -1158,6 +1186,10 @@ Config& Config::operator=(Config&&) noexcept = default;
         // Absent: from a client that doesn't know it, so it stays as it is.
         if (const auto urls = j.find("public_urls"); urls != j.end() && !urls->is_null())
             c.public_urls = publicUrls(urls->get<std::vector<std::string>>());
+        c.enable_max_share_bandwidth = j.value("enable_max_share_bandwidth", c.enable_max_share_bandwidth);
+        c.max_share_bandwidth_period = j.value("max_share_bandwidth_period", c.max_share_bandwidth_period);
+        c.max_share_bandwidth_volume_bytes = sizeOf(j, "max_share_bandwidth_volume", c.max_share_bandwidth_volume_bytes);
+        validateSharing(c);
     }
 
     void to_json(nlohmann::json &j, const VaultsS3Config &c) {

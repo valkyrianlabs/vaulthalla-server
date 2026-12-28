@@ -1,9 +1,11 @@
 #include "protocols/http/handler/Handlers.hpp"
 
+#include "config/Registry.hpp"
 #include "fs/model/Entry.hpp"
 #include "fs/model/File.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
+#include "peer/Keys.hpp"
 #include "protocols/http/Access.hpp"
 #include "protocols/http/Range.hpp"
 #include "protocols/http/handler/Archive.hpp"
@@ -14,6 +16,7 @@
 #include "share/Link.hpp"
 #include "share/Packages.hpp"
 #include "share/Principal.hpp"
+#include "share/Quota.hpp"
 #include "share/Transfers.hpp"
 #include "storage/CloudEngine.hpp"
 #include "storage/ContentChecksum.hpp"
@@ -293,6 +296,26 @@ constexpr std::string_view kServerBusy =
     return response;
 }
 
+// How this server is called where the visitor is: the public address they came to, or its first one.
+[[nodiscard]] std::string calledHere(const request& req) {
+    const std::string host(req[field::host]);
+    const auto& addresses = config::Registry::get().sharing.public_urls;
+    const auto it = std::ranges::find(addresses, "https://" + host);
+    if (it != addresses.end()) return host;
+    return addresses.empty() ? peer::keys::serverName() : addresses.front().substr(std::string_view("https://").size());
+}
+
+// This server has a quota for links, and no room for this one (share/Quota.hpp). Every such answer says it in a header, which a page can
+// read of a HEAD, too. A browser that was sent the bare address comes out on the link's page, which says it in full; a program gets
+// the same in plain text.
+void sayQuota(string_response& res, const share::quota::Shortage& why) {
+    res.set("X-Vaulthalla-Quota", "needs=" + std::to_string(why.needs) + "; left=" + std::to_string(why.left) + "; volume=" + std::to_string(why.volume) +
+                                      "; period=" + why.period + "; reference=" + why.reference + (why.upload ? "; upload=1" : "") +
+                                      (why.room ? "; room=" + std::to_string(*why.room) : ""));
+    res.set(field::cache_control, "no-store");
+    if (why.room) res.set(field::retry_after, std::to_string(std::max<std::time_t>(60, *why.room - std::time(nullptr))));
+}
+
 // The link opens on its page, at this server or, for a linked one's, with that server's node id behind the token. Somebody who
 // was sent the download's address, before its sender restricted it to people they name, comes out there.
 [[nodiscard]] model::preview::Response toItsPage(const request& req, const std::string& token, const std::string& server = {}) {
@@ -365,6 +388,11 @@ constexpr std::string_view kServerBusy =
                                                  .if_range = text(field::if_range), .if_match = text(field::if_match),
                                                  .if_none_match = text(field::if_none_match),
                                                  .visitor = {.address = access::visitorAddress(req), .user_agent = text(field::user_agent)}});
+    } catch (const share::quota::Full& e) {
+        const bool browser = shareLink && req.method() == verb::get && isPlainNodeId(server) && std::string_view(req[field::accept]).contains("text/html");
+        auto res = browser ? toItsPage(req, token, server) : plainText(req, status::service_unavailable, share::quota::story(e.shortage, calledHere(req)));
+        sayQuota(std::get<string_response>(res), e.shortage);
+        return res;
     } catch (const proxy::front::Refused& e) {
         log::Registry::http()->debug("[a linked server's link] {}", e.what());
         if (e.why == proxy::front::Trouble::Unavailable) throw access::LinkUnavailable(e.what());
@@ -443,6 +471,10 @@ model::preview::Response throughPage(const request& req, const ws::Through& thro
     proxy::front::PageAnswer answer;
     try {
         answer = proxy::front::page(through, wanted);
+    } catch (const share::quota::Full& e) {
+        auto res = refuse(status::service_unavailable, "share_quota", share::quota::story(e.shortage, calledHere(req)));
+        sayQuota(std::get<string_response>(res), e.shortage);
+        return res;
     } catch (const proxy::front::Refused& e) {
         log::Registry::http()->debug("[a linked server's share page] {}", e.what());
         if (e.why == proxy::front::Trouble::Unavailable) return refuse(status::unauthorized, "unauthorized", "The link has to be opened again");

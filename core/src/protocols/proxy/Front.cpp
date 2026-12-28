@@ -3,6 +3,7 @@
 #include "db/query/peer/Peer.hpp"
 #include "json/Bounded.hpp"
 #include "log/Registry.hpp"
+#include "notifications/ShareQuota.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
 #include "peer/Peer.hpp"
@@ -11,8 +12,10 @@
 #include "protocols/ws/Session.hpp"
 #include "auth/session/Manager.hpp"
 #include "runtime/Deps.hpp"
+#include "share/Quota.hpp"
 #include "share/RateLimiter.hpp"
 #include "share/Traffic.hpp"
+#include "share/Transfers.hpp"
 #include "storage/PlaintextReader.hpp"
 
 #include <boost/asio/ip/address.hpp>
@@ -35,6 +38,8 @@ namespace proxy_links = vh::peer::proxy_links;
 using json = nlohmann::json;
 using Clock = std::chrono::steady_clock;
 using Party = vh::share::traffic::Party;
+namespace quota = vh::share::quota;
+using Hold = std::shared_ptr<quota::Hold>;
 
 constexpr auto kLook = std::chrono::milliseconds(200);  // how often a waiting reader looks whether it should stop
 constexpr std::chrono::seconds kAsk{30};                // home may be sending an email meanwhile
@@ -191,8 +196,8 @@ private:
 // for home's answer. Whoever is first closes it, and then nobody reads any more.
 class Handover {
 public:
-    Handover(const uint32_t peerId, Party party, const uint64_t length, Pull pull)
-        : peerId_(peerId), party_(std::move(party)), length_(length), pull_(std::move(pull)) {}
+    Handover(const uint32_t peerId, Party party, const uint64_t length, Pull pull, Hold hold)
+        : peerId_(peerId), party_(std::move(party)), length_(length), hold_(std::move(hold)), pull_(std::move(pull)) {}
 
     [[nodiscard]] uint32_t peerId() const noexcept { return peerId_; }
     [[nodiscard]] const std::string& link() const noexcept { return party_.link; }
@@ -204,6 +209,7 @@ public:
         if (closed_ || cancelled_.load()) throw std::runtime_error("the upload was ended");
         const auto n = pull_(std::span<char>(reinterpret_cast<char*>(out.data()), out.size()));
         vh::share::traffic::add(party_, n);
+        if (hold_) hold_->passed(n);
         return n;
     }
     // From any thread, without waiting: nothing more is read.
@@ -218,6 +224,7 @@ private:
     const uint32_t peerId_;
     const Party party_;
     const uint64_t length_;
+    const Hold hold_;
     std::atomic<bool> cancelled_{false};
     std::mutex mutex_;
     Pull pull_;
@@ -473,8 +480,9 @@ const Steps& shareSteps() {
 // A visitor's reader. It holds their place, and going away is what tells home's connection that they left.
 class PassageReader final : public storage::PlaintextReader {
 public:
-    PassageReader(std::shared_ptr<Passage> passage, Party party, const lane::Head& head, std::unique_ptr<Desk::Place> place)
-        : passage_(std::move(passage)), party_(std::move(party)), next_(head.first), end_(head.first + head.length), place_(std::move(place)) {}
+    PassageReader(std::shared_ptr<Passage> passage, Party party, const lane::Head& head, std::unique_ptr<Desk::Place> place, Hold hold)
+        : passage_(std::move(passage)), party_(std::move(party)), next_(head.first), end_(head.first + head.length), place_(std::move(place)),
+          hold_(std::move(hold)) {}
     ~PassageReader() override { passage_->leave(); }
 
     [[nodiscard]] uint64_t size() const override { return end_; }
@@ -484,6 +492,7 @@ public:
         if (offset >= end_ || out.empty()) return 0;
         const auto n = passage_->take(out, stop_);
         vh::share::traffic::add(party_, n);
+        if (hold_) hold_->passed(n);
         next_ += n;
         return n;
     }
@@ -495,6 +504,7 @@ private:
     uint64_t next_;
     uint64_t end_;
     std::unique_ptr<Desk::Place> place_;
+    Hold hold_;
     storage::Generation generation_{};
     std::function<bool()> stop_{};
 };
@@ -661,6 +671,63 @@ constexpr std::array kKnownRefusals{
     away();
 }
 
+// ---- the quota for links (share/Quota.hpp)
+
+// Runs `ask`, which looks for room, and tells everybody concerned when there is none.
+template <class Ask>
+auto withinQuota(const vh::peer::Record& row, const std::string& link, Ask&& ask) {
+    try {
+        return ask();
+    } catch (const quota::Full& e) {
+        const auto& why = e.shortage;
+        if (!why.fresh) throw;
+        vh::notifications::share_quota::refused(row, link, why);
+        auto said = vh::share::transfers::toJson(vh::share::transfers::Refusal{.upload = why.upload, .needs = why.needs, .left = why.left, .volume = why.volume,
+                                                                               .period = why.period, .room = why.room, .reference = why.reference});
+        said["link_id"] = link;
+        const auto links = vh::peer::linkService();
+        if (request()) (void)send(row.id, lane::kRefused, std::move(said), kAsk);  // a test's
+        else if (links) (void)links->transfers().spawn([peerId = row.id, said = std::move(said)] { (void)send(peerId, lane::kRefused, said, kAsk); });
+        throw;
+    }
+}
+
+// What a download is, for whoever comes back for the rest of it.
+[[nodiscard]] quota::Claim claimOf(const Party& party, const std::string& from, const lane::Head& head) {
+    return {.party = party, .visitor = from, .what = "get|" + head.etag + "|" + head.filename};
+}
+[[nodiscard]] Hold holdFor(const vh::peer::Record& row, const Party& party, const std::string& from, const lane::Head& head) {
+    return withinQuota(row, party.link, [&] { return quota::take(claimOf(party, from, head), head.length, head.first > 0); });
+}
+void checkRoom(const vh::peer::Record& row, const Party& party, const std::string& from, const lane::Head& head) {
+    withinQuota(row, party.link, [&] { quota::check(claimOf(party, from, head), head.length, head.first > 0); });
+}
+
+[[nodiscard]] quota::Claim uploadClaim(const Party& party, const std::string& from, const std::string& id) {
+    return {.party = party, .visitor = from, .what = "put|" + id};
+}
+// /upload/sessions/<id>…
+[[nodiscard]] std::string uploadIn(const std::string_view path) {
+    constexpr std::string_view base = "/upload/sessions/";
+    return path.starts_with(base) ? std::string(path.substr(base.size(), path.find('/', base.size()) - base.size())) : std::string{};
+}
+// The size of everything somebody is about to upload, read as home reads it (upload/Resumable.cpp); 0 where it isn't said, which home
+// refuses.
+[[nodiscard]] uint64_t uploadSize(const std::string& body) {
+    const auto j = bounded_json::tryParse(body);
+    const auto files = j.is_object() ? j.find("files") : j.end();
+    if (!j.is_object() || files == j.end() || !files->is_array()) return 0;
+    uint64_t all = 0;
+    for (const auto& file : *files) {
+        if (!file.is_object()) continue;
+        const auto size = file.find(file.contains("size") ? "size" : "size_bytes");
+        if (size == file.end() || !size->is_number_unsigned()) continue;
+        const auto n = size->get<uint64_t>();
+        all = n > UINT64_MAX - all ? UINT64_MAX : all + n;
+    }
+    return all;
+}
+
 // The answer to something the share page asked for, when it is a few lines.
 [[nodiscard]] PageAnswer linesFrom(const json& j) {
     constexpr std::array<uint64_t, 21> known{200, 201, 202, 204, 400, 401, 403, 404, 405, 409, 410, 411, 412, 413, 415, 416, 422, 429, 500, 503, 507};
@@ -687,42 +754,59 @@ Answer fetch(const std::string& server, const Wanted& wanted) {
     auto place = detail::desk().take(row->id, from);
     if (!place) throw Refused(Trouble::Busy, "too many downloads at once");
 
-    // Waited for before home is asked: its connection may be here before its answer.
-    detail::Expected expected{.request = detail::lane::newRequest(), .passage = std::make_shared<detail::Passage>(row->id)};
-    if (!wanted.head) detail::desk().expect(expected.request, expected.passage);
-    detail::json question{{"request", expected.request}, {"method", wanted.head ? "HEAD" : "GET"},
-                          {"token", detail::plain(wanted.token, 256)}, {"range", detail::plain(wanted.range, 256)},
+    detail::json question{{"token", detail::plain(wanted.token, 256)}, {"range", detail::plain(wanted.range, 256)},
                           {"if_range", detail::plain(wanted.if_range, 256)},
                           {"if_match", detail::plain(wanted.if_match, 256)},
                           {"if_none_match", detail::plain(wanted.if_none_match, 256)},
                           {"visitor", detail::visitorJson(wanted.visitor)}};
     if (wanted.share_link) question["kind"] = detail::lane::kShareLink;
-    const auto reply = detail::send(row->id, detail::lane::kFetch, std::move(question), kSilence);  // cut short when the link goes down
-    if (!reply) detail::away();
-    if (!reply->ok) {
-        detail::refusedBy(*reply);
+    // What the visitor gets, and which link that is; none: there is nothing to hand out.
+    const auto ask = [&](const char* method, const std::string& request) -> std::pair<detail::lane::Head, std::string> {
+        question["method"] = method;
+        question["request"] = request;
+        const auto reply = detail::send(row->id, detail::lane::kFetch, question, kSilence);  // cut short when the link goes down
+        if (!reply) detail::away();
+        if (!reply->ok) detail::refusedBy(*reply);
+        const auto head = reply->data.is_object() && reply->data.contains("head")
+                              ? detail::lane::headFrom(reply->data.at("head"))
+                              : std::nullopt;
+        if (!head) {
+            log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one", row->id);
+            detail::away();
+        }
+        // The answer to a question about the address itself (share::address::check) is of no link, and has no bytes.
+        if (!head->delivers() || (head->length == 0 && !reply->data.contains("link"))) return {*head, {}};
+        return {*head, detail::admit(*row, reply->data)};
+    };
+    // Asked first how much it is, while there is a quota: home begins nothing, and counts nothing, that has no room here.
+    detail::Hold hold;
+    if (!wanted.head && detail::quota::standing())
+        if (const auto [first, link] = ask("HEAD", detail::lane::newRequest()); !link.empty() && first.length > 0)
+            hold = detail::holdFor(*row, {row->node_id, link}, from, first);
+
+    // Waited for before home is asked: its connection may be here before its answer.
+    detail::Expected expected{.request = detail::lane::newRequest(), .passage = std::make_shared<detail::Passage>(row->id)};
+    if (!wanted.head) detail::desk().expect(expected.request, expected.passage);
+    const auto [head, link] = ask(wanted.head ? "HEAD" : "GET", expected.request);
+    Answer answer{.head = head};
+    if (link.empty() || head.length == 0) return answer;
+    const detail::Party party{row->node_id, link};
+    if (wanted.head) {
+        detail::checkRoom(*row, party, from, head);
+        return answer;
     }
-    const auto head = reply->data.is_object() && reply->data.contains("head")
-                          ? detail::lane::headFrom(reply->data.at("head"))
-                          : std::nullopt;
-    if (!head) {
-        log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one", row->id);
-        detail::away();
+    if (!hold || hold->length() < head.length) {  // it has grown meanwhile
+        hold.reset();
+        hold = detail::holdFor(*row, party, from, head);
     }
-    Answer answer{.head = *head};
-    if (!head->delivers()) return answer;
-    // The answer to a question about the address itself (share::address::check) is of no link, and has no bytes.
-    if (head->length == 0 && !reply->data.contains("link")) return answer;
-    const auto link = detail::admit(*row, reply->data);
-    if (wanted.head || head->length == 0) return answer;
     // Looked at once more behind that: whoever ends it from here on finds it.
     expected.passage->belongsTo(link);
     if (detail::proxy_links::stopped(row->node_id, link)) throw Refused(Trouble::Unavailable, "an admin here has ended this link");
     detail::proxy_links::used(row->node_id, link);
 
     const auto until = detail::Clock::now() + std::chrono::milliseconds(detail::patienceMs.load());
-    if (!expected.passage->waitForHome(until, head->length)) detail::away();
-    answer.body = std::make_shared<detail::PassageReader>(std::move(expected.passage), detail::Party{row->node_id, link}, *head, std::move(place));
+    if (!expected.passage->waitForHome(until, head.length)) detail::away();
+    answer.body = std::make_shared<detail::PassageReader>(std::move(expected.passage), party, head, std::move(place), std::move(hold));
     return answer;
 }
 
@@ -799,14 +883,37 @@ PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
                                      *ask == lane::Ask::Bytes ? std::chrono::seconds(0) : kTurn);
     if (!place) throw Refused(Trouble::Busy, "too many at once");
 
-    detail::Expected expected{.request = lane::newRequest(), .passage = std::make_shared<detail::Passage>(row->id)};
-    detail::json question{{"kind", lane::kPage}, {"request", expected.request}, {"session", through.token}, {"method", wanted.method},
+    detail::json question{{"kind", lane::kPage}, {"session", through.token}, {"method", wanted.method},
                           {"path", wanted.path}, {"range", detail::plain(wanted.range, 256)}, {"if_range", detail::plain(wanted.if_range, 256)},
                           {"if_match", detail::plain(wanted.if_match, 256)}, {"if_none_match", detail::plain(wanted.if_none_match, 256)},
                           {"visitor", detail::visitorJson(wanted.visitor)}};
     if (!wanted.params.empty()) question["params"] = wanted.params;
     if (!wanted.body.empty()) question["body"] = wanted.body;
 
+    // Room for it first, while there is a quota (share/Quota.hpp).
+    detail::Hold hold;
+    const auto upload = detail::uploadIn(wanted.path);
+    const bool begins = *ask == lane::Ask::Little && wanted.method == "POST" && wanted.path == "/upload/sessions";
+    if (*ask == lane::Ask::Bytes && lane::askOf("HEAD", wanted.path) && wanted.method == "GET" && detail::quota::standing()) {
+        // Home is asked how much it is, and begins and counts nothing that has no room here.
+        auto first = question;
+        first["method"] = "HEAD";
+        first["request"] = lane::newRequest();
+        const auto reply = detail::send(row->id, lane::kFetch, std::move(first), kSilence);
+        const auto head = reply && reply->ok && reply->data.contains("head") ? lane::headFrom(reply->data.at("head")) : std::nullopt;
+        // Anything else is said by the answer to the question itself.
+        if (head && head->delivers() && head->length > 0) hold = detail::holdFor(*row, party, from, *head);
+    } else if (begins || *ask == lane::Ask::Part) {
+        const auto size = begins ? detail::uploadSize(wanted.body) : wanted.length;
+        hold = detail::withinQuota(*row, party.link, [&] {
+            // One that hasn't begun has no name yet; whoever tries again is told the same.
+            if (begins) detail::quota::check(detail::uploadClaim(party, from, ""), size, false, true);
+            return detail::quota::take(detail::uploadClaim(party, from, begins ? lane::newRequest() : upload), size, !begins, true);
+        });
+    }
+
+    detail::Expected expected{.request = lane::newRequest(), .passage = std::make_shared<detail::Passage>(row->id)};
+    question["request"] = expected.request;
     std::shared_ptr<detail::Handover> handover;
     // The visitor's connection is theirs again, whatever happens.
     const struct Closed {
@@ -816,7 +923,7 @@ PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
     if (*ask == lane::Ask::Part) {
         question["length"] = wanted.length;
         if (!wanted.digest.empty()) question["digest"] = detail::plain(wanted.digest, 256);
-        handover = std::make_shared<detail::Handover>(row->id, party, wanted.length, wanted.upload);
+        handover = std::make_shared<detail::Handover>(row->id, party, wanted.length, wanted.upload, std::move(hold));
         detail::desk().offer(expected.request, handover);
     } else if (wanted.method != "HEAD") {
         expected.passage->belongsTo(party.link);
@@ -832,6 +939,12 @@ PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
         if (const auto lines = reply->data.find("json"); lines != reply->data.end()) {
             auto out = detail::linesFrom(*lines);
             share::traffic::add(party, out.json.size());
+            // Its parts find what was put aside under the name home gives it.
+            if (begins && hold && out.status == 201)
+                if (const auto made = bounded_json::tryParse(out.json); made.is_object() && made.contains("upload_id") && made.at("upload_id").is_string())
+                    hold->keepAs(detail::uploadClaim(party, from, made.at("upload_id").get<std::string>()).what);
+            const bool over = (wanted.method == "DELETE" || wanted.path.ends_with("/finish")) && (out.status == 200 || out.status == 204);
+            if (over && !upload.empty()) detail::quota::release(detail::uploadClaim(party, from, upload));
             return out;
         }
     } catch (const std::exception& e) {
@@ -844,9 +957,17 @@ PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
         detail::away();
     }
     PageAnswer out{.status = head->status, .bytes = Answer{.head = *head}};
-    if (wanted.method == "HEAD" || !head->delivers() || head->length == 0) return out;
+    if (!head->delivers() || head->length == 0) return out;
+    if (wanted.method == "HEAD") {
+        detail::checkRoom(*row, party, from, *head);
+        return out;
+    }
+    if (*ask == lane::Ask::Bytes && (!hold || hold->length() < head->length)) {
+        hold.reset();
+        hold = detail::holdFor(*row, party, from, *head);
+    }
     if (!expected.passage->waitForHome(detail::Clock::now() + std::chrono::milliseconds(detail::patienceMs.load()), head->length)) detail::away();
-    out.bytes->body = std::make_shared<detail::PassageReader>(std::move(expected.passage), party, *head, std::move(place));
+    out.bytes->body = std::make_shared<detail::PassageReader>(std::move(expected.passage), party, *head, std::move(place), std::move(hold));
     return out;
 }
 
@@ -930,6 +1051,13 @@ std::optional<std::vector<peer::proxy_lane::LinkInfo>> links(const uint32_t peer
     for (const auto& item : *given)
         if (auto link = detail::lane::linkFrom(item); link && out.size() < detail::lane::kMaxLinks) out.push_back(std::move(*link));
     return out;
+}
+
+nlohmann::json room(const peer::Principal& home) {
+    const auto row = db::query::peer::Peers::byId(home.peer_id);
+    if (!row || row->revoked() || row->api_only || !row->proxy.serving()) throw ops::Refused(std::string(detail::lane::kUnavailable), "nothing is handed out for that server here");
+    const auto now = detail::quota::standing();
+    return {{"quota", now ? detail::quota::roomJson(now->volume, now->left(), now->period) : nlohmann::json(nullptr)}};
 }
 
 void setRequestForTesting(Request request) { detail::request() = std::move(request); }

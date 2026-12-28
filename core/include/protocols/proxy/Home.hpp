@@ -44,6 +44,10 @@ void fetch(const peer::Principal& front, const nlohmann::json& payload, const st
 // shows and doesn't keep.
 [[nodiscard]] nlohmann::json links(const peer::Principal& front);
 
+// peer.proxy.refused {link_id, upload, needs, left, volume, period, room, reference}: that server has a quota for links, and no room for a
+// download or an upload of this one. Kept with the link, and its maker is told.
+[[nodiscard]] nlohmann::json refused(const peer::Principal& front, const nlohmann::json& payload);
+
 // How fast everything together may be sent through this linked server; none: no limit. Counts for what runs already. Lists and
 // previews don't wait for it.
 void setSpeed(uint32_t peerId, std::optional<uint64_t> bytesPerSecond);

@@ -24,6 +24,11 @@ struct PeerProxy {
     static void list(nlohmann::json&& msg, const std::shared_ptr<Session>& session);
     static nlohmann::json stop(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
 
+    // share.through.room: what the quota of a linked server leaves for a link given to it, for whoever is about to. Asks it.
+    static void room(nlohmann::json&& msg, const std::shared_ptr<Session>& session);
+    // peer.proxy.refused, peer.proxy.room: what the two servers say to each other about that quota (share/Quota.hpp).
+    static nlohmann::json refused(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
+    static nlohmann::json roomHere(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
     // peer.proxy.links
     static nlohmann::json links(const nlohmann::json& payload, const std::shared_ptr<Session>& session);
     // peer.proxy.offer

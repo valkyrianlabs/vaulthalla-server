@@ -69,6 +69,8 @@ const std::vector<std::string> kReference{
     "vaults.format_conversion.pass_interval", "vaults.layout_migration.cleanup_wait_days",
     "vaults.remote_attach.max_passes", "vaults.read_grants.max_per_vault", "vaults.read_grants.gateway_endpoint",
     "vaults.opaque.max_retained_generations", "vaults.opaque.retained_generations", "vaults.smart_versioning.limit_gb",
+    // The quota for what is handed out for linked servers, once there is one
+    "sharing.enable_max_share_bandwidth", "sharing.max_share_bandwidth_period", "sharing.max_share_bandwidth_volume",
     // Prices and other servers
     "pricing.enabled", "pricing.storage_rates_api.base_url", "pricing.storage_rates_api.timeout_ms",
     "pricing.storage_rates_api.signature_public_key_path", "pricing.storage_rates_api.fallback_artifact_base_urls",

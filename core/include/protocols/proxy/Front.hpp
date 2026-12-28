@@ -76,7 +76,8 @@ struct Answer {
     // has none.
     std::shared_ptr<storage::PlaintextReader> body{};
 };
-// Blocks until home answered and, when bytes belong to it, its connection arrived. Throws Refused.
+// Blocks until home answered and, when bytes belong to it, its connection arrived. Throws Refused, and share::quota::Full when this
+// server has a quota for links and no room for it: before home began anything.
 [[nodiscard]] Answer fetch(const std::string& server, const Wanted& wanted);
 
 // Reads a body in pieces: 0 at its end, throwing when the connection fails.
@@ -133,6 +134,8 @@ void cancelLink(uint32_t peerId, const std::string& linkId);
 [[nodiscard]] std::map<std::string, unsigned> runningLinks(uint32_t peerId);
 // The links this server was given by that one, with their names; nullopt when it can't be asked. Blocks.
 [[nodiscard]] std::optional<std::vector<peer::proxy_lane::LinkInfo>> links(uint32_t peerId);
+// peer.proxy.room: {quota: {volume, left, period} | null}, for a server whose links are handed out here.
+[[nodiscard]] nlohmann::json room(const peer::Principal& home);
 // Tests: downloads under way for a linked server.
 [[nodiscard]] unsigned running(uint32_t peerId);
 
