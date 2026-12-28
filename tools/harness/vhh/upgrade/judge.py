@@ -11,6 +11,7 @@ from collections import Counter
 from vhh.upgrade.bucket import DELETES, WRITES
 
 ENODATA = 61   # what the mount answers for a file whose only copy is archived
+SEGMENTS = ".vaulthalla/seg/"   # the pieces of a sealed bucket's index
 
 
 def _short(v) -> str:
@@ -342,8 +343,13 @@ def _index(r: dict) -> bool:
 
 
 def more_index_writes(usual: list[dict], requests: list[dict]) -> list[str]:
-    """Writes and deletes of index objects beyond what the old release makes in the same rounds, per bucket."""
-    a, b = (Counter((r["bucket"], r["op"]) for r in rows if _index(r) and r["op"] in WRITES | DELETES)
+    """Writes and deletes of index objects beyond what the old release makes in the same rounds, per bucket.
+
+    Not counted: segments that are deleted. Every release clears away those that no root it keeps names and that are over
+    a day old; the old one did so in anything from none to all twelve sealed buckets of the same frozen world, as its
+    rounds happened to fall (2026-12-28). Whether the index is still whole is judged by rebuilding a vault from it."""
+    a, b = (Counter((r["bucket"], r["op"]) for r in rows if _index(r) and (
+                r["op"] in WRITES or r["op"] in DELETES and not r["key"].startswith(SEGMENTS)))
             for rows in (usual, requests))
     return [f"{bucket}: {op} on the index {b[(bucket, op)]} times, usually {a[(bucket, op)]}" for bucket, op in sorted(b - a)]
 

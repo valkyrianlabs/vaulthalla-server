@@ -22,6 +22,7 @@ import re
 import shutil
 import struct
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -213,6 +214,68 @@ class Lab:
         return left
 
 
+class Shell:
+    """Commands inside a server through one `podman exec` that stays open (agent.py, `shell`): the same place, user, groups,
+    limits and profile as one of its own. Those cost a quarter of a second to a second each, since podman notes every one in
+    its database on this host's disk, and a stage runs hundreds."""
+
+    GONE = 137   # what `podman exec` says when the server stops under a command
+
+    def __init__(self, opening: list[str]):
+        self.proc = subprocess.Popen(opening, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        self.lock = threading.Lock()
+        self.asked: dict[int, tuple[threading.Event, dict]] = {}
+        self.count = 0
+        self.open = True
+        threading.Thread(target=self._listen, daemon=True).start()
+
+    def _listen(self) -> None:
+        try:
+            for line in self.proc.stdout:
+                said = json.loads(line)
+                with self.lock:
+                    waiting = self.asked.pop(said["id"], None)
+                if waiting:
+                    waiting[1].update(said)
+                    waiting[0].set()
+        except ValueError:   # half a line: the server went away in the middle of it
+            pass
+        with self.lock:
+            self.open = False
+            left, self.asked = list(self.asked.values()), {}
+        for done, _ in left:
+            done.set()
+
+    def run(self, cmd: list[str], *, user: str, env: dict, stdin: str | None, timeout: float) -> subprocess.CompletedProcess | None:
+        """None: it is closed, and the command was never sent."""
+        done, said = threading.Event(), {}
+        with self.lock:
+            if not self.open:
+                return None
+            self.count += 1
+            number = self.count
+            self.asked[number] = (done, said)
+            try:
+                self.proc.stdin.write(json.dumps({"id": number, "cmd": cmd, "user": user, "env": env, "stdin": stdin,
+                                                  "timeout": timeout}) + "\n")
+                self.proc.stdin.flush()
+            except OSError:
+                self.open = False
+                self.asked.pop(number, None)
+                return None
+        if not done.wait(timeout + 10) or said.get("late"):
+            with self.lock:
+                self.asked.pop(number, None)
+            raise subprocess.TimeoutExpired(cmd, timeout)
+        return subprocess.CompletedProcess(cmd, said.get("code", self.GONE), said.get("out", ""), said.get("err", ""))
+
+    def close(self) -> None:
+        with self.lock:
+            self.open = False
+        self.proc.kill()
+        self.proc.wait()
+
+
 class Server:
     """One rehearsal server. Commands run inside it; its files are also reachable on this host while it is attached."""
 
@@ -222,6 +285,7 @@ class Server:
         self.disk = Disk(lab.work / f"{name}.img", lab.work / "mnt" / name)
         self.gib, self.memory, self.cpus = gib, memory, cpus
         self.running = False
+        self.shell: Shell | None = None
 
     # ------------------------------------------------------------------ life
     def create(self) -> None:
@@ -281,12 +345,19 @@ class Server:
         while time.monotonic() < end:
             state = self.run("systemctl", "is-system-running", check=False, timeout=20).stdout.strip()
             if state in ("running", "degraded"):
+                self.shell = Shell(["podman", "exec", "-i", "-u", "root", self.container, "python3", AGENT, "shell"])
                 return
             time.sleep(0.5)
         raise MachineError(f"{self.name} did not finish booting (state {state!r})")
 
+    def hang_up(self) -> None:
+        if self.shell is not None:
+            self.shell.close()
+            self.shell = None
+
     def stop(self) -> None:
         """An orderly shutdown."""
+        self.hang_up()
         if self.running:
             sh("podman", "stop", "-t", "90", self.container, timeout=150)
             sh("podman", "rm", "-f", self.container, check=False)
@@ -307,11 +378,13 @@ class Server:
         """The disk stops first, then every process: nothing gets to tidy up. start() boots what the disk holds."""
         self.disk.cut_power()
         sh("podman", "kill", "-s", "KILL", self.container, check=False)
+        self.hang_up()
         sh("podman", "rm", "-f", "-t", "0", self.container, check=False)
         self.running = False
         self.disk.detach()
 
     def remove(self) -> None:
+        self.hang_up()
         sh("podman", "rm", "-f", "-t", "0", self.container, check=False)
         self.running = False
         self.disk.detach()
@@ -319,11 +392,13 @@ class Server:
     # ------------------------------------------------------------------ commands
     def run(self, *cmd: str, user: str = "root", timeout: float = 120, check: bool = True,
             stdin: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
-        flags = ["-i"] if stdin is not None else []
-        for k, v in (env or {}).items():
-            flags += ["-e", f"{k}={v}"]
-        cp = subprocess.run(["podman", "exec", *flags, "-u", user, self.container, *[str(c) for c in cmd]],
-                            capture_output=True, text=True, timeout=timeout, input=stdin)
+        cp = self.shell.run([str(c) for c in cmd], user=user, env=env or {}, stdin=stdin, timeout=timeout) if self.shell else None
+        if cp is None:   # still booting, or going down
+            flags = ["-i"] if stdin is not None else []
+            for k, v in (env or {}).items():
+                flags += ["-e", f"{k}={v}"]
+            cp = subprocess.run(["podman", "exec", *flags, "-u", user, self.container, *[str(c) for c in cmd]],
+                                capture_output=True, text=True, timeout=timeout, input=stdin)
         if check and cp.returncode != 0:
             raise MachineError(f"{self.name}: {' '.join(str(c) for c in cmd[:5])} failed ({cp.returncode}): "
                                f"{(cp.stdout + cp.stderr)[-1200:]}")

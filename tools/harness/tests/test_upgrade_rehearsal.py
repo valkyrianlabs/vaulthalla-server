@@ -5,14 +5,18 @@ from __future__ import annotations
 import copy
 import http.client
 import os
+import pwd
+import subprocess
+import sys
 import tempfile
 import time
 import unittest
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from vhh.upgrade import agent, busy, features, judge, plan, trash, trouble, world
+from vhh.upgrade import agent, busy, features, judge, machines, plan, trash, trouble, world
 from vhh.upgrade.bucket import Provider, operation
 
 
@@ -172,6 +176,8 @@ class Requests(unittest.TestCase):
         self.assertEqual(judge.more_index_writes(usual, usual), [])
         self.assertEqual(judge.more_index_writes(usual, [*usual, usual[0], request("DeleteObject", key=".vaulthalla/x")]),
                          ["b: DeleteObject on the index 1 times, usually 0", "b: PutObject on the index 2 times, usually 1"])
+        self.assertEqual(judge.more_index_writes(usual, [*usual, request("DeleteObject", key=".vaulthalla/seg/old")]), [])
+        self.assertEqual(len(judge.more_index_writes(usual, [*usual, request("PutObject", key=".vaulthalla/seg/new")])), 1)
 
     def test_beside_a_control_only_the_difference_counts(self):
         both = [request("GetObject", key="a"), request("PutObject", key="o/random1", bucket="s")]
@@ -233,6 +239,33 @@ class TheRest(unittest.TestCase):
         self.assertIsNone(judge.by_design([])(judge.compare_settings(rows("sync"), rows("mirror"))[0]))
         self.assertEqual(judge.broken_promises(["215_shared_vaults.sql"], lambda query: 0), [])
         self.assertEqual(len(judge.broken_promises(["215_shared_vaults.sql"], lambda query: 2)), 1)
+
+    def test_commands_through_one_open_shell(self):
+        me = pwd.getpwuid(os.getuid()).pw_name
+        shell = machines.Shell([sys.executable, str(Path(machines.__file__).with_name("agent.py")), "shell"])
+        ask = lambda *cmd, **kw: shell.run(list(cmd), **{"user": me, "env": {}, "stdin": None, "timeout": 20, **kw})   # noqa: E731
+        try:
+            cp = ask("sh", "-c", "cat; echo $WHAT $HOME; pwd; echo oops >&2; exit 3", stdin="Größe\n", env={"WHAT": "that"})
+            self.assertEqual((cp.returncode, cp.stdout, cp.stderr),
+                             (3, f"Größe\nthat {pwd.getpwnam(me).pw_dir}\n/\n", "oops\n"))
+            self.assertEqual(ask("sh", "-c", "kill -9 $$").returncode, 137)
+            self.assertEqual(ask("no such program").returncode, 127)
+            self.assertEqual(ask("true", user="nobody of that name").returncode, 127)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                ask("sleep", "5", timeout=0.2)
+            begin = time.monotonic()   # side by side, each with its own answer
+            with ThreadPoolExecutor(8) as pool:
+                said = list(pool.map(lambda n: ask("sh", "-c", f"sleep 0.5; echo {n}").stdout, range(8)))
+            self.assertEqual(said, [f"{n}\n" for n in range(8)])
+            self.assertLess(time.monotonic() - begin, 3)
+            with ThreadPoolExecutor(1) as pool:   # the server goes down under a command
+                cut = pool.submit(ask, "sleep", "20")
+                time.sleep(0.3)
+                shell.proc.kill()
+                self.assertEqual(cut.result(5).returncode, machines.Shell.GONE)
+            self.assertIsNone(ask("true"))
+        finally:
+            shell.close()
 
     def test_a_file_with_content_nobody_wrote_is_found(self):
         may = {"v": {"/a": {"here", "there"}, "/gone": {"x"}}}
