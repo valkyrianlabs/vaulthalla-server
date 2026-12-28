@@ -106,6 +106,7 @@ TEST(SetupGuideShell, TheSummaryNamesEveryQuestionAndWhatIsOpen) {
     const auto text = shown::summary(g);
     for (const auto& q : guide::questions()) EXPECT_NE(text.find("  " + q.name), std::string::npos) << q.name;
     for (const auto& item : g.at("open")) EXPECT_NE(text.find(item.at("title").get<std::string>()), std::string::npos);
+    EXPECT_NE(text.find("https://vaulthalla.io/docs/server/getting-started/use-vaulthalla-well\n"), std::string::npos);
 }
 
 }

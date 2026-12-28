@@ -19144,6 +19144,14 @@
           "types": [
             "array"
           ]
+        },
+        {
+          "description": "A page of the documentation about it.",
+          "name": "url",
+          "required": false,
+          "types": [
+            "string"
+          ]
         }
       ],
       "name": "SetupGuideFact"
@@ -35691,7 +35699,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "311285adf80a2533fc321e029be37830ba43f88b37fb6a2b7611a81de835dfd3",
+  "models_hash": "11f914293510016b13274ae68a975550d4c358d48c1d7b2173b65c6f620f95a1",
   "protocol": {
     "min": 1,
     "version": 1

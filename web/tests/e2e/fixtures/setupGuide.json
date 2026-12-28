@@ -2,6 +2,11 @@
  "answered": 0,
  "facts": [
   {
+   "keys": [],
+   "text": "How to use Vaulthalla well: the few habits that spare you surprises, on one page.",
+   "url": "https://vaulthalla.io/docs/server/getting-started/use-vaulthalla-well"
+  },
+  {
    "keys": [
     "lockbox.enabled"
    ],

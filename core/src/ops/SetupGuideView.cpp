@@ -21,7 +21,11 @@ std::string guideFill(std::string text, const std::map<std::string, std::string>
     return text;
 }
 
-json guideFactJson(const Fact& f) { return {{"text", f.text}, {"keys", f.keys}}; }
+json guideFactJson(const Fact& f) {
+    json out{{"text", f.text}, {"keys", f.keys}};
+    if (!f.url.empty()) out["url"] = f.url;
+    return out;
+}
 
 std::map<std::string, std::string> guideTextValues(const Situation& now) {
     return {

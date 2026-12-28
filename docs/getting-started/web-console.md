@@ -101,7 +101,7 @@ The first super admin who signs in to a new server is led through a guide: 14 qu
 - **Continue** saves that one answer at once. An answer changes only the setting it is about in `config.yaml`; the price warning, earlier versions of files and the vault itself are kept outside that file.
 - **Finish later** keeps your place, for every super admin of the server. A line at the top of the console leads back.
 - **Use recommended settings** fills in what nobody has answered yet. It doesn't lower a protection that is already on, doesn't create a vault, and leaves the key backup on the list.
-- The last page shows what is still open (key backup, a copy of the server elsewhere, email), what is set, and a few limits worth knowing.
+- The last page shows what is still open (key backup, a copy of the server elsewhere, email), what is set, a few limits worth knowing, and a link to [How To Use Vaulthalla Well](/getting-started/use-vaulthalla-well).
 
 Before it sets a shorter time for the [trash](/vaults/trash), the guide says how many files would go for good, and asks.
 
