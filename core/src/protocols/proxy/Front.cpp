@@ -1,11 +1,15 @@
 #include "protocols/proxy/Front.hpp"
 
 #include "db/query/peer/Peer.hpp"
+#include "json/Bounded.hpp"
 #include "log/Registry.hpp"
 #include "ops/Error.hpp"
 #include "peer/Links.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/http/handler/Common.hpp"
+#include "protocols/ws/Session.hpp"
+#include "auth/session/Manager.hpp"
+#include "runtime/Deps.hpp"
 #include "share/RateLimiter.hpp"
 #include "storage/PlaintextReader.hpp"
 
@@ -31,6 +35,8 @@ using Clock = std::chrono::steady_clock;
 constexpr auto kLook = std::chrono::milliseconds(200);  // how often a waiting reader looks whether it should stop
 constexpr std::chrono::seconds kAsk{30};                // home may be sending an email meanwhile
 constexpr vh::share::RateLimitPolicy kAsks{.max_attempts = 120, .window = std::chrono::minutes(1)};
+// Looking at a folder of pictures takes a request for each of them.
+constexpr vh::share::RateLimitPolicy kPageAsks{.max_attempts = 3000, .window = std::chrono::minutes(1)};
 constexpr unsigned kPagesAtOnce = 32;                   // questions of pages under way, for one linked server
 constexpr unsigned kPagesPerVisitor = 4;                // and of these, from one address
 
@@ -162,34 +168,72 @@ private:
     bool arrived_{false}, broken_{false}, finished_{false}, left_{false}, cancelled_{false};
 };
 
+// What a visitor sends, on its way to home: home's connection reads it from the visitor's while the visitor's own thread waits
+// for home's answer. Whoever is first closes it, and then nobody reads any more.
+class Handover {
+public:
+    Handover(const uint32_t peerId, const uint64_t length, Pull pull) : peerId_(peerId), length_(length), pull_(std::move(pull)) {}
+
+    [[nodiscard]] uint32_t peerId() const noexcept { return peerId_; }
+    [[nodiscard]] uint64_t length() const noexcept { return length_; }
+
+    // Home's connection.
+    std::size_t read(const std::span<uint8_t> out) {
+        std::scoped_lock lock(mutex_);
+        if (closed_) throw std::runtime_error("the upload was ended");
+        return pull_(std::span<char>(reinterpret_cast<char*>(out.data()), out.size()));
+    }
+    // The visitor's thread, before it goes on: what is being read just now is waited for.
+    void close() {
+        std::scoped_lock lock(mutex_);
+        closed_ = true;
+    }
+
+private:
+    const uint32_t peerId_;
+    const uint64_t length_;
+    std::mutex mutex_;
+    Pull pull_;
+    bool closed_{false};
+};
+
 class Desk {
 public:
+    // Lists and previews are counted apart: a page may wait for them, but not behind a film.
+    enum class Kind { Download, Little };
+
     // A place among the downloads under way; given back when it goes out of scope.
     class Place {
     public:
-        Place(Desk& desk, const uint32_t peerId, std::string address)
-            : desk_(desk), peerId_(peerId), address_(std::move(address)) {}
-        ~Place() { desk_.leave(peerId_, address_); }
+        Place(Desk& desk, const Kind kind, const uint32_t peerId, std::string address)
+            : desk_(desk), kind_(kind), peerId_(peerId), address_(std::move(address)) {}
+        ~Place() { desk_.leave(kind_, peerId_, address_); }
         Place(const Place&) = delete;
         Place& operator=(const Place&) = delete;
 
     private:
         Desk& desk_;
+        Kind kind_;
         uint32_t peerId_;
         std::string address_;
     };
 
-    [[nodiscard]] std::unique_ptr<Place> take(const uint32_t peerId, const std::string& address) {
-        std::scoped_lock lock(mutex_);
-        auto& server = servers_[peerId];
-        auto& visitor = server.visitors[address];
-        if (server.downloads >= kPerServer || visitor >= kPerVisitor) {
-            if (visitor == 0) server.visitors.erase(address);
-            return nullptr;
-        }
-        auto place = std::make_unique<Place>(*this, peerId, address);
-        ++server.downloads;
-        ++visitor;
+    // nullptr when there is none, also after `patience`.
+    [[nodiscard]] std::unique_ptr<Place> take(const uint32_t peerId, const std::string& address, const Kind kind = Kind::Download,
+                                              const std::chrono::milliseconds patience = {}) {
+        std::unique_lock lock(mutex_);
+        const bool little = kind == Kind::Little;
+        const auto room = [&] {
+            const auto& taken = servers_[peerId].places(kind);
+            const auto mine = taken.visitors.find(address);
+            return taken.all < (little ? kLittlePerServer : kPerServer) &&
+                   (mine == taken.visitors.end() || mine->second < (little ? kLittlePerVisitor : kPerVisitor));
+        };
+        if (!room_.wait_for(lock, patience, room)) return nullptr;
+        auto place = std::make_unique<Place>(*this, kind, peerId, address);
+        auto& taken = servers_[peerId].places(kind);
+        ++taken.all;
+        ++taken.visitors[address];
         return place;
     }
 
@@ -202,6 +246,19 @@ public:
     void forget(const std::string& request) {
         std::scoped_lock lock(mutex_);
         waiting_.erase(request);
+        handovers_.erase(request);
+    }
+    void offer(const std::string& request, std::shared_ptr<Handover> handover) {
+        std::scoped_lock lock(mutex_);
+        handovers_.emplace(request, std::move(handover));
+    }
+    [[nodiscard]] std::shared_ptr<Handover> claimUpload(const std::string& request, const uint32_t peerId) {
+        std::scoped_lock lock(mutex_);
+        const auto it = handovers_.find(request);
+        if (it == handovers_.end() || it->second->peerId() != peerId) return nullptr;
+        auto handover = std::move(it->second);
+        handovers_.erase(it);
+        return handover;
     }
     // The visitor `request` was given for: once, and only to the server it was given to.
     [[nodiscard]] std::shared_ptr<Passage> claim(const std::string& request, const uint32_t peerId) {
@@ -227,7 +284,7 @@ public:
     [[nodiscard]] unsigned downloads(const uint32_t peerId) const {
         std::scoped_lock lock(mutex_);
         const auto it = servers_.find(peerId);
-        return it == servers_.end() ? 0 : it->second.downloads;
+        return it == servers_.end() ? 0 : it->second.downloads.all;
     }
 
     [[nodiscard]] bool startPage(const uint32_t peerId, const std::string& address) {
@@ -247,21 +304,30 @@ public:
     }
 
 private:
+    struct Taken {
+        unsigned all{0};
+        std::map<std::string, unsigned> visitors{};
+    };
     struct Server {
-        unsigned downloads{0}, pages{0};
-        std::map<std::string, unsigned> visitors{}, asking{};
+        Taken downloads{}, little{};
+        unsigned pages{0};
+        std::map<std::string, unsigned> asking{};
+        [[nodiscard]] Taken& places(const Kind kind) { return kind == Kind::Little ? little : downloads; }
     };
 
-    void leave(const uint32_t peerId, const std::string& address) {
+    void leave(const Kind kind, const uint32_t peerId, const std::string& address) {
         std::scoped_lock lock(mutex_);
-        auto& server = servers_[peerId];
-        --server.downloads;
-        if (--server.visitors[address] == 0) server.visitors.erase(address);
+        auto& taken = servers_[peerId].places(kind);
+        --taken.all;
+        if (--taken.visitors[address] == 0) taken.visitors.erase(address);
+        room_.notify_all();
     }
 
     mutable std::mutex mutex_;
+    std::condition_variable room_;
     std::map<uint32_t, Server> servers_;
     std::map<std::string, std::shared_ptr<Passage>> waiting_;
+    std::map<std::string, std::shared_ptr<Handover>> handovers_;
     std::vector<std::weak_ptr<Passage>> running_;
 };
 
@@ -325,14 +391,26 @@ struct Said {
     const char* field;
     std::size_t max;
     bool required;
+    const char* here{nullptr};  // what the page calls it, when that is something else
 };
-[[nodiscard]] json question(const std::string_view step, const json& payload) {
-    static const std::vector<Said> open{{"token", 256, true}, {"session_token", 256, false}};
-    static const std::vector<Said> code{{"token", 256, true}, {"email", 320, true}};
-    static const std::vector<Said> confirm{{"token", 256, true}, {"session_token", 256, true}, {"challenge_id", 64, true}, {"code", 32, true}};
+using Steps = std::array<std::vector<Said>, 3>;  // open, code, confirm
+const Steps& packageSteps() {
+    static const Steps value{{{{"token", 256, true}, {"session_token", 256, false}},
+                              {{"token", 256, true}, {"email", 320, true}},
+                              {{"token", 256, true}, {"session_token", 256, true}, {"challenge_id", 64, true}, {"code", 32, true}}}};
+    return value;
+}
+const Steps& shareSteps() {
+    static const Steps value{{{{"token", 256, true, "public_token"}, {"session_token", 256, false}},
+                              {{"token", 256, true, "public_token"}, {"session_token", 256, false}, {"email", 320, true}},
+                              {{"token", 256, true, "public_token"}, {"session_id", 64, true}, {"session_token", 256, true},
+                               {"challenge_id", 64, true}, {"code", 32, true}}}};
+    return value;
+}
+[[nodiscard]] json question(const Steps& steps, const std::string_view step, const json& payload) {
     json out{{"step", step}};
-    for (const auto& [field, max, required] : step == "open" ? open : step == "code" ? code : confirm) {
-        const auto it = payload.find(field);
+    for (const auto& [field, max, required, here] : steps[step == "open" ? 0 : step == "code" ? 1 : 2]) {
+        const auto it = payload.find(here ? here : field);
         if (it == payload.end() || it->is_null()) {
             if (required) throw ops::Invalid(std::string(field) + " is required");
             continue;
@@ -368,6 +446,24 @@ private:
     std::unique_ptr<Desk::Place> place_;
     storage::Generation generation_{};
     std::function<bool()> stop_{};
+};
+
+class HandoverReader final : public storage::PlaintextReader {
+public:
+    explicit HandoverReader(std::shared_ptr<Handover> handover) : handover_(std::move(handover)) {}
+    [[nodiscard]] uint64_t size() const override { return handover_->length(); }
+    [[nodiscard]] const storage::Generation& generation() const override { return generation_; }
+    std::size_t read(const uint64_t offset, const std::span<uint8_t> out) override {
+        if (offset != next_) throw std::logic_error("an upload can only be read in order");
+        const auto n = handover_->read(out.first(static_cast<std::size_t>(std::min<uint64_t>(out.size(), size() - offset))));
+        next_ += n;
+        return n;
+    }
+
+private:
+    std::shared_ptr<Handover> handover_;
+    uint64_t next_{0};
+    storage::Generation generation_{};
 };
 
 // A request that home was given. However asking ends, its number is worth nothing afterwards, and unless the visitor got
@@ -425,7 +521,7 @@ constexpr std::array kKnownRefusals{
 
 // The package as home describes it: exactly the members the page has a place for, and a download address that is this
 // server's own. Throws on anything else.
-[[nodiscard]] json packageFrom(const json& j, const std::string& server, const std::string& token, const bool shareLink) {
+[[nodiscard]] json packageFrom(const json& j, const std::string& server, const std::string& token) {
     auto items = json::array();
     const auto& given = j.at("items");
     if (!given.is_array()) throw std::runtime_error("no items");
@@ -441,8 +537,72 @@ constexpr std::array kKnownRefusals{
             {"message", line(j, "message", 16 * 1024)}, {"until", ends ? json(line(j, "until", 64)) : json(nullptr)},
             {"items", std::move(items)}, {"files", count(j, "files")}, {"size_bytes", count(j, "size_bytes")},
             {"filename", line(j, "filename", 1024)},
-            {"download_path", std::string(shareLink ? "/download/link" : "/download/package") + "?via=" + queryEscape(server) + "&t=" +
-                                  queryEscape(token)}};
+            {"download_path", "/download/package?via=" + queryEscape(server) + "&t=" + queryEscape(token)}};
+}
+
+// The share link as home describes it to a visitor: the members the page knows.
+[[nodiscard]] json shareFrom(const json& j) {
+    json out;
+    for (const auto* name : {"id", "root_path", "target_type", "link_type", "access_mode", "allowed_ops", "effective_allowed_ops", "public_label", "expires_at"}) {
+        const auto it = j.find(name);
+        if (it == j.end()) continue;
+        if (it->is_object() || (it->is_string() && it->get_ref<const std::string&>().size() > 4096) || (it->is_array() && it->size() > 32))
+            throw std::runtime_error(std::string("not a ") + name);
+        out[name] = *it;
+    }
+    if (!out.contains("id") || !out.contains("allowed_ops")) throw std::runtime_error("no share");
+    out["metadata"] = json::object();
+    return out;
+}
+
+[[nodiscard]] ops::Refused unreachable() {
+    return ops::Refused("proxy_away", "The files are on another server, and it can't be reached at the moment. "
+                                      "The link still works: try again in a little while.");
+}
+
+// One question of a page, within the limits. Throws in this server's own words whatever stands in the way.
+[[nodiscard]] json visit(const vh::peer::Record& row, json question, const Visitor& visitor) {
+    question["visitor"] = visitorJson(visitor);
+    const auto from = countedAs(visitor.address);
+    if (!asks().check(from, kAsks).allowed) throw ops::Conflict("Too many tries. Wait a minute, then try again.");
+    if (!desk().startPage(row.id, from)) throw ops::Conflict("Too many visitors at once. Try again in a moment.");
+    const struct Page {
+        uint32_t peerId;
+        const std::string& from;
+        ~Page() { desk().endPage(peerId, from); }
+    } page{row.id, from};
+
+    auto reply = send(row.id, lane::kVisit, std::move(question), kAsk);
+    if (!reply) throw unreachable();
+    if (!reply->ok) {
+        for (const auto& [code, text] : kKnownRefusals)
+            if (reply->code == code) throw ops::Refused(std::string(code), std::string(text));
+        if (reply->code == "invalid") throw ops::Invalid("That can't be used here. Check what you typed.");
+        if (reply->code == lane::kBusy) throw ops::Conflict("Too many tries. Wait a few minutes, then try again.");
+        throw unreachable();
+    }
+    return std::move(reply->data);
+}
+
+[[noreturn]] void refusedBy(const Reply& reply) {
+    if (reply.code == lane::kUnavailable) throw Refused(Trouble::Unavailable, "the linked server refused");
+    if (reply.code == lane::kBusy) throw Refused(Trouble::Busy, "the linked server is busy");
+    away();
+}
+
+// The answer to something the share page asked for, when it is a few lines.
+[[nodiscard]] PageAnswer linesFrom(const json& j) {
+    constexpr std::array<uint64_t, 21> known{200, 201, 202, 204, 400, 401, 403, 404, 405, 409, 410, 411, 412, 413, 415, 416, 422, 429, 500, 503, 507};
+    const auto status = count(j, "status");
+    if (std::ranges::find(known, status) == known.end()) throw std::runtime_error("an unknown status");
+    PageAnswer out{.status = static_cast<unsigned>(status), .json = line(j, "body", lane::kMaxInline)};
+    const auto header = [&](const char* name, const std::size_t max) {
+        const auto it = j.find(name);
+        return it != j.end() && it->is_string() ? plain(it->get<std::string>(), max) : std::string{};
+    };
+    out.retry_after = header("retry_after", 16);
+    out.etag = header("etag", 130);
+    return out;
 }
 
 }
@@ -469,15 +629,13 @@ Answer fetch(const std::string& server, const Wanted& wanted) {
     const auto reply = detail::send(row->id, detail::lane::kFetch, std::move(question), kSilence);  // cut short when the link goes down
     if (!reply) detail::away();
     if (!reply->ok) {
-        if (reply->code == detail::lane::kUnavailable) throw Refused(Trouble::Unavailable, "the linked server refused");
-        if (reply->code == detail::lane::kBusy) throw Refused(Trouble::Busy, "the linked server is busy");
-        detail::away();
+        detail::refusedBy(*reply);
     }
     const auto head = reply->data.is_object() && reply->data.contains("head")
                           ? detail::lane::headFrom(reply->data.at("head"))
                           : std::nullopt;
     if (!head) {
-        log::Registry::http()->warn("[Packages] Linked server {} gave an answer that isn't one", row->id);
+        log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one", row->id);
         detail::away();
     }
     Answer answer{.head = *head};
@@ -492,36 +650,8 @@ Answer fetch(const std::string& server, const Wanted& wanted) {
 nlohmann::json ask(const std::string& server, const std::string_view step, const nlohmann::json& payload, const Visitor& visitor) {
     const auto row = detail::served(server);
     if (!row) throw ops::Refused(std::string(detail::lane::kUnavailable), std::string(detail::kKnownRefusals[0].text));
-    auto question = detail::question(step, payload);
-    question["visitor"] = detail::visitorJson(visitor);
-    const auto kind = payload.find("kind");
-    const bool shareLink = kind != payload.end() && !kind->is_null();
-    if (shareLink && *kind != detail::lane::kShareLink) throw ops::Invalid("kind is not valid");
-    if (shareLink) question["kind"] = detail::lane::kShareLink;
-    const auto from = detail::countedAs(visitor.address);
-    if (!detail::asks().check(from, detail::kAsks).allowed) throw ops::Conflict("Too many tries. Wait a minute, then try again.");
-    if (!detail::desk().startPage(row->id, from)) throw ops::Conflict("Too many visitors at once. Try again in a moment.");
-    const struct Page {
-        uint32_t peerId;
-        const std::string& from;
-        ~Page() { detail::desk().endPage(peerId, from); }
-    } page{row->id, from};
-
-    const auto reply = detail::send(row->id, detail::lane::kVisit, std::move(question), detail::kAsk);
-    const auto unreachable = [] {
-        return ops::Refused("proxy_away", "The files are on another server, and it can't be reached at the moment. "
-                                                   "The link still works: try again in a little while.");
-    };
-    if (!reply) throw unreachable();
-    if (!reply->ok) {
-        for (const auto& [code, text] : detail::kKnownRefusals)
-            if (reply->code == code) throw ops::Refused(std::string(code), std::string(text));
-        if (reply->code == "invalid") throw ops::Invalid("That can't be used here. Check what you typed.");
-        if (reply->code == detail::lane::kBusy) throw ops::Conflict("Too many tries. Wait a few minutes, then try again.");
-        throw unreachable();
-    }
+    const auto data = detail::visit(*row, detail::question(detail::packageSteps(), step, payload), visitor);
     try {
-        const auto& data = reply->data;
         if (step == "code")
             return {{"challenge_id", detail::line(data, "challenge_id", 64)}, {"session_token", detail::line(data, "session_token", 256)}};
         const auto status = detail::line(data, "status", 32);
@@ -531,11 +661,127 @@ nlohmann::json ask(const std::string& server, const std::string_view step, const
         // the session that confirmed it. Home says which by the token it answers with: one of the two it was asked with.
         const auto used = detail::line(data, "download_token", 256);
         if (used != payload.value("token", "") && used != payload.value("session_token", "")) throw std::runtime_error("an unknown token");
-        return {{"status", status}, {"package", detail::packageFrom(data.at("package"), server, used, shareLink)}};
+        return {{"status", status}, {"package", detail::packageFrom(data.at("package"), server, used)}};
     } catch (const std::exception& e) {
-        log::Registry::http()->warn("[Packages] Linked server {} gave an answer that isn't one ({})", row->id, e.what());
-        throw unreachable();
+        log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one ({})", row->id, e.what());
+        throw detail::unreachable();
     }
+}
+
+nlohmann::json enter(const std::string& server, const std::string_view step, const nlohmann::json& payload,
+                     const std::shared_ptr<ws::Session>& session) {
+    if (!session || session->user) throw ops::Denied("Share session commands require a public websocket session");
+    const auto row = detail::served(server);
+    if (!row) throw ops::Refused(std::string(detail::lane::kUnavailable), std::string(detail::kKnownRefusals[0].text));
+    auto question = detail::question(detail::shareSteps(), step, payload);
+    question["kind"] = detail::lane::kPage;
+    const auto data = detail::visit(*row, std::move(question), {.address = session->recordedClientAddress(), .user_agent = session->userAgent});
+    try {
+        const auto status = detail::line(data, "status", 32);
+        const bool ready = status == "ready";
+        if (!ready && status != (step == "code" ? "challenge_created" : "email_required")) throw std::runtime_error("an unknown status");
+        nlohmann::json out{{"status", status}, {"session_id", detail::line(data, "session_id", 64)}};
+        // Home gives out a session once, and the page names it from then on.
+        auto token = data.contains("session_token") ? detail::line(data, "session_token", 256) : payload.value("session_token", "");
+        if (step == "confirm") {
+            const auto verified = data.find("verified");
+            out["verified"] = verified != data.end() && verified->is_boolean() && verified->get<bool>();
+        } else {
+            out["share"] = detail::shareFrom(data.at("share"));
+            out["session_token"] = token;
+        }
+        if (step == "code") out["challenge_id"] = detail::line(data, "challenge_id", 64);
+        session->setThrough({.server = server, .token = std::move(token)}, ready);
+        if (const auto& manager = runtime::Deps::get().sessionManager) manager->cache(session);
+        return out;
+    } catch (const std::exception& e) {
+        log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one ({})", row->id, e.what());
+        throw detail::unreachable();
+    }
+}
+
+PageAnswer page(const ws::Through& through, const PageWanted& wanted) {
+    namespace lane = detail::lane;
+    const auto ask = lane::askOf(wanted.method, wanted.path);
+    if (!ask) throw Refused(Trouble::Unavailable, "a share page has no such thing");
+    const auto row = detail::served(through.server);
+    if (!row) throw Refused(Trouble::Unavailable, "that server's links aren't handed out here");
+    const auto from = detail::countedAs(wanted.visitor.address);
+    if (!detail::asks().check("page|" + from, detail::kPageAsks).allowed) throw Refused(Trouble::Busy, "too many requests from this address");
+    // The page sends several parts of an upload at once, and pictures by the dozen: those take turns.
+    auto place = detail::desk().take(row->id, from, *ask == lane::Ask::Little ? detail::Desk::Kind::Little : detail::Desk::Kind::Download,
+                                     *ask == lane::Ask::Bytes ? std::chrono::seconds(0) : kTurn);
+    if (!place) throw Refused(Trouble::Busy, "too many at once");
+
+    detail::Expected expected{.request = lane::newRequest(), .passage = std::make_shared<detail::Passage>(row->id)};
+    detail::json question{{"kind", lane::kPage}, {"request", expected.request}, {"session", through.token}, {"method", wanted.method},
+                          {"path", wanted.path}, {"range", detail::plain(wanted.range, 256)}, {"if_range", detail::plain(wanted.if_range, 256)},
+                          {"if_match", detail::plain(wanted.if_match, 256)}, {"if_none_match", detail::plain(wanted.if_none_match, 256)},
+                          {"visitor", detail::visitorJson(wanted.visitor)}};
+    if (!wanted.params.empty()) question["params"] = wanted.params;
+    if (!wanted.body.empty()) question["body"] = wanted.body;
+
+    std::shared_ptr<detail::Handover> handover;
+    // The visitor's connection is theirs again, whatever happens.
+    const struct Closed {
+        const std::shared_ptr<detail::Handover>& handover;
+        ~Closed() { if (handover) handover->close(); }
+    } closed{handover};
+    if (*ask == lane::Ask::Part) {
+        question["length"] = wanted.length;
+        if (!wanted.digest.empty()) question["digest"] = detail::plain(wanted.digest, 256);
+        handover = std::make_shared<detail::Handover>(row->id, wanted.length, wanted.upload);
+        detail::desk().offer(expected.request, handover);
+    } else if (wanted.method != "HEAD") {
+        detail::desk().expect(expected.request, expected.passage);
+    }
+    const auto reply = detail::send(row->id, lane::kFetch, std::move(question), handover ? kPart : std::chrono::duration_cast<std::chrono::milliseconds>(kSilence));
+    if (!reply) detail::away();
+    if (!reply->ok) detail::refusedBy(*reply);
+    try {
+        if (const auto lines = reply->data.find("json"); lines != reply->data.end()) return detail::linesFrom(*lines);
+    } catch (const std::exception& e) {
+        log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one ({})", row->id, e.what());
+        detail::away();
+    }
+    const auto head = reply->data.contains("head") ? lane::headFrom(reply->data.at("head")) : std::nullopt;
+    if (!head) {
+        log::Registry::http()->warn("[Proxy Mirror] Linked server {} gave an answer that isn't one", row->id);
+        detail::away();
+    }
+    PageAnswer out{.status = head->status, .bytes = Answer{.head = *head}};
+    if (wanted.method == "HEAD" || !head->delivers() || head->length == 0) return out;
+    if (!expected.passage->waitForHome(detail::Clock::now() + std::chrono::milliseconds(detail::patienceMs.load()), head->length)) detail::away();
+    out.bytes->body = std::make_shared<detail::PassageReader>(std::move(expected.passage), *head, std::move(place));
+    return out;
+}
+
+nlohmann::json list(const ws::Through& through, const std::string_view command, const std::string& path, const Visitor& visitor) {
+    PageAnswer answer;
+    try {
+        answer = page(through, {.method = "GET", .path = std::string(command.ends_with("metadata") ? detail::lane::kMetadata : detail::lane::kList),
+                                .params = {{"path", path}}, .visitor = visitor});
+        // A long one came like a file.
+        if (answer.bytes && answer.bytes->head.length <= detail::lane::kMaxAnswer && answer.bytes->body) {
+            std::vector<uint8_t> text(static_cast<std::size_t>(answer.bytes->head.length));
+            for (std::size_t have = 0; have < text.size();) have += answer.bytes->body->read(have, std::span(text).subspan(have));
+            answer.json.assign(text.begin(), text.end());
+        }
+    } catch (const Refused& e) {
+        if (e.why == Trouble::Unavailable) throw SessionOver(e.what());
+        if (e.why == Trouble::Busy) throw ops::Conflict("Too much at once. Try again in a moment.");
+        throw detail::unreachable();
+    } catch (const std::runtime_error&) {
+        throw detail::unreachable();
+    }
+    if (answer.status == 401) throw SessionOver("the linked server doesn't know this visitor any more");
+    auto data = bounded_json::tryParse(answer.json);
+    if (!data.is_object()) throw detail::unreachable();
+    if (answer.status == 200) return data;
+    const auto code = data.value("code", "");
+    if (code == "not_found") throw ops::NotFound("There is nothing here any more. Reload the page.");
+    if (code == "denied") throw ops::Denied("This link doesn't open that");
+    throw detail::unreachable();
 }
 
 bool isTarget(const std::string_view target) noexcept { return target.starts_with(detail::lane::kPrefix); }
@@ -543,16 +789,30 @@ bool isTarget(const std::string_view target) noexcept { return target.starts_wit
 http::model::preview::Response receive(const http::request& req, const peer::Principal& caller,
                                        const std::optional<uint64_t> contentLength, const Pull& pull) {
     using http::status;
-    if (req.method() != http::verb::put)
-        return detail::refusal(req, status::method_not_allowed, "method_not_allowed", "PUT only");
+    const bool upload = req.method() == http::verb::get;
+    if (req.method() != http::verb::put && !upload)
+        return detail::refusal(req, status::method_not_allowed, "method_not_allowed", "GET or PUT only");
     const auto request = detail::lane::parseTarget(std::string_view(req.target().data(), req.target().size()));
     const auto row = db::query::peer::Peers::byId(caller.peer_id);
     const bool allowed = row && !row->revoked() && !row->api_only && row->proxy.serving() && row->spki_sha256 == caller.spki_hex;
+    if (upload) {
+        auto handover = request && allowed ? detail::desk().claimUpload(*request, caller.peer_id) : nullptr;
+        if (!handover) return detail::refusal(req, status::not_found, "not_found", "Nobody is sending that");
+        http::model::preview::StreamResponse res;
+        res.version(req.version());
+        res.result(status::ok);
+        res.set(http::field::content_type, "application/octet-stream");
+        res.set(http::field::cache_control, "no-store");
+        res.length = handover->length();
+        res.set(http::field::content_length, std::to_string(res.length));
+        res.reader = std::make_shared<detail::HandoverReader>(std::move(handover));
+        return res;
+    }
     const auto passage = request && allowed && contentLength.value_or(0) > 0 ? detail::desk().claim(*request, caller.peer_id) : nullptr;
     if (!passage || !passage->arrive(*contentLength))
         return detail::refusal(req, status::not_found, "not_found", "Nobody is waiting for that");
     const auto taken = passage->pass(pull);
-    log::Registry::http()->debug("[Packages] Passed on {} of {} bytes from linked server {}", taken, *contentLength, caller.peer_id);
+    log::Registry::http()->debug("[Proxy Mirror] Passed on {} of {} bytes from linked server {}", taken, *contentLength, caller.peer_id);
     http::string_response res{status::ok, req.version()};
     res.set(http::field::content_type, "application/json");
     res.set(http::field::cache_control, "no-store");

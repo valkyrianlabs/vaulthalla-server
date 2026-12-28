@@ -13,11 +13,14 @@
 //   peer.proxy.offer {serves, allows, addresses}   both ways: what an admin of the sender said about the two switches, and
 //                                 its public addresses when it hands the other's links out. On every new link, and when it
 //                                 changes.
-//   peer.proxy.visit {step, token, …, visitor}   front -> home: what the package's page asks (package.public.*), for
+//   peer.proxy.visit {step, token, …, visitor}   front -> home: what a page asks first: open, a code, the code back
+//                                 (package.public.*; with kind "page" the share page's own three, share.session.*), for
 //                                 somebody who came to front.
-//   peer.proxy.fetch {request, method, token, …, visitor}   front -> home: a visitor wants the download. The answer is a
-//                                 Head. When bytes belong to it, home sends them on a connection of their own, which it
-//                                 dials: PUT /peer/proxy/<request> on front's device listener, the body and nothing else.
+//   peer.proxy.fetch {request, method, token, …, visitor}   front -> home: a visitor wants a download, or (kind "page",
+//                                 path, params, body) something the share page asks for. The answer is a Head, or {json} when
+//                                 it is a few lines. When bytes belong to it, home sends them on a connection of their own,
+//                                 which it dials: PUT /peer/proxy/<request> on front's device listener, the body and nothing
+//                                 else. What a visitor uploads comes the same way round: home asks for it with GET.
 //
 // Home dials because it may accept no connection at all. The request number is random, good for one body, and only from
 // the server it was given to while its visitor waits.
@@ -27,8 +30,9 @@ inline constexpr std::string_view kPrefix = "/peer/proxy/";
 inline constexpr std::string_view kOffer = "peer.proxy.offer";
 inline constexpr std::string_view kVisit = "peer.proxy.visit";
 inline constexpr std::string_view kFetch = "peer.proxy.fetch";
-// `kind` in both questions of front, for a share link that is just a download (#670) instead of a package.
-inline constexpr std::string_view kShareLink = "share_link";
+// `kind` in front's questions. Without one: a package.
+inline constexpr std::string_view kShareLink = "share_link";  // the bare address of a link that is just a download
+inline constexpr std::string_view kPage = "page";             // the share page: a session of a link's visitor
 
 // Home's one refusal to front whatever the reason: no such package, not one front may hand out, or switched off.
 inline constexpr std::string_view kUnavailable = "package_unavailable";
@@ -52,11 +56,30 @@ struct Head {
     uint64_t first{};          // where the body starts in it
     uint64_t length{};         // of the body
 
+    bool shown{false};         // the page shows it (a picture, a video) instead of saving it
+    uint32_t pages{};          // of the document a preview is from; 0: not said
+
     [[nodiscard]] bool delivers() const noexcept { return status == 200 || status == 206; }
 };
 [[nodiscard]] nlohmann::json toJson(const Head& head);
 // nullopt for anything home would not say.
 [[nodiscard]] std::optional<Head> headFrom(const nlohmann::json& j);
+
+// What the share page may ask home for, and nothing else: `path` as its own server has it, without its query.
+enum class Ask {
+    Bytes,    // a file, or a folder as a ZIP
+    Little,   // a list, thumbnails, a preview, what an upload has so far
+    Part,     // the bytes of an upload, from the visitor to home
+};
+inline constexpr std::string_view kList = "/list";          // what fs.list answers, on front only a command
+inline constexpr std::string_view kMetadata = "/metadata";  // and fs.metadata
+[[nodiscard]] std::optional<Ask> askOf(std::string_view method, std::string_view path);
+// The names of `params` that are passed on; never which vault or whose link, which the session says.
+[[nodiscard]] bool passesOn(std::string_view param);
+inline constexpr std::size_t kMaxAskBody = 256 * 1024;      // the JSON a page sends with it
+// An answer up to this long is in the frame itself; a longer one comes like a file.
+inline constexpr std::size_t kMaxInline = 256 * 1024;
+inline constexpr std::size_t kMaxAnswer = 32 * 1024 * 1024;  // and this is as long as a list may be
 
 // https://<host>[:<port>], lower case, nothing behind it. What an operator typed, with a trailing slash forgiven;
 // nullopt when it isn't one.

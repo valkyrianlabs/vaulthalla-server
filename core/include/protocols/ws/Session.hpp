@@ -66,6 +66,13 @@ struct PeerHooks {
     std::function<void()> onClose;
 };
 
+// The share page was opened with a link of a linked server (design/sharing/proxy-mirror.md). That server has the visitor's
+// share session, and `token` is what it is known by there; here is nothing but this.
+struct Through {
+    std::string server{};  // its node id
+    std::string token{};
+};
+
 class Session : public std::enable_shared_from_this<Session> {
 public:
     const std::string uuid{generateUUIDv4()};
@@ -133,6 +140,10 @@ public:
     void setAuthenticatedUser(const std::shared_ptr<rbac::identities::User>& u);
     void setPendingShareSession(std::string sessionId, std::string sessionToken);
     void setSharePrincipal(std::shared_ptr<vh::share::Principal> principal, std::string sessionToken);
+    // A share session that a linked server has: Share when `ready`, else waiting for a confirmed address (SharePending). It has
+    // no principal and no token of this server's, so nothing here answers it but what asks that server.
+    void setThrough(Through through, bool ready);
+    [[nodiscard]] std::shared_ptr<const Through> through() const;
     void clearShareSession();
     void setHandshakeRequest(const RequestType& req);
     // The server's connection-cap slot; released when the session closes (close() or destruction).
@@ -243,10 +254,11 @@ private:
     std::unique_ptr<auth::mfa::SessionState> mfa_;
     std::unique_ptr<auth::stepup::SessionState> stepUp_;
     std::atomic<SessionMode> mode_{SessionMode::Unauthenticated};
-    mutable std::mutex shareMutex_;  // guards the three below (see sharePrincipal())
+    mutable std::mutex shareMutex_;  // guards the four below (see sharePrincipal())
     std::shared_ptr<vh::share::Principal> sharePrincipal_{nullptr};
     std::string shareSessionId_;
     std::string shareSessionToken_;
+    std::shared_ptr<const Through> through_;
     bool shareHandshake_{false};
     std::shared_ptr<const ::vh::device::Peer> devicePeer_;
     std::shared_ptr<const ::vh::peer::Principal> peerPrincipal_;

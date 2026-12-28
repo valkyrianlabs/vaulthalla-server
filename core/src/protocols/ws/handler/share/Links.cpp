@@ -335,8 +335,7 @@ void rejectImmutableUpdateFields(const json& payload) {
     return out;
 }
 
-// Where the link is to open (`through`). A linked server passes on a download and nothing else, so a link that is more than that
-// stays here. Whether it is somewhere else now.
+// Where the link is to open (`through`). Whether it is somewhere else now.
 bool applyPlace(vh::share::Link& link, const json& payload, const std::shared_ptr<vh::rbac::identities::User>& user) {
     namespace through = vh::share::through;
     const auto was = vh::share::packages::placeOf(link);
@@ -349,8 +348,6 @@ bool applyPlace(vh::share::Link& link, const json& payload, const std::shared_pt
         link.front = place.server;
         link.address = place.address;
     }
-    if (link.front && link.link_type != vh::share::LinkType::Download)
-        throw ops::Invalid("Only a link that is just a download can open at a linked server. Let this one open at this server.");
     return wanted.has_value();
 }
 

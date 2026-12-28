@@ -404,8 +404,9 @@ void Handler::registerFileSystemHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("fs.dir.create", &handler::fs::Storage::mkdir);
     r->registerPayload("fs.dir.list", &handler::fs::Storage::listDir);
     r->registerPayload("fs.search", &handler::fs::Storage::search);
-    r->registerPayload("fs.metadata", &handler::fs::Storage::metadata);
-    r->registerPayload("fs.list", &handler::fs::Storage::list);
+    // Of a share page, too, and that may be a linked server's.
+    r->registerHandler("fs.metadata", handler::PeerProxy::listCommand("fs.metadata", &handler::fs::Storage::metadata));
+    r->registerHandler("fs.list", handler::PeerProxy::listCommand("fs.list", &handler::fs::Storage::list));
     r->registerPayload("fs.entry.delete", &handler::fs::Storage::remove);
     r->registerPayload("fs.entry.move", &handler::fs::Storage::move);
     r->registerPayload("fs.entry.rename", &handler::fs::Storage::rename);
@@ -712,9 +713,11 @@ void Handler::registerPackageHandlers(const std::shared_ptr<Router>& r) {
 }
 
 void Handler::registerShareSessionHandlers(const std::shared_ptr<Router>& r) {
-    r->registerPayload("share.session.open", &handler::share::Sessions::open);
-    r->registerPayload("share.email.challenge.start", &handler::share::Sessions::startEmailChallenge);
-    r->registerPayload("share.email.challenge.confirm", &handler::share::Sessions::confirmEmailChallenge);
+    r->registerHandler("share.session.open", handler::PeerProxy::enterCommand("share.session.open", &handler::share::Sessions::open));
+    r->registerHandler("share.email.challenge.start",
+                       handler::PeerProxy::enterCommand("share.email.challenge.start", &handler::share::Sessions::startEmailChallenge));
+    r->registerHandler("share.email.challenge.confirm",
+                       handler::PeerProxy::enterCommand("share.email.challenge.confirm", &handler::share::Sessions::confirmEmailChallenge));
 }
 
 void Handler::registerShareFilesystemHandlers(const std::shared_ptr<Router>& r) {

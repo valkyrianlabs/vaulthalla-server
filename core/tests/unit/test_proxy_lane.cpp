@@ -6,6 +6,8 @@
 #include <nlohmann/json.hpp>
 
 #include <set>
+#include <tuple>
+#include <vector>
 
 namespace vh::test_proxy_lane {
 
@@ -54,6 +56,24 @@ TEST(ProxyLane, NothingElseIsAnAnswer) {
     auto noText = received(whole());
     noText["filename"] = "\xff\xfe";
     EXPECT_FALSE(headFrom(noText));
+}
+
+TEST(ProxyLane, ASharePageMayAskForThisAndNothingElse) {
+    const std::vector<std::tuple<std::string, std::string, Ask>> known{
+        {"GET", "/download", Ask::Bytes}, {"HEAD", "/download/content", Ask::Bytes}, {"GET", "/preview/derived", Ask::Bytes},
+        {"GET", "/preview", Ask::Little}, {"POST", "/preview/batch", Ask::Little}, {"GET", "/list", Ask::Little}, {"GET", "/metadata", Ask::Little},
+        {"POST", "/upload/sessions", Ask::Little}, {"GET", "/upload/sessions/u-1", Ask::Little}, {"DELETE", "/upload/sessions/u-1", Ask::Little},
+        {"POST", "/upload/sessions/u-1/finish", Ask::Little}, {"PUT", "/upload/sessions/u-1/files/f_1", Ask::Part}};
+    for (const auto& [method, path, ask] : known) EXPECT_EQ(askOf(method, path), ask) << method << ' ' << path;
+    const std::vector<std::pair<std::string, std::string>> none{
+        {"GET", ""}, {"GET", "/"}, {"GET", "/download/"}, {"GET", "/download/link"}, {"GET", "/download/package"}, {"GET", "/download/conflict"},
+        {"POST", "/download"}, {"GET", "/download?share=0"}, {"PUT", "/upload/text"}, {"PUT", "/upload/content"}, {"POST", "/upload"}, {"HEAD", "/preview"},
+        {"GET", "/upload/sessions"}, {"PUT", "/upload/sessions/u/files"}, {"PUT", "/upload/sessions/u/files/f/x"}, {"PUT", "/upload/sessions/../files/f?x"},
+        {"PUT", "/upload/sessions//files/f"}, {"PUT", "/upload/sessions/u%2F/files/f"}, {"GET", "/upload/sessionsx"}, {"GET", "/mcp"}, {"GET", "/health"},
+        {"TRACE", "/list"}, {"get", "/list"}};
+    for (const auto& [method, path] : none) EXPECT_FALSE(askOf(method, path)) << method << ' ' << path;
+    for (const std::string name : {"entry", "path", "size", "page", "offset"}) EXPECT_TRUE(passesOn(name)) << name;
+    for (const std::string name : {"", "share", "vault", "vault_id", "t", "via", "token", "Path"}) EXPECT_FALSE(passesOn(name)) << name;
 }
 
 TEST(ProxyLane, ARequestNumberIsRandomAndHasOneSpelling) {

@@ -143,6 +143,9 @@ Response Router::route(request&& req) {
     if (const auto& handler = routeOverride()) return handler(std::move(req));
     const std::string_view target(req.target().data(), req.target().size());
 
+    // A share page that was opened with a linked server's link: nothing of it is answered here.
+    if (const auto through = access::throughOf(req)) return handler::throughPage(req, *through);
+
     // Resumable uploads (/upload/sessions) before the legacy session lane, whose /upload/<id> routes it would shadow.
     if (upload::resumable::isRoute(target)) return upload::resumable::handle(std::move(req));
     if (target.starts_with("/upload/text")) return handler::saveText(std::move(req));

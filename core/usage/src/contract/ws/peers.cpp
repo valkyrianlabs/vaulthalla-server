@@ -518,10 +518,6 @@ std::vector<WsCommandUsage> peerCommands() {
         return object("visitor", "", {str("address"), str("user_agent")}).gen(gen::constant("{\"address\":\"203.0.113.7\",\"user_agent\":\"\"}"))
             .desc("Who came to the sender, in its words: for limits and the audit trail.");
     };
-    const auto pcPackageKind = [] {
-        return str("kind").opt().oneOf({"share_link"}).desc("What the token opens: a share link that is just a download, absent: a "
-                                                            "package.");
-    };
     out.push_back({
         .command = "peer.proxy.offer",
         .description = "What an admin of the sender said about the Proxy Mirror with the receiver. Said on every new link to a server whose "
@@ -537,14 +533,18 @@ std::vector<WsCommandUsage> peerCommands() {
 
     out.push_back({
         .command = "peer.proxy.visit",
-        .description = "What the page of a package of the receiver asks, for a visitor of the sender: package.public.<step> with the "
-                       "visitor named. Answered only where a super admin of the receiver let the sender hand out its packages, "
-                       "and for packages given to it; anything else is package_unavailable.",
+        .description = "What the page of a package or a share link of the receiver asks first, for a visitor of the sender: "
+                       "package.public.<step>, or share.session.open and share.email.challenge.*, with the visitor named. Answered only "
+                       "where a super admin of the receiver let the sender hand out its links, and for links given to it; anything "
+                       "else is package_unavailable.",
         .auth = "peer",
         .payload = {str("step").oneOf({"open", "code", "confirm"}).gen(gen::constant("open")),
                     str("token").gen(gen::ref("package", {"public_token"})), str("session_token").opt(), str("email").opt(),
-                    str("challenge_id").opt(), str("code").opt(), pcPackageKind(), pcVisitor()},
-        .response = {str("status").oneOf({"ready", "email_required"}).opt(), str("challenge_id").opt(), str("session_token").opt(),
+                    str("challenge_id").opt(), str("code").opt(), str("session_id").opt(),
+                    str("kind").opt().oneOf({"page"}).desc("page: a share link. Absent: a package."), pcVisitor()},
+        .response = {str("status").oneOf({"ready", "email_required", "challenge_created"}).opt(), str("challenge_id").opt(),
+                     str("session_token").opt(), str("session_id").opt(), boolean("verified").opt(),
+                     object("share", "").opt().desc("SharePublicLink."),
                      object("package", "").opt().desc("PackageForRecipient without its download_path."),
                      str("download_token").opt().desc("What the download is asked for with: the token or session_token of the request.")},
         .refusal_codes = {"invalid", "conflict", "proxy_busy", "package_code_refused", "package_unavailable", "share_email_unavailable"},
@@ -553,20 +553,33 @@ std::vector<WsCommandUsage> peerCommands() {
 
     out.push_back({
         .command = "peer.proxy.fetch",
-        .description = "A visitor of the sender wants the download of a package of the receiver. The answer says what they get. When "
-                       "bytes belong to it, the receiver sends exactly those as PUT /peer/proxy/<request> on the sender's "
-                       "device listener, over a connection it opens, and lets it break where it can't go on.",
+        .description = "A visitor of the sender wants a download of the receiver's, or something the share page asks for (kind page: path is "
+                       "one of its own HTTP lanes, or /list and /metadata for fs.list and fs.metadata). The answer says what they get. "
+                       "When bytes belong to it, the receiver sends exactly those as PUT /peer/proxy/<request> on the sender's "
+                       "device listener, over a connection it opens, and lets it break where it can't go on. What a visitor uploads "
+                       "it gets there with GET, before it answers.",
         .auth = "peer",
         .payload = {str("request").gen(gen::constant("00112233445566778899aabbccddeeff")).desc("32 hex digits, random, for one body."),
-                    str("method").oneOf({"GET", "HEAD"}).gen(gen::constant("HEAD")), str("token").gen(gen::ref("package", {"public_token"})),
-                    str("range").opt(), str("if_range").opt(), str("if_match").opt(), str("if_none_match").opt(), pcPackageKind(),
-                    pcVisitor()},
+                    str("method").oneOf({"GET", "HEAD", "POST", "PUT", "DELETE"}).gen(gen::constant("HEAD")),
+                    str("kind").opt().oneOf({"share_link", "page"}).desc("share_link: the address of a link that is just a download. "
+                                                                         "Absent: a package."),
+                    str("token").opt().gen(gen::ref("package", {"public_token"})).desc("Without kind page."),
+                    str("session").opt().desc("kind page: the visitor's share session."), str("path").opt(),
+                    object("params", "").opt().desc("Of the query, as strings: entry, path, size, page, kind, variant, disposition, offset."),
+                    str("body").opt().desc("JSON, at most 256 KiB."),
+                    uinteger("length").opt().desc("Of the part of an upload."), str("digest").opt().desc("Its Content-Digest."),
+                    str("range").opt(), str("if_range").opt(), str("if_match").opt(), str("if_none_match").opt(), pcVisitor()},
         .response = {object("head", "",
                             {uinteger("status").desc("200, 206, 303 (a share link whose page asks for an address first), 304, 404, 409 (archived), 412, 416, 429 or 503."),
                              str("filename").opt(), str("content_type").opt(), str("etag").opt(),
-                             uinteger("size").opt().desc("Of the whole download."), uinteger("first").opt(), uinteger("length").opt()})},
+                             uinteger("size").opt().desc("Of the whole download."), uinteger("first").opt(), uinteger("length").opt(),
+                             boolean("shown").opt().desc("The page shows it instead of saving it."), uinteger("pages").opt()})
+                         .opt(),
+                     object("json", "", {uinteger("status"), str("body"), str("retry_after").opt(), str("etag").opt()})
+                         .opt()
+                         .desc("Instead of head: an answer of a few lines.")},
         .refusal_codes = {"invalid", "proxy_busy", "package_unavailable"},
-        .client_timeout = std::chrono::minutes(10),
+        .client_timeout = std::chrono::hours(6),
     });
 
     out.push_back({

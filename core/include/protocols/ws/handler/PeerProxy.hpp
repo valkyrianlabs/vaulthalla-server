@@ -33,6 +33,10 @@ struct PeerProxy {
 
     // package.public.<step> for a package that is at a linked server when the payload names one (`via`), else `here`.
     [[nodiscard]] static Router::Handler visitorCommand(const std::string& command, Router::RawPayloadHandler here);
+    // The same for the share page's share.session.open and share.email.challenge.*: the session is the visitor's from then on.
+    [[nodiscard]] static Router::Handler enterCommand(const std::string& command, Router::RawPayloadHandler here);
+    // fs.list and fs.metadata: of a visitor who is in at a linked server, else `here`.
+    [[nodiscard]] static Router::Handler listCommand(const std::string& command, Router::RawPayloadHandler here);
 };
 
 }

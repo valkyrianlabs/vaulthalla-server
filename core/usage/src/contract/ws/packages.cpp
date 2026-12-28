@@ -30,11 +30,6 @@ WsField packageVia() {
     return str("via").opt().desc("The node id behind the token, when the package is at a linked server: this one asks it.");
 }
 
-WsField packageKind() {
-    return str("kind").opt().nullable().oneOf({"share_link"}).desc(
-        "What the token opens: a share link that is just a download, shown as a package of one thing. Absent: a package.");
-}
-
 // What create and update share. update: absent leaves a field as it is.
 std::vector<WsField> packageFields(const bool creating) {
     auto name = str("name").desc("Its title for the recipient, and the name of the download. 1 to 160 characters.");
@@ -222,7 +217,7 @@ std::vector<WsCommandUsage> packageCommands() {
                        "package_unavailable. Rate limited per client address and token: 30 per 5 minutes.",
         .auth = "public",
         .payload = {packageToken(),
-                    str("session_token").opt().desc("Of somebody who confirmed their address in this browser before."), packageVia(), packageKind()},
+                    str("session_token").opt().desc("Of somebody who confirmed their address in this browser before."), packageVia()},
         .response = packageOpened(),
         .refusal_codes = {"invalid", "conflict", "package_unavailable", "proxy_away"},
         .client_timeout = kDefaultTimeout,
@@ -233,7 +228,7 @@ std::vector<WsCommandUsage> packageCommands() {
                        "address; only then is a code sent, by this server's own email. Rate limited per client address and "
                        "token: 5 per 15 minutes.",
         .auth = "public",
-        .payload = {packageToken(), str("email").gen(gen::email()), packageVia(), packageKind()},
+        .payload = {packageToken(), str("email").gen(gen::email()), packageVia()},
         .response = {str("challenge_id"), str("session_token").desc("Good for the package once the code is confirmed.")},
         .refusal_codes = {"invalid", "conflict", "package_unavailable", "proxy_away", "share_email_unavailable"},
         .client_timeout = std::chrono::seconds(30),
@@ -244,7 +239,7 @@ std::vector<WsCommandUsage> packageCommands() {
                        "was last used. Rate limited per client address and token: 8 per 15 minutes.",
         .auth = "public",
         .payload = {packageToken(), packageSessionToken(), str("challenge_id").gen(gen::ref("package_challenge", {"id"}, "own")),
-                    str("code").gen(gen::pattern("{9}{9}{9}{9}{9}{9}")).desc("The six digits from the email."), packageVia(), packageKind()},
+                    str("code").gen(gen::pattern("{9}{9}{9}{9}{9}{9}")).desc("The six digits from the email."), packageVia()},
         .response = packageOpened(),
         .refusal_codes = {"invalid", "conflict", "package_code_refused", "package_unavailable", "proxy_away"},
         .client_timeout = kDefaultTimeout,

@@ -50,6 +50,10 @@ void answerLater(Threads& threads, const std::string_view command, json&& msg, c
                 answered = true;
                 model::Response::SUCCESS(std::string(command), json(request), std::move(data))(session);
             });
+        } catch (const protocols::proxy::front::SessionOver&) {
+            // As a visitor of this server is told: the page opens the link again.
+            session->clearShareSession();
+            model::Response::UNAUTHORIZED(std::string(command), json(request))(session);
         } catch (...) {
             if (answered) throw;
             core::respondWithCurrentError(std::string(command), json(request), session);
@@ -129,6 +133,39 @@ void PeerProxy::checkAddress(nlohmann::json&& msg, const std::shared_ptr<Session
 nlohmann::json PeerProxy::suggestAddresses(const std::shared_ptr<Session>& session) {
     if (!session || !session->user || !session->user->isSuperAdmin()) throw ops::Denied("Only a super admin adds public addresses");
     return {{"addresses", share::address::suggestions()}};
+}
+
+Router::Handler PeerProxy::enterCommand(const std::string& command, Router::RawPayloadHandler here) {
+    return [command, here = core::makePayloadHandler(command, std::move(here))](nlohmann::json&& msg,
+                                                                               const std::shared_ptr<Session>& session) mutable {
+        const auto& payload = envelope::payloadOf(msg);
+        const auto via = payload.find("via");
+        if (via == payload.end() || via->is_null()) return here(std::move(msg), session);
+        if (!via->is_string())
+            return model::Response(std::string(command), std::move(msg), model::Status::ERROR, {{"code", "invalid"}},
+                                   "via must be a string")(session);
+        const std::string step = command == "share.session.open" ? "open" : command.ends_with(".start") ? "code" : "confirm";
+        pp::answerLater(pp::forVisitors, command, std::move(msg), session,
+                        [server = via->get<std::string>(), step, session](const nlohmann::json& asked, const pp::Answer& answer) {
+                            answer(protocols::proxy::front::enter(server, step, asked, session));
+                        });
+    };
+}
+
+Router::Handler PeerProxy::listCommand(const std::string& command, Router::RawPayloadHandler here) {
+    return [command, here = core::makePayloadHandler(command, std::move(here))](nlohmann::json&& msg,
+                                                                               const std::shared_ptr<Session>& session) mutable {
+        const auto through = session->through();
+        if (!through || !session->isShareMode()) return here(std::move(msg), session);
+        const protocols::proxy::front::Visitor visitor{.address = session->recordedClientAddress(), .user_agent = session->userAgent};
+        pp::answerLater(pp::forVisitors, command, std::move(msg), session,
+                        [through, command, visitor](const nlohmann::json& asked, const pp::Answer& answer) {
+                            const auto path = asked.find("path");
+                            if (path != asked.end() && (!path->is_string() || path->get_ref<const std::string&>().size() > 8192))
+                                throw ops::Invalid("path is not valid");
+                            answer(protocols::proxy::front::list(*through, command, path == asked.end() ? "/" : path->get<std::string>(), visitor));
+                        });
+    };
 }
 
 Router::Handler PeerProxy::visitorCommand(const std::string& command, Router::RawPayloadHandler here) {

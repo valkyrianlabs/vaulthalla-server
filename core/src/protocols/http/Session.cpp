@@ -8,6 +8,8 @@
 #include "log/Registry.hpp"
 #include "protocols/http/Router.hpp"
 #include "protocols/http/Access.hpp"
+#include "protocols/http/handler/Common.hpp"
+#include "protocols/http/handler/Handlers.hpp"
 #include "protocols/http/upload/Content.hpp"
 #include "protocols/http/upload/Coordinator.hpp"
 #include "protocols/device/PeerObject.hpp"
@@ -894,7 +896,7 @@ std::function<std::size_t(std::span<char>)> Session::pullBody(HeaderParser& pars
 }
 
 // PUT /peer/proxy/<request> (protocols/proxy/Front.hpp): the bytes go from this connection to a visitor's as they
-// come. One request per connection.
+// come. GET: from a visitor's to this one.
 bool Session::handle_peer_proxy(HeaderParser& parser) {
     auto req = make_request_from_parser(parser);
     const auto contentLength = parser.chunked() || !parser.content_length()
@@ -903,11 +905,13 @@ bool Session::handle_peer_proxy(HeaderParser& parser) {
     try {
         auto response = protocols::proxy::front::receive(req, *device_->connection.linked, contentLength,
                                                              pullBody(parser, req, protocols::proxy::front::kSilence));
-        std::visit([](auto& res) { res.keep_alive(false); }, response);
-        (void)write_response(std::move(response));
+        // The next one may use the connection when nothing of this one is left in it.
+        const bool keep = parser.is_done() && std::visit([](const auto& res) { return res.result() == status::ok; }, response);
+        std::visit([keep](auto& res) { res.keep_alive(keep); }, response);
+        return write_response(std::move(response)) && keep;
     } catch (const std::exception& e) {
         // The visitor's download has failed by now too: that is how it is told.
-        log::Registry::http()->debug("[Session] A package's body from linked server {} ended early: {}",
+        log::Registry::http()->debug("[Session] A body from linked server {} ended early: {}",
                                      device_->connection.linked->peer_id, e.what());
     }
     return false;
@@ -991,6 +995,28 @@ bool Session::handle_resumable_part(
     const auto contentLength = parser.chunked() || !parser.content_length()
                                    ? std::optional<uint64_t>{}
                                    : std::make_optional(static_cast<uint64_t>(*parser.content_length()));
+    if (const auto through = access::throughOf(req)) {
+        if (!contentLength) {
+            (void)write_response(handler::jsonError(req, status::length_required, "length_required", "Content-Length is required"));
+            return false;
+        }
+        // Read on the thread that hands it on, while this one waits for the answer.
+        const auto pull = pullBody(parser, req);
+        auto response = handler::throughPage(req, *through, *contentLength, [&pull](const std::span<char> out) { return pull(out); });
+        // An answer before the end of it, because the other server is away for instance: nginx, in the middle of sending the rest, would
+        // take a closed connection for a failure of its own and never look at the answer. A part is some MiB.
+        try {
+            std::vector<char> rest(kReadBufferBytes);
+            const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+            while (!parser.is_done() && !stopping() && std::chrono::steady_clock::now() < until && pull(rest) > 0) {}
+        } catch (const std::exception& e) {
+            log::Registry::http()->debug("[Session] The rest of a refused part didn't come: {}", e.what());
+            return false;
+        }
+        const bool keep = keepAlive && parser.is_done();
+        std::visit([keep](auto& res) { res.keep_alive(keep); }, response);
+        return write_response(std::move(response)) && keep;
+    }
     auto begun = upload::resumable::beginPart(req, contentLength);
     const auto closeWith = [&](model::preview::Response response) {
         std::visit([](auto& res) { res.keep_alive(false); }, response);

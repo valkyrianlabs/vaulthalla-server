@@ -13,6 +13,7 @@
 #include "peer/ProxyLane.hpp"
 #include "peer/Peer.hpp"
 #include "protocols/device/Endpoints.hpp"
+#include "protocols/http/handler/Handlers.hpp"
 #include "protocols/proxy/Front.hpp"
 #include "protocols/proxy/Home.hpp"
 #include "protocols/shell/Router.hpp"
@@ -20,6 +21,7 @@
 #include "protocols/ws/core/Refusal.hpp"
 #include "protocols/ws/handler/PeerProxy.hpp"
 #include "protocols/ws/handler/share/Links.hpp"
+#include "protocols/ws/handler/share/Sessions.hpp"
 #include "share/Address.hpp"
 #include "share/Link.hpp"
 #include "share/Through.hpp"
@@ -132,8 +134,9 @@ protected:
         front::setRequestForTesting([this](const uint32_t peerId, const std::string& command, json payload, std::chrono::milliseconds) {
             return toHome(peerId, command, std::move(payload));
         });
-        home::setSendForTesting([this](const peer::Record& to, const peer::object::RawRequest& request, const peer::object::FetchOptions& options) {
-            return toFront(to, request, options);
+        home::setSendForTesting([this](const peer::Record& to, const peer::object::RawRequest& request, const peer::object::FetchOptions& options,
+                                       const peer::object::HeaderSink& onHeader, const peer::object::BodySink& onBody) {
+            return request.method == "GET" ? fromFront(to, request, onHeader, onBody) : toFront(to, request, options);
         });
     }
     void TearDown() override {
@@ -158,7 +161,7 @@ protected:
         if (away) return std::nullopt;
         auto promise = std::make_shared<std::promise<front::Reply>>();
         auto answer = promise->get_future();
-        std::scoped_lock lock(mutex);
+        std::unique_lock lock(mutex);
         senders.emplace_back([this, promise, command, payload = std::move(payload)] {
             bool answered = false;
             const auto reply = [&](json data) {
@@ -172,6 +175,7 @@ protected:
                 if (!answered) promise->set_value({.ok = false, .data = {}, .code = protocols::ws::core::describeCurrentError().data.value("code", "")});
             }
         });
+        lock.unlock();
         return answer.get();
     }
 
@@ -201,6 +205,32 @@ protected:
         } catch (const std::exception& e) {
             return {.status = peer::object::FetchStatus::Interrupted, .error = e.what()};
         }
+    }
+    // And the other way: what a visitor uploads, as front's device listener gives it out.
+    [[nodiscard]] peer::object::FetchResult fromFront(const peer::Record& to, const peer::object::RawRequest& request,
+                                                      const peer::object::HeaderSink& onHeader, const peer::object::BodySink& onBody) {
+        EXPECT_EQ(to.id, frontRow.id);
+        ++connections;
+        request_ = request.target;
+        auto response = front::receive({verb::get, request.target, 11}, homeCaller, std::nullopt, {});
+        const auto code = std::visit([](const auto& res) { return static_cast<unsigned>(res.result_int()); }, response);
+        auto* stream = std::get_if<model::preview::StreamResponse>(&response);
+        if (!onHeader({.status = code, .contentLength = stream ? std::optional(stream->length) : std::nullopt}) || !stream)
+            return {.status = peer::object::FetchStatus::Interrupted, .http_status = code};
+        std::array<uint8_t, 64 * 1024> buffer{};
+        uint64_t got = 0;
+        try {
+            while (got < stream->length) {
+                if (got >= breakAfter) throw std::runtime_error("the connection broke");
+                const auto n = stream->reader->read(got, buffer);
+                if (n == 0) throw std::runtime_error("the visitor left");
+                if (!onBody(std::span(buffer).first(n))) throw std::runtime_error("not wanted");
+                got += n;
+            }
+        } catch (const std::exception& e) {
+            return {.status = peer::object::FetchStatus::Interrupted, .http_status = 200, .error = e.what()};
+        }
+        return {.status = peer::object::FetchStatus::Complete, .http_status = 200};
     }
     std::string request_;
 
@@ -1111,6 +1141,52 @@ protected:
     [[nodiscard]] static std::string location(const std::string& target) {
         return std::visit([](const auto& res) { return std::string(res[field::location]); }, get(target));
     }
+
+    // A visitor of front with the share page open: `socket` is what their cookie leads to.
+    struct Browser {
+        std::shared_ptr<protocols::ws::Session> socket;
+        json last{};
+        std::string token{};
+    };
+    [[nodiscard]] Browser browser(const std::string& token, const std::string& address = "203.0.113.7") const {
+        Browser out{.socket = sessionOf(nullptr), .token = token};
+        out.socket->ipAddress = address;
+        return out;
+    }
+    [[nodiscard]] json enter(const Browser& visitor, const std::string& step, json payload) const {
+        payload["public_token"] = visitor.token;
+        const auto answer = front::enter(homeRow.node_id, step, payload, visitor.socket);
+        const auto command = step == "open" ? "share.session.open" : step == "code" ? "share.email.challenge.start" : "share.email.challenge.confirm";
+        EXPECT_EQ(problemsOf(command, answer), "");
+        return answer;
+    }
+    [[nodiscard]] Browser opened(const std::string& token) const {
+        auto out = browser(token);
+        out.last = enter(out, "open", json::object());
+        EXPECT_EQ(out.last["status"], "ready");
+        Router::setPreviewSessionResolverForTesting([socket = out.socket](const request&) { return socket; });
+        return out;
+    }
+    [[nodiscard]] static json list(const Browser& visitor, const std::string& path, const std::string& command = "fs.list") {
+        const auto through = visitor.socket->through();
+        if (!through) throw std::runtime_error("not in");
+        return front::list(*through, command, path, {.address = "203.0.113.7", .user_agent = "package-test"});
+    }
+    [[nodiscard]] static std::set<std::string> namesIn(const json& listing) {
+        std::set<std::string> out;
+        for (const auto& file : listing["files"]) out.insert(file["name"]);
+        return out;
+    }
+    [[nodiscard]] static json browse(const json& more = json::object()) {
+        json out{{"link_type", "access"}, {"public_role_assignment", {{"vault_role_name", "share_browse_download"}}}};
+        out.update(more);
+        return out;
+    }
+    void TearDown() override {
+        Router::resetPreviewSessionResolverForTesting();
+        runtime::Deps::releaseSessions();
+        ProxyMirrorTest::TearDown();
+    }
 };
 
 TEST_F(ProxyMirrorLinksTest, ADownloadOpensAtTheLinkedServer) {
@@ -1211,7 +1287,8 @@ TEST_F(ProxyMirrorLinksTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
     config::Registry::set(withEmail);
     const auto outbox = std::make_shared<Outbox>();
     const auto manager = [&] { return std::make_shared<share::Manager>(share::ManagerOptions{.challenge_code_sender = outbox}); };
-    Visitor::setManagerFactoryForTesting(manager);
+    using Sessions = protocols::ws::handler::share::Sessions;
+    Sessions::setManagerFactoryForTesting(manager);
     Links::setManagerFactoryForTesting(manager);
     const auto made = make("/films/a.mkv", {{"access_mode", "email_validated"},
                                             {"recipient_role_assignments", {{{"email", "oma@example.com"}, {"role_assignment", {{"vault_role_name", "share_download_only"}}}}}}});
@@ -1223,24 +1300,27 @@ TEST_F(ProxyMirrorLinksTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
     const auto direct = "/download/link?via=" + homeRow.node_id + "&t=";
     EXPECT_EQ(std::visit([](const auto& res) { return res.result(); }, get(direct + token)), status::see_other);
     EXPECT_EQ(location(direct + token), "/share#" + token + "." + homeRow.node_id);
-    json question{{"token", token}, {"kind", "share_link"}};
-    EXPECT_EQ(page("open", question), (json{{"status", "email_required"}}));
-    question["email"] = "oma@example.com";
-    const auto challenge = page("code", question);
+    const auto oma = browser(token);
+    Router::setPreviewSessionResolverForTesting([socket = oma.socket](const request&) { return socket; });
+    const auto closed = enter(oma, "open", json::object());
+    EXPECT_EQ(closed["status"], "email_required");
+    EXPECT_EQ(closed["share"].value("root_path", ""), "/") << "nothing of it before the address is confirmed";
+    EXPECT_FALSE(oma.socket->isShareMode());
+    EXPECT_EQ(refusal([&] { (void)enter(oma, "code", {{"email", "eve@example.com"}}); }), "") << "it doesn't say who is on the list";
+    EXPECT_TRUE(outbox->sent.empty());
+    const auto challenge = enter(oma, "code", {{"email", "oma@example.com"}, {"session_token", closed["session_token"]}});
     ASSERT_EQ(outbox->sent.size(), 1u);
-    auto answer = question;
-    answer.erase("email");
-    answer.update(challenge);
+    json answer{{"session_token", challenge["session_token"]}, {"session_id", challenge["session_id"]},
+                {"challenge_id", challenge["challenge_id"]}, {"code", "000000"}};
+    if (outbox->sent[0].code == "000000") answer["code"] = "000001";
+    EXPECT_EQ(refusal([&] { (void)enter(oma, "confirm", answer); }), "package_code_refused");
+    EXPECT_FALSE(oma.socket->isShareMode());
+    EXPECT_EQ(download("/download?share=1&path=/").first, status::unauthorized);
     answer["code"] = outbox->sent[0].code;
-    const auto opened = page("confirm", answer);
-    EXPECT_EQ(problemsOf("package.public.confirm", opened), "");
-    EXPECT_EQ(opened["status"], "ready");
-    EXPECT_EQ(opened["package"]["name"], "a.mkv");
-    EXPECT_EQ(opened["package"]["filename"], "a.mkv");
-    EXPECT_EQ(opened["package"]["files"], 1);
-    const std::string session = challenge["session_token"];
-    EXPECT_EQ(opened["package"]["download_path"], "/download/link?via=" + homeRow.node_id + "&t=" + session);
-    EXPECT_EQ(download(opened["package"]["download_path"], {{field::range, "bytes=6-"}}).second, "film");
+    EXPECT_EQ(enter(oma, "confirm", answer), (json{{"status", "ready"}, {"verified", true}, {"session_id", challenge["session_id"]}}));
+    EXPECT_TRUE(oma.socket->isShareMode());
+    const std::string session = challenge["session_token"], file = "/download/link?via=" + homeRow.node_id + "&t=" + session;
+    EXPECT_EQ(download(file, {{field::range, "bytes=6-"}}).second, "film");
     // The record is here, where the vault is: who it was, and that it wasn't all of it.
     const std::string id = made["share"]["id"];
     const auto record = [&](const share::Transfer::State wanted) {
@@ -1256,9 +1336,9 @@ TEST_F(ProxyMirrorLinksTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
     EXPECT_EQ(part.email, "oma@example.com");
     EXPECT_EQ(part.name, "a.mkv");
     EXPECT_NE(part.state, share::Transfer::State::Complete);
-    EXPECT_EQ(download(opened["package"]["download_path"]).second, "first film");
+    EXPECT_EQ(download(file).second, "first film");
     EXPECT_EQ(record(share::Transfer::State::Complete).state, share::Transfer::State::Complete);
-    EXPECT_EQ(page("open", {{"token", token}, {"session_token", session}, {"kind", "share_link"}})["status"], "ready");
+    EXPECT_EQ(enter(browser(token), "open", {{"session_token", session}})["status"], "ready") << "in the same browser, another day";
 
     // Taken back from that server, nobody's confirmed address opens it there. The answer says who the new link is for, as the
     // list does.
@@ -1267,23 +1347,214 @@ TEST_F(ProxyMirrorLinksTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
     ASSERT_TRUE(back["share"].contains("recipients")) << back["share"].dump();
     EXPECT_EQ(back["share"]["recipients"], listed["recipients"]);
     EXPECT_NE(back["share"].dump().find("oma@example.com"), std::string::npos);
-    EXPECT_EQ(download(opened["package"]["download_path"]).first, status::not_found);
+    EXPECT_EQ(download(file).first, status::not_found);
+    EXPECT_EQ(refusal([&] { (void)enter(browser(token), "open", {{"session_token", session}}); }), "package_unavailable");
+    Sessions::resetManagerFactoryForTesting();
 }
 
-TEST_F(ProxyMirrorLinksTest, NothingButADownloadGoesThatWay) {
+// What the share page of front shows of a folder at home, and what comes with it.
+TEST_F(ProxyMirrorLinksTest, AFolderIsBrowsedThroughTheLinkedServer) {
+    const auto made = make("/films", browse());
+    EXPECT_EQ(made["url_path"], "/share#" + made["public_token"].get<std::string>() + "." + homeRow.node_id);
+    const auto visitor = opened(made["public_token"]);
+    EXPECT_EQ(visitor.last["share"]["link_type"], "access");
+    EXPECT_EQ(visitor.last["share"]["id"], made["share"]["id"]);
+    EXPECT_FALSE(visitor.last["share"].contains("vault_id"));
+
+    const auto top = list(visitor, "/");
+    EXPECT_EQ(namesIn(top), (std::set<std::string>{"a.mkv", "extras"}));
+    EXPECT_EQ(namesIn(list(visitor, "/extras")), (std::set<std::string>{"b.mkv"}));
+    EXPECT_EQ(top.dump().find("private"), std::string::npos);
+    EXPECT_EQ(list(visitor, "/a.mkv", "fs.metadata")["entry"]["name"], "a.mkv");
+    EXPECT_EQ(refusal([&] { (void)list(visitor, "/none"); }), "not_found");
+    for (const std::string outside : {"/../private.txt", "../other/notes.txt", "/extras/../../other/notes.txt"}) {
+        EXPECT_NE(refusal([&] { (void)list(visitor, outside, "fs.metadata"); }), "") << outside;
+        EXPECT_NE(download("/download?share=1&path=" + outside).first, status::ok) << outside;
+    }
+
+    // The same bytes and the same header as at home, whether it is saved or shown.
+    EXPECT_EQ(download("/download?share=1&path=/extras/b.mkv"), (std::pair{status::ok, std::string("an extra")}));
+    EXPECT_EQ(download("/download?share=1&path=/a.mkv", {{field::range, "bytes=6-"}}), (std::pair{status::partial_content, std::string("film")}));
+    const auto shown = get("/download/content?share=1&path=/a.mkv&disposition=inline");
+    const auto header = [](const model::preview::Response& response, const field name) {
+        return std::visit([&](const auto& res) { return std::string(res[name]); }, response);
+    };
+    EXPECT_TRUE(header(shown, field::content_disposition).starts_with("inline"));
+    EXPECT_TRUE(header(get("/download?share=1&path=/a.mkv"), field::content_disposition).starts_with("attachment"));
+    EXPECT_FALSE(header(shown, field::etag).empty());
+    EXPECT_TRUE(download("/download?share=1&path=/").second.starts_with("PK"));
+    // A list that is longer than a frame of the link should be comes like a file.
+    for (int i = 0; i < 420; ++i) write("/films/extras/" + std::string(220, 'n') + std::to_string(i) + ".mkv", "x");
+    const auto before = connections.load();
+    EXPECT_EQ(namesIn(list(visitor, "/extras")).size(), 421u);
+    EXPECT_EQ(connections, before + 1);
+    // It is on record at home, as any visitor's.
+    waitFor([&] { return !share::transfers::Tracker::instance()->ofLink(made["share"]["id"], 10).empty(); }, "home has a record");
+
+    // Asked for as a page, not as somebody signed in at front, and only what a share page has.
+    for (const std::string other : {"/preview?share=0&path=/a.mkv", "/download?path=/a.mkv"}) EXPECT_NE(download(other).first, status::ok) << other;
+    const auto through = *visitor.socket->through();
+    for (const auto& [method, path] : std::vector<std::pair<std::string, std::string>>{{"GET", "/download/conflict"}, {"POST", "/upload/text"}, {"GET", "/download/package"}})
+        EXPECT_THROW((void)front::page(through, {.method = method, .path = path, .visitor = {.address = "203.0.113.7"}}), front::Refused) << path;
+    const auto raw = [&](json more) {
+        json question{{"kind", "page"}, {"request", lane::newRequest()}, {"session", through.token}, {"method", "GET"}, {"path", lane::kList},
+                      {"visitor", {{"address", "203.0.113.7"}, {"user_agent", "package-test"}}}};
+        question.update(more);
+        return refusal([&] { home::fetch(frontCaller, question, [](const json& answer) {
+            if (answer.contains("json") && answer["json"]["status"] == 401) throw ops::Denied("401");
+        }); });
+    };
+    EXPECT_EQ(raw(json::object()), "");
+    EXPECT_EQ(raw({{"path", "/download/conflict"}}), "invalid");
+    EXPECT_EQ(raw({{"path", "/upload/text"}, {"method", "PUT"}}), "invalid");
+    EXPECT_EQ(raw({{"params", {{"vault", "1"}}}}), "invalid");
+    EXPECT_EQ(raw({{"session", made["public_token"]}}), "denied") << "a link isn't a session";
+    EXPECT_EQ(raw({{"session", nullptr}}), "denied");
+}
+
+TEST_F(ProxyMirrorLinksTest, ASessionOfOneLinkOpensNoOther) {
+    const auto films = make("/films", browse()), rest = make("/other", browse());
+    const auto visitor = opened(films["public_token"]);
+    EXPECT_EQ(namesIn(list(visitor, "/")), (std::set<std::string>{"a.mkv", "extras"}));
+    // The session of the first is only good for the first, also with the other's address.
+    const auto other = browser(rest["public_token"]);
+    const auto again = enter(other, "open", {{"session_token", visitor.last["session_token"]}});
+    EXPECT_NE(again["session_token"], visitor.last["session_token"]);
+    EXPECT_EQ(namesIn(list(other, "/")), (std::set<std::string>{"a.mkv", "notes.txt"}));
+    EXPECT_EQ(namesIn(list(visitor, "/")), (std::set<std::string>{"a.mkv", "extras"}));
+
+    // A third server that is linked as well, and allowed to hand out links of home's: not these.
+    const auto third = link("third", "third-" + vh::test::uniqueTag('n'));
+    Peers::setProxy(third.id, {.allow = true});
+    (void)Peers::setProxyOffer(third.id, true, std::nullopt, {"https://third.example.com"});
+    const auto caller = principalOf(*Peers::byId(third.id));
+    const json who{{"address", "203.0.113.7"}, {"user_agent", "package-test"}};
+    EXPECT_EQ(refusal([&] { (void)home::visit(caller, {{"kind", "page"}, {"step", "open"}, {"token", films["public_token"]}, {"visitor", who}}); }), "package_unavailable");
+    json got;
+    home::fetch(caller, {{"kind", "page"}, {"request", lane::newRequest()}, {"session", visitor.last["session_token"]}, {"method", "GET"},
+                         {"path", lane::kList}, {"visitor", who}}, [&](json answer) { got = std::move(answer); });
+    EXPECT_EQ(got["json"]["status"], 401);
+
+    // The link ends: the page hears it with the next thing it asks for.
+    (void)Links::revoke({{"id", films["share"]["id"]}}, sessionOf(sender));
+    EXPECT_THROW((void)list(visitor, "/"), front::SessionOver);
+    EXPECT_EQ(download("/download?share=1&path=/a.mkv").first, status::unauthorized);
+    EXPECT_EQ(refusal([&] { (void)enter(visitor, "open", json::object()); }), "package_unavailable");
+}
+
+// Never an empty folder, and never "this link doesn't open".
+TEST_F(ProxyMirrorLinksTest, HomeAwayIsSaidAtEveryStep) {
+    const auto made = make("/films", browse());
+    const auto visitor = opened(made["public_token"]);
+    away = true;
+    EXPECT_EQ(refusal([&] { (void)enter(browser(made["public_token"]), "open", json::object()); }), "proxy_away");
+    EXPECT_EQ(refusal([&] { (void)list(visitor, "/"); }), "proxy_away");
+    const auto response = get("/preview?share=1&path=/a.mkv");
+    ASSERT_TRUE(std::holds_alternative<protocols::http::string_response>(response));
+    const auto& lines = std::get<protocols::http::string_response>(response);
+    EXPECT_EQ(lines.result(), status::service_unavailable);
+    EXPECT_FALSE(std::string(lines[field::retry_after]).empty());
+    EXPECT_NE(lines.body().find("proxy_away"), std::string::npos);
+    away = false;
+    EXPECT_EQ(namesIn(list(visitor, "/")).size(), 2u);
+    // It breaks off in the middle of a file.
+    breakAfter = 4;
+    write("/films/big.bin", std::string(kBig, 'x'));
+    EXPECT_THROW((void)download("/download?share=1&path=/big.bin"), std::exception);
+}
+
+// Into a folder of home's, by its own rules for uploads, without a byte of it kept at front.
+TEST_F(ProxyMirrorLinksTest, FilesAreUploadedThroughTheLinkedServer) {
+    auto small = config::Registry::get();
+    small.transfer.part_min_bytes = 1024;
+    config::Registry::set(small);
+    const auto made = make("/other", {{"link_type", "upload"}, {"allowed_ops", {"upload"}}, {"public_role_assignment", {{"vault_role_name", "share_upload_dropbox"}}}});
+    const auto visitor = opened(made["public_token"]);
+    const auto lines = [](const model::preview::Response& response) {
+        const auto* res = std::get_if<protocols::http::string_response>(&response);
+        return res && !res->body().empty() ? json::parse(res->body()) : json::object();
+    };
+    const auto code = [](const model::preview::Response& response) { return std::visit([](const auto& res) { return res.result(); }, response); };
+    const auto post = [&](const std::string& target, const json& body) {
+        request req{verb::post, target, 11};
+        req.set(field::content_type, "application/json");
+        req.body() = body.dump();
+        req.prepare_payload();
+        return Router::route(std::move(req));
+    };
+    std::string film(300 * 1024, '\0');
+    for (std::size_t i = 0; i < film.size(); ++i) film[i] = static_cast<char>('a' + (i * 7 + i / 4096) % 26);
+    const auto begun = post("/upload/sessions?share=1", {{"files", {{{"file_id", "f"}, {"path", "/film.bin"}, {"size", film.size()}}}}});
+    ASSERT_EQ(code(begun), status::created) << lines(begun).dump();
+    const std::string upload = lines(begun).contains("session_id") ? lines(begun)["session_id"] : lines(begun)["upload_id"];
+    // The bytes come from the visitor's connection, a few at a time, while the answer is waited for.
+    const auto part = [&](const std::size_t offset, const std::size_t length, const std::size_t breaks = SIZE_MAX, const std::string& file = "f") {
+        std::size_t given = 0;
+        request req{verb::put, "/upload/sessions/" + upload + "/files/" + file + "?share=1&offset=" + std::to_string(offset), 11};
+        return protocols::http::handler::throughPage(req, *visitor.socket->through(), length, [&, given](const std::span<char> out) mutable -> std::size_t {
+            if (given >= breaks) throw std::runtime_error("the visitor left");
+            const auto n = std::min({out.size(), length - given, std::size_t{10'000}});
+            std::copy_n(film.begin() + static_cast<std::ptrdiff_t>(offset + given), n, out.begin());
+            given += n;
+            return n;
+        });
+    };
+    const auto first = part(0, 200 * 1024);
+    EXPECT_EQ(code(first), status::ok) << lines(first).dump();
+    // Broken off, it isn't there, and can be sent again.
+    EXPECT_EQ(code(part(200 * 1024, 100 * 1024, 50'000)), status::service_unavailable);
+    const auto before = connections.load();
+    EXPECT_EQ(code(part(0, 100, SIZE_MAX, "nothing")), status::not_found) << "refused before a byte of it is asked for";
+    EXPECT_EQ(connections, before);
+    EXPECT_EQ(code(part(200 * 1024, 100 * 1024)), status::ok);
+    const auto done = post("/upload/sessions/" + upload + "/finish?share=1", json::object());
+    EXPECT_EQ(code(done), status::ok) << lines(done).dump();
+    waitFor([&] { return db::query::fs::Entry::getFSEntryByPath(engine->vault->id, "/other/film.bin") != nullptr; }, "the file is in the vault");
+    const auto stored = std::dynamic_pointer_cast<fs::model::File>(db::query::fs::Entry::getFSEntryByPath(engine->vault->id, "/other/film.bin"));
+    ASSERT_TRUE(stored);
+    const auto reader = engine->openPlaintextReader(stored);
+    std::string text(static_cast<std::size_t>(reader->size()), '\0');
+    for (std::size_t have = 0; have < text.size();)
+        have += reader->read(have, std::span(reinterpret_cast<uint8_t*>(text.data()), text.size()).subspan(have));
+    EXPECT_TRUE(text == film);
+    // It opens for sending, and shows nothing of what is there.
+    EXPECT_NE(refusal([&] { EXPECT_TRUE(namesIn(list(visitor, "/")).empty()); }), "none");
+    EXPECT_NE(download("/download?share=1&path=/notes.txt").first, status::ok);
+}
+
+// A page of thumbnails asks for all of them at once: they take turns, and a film that somebody downloads doesn't hold them up.
+TEST_F(ProxyMirrorLinksTest, AFolderOfPicturesTakesTurns) {
+    const auto made = make("/films", browse());
+    const auto visitor = opened(made["public_token"]);
+    const auto through = *visitor.socket->through();
+    std::vector<std::thread> all;
+    std::atomic<int> good{0};
+    for (int i = 0; i < 40; ++i)
+        all.emplace_back([&] {
+            const auto answer = front::page(through, {.method = "GET", .path = std::string(lane::kList), .params = {{"path", "/"}},
+                                                      .visitor = {.address = "203.0.113.7", .user_agent = "package-test"}});
+            if (answer.status == 200) ++good;
+        });
+    for (auto& one : all) one.join();
+    EXPECT_EQ(good, 40);
+}
+
+TEST_F(ProxyMirrorLinksTest, OneKindOfKeyOpensNoOther) {
     const auto session = sessionOf(sender);
-    for (const auto& more : {json{{"link_type", "access"}}, json{{"link_type", "upload"}, {"allowed_ops", {"metadata", "list", "upload"}}}})
-        EXPECT_EQ(refusal([&] { (void)Links::create(payload("/films", more), session); }), "invalid") << more;
     const auto made = make("/films");
     const std::string id = made["share"]["id"], token = made["public_token"];
-    EXPECT_EQ(refusal([&] { (void)Links::update({{"id", id}, {"link_type", "access"}}, session); }), "invalid");
+    // A download link that becomes one to look into keeps its key.
+    const auto turned = Links::update({{"id", id}, {"link_type", "access"}}, session);
+    EXPECT_EQ(turned["share"]["through"]["address"], kAddress);
+    (void)Links::update({{"id", id}, {"link_type", "download"}}, session);
     EXPECT_EQ(refusal([&] { (void)Links::create(payload("/films", {{"through", {{"node_id", "nobody"}}}}), session); }), "proxy_unavailable");
 
     // A share link's key opens no package there, a package's no share link, and one that wasn't given to that server is unknown.
     const auto gift = sendThroughFront({"+/films"});
     EXPECT_EQ(refusalOf("open", {{"token", token}}), "package_unavailable");
-    EXPECT_EQ(refusalOf("open", {{"token", gift.token}, {"kind", "share_link"}}), "package_unavailable");
-    EXPECT_EQ(refusalOf("open", {{"token", token}, {"kind", "folder"}}), "invalid");
+    EXPECT_EQ(refusal([&] { (void)enter(browser(gift.token), "open", json::object()); }), "package_unavailable");
+    for (const std::string kind : {"share_link", "folder"})
+        EXPECT_EQ(refusal([&] { (void)home::visit(frontCaller, {{"kind", kind}, {"step", "open"}, {"token", token}, {"visitor", {{"address", ""}, {"user_agent", ""}}}}); }), "invalid");
     EXPECT_EQ(open(via(token)).code, status::not_found);
     EXPECT_EQ(download("/download/link?via=" + homeRow.node_id + "&t=" + gift.token).first, status::not_found);
     const auto kept = make("/films", {{"through", nullptr}});
