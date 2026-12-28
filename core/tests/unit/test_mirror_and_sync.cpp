@@ -411,7 +411,7 @@ TEST_F(MirrorAndSync, BothStopAtAServerThatDidNotJoin) {
 }
 
 TEST_F(MirrorAndSync, DoTheSameWithReadableNamesUnderEveryConflictSetting) {
-    for (const auto [setting, laterThere] : std::vector<std::pair<Setting, bool>>{
+    for (const auto& [setting, laterThere] : std::vector<std::pair<Setting, bool>>{
              {Setting::Auto, true}, {Setting::Auto, false}, {Setting::Ask, true}, {Setting::KeepLocal, true}, {Setting::KeepRemote, false}}) {
         SCOPED_TRACE(sync::model::to_string(setting) + (laterThere ? ", the bucket later" : ", the bucket earlier"));
         const auto mirror = readable("mirror", setting, laterThere);
