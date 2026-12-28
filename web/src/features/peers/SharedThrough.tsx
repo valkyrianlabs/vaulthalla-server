@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import Link from 'next/link'
 import { useWs, useWsMutation } from '@/lib/query'
 import { useCan } from '@/lib/permissions'
 import { formatBytes, formatDate, formatInt, formatRelative } from '@/lib/format'
@@ -9,8 +10,10 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
 import { DataTable } from '@/components/ui/DataTable'
+import { Meter } from '@/components/ui/Stat'
 import { notify } from '@/components/ui/Toast'
 import { NAME } from '@/features/packages/name'
+import { perPeriod } from '@/features/share/quota'
 import { hostOf } from '@/features/shares/linkAddress'
 import { PROXY } from './proxyMirror'
 
@@ -111,6 +114,28 @@ const Links = ({ server, links, period }: { server: Server; links: Shared[]; per
   )
 }
 
+// What the quota leaves (sharing.max_share_bandwidth_volume). What is under way counts already: it was let in.
+const Quota = ({ quota, period }: { quota: NonNullable<Overview['quota']>; period: string }) => {
+  const taken = Math.min(1, (quota.volume - quota.left) / quota.volume)
+  return (
+    <div className="panel mb-5 px-4 py-3" data-testid="share-quota">
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
+        <span className="font-medium text-fg">
+          {formatBytes(quota.left)} left <span className="font-normal text-fg-muted">of {formatBytes(quota.volume)} {perPeriod(period)}</span>
+        </span>
+        <Link href="/settings#sharing" className="text-xs text-accent-text hover:underline">
+          Change the quota
+        </Link>
+      </div>
+      <Meter ratio={taken} tone={quota.left === 0 ? 'danger' : taken >= 0.8 ? 'warn' : 'accent'} label="Share quota used" />
+      <p className="mt-2 text-xs text-fg-subtle tabular">
+        {[`${formatBytes(quota.used)} went through`, quota.reserved ? `${formatBytes(quota.reserved)} kept for what is under way` : ''].filter(Boolean).join(', ')}
+        {quota.left === 0 ? '. Nothing more starts for linked servers until there is room again.' : '.'}
+      </p>
+    </div>
+  )
+}
+
 const ServerSection = ({ server, links, period, whole }: { server: Server; links: Shared[]; period: string; whole: boolean }) => {
   const off = useWsMutation('peer.proxy.set', {
     toPayload: (peer: string) => ({ peer, serve: false }),
@@ -169,6 +194,7 @@ export const SharedThrough = ({ only, className }: { only?: 'links' | 'gifts'; c
         {only === 'gifts' ? `${NAME.Many} of linked servers that open` : only === 'links' ? 'Links of linked servers that open' : `Links and ${NAME.many} of linked servers that open`} at an address of this one. The files pass through and nothing is kept
         here, so they are in none of your vaults.
       </p>
+      {all.quota ? <Quota quota={all.quota} period={all.period} /> : null}
       <div className="space-y-6">
         {servers.map(({ server, links }) => (
           <ServerSection key={server.node_id} server={server} links={links} period={all.period} whole={!only} />

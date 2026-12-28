@@ -19891,6 +19891,116 @@
       "name": "SharePublicLink"
     },
     {
+      "description": "What a server's quota leaves for the links of linked servers it hands out (sharing.max_share_bandwidth_volume in the last period). What starts has its bytes put aside, so `left` is free for something new.",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "volume",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "left",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "enum": [
+            "1d",
+            "1w",
+            "1m"
+          ],
+          "name": "period",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "ShareQuota"
+    },
+    {
+      "description": "A download or an upload that never began: the linked server the link opens at (`through`) has a quota for links and gifts, and no room for it. `through.name` is whose administrator can help.",
+      "fields": [
+        {
+          "name": "at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "upload",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Bytes.",
+          "minimum": 0,
+          "name": "needs",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "What there was left of volume.",
+          "minimum": 0,
+          "name": "left",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "volume",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "volume is for this long: a day, a week, a month (30 days).",
+          "enum": [
+            "1d",
+            "1w",
+            "1m"
+          ],
+          "name": "period",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "When there should be enough again. null: never, with that setting.",
+          "name": "room",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "What the visitor was shown. That server's audit trail and log have it.",
+          "name": "reference",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "ShareRefusal"
+    },
+    {
       "description": "Where a share link or a package opens, and what is in the way (share::through::Standing, design/sharing/proxy-mirror.md).",
       "fields": [
         {
@@ -20196,6 +20306,16 @@
             "object",
             "null"
           ]
+        },
+        {
+          "description": "The last download or upload that a linked server refused for its quota, in the last week; null: none, or something has begun since, or the link opens elsewhere now.",
+          "model": "ShareRefusal",
+          "name": "refused",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "name": "ShareTransfers"
@@ -20286,6 +20406,36 @@
           "required": false,
           "types": [
             "array"
+          ]
+        },
+        {
+          "description": "Whether downloads and uploads this server hands out for linked servers (Proxy Mirror) are refused once its links and gifts have taken max_share_bandwidth_volume_bytes in the period. Off by default. This server's own links are counted, never refused.",
+          "name": "enable_max_share_bandwidth",
+          "required": false,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "The last 24 hours, 7 days or 30 days (1m is a month).",
+          "enum": [
+            "1d",
+            "1w",
+            "1m"
+          ],
+          "name": "max_share_bandwidth_period",
+          "required": false,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Bytes to and from visitors in the period; 0 is refused (invalid): switch it off instead.",
+          "minimum": 0,
+          "name": "max_share_bandwidth_volume_bytes",
+          "required": false,
+          "types": [
+            "integer"
           ]
         }
       ],
@@ -36108,7 +36258,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "332bb3ed36534e4f707b0efa962d589c088c20eaf07797d28db192b9de5f8feb",
+  "models_hash": "8ac41034900a111726ef0455e947d3799c87fed956d90038910fbf40612b4c07",
   "protocol": {
     "min": 1,
     "version": 1
@@ -85785,7 +85935,7 @@
       "client_timeout_ms": 30000,
       "command": "peer.proxy.list",
       "confirmations": [],
-      "description": "What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other servers, which are in no vault and on no list of its own. Asks those servers for the names, so it can take some seconds.",
+      "description": "What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other servers, which are in no vault and on no list of its own. Asks those servers for the names, so it can take some seconds. Where there is a quota, they get the unsolicited frame {\"command\": \"share.quota.noticed\", \"data\": {\"kind\": \"filling\" (80 %) | \"full\" | \"refused\", \"volume\", \"left\", \"period\"}} (no requestId); refused has peer, server (its name), link_id, upload, needs, room and reference as well.",
       "effect": "read",
       "input": "none",
       "operation": null,
@@ -85804,11 +85954,61 @@
       ],
       "response": [
         {
-          "description": "What period_bytes covers, such as 1d.",
+          "description": "What period_bytes covers (sharing.max_share_bandwidth_period): the last 24 hours, 7 days or 30 days.",
+          "enum": [
+            "1d",
+            "1w",
+            "1m"
+          ],
           "name": "period",
           "required": true,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "sharing.max_share_bandwidth_volume and what there is of it; null: switched off.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "volume",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "By links and gifts, this server's own too.",
+              "minimum": 0,
+              "name": "used",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "description": "Put aside for what is under way or broke off a moment ago.",
+              "minimum": 0,
+              "name": "reserved",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            },
+            {
+              "minimum": 0,
+              "name": "left",
+              "required": true,
+              "types": [
+                "integer"
+              ]
+            }
+          ],
+          "name": "quota",
+          "required": true,
+          "types": [
+            "object",
+            "null"
           ]
         },
         {
@@ -86115,6 +86315,177 @@
           "required": true,
           "types": [
             "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.proxy.refused",
+      "confirmations": [],
+      "description": "The sender hands out the receiver's links, has a quota for that, and had no room for a download or an upload of this one: nothing of it began.",
+      "effect": "write",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "00000000-0000-4000-8000-000000000000"
+            ]
+          },
+          "name": "link_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "false"
+            ]
+          },
+          "name": "upload",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "1000"
+            ]
+          },
+          "minimum": 0,
+          "name": "needs",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "0"
+            ]
+          },
+          "minimum": 0,
+          "name": "left",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "1000"
+            ]
+          },
+          "minimum": 0,
+          "name": "volume",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "enum": [
+            "1d",
+            "1w",
+            "1m"
+          ],
+          "generator": {
+            "kind": "const",
+            "values": [
+              "1d"
+            ]
+          },
+          "name": "period",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "room",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "generator": {
+            "kind": "const",
+            "values": [
+              "7F3K-92QD"
+            ]
+          },
+          "name": "reference",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "invalid",
+        "package_unavailable"
+      ],
+      "refusal_kinds": [
+        "invalid",
+        "package_unavailable"
+      ],
+      "response": [
+        {
+          "name": "noted",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "peer",
+      "client_timeout_ms": 15000,
+      "command": "peer.proxy.room",
+      "confirmations": [],
+      "description": "What the receiver's quota for links leaves, asked by a server whose links it hands out.",
+      "effect": "read",
+      "input": "none",
+      "operation": null,
+      "payload": [],
+      "refusal_codes": [
+        "package_unavailable"
+      ],
+      "refusal_kinds": [
+        "package_unavailable"
+      ],
+      "response": [
+        {
+          "description": "null: it has none.",
+          "model": "ShareQuota",
+          "name": "quota",
+          "required": true,
+          "types": [
+            "object",
+            "null"
           ]
         }
       ],
@@ -100511,6 +100882,61 @@
     },
     {
       "auth": "human",
+      "client_timeout_ms": 20000,
+      "command": "share.through.room",
+      "confirmations": [],
+      "description": "What the quota for links leaves at a linked server that hands out this one's (Proxy Mirror), so that whoever is about to give it something bigger hears of it first. This server asks it. A server's own links have no quota. A download or an upload there that has no room is refused before it starts; the maker of the link is told, with the unsolicited frame {\"command\": \"share.download.refused\", \"data\": {\"share_id\", \"share_name\", \"package\", \"vault_id\", \"server\": its name, \"refused\": ShareRefusal}} (no requestId), once an hour at most for each link.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "The linked server, as in share.through.options.",
+          "generator": {
+            "kind": "const",
+            "values": [
+              "0123456789abcdef"
+            ]
+          },
+          "name": "node_id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "unauthorized",
+        "conflict",
+        "proxy_away"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "unauthorized",
+        "conflict",
+        "proxy_away"
+      ],
+      "response": [
+        {
+          "description": "null: it has none.",
+          "model": "ShareQuota",
+          "name": "quota",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
       "client_timeout_ms": 15000,
       "command": "share.transfer.list",
       "confirmations": [],
@@ -114670,5 +115096,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "4d6951c4e38197b9643eb0577063cc787bfe4fb7df8ff06825361d42b6f48f84"
+  "ws_hash": "4ec0994f19d772cf731626f03edf68ef40772234014770083f034c7c3a6111d7"
 }

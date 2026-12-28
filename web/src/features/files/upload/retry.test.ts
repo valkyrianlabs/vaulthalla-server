@@ -46,6 +46,8 @@ test('part answers map to retry, resync, file_state, gone and fatal', () => {
   assert.equal(classifyPart(400, 'bad_request'), 'fatal')
   assert.equal(transient(507), false)
   assert.equal(transient(503), true)
+  assert.equal(transient(503, 'share_quota'), false)
+  assert.equal(classifyPart(503, 'share_quota'), 'fatal')
 })
 
 test('Content-Digest is RFC 9530 sha-256 in base64 between colons', async () => {
@@ -65,6 +67,7 @@ test('errors read only the §3.7 envelope, and codes become console wording', ()
   assert.match(errorText({ code: 'key_rotated', message: '' }, 'x'), /Upload the file again/)
   assert.match(errorText({ code: 'already_exists', message: '' }, 'x'), /already exists/)
   assert.match(errorText({ code: 'insufficient_storage', message: '' }, 'x'), /room/)
+  assert.match(errorText({ code: 'share_quota', message: 'all of the numbers' }, 'x'), /share quota/)
   assert.equal(errorText({ code: 'something_new', message: 'From the server' }, 'x'), 'From the server')
   assert.equal(errorText(null, 'fallback'), 'fallback')
 })

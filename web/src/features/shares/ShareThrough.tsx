@@ -1,15 +1,18 @@
 'use client'
 
 import React, { useState } from 'react'
+import dynamic from 'next/dynamic'
 import Link from 'next/link'
-import { useWs, useWsMutation } from '@/lib/query'
+import { useWs } from '@/lib/query'
 import { useCan } from '@/lib/permissions'
 import { cn } from '@/util/cn'
-import { Button } from '@/components/ui/Button'
 import { Field, Select } from '@/components/ui/Field'
-import { InlineError } from '@/components/ui/State'
 import { CircleCheckIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { groupsOf, isChoice, isLocalHost, startsAt, type Group, type Place, type Standing, type ThroughServer } from '@/features/shares/linkAddress'
+
+// Only where there is something to say.
+const RoomCheck = dynamic(() => import('@/features/shares/ThroughNotes').then(m => m.RoomCheck), { ssr: false })
+const Fixes = dynamic(() => import('@/features/shares/ThroughNotes').then(m => m.Fixes), { ssr: false })
 
 const LAST = 'vh.share.through'
 
@@ -24,6 +27,8 @@ export interface ThroughChoice {
   // For the next link.
   remember: () => void
 }
+
+const isFixable = (s: ThroughServer) => s.fix === 'allow' && s.peer !== null
 
 const HERE: Place = { node_id: null, address: null }
 
@@ -48,8 +53,8 @@ export const useShareThrough = ({ vaultId, current }: { vaultId: number; current
 }
 
 // Where the link opens, and whether it does. `sent`: the link is out, so moving it takes it away from whoever has it. `uploads`:
-// people put files in with it.
-export const ShareThrough = ({ id, at, uploads, sent = true }: { id: string; at: ThroughChoice; uploads?: boolean; sent?: boolean }) => {
+// people put files in with it. `bytes`: what one download of it takes, where that is known.
+export const ShareThrough = ({ id, at, uploads, sent = true, bytes }: { id: string; at: ThroughChoice; uploads?: boolean; sent?: boolean; bytes?: number | null }) => {
   const { place, groups, current } = at
   const stays = current && !at.moved
   return (
@@ -90,33 +95,9 @@ export const ShareThrough = ({ id, at, uploads, sent = true }: { id: string; at:
       ) : (
         <AddressCheck place={place} />
       )}
-      <Fixes servers={at.servers} />
+      {place.node_id && bytes ? <RoomCheck node={place.node_id} server={at.servers.find(s => s.node_id === place.node_id)?.name ?? 'That server'} bytes={bytes} /> : null}
+      {at.servers.some(isFixable) ? <Fixes servers={at.servers.filter(isFixable)} /> : null}
     </Field>
-  )
-}
-
-// Linked servers that can't be picked, for whoever can do something about it.
-const Fixes = ({ servers }: { servers: ThroughServer[] }) => {
-  const allow = useWsMutation('peer.proxy.set', {
-    toPayload: (peer: number) => ({ peer: String(peer), allow: true }),
-    invalidates: ['share.through.options', 'peer.list'],
-  })
-  const off = servers.filter(s => s.fix === 'allow' && s.peer !== null)
-  if (!off.length) return null
-  return (
-    <ul className="mt-1 space-y-1">
-      {off.map(s => (
-        <li key={s.node_id} className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-control border border-line bg-surface-1 px-3 py-1.5 text-xs text-fg-muted">
-          <span className="min-w-0 flex-1">{s.message}</span>
-          <Button size="sm" loading={allow.isPending && allow.variables === s.peer} onClick={() => allow.mutate(s.peer!)}>
-            Allow it
-          </Button>
-        </li>
-      ))}
-      <li>
-        <InlineError error={allow.error} />
-      </li>
-    </ul>
   )
 }
 

@@ -53,6 +53,10 @@ export interface SharingSettings extends SettingsSection {
   enable_email_validated: boolean
   // https://…, where links open, the first one unless another is picked; none: at the address their maker uses.
   public_urls: string[]
+  // Whether what is handed out for linked servers stops at that many bytes in that time.
+  enable_max_share_bandwidth: boolean
+  max_share_bandwidth_period: '1d' | '1w' | '1m'
+  max_share_bandwidth_volume_bytes: number
 }
 
 // Defaults for vaults created without an explicit sync strategy / conflict policy.

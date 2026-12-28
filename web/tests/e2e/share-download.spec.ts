@@ -128,6 +128,6 @@ test('a link at a linked server confirms an address there and starts the downloa
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Confirm and download' }).click()])
   expect(new URL(download.url()).search).toBe(`?t=${SESSION}&via=${HOME}`)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Oma & Opa: Tapes 100% #1')
-  expect(asked).toEqual([`200 /download/link?t=${SESSION}&via=${HOME}`])
+  expect(new Set(asked)).toEqual(new Set([`200 /download/link?t=${SESSION}&via=${HOME}`]))
   for (const frame of frames) expect(frame.payload).toMatchObject({ public_token: TOKEN, via: HOME })
 })

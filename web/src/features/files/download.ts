@@ -3,6 +3,8 @@ import { randomId } from '@/lib/randomId'
 import { ARCHIVED_TEXT } from '@/features/files/archivedText'
 import { ON_SERVER_HEADER, waitUntilOnServer } from '@/features/files/onServer'
 import type { EntryRef, FsSource } from '@/features/files/source'
+import { QUOTA_HEADER, QUOTA_REFUSED } from '@/features/share/quota'
+import { noteShortage } from '@/features/share/quotaStore'
 import { addTask, controllers, friendly, HttpError, patch, useTransfers } from '@/features/files/transfers'
 import { ensureVaultIdentity } from '@/features/vaults/identity/ensure'
 
@@ -53,6 +55,10 @@ export const download = async (source: FsSource, target: EntryRef, label: string
       if (!(await source.reopen())) return patch(id, { status: 'cancelled', finishedAt: Date.now(), detail: '' })
       url = source.downloadUrl(target)
       probe = await ask()
+    }
+    if (!probe.ok && noteShortage(probe.headers.get(QUOTA_HEADER))) {
+      patch(id, { status: 'failed', finishedAt: Date.now(), error: QUOTA_REFUSED, detail: '' })
+      return
     }
     // A HEAD carries no body: name the refusal from the status alone.
     if (!probe.ok) throw new HttpError(probe.status, refusal(probe.status, isDir))

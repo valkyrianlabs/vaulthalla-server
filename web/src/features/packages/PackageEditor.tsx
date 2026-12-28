@@ -252,7 +252,7 @@ export const PackageEditor = ({
                   </Field>
                 ) : null}
               </div>
-              <ShareThrough id="package-through" at={at} sent={Boolean(pack && pack.state !== 'draft')} />
+              <ShareThrough id="package-through" at={at} bytes={size} sent={Boolean(pack && pack.state !== 'draft')} />
               <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">
                 <Checkbox checked={tellMe} onCheckedChange={setTellMe} /> Tell me when it was downloaded, or when a download stops halfway
               </label>

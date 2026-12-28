@@ -1,5 +1,7 @@
 // The browser's UploadHttp: same-origin fetch for JSON requests (the cookie, or `share_refresh` on links, rides
 // along) and XMLHttpRequest for part bodies, the only browser API with upload progress events.
+import { QUOTA_HEADER } from '@/features/share/quota'
+import { noteShortage } from '@/features/share/quotaStore'
 import { TransportError, type HttpAnswer, type UploadHttp } from './engine.ts'
 
 // JSON requests: finish waits up to 5 s on the server, so a minute without an answer is a dead connection.
@@ -40,6 +42,7 @@ export const browserHttp: UploadHttp = {
         signal: controller.signal,
       })
       const text = await response.text()
+      if (!response.ok) noteShortage(response.headers.get(QUOTA_HEADER))
       return { status: response.status, header: (name: string) => response.headers.get(name), body: parse(text) } satisfies HttpAnswer
     } catch {
       if (signal?.aborted) throw abortError()
@@ -79,6 +82,7 @@ export const browserHttp: UploadHttp = {
       xhr.upload.onload = arm
       xhr.onload = () => {
         done()
+        if (xhr.status === 503) noteShortage(xhr.getResponseHeader(QUOTA_HEADER))
         resolve({ status: xhr.status, header: name => xhr.getResponseHeader(name), body: parse(xhr.responseText) })
       }
       xhr.onerror = () => {

@@ -4,7 +4,7 @@ import { useEffect } from 'react'
 import { api } from '@/lib/session'
 import { invalidate } from '@/lib/query'
 import { notify } from '@/components/ui/Toast'
-import { noticeText, type TransferNotice } from '@/features/transfers/model'
+import { noticeText, refusedText, type Refused, type TransferNotice } from '@/features/transfers/model'
 
 const SEEN = 'vh.transfers.seen'
 // After a while away, that many are told one by one.
@@ -31,6 +31,12 @@ export const TransferNotices = () => {
     }
     catchUp().catch(() => undefined)
     const off = api.onMessage(message => {
+      if (message.command === 'share.download.refused') {
+        const { share_name, server, refused } = message.data as { share_name: string; server: string; refused: Refused }
+        const { title, text } = refusedText(refused, server)
+        notify.info(`“${share_name}”: ${title[0].toLowerCase()}${title.slice(1)}`, text)
+        return void invalidate('share.link.list', 'package.list')
+      }
       if (message.command !== 'share.transfer.noticed') return
       const { notice } = message.data as { notice: TransferNotice }
       localStorage.setItem(SEEN, String(notice.at))

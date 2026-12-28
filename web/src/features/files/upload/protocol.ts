@@ -1,5 +1,6 @@
 // Wire shapes of /upload/sessions (transfer-protocol.md §3) and narrow readers for them. HTTP answers aren't covered by
 // the ws contract, so every field is checked here instead of trusted. Pure; see engine.test.ts.
+import { QUOTA_REFUSED } from '../../share/quota.ts'
 import type { PartLimits, Range } from './plan.ts'
 
 export type SessionState = 'open' | 'finalizing' | 'complete' | 'failed' | 'cancelled'
@@ -109,6 +110,8 @@ export const errorText = (error: FileError | null, fallback: string): string => 
     case 'quota_exceeded':
     case 'insufficient_storage':
       return 'This upload is larger than the vault has room for.'
+    case 'share_quota':
+      return QUOTA_REFUSED
     case 'file_too_large':
       return 'This file is larger than the server accepts.'
     case 'key_rotated':

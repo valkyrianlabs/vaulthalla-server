@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '4d6951c4e38197b9643eb0577063cc787bfe4fb7df8ff06825361d42b6f48f84'
+export const WS_CONTRACT_HASH = '4ec0994f19d772cf731626f03edf68ef40772234014770083f034c7c3a6111d7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '332bb3ed36534e4f707b0efa962d589c088c20eaf07797d28db192b9de5f8feb'
+export const WS_MODELS_HASH = '8ac41034900a111726ef0455e947d3799c87fed956d90038910fbf40612b4c07'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -2989,6 +2989,26 @@ export interface WsModels {
     effective_allowed_ops?: number
   }
   /**
+   * What a server's quota leaves for the links of linked servers it hands out
+   * (sharing.max_share_bandwidth_volume in the last period). What starts has its bytes put aside, so `left`
+   * is free for something new.
+   */
+  'ShareQuota': { volume: number; left: number; period: '1d' | '1w' | '1m' }
+  /**
+   * A download or an upload that never began: the linked server the link opens at (`through`) has a quota for
+   * links and gifts, and no room for it. `through.name` is whose administrator can help.
+   */
+  'ShareRefusal': {
+    at: number
+    upload: boolean
+    needs: number
+    left: number
+    volume: number
+    period: '1d' | '1w' | '1m'
+    room: number | null
+    reference: string
+  }
+  /**
    * Where a share link or a package opens, and what is in the way (share::through::Standing,
    * design/sharing/proxy-mirror.md).
    */
@@ -3035,7 +3055,13 @@ export interface WsModels {
    * What became of the downloads of a share link or a package, in short (design/sharing/transfers.md). A
    * download that was interrupted and went on is one.
    */
-  'ShareTransfers': { running: number; interrupted: number; complete: number; latest: WsModels['ShareTransfer'] | null }
+  'ShareTransfers': {
+    running: number
+    interrupted: number
+    complete: number
+    latest: WsModels['ShareTransfer'] | null
+    refused: WsModels['ShareRefusal'] | null
+  }
   /**
    * The file a finished share upload created, as the share sees it:
    * protocols::ws::handler::share::Upload::uploadedFileJson.
@@ -3045,7 +3071,15 @@ export interface WsModels {
    * sharing.*: the share-link switches (Config.cpp to_json(SharingConfig)). enabled gates every link;
    * enable_anonymous gates access_mode public, enable_email_validated access_mode email_validated.
    */
-  'SharingConfig': { enabled: boolean; enable_anonymous: boolean; enable_email_validated: boolean; public_urls?: string[] }
+  'SharingConfig': {
+    enabled: boolean
+    enable_anonymous: boolean
+    enable_email_validated: boolean
+    public_urls?: string[]
+    enable_max_share_bandwidth?: boolean
+    max_share_bandwidth_period?: '1d' | '1w' | '1m'
+    max_share_bandwidth_volume_bytes?: number
+  }
   /**
    * stats_snapshots.* (Config.cpp to_json(StatsSnapshotsConfig)).
    */
@@ -11134,12 +11168,16 @@ export interface WsContract {
   /**
    * What this server hands out for linked ones (Proxy Mirror), for its super admins: links and gifts of other
    * servers, which are in no vault and on no list of its own. Asks those servers for the names, so it can
-   * take some seconds.
+   * take some seconds. Where there is a quota, they get the unsolicited frame {"command":
+   * "share.quota.noticed", "data": {"kind": "filling" (80 %) | "full" | "refused", "volume", "left",
+   * "period"}} (no requestId); refused has peer, server (its name), link_id, upload, needs, room and
+   * reference as well.
    */
   'peer.proxy.list': {
     payload: null
     response: {
-      period: string
+      period: '1d' | '1w' | '1m'
+      quota: { volume: number; used: number; reserved: number; left: number } | null
       servers: {
         peer: number | null
         node_id: string
@@ -11174,6 +11212,30 @@ export interface WsContract {
   'peer.proxy.offer': {
     payload: { serves: boolean | null; allows: boolean | null; addresses?: string[]; stopped?: string[] }
     response: { noted: boolean }
+  }
+  /**
+   * The sender hands out the receiver's links, has a quota for that, and had no room for a download or an
+   * upload of this one: nothing of it began.
+   */
+  'peer.proxy.refused': {
+    payload: {
+      link_id: string
+      upload: boolean
+      needs: number
+      left: number
+      volume: number
+      period: '1d' | '1w' | '1m'
+      room?: number | null
+      reference: string
+    }
+    response: { noted: boolean }
+  }
+  /**
+   * What the receiver's quota for links leaves, asked by a server whose links it hands out.
+   */
+  'peer.proxy.room': {
+    payload: null
+    response: { quota: WsModels['ShareQuota'] | null }
   }
   /**
    * Proxy Mirror: whether one of two linked servers hands out the other's share links and gifts at its public
@@ -12943,6 +13005,18 @@ export interface WsContract {
         fix: 'allow' | 'add_address' | null
       }[]
     }
+  }
+  /**
+   * What the quota for links leaves at a linked server that hands out this one's (Proxy Mirror), so that
+   * whoever is about to give it something bigger hears of it first. This server asks it. A server's own links
+   * have no quota. A download or an upload there that has no room is refused before it starts; the maker of
+   * the link is told, with the unsolicited frame {"command": "share.download.refused", "data": {"share_id",
+   * "share_name", "package", "vault_id", "server": its name, "refused": ShareRefusal}} (no requestId), once
+   * an hour at most for each link.
+   */
+  'share.through.room': {
+    payload: { node_id: string }
+    response: { quota: WsModels['ShareQuota'] | null }
   }
   /**
    * The downloads of a share link or a package: those that run, then the latest first. For whoever may see
@@ -15064,6 +15138,8 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'peer.proxy.links',
   'peer.proxy.list',
   'peer.proxy.offer',
+  'peer.proxy.refused',
+  'peer.proxy.room',
   'peer.proxy.set',
   'peer.proxy.stop',
   'peer.proxy.visit',
@@ -15182,6 +15258,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'share.preview.get',
   'share.session.open',
   'share.through.options',
+  'share.through.room',
   'share.transfer.list',
   'share.transfer.notices',
   'share.upload.cancel',
@@ -15532,6 +15609,7 @@ export const WS_CONTRACT_TIMEOUTS: Readonly<Partial<Record<WsContractCommand, nu
   'share.fs.list': 30000,
   'share.preview.get': 30000,
   'share.session.open': 40000,
+  'share.through.room': 20000,
   'share.upload.finish': 180000,
   'share.upload.start': 30000,
   'storage.apiKey.add': 60000,

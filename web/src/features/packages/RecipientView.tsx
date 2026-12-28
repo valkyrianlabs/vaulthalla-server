@@ -1,4 +1,5 @@
 import React from 'react'
+import dynamic from 'next/dynamic'
 import NextImage from 'next/image'
 import { cn } from '@/util/cn'
 import { formatBytes, formatDate } from '@/lib/format'
@@ -8,10 +9,12 @@ import { InlineError } from '@/components/ui/State'
 import { ClockIcon, DownloadIcon, EnvelopeIcon, GiftIcon, LockIcon } from '@/components/ui/icons'
 import { PickedIcon } from '@/features/packages/Contents'
 import { NAME } from '@/features/packages/name'
-import { DownloadHelp } from '@/features/transfers/DownloadHelp'
 import { countFiles } from '@/features/packages/selection'
 import type { Contents } from '@/features/packages/model'
 import Logo from '@/public/vaulthalla-logo.png'
+
+// Not in the preview its sender sees while packing.
+const DownloadHelp = dynamic(() => import('@/features/transfers/DownloadHelp').then(m => m.DownloadHelp), { ssr: false })
 
 export interface RecipientPackage {
   name: string
@@ -33,7 +36,7 @@ const Tile = ({ icon: Icon }: { icon: React.ComponentType<React.SVGProps<SVGSVGE
 )
 
 // The page the recipient opens: who it is from, what is in it, one download. Nothing here opens a folder or a file.
-export const RecipientCard = ({ pack, single, onDownload, href, started }: { pack: RecipientPackage; single?: boolean; onDownload?: () => void; href?: string; started?: boolean }) => {
+export const RecipientCard = ({ pack, single, onDownload, href, started }: { pack: RecipientPackage; single?: boolean; onDownload?: React.MouseEventHandler; href?: string; started?: boolean }) => {
   const rest = pack.contents.slice(SHOWN)
   const button = (
     <>

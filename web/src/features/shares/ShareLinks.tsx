@@ -19,7 +19,7 @@ import { addressOf, hostOf } from '@/features/shares/linkAddress'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
 import { cn } from '@/util/cn'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
-import { TransferLine } from '@/features/transfers/TransferLine'
+import { RefusedLine, TransferLine } from '@/features/transfers/TransferLine'
 import { anyRunning } from '@/features/transfers/model'
 
 // Both only after something was pressed, so the list doesn't wait for them.
@@ -106,6 +106,7 @@ export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: Sha
           <span>Last used {formatRelative(share.last_accessed_at, 'never')}</span>
         </div>
         <TransferLine id={share.id} name={share.public_label || share.name || share.root_path} transfers={share.transfers} className="mt-1.5" />
+        {state === 'active' ? <RefusedLine transfers={share.transfers} server={share.through?.name} className="mt-1.5" /> : null}
       </div>
       {state === 'revoked' ? null : (
         <DropdownMenu
@@ -171,6 +172,7 @@ export const ShareLinkList = ({
                 name: changing.root_path.split('/').filter(Boolean).at(-1) ?? '',
                 path: changing.root_path,
                 isDirectory: changing.target_type === 'directory',
+                size: changing.transfers?.latest?.size_bytes ?? changing.transfers?.refused?.needs,
               }}
               link={changing}
               onChanged={moved => {

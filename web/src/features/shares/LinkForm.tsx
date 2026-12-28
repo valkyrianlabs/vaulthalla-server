@@ -24,6 +24,8 @@ export interface LinkTarget {
   name: string
   path: string
   isDirectory: boolean
+  // What a download of it takes, where that is known.
+  size?: number | null
 }
 
 export interface MadeLink {
@@ -214,7 +216,7 @@ export const LinkForm = ({
         )}
       </div>
 
-      <ShareThrough id="share-through" at={at} uploads={preset === 'upload'} />
+      <ShareThrough id="share-through" at={at} uploads={preset === 'upload'} bytes={preset === 'download' || !isDirectory ? target.size : null} />
 
       {preset === 'upload' ? null : (
         <label className="flex cursor-pointer items-center gap-2 text-[13px] text-fg-muted">

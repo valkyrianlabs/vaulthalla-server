@@ -57,7 +57,7 @@ export const ShareDialog = ({ vaultId, target, onGift, onClose }: { vaultId: num
             ) : (
               <LinkForm
                 vaultId={vaultId}
-                target={{ id: target.id, name: target.name, path: target.path, isDirectory: target.kind === 'dir' }}
+                target={{ id: target.id, name: target.name, path: target.path, isDirectory: target.kind === 'dir', size: target.size }}
                 onMade={setMade}
                 onCancel={onClose}>
                 <IdentityWarnings warnings={vaultWarnings.data} />

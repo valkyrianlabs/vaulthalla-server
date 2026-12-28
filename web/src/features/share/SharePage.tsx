@@ -25,6 +25,7 @@ import { parseShareHash, shareHash } from '@/features/share/shareLocation'
 import { recipientKind } from '@/features/share/recipient'
 
 // Loaded for a download link only: /share is close to its first-load budget.
+const QuotaDialog = dynamic(() => import('@/features/share/QuotaError').then(m => m.QuotaDialog), { ssr: false })
 const DownloadOnly = dynamic(() => import('@/features/share/DownloadOnly').then(m => m.DownloadOnly))
 
 const AWAY = 'The files are on another server, and it can’t be reached at the moment. Your link still works: try again in a little while.'
@@ -101,10 +102,15 @@ export function SharePage() {
           <EmptyState icon={LockIcon} title="This link can’t be opened" description={error ?? 'It may be mistyped, revoked or expired.'} />
         ) : kind === 'download' && share ? (
           <DownloadOnly key={source.key} source={source} share={share} token={token} />
-        ) : kind === 'dropbox' ? (
-          <Dropbox source={source} />
         ) : (
-          <FileBrowser source={source} path={path} onNavigate={next => { window.location.hash = shareHash({ token, path: next }) }} />
+          <>
+            {kind === 'dropbox' ? (
+              <Dropbox source={source} />
+            ) : (
+              <FileBrowser source={source} path={path} onNavigate={next => { window.location.hash = shareHash({ token, path: next }) }} />
+            )}
+            <QuotaDialog />
+          </>
         )}
       </main>
     </div>

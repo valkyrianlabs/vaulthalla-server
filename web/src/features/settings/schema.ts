@@ -334,6 +334,24 @@ export const SECTIONS: SectionDef[] = [
         type: { kind: 'publicAddresses' },
         changeWarning: 'Links that are already out keep the address they were sent with, also one you take off this list. They stop working if this server can’t be reached there any more.',
       },
+      {
+        key: 'enable_max_share_bandwidth',
+        label: 'Quota for links of linked servers',
+        hint: 'For a server with a traffic allowance. What this server hands out for linked servers (Proxy Mirror) is refused, before it starts, once its links and gifts have used up the amount below. Its own links are counted too, and never refused.',
+        type: bool,
+      },
+      {
+        key: 'max_share_bandwidth_volume_bytes',
+        label: 'At most',
+        hint: 'What visitors get and send. A file passes this server twice, in and out: enter half of an allowance that counts both.',
+        type: { kind: 'bytes' },
+      },
+      {
+        key: 'max_share_bandwidth_period',
+        label: 'In',
+        hint: 'The time before now, not the calendar’s day or month.',
+        type: { kind: 'enum', options: [{ value: '1d', label: '24 hours' }, { value: '1w', label: '7 days' }, { value: '1m', label: '30 days' }] },
+      },
     ],
   },
   {

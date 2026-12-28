@@ -13,7 +13,7 @@ import { CopyUrl } from '@/features/packages/CopyUrl'
 import { STATE, toPackage, type PackageInfo } from '@/features/packages/model'
 import { Since, tells } from '@/features/packages/Since'
 import { hostOf } from '@/features/shares/linkAddress'
-import { TransferLine } from '@/features/transfers/TransferLine'
+import { RefusedLine, TransferLine } from '@/features/transfers/TransferLine'
 
 interface Props {
   pack: PackageInfo
@@ -78,6 +78,7 @@ export const PackageDetails = ({ pack: p, until, trouble, cutOff, onEdit, onPaus
             ...(p.transfers.latest ? [['Latest download', <TransferLine key="t" id={p.id} name={p.name} transfers={p.transfers} />] as [React.ReactNode, React.ReactNode]] : []),
           ]}
         />
+        <RefusedLine transfers={p.transfers} server={p.through.name} />
         {p.mine ? <ContentsList pack={p} /> : null}
       </div>
     </SheetContent>

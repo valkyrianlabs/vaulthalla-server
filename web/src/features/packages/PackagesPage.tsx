@@ -24,7 +24,7 @@ import { STATE, type PackageInfo } from '@/features/packages/model'
 import { sinceText, tells } from '@/features/packages/Since'
 import { countFiles } from '@/features/packages/selection'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
-import { TransferLine } from '@/features/transfers/TransferLine'
+import { RefusedLine, TransferLine } from '@/features/transfers/TransferLine'
 import { packageAction, packageUrl, repack, replaceLink, usePackages } from '@/features/packages/api'
 
 // Only once one is opened, so the list doesn't wait for it.
@@ -152,6 +152,7 @@ export const PackagesPage = () => {
                     <span className="block max-w-64 text-fg-muted" title={`Opened ${formatInt(p.opens)} times`}>
                       {p.state === 'draft' ? '' : p.downloads ? formatInt(p.downloads) : <span className="text-fg-subtle">Not yet</span>}
                       <TransferLine id={p.id} name={p.name} transfers={p.transfers} />
+                      {p.state === 'active' ? <RefusedLine transfers={p.transfers} server={p.through.name} /> : null}
                     </span>
                   ),
                 },

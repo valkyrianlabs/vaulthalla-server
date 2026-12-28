@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { formatBytes } from '../../lib/format.ts'
-import { anyRunning, noticeText, percentOf, progressText, reasonText, whoOf, type Transfer } from './model.ts'
+import { anyRunning, noticeText, percentOf, progressText, reasonText, refusedText, whoOf, type Transfer } from './model.ts'
 
 const GB = 1024 ** 3
 const now = Date.UTC(2026, 0, 2, 12)
@@ -42,6 +42,15 @@ test('what its sender is told', () => {
     title: '“Films” was downloaded', text: 'alex@example.com has all of it.',
   })
   assert.match(noticeText({ ...notice, share_name: '', kind: 'interrupted', transfer: film() }).title, /“Films\.zip” stopped/)
-  assert.equal(anyRunning([undefined, { running: 0, interrupted: 1, complete: 0, latest: null }]), false)
-  assert.equal(anyRunning([{ running: 1, interrupted: 0, complete: 0, latest: null }]), true)
+  assert.equal(anyRunning([undefined, { running: 0, interrupted: 1, complete: 0, latest: null, refused: null }]), false)
+  assert.equal(anyRunning([{ running: 1, interrupted: 0, complete: 0, latest: null, refused: null }]), true)
+})
+
+test('what became of a download that a linked server had no room for', () => {
+  const refused = { at: at(0), upload: false, needs: 677e9, left: 412e9, volume: 3e12, period: '1d' as const, room: null, reference: '7F3K-92QD' }
+  assert.deepEqual(refusedText(refused, 'vps'), {
+    title: 'A download was refused at vps',
+    text: 'It needed 677 GB, and the share quota there had 412 GB of 3 TB per day left. With that quota it can never start. Reference: 7F3K-92QD.',
+  })
+  assert.match(refusedText({ ...refused, upload: true, room: at(-3) }, 'vps').text, /There is room from about/)
 })
