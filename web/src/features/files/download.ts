@@ -47,7 +47,8 @@ export const download = async (source: FsSource, target: EntryRef, label: string
   try {
     const ask = () => fetch(url, { method: 'HEAD', credentials: 'same-origin', cache: 'no-store' })
     let probe = await ask()
-    if (probe.status === 401 && source.reopen) {
+    // 401: the server no longer knows this visitor; 404: a link that has ended also answers this way.
+    if ((probe.status === 401 || probe.status === 404) && source.reopen) {
       // Their page says what is needed (a new code, or that the link has ended).
       if (!(await source.reopen())) return patch(id, { status: 'cancelled', finishedAt: Date.now(), detail: '' })
       probe = await ask()

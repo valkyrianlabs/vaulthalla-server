@@ -1,2 +1,3 @@
 - web: show only a download button on download-only share links (#669)
+- web: public download-only links download from their direct address, which needs no session, so they resume (#669)
 - web: open a share link again when the server no longer knows its visitor, before a download (#669)

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { recipientKind, rootDownload } from './recipient.ts'
+import { recipientKind, rootDownload, sessionlessUrl } from './recipient.ts'
 import { describeLink } from '../shares/shareMeta.ts'
 
 const folderOps = new Set(['metadata', 'list', 'download'])
@@ -26,6 +26,11 @@ test('a file downloads its own entry, or the root when it was not described', ()
   const file = { id: 7, path: '/', name: 'tape.mkv' }
   assert.deepEqual(rootDownload('file', 'Tapes', file), { target: file, label: 'tape.mkv', isDir: false })
   assert.deepEqual(rootDownload('file', 'tape.mkv', null), { target: '/', label: 'tape.mkv', isDir: false })
+})
+
+test('only a public link downloads without a session', () => {
+  assert.equal(sessionlessUrl({ access_mode: 'public' }, 'vhs_a b'), '/download/link?t=vhs_a%20b')
+  assert.equal(sessionlessUrl({ access_mode: 'email_validated' }, 'vhs_a'), null)
 })
 
 test('a download link is listed as download only', () => {
