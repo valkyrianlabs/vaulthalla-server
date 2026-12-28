@@ -277,7 +277,8 @@ TEST_F(EncryptedBucketTest, ManyMissingObjectsArePutBackAndShown) {
     std::vector<std::string> files;
     for (int i = 0; i < 12; ++i) files.push_back("/" + std::to_string(i) + ".txt");
     const auto shown = [](const Fixture& f, const std::string& remote) {
-        for (const auto& r : ops::sync_status::parity(superUser, f.vault, {}).at("remotes"))
+        const auto parity = ops::sync_status::parity(superUser, f.vault, {});  // GCC 14: a loop doesn't keep it
+        for (const auto& r : parity.at("remotes"))
             if (r.at("name") == remote) return r.at("bucket_changes").at("put_back").get<int>();
         return -1;
     };

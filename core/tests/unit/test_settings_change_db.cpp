@@ -98,7 +98,8 @@ protected:
     }
     json catalog() { return run(web, [&] { return WsChange::get(json::object(), web); }).data; }
     json vaultNow(const uint32_t id, const std::string& part) {
-        for (const auto& v : catalog().at("vaults"))
+        const auto all = catalog();  // GCC 14: a loop doesn't keep it
+        for (const auto& v : all.at("vaults"))
             if (v.at("id") == id)
                 for (const auto& p : v.at("parts"))
                     if (p.at("id") == part) return p;

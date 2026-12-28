@@ -294,7 +294,8 @@ TEST_F(ReplaceTest, WhoSaysItForAVaultTooIsNeverAskedThere) {
         const auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
         session->user = user;
         std::set<uint32_t> out;
-        for (const auto& v : protocols::ws::handler::fs::Storage::replaceAsk({}, session)["vaults"]) {
+        const auto answer = protocols::ws::handler::fs::Storage::replaceAsk({}, session);  // GCC 14: a loop doesn't keep it
+        for (const auto& v : answer.at("vaults")) {
             EXPECT_FALSE(v["vault_name"].get<std::string>().empty());
             out.insert(v["vault_id"].get<uint32_t>());
         }

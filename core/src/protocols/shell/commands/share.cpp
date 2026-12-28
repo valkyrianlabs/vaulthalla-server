@@ -152,7 +152,8 @@ json linkFrom(const CommandCall& call) {
     if (text.size() < 8) throw ops::Invalid("Give at least the first 8 characters of the link's id (vh share list)");
     if (text.size() >= 36) return Links::getFor({{"id", text}}, call.user).at("share");
     json found;
-    for (const auto& share : Links::listFor(json::object(), call.user).at("shares"))
+    const auto all = Links::listFor(json::object(), call.user);
+    for (const auto& share : all.at("shares"))
         if (share.at("id").get<std::string>().starts_with(text)) {
             if (!found.is_null()) throw ops::Invalid("More than one link starts with '" + text + "'. Give more of its id");
             found = share;
