@@ -258,8 +258,11 @@ TEST_F(SettingsChangeDb, OneVaultGoesItsOwnWay) {
 }
 
 TEST_F(SettingsChangeDb, WhoWinsInAConflictIsAskedWhereItCanHappen) {
-    const auto encrypted = test_support::versioned::makeCloudVault(superUser, "change", test_support::versioned::Versioning::Enabled, false);
+    using test_support::versioned::Versioning;
+    const auto encrypted = test_support::versioned::makeCloudVault(superUser, "change", Versioning::Enabled, true);
     EXPECT_TRUE(vaultNow(encrypted.id(), "conflicts").is_null()) << "an encrypted bucket is read by nobody else";
+    const auto older = test_support::versioned::makeCloudVault(superUser, "change-v0", Versioning::Enabled, false);
+    EXPECT_FALSE(vaultNow(older.id(), "conflicts").is_null()) << "encrypted, but its files have readable names";
     const auto key = std::dynamic_pointer_cast<vault::model::S3Vault>(encrypted.engine->vault)->firstRemote().api_key_id;
     const auto id = ops::vaults::create(superUser, {.name = "change_plain_" + tag(), .type = vault::model::VaultType::S3,
                                                     .s3 = ops::vaults::S3Spec{.api_key_id = key, .bucket = "change-plain-" + std::to_string(::getpid()),
