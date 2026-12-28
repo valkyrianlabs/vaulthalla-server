@@ -1503,6 +1503,12 @@ TEST_F(ProxyMirrorLinksTest, FilesAreUploadedThroughTheLinkedServer) {
     EXPECT_EQ(code(first), status::ok) << lines(first).dump();
     // Broken off, it isn't there, and can be sent again.
     EXPECT_EQ(code(part(200 * 1024, 100 * 1024, 50'000)), status::service_unavailable);
+    away = true;
+    const auto alone = part(200 * 1024, 100 * 1024);
+    away = false;
+    EXPECT_EQ(code(alone), status::service_unavailable);
+    ASSERT_TRUE(lines(alone)["error"].is_object()) << "in the shape the uploading page reads: " << lines(alone).dump();
+    EXPECT_EQ(lines(alone)["error"]["code"], "proxy_away");
     const auto before = connections.load();
     EXPECT_EQ(code(part(0, 100, SIZE_MAX, "nothing")), status::not_found) << "refused before a byte of it is asked for";
     EXPECT_EQ(connections, before);

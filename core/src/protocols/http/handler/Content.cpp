@@ -20,6 +20,8 @@
 #include "storage/Engine.hpp"
 #include "storage/PlaintextReader.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <algorithm>
 #include <optional>
 #include <string>
@@ -421,10 +423,20 @@ model::preview::Response throughPage(const request& req, const ws::Through& thro
     // Which link it is, the session says; what else the address holds is nobody's business over there.
     for (const auto& [name, value] : access::parseQuery(target))
         if (peer::proxy_lane::passesOn(name)) wanted.params.emplace(name, value);
-    if (wanted.body.size() > peer::proxy_lane::kMaxAskBody) return jsonError(req, status::payload_too_large, "too_large", "The request is too long");
+    // As the lane itself would say it: uploads have a shape of their own for a refusal (upload/Resumable.cpp).
+    const auto refuse = [&](const status st, const std::string_view code, const std::string_view message) {
+        auto res = jsonError(req, st, code, message);
+        if (wanted.path.starts_with("/upload/")) {
+            auto& said = std::get<string_response>(res);
+            said.body() = nlohmann::json{{"error", {{"code", code}, {"message", message}}}}.dump();
+            said.prepare_payload();
+        }
+        return res;
+    };
+    if (wanted.body.size() > peer::proxy_lane::kMaxAskBody) return refuse(status::payload_too_large, "too_large", "The request is too long");
 
     const auto tryAgain = [&](const std::string_view code, const std::string_view message) {
-        auto res = jsonError(req, status::service_unavailable, code, message);
+        auto res = refuse(status::service_unavailable, code, message);
         std::get<string_response>(res).set(field::retry_after, std::to_string(proxy::front::kRetryAfter.count()));
         return res;
     };
@@ -433,7 +445,7 @@ model::preview::Response throughPage(const request& req, const ws::Through& thro
         answer = proxy::front::page(through, wanted);
     } catch (const proxy::front::Refused& e) {
         log::Registry::http()->debug("[a linked server's share page] {}", e.what());
-        if (e.why == proxy::front::Trouble::Unavailable) return jsonError(req, status::unauthorized, "unauthorized", "The link has to be opened again");
+        if (e.why == proxy::front::Trouble::Unavailable) return refuse(status::unauthorized, "unauthorized", "The link has to be opened again");
         if (e.why == proxy::front::Trouble::Busy) return tryAgain("busy", "Too much is running at the moment. Try again in a little while.");
         return tryAgain("proxy_away", "The files are on another server, and it can't be reached at the moment. Try again in a little while.");
     }
