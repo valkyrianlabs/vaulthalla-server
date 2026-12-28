@@ -218,6 +218,8 @@ TEST_F(ShareDownloadDbTest, ARunningDownloadEndsWithItsLink) {
     const auto old = guardOf(created.public_token);
     ASSERT_TRUE(old());
     const auto rotated = manager->rotateLinkToken(admin, id);
+    EXPECT_EQ(rotated.link->vault_role_id, manager->getLinkForManagement(admin, id)->vault_role_id);
+    EXPECT_TRUE(rotated.link->vault_role_id) << "the answer says who it is for, as the list does";
     EXPECT_FALSE(old());
 
     const auto last = guardOf(rotated.public_token);

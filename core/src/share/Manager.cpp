@@ -1019,6 +1019,7 @@ RotateLinkTokenResult Manager::rotateLinkToken(const rbac::Actor& actor, const s
     store_->revokeSessionsForShare(link->id);
     rbac::bumpPolicyEpoch();  // as in revokeLink()
     auto rotated = requirePtr(store_->getLink(link->id), "Share link not found after token rotation");
+    store_->loadAudience({rotated});
     store_->appendAuditEvent(audit);
 
     return {
