@@ -186,7 +186,7 @@ std::string summary(const json& guide) {
         out += "  " + name + "  " + q->at("answer").get<std::string>() + "\n";
     }
     for (const auto& fact : guide.at("facts"))
-        if (fact.contains("url")) out += "\n" + guideText(fact.at("text").get<std::string>(), "") + fact.at("url").get<std::string>() + "\n";
+        if (fact.contains("url")) out += "\n" + wrapped(fact.at("text")) + fact.at("url").get<std::string>() + "\n";
     return out + "\nChange any of this later with `vh setup guide`, or in the web console under Settings.\n";
 }
 

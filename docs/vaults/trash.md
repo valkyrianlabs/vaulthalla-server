@@ -91,7 +91,7 @@ Two smaller choices are in the same window:
 
 - **Replace and don't ask me again** is remembered for your account, in every browser and in Desktop. From then on the upload
   replaces at once, and its line in the list of transfers says what it replaced. Where the trash can't keep the old
-  content, the window comes once more and says that it is gone for good. **Replace and don't ask me again in this vault** ends that, too. To be asked again everywhere, use **Your account > Uploads**, or **More > Ask Before an Upload Replaces a File** in Desktop.
+  content, the window comes once more and says that it is gone for good. **Replace and don't ask me again in this vault** ends that, too. **Your account > Uploads** lists these vaults, with **Ask again** for each. To be asked again everywhere, use the switch there, or **More > Ask Before an Upload Replaces a File** in Desktop.
 - **Keep earlier versions in this vault** switches [local versioning](/vaults/recovery) on, if you may change the vault.
 
 A vault with local versioning doesn't ask: the old content stays as an earlier version. Versions keep what is on this
