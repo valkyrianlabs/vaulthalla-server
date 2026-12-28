@@ -1210,8 +1210,13 @@ TEST_F(ProxyMirrorLinksTest, ALinkForPeopleOpensOnThePageOfTheLinkedServer) {
     EXPECT_EQ(record(share::Transfer::State::Complete).state, share::Transfer::State::Complete);
     EXPECT_EQ(page("open", {{"token", token}, {"session_token", session}, {"kind", "share_link"}})["status"], "ready");
 
-    // Taken back from that server, nobody's confirmed address opens it there.
-    (void)Links::update({{"id", made["share"]["id"]}, {"through", json::object()}}, sessionOf(sender));
+    // Taken back from that server, nobody's confirmed address opens it there. The answer says who the new link is for, as the
+    // list does.
+    const auto back = Links::update({{"id", id}, {"through", json::object()}}, sessionOf(sender));
+    const auto listed = Links::get({{"id", id}}, sessionOf(sender))["share"];
+    ASSERT_TRUE(back["share"].contains("recipients")) << back["share"].dump();
+    EXPECT_EQ(back["share"]["recipients"], listed["recipients"]);
+    EXPECT_NE(back["share"].dump().find("oma@example.com"), std::string::npos);
     EXPECT_EQ(download(opened["package"]["download_path"]).first, status::not_found);
 }
 
