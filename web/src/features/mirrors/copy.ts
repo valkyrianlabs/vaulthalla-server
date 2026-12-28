@@ -380,7 +380,7 @@ export const MIRROR_COPY = {
   versionsKeep: 'Keep versions of what the core replaces or deletes',
   versionsKeepLast: 'Versions per file',
   versionsMaxAge: 'Days kept',
-  versionsQuota: 'Space they may take (bytes)',
+  versionsQuota: 'Space they may take',
   versionsLimitHint: 'Blank: the default (10 versions, 30 days). 0: no limit of this kind.',
   versionsSave: 'Save',
   versionsSaved: (on: boolean) => (on ? 'Versions are kept here now' : 'Versions are no longer kept here'),

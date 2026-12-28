@@ -25,6 +25,7 @@
 #include "protocols/shell/Transfer.hpp"
 #include "mirror/opaque/Recover.hpp"
 #include "rbac/identities/User.hpp"
+#include "units/Size.hpp"
 
 #include <fmt/format.h>
 #include <nlohmann/json.hpp>
@@ -219,9 +220,9 @@ std::variant<std::shared_ptr<vh::mirror::opaque::recover::Source>, CommandResult
     try {
         auto staging = oc::Staging::create();
         if (staging->available() < size + size / 20 + (64ull << 20))
-            return invalid(fmt::format("{}: the archive ({} bytes) does not fit this server's free space beside its "
+            return invalid(fmt::format("{}: the archive ({}) does not fit this server's free space beside its "
                                        "vaults; nothing was written [{}]",
-                                       ERR, size, oc::kNoSpace));
+                                       ERR, units::sizeText(size), oc::kNoSpace));
         oc::DumpReader reader(std::move(staging));
         if (!SocketIO::send_json(fd, {{"type", "transfer-ready"}, {"size", size}}))
             return CommandResult{tx::exitcode::kTempFail, "", std::string(ERR) + ": the client went away\n"};

@@ -101,7 +101,7 @@ TEST_F(VaultParityTest, CreateKeepsTheSameFieldsOnBothSurfaces) {
     const auto [code, out] = cli("vault create " + cliName + " --local --desc notes --quota 1G", superUser);
     ASSERT_EQ(code, 0) << out;
     const auto added = protocols::ws::handler::Vaults::add(
-        json{{"name", wsName}, {"type", "local"}, {"description", "notes"}, {"quota", 1024ull * 1024 * 1024}}, ws(superUser));
+        json{{"name", wsName}, {"type", "local"}, {"description", "notes"}, {"quota", 1'000'000'000}}, ws(superUser));
 
     const auto cliVault = db::query::vault::Vault::getVault(cliName, superUser->id);
     ASSERT_TRUE(cliVault);

@@ -18,7 +18,7 @@ import { TrashIcon } from '@/components/ui/icons'
 import { useCurrentVault } from '@/features/vaults/VaultShell'
 import { useCredentials, useUserNames, VAULT_EDIT, VAULT_REMOVE } from '@/features/vaults/hooks'
 import { vaultTypeLabel, type VaultDetail } from '@/features/vaults/model'
-import { QuotaInput, quotaBytes, quotaDefaults, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName, type QuotaUnit } from '@/features/vaults/fields'
+import { QuotaInput, SLUG_PATTERN, storageTierHint, storageTierOptions, validateFuseName } from '@/features/vaults/fields'
 import { withEncryptionWaiver } from '@/features/vaults/waiver'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 import { UPSTREAM_ENCRYPTION_OFF, UPSTREAM_ENCRYPTION_ON } from '@/features/vaults/encryptionCopy'
@@ -55,8 +55,7 @@ interface GeneralValues {
   name: string
   description: string
   owner_id: string
-  quota_amount: string
-  quota_unit: QuotaUnit
+  quota: number | null
   slug: string
   fuse_name: string
   is_active: boolean
@@ -66,7 +65,7 @@ const generalDefaults = (vault: VaultDetail): GeneralValues => ({
   name: vault.name,
   description: vault.description ?? '',
   owner_id: String(vault.owner_id || ''),
-  ...quotaDefaults(vault.quota),
+  quota: vault.quota || null,
   slug: vault.slug ?? '',
   fuse_name: vault.fuse_name ?? '',
   is_active: vault.is_active,
@@ -96,7 +95,7 @@ const GeneralForm = ({ vault }: { vault: VaultDetail }) => {
     const payload: Parameters<typeof api.send<'storage.vault.update'>>[1] = { id: vault.id }
     if (dirty.name) payload.name = values.name.trim()
     if (dirty.description) payload.description = values.description.trim()
-    if (dirty.quota_amount || dirty.quota_unit) payload.quota = quotaBytes(values)
+    if (dirty.quota) payload.quota = values.quota ?? 0
     if (dirty.owner_id && values.owner_id) payload.owner_id = Number(values.owner_id)
     if (dirty.slug) payload.slug = values.slug.trim()
     if (dirty.fuse_name) payload.fuse_name = values.fuse_name.trim() || null
@@ -137,7 +136,7 @@ const GeneralForm = ({ vault }: { vault: VaultDetail }) => {
             <Field label="Description" htmlFor={`${ids}-description`} className="sm:col-span-2">
               <Textarea id={`${ids}-description`} rows={2} {...register('description')} />
             </Field>
-            <Field label="Quota" htmlFor={`${ids}-quota`} hint="Empty means no quota." error={errors.quota_amount?.message}>
+            <Field label="Quota" htmlFor={`${ids}-quota`} hint="Empty means no quota.">
               <QuotaInput id={`${ids}-quota`} />
             </Field>
             <Field

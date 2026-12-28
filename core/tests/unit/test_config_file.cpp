@@ -105,11 +105,24 @@ TEST(ConfigFileText, ARemovedKeyTakesOnlyItsOwnLines) {
 }
 
 // <key>_bytes wins over <key>_mb when the file is read (config_yaml.hpp), so that is the one to change.
-TEST(ConfigFileText, ASizeIsChangedInTheSpellingTheFileUses) {
-    EXPECT_EQ(file::apply("a:\n  size_bytes: 1048576  # b\n", {set({"a", "size_mb"}, "2")}), "a:\n  size_bytes: 2097152  # b\n");
-    EXPECT_EQ(file::apply("a:\n  size_mb: 1  # b\n", {set({"a", "size_mb"}, "2")}), "a:\n  size_mb: 2  # b\n");
-    EXPECT_EQ(file::apply("a:\n  size_bytes: 1000  # b\n", {set({"a", "size_mb"}, "2"), drop({"a", "size_bytes"})}),
-              "a:\n  size_bytes: 2097152 # b\n") << "from an odd size back to whole MiB";
+// Sizes had other names that count in 1024 (config_yaml.hpp). One that is changed gets the new name in its line.
+TEST(ConfigFileText, AChangedSizeGetsItsNewNameWhereTheOldOneWas) {
+    const auto change = [](const std::string& text, const std::string& key, const std::string& value) {
+        const auto out = file::apply(text, {set({"a", key}, value)});
+        const auto now = YAML::Load(out);
+        EXPECT_EQ(now["a"][key].as<std::string>(), value) << out;
+        return out;
+    };
+    EXPECT_EQ(change("a:\n  x: 1\n  max_size_mb: 10240      # 10 GB\n  y: 2\n", "max_size", "20GB"),
+              "a:\n  x: 1\n  max_size: 20GB          # 10 GB\n  y: 2\n");
+    EXPECT_EQ(change("a:\n  max_size_bytes: 1000 # b\n", "max_size", "2MB"), "a:\n  max_size: 2MB        # b\n");
+    EXPECT_EQ(change("a:\n  rotate_max_size: '50M'\n", "rotate_size", "60MB"), "a:\n  rotate_size: '60MB'\n");
+    EXPECT_EQ(change("a:\n  \"max_retained_logs_size\": 1G\n", "max_total_size", "2GB"), "a:\n  max_total_size: 2GB\n");
+    EXPECT_EQ(change("a:\n  s_mb: 1\n  # why\n  s_bytes: 5 # b\n  y: 2\n", "s", "2MB"), "a:\n  # why\n  s: 2MB     # b\n  y: 2\n");
+    EXPECT_EQ(change("a:\n  s_bytes: 5\n  s_mb: 1\n", "s", "2MB"), "a:\n  s: 2MB\n") << "both old names";
+    EXPECT_EQ(change("a:\n  s_mb: 1\n  s: 3MB\n", "s", "2MB"), "a:\n  s_mb: 1\n  s: 2MB\n") << "the new one counts already";
+    EXPECT_EQ(change("a: {s_mb: 1}\n", "s", "2MB"), "a: {s_mb: 1, s: 2MB}\n") << "and wins";
+    EXPECT_EQ(change("b:\n  s_mb: 1\n", "s", "2MB"), "b:\n  s_mb: 1\n\na:\n  s: 2MB\n") << "somebody else's";
 }
 
 TEST(ConfigFileText, WhatItCannotEditIsRefusedAndNamed) {

@@ -500,7 +500,7 @@ TEST_F(DeriveQueueDbTest, PeriodicEvictionHonoursTheCacheCap) {
     const auto ready = settle(file, "model-glb");
     ASSERT_EQ(ready.status, DeriveStatus::Ready);
 
-    configure([](config::Config& c) { c.caching.max_size_mb = 0; });
+    configure([](config::Config& c) { c.caching.max_size_bytes = 0; });
     EXPECT_GE(cache::evictPeriodic(), ready.artifact->size);
     EXPECT_FALSE(std::filesystem::exists(ready.artifact->path));
     EXPECT_EQ(cache::Store::lookup(engine, keyFor(*file, "model-glb")).status, cache::LookupStatus::Missing);

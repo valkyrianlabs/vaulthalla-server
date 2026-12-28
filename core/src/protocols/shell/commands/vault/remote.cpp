@@ -9,9 +9,9 @@
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "CommandUsage.hpp"
 
-#include "fs/ops/file.hpp"
 #include "ops/Error.hpp"
 #include "ops/VaultRemote.hpp"
+#include "units/Size.hpp"
 #include "vault/model/Vault.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -49,7 +49,7 @@ std::string detachText(const vrops::Status& s) {
     if (s.progress && rd::beforeCutover(r.state)) {
         const auto& p = *s.progress;
         out += fmt::format("  files:         {} of {} held and verified here ({} of {})\n", p.files_done, p.files_total,
-                           vh::fs::ops::bytesToSize(p.bytes_done), vh::fs::ops::bytesToSize(p.bytes_total));
+                           units::sizeText(p.bytes_done), units::sizeText(p.bytes_total));
     }
     if (s.detach_items.files_fetched)
         out += fmt::format("  fetched:       {} file(s) from the bucket\n", s.detach_items.files_fetched);
@@ -69,7 +69,7 @@ std::string detachText(const vrops::Status& s) {
         const auto e = rd::estimateFromJson(*r.estimate);
         if (r.mode != rd::Mode::InPlace)
             out += fmt::format("  estimate:      {} file(s) to fetch ({})\n", e.files_remote_only,
-                               vh::fs::ops::bytesToSize(e.bytes_remote_only));
+                               units::sizeText(e.bytes_remote_only));
         if (e.history_in_bucket_only)
             out += fmt::format("  history:       {} earlier version(s) are kept only in the bucket's history\n",
                                e.history_in_bucket_only);
@@ -156,9 +156,9 @@ std::string statusText(const vrops::Status& s, const bool named = false) {
     if (s.progress) {
         const auto& p = *s.progress;
         out += fmt::format("  files:         {} of {} sent ({} of {})\n", p.files_done, p.files_total,
-                           vh::fs::ops::bytesToSize(p.bytes_done), vh::fs::ops::bytesToSize(p.bytes_total));
+                           units::sizeText(p.bytes_done), units::sizeText(p.bytes_total));
         if (p.bytes_per_second)
-            out += fmt::format("  rate:          {}/s{}\n", vh::fs::ops::bytesToSize(*p.bytes_per_second),
+            out += fmt::format("  rate:          {}/s{}\n", units::sizeText(*p.bytes_per_second),
                                p.eta_seconds ? fmt::format(", about {} s left", *p.eta_seconds) : std::string{});
         if (p.passes) out += fmt::format("  catch-up:      {} pass(es)\n", p.passes);
     }
@@ -166,7 +166,7 @@ std::string statusText(const vrops::Status& s, const bool named = false) {
     if (a.estimate) {
         const auto e = ra::estimateFromJson(*a.estimate);
         out += fmt::format("  estimate:      {} PUT request(s), {} to upload; {}\n", e.put_requests,
-                           vh::fs::ops::bytesToSize(e.upload_bytes),
+                           units::sizeText(e.upload_bytes),
                            e.priced ? "estimated cost " + e.estimated_cost.value_or("?") : std::string("not priced"));
     }
     if (a.verified_at) out += fmt::format("  verified:      {}\n", when(*a.verified_at));
@@ -278,7 +278,7 @@ CommandResult accessCmd(const CommandCall& call) {
 }
 
 std::string counted(const uint64_t files, const uint64_t bytes) {
-    return fmt::format("{} file(s) ({})", files, vh::fs::ops::bytesToSize(bytes));
+    return fmt::format("{} file(s) ({})", files, units::sizeText(bytes));
 }
 
 std::string priced(const vh::vault::remotes::FillEstimate& e, const std::optional<std::string>& cost) {

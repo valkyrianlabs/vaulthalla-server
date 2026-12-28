@@ -121,7 +121,7 @@ protected:
         });
         auto config = config::Registry::get();
         config.email = {};
-        config::Registry::set(config);
+        config::Registry::save(config);   // the file too: every suite after this one saves into the same copy
         cloud.reset();
     }
 

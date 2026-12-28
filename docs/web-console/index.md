@@ -100,7 +100,7 @@ On the page you can:
 - Click a file to compare both copies side by side: sizes, modification times, hashes and types always; images, video and audio next to each other; text files as a line diff.
 
 :::callout[Bucket reads are metered]{variant="info"}
-Previewing the bucket's copy downloads it from your provider, within the vault's request and price budgets. Small copies load when you open the comparison; larger ones wait for **Load the bucket copy**, and copies over 32 MiB are not previewed.
+Previewing the bucket's copy downloads it from your provider, within the vault's request and price budgets. Small copies load when you open the comparison; larger ones wait for **Load the bucket copy**, and copies over 33.6 MB are not previewed.
 :::
 
 A file whose copy changed again after the conflict was recorded is refused with "Changed since recorded" and stays in the list, so a decision never overwrites a change you have not seen.

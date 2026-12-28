@@ -4,6 +4,7 @@
 #include "config/util.hpp"
 #include "log/Rotator.hpp"
 #include "preview/contract/Thumbnails.hpp"
+#include "units/Size.hpp"
 
 #include <array>
 #include <filesystem>
@@ -20,7 +21,7 @@ namespace vh::config {
 
 // The values here are what the daemon uses for a key config.yaml doesn't have. They are the shipped file's
 // (deploy/config/config.yaml): test_config_defaults.cpp fails when the two differ.
-constexpr static uintmax_t MAX_PREVIEW_SIZE_BYTES = 512 * 1024 * 1024;
+constexpr static uint64_t MAX_PREVIEW_SIZE_BYTES = 512 * units::kMiB;
 
 struct WebsocketConfig {
     bool enabled = true;  // @fact config:websocket_server.enabled
@@ -39,7 +40,7 @@ struct HttpPreviewConfig {
     std::string host = "127.0.0.1";  // @fact config:http_preview_server.host
     uint16_t port = 36970;  // @fact config:http_preview_server.port
     unsigned int max_connections = 512;  // @fact config:http_preview_server.max_connections
-    uintmax_t max_preview_size_bytes = MAX_PREVIEW_SIZE_BYTES;  // @fact config:http_preview_server.max_preview_size_mb default=512
+    uint64_t max_preview_size_bytes = MAX_PREVIEW_SIZE_BYTES;  // @fact config:http_preview_server.max_preview_size default=512MiB
 };
 
 // The device listener (Vaulthalla Desktop's mutual-TLS endpoint, docs/pairing.md). There is no host: it listens on
@@ -78,8 +79,10 @@ struct DeviceServerConfig {
     DeviceAdvertiseConfig advertise;
 };
 
+inline constexpr uint64_t kSmallestPart = 5 * units::kMiB;   // S3's own rule for every part but the last
+
 struct S3GatewayMultipartConfig {
-    uint32_t min_part_size_mb = 5;  // @fact config:s3_gateway.multipart.min_part_size_mb
+    uint64_t min_part_size_bytes = kSmallestPart;  // @fact config:s3_gateway.multipart.min_part_size default=5MiB
     uint32_t abort_after_days = 7;  // @fact config:s3_gateway.multipart.abort_after_days
 };
 
@@ -100,7 +103,7 @@ struct S3GatewayConfig {
     std::string host = "127.0.0.1";  // @fact config:s3_gateway.host
     uint16_t port = 39000;  // @fact config:s3_gateway.port
     unsigned int max_connections = 1024;
-    uintmax_t max_body_size_bytes = 5ull * 1024ull * 1024ull * 1024ull;
+    uint64_t max_body_size_bytes = 5 * units::kGiB;
     bool require_sigv4 = true;  // @fact config:s3_gateway.require_sigv4
     bool allow_path_style = true;  // @fact config:s3_gateway.allow_path_style
     bool allow_virtual_hosted_style = true;  // @fact config:s3_gateway.allow_virtual_hosted_style
@@ -126,7 +129,7 @@ struct ThumbnailsConfig {
 };
 
 struct CachingConfig {
-    unsigned int max_size_mb = 10240;  // @fact config:caching.max_size_mb
+    uint64_t max_size_bytes = 10 * units::kGB;  // @fact config:caching.max_size default=10GB
     ThumbnailsConfig thumbnails;
 };
 
@@ -148,11 +151,11 @@ struct PreviewDeriveConfig {
     std::filesystem::path helper_dir = "/usr/lib/vaulthalla/helpers";  // @fact config:preview.derive.helper_dir
     uint32_t max_concurrency = 2;  // @fact config:preview.derive.max_concurrency
     uint32_t max_queue = 64;  // @fact config:preview.derive.max_queue
-    uint32_t max_ram_mb = 2048;            // RLIMIT_AS per helper; @fact config:preview.derive.max_ram_mb
+    uint64_t max_ram_bytes = 2 * units::kGiB;       // RLIMIT_AS per helper; @fact config:preview.derive.max_ram default=2GiB
     uint32_t max_cpu_seconds = 300;        // RLIMIT_CPU per helper; @fact config:preview.derive.max_cpu_seconds
     // SIGKILL of the helper's process group
     uint32_t wall_timeout_seconds = 600;  // @fact config:preview.derive.wall_timeout_seconds
-    uint32_t max_output_mb = 512;          // artifact size cap; @fact config:preview.derive.max_output_mb
+    uint64_t max_output_bytes = 512 * units::kMiB;  // artifact size cap; @fact config:preview.derive.max_output default=512MiB
     // negative-cache lifetime (or until the source changes)
     uint32_t failure_ttl_hours = 24;  // @fact config:preview.derive.failure_ttl_hours
 };
@@ -453,7 +456,7 @@ struct VaultsOpaqueConfig {
 // that decide by time (conflict setting auto) and keep no versions, until somebody decides which version stays
 // (sync/Outside.hpp).
 struct VaultsSmartVersioningConfig {
-    // 0..1048576, of all vaults together. Never reserved: what is kept goes when the room is needed. 0: nothing is kept for a
+    // 0..1048576 GB, of all vaults together. Never reserved: what is kept goes when the room is needed. 0: nothing is kept for a
     // decision, and only the trash's own day for what sync replaced is left.
     double limit_gb = 25;  // @fact config:vaults.smart_versioning.limit_gb
 };
@@ -540,10 +543,10 @@ struct OperatorEmailsConfig {
 
 struct AuditLogConfig {
     std::chrono::days retention_days = std::chrono::days(30);
-    uintmax_t rotate_max_size = 50 * 1024 * 1024; // 50MB
+    uint64_t rotate_size_bytes = 50 * units::kMB;
     std::chrono::hours rotate_interval = std::chrono::hours(24);
     log::Rotator::Compression compression = log::Rotator::Compression::Zstd;
-    uintmax_t max_retained_logs_size = 1024 * 1024 * 1024; // 1GB
+    uint64_t max_total_size_bytes = 1 * units::kGB;
     bool strict_retention = false; // If true, retain logs for full retention days minimum, even if over the size limit
 };
 

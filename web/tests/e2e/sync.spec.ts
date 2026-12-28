@@ -18,8 +18,8 @@ test.beforeAll(async ({ browser }) => {
 })
 
 const ID = 3
-const MB = 1024 ** 2
-const GB = 1024 ** 3
+const MB = 1e6
+const GB = 1e9
 const tally = (files: number, bytes: number) => ({ files, bytes })
 const NONE = tally(0, 0)
 

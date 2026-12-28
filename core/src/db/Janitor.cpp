@@ -26,7 +26,7 @@
 using namespace vh::config;
 
 namespace vh::db::janitor_impl {
-// Derived preview artifacts are kept within caching.max_size_mb on a shorter cadence than the DB sweep.
+// Derived preview artifacts are kept within caching.max_size on a shorter cadence than the DB sweep.
 constexpr std::chrono::minutes kDerivedCacheInterval{15};
 // Finished upstream events (done/skipped) are kept this long for status and diagnostics (#96).
 constexpr std::chrono::hours kUpstreamInboxRetention{24 * 7};

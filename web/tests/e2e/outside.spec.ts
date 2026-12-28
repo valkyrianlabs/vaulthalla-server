@@ -15,8 +15,8 @@ test.beforeAll(async ({ browser }) => {
   if (!OFFLINE) await authenticateAndSaveState(browser)
 })
 
-const MB = 1024 ** 2
-const GB = 1024 ** 3
+const MB = 1e6
+const GB = 1e9
 
 const SMALL = {
   id: 3,
@@ -67,7 +67,7 @@ const LARGE = {
   share: 61,
   large: true,
   ends_at: NOW + 21 * 3600,
-  free_bytes: 1.2 * 1024 * GB,
+  free_bytes: 1200 * GB,
   trash_room_bytes: 88 * GB,
 }
 const SQUEEZED = { ...SMALL, id: 5, vault_name: 'recipes', vault_id: 6, bucket: 'studio-recipes', files: 6, changed: 6, deleted: 0, both: 0, kept_files: 3, kept_bytes: 2.1 * MB, not_here: 1, let_go: 2, started_at: NOW - 86_400 * 3, last_at: NOW - 86_400 * 3 }

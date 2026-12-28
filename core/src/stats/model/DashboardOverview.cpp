@@ -5,7 +5,6 @@
 #include "db/query/stats/RetentionStats.hpp"
 #include "db/query/stats/Snapshot.hpp"
 #include "db/query/sync/Event.hpp"
-#include "fs/ops/file.hpp"
 #include "fs/cache/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/CacheStats.hpp"
@@ -23,6 +22,7 @@
 #include "storage/s3/pricing/PriceSourcePolicy.hpp"
 #include "sync/Outside.hpp"
 #include "config/Registry.hpp"
+#include "units/Size.hpp"
 #include "vault/LocalSpaceMover.hpp"
 
 #include <algorithm>
@@ -102,24 +102,6 @@ std::string dashboardOverviewFormatRatio(const double value) {
 std::string dashboardOverviewFormatPercent(const double ratio) {
     char buffer[32];
     std::snprintf(buffer, sizeof(buffer), "%.1f%%", ratio * 100.0);
-    return buffer;
-}
-
-std::string dashboardOverviewFormatBytes(const std::uint64_t value) {
-    constexpr double kib = 1024.0;
-    constexpr double mib = kib * 1024.0;
-    constexpr double gib = mib * 1024.0;
-
-    char buffer[48];
-    if (value >= static_cast<std::uint64_t>(gib)) {
-        std::snprintf(buffer, sizeof(buffer), "%.1f GiB", static_cast<double>(value) / gib);
-    } else if (value >= static_cast<std::uint64_t>(mib)) {
-        std::snprintf(buffer, sizeof(buffer), "%.1f MiB", static_cast<double>(value) / mib);
-    } else if (value >= static_cast<std::uint64_t>(kib)) {
-        std::snprintf(buffer, sizeof(buffer), "%.1f KiB", static_cast<double>(value) / kib);
-    } else {
-        std::snprintf(buffer, sizeof(buffer), "%llu B", static_cast<unsigned long long>(value));
-    }
     return buffer;
 }
 
@@ -499,8 +481,8 @@ DashboardCardSummary dashboardOverviewBuildFuse(const DashboardOverviewCardDescr
     dashboardOverviewAddMetric(card, "expected_errors", "Expected Ops", dashboardOverviewFormatCount(stats.expectedErrors), stats.expectedErrors == 0 ? "healthy" : "info", static_cast<double>(stats.expectedErrors));
     dashboardOverviewAddMetric(card, "open_handles", "Open Handles", dashboardOverviewFormatCount(stats.openHandlesCurrent), "info", static_cast<double>(stats.openHandlesCurrent));
     dashboardOverviewAddMetric(card, "open_peak", "Peak Handles", dashboardOverviewFormatCount(stats.openHandlesPeak), "info", static_cast<double>(stats.openHandlesPeak));
-    dashboardOverviewAddMetric(card, "read_bytes", "Read", dashboardOverviewFormatBytes(stats.readBytes), "info", static_cast<double>(stats.readBytes), "bytes");
-    dashboardOverviewAddMetric(card, "write_bytes", "Write", dashboardOverviewFormatBytes(stats.writeBytes), "info", static_cast<double>(stats.writeBytes), "bytes");
+    dashboardOverviewAddMetric(card, "read_bytes", "Read", units::sizeText(stats.readBytes), "info", static_cast<double>(stats.readBytes), "bytes");
+    dashboardOverviewAddMetric(card, "write_bytes", "Write", units::sizeText(stats.writeBytes), "info", static_cast<double>(stats.writeBytes), "bytes");
     dashboardOverviewAddMetric(card, "avg_latency", "Avg Latency", dashboardOverviewFormatMillis(avgLatencyMs), avgLatencyMs > 100.0 ? "warning" : "info", avgLatencyMs, "ms");
     dashboardOverviewAddMetric(card, "max_latency", "Max Latency", dashboardOverviewFormatMillis(maxLatencyMs), maxLatencyMs > 500.0 ? "warning" : "info", maxLatencyMs, "ms");
     dashboardOverviewAddMetric(card, "op_types", "Op Types", dashboardOverviewFormatCount(activeOpTypes), "info", static_cast<double>(activeOpTypes));
@@ -535,17 +517,17 @@ DashboardCardSummary dashboardOverviewBuildCache(const DashboardOverviewCardDesc
 
     dashboardOverviewAddMetric(card, "hit_rate", "Hit Rate", dashboardOverviewFormatPercent(hitRate), card.severity, hitRate);
     dashboardOverviewAddMetric(card, "occupancy", "Occupancy", occupancy ? dashboardOverviewFormatPercent(*occupancy) : "unknown", !occupancy ? "unknown" : *occupancy > 0.90 ? "warning" : "info", occupancy);
-    dashboardOverviewAddMetric(card, "used", "Used", dashboardOverviewFormatBytes(stats.used_bytes), "info", static_cast<double>(stats.used_bytes), "bytes");
-    dashboardOverviewAddMetric(card, "free", "Free", bounded ? dashboardOverviewFormatBytes(CacheStats::free_bytes(stats)) : "unknown", bounded ? "info" : "unknown", freeBytes, "bytes");
-    dashboardOverviewAddMetric(card, "capacity", "Capacity", bounded ? dashboardOverviewFormatBytes(stats.capacity_bytes) : "unknown", bounded ? "info" : "unknown", capacityBytes, "bytes");
+    dashboardOverviewAddMetric(card, "used", "Used", units::sizeText(stats.used_bytes), "info", static_cast<double>(stats.used_bytes), "bytes");
+    dashboardOverviewAddMetric(card, "free", "Free", bounded ? units::sizeText(CacheStats::free_bytes(stats)) : "unknown", bounded ? "info" : "unknown", freeBytes, "bytes");
+    dashboardOverviewAddMetric(card, "capacity", "Capacity", bounded ? units::sizeText(stats.capacity_bytes) : "unknown", bounded ? "info" : "unknown", capacityBytes, "bytes");
     dashboardOverviewAddMetric(card, "requests", "Requests", dashboardOverviewFormatCount(requests), card.severity, static_cast<double>(requests));
     dashboardOverviewAddMetric(card, "hits", "Hits", dashboardOverviewFormatCount(stats.hits), "healthy", static_cast<double>(stats.hits));
     dashboardOverviewAddMetric(card, "misses", "Misses", dashboardOverviewFormatCount(stats.misses), stats.misses == 0 ? "healthy" : "info", static_cast<double>(stats.misses));
     dashboardOverviewAddMetric(card, "inserts", "Inserts", dashboardOverviewFormatCount(stats.inserts), "info", static_cast<double>(stats.inserts));
     dashboardOverviewAddMetric(card, "evictions", "Evictions", dashboardOverviewFormatCount(stats.evictions), stats.evictions == 0 ? "healthy" : "info", static_cast<double>(stats.evictions));
     dashboardOverviewAddMetric(card, "invalidations", "Invalidations", dashboardOverviewFormatCount(stats.invalidations), stats.invalidations == 0 ? "healthy" : "info", static_cast<double>(stats.invalidations));
-    dashboardOverviewAddMetric(card, "read_bytes", "Read", dashboardOverviewFormatBytes(stats.bytes_read), "info", static_cast<double>(stats.bytes_read), "bytes");
-    dashboardOverviewAddMetric(card, "write_bytes", "Written", dashboardOverviewFormatBytes(stats.bytes_written), "info", static_cast<double>(stats.bytes_written), "bytes");
+    dashboardOverviewAddMetric(card, "read_bytes", "Read", units::sizeText(stats.bytes_read), "info", static_cast<double>(stats.bytes_read), "bytes");
+    dashboardOverviewAddMetric(card, "write_bytes", "Written", units::sizeText(stats.bytes_written), "info", static_cast<double>(stats.bytes_written), "bytes");
     dashboardOverviewAddMetric(card, "work_ops", "Work Ops", dashboardOverviewFormatCount(stats.op_count), "info", static_cast<double>(stats.op_count));
     dashboardOverviewAddMetric(card, "avg_op", "Avg Work", dashboardOverviewFormatMillis(avgOpMs), avgOpMs > 100.0 ? "warning" : "info", avgOpMs, "ms");
     dashboardOverviewAddMetric(card, "max_op", "Max Work", dashboardOverviewFormatMillis(maxOpMs), maxOpMs > 500.0 ? "warning" : "info", maxOpMs, "ms");
@@ -626,7 +608,7 @@ DashboardCardSummary dashboardOverviewBuildDb(const DashboardOverviewCardDescrip
     card.severity = dashboardOverviewSeverityFromStatus(stats->status);
     card.summary = stats->connected ? "Database telemetry is live." : "Database is not connected.";
 
-    dashboardOverviewAddMetric(card, "size", "DB Size", dashboardOverviewFormatBytes(stats->dbSizeBytes), "info", static_cast<double>(stats->dbSizeBytes), "bytes");
+    dashboardOverviewAddMetric(card, "size", "DB Size", units::sizeText(stats->dbSizeBytes), "info", static_cast<double>(stats->dbSizeBytes), "bytes");
     dashboardOverviewAddMetric(card, "connections", "Connections", dashboardOverviewFormatCount(stats->connectionsTotal), card.severity, static_cast<double>(stats->connectionsTotal));
     dashboardOverviewAddMetric(card, "active_connections", "Active", dashboardOverviewFormatCount(stats->connectionsActive), "info", static_cast<double>(stats->connectionsActive));
     dashboardOverviewAddMetric(card, "idle_connections", "Idle", dashboardOverviewFormatCount(stats->connectionsIdle), "info", static_cast<double>(stats->connectionsIdle));
@@ -635,7 +617,7 @@ DashboardCardSummary dashboardOverviewBuildDb(const DashboardOverviewCardDescrip
     dashboardOverviewAddMetric(card, "cache_hit", "Cache Hit", stats->cacheHitRatio ? dashboardOverviewFormatPercent(*stats->cacheHitRatio) : "unknown", stats->cacheHitRatio ? "healthy" : "unknown", stats->cacheHitRatio);
     dashboardOverviewAddMetric(card, "slow_queries", "Slow Queries", stats->slowQueryCount ? dashboardOverviewFormatCount(*stats->slowQueryCount) : "unknown", dashboard_tone::zeroIsHealthy(stats->slowQueryCount), dashboardOverviewOptionalDouble(stats->slowQueryCount));
     dashboardOverviewAddMetric(card, "deadlocks", "Deadlocks", dashboardOverviewFormatCount(stats->deadlocks), stats->deadlocks == 0 ? "healthy" : "error", static_cast<double>(stats->deadlocks));
-    dashboardOverviewAddMetric(card, "temp_bytes", "Temp Bytes", dashboardOverviewFormatBytes(stats->tempBytes), "info", static_cast<double>(stats->tempBytes), "bytes");
+    dashboardOverviewAddMetric(card, "temp_bytes", "Temp Bytes", units::sizeText(stats->tempBytes), "info", static_cast<double>(stats->tempBytes), "bytes");
     dashboardOverviewAddMetric(card, "oldest_tx", "Oldest Tx", !stats->connected ? "unknown" : dashboardOverviewFormatOptionalDuration(stats->oldestTransactionAgeSeconds), dashboard_tone::dbOldestTransaction(stats->connected, stats->oldestTransactionAgeSeconds), dashboardOverviewOptionalDouble(stats->oldestTransactionAgeSeconds), "seconds");
     dashboardOverviewAddMetric(card, "largest_tables", "Tables", dashboardOverviewFormatCount(stats->largestTables.size()), "info", static_cast<double>(stats->largestTables.size()));
 
@@ -661,8 +643,8 @@ DashboardCardSummary dashboardOverviewBuildRetention(const DashboardOverviewCard
 
     dashboardOverviewAddMetric(card, "trash", "Trash", dashboardOverviewFormatCount(stats->trashedFilesCount), "info", static_cast<double>(stats->trashedFilesCount));
     dashboardOverviewAddMetric(card, "overdue", "Overdue", dashboardOverviewFormatCount(stats->trashedFilesPastRetentionCount), stats->trashedFilesPastRetentionCount == 0 ? "healthy" : "warning", static_cast<double>(stats->trashedFilesPastRetentionCount));
-    dashboardOverviewAddMetric(card, "trash_bytes", "Trash Bytes", dashboardOverviewFormatBytes(stats->trashedBytesTotal), "info", static_cast<double>(stats->trashedBytesTotal), "bytes");
-    dashboardOverviewAddMetric(card, "overdue_bytes", "Overdue Bytes", dashboardOverviewFormatBytes(stats->trashedBytesPastRetention), stats->trashedBytesPastRetention == 0 ? "healthy" : "warning", static_cast<double>(stats->trashedBytesPastRetention), "bytes");
+    dashboardOverviewAddMetric(card, "trash_bytes", "Trash Bytes", units::sizeText(stats->trashedBytesTotal), "info", static_cast<double>(stats->trashedBytesTotal), "bytes");
+    dashboardOverviewAddMetric(card, "overdue_bytes", "Overdue Bytes", units::sizeText(stats->trashedBytesPastRetention), stats->trashedBytesPastRetention == 0 ? "healthy" : "warning", static_cast<double>(stats->trashedBytesPastRetention), "bytes");
     dashboardOverviewAddMetric(card, "oldest_trash", "Oldest Trash", dashboardOverviewFormatOptionalDuration(stats->oldestTrashedAgeSeconds), stats->oldestTrashedAgeSeconds ? "info" : "healthy", dashboardOverviewOptionalDouble(stats->oldestTrashedAgeSeconds), "seconds");
     dashboardOverviewAddMetric(card, "sync_events", "Sync Events", dashboardOverviewFormatCount(stats->syncEventsTotal), "info", static_cast<double>(stats->syncEventsTotal));
     dashboardOverviewAddMetric(card, "sync_backlog", "Sync Backlog", dashboardOverviewFormatCount(stats->syncEventsPastRetentionCount), stats->syncEventsPastRetentionCount == 0 ? "healthy" : "warning", static_cast<double>(stats->syncEventsPastRetentionCount));
@@ -672,7 +654,7 @@ DashboardCardSummary dashboardOverviewBuildRetention(const DashboardOverviewCard
     dashboardOverviewAddMetric(card, "cache_entries", "Cache Entries", dashboardOverviewFormatCount(stats->cacheEntriesTotal), "info", static_cast<double>(stats->cacheEntriesTotal));
     dashboardOverviewAddMetric(card, "cache_expired", "Expired Cache", dashboardOverviewFormatCount(stats->cacheEntriesExpired), stats->cacheEntriesExpired == 0 ? "healthy" : "warning", static_cast<double>(stats->cacheEntriesExpired));
     dashboardOverviewAddMetric(card, "cache_candidates", "Evictable", dashboardOverviewFormatCount(stats->cacheEvictionCandidates), stats->cacheEvictionCandidates == 0 ? "healthy" : "info", static_cast<double>(stats->cacheEvictionCandidates));
-    dashboardOverviewAddMetric(card, "cache_bytes", "Cache", dashboardOverviewFormatBytes(stats->cacheBytesTotal), "info", static_cast<double>(stats->cacheBytesTotal), "bytes");
+    dashboardOverviewAddMetric(card, "cache_bytes", "Cache", units::sizeText(stats->cacheBytesTotal), "info", static_cast<double>(stats->cacheBytesTotal), "bytes");
     dashboardOverviewAddMetric(card, "trash_retention", "Trash Retention", dashboardOverviewFormatDuration(stats->trashKeepSeconds), "info", static_cast<double>(stats->trashRetentionDays * 86400), "seconds");
     dashboardOverviewAddMetric(card, "cache_expiry", "Cache Expiry", dashboardOverviewFormatDuration(stats->cacheExpiryDays * 86400), "info", static_cast<double>(stats->cacheExpiryDays * 86400), "seconds");
 
@@ -710,8 +692,8 @@ DashboardCardSummary dashboardOverviewBuildOperations(const DashboardOverviewCar
     dashboardOverviewAddMetric(card, "stalled_uploads", "Stalled Uploads", dashboardOverviewFormatCount(stats->stalledShareUploads), stats->stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats->stalledShareUploads));
     dashboardOverviewAddMetric(card, "failed_uploads_24h", "Failed Uploads", dashboardOverviewFormatCount(stats->failedShareUploads24h), stats->failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats->failedShareUploads24h));
     dashboardOverviewAddMetric(card, "upload_progress", "Upload Progress", dashboardOverviewFormatPercent(uploadProgress), "info", uploadProgress);
-    dashboardOverviewAddMetric(card, "upload_received", "Upload In", dashboardOverviewFormatBytes(stats->uploadBytesReceivedActive), "info", static_cast<double>(stats->uploadBytesReceivedActive), "bytes");
-    dashboardOverviewAddMetric(card, "upload_expected", "Upload Total", dashboardOverviewFormatBytes(stats->uploadBytesExpectedActive), "info", static_cast<double>(stats->uploadBytesExpectedActive), "bytes");
+    dashboardOverviewAddMetric(card, "upload_received", "Upload In", units::sizeText(stats->uploadBytesReceivedActive), "info", static_cast<double>(stats->uploadBytesReceivedActive), "bytes");
+    dashboardOverviewAddMetric(card, "upload_expected", "Upload Total", units::sizeText(stats->uploadBytesExpectedActive), "info", static_cast<double>(stats->uploadBytesExpectedActive), "bytes");
     dashboardOverviewAddMetric(card, "oldest_pending", "Oldest Pending", dashboardOverviewFormatOptionalDuration(stats->oldestPendingOperationAgeSeconds), stats->oldestPendingOperationAgeSeconds ? "warning" : "healthy", dashboardOverviewOptionalDouble(stats->oldestPendingOperationAgeSeconds), "seconds");
     dashboardOverviewAddMetric(card, "oldest_active", "Oldest Active", dashboardOverviewFormatOptionalDuration(stats->oldestInProgressOperationAgeSeconds), "info", dashboardOverviewOptionalDouble(stats->oldestInProgressOperationAgeSeconds), "seconds");
     dashboardOverviewAddMetric(card, "oldest_upload", "Oldest Upload", dashboardOverviewFormatOptionalDuration(stats->oldestActiveUploadAgeSeconds), "info", dashboardOverviewOptionalDouble(stats->oldestActiveUploadAgeSeconds), "seconds");
@@ -1349,7 +1331,7 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
                                    static_cast<double>(hosted));
         if (stats.opaqueStorageBytes)
             dashboardOverviewAddMetric(card, "opaque_bytes", "Opaque stored",
-                                       dashboardOverviewFormatBytes(*stats.opaqueStorageBytes), "info",
+                                       units::sizeText(*stats.opaqueStorageBytes), "info",
                                        static_cast<double>(*stats.opaqueStorageBytes), "bytes");
     }
     if (stats.vaultCountTotal == 0 && hosted == 0)
@@ -1420,8 +1402,8 @@ void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<vh::db::
     std::string list;
     for (const auto& v : vaults)
         list += (list.empty() ? "" : "; ") + std::string("vault ") + std::to_string(v.vault_id) + " has " +
-                dashboardOverviewFormatBytes(v.bytes) + " on this server with a limit of " +
-                dashboardOverviewFormatBytes(v.limit);
+                units::sizeText(v.bytes) + " on this server with a limit of " +
+                units::sizeText(v.limit);
     // Nothing is at risk: the files stay because deleting them would not be safe, or because somebody keeps them. It leaves
     // the card's own severity alone.
     dashboardOverviewAddIssue(card, "system.storage.local_limit_unmet", "warning",
@@ -1436,7 +1418,7 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<vh::db::q
     std::string list;
     for (const auto& [vault, count] : byVault)
         list += (list.empty() ? "" : "; ") + dashboardOverviewFormatCount(count.files) + " file(s), " +
-                dashboardOverviewFormatBytes(count.bytes) + ", of vault " + std::to_string(vault);
+                units::sizeText(count.bytes) + ", of vault " + std::to_string(vault);
     // Paths stay out of it: whoever sees the server's health need not see the vault.
     dashboardOverviewAddIssue(card, "system.storage.files_lost", "error",
                               "The content of files is neither on this server's disk nor in their bucket any more: " + list +
@@ -1454,7 +1436,7 @@ void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vh::vaul
         bool first = true;
         for (const auto& [why, count] : v.stays) {
             list += (first ? "" : "; ") + dashboardOverviewFormatCount(count.files) + " file(s), " +
-                    dashboardOverviewFormatBytes(count.bytes) + ", as " + vh::vault::local_space::text({.why = why});
+                    units::sizeText(count.bytes) + ", as " + vh::vault::local_space::text({.why = why});
             first = false;
         }
         list += ".";
@@ -1496,7 +1478,7 @@ void addBucketFindings(DashboardCardSummary& card, const std::vector<uint32_t>& 
         parts.clear();
         for (const auto& v : neverSent)
             parts.push_back("vault " + std::to_string(v.vault_id) + ": " + std::to_string(v.files) + " (" +
-                            ::vh::fs::ops::bytesToSize(v.bytes) + ")");
+                            ::vh::units::sizeText(v.bytes) + ")");
         dashboardOverviewAddIssue(card, "system.storage.never_sent", "warning",
                                   "Files were never sent to their bucket. They are being uploaded now. " + listed(parts) + ".", "vaults");
     }

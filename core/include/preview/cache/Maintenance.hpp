@@ -19,7 +19,7 @@ void applyConfig();
 // directories of deleted files, interrupted temp writes). Never throws; logs what it removed. Returns the count.
 std::size_t sweepAtStartup(const std::vector<std::shared_ptr<storage::Engine>>& engines);
 
-// Periodic (db::Janitor): evict least-recently-used artifacts down to caching.max_size_mb and drop artifacts unused
+// Periodic (db::Janitor): evict least-recently-used artifacts down to caching.max_size and drop artifacts unused
 // for caching.thumbnails.expiry_days. Updates the cache stats. Returns bytes freed.
 uint64_t evictPeriodic();
 

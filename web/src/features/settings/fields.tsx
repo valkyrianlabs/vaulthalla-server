@@ -3,17 +3,12 @@
 import React from 'react'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { SwitchRow } from '@/components/ui/Choice'
+import { SizeInput } from '@/components/ui/SizeInput'
 import { Badge } from '@/components/ui/Badge'
 import { titleCase } from '@/lib/format'
-import { BYTE_UNITS, ScaledInput, TagInput, UnitInput, isDecimal } from '@/features/settings/controls'
+import { TagInput, UnitInput, isDecimal } from '@/features/settings/controls'
 import { LOG_LEVELS, type FieldDef, type FieldKind } from '@/features/settings/schema'
-import { parseDuration, parseInterval, parseSize, type Json } from '@/features/settings/patch'
-
-const MB_UNITS = [
-  { label: 'MB', factor: 1 },
-  { label: 'GB', factor: 1024 },
-  { label: 'TB', factor: 1024 * 1024 },
-]
+import { parseDuration, parseInterval, type Json } from '@/features/settings/patch'
 
 const num = (v: Json | undefined) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const text = (v: Json | undefined) =>
@@ -36,10 +31,9 @@ export const validate = (type: FieldKind, value: Json | undefined): string | nul
       return n === null || !Number.isInteger(n) || n < 1 || n > 65535 ? 'Use a port from 1 to 65535' : null
     }
     case 'bytes':
-    case 'megabytes':
-      return num(value) === null || (num(value) as number) <= 0 ? 'Enter a size' : null
-    case 'sizeString':
-      return parseSize(value) ? null : 'Enter a size in MB or GB'
+      return (num(value) ?? 0) > 0 ? null : 'Enter a size'
+    case 'gigabytes':
+      return num(value) === null ? 'Enter a size, or 0' : null
     case 'intervalString':
       return parseInterval(value) ? null : 'Enter hours or days'
     case 'durationString':
@@ -192,38 +186,15 @@ export const SettingField = ({
         )
       }
       case 'bytes':
+        return <SizeInput id={id} value={num(value)} onChange={onChange} invalid={Boolean(error)} />
+      case 'gigabytes': {
+        const amount = num(value)
         return (
-          <ScaledInput
+          <SizeInput
             id={id}
-            value={num(value)}
-            onChange={v => onChange(v)}
-            units={BYTE_UNITS}
+            value={amount === null ? null : Math.round(amount * 1e9)}
+            onChange={bytes => onChange(bytes === null ? null : bytes / 1e9)}
             invalid={Boolean(error)}
-          />
-        )
-      case 'megabytes':
-        return (
-          <ScaledInput
-            id={id}
-            value={num(value)}
-            onChange={v => onChange(v)}
-            units={MB_UNITS}
-            invalid={Boolean(error)}
-          />
-        )
-      case 'sizeString': {
-        const parsed = parseSize(value)
-        return (
-          <SplitUnit
-            id={id}
-            amount={parsed?.amount ?? null}
-            unit={parsed?.unit ?? 'MB'}
-            units={[
-              { value: 'MB', label: 'MB' },
-              { value: 'GB', label: 'GB' },
-            ]}
-            invalid={Boolean(error)}
-            onChange={(amount, unit) => onChange(amount === null ? '' : `${Math.max(0, Math.round(amount))}${unit}`)}
           />
         )
       }
@@ -347,6 +318,7 @@ export const SettingField = ({
 
 // A key the schema doesn't know: render by its JSON type so it still round-trips.
 export const genericDef = (key: string, value: Json | undefined): FieldDef | null => {
+  if (typeof value === 'number' && key.endsWith('_bytes')) return { key, label: titleCase(key.slice(0, -'_bytes'.length)), type: { kind: 'bytes' } }
   const label = titleCase(key)
   if (typeof value === 'boolean') return { key, label, type: { kind: 'bool' } }
   if (typeof value === 'number') return { key, label, type: { kind: 'int' } }

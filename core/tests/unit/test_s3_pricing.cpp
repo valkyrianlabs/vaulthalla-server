@@ -533,12 +533,12 @@ TEST(S3PricingTest, LocalEstimatorMatchesAwsStandardFixtureSemantics) {
     const auto profile = RatingProfile::parse(awsStandardProfile());
 
     UsageInput usage;
-    usage.storage_byte_hours["standard"] = "73000000000000"; // 100 GB-months.
+    usage.storage_byte_hours["standard"] = "73000000000000"; // 1e11 bytes for a month: 93.1 of S3's GB (2^30 bytes).
     usage.provider_operation_counts["PutObject"] = "1000";
     usage.provider_operation_counts["GetObject"] = "1000";
 
     const auto result = LocalEstimator{}.estimate(profile, usage);
-    EXPECT_EQ("2.30540000", result.estimated_cost);
+    EXPECT_EQ("2.14744192", result.estimated_cost);
 }
 
 TEST(S3PricingTest, LocalEstimatorAppliesMinimumObjectSizeRetrievalMinimumAndOperationAggregation) {
@@ -571,11 +571,11 @@ TEST(S3PricingTest, LocalEstimatorAppliesMinimumObjectSizeRetrievalMinimumAndOpe
     const auto storage = *std::ranges::find_if(result.breakdown, [](const nlohmann::json& item) {
         return item.value("meter_key", "") == "storage";
     });
-    EXPECT_EQ("0.000131072", storage.at("billable_quantity"));
+    EXPECT_EQ("0.0001220703125", storage.at("billable_quantity"));  // 128 KiB of S3's GB: 2^17 / 2^30
     const auto retrieval = *std::ranges::find_if(result.breakdown, [](const nlohmann::json& item) {
         return item.value("meter_key", "") == "retrieval";
     });
-    EXPECT_EQ("0.000131072", retrieval.at("billable_quantity"));
+    EXPECT_EQ("0.0001220703125", retrieval.at("billable_quantity"));
     const auto write = *std::ranges::find_if(result.breakdown, [](const nlohmann::json& item) {
         return item.value("meter_key", "") == "request_write";
     });

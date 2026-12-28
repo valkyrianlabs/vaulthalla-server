@@ -111,7 +111,7 @@ TEST(S3ArchiveTiers, ChoosingATierStatesItsConditions) {
     EXPECT_NE(conditions("glacier").find("3 to 5 hours"), std::string::npos);
     const auto instant = conditions("glacier_ir");
     EXPECT_NE(instant.find("90 days"), std::string::npos);
-    EXPECT_NE(instant.find("128 KB"), std::string::npos);
+    EXPECT_NE(instant.find("131 kB"), std::string::npos);
     EXPECT_EQ(instant.find("hours"), std::string::npos) << instant;
     EXPECT_NE(conditions("onezone_ia").find("one Availability Zone"), std::string::npos);
     EXPECT_NE(conditions("intelligent_tiering").find("monitoring fee"), std::string::npos);

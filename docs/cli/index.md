@@ -178,7 +178,7 @@ vh api-key create r2-main \
 ### Create a vault
 
 ```bash
-vh vault create docs --local --quota 50G
+vh vault create docs --local --quota 50GB
 vh vault create archive --s3 --api-key r2-main --bucket vaulthalla-archive
 ```
 

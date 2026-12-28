@@ -1,5 +1,6 @@
 #include "storage/s3/provider/Aws.hpp"
 
+#include "units/Size.hpp"
 #include <algorithm>
 #include <map>
 #include <utility>
@@ -56,7 +57,8 @@ std::vector<StorageTier> awsTiers() {
     auto oneZone = awsMakeTier("onezone_ia", "S3 One Zone-IA", "ONEZONE_IA", true, 30, kAwsMinimumBilledBytes);
     oneZone.note = "Kept in one Availability Zone: it is lost if that zone is. Not for the only copy of a file.";
     auto tiering = awsMakeTier("intelligent_tiering", "S3 Intelligent-Tiering", "INTELLIGENT_TIERING", false);
-    tiering.note = "The provider bills a monthly monitoring fee for every file of 128 KB or more. Files are read at once "
+    tiering.note = "The provider bills a monthly monitoring fee for every file of " + units::sizeText(kAwsMinimumBilledBytes) +
+                   " or more. Files are read at once "
                    "unless the bucket has the optional archive access tiers turned on.";
     return {
         awsMakeTier("standard", "S3 Standard", "STANDARD", false),

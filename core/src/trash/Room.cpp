@@ -4,7 +4,6 @@
 #include "db/query/fs/Trash.hpp"
 #include "fs/model/Path.hpp"
 #include "fs/model/file/Trashed.hpp"
-#include "fs/ops/file.hpp"
 #include "log/Registry.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
@@ -13,6 +12,7 @@
 #include "sync/model/Event.hpp"
 #include "trash/Hold.hpp"
 #include "trash/Purge.hpp"
+#include "units/Size.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <fmt/format.h>
@@ -186,7 +186,7 @@ Freed freeFirst(const std::span<const Part> parts, const uintmax_t needed, const
         const auto ended = Q::empty(of.files, why);
         freeContent(of.vault, ended);
         log::Registry::audit()->info("[trash] vault {}: {} file(s), {}, left the trash early: {}", id, ended.size(),
-                                     vh::fs::ops::bytesToSize(of.bytes), reason);
+                                     units::sizeText(of.bytes), reason);
     }
     if (out.parts)
         log::Registry::storage()->warn("[Trash] {}: {} file(s) left the trash early, and the copies here of {} that are "
@@ -258,17 +258,16 @@ std::optional<DiskState> diskState() {
 
 std::string describe(const DiskState& state) {
     if (!state.warns()) return {};
-    using vh::fs::ops::bytesToSize;
     const auto emptied = state.emptied_files
-        ? fmt::format(" {} of trash was emptied early.", bytesToSize(state.emptied_bytes)) : std::string{};
+        ? fmt::format(" {} of trash was emptied early.", units::sizeText(state.emptied_bytes)) : std::string{};
     if (!state.disk.low())
         return fmt::format("This server was low on disk space within the last day.{} {} is free now.", emptied,
-                           bytesToSize(state.disk.free));
-    auto text = fmt::format("This server is low on disk space: {} free.{}", bytesToSize(state.disk.free), emptied);
+                           units::sizeText(state.disk.free));
+    auto text = fmt::format("This server is low on disk space: {} free.{}", units::sizeText(state.disk.free), emptied);
     if (state.waiting_bytes == 0) text += " Nothing is left in the trash that could go.";
     if (state.disk.full())
         text += fmt::format(" New files, downloads from buckets and copies from linked servers wait until more than {} is free "
-                            "(disk.keep_free).", bytesToSize(state.disk.kept_free));
+                            "(disk.keep_free).", units::sizeText(state.disk.kept_free));
     return text;
 }
 
@@ -410,7 +409,7 @@ std::string whyNoRoomForSync(const storage::Engine& engine) {
     if (!reserve.parts.empty() || !reserve.undecided.empty() || reserve.bySync.empty()) return {};
     return fmt::format("waiting for disk space: this server has {} free, and all that is left in the trash is what changes in "
                        "buckets replaced or removed here within the last day. It goes on when that day is over, or when there is "
-                       "more space", vh::fs::ops::bytesToSize(d->free));
+                       "more space", units::sizeText(d->free));
 }
 
 void requireRoomForSync(const storage::Engine& engine) {

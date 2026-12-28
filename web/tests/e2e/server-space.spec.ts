@@ -9,7 +9,7 @@ import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame } from './helper
 
 test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1')
 
-const GB = 1024 ** 3
+const GB = 1e9
 const EDITOR = ['admin.vaults.self.edit', 'admin.vaults.self.view']
 const iso = (secondsAgo: number) => new Date((NOW - secondsAgo) * 1000).toISOString()
 
@@ -237,8 +237,8 @@ test('keeping a file says what it downloads and costs, then runs and marks it', 
   expect(sent.filter(f => f.command === 'fs.keep.set').every(f => f.payload?.apply !== true)).toBe(true)
   await shot(page, '03-keep')
   s.state.hold = true
-  await dialog.getByRole('button', { name: /Download 23\.0 GB and keep/ }).click()
-  await expect(dialog.getByTestId('local-job')).toContainText('9.20 GB of 23.0 GB')
+  await dialog.getByRole('button', { name: /Download 23 GB and keep/ }).click()
+  await expect(dialog.getByTestId('local-job')).toContainText('9.2 GB of 23 GB')
   await shot(page, '04-keep-running')
   s.state.hold = false
   await expect(dialog.getByTestId('server-space-result')).toContainText('This server downloaded 1 file')
@@ -259,8 +259,8 @@ test('freeing several items: what goes, what stays and why, then the job of each
   await expect(dialog).toContainText('Kept on this server by a setting')
   await expect(dialog).toContainText('Every copy in the buckets is archived')
   await shot(page, '06-free')
-  await dialog.getByRole('button', { name: /Free 12\.0 GB/ }).click()
-  await expect(dialog.getByTestId('server-space-result')).toContainText('Freed 12.0 GB. 1 file is no longer on this server’s disk.')
+  await dialog.getByRole('button', { name: /Free 12 GB/ }).click()
+  await expect(dialog.getByTestId('server-space-result')).toContainText('Freed 12 GB. 1 file is no longer on this server’s disk.')
   await shot(page, '07-free-done')
   expect(sent.filter(f => f.command === 'fs.free' && f.payload?.apply).length).toBe(3)
 })
@@ -271,12 +271,12 @@ test('archived-only files need the vault’s name', async ({ page }) => {
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('switch').click()
   await expect(dialog).toContainText('takes up to 48 hours')
-  const go = dialog.getByRole('button', { name: /^Free 20\.0 GB/ })
+  const go = dialog.getByRole('button', { name: /^Free 20 GB/ })
   await expect(go).toBeDisabled()
   await dialog.getByLabel(/Type the vault’s name/).fill('Family')
   await shot(page, '08-free-archived')
   await go.click()
-  await expect(dialog.getByTestId('server-space-result')).toContainText('Freed 20.0 GB')
+  await expect(dialog.getByTestId('server-space-result')).toContainText('Freed 20 GB')
   expect(sent.find(f => f.command === 'fs.free' && f.payload?.apply)?.payload).toMatchObject({ archived_ok: true, confirm: 'Family' })
 })
 
@@ -375,7 +375,7 @@ test('the vault’s settings: how much is here, the limit, and why it can’t be
   })
   const sent = await open(page, s, '/vaults/5/settings')
   await expect(panel(page)).toContainText('131 GB of 480 GB on this server')
-  await expect(panel(page)).toContainText('The limit can’t be met now: 31.0 GB more')
+  await expect(panel(page)).toContainText('The limit can’t be met now: 31 GB more')
   await show(page, '14-settings')
   await panel(page).getByLabel('Limit', { exact: true }).fill('200')
   await panel(page).getByRole('button', { name: 'Change limit' }).click()
@@ -384,6 +384,25 @@ test('the vault’s settings: how much is here, the limit, and why it can’t be
   await expect.poll(() => sent.filter(f => f.command === 'storage.vault.update').at(-1)?.payload).toEqual({ id: 5, local_limit_bytes: null })
   await expect(panel(page).getByRole('button', { name: 'Set limit' })).toBeVisible()
   await show(page, '15-settings-no-limit')
+})
+
+test('a limit from before sizes counted in 1000 keeps its bytes until somebody changes it', async ({ page }) => {
+  const s = server(files(), { vault: { quota: 50 * 1024 ** 3 }, status: { limit_bytes: 100 * 1024 ** 3 } })
+  const sent = await open(page, s, '/vaults/5/settings')
+  const limit = panel(page).getByLabel('Limit', { exact: true })
+  const unit = panel(page).getByLabel('Limit unit')
+  await expect(limit).toHaveValue('100')
+  await expect(unit).toHaveValue('GiB')
+  await expect(panel(page)).toContainText('That is 107 GB.')
+  await expect(panel(page).getByRole('button', { name: 'Change limit' })).toBeDisabled()
+  await expect(page.getByText('That is 53.7 GB.')).toBeVisible() // the quota
+  await show(page, '17-settings-earlier-limit')
+  await limit.fill('200')
+  await expect(panel(page)).toContainText('That is 215 GB.')
+  await unit.selectOption('GB')
+  await expect(unit.getByRole('option')).toHaveText(['MB', 'GB', 'TB'])
+  await panel(page).getByRole('button', { name: 'Change limit' }).click()
+  await expect.poll(() => sent.find(f => f.command === 'storage.vault.update')?.payload).toEqual({ id: 5, local_limit_bytes: 200 * GB })
 })
 
 test('a vault where nothing can leave says why in one sentence', async ({ page }) => {

@@ -25,11 +25,6 @@ using vh::rbac::identities::Group;
 using namespace vh::rbac;
 using namespace vh::db::model;
 
-static constexpr uintmax_t KILOBYTE = 1024;
-static constexpr uintmax_t MEGABYTE = KILOBYTE * KILOBYTE;
-static constexpr uintmax_t GIGABYTE = KILOBYTE * MEGABYTE;
-static constexpr uintmax_t TERABYTE = KILOBYTE * GIGABYTE;
-
 namespace vh::protocols::shell {
 
 CommandResult invalid(std::string msg) { return {2, "", std::move(msg)}; }
@@ -85,15 +80,6 @@ std::optional<unsigned int> parseUInt(const std::string& sv) {
     }
 
     return static_cast<unsigned int>(v);
-}
-
-uintmax_t parseSize(const std::string& s) {
-    switch (std::toupper(s.back())) {
-    case 'T': return std::stoull(s.substr(0, s.size() - 1)) * TERABYTE;
-    case 'G': return std::stoull(s.substr(0, s.size() - 1)) * GIGABYTE;
-    case 'M': return std::stoull(s.substr(0, s.size() - 1)) * MEGABYTE;
-    default: return std::stoull(s); // Assume bytes if no suffix
-    }
 }
 
 bool isCommandMatch(const std::vector<std::string>& path, std::string_view subcmd) {

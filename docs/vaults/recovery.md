@@ -77,8 +77,8 @@ separate on/off switch.
 
 ```bash
 vh vault recovery status <vault>
-vh vault recovery set <vault> --mode local-snapshots --snapshot-quota 50G
-vh vault recovery set <vault> --local-versioning on --keep-last 10 --max-age-days 90 --version-quota 20G
+vh vault recovery set <vault> --mode local-snapshots --snapshot-quota 50GB
+vh vault recovery set <vault> --local-versioning on --keep-last 10 --max-age-days 90 --version-quota 20GB
 vh vault recovery set <vault> --mode provider-versioning --retention 90d
 ```
 
@@ -165,7 +165,7 @@ stays so you can see what happened.
 ### Turn On Local Versioning
 
 ```bash
-vh vault recovery set <vault> --local-versioning on --keep-last 10 --max-age-days 90 --version-quota 20G
+vh vault recovery set <vault> --local-versioning on --keep-last 10 --max-age-days 90 --version-quota 20GB
 vh vault recovery set <vault> --keep-last 0      # no per-file limit; the other settings stay
 vh vault recovery set <vault> --local-versioning off
 ```
@@ -301,7 +301,7 @@ the plan warns that it may miss versions. Local vaults restore a snapshot or a l
   current key, which preserves its encryption metadata. Nothing is downloaded or uploaded, and the next sync pass sees
   the file already in agreement, so it isn't uploaded twice. In a `cache` vault the file is then fetched again only when
   someone reads it.
-- A provider version over 5 GiB, or sealed under an older key, is restored by transfer: downloaded, verified,
+- A provider version over 5.37 GB, or sealed under an older key, is restored by transfer: downloaded, verified,
   re-encrypted under the current key and uploaded once, under the vault's price and request budgets.
 - Versions in the GLACIER or DEEP_ARCHIVE storage classes are unavailable. `vh fs restore` restores a file's current
   version only: restore and copy an earlier one with the provider's own tools.

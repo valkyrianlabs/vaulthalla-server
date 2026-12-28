@@ -69,7 +69,7 @@ enum class Durability { Durable, Disposable };
 // One encrypted, non-authoritative cache for every derived artifact (thumbnails, page renders, posters, GLB,
 // transcodes). Files live under <cacheRoot>/derived/<alias>/, are AES-256-GCM sealed with the vault key under a
 // fresh IV ("VHDERIV1" header, identity bound as AAD), indexed in cache_index (type 'derived'), replaced atomically,
-// evicted LRU to caching.max_size_mb and regenerated on demand. Never synced, never visible over FUSE.
+// evicted LRU to caching.max_size and regenerated on demand. Never synced, never visible over FUSE.
 class Store {
 public:
     static constexpr std::size_t kHeaderSize = 64;

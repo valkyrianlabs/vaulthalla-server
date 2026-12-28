@@ -208,7 +208,7 @@ The gateway serves a connection for as long as it is open, and at least 16 of th
 
 [Supported Operations](#supported-operations) lists what is not implemented. [Bucket Subresources](#bucket-subresources) lists what each bucket configuration call answers.
 
-Large PUT and multipart bodies are accepted by the gateway path, but operators should size `max_body_size_mb`, client retry behavior, and request budgets for the workload.
+Large PUT and multipart bodies are accepted by the gateway path, but operators should size `max_body_size`, client retry behavior, and request budgets for the workload.
 
 :::related
 - [Clients](/s3-gateway/clients) Commands for AWS CLI, rclone and MinIO mc.

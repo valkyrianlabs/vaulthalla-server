@@ -6,6 +6,7 @@
 #include "db/encoding/timestamp.hpp"
 #include "db/query/vault/APIKey.hpp"
 #include "rbac/identities/User.hpp"
+#include "units/Size.hpp"
 #include "vault/model/APIKey.hpp"
 #include "vault/model/Deletion.hpp"
 #include "vault/opaque/Gate.hpp"
@@ -47,9 +48,9 @@ CommandResult handle_vault_update(const CommandCall& call) {
                 req.local_limit = std::optional<uint64_t>{};
             } else {
                 try {
-                    req.local_limit = std::optional<uint64_t>{parseSize(*limit)};
-                } catch (const std::exception& e) {
-                    throw ops::Invalid("invalid --local-limit '" + *limit + "': " + e.what());
+                    req.local_limit = std::optional<uint64_t>{units::sizeFrom(*limit)};
+                } catch (const std::invalid_argument& e) {
+                    throw ops::Invalid(std::string("--local-limit: ") + e.what());
                 }
             }
         }

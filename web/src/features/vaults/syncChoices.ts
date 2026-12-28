@@ -4,9 +4,9 @@ import type { BudgetPreset } from '@/features/vaults/syncPolicy'
 // What the sync fields offer, in words. Apart from syncPolicy.ts, which is in the first load of the pages with these fields.
 
 export const PRESET_OPTIONS: { value: BudgetPreset; label: string; hint: string }[] = [
-  { value: 'conservative', label: 'Conservative', hint: 'Small, cheap runs. 1 GiB download cap.' },
-  { value: 'balanced', label: 'Balanced', hint: 'The default. 10 GiB download cap.' },
-  { value: 'bulk', label: 'Bulk', hint: 'Large migrations. 100 GiB download cap.' },
+  { value: 'conservative', label: 'Conservative', hint: 'Small, cheap runs. 1 GB download cap.' },
+  { value: 'balanced', label: 'Balanced', hint: 'The default. 10 GB download cap.' },
+  { value: 'bulk', label: 'Bulk', hint: 'Large migrations. 100 GB download cap.' },
   { value: 'unlimited', label: 'Unlimited', hint: 'No per-run request limits.' },
   { value: 'custom', label: 'Custom', hint: 'Set each limit yourself.' },
 ]

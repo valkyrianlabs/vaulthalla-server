@@ -3,6 +3,8 @@
 // imports here. The binary scans allocate nothing in proportion to the model; the OBJ/MTL text rewrites decode the text
 // once, as the loader itself does.
 
+import { formatBytes } from '@/lib/format'
+
 export type ModelFormat = 'glb' | 'gltf' | 'stl' | 'obj'
 
 export const MODEL_LIMITS = {
@@ -67,7 +69,7 @@ const enforce = (scan: ModelScan): ModelScan => {
 
 const tooLargeText = (bytes: number) =>
   new ModelLimitError(
-    `This model is ${(bytes / 1024 / 1024).toFixed(0)} MB of text, more than the ${MODEL_LIMITS.maxTextBytes / 1024 / 1024} MB the browser viewer parses. Download it to open it in a desktop app.`,
+    `This model is ${formatBytes(bytes)} of text, more than the ${formatBytes(MODEL_LIMITS.maxTextBytes)} the browser viewer parses. Download it to open it in a desktop app.`,
   )
 
 // ---------------------------------------------------------------------------------------------------------- glTF

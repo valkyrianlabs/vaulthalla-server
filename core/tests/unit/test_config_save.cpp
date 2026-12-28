@@ -237,6 +237,43 @@ TEST_F(ConfigSaveTest, OldSpellingsStayAndTheNewOneWins) {
     EXPECT_EQ(reloaded().http_preview.max_preview_size_bytes, 100u << 20);
 }
 
+// The sizes of a config.yaml from when "GB" was 1024 * 1024 * 1024 bytes. Nobody's limit changes with the upgrade, the file
+// stays as it is, and a size that somebody sets counts in 1000 under its new name, whatever the others do.
+TEST_F(ConfigSaveTest, LimitsFromBeforeSizesCountedIn1000KeepTheirBytes) {
+    const std::string old = "http_preview_server:\n  max_preview_size_mb: 512\ns3_gateway:\n  max_body_size_mb: 5120\n"
+                            "  multipart:\n    min_part_size_mb: 8\ncaching:\n  max_size_mb: 25600       # ours\npreview:\n"
+                            "  derive:\n    max_ram_mb: 4096\n    max_output_mb: 100\nauditing:\n  audit_log:\n"
+                            "    rotate_max_size: 50M     # a day\n    max_retained_logs_size: 25GB\n";
+    start(old);
+    const auto expectOld = [](const Config& c) {
+        EXPECT_EQ(c.http_preview.max_preview_size_bytes, 512 * units::kMiB);
+        EXPECT_EQ(c.s3_gateway.max_body_size_bytes, 5 * units::kGiB);
+        EXPECT_EQ(c.s3_gateway.multipart.min_part_size_bytes, 8 * units::kMiB);
+        EXPECT_EQ(c.caching.max_size_bytes, 25 * units::kGiB);
+        EXPECT_EQ(c.preview.derive.max_ram_bytes, 4 * units::kGiB);
+        EXPECT_EQ(c.preview.derive.max_output_bytes, 100 * units::kMiB);
+        EXPECT_EQ(c.auditing.audit_log.rotate_size_bytes, 50 * units::kMiB);
+        EXPECT_EQ(c.auditing.audit_log.max_total_size_bytes, 25 * units::kGiB);
+    };
+    expectOld(reloaded());
+    save([](Config& c) { c.dev.enabled = true; });
+    EXPECT_EQ(onDisk(), old + "\ndev:\n  enabled: true\n");
+    expectOld(reloaded());
+
+    save([](Config& c) { c.caching.max_size_bytes = 25 * units::kGB; });
+    auto text = old + "\ndev:\n  enabled: true\n";
+    text.replace(text.find("max_size_mb: 25600       #"), 26, "max_size: 25GB           #");
+    EXPECT_EQ(onDisk(), text);
+    EXPECT_EQ(reloaded().caching.max_size_bytes, 25'000'000'000u);
+    EXPECT_EQ(reloaded().auditing.audit_log.max_total_size_bytes, 25 * units::kGiB);
+
+    // Written by hand: both ways to count, and never a number that says neither.
+    EXPECT_EQ(config::configFromText("caching: {max_size: 25GiB}").caching.max_size_bytes, 25 * units::kGiB);
+    EXPECT_EQ(config::configFromText("caching: {max_size: 1.5 TB}").caching.max_size_bytes, 1'500'000'000'000u);
+    EXPECT_EQ(config::configFromText("caching: {max_size: 25GB, max_size_mb: 1}").caching.max_size_bytes, 25 * units::kGB);
+    EXPECT_THROW((void)config::configFromText("caching: {max_size: 10240}"), std::invalid_argument);
+}
+
 TEST_F(ConfigSaveTest, AHandEditIsKeptAndOnlyTheSameSettingIsRefused) {
     save([](Config& c) { c.dev.enabled = true; });
     auto text = onDisk();

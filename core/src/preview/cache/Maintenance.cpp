@@ -7,6 +7,7 @@
 #include "stats/model/CacheStats.hpp"
 #include "storage/Engine.hpp"
 #include "storage/GcmFileReader.hpp"
+#include "units/Size.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <chrono>
@@ -29,7 +30,7 @@ void applyConfig() {
     // The preview cache's cap is configured, not measured: report it from boot instead of only after the first
     // periodic eviction (#160). Usage is filled in by Store::evict.
     if (const auto& stats = runtime::Deps::get().httpCacheStats)
-        stats->set_capacity(static_cast<uint64_t>(config::Registry::get().caching.max_size_mb) << 20);
+        stats->set_capacity(config::Registry::get().caching.max_size_bytes);
 }
 
 std::size_t sweepAtStartup(const std::vector<std::shared_ptr<storage::Engine>>& engines) {
@@ -54,13 +55,12 @@ uint64_t evictPeriodic() {
     // Hits since the last round, so LRU eviction sees them.
     Store::flushTouches();
     const auto& caching = config::Registry::get().caching;
-    const auto maxBytes = static_cast<uint64_t>(caching.max_size_mb) << 20;
     std::optional<std::chrono::seconds> maxIdle;
     if (caching.thumbnails.expiry_days > 0) maxIdle = std::chrono::days(caching.thumbnails.expiry_days);
-    const auto freed = Store::evict(maxBytes, maxIdle);
+    const auto freed = Store::evict(caching.max_size_bytes, maxIdle);
     if (freed > 0)
-        log::Registry::storage()->info("[DerivedStore] Evicted {} bytes of derived artifacts (cap {} MiB)", freed,
-                                       caching.max_size_mb);
+        log::Registry::storage()->info("[DerivedStore] Evicted {} of derived artifacts (cap {})", units::sizeText(freed),
+                                       units::sizeText(caching.max_size_bytes));
     return freed;
 }
 

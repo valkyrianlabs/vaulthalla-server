@@ -1,5 +1,7 @@
 // Display formatting. Every formatter takes `null`/`undefined` and renders it as unknown ("—" by default), never as 0.
 
+import { sizeText } from './size.ts'
+
 export const DASH = '—'
 
 const finite = (value: unknown): number | null => {
@@ -11,15 +13,9 @@ const finite = (value: unknown): number | null => {
   return null
 }
 
-const UNITS = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
-
 export const formatBytes = (value: unknown, fallback = DASH): string => {
   const bytes = finite(value)
-  if (bytes === null || bytes < 0) return fallback
-  if (bytes < 1024) return `${Math.round(bytes)} B`
-  const i = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), UNITS.length - 1)
-  const scaled = bytes / 1024 ** i
-  return `${scaled.toFixed(scaled < 10 ? 2 : scaled < 100 ? 1 : 0)} ${UNITS[i]}`
+  return bytes === null || bytes < 0 ? fallback : sizeText(bytes)
 }
 
 const integer = new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })

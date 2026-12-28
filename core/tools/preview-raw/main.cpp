@@ -46,7 +46,7 @@ namespace vh::helpers::raw {
 
 namespace {
 
-// The daemon refuses sources above http_preview_server.max_preview_size_mb first; this is the helper's own ceiling.
+// The daemon refuses sources above http_preview_server.max_preview_size first; this is the helper's own ceiling.
 constexpr uint64_t kMaxInputBytes = 1ull << 30;
 constexpr unsigned kMaxRawMemoryMb = 1024;
 

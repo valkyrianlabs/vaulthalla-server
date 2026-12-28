@@ -362,11 +362,11 @@ TEST_F(StatsAccessTest, FsCacheCapacityIsUnknownAndThePreviewCacheCapIsReported)
         EXPECT_TRUE(metric.at("numeric_value").is_null()) << metric.dump();
     }
 
-    // caching.max_size_mb caps the preview (derived artifact) cache, reported from boot rather than only after the
+    // caching.max_size caps the preview (derived artifact) cache, reported from boot rather than only after the
     // first 15-minute eviction pass.
     preview::cache::applyConfig();
     const auto http = protocols::ws::handler::Stats::httpCache(sessionFor(superUser)).at("stats");
-    EXPECT_EQ(http.at("capacity_bytes"), static_cast<std::uint64_t>(config::Registry::get().caching.max_size_mb) << 20)
+    EXPECT_EQ(http.at("capacity_bytes"), config::Registry::get().caching.max_size_bytes)
         << http.dump();
 }
 

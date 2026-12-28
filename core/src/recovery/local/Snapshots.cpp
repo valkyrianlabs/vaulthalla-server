@@ -25,6 +25,7 @@
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
+#include "units/Size.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <nlohmann/json.hpp>
@@ -222,14 +223,13 @@ Created create(const std::shared_ptr<storage::Engine>& engine, const std::shared
         const auto used = rq::Generation::usage(vaultId).snapshots.stored_bytes;
         const auto quota = *policy.snapshot_quota_bytes;
         if (used + newBlobBytes > quota)
-            throw ops::Conflict("the snapshot needs " + std::to_string(newBlobBytes) +
-                                " new bytes but the vault's snapshot quota (" + std::to_string(quota) + " bytes) has " +
-                                std::to_string(quota > used ? quota - used : 0) + " left");
+            throw ops::Conflict("the snapshot needs " + units::sizeText(newBlobBytes) + ", but the vault's snapshot quota (" +
+                                units::sizeText(quota) + ") has " + units::sizeText(quota > used ? quota - used : 0) + " left");
     }
     if (const auto required = copyBytes + hydrateBytes; required > 0) {
         if (const auto free = engine->freeSpaceFor(required); required > free)
-            throw ops::Conflict("the snapshot needs " + std::to_string(required) + " bytes but the vault may only store " +
-                                std::to_string(free) + " more: " + engine->whyNoRoom(required));
+            throw ops::Conflict("the snapshot needs " + units::sizeText(required) + ", but the vault may only store " +
+                                units::sizeText(free) + " more: " + engine->whyNoRoom(required));
     }
 
     // 4. The snapshot row; from here a failure marks it failed and releases what it captured.
