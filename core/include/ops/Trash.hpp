@@ -49,6 +49,12 @@ struct Keep {
 [[nodiscard]] Keep keep(const Actor& actor, uint32_t vaultId);
 // nullopt: as the server's setting. Invalid outside [least_seconds, 8760 hours].
 Keep setKeep(const Actor& actor, uint32_t vaultId, std::optional<int64_t> seconds, bool confirm = false);
+// What setKeep would ask about, without changing anything. No text: it asks nothing.
+struct Warning {
+    std::string text;
+    bool deletes{false};    // files in the trash go for good because of it
+};
+[[nodiscard]] Warning keepWarning(const Actor& actor, uint32_t vaultId, std::optional<int64_t> seconds);
 // nullopt: only the server's limit.
 Keep setMaxBytes(const Actor& actor, uint32_t vaultId, std::optional<uint64_t> bytes, bool confirm = false);
 
@@ -99,6 +105,8 @@ struct ServerChange {
 };
 // Saves it in config.yaml; it counts at once, also for what is in the trash.
 Server setServer(const Actor& actor, const ServerChange& change);
+// What setServer would ask about, as keepWarning.
+[[nodiscard]] Warning serverWarning(const Actor& actor, const ServerChange& change);
 
 struct Item {
     uint32_t id{};

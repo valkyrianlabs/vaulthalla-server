@@ -252,7 +252,7 @@ const Editor = ({ settings }: { settings: JsonObject }) => {
 
 export const SettingsPage = () => {
   const allowed = useIsSuperAdmin()
-  const guide = useHelloCapability('setup.guide', allowed)
+  const stepByStep = useHelloCapability('settings.change', allowed)
   const query = useWs('settings.get', null, {
     enabled: allowed,
     staleTime: Infinity,
@@ -270,9 +270,9 @@ export const SettingsPage = () => {
           </>
         }
         actions={
-          allowed && guide ?
+          allowed && stepByStep ?
             <Button asChild>
-              <Link href="/setup">Open the setup guide</Link>
+              <Link href="/settings/change">Change something step by step</Link>
             </Button>
           : null
         }

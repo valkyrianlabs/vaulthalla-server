@@ -125,7 +125,7 @@
      ],
      "current": "day",
      "id": "trash",
-     "keep_in_mind": "When the trash is full or the disk runs low, the oldest files go first, even before their time is up. If a vault’s sync can replace files, it keeps them for at least an hour.",
+     "keep_in_mind": "When the trash is full or the disk runs low, the oldest files go first, even before their time is up. A vault with a bucket keeps them for at least an hour.",
      "keys": [
       "trash.keep"
      ],

@@ -208,6 +208,8 @@ TEST_F(StepUpDb, EveryAnnotatedCommandRefusesWithoutAGrantAndRunsWithOne) {
         {"peer.pairing.approve", "needs a link request over the listener: PeerLinkDbTest.MakingALinkStepsUpInTheConsole..."},
         {"peer.link.start", "dials another server: PeerLinkDbTest.MakingALinkStepsUpInTheConsole..."},
         {"email.config.update", "writes the daemon's config file: EmailSettingsDeviceDb"},
+        {"settings.change.save", "writes the daemon's config file: SettingsChangeDb"},
+        {"settings.change.undo", "writes the daemon's config file: SettingsChangeDb"},
         {"setup.guide.answer", "writes the daemon's config file: SetupGuideDb"},
         {"setup.guide.recommended", "writes the daemon's config file: SetupGuideDb"},
         {"auth.mfa.factor.remove", "covered by APasskeyStepUpIsBoundToItsSessionFamilyAndTarget"},

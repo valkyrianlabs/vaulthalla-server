@@ -105,9 +105,24 @@ The first super admin who signs in to a new server is led through a guide: 14 qu
 
 Before it sets a shorter time for the [trash](/vaults/trash), the guide says how many files would go for good, and asks.
 
-A server that was in use before the guide existed gets one line that offers it. Opened there, the guide starts with your own settings chosen, so going through it without changing anything leaves the server as it is. A value of your own that the guide doesn't offer, such as 6 hours, is shown and stays. Later, open it with **Open the setup guide** on the Settings page.
+A server that was in use before the guide existed gets one line that offers it. Opened there, the guide starts with your own settings chosen, so going through it without changing anything leaves the server as it is. A value of your own that the guide doesn't offer, such as 6 hours, is shown and stays. Later, open it with **Settings → Change something step by step → Go through the whole guide again**.
 
 In a terminal, [`vh setup guide`](/cli/setup#vh-setup-guide) asks the same questions. Only super admins see the guide. Settings ask for the usual [confirmation that it's you](/admin/mfa#step-up-confirmation). A server on a Mac can't write its `config.yaml`, so there the guide shows the settings but can't save them.
+
+## Change Something Step by Step
+
+The Settings page has every setting. If you'd rather be asked, choose **Change something step by step** at its top. It asks one question at a time:
+
+1. What would you like to change? Pick a line, or type a word such as `trash`, `logout` or `price` to go straight to the setting.
+2. Which part, and for which vaults, where a vault can have its own value. Each line shows what is set now, and a question with only one answer is skipped.
+3. The choices, as in the setup guide, with what is set and what is recommended.
+4. What it changes: the old value, the new one, and what happens because of it, such as how many files in the trash would go sooner. Nothing is saved before you choose **Save**.
+
+**Back** goes one question back. Your answers stay on top as one sentence, and each part of it leads back to its question. After saving, **Undo** sets what was set before, unless files go for good because of the change or somebody has changed the setting since. The number keys, the arrow keys, Enter and Escape work throughout.
+
+**Just one vault** covers what a vault can have of its own: how long its trash keeps files, earlier versions, where its files are stored, and, where others can write to its bucket, who wins in a conflict. A bucket is still added on the vault's own settings page, which opens from there.
+
+The same people can use it as the Settings page, super admins, with the same confirmations. In a terminal, use [`vh setup change`](/cli/setup#vh-setup-change).
 
 ## Main Areas
 

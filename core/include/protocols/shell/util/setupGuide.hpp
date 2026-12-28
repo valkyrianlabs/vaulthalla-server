@@ -17,6 +17,12 @@ namespace vh::protocols::shell::setup_guide {
 [[nodiscard]] const nlohmann::json& questionOf(const nlohmann::json& guide, const std::string& question);
 
 [[nodiscard]] std::string page(const nlohmann::json& guide, const std::string& question);
+// One question with its choices, also outside the guide (`vh setup change`), and the choice an empty line takes ("Your
+// choice [2]").
+[[nodiscard]] std::string questionText(const nlohmann::json& question);
+[[nodiscard]] std::string choicePrompt(const nlohmann::json& question);
+// Wrapped at spaces, every line indented.
+[[nodiscard]] std::string wrapped(const std::string& words, const std::string& indent = "");
 // "Your choice [2], b to go back, ...": what can be typed.
 [[nodiscard]] std::string ask(const nlohmann::json& guide, const std::string& question);
 [[nodiscard]] std::string summary(const nlohmann::json& guide);

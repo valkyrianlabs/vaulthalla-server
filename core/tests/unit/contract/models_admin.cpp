@@ -8,6 +8,7 @@
 #include "email/DeliveryHistory.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Pricing.hpp"
+#include "ops/SettingsChange.hpp"
 #include "ops/SetupGuide.hpp"
 #include "protocols/ws/handler/Email.hpp"
 #include "storage/s3/pricing/LocalEstimator.hpp"
@@ -381,6 +382,17 @@ void checkSetupGuide(Checker& c) {
             "SetupGuide", "a server in use");
 }
 
+void checkSettingsChange(Checker& c) {
+    namespace change = ops::settings_change;
+    const auto all = change::render({}, {{.id = 4, .name = "Family", .parts = {{.part = "trash", .answer = "One week", .own = true}}}});
+    for (const auto& [list, model] : {std::pair{"topics", "SettingsChangeTopic"}, {"parts", "SettingsChangePart"},
+                                      {"vaults", "SettingsChangeVault"}})
+        for (const auto& x : all.at(list)) c.check(x, model, x.at("id").dump());
+    c.check(change::toJson({.part = "trash", .vault_id = 4, .from = "One day", .to = "One week", .undo = "0a1b"}), "SettingsChanged",
+            "a vault's");
+    c.check(change::toJson({.part = "trash", .from = "One day", .to = "2 hours"}), "SettingsChanged", "nothing takes it back");
+}
+
 // ops/Pricing.cpp toJson: an empty status (nothing cached) and one with every member set.
 void checkPricingSource(Checker& c) {
     c.check(ops::pricing::toJson(ops::pricing::SourceSetting{}), "PricingSource", "undecided");
@@ -456,6 +468,7 @@ void checkAdminModels(Checker& c) {
     test_contract_models_admin::checkSettings(c);
     test_contract_models_admin::checkEmail(c);
     test_contract_models_admin::checkSetupGuide(c);
+    test_contract_models_admin::checkSettingsChange(c);
 }
 
 }

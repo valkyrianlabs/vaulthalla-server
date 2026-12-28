@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '51d2e1bcc7fe56d729d660a76b0f4825dc15cf0c698d53f7671395610955e527'
+export const WS_CONTRACT_HASH = '3ded9d0ea705d1871f167fd3e100a6b64ed95194db197b7c5749446695ca3f0c'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'bc8848ca6db4696c3350c48a2bb92084e628906c2531ef7036978ef94ee03251'
+export const WS_MODELS_HASH = '311285adf80a2533fc321e029be37830ba43f88b37fb6a2b7611a81de835dfd3'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -44,6 +44,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'http.upload.resumable',
   'lockbox.v1',
   'packages.v1',
+  'settings.change',
   'setup.guide',
   'sync.bucket_rule',
   'sync.outside',
@@ -2830,6 +2831,31 @@ export interface WsModels {
     dev: WsModels['DevConfig']
     transfer: WsModels['TransferConfig']
   }
+  /**
+   * One setting, for the whole server, for one vault, or both.
+   */
+  'SettingsChangePart': {
+    id: string
+    topic: string
+    name: string
+    say: string
+    words: string
+    server: boolean
+    vault: boolean
+    answer: string
+  }
+  /**
+   * What somebody can want to change; the first list.
+   */
+  'SettingsChangeTopic': { id: string; title: string; text: string; say: string }
+  /**
+   * A vault, and what it has set of its own.
+   */
+  'SettingsChangeVault': { id: number; name: string; parts: { id: string; answer: string; own: boolean }[] }
+  /**
+   * A setting that was changed.
+   */
+  'SettingsChanged': { part: string; vault_id: number | null; from: string; to: string; undo: string | null }
   /**
    * The first-time setup guide (setup.guide.get).
    */
@@ -12201,6 +12227,63 @@ export interface WsContract {
     }
   }
   /**
+   * What can be changed step by step: topics, settings with what is set, and the vaults with their own. Super
+   * admins only.
+   */
+  'settings.change.get': {
+    payload: { origin?: string | null }
+    response: {
+      topics: WsModels['SettingsChangeTopic'][]
+      parts: WsModels['SettingsChangePart'][]
+      vaults: WsModels['SettingsChangeVault'][]
+    }
+  }
+  /**
+   * The question about one setting, with its choices and what is set. Super admins only.
+   */
+  'settings.change.question': {
+    payload: { part: string; vault_id?: number | null; origin?: string | null }
+    response: { question: WsModels['SetupGuideQuestion'] }
+  }
+  /**
+   * What a change would do, before it is saved. Changes nothing. Super admins only.
+   */
+  'settings.change.review': {
+    payload: { part: string; vault_id?: number | null; origin?: string | null; choice: string; value?: string | null }
+    response: {
+      part: string
+      vault_id: number | null
+      from: string
+      to: string
+      same: boolean
+      gone: string | null
+      effects: string[]
+    }
+  }
+  /**
+   * Save one change. The same rights and confirmations as changing it on the Settings page or in the vault's
+   * settings. Super admins only.
+   */
+  'settings.change.save': {
+    payload: {
+      part: string
+      vault_id?: number | null
+      origin?: string | null
+      choice: string
+      value?: string | null
+      confirm?: boolean | null
+    }
+    response: { part: string; vault_id: number | null; from: string; to: string; undo: string | null }
+  }
+  /**
+   * Set again what was set before a save: only by whoever saved it, and only while nobody has changed it
+   * since. Super admins only.
+   */
+  'settings.change.undo': {
+    payload: { undo: string; confirm?: boolean | null }
+    response: { part: string; vault_id: number | null; from: string; to: string; undo: string | null }
+  }
+  /**
    * The daemon's whole settings document (config.yaml as JSON, without secrets). Super admins only.
    */
   'settings.get': {
@@ -14763,6 +14846,11 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   's3.gateway.upstreamProfiles.delete',
   's3.gateway.upstreamProfiles.list',
   's3.gateway.upstreamProfiles.update',
+  'settings.change.get',
+  'settings.change.question',
+  'settings.change.review',
+  'settings.change.save',
+  'settings.change.undo',
   'settings.get',
   'settings.policy.get',
   'settings.update',
@@ -14926,6 +15014,8 @@ export const WS_CONTRACT_CONFIRMATIONS: Readonly<
   's3.gateway.upstreamProfiles.update': [
     { code: 'upstream_profile_versioning', accept_field: 'accept_versioning' },
   ],
+  'settings.change.save': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
+  'settings.change.undo': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'setup.guide.answer': [{ code: 'trash_keep_less', accept_field: 'confirm' }],
   'storage.vault.add': [
     { code: 'encryption_waiver', accept_field: 'accept_encryption_waiver' },
@@ -15038,6 +15128,8 @@ export const WS_CONTRACT_STEP_UP: Readonly<Partial<Record<WsContractCommand, str
   's3.gateway.credentials.roles.revoke': 'secrets',
   's3.gateway.credentials.scope.update': 'secrets',
   's3.gateway.credentials.upstream.set': 'secrets',
+  'settings.change.save': 'settings',
+  'settings.change.undo': 'settings',
   'settings.update': 'settings',
   'setup.guide.answer': 'settings',
   'setup.guide.recommended': 'settings',

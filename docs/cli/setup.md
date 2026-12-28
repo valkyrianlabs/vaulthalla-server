@@ -27,6 +27,7 @@ sudo vh setup caddy --domain <name> --email <address>
 vh setup assign-admin
 vh setup set-super-admin-password
 vh setup guide
+vh setup change trash
 ```
 
 :::toc[On this page]{depth="2" theme="compact"}
@@ -45,6 +46,7 @@ vh setup guide
 | `caddy` |  | `https` | write | macOS: serve Vaulthalla over HTTPS through Caddy (the console, WebSockets, uploads and downloads, and optionally the S3 gateway), with certificates handled automatically: Vaulthalla's own CA for internal names, Let's Encrypt for public ones, Cloudflare DNS when the host isn't reachable from the internet, or your own files. |
 | `set-super-admin-password` |  | `super-admin-password` | write | Change the web console password of the built-in super-admin account ('admin'). |
 | `guide` |  |  | write | Go through the settings a new server's owner should decide, one question at a time: what each does, what is set, what is recommended. |
+| `change` |  |  | write | Change one setting step by step: which one, for which vaults, the choices with what is set and what is recommended, and what happens because of it before anything is saved. |
 
 ### `vh setup assign-admin`
 
@@ -152,6 +154,18 @@ answered, it shows what is set and asks whether you want to go through them agai
 Two answers need something the terminal can't give: passkeys belong to the web console's address, and vaults and buckets are
 added with their own commands, which the guide names. Without a terminal (in a script or a pipe) it asks nothing and prints
 what is set and what is still open.
+
+### `vh setup change`
+
+::usage[vh setup change]
+
+[Changing something step by step](/getting-started/web-console#change-something-step-by-step) in a terminal. Type the number
+of a line, or at the first question a word for what you're looking for. `vh setup change trash` starts with that setting;
+if a word fits several, it asks which one. `b` goes back and Enter alone stops.
+
+Before it saves, it shows the old value, the new one and what happens because of it, and asks; Enter alone means no. After
+saving, `u` undoes the change, unless files go for good because of it. Super admins only, without `sudo`. Without a
+terminal it asks nothing and prints what can be changed and what is set.
 
 ## Teardown
 

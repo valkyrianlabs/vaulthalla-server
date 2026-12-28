@@ -48,13 +48,14 @@ Progress guideProgress() {
     });
 }
 
-// Adds answers and moves on. Somebody who answers has started, unless the guide was finished before. The migration made
-// the row.
-void recordGuideAnswers(const Actor& actor, const json& answers, const std::string& lastQuestion) {
+// Adds answers and moves on, unless the setting was changed by itself (`alone`). Somebody who answers has started, unless
+// the guide was finished before. The migration made the row.
+void recordGuideAnswers(const Actor& actor, const json& answers, const std::string& lastQuestion, const bool alone) {
     db::Transactions::exec("ops::setup_guide::recordAnswers", [&](pqxx::work& txn) {
-        txn.exec("UPDATE setup_guide SET answers = answers || $1::jsonb, question = $2, updated_by = $3, updated_at = NOW(), "
-                 "status = CASE WHEN status = 'finished' THEN status ELSE 'started' END WHERE id = 1",
-                 pqxx::params{answers.dump(), lastQuestion, actor->id});
+        txn.exec("UPDATE setup_guide SET answers = answers || $1::jsonb, updated_by = $3, updated_at = NOW(), "
+                 "question = CASE WHEN $4 THEN question ELSE $2 END, "
+                 "status = CASE WHEN $4 OR status = 'finished' THEN status ELSE 'started' END WHERE id = 1",
+                 pqxx::params{answers.dump(), lastQuestion, actor->id, alone});
     });
 }
 
@@ -75,7 +76,10 @@ std::string guideAmount(std::string decimal) {
     return decimal;
 }
 
-Situation guideNow(const Actor& actor, const std::optional<std::string>& origin) {
+}
+
+Situation situation(const Actor& actor, const std::optional<std::string>& origin) {
+    requireGuideAdmin(actor);
     Situation now;
     const auto trash = vh::config::Registry::trash(true);   // an edit of the file by hand counts
     now.config = vh::config::Registry::get();
@@ -108,6 +112,8 @@ Situation guideNow(const Actor& actor, const std::optional<std::string>& origin)
     }
     return now;
 }
+
+namespace {
 
 // ---- saving --------------------------------------------------------------------------------------------------------
 
@@ -153,7 +159,7 @@ void setGuidePasskeys(Config& c, const std::string& choice, const std::string& h
 
 json get(const Actor& actor, const std::optional<std::string>& origin) {
     requireGuideAdmin(actor);
-    return render(guideNow(actor, origin), guideProgress());
+    return render(situation(actor, origin), guideProgress());
 }
 
 json state(const Actor& actor) {
@@ -167,7 +173,7 @@ json answer(const Actor& actor, const Answer& a) {
     const auto& q = question(a.question);
     if (std::ranges::find(q.choices, a.choice, &Choice::id) == q.choices.end())
         throw Invalid("'" + a.choice + "' is not a choice of the question '" + q.id + "'");
-    const auto now = guideNow(actor, a.origin);
+    const auto now = situation(actor, a.origin);
     const bool isSet = current(q, now).first == a.choice;
     if (const auto why = unavailable(q, a.choice, now); !why.empty() && !isSet) throw Conflict(why);
 
@@ -201,13 +207,13 @@ json answer(const Actor& actor, const Answer& a) {
     } else {
         throw std::logic_error("the setup guide's question '" + q.id + "' has no way to be saved");
     }
-    recordGuideAnswers(actor, {{q.id, a.choice}}, q.id);
+    recordGuideAnswers(actor, {{q.id, a.choice}}, q.id, a.alone);
     return get(actor, a.origin);
 }
 
 json useRecommended(const Actor& actor, const std::optional<std::string>& origin) {
     requireGuideAdmin(actor);
-    const auto now = guideNow(actor, origin);
+    const auto now = situation(actor, origin);
     const auto progress = guideProgress();
     json answers = json::object();
     std::vector<const Question*> settings;
@@ -235,7 +241,7 @@ json useRecommended(const Actor& actor, const std::optional<std::string>& origin
     if (answers.value("prices", "") == "self" && now.config.pricing.source_policy == vh::config::PricingSourcePolicy::Undecided)
         (void)config::setPricingSourcePolicy(actor, vh::config::PricingSourcePolicy::Sovereign);
     if (answers.value("cost_warning", "") == "on" && !now.warn_above) guideWarnAbove(actor, std::nullopt);
-    recordGuideAnswers(actor, answers, questions().back().id);
+    recordGuideAnswers(actor, answers, questions().back().id, false);
     return get(actor, origin);
 }
 

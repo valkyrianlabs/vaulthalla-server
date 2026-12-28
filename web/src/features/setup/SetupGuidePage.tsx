@@ -1,7 +1,6 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import Link from 'next/link'
 import NextImage from 'next/image'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { api } from '@/lib/session'
@@ -14,7 +13,7 @@ import { Field, Input } from '@/components/ui/Field'
 import { QueryState } from '@/components/ui/State'
 import { CheckIcon } from '@/components/ui/icons'
 import { confirmed } from '@/features/trash/confirmed'
-import { CommandCopy } from '@/features/vaults/CommandCopy'
+import { KeysHelp } from '@/features/setup/KeysHelp'
 import {
   allQuestions, answeredIn, initialChoice, isAmount, needsSaving, neighbour, startAt, stepOf, SUMMARY,
   type Guide, type GuideQuestion, type GuideStep,
@@ -56,25 +55,6 @@ const ChoiceCard = ({ question, choice, selected, onSelect }: { question: GuideQ
       <span className="mt-1 text-[13px] text-fg-muted">{blocked ? choice.unavailable : choice.text}</span>
       {notes.length ? <span className="mt-1.5 text-xs text-accent-text">{notes.join(' · ')}</span> : null}
     </label>
-  )
-}
-
-// What the two ways to back up the keys look like. Neither passes them through the browser.
-const KeysHelp = ({ choice }: { choice: string }) => {
-  if (choice === 'desktop')
-    return (
-      <p className="text-sm text-fg-muted">
-        Pair the Mac with this server on the <Link href="/devices" className="text-accent-text hover:underline">Devices</Link> page, then open Recovery Keys in Vaulthalla Desktop.
-      </p>
-    )
-  if (choice !== 'command') return null
-  return (
-    <div className="text-sm text-fg-muted">
-      <p>On the server, with your own GPG key:</p>
-      <CommandCopy command="vh vault keys export all --recipient <your GPG key> --output vault-keys.json.gpg" label="Copy the command for the vault keys" />
-      <CommandCopy command="vh secret export all --recipient <your GPG key> --output server-secrets.json.gpg" label="Copy the command for the server’s secrets" />
-      <p className="mt-2">Then move both files off this machine.</p>
-    </div>
   )
 }
 

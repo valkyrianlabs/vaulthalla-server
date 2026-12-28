@@ -12,7 +12,7 @@ what is set now, what is recommended, and what people often don't expect.
 - **What is still open** is listed at the end: a backup of the keys, a copy of the server elsewhere, email.
 
 **On a server you already use,** nothing changes. The console offers the guide in one line, which you can send away. It opens
-with your own settings chosen. Later you find it under **Settings → Open the setup guide**.
+with your own settings chosen. Later you find it under **Settings → Change something step by step**, as the last choice.
 
 **In a terminal,** `vh setup guide` asks the same questions and goes on at the same place.
 

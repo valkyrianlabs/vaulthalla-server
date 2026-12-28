@@ -170,6 +170,23 @@ static std::shared_ptr<CommandUsage> guide(const std::weak_ptr<CommandUsage>& pa
     return cmd;
 }
 
+static std::shared_ptr<CommandUsage> change(const std::weak_ptr<CommandUsage>& parent) {
+    const auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"change"};
+    cmd->effect = CommandEffect::Write;
+    cmd->description = "Change one setting step by step: which one, for which vaults, the choices with what is set and what is "
+                       "recommended, and what happens because of it before anything is saved. The same questions as `vh setup guide` "
+                       "and the web console. A word such as trash, logout or price leads straight to its setting. Super admins only; "
+                       "do not use sudo. Without a terminal it only prints what can be changed and what is set.";
+    cmd->synopsis = "vh setup change [<words>...]";
+    cmd->examples = {
+        {"vh setup change", "Start with the list."},
+        {"vh setup change trash", "How long deleted files are kept."},
+        {"vh setup change earlier versions", "Earlier versions of files, for one vault."}
+    };
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"setup"};
@@ -178,6 +195,7 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
         {"vh setup assign-admin", "Run explicit admin-claim onboarding for the current operator."},
         {"vh setup set-super-admin-password", "Change the web console password of the built-in 'admin' account."},
         {"vh setup guide", "Go through the settings a new server's owner should decide."},
+        {"vh setup change", "Change one of them, step by step."},
         {"sudo vh setup db", "Bootstrap local PostgreSQL integration."},
         {"sudo vh setup remote-db --host db.example.net --user vaulthalla --database vaulthalla --password-file /path/to/password-file", "Configure remote PostgreSQL integration."},
         {"sudo vh setup nginx", "Configure Vaulthalla nginx integration."},
@@ -193,7 +211,8 @@ static std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& par
         local_tls(cmd->weak_from_this()),
         caddy(cmd->weak_from_this()),
         set_super_admin_password(cmd->weak_from_this()),
-        guide(cmd->weak_from_this())
+        guide(cmd->weak_from_this()),
+        change(cmd->weak_from_this())
     };
     return cmd;
 }

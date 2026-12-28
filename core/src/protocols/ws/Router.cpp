@@ -386,9 +386,10 @@ bool Router::isRelayedReadCommand(const std::string_view command) {
 
 bool Router::isScopedDeviceForbidden(const std::string_view command) {
     // health.finding.: whether a warning has been dealt with is decided by a human (design/health/findings.md §7).
-    // setup.guide.: one command answers for many settings, some of which are refused by name below or count as destructive.
+    // setup.guide., settings.change.: one command answers for many settings, some of which are refused by name below or count
+    // as destructive.
     for (const std::string_view prefix : {"device.pair", "device.approval.", "device.backup.grant.", "connector.", "peer.",
-                                          "mirror.", "health.finding.", "setup.guide."})
+                                          "mirror.", "health.finding.", "setup.guide.", "settings.change."})
         if (command.starts_with(prefix)) return true;
     // Credential requests and their sealed answers are never an agent's (design/core/lockbox.md, property 7).
     if (isLockboxCommand(command)) return true;

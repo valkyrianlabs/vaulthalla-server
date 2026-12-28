@@ -106,6 +106,8 @@ struct Progress {
 // through the guide with Continue alone therefore changes nothing on a server that was in use before.
 [[nodiscard]] std::string preselected(const Question& q, const Progress& progress, const Situation& now);
 [[nodiscard]] nlohmann::json render(const Situation& now, const Progress& progress);
+// One question of it (the contract's SetupGuideQuestion), also for changing a setting by itself (ops::settings_change).
+[[nodiscard]] nlohmann::json renderQuestion(const Question& q, const Situation& now, const Progress& progress);
 
 // "https://files.example.com:8443" -> "files.example.com". Empty when passkeys can't work there: no HTTPS, or an address
 // made of numbers.
@@ -121,7 +123,12 @@ struct Answer {
     std::optional<std::string> origin{};
     // trash: files that are in it go sooner than they would (NeedsConfirmation says how many).
     bool confirm{false};
+    // Changed by itself, not on the way through the guide, which stays where it was left.
+    bool alone{false};
 };
+
+// What is true on the server now, for `origin` see Answer.
+[[nodiscard]] Situation situation(const Actor& actor, const std::optional<std::string>& origin = std::nullopt);
 
 // The whole guide as JSON (the contract's setup.guide.get). Nothing changes.
 [[nodiscard]] nlohmann::json get(const Actor& actor, const std::optional<std::string>& origin = std::nullopt);
