@@ -197,7 +197,10 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
                                        "not a root this server published on its recorded one: another installation "
                                        "may be publishing under this server's identity (a cloned database)",
                                        verified->epoch));
-    if (!verified || !verified->head) return std::nullopt;
+    if (!verified || !verified->head) {
+        if (verified) db::query::sync::Manifest::confirmed(remote_);   // without one the bucket has no root at all
+        return std::nullopt;
+    }
     if (verified->above_floor)   // before reconcile: nothing of it is taken in (Applier.hpp, kWriterFloorStop)
         stopAt(vaultId_, verified->epoch, verified->root_sha256, verified->head->root.producer.node_id, kWriterFloorStop,
                writerFloorMessage(verified->epoch, vl::vaultfmt::manifest::writerFloorOf(verified->head->root),

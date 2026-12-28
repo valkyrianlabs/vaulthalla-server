@@ -64,6 +64,10 @@ public:
     // The pending base copy kept for a root noted since the last record (remote_manifest_pending, migration 147).
     [[nodiscard]] static std::optional<vl::vaultfmt::manifest::BaseCopy> pendingBase(RemoteRef remote,
                                                                                      const std::string& rootSha256);
+    // The bucket's root is still the recorded one, so the index of its objects is current (RemoteObjectIndex::summary).
+    // Every pass finds that out, also when nothing was sent for days.
+    static void confirmed(RemoteRef remote);
+
     // An apply of this root begins (remote_manifest_state.applying_*); recordRoot of the same root clears it.
     static void markApplying(RemoteRef remote, uint64_t epoch, const std::string& rootSha256);
 

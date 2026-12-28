@@ -77,7 +77,11 @@ void vh::db::Connection::initPreparedSync() const {
                    "CASE WHEN COUNT(*) = 0 THEN NULL "
                    "     WHEN COUNT(DISTINCT source) = 1 THEN MIN(source) "
                    "     ELSE 'mixed' END AS source, "
-                   "MAX(indexed_at) AS indexed_at "
+                   // As current as the bucket's manifest root that says the same (Manifest::confirmed), however long
+                   // ago the last object was sent.
+                   "CASE WHEN COUNT(*) > 0 THEN GREATEST(MAX(indexed_at), ("
+                   "  SELECT updated_at FROM remote_manifest_state WHERE remote_id = $1 AND manifest_key = '.vaulthalla/root' "
+                   "  AND root_sha256 IS NOT NULL)) END AS indexed_at "
                    "FROM remote_object_index WHERE remote_id = $1");
 
     conn_->prepare("remote_object_index.list",
