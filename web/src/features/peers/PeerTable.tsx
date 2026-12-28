@@ -110,7 +110,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
               <Badge tone={p.api_only ? 'info' : 'neutral'} className="h-5 px-2 text-[11px]">
                 {p.api_only ? <>API only<span className="hidden sm:inline"> – low trust</span></> : 'Full trust'}
               </Badge>
-              <span className="flex flex-col items-start gap-0.5 sm:flex-row sm:flex-wrap sm:gap-x-3 sm:gap-y-0">
+              <span className="flex max-w-full flex-col items-start gap-0.5 sm:gap-0">
                 {p.api_only && (
                   <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setInitial({ upgrade: p, address: p.endpoints[0] ? hostPort(p.endpoints[0]) : '' })}>
                     Upgrade
