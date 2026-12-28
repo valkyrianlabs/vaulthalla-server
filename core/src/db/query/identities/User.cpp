@@ -257,6 +257,15 @@ namespace vh::db::query::identities {
         });
     }
 
+    std::set<uint32_t> User::vaultsUnasked(const unsigned int userId) {
+        return Transactions::exec("User::vaultsUnasked", [&](pqxx::work& txn) {
+            std::set<uint32_t> out;
+            for (const auto& row : txn.exec("SELECT vault_id FROM replace_unasked WHERE user_id = $1", pqxx::params{userId}))
+                out.insert(row[0].as<uint32_t>());
+            return out;
+        });
+    }
+
     void User::setAsksBeforeLosing(const unsigned int userId, const unsigned int vaultId, const bool ask) {
         Transactions::exec("User::setAsksBeforeLosing", [&](pqxx::work& txn) {
             txn.exec(ask ? "DELETE FROM replace_unasked WHERE user_id = $1 AND vault_id = $2"

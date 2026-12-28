@@ -68,6 +68,12 @@ void setAsks(const Actor& actor, bool ask);       // true also ends what setAsks
 // For somebody who doesn't want the question: whether they are asked all the same in this vault when the trash can't keep what is
 // replaced. A vault that isn't there is no error: the answer must not tell which ones are.
 void setAsksIn(const Actor& actor, uint32_t vaultId, bool ask);
+// Where they said so, of the vaults they can open now, by name. It counts only where the trash can't keep what is replaced.
+struct Unasked {
+    uint32_t vault_id{};
+    std::string vault_name{};
+};
+[[nodiscard]] std::vector<Unasked> unaskedIn(const Actor& actor);
 
 [[nodiscard]] nlohmann::json toJson(const Report& report);
 
