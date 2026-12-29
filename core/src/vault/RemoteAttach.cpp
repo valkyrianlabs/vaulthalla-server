@@ -46,6 +46,7 @@
 #include "sync/model/Action.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/RemotePolicy.hpp"
+#include "sync/rotation/Runtime.hpp"
 #include "vault/APIKeyManager.hpp"
 #include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
@@ -813,6 +814,7 @@ void sendContent(Ctx& ctx, Item& it) {
     if (!uid || !file->object_uid || *file->object_uid != *uid)
         throw RunFailed(fmt::format("file {} no longer has the object uid its item names", *it.file_id));
 
+    (void)sync::rotation::sealUnderOwnUid(ctx.engine, file);
     TempPath linked(ctx.tmpDir);
     const auto backing = backingOf(*ctx.engine, *file);
     if (::link(backing.c_str(), linked.path().c_str()) != 0) {

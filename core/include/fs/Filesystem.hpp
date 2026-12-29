@@ -66,6 +66,9 @@ struct SealedContent {
     std::optional<std::string> content_hash{};
     // What is known of the content, when it was sealed for this (else by its generation, if that was known before).
     std::shared_ptr<const vault::facts::Facts> facts{};
+    // Sealed for this commit alone (an upload in parts): a new file takes the object uid the header names. Unset for
+    // bytes that another file has or had (a restored generation).
+    bool names_new_file{};
 };
 
 // Creates `dst` (the content sidecar on an overwrite, the new backing path otherwise) holding the sealed bytes

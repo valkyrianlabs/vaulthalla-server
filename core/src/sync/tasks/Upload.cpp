@@ -10,6 +10,7 @@
 #include "sync/model/Event.hpp"
 #include "sync/model/ScopedOp.hpp"
 #include "sync/model/Baseline.hpp"
+#include "sync/rotation/Runtime.hpp"
 #include "sync/tasks/Baseline.hpp"
 #include "storage/s3/TransferObserver.hpp"
 
@@ -48,6 +49,7 @@ void Upload::operator()() {
     try {
         if (!op) throw std::runtime_error("UploadTask: null scoped operation");
         takeCurrentContent(*engine, *file);
+        if (engine->opaqueLayout()) (void)rotation::sealUnderOwnUid(engine, file);
         op->start(file->size_bytes);
         if (overruled) vh::sync::bucket_change::beforeOverwrite(*engine, *overruled);
         // Local versioning's backlog first: the provider's history keeps the local order (recovery.md). A failed

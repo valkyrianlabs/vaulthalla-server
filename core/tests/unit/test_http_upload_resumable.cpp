@@ -10,10 +10,13 @@
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/http_upload.hpp"
+#include "../helpers/versioned_bucket.hpp"
 
+#include "crypto/id/ObjectUid.hpp"
 #include "crypto/util/digest.hpp"
 #include "crypto/util/hash.hpp"
 #include "db/Transactions.hpp"
+#include "db/query/fs/File.hpp"
 #include "db/query/upload/Resumable.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
@@ -43,6 +46,7 @@
 #include "storage/Manager.hpp"
 #include "storage/PlaintextReader.hpp"
 #include "sync/Controller.hpp"
+#include "vault/Content.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/Vault.hpp"
 
@@ -51,6 +55,7 @@
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <sodium.h>
+#include <vl/vaultfmt/ObjectKeys.hpp>
 
 #include <unistd.h>
 
@@ -727,6 +732,172 @@ TEST_F(ResumableUploadDbTest, PreconditionsRejectCreateOnlyAndIfMatch) {
     // Nothing of theirs was overwritten.
     auto reader = engine->openPlaintextReader(file("/pre/later-a.txt"));
     EXPECT_EQ(reader->size(), std::string("someone else\n").size());
+}
+
+// A vault whose bucket names objects by the files' uids (opaque_v1): what an upload in parts stores names its own file in
+// its header, so it opens here, goes to the bucket and opens from there. It used to name a uid no row had, and was
+// refused by every reader ("object_mismatch").
+class ResumableOpaqueUploadDbTest : public ResumableUploadDbTest {
+protected:
+    test_support::versioned::CloudVault cloud;
+
+    void SetUp() override {
+        ResumableUploadDbTest::SetUp();
+        if (IsSkipped() || HasFatalFailure()) return;
+        cloud = test_support::versioned::makeCloudVault(admin, "ru", test_support::versioned::Versioning::Enabled, true);
+        cloud.engine->remote_policy()->conflict_policy = sync::model::RemotePolicy::ConflictPolicy::KeepLocal;
+        engine = cloud.engine;
+        ASSERT_TRUE(cloud.engine->opaqueLayout());
+    }
+
+    [[nodiscard]] std::shared_ptr<fs::model::File> row(const std::string& path) const {
+        return db::query::fs::File::getFileByPath(engine->vault->id, path);
+    }
+
+    [[nodiscard]] crypto::id::ObjectUid named(const fs::model::File& f) const {
+        return vault::content::objectUidIn(
+            f.backing_path, {.vaultUid = engine->encryptionManager->vaultUid(), .generation = f.encryption_iv,
+                             .keyVersion = f.encrypted_with_key_version},
+            engine->encryptionManager->historicalKeySnapshot(f.encrypted_with_key_version));
+    }
+
+    [[nodiscard]] std::string readHere(const std::string& path) const {
+        const auto reader = engine->openPlaintextReader(row(path));
+        const auto bytes = storage::readAll(*reader, 64 << 20);
+        return {bytes.begin(), bytes.end()};
+    }
+
+    // Its object in the bucket, opened against the vault and the file's uid.
+    [[nodiscard]] std::string readThere(const std::string& path) const {
+        const auto f = row(path);
+        const auto object = cloud.bucket->current(vl::vaultfmt::keys::contentKey(*f->object_uid));
+        if (!object) return "(no object)";
+        auto remote = std::make_shared<fs::model::File>(*f);
+        remote->encryption_iv.clear();
+        remote->encrypted_with_key_version = 0;
+        const auto bytes = cloud.engine->decryptRemotePayload(cloud.engine->onlyRemote(), f->path, object->body, remote);
+        return {bytes.begin(), bytes.end()};
+    }
+
+    void pass() const {
+        (void)test_support::versioned::runSyncPass(cloud.engine, {.purgeTrash = true, .requireOk = true, .expectOk = true});
+    }
+};
+
+TEST_F(ResumableOpaqueUploadDbTest, WhatIsUploadedInPartsNamesItsFileAndReachesTheBucket) {
+    constexpr uint64_t size = 300 * 1024 + 7;
+    const auto id = createOk(json::array({{{"file_id", "f"}, {"path", "/film.mov"}, {"size", size}}}));
+    uploadAll(id, "f", size, 64 * 1024);
+    ASSERT_EQ(statusOf(finishDone(id)), status::ok);
+    const auto first = row("/film.mov");
+    ASSERT_TRUE(first && first->object_uid);
+    EXPECT_EQ(named(*first), *first->object_uid);
+    EXPECT_EQ(file("/film.mov")->object_uid, first->object_uid) << "the cached entry too";
+    EXPECT_EQ(readHere("/film.mov"), pattern(0, size));
+    pass();
+    EXPECT_EQ(readThere("/film.mov"), pattern(0, size));
+
+    // Replaced: the same file, so the same uid and the same object, sealed for it from the first part on.
+    const auto again = createOk(json::array({{{"file_id", "f"}, {"path", "/film.mov"}, {"size", size},
+                                              {"if_match", etagOf("/film.mov")}}}));
+    uploadAll(again, "f", size, 64 * 1024, 9);
+    const auto sealed = waitFileState(again, "f", "committed");
+    ASSERT_EQ(sealed.value("state", ""), "committed") << sealed.dump();
+    const auto second = row("/film.mov");
+    EXPECT_EQ(second->object_uid, first->object_uid);
+    EXPECT_NE(second->encryption_iv, first->encryption_iv);
+    EXPECT_EQ(named(*second), *second->object_uid);
+    EXPECT_EQ(second->content_hash, crypto::hash::blake2b(second->backing_path));
+    EXPECT_EQ(readHere("/film.mov"), pattern(0, size, 9));
+    pass();
+    EXPECT_EQ(readThere("/film.mov"), pattern(0, size, 9));
+}
+
+TEST_F(ResumableOpaqueUploadDbTest, SoDoesWhatComesThroughALink) {
+    engine->mkdir("/in", admin);
+    asSession(shareSession("/in"));
+    constexpr uint64_t size = 200 * 1024;
+    const auto created = createSession(json::array({{{"file_id", "f"}, {"path", "/clip.mov"}, {"size", size}}}), "?share=1");
+    ASSERT_EQ(statusOf(created), status::created) << jsonOf(created).dump();
+    const auto id = jsonOf(created).value("upload_id", "");
+    for (uint64_t off = 0; off < size; off += 64 * 1024) {
+        const auto res = part(id, "f", off, pattern(off, std::min<uint64_t>(64 * 1024, size - off)), {}, "&share=1");
+        ASSERT_EQ(statusOf(res), status::ok) << jsonOf(res).dump();
+    }
+    ASSERT_EQ(statusOf(finishDone(id, "?share=1")), status::ok);
+    const auto f = row("/in/clip.mov");
+    ASSERT_TRUE(f && f->object_uid);
+    EXPECT_EQ(named(*f), *f->object_uid);
+    EXPECT_EQ(readHere("/in/clip.mov"), pattern(0, size));
+    pass();
+    EXPECT_EQ(readThere("/in/clip.mov"), pattern(0, size));
+}
+
+// Files that an earlier version stored under another uid are sealed again by the next pass, and then they are sent.
+TEST_F(ResumableOpaqueUploadDbTest, AFileStoredUnderAnotherUidIsSealedAgainAndSent) {
+    write("/old.mov", pattern(0, 150 * 1024, 3));
+    const auto uid = row("/old.mov")->object_uid;
+    const auto em = engine->encryptionManager;
+    // As it was stored then: the content sealed under a uid that no row has.
+    const auto stray = std::make_shared<fs::model::File>();
+    stray->object_uid = crypto::id::newObjectUid();
+    const auto cached = file("/old.mov");
+    const auto temp = cached->backing_path.string() + ".test";
+    em->resealFileToCurrent(cached->backing_path, cached->encryption_iv, cached->encrypted_with_key_version, temp, stray);
+    std::filesystem::rename(temp, cached->backing_path);
+    cached->encryption_iv = stray->encryption_iv;
+    cached->content_hash = crypto::hash::blake2b(cached->backing_path);
+    db::Transactions::exec("test: sealed under another uid", [&](pqxx::work& txn) {
+        txn.exec("UPDATE files SET encryption_iv = $2, content_hash = $3 WHERE fs_entry_id = $1",
+                 pqxx::params{cached->id, cached->encryption_iv, *cached->content_hash});
+    });
+    const auto before = row("/old.mov");
+    ASSERT_NE(named(*before), *uid);
+    EXPECT_THROW((void)readHere("/old.mov"), storage::IntegrityError);
+
+    pass();
+    const auto after = row("/old.mov");
+    EXPECT_EQ(after->object_uid, uid) << "the row keeps its uid";
+    EXPECT_NE(after->encryption_iv, before->encryption_iv);
+    EXPECT_EQ(named(*after), *uid);
+    EXPECT_EQ(after->content_hash, crypto::hash::blake2b(after->backing_path));
+    EXPECT_EQ(file("/old.mov")->encryption_iv, after->encryption_iv) << "whoever has it cached opens it too";
+    EXPECT_EQ(readHere("/old.mov"), pattern(0, 150 * 1024, 3));
+    EXPECT_EQ(readThere("/old.mov"), pattern(0, 150 * 1024, 3));
+    pass();
+    EXPECT_EQ(row("/old.mov")->encryption_iv, after->encryption_iv) << "once";
+}
+
+// Content another file was sealed as (a restored version handed to a new file) is sealed for the file that gets it.
+TEST_F(ResumableOpaqueUploadDbTest, SealedContentOfAnotherFileIsSealedForTheOneThatGetsIt) {
+    write("/a.txt", "the text of a");
+    const auto a = row("/a.txt");
+    const auto give = [&](const std::string& path, const std::optional<std::string>& expected) {
+        fs::NewFileContext ctx{.path = path, .fuse_path = engine->vaultPathToFusePath(path), .engine = engine,
+                               .user = admin, .overwrite = true, .expected_source_id = expected.value_or("")};
+        ctx.sealed = [&](const std::filesystem::path& dst) -> fs::SealedContent {
+            std::filesystem::copy_file(a->backing_path, dst);
+            return {.encryption_iv = a->encryption_iv, .key_version = a->encrypted_with_key_version,
+                    .plaintext_size = a->size_bytes, .content_hash = a->content_hash};
+        };
+        return fs::Filesystem::createFile(ctx);
+    };
+    (void)give("/new.txt", std::nullopt);
+    write("/b.txt", "something else");
+    const auto b = row("/b.txt");
+    (void)give("/b.txt", storage::generationOf(*b).sourceId());
+    for (const auto* path : {"/new.txt", "/b.txt"}) {
+        const auto f = row(path);
+        EXPECT_NE(f->object_uid, a->object_uid) << path;
+        EXPECT_NE(f->encryption_iv, a->encryption_iv) << path;
+        EXPECT_EQ(named(*f), *f->object_uid) << path;
+        EXPECT_EQ(f->content_hash, crypto::hash::blake2b(f->backing_path)) << path;
+        EXPECT_EQ(readHere(path), "the text of a") << path;
+    }
+    EXPECT_EQ(row("/b.txt")->object_uid, b->object_uid);
+    pass();
+    EXPECT_EQ(readThere("/new.txt"), "the text of a");
+    EXPECT_EQ(readThere("/b.txt"), "the text of a");
 }
 
 // A person's answer to "replace?" and the file's own date come with the file; what was replaced waits in the trash.

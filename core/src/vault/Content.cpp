@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <fstream>
 #include <fcntl.h>
 #include <fmt/format.h>
 #include <limits>
@@ -193,6 +194,16 @@ vl::vaultfmt::vhf1::OpenedHeader openHeader(const std::span<const uint8_t> heade
     } catch (const vl::vaultfmt::vhf1::Error& e) {
         throwIntegrity(e, "Content header");
     }
+}
+
+crypto::id::ObjectUid objectUidIn(const std::filesystem::path& sealed, const Binding& binding,
+                                  const crypto::SecretKeyPtr& key) {
+    std::array<uint8_t, vl::vaultfmt::vhf1::kHeaderSize> header{};
+    std::ifstream in(sealed, std::ios::binary);
+    if (!in.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size())))
+        throw storage::IntegrityError("The sealed content has no header");
+    return openHeader(header, {.vaultUid = binding.vaultUid, .generation = binding.generation,
+                               .keyVersion = binding.keyVersion}, key).params().objectUid;
 }
 
 vl::vaultfmt::vhf1::HeaderParams fileHeader(const crypto::id::ObjectUid& vaultUid, const crypto::id::ObjectUid& objectUid,

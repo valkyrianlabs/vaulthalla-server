@@ -245,6 +245,25 @@ Outcome rotateRemoteObject(const FileSP& file, const EncryptionState& expected, 
     return Outcome::Rotated;
 }
 
+// Holds the file's content lock, for as long as `lock` lives, on a row that still says `expected` and whose copy no writer
+// has open; an interrupted rotation's sidecar is settled first. An outcome when the file can't be taken now.
+std::optional<Outcome> claimFile(const FileSP& file, const EncryptionState& expected, const Deps& deps,
+                                 std::unique_lock<std::mutex>& lock) {
+    if (deps.catalog.lock) lock = deps.catalog.lock(file);
+    if (deps.catalog.current) {
+        // Rewritten since it was listed: the next pass re-lists it with its new state.
+        if (const auto stored = deps.catalog.current(file); !stored || !(*stored == expected)) return Outcome::Conflict;
+    }
+    if (deps.catalog.busy && deps.catalog.busy(file)) return Outcome::Deferred;
+
+    const auto& backing = file->backing_path;
+    std::error_code ec;
+    if (std::filesystem::exists(std::filesystem::symlink_status(sidecarPathFor(backing), ec)) &&
+        resolveSidecar(backing, expected, deps.crypto) == Resolution::Unresolved)
+        failRotation(file, "a sidecar from an interrupted rotation could not be resolved");
+    return std::nullopt;
+}
+
 }
 
 std::filesystem::path sidecarPathFor(const std::filesystem::path& backing) {
@@ -288,19 +307,10 @@ Outcome rotateFile(const FileSP& file, const Deps& deps) {
     if (!expected.encrypted() || expected.key_version >= current) return Outcome::Skipped;
 
     std::unique_lock<std::mutex> contentLock;
-    if (deps.catalog.lock) contentLock = deps.catalog.lock(file);
-    if (deps.catalog.current) {
-        // Rewritten since it was listed: the next pass re-lists it with its new state.
-        if (const auto stored = deps.catalog.current(file); !stored || !(*stored == expected)) return Outcome::Conflict;
-    }
-    if (deps.catalog.busy && deps.catalog.busy(file)) return Outcome::Deferred;
+    if (const auto stop = claimFile(file, expected, deps, contentLock)) return *stop;
 
     const auto& backing = file->backing_path;
     std::error_code ec;
-    if (std::filesystem::exists(std::filesystem::symlink_status(sidecarPathFor(backing), ec)) &&
-        resolveSidecar(backing, expected, deps.crypto) == Resolution::Unresolved)
-        failRotation(file, "a sidecar from an interrupted rotation could not be resolved");
-
     const bool hasLocalCopy = std::filesystem::is_regular_file(backing, ec);
     if (!deps.remote) {
         if (!hasLocalCopy) failRotation(file, "backing file is missing: " + backing.string());
@@ -311,6 +321,17 @@ Outcome rotateFile(const FileSP& file, const Deps& deps) {
     if (hasLocalCopy) return rotateLocalCopy(file, expected, deps, deps.remote->encryptUpstream);
     if (deps.remote->fetch) return rotateStoredObject(file, expected, current, deps);
     return rotateRemoteObject(file, expected, current, deps);
+}
+
+Outcome resealLocalCopy(const FileSP& file, const Deps& deps) {
+    if (!file) return Outcome::Skipped;
+    const auto expected = stateOf(*file);
+    if (!expected.encrypted()) return Outcome::Skipped;
+    std::unique_lock<std::mutex> contentLock;
+    if (const auto stop = claimFile(file, expected, deps, contentLock)) return *stop;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file->backing_path, ec)) return Outcome::Skipped;
+    return rotateLocalCopy(file, expected, deps, false);
 }
 
 Resolution resolveSidecar(const std::filesystem::path& backing,

@@ -76,6 +76,11 @@ struct Binding {
 [[nodiscard]] vl::vaultfmt::vhf1::OpenedHeader openHeader(std::span<const uint8_t> header, const Binding& binding,
                                                     const crypto::SecretKeyPtr& key);
 
+// The object uid a sealed Vhf1 file names in its header, which authenticates under binding (its objectUid is not held
+// against the header: that is the question). storage::IntegrityError otherwise.
+[[nodiscard]] crypto::id::ObjectUid objectUidIn(const std::filesystem::path& sealed, const Binding& binding,
+                                                const crypto::SecretKeyPtr& key);
+
 // A vl::vaultfmt::vhf1::Error (or any failure to read a sealed generation) as the storage::IntegrityError readers throw.
 [[noreturn]] void throwIntegrity(const vl::vaultfmt::vhf1::Error& error, std::string_view what);
 
