@@ -69,6 +69,7 @@ const MAX_LISTED_FAILURES = 20
 
 export const uploadResumable = async (request: ResumableRequest): Promise<ResumableOutcome> => {
   const { source } = request
+  const { reopen } = source
   const mode = await supported(source)
   if (mode === false) return 'unsupported'
 
@@ -93,7 +94,7 @@ export const uploadResumable = async (request: ResumableRequest): Promise<Resuma
     random: Math.random,
     now: Date.now,
     signal: request.signal,
-    reopen: source.reopen,
+    reopen: reopen && (() => reopen({ stay: true })),
     onBytes: request.onBytes,
     onFileSettled: result => {
       if (result.ok) request.onFileDone()
