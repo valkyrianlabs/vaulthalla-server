@@ -226,7 +226,7 @@ First look at which files are lost. Files that were only in that bucket, and not
 `vh vault sync bucket <vault>` and the **Sync & cost** tab name them. If the provider kept versions, or you have another copy of the
 bucket, put them back there before you choose. What is in the bucket already isn't uploaded again.
 
-### After The Upgrade To 1.44
+### After The Upgrade
 
 - A `mirror` with another conflict policy than `keep_local` never uploaded some of its files. They are uploaded now, and the
   vault says how many and how large they are. This can cause traffic and storage costs.
