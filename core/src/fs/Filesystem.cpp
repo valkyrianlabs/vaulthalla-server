@@ -929,6 +929,43 @@ std::mutex& Filesystem::contentWriteMutex(const uint32_t fileId) {
     return stripes[fileId % stripes.size()];
 }
 
+namespace {
+
+// Whether readers hold the content's header to its file's uid. A local vault does so only from the day it gets a bucket,
+// and attaching one seals what names another file again (vault/RemoteAttach).
+bool holdsContentToItsUid(const vh::storage::Engine& engine) {
+    const auto s3 = std::dynamic_pointer_cast<vh::vault::model::S3Vault>(engine.vault);
+    return s3 && s3->storage_layout == vh::vault::model::StorageLayout::OpaqueV1;
+}
+
+// The bytes a SealedWriter left at `at` name, in their header, the file they were sealed as, and that has to be `f`: a
+// new file takes the uid of a sealing made for it, and what names another file is sealed again under f's own uid.
+// Otherwise it would be stored and could neither be opened nor sent ("object_mismatch"). Bytes that somebody else's
+// generation stands for (a restored version, what a mirror submits) stay as they are where no reader asks for the uid.
+void nameItsFile(const vh::storage::Engine& engine, File& f, const std::filesystem::path& at, SealedContent& sealed) {
+    if (!vh::vault::content::isVhf1(sealed.encryption_iv) || !engine.encryptionManager) return;
+    if (!sealed.names_new_file && !holdsContentToItsUid(engine)) return;
+    const auto& em = *engine.encryptionManager;
+    const auto named = vh::vault::content::objectUidIn(
+        at, {.vaultUid = em.vaultUid(), .generation = sealed.encryption_iv, .keyVersion = sealed.key_version},
+        em.historicalKeySnapshot(sealed.key_version));
+    if (!f.object_uid) f.object_uid = sealed.names_new_file ? named : vh::crypto::id::newObjectUid();
+    if (*f.object_uid == named) return;
+
+    vh::storage::disk::require(vh::vault::content::newSealedSize(sealed.plaintext_size));
+    const auto own = std::make_shared<File>();
+    own->object_uid = f.object_uid;
+    replaceFileAtomic(at, [&](const std::filesystem::path& temp) {
+        em.resealFileToCurrent(at, sealed.encryption_iv, sealed.key_version, temp, own);
+    });
+    sealed.encryption_iv = own->encryption_iv;
+    sealed.key_version = own->encrypted_with_key_version;
+    sealed.facts = own->facts;
+    sealed.content_hash.reset();   // of other bytes: createFile hashes these
+}
+
+}
+
 std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
     if (!ctx.user) throw std::runtime_error("[Filesystem] File creation requires a user");
 
@@ -1000,7 +1037,10 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
         try {
             std::optional<std::string> sealedHash;
             if (ctx.sealed) {
-                const auto sealed = ctx.sealed(sidecar);
+                auto sealed = ctx.sealed(sidecar);
+                if (!staged->object_uid && staged->inode)
+                    staged->object_uid = db::query::fs::File::objectUidByInode(*staged->inode);
+                nameItsFile(*engine, *staged, sidecar, sealed);
                 sealedHash = sealed.content_hash;
                 std::filesystem::permissions(sidecar, static_cast<std::filesystem::perms>(mode),
                                              std::filesystem::perm_options::replace);
@@ -1123,7 +1163,8 @@ std::shared_ptr<File> Filesystem::createFileImpl(const NewFileContext& ctx) {
     if (ctx.sealed) {
         replaceFileAtomic(f->backing_path, [&](const std::filesystem::path& temp) {
             std::filesystem::remove(temp);   // a SealedWriter creates its destination itself (private random name)
-            const auto sealed = ctx.sealed(temp);
+            auto sealed = ctx.sealed(temp);
+            nameItsFile(*engine, *f, temp, sealed);
             sealedHash = sealed.content_hash;
             f->encryption_iv = sealed.encryption_iv;
             f->encrypted_with_key_version = sealed.key_version;

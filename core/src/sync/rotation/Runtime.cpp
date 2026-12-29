@@ -16,7 +16,9 @@
 #include "recovery/local/Backlog.hpp"
 #include "runtime/Deps.hpp"
 #include "storage/CloudEngine.hpp"
+#include "storage/DiskSpace.hpp"
 #include "storage/Engine.hpp"
+#include "storage/PlaintextReader.hpp"
 #include "storage/RemoteAccess.hpp"
 #include "storage/s3/Archive.hpp"
 #include "storage/s3/Controller.hpp"
@@ -376,6 +378,31 @@ Deps runtimeDeps(const std::shared_ptr<storage::Engine>& engine) {
 
     deps.remote = remoteFor(engine);
     return deps;
+}
+
+bool sealUnderOwnUid(const std::shared_ptr<storage::Engine>& engine, const FileSP& file) {
+    if (!engine || !engine->encryptionManager || !file || !file->object_uid) return false;
+    if (!vh::vault::content::isVhf1(file->encryption_iv)) return false;
+    std::error_code ec;
+    if (!std::filesystem::is_regular_file(file->backing_path, ec)) return false;
+    const auto& em = *engine->encryptionManager;
+    try {
+        const auto named = vh::vault::content::objectUidIn(
+            file->backing_path, {.vaultUid = em.vaultUid(), .generation = file->encryption_iv,
+                                 .keyVersion = file->encrypted_with_key_version},
+            em.historicalKeySnapshot(file->encrypted_with_key_version));
+        if (named == *file->object_uid) return false;
+    } catch (const storage::IntegrityError&) {
+        return false;
+    }
+    storage::disk::require(vh::vault::content::newSealedSize(file->size_bytes));
+    const auto outcome = resealLocalCopy(file, runtimeDeps(engine));
+    if (outcome != Outcome::Rotated)
+        throw std::runtime_error(fmt::format("its local copy was sealed as another file's and could not be sealed again now "
+                                             "({}); the next pass tries again", to_string(outcome)));
+    log::Registry::sync()->info("[KeyRotation] Vault {}: {} was stored under another file's identity; it is sealed under "
+                                "its own again", engine->vault->id, log::file(file->id, file->path));
+    return true;
 }
 
 RecoveryReport recoverVault(const std::shared_ptr<storage::Engine>& engine, const Deps& deps) {

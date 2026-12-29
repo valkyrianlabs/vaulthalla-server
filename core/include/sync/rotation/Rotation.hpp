@@ -149,6 +149,10 @@ enum class Outcome {
 // old ciphertext still authenticates under the row, which the old key can still decrypt).
 Outcome rotateFile(const FileSP& file, const Deps& deps);
 
+// Seals a file's local copy once more, with the current key and under the file's own object uid, whatever key it is on:
+// the same steps as a rotation, and nothing is sent. Skipped without a sealed local copy.
+Outcome resealLocalCopy(const FileSP& file, const Deps& deps);
+
 enum class Resolution { None, Promoted, Discarded, Unresolved };
 
 // Settles `<backing>.vh-rotate` against `state` (the row's current encryption state; nullopt when no row maps to

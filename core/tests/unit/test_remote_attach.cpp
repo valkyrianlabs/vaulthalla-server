@@ -16,7 +16,9 @@
 #include <vl/keykit/kev1.hpp>
 #include <vl/keykit/seed.hpp>
 #include "audit/Trail.hpp"
+#include "crypto/id/ObjectUid.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "crypto/util/hash.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/Manifest.hpp"
@@ -354,6 +356,39 @@ TEST_F(RemoteAttachTest, RemoteAttachTurnsALocalVaultIntoAnS3VaultInPlace) {
     EXPECT_EQ(auditEvents("vault.remote.attach", v.id()), 1u);
     EXPECT_EQ(auditEvents("vault.remote.cutover", v.id()), 1u);
     EXPECT_TRUE(Q::summary().failed.empty());
+}
+
+// A local vault never held its content to its files' uids, so an earlier version could store an upload in parts under
+// another one. The attach seals such a file again instead of failing on it.
+TEST_F(RemoteAttachTest, RemoteAttachSealsAFileAgainThatNamesAnotherUid) {
+    auto v = localVault();
+    write(v, "/a.txt", "alpha");
+    write(v, "/b.txt", "bravo");
+    const auto uid = row(v, "/a.txt")->object_uid;
+    {
+        const auto f = row(v, "/a.txt");
+        const auto stray = std::make_shared<fs::model::File>();
+        stray->object_uid = crypto::id::newObjectUid();
+        const auto temp = f->backing_path.string() + ".test";
+        v.engine->encryptionManager->resealFileToCurrent(f->backing_path, f->encryption_iv, f->encrypted_with_key_version,
+                                                         temp, stray);
+        std::filesystem::rename(temp, f->backing_path);
+        db::Transactions::exec("test: sealed under another uid", [&](pqxx::work& txn) {
+            txn.exec("UPDATE files SET encryption_iv = $2, content_hash = $3 WHERE fs_entry_id = $1",
+                     pqxx::params{f->id, stray->encryption_iv, crypto::hash::blake2b(f->backing_path)});
+        });
+    }
+    const auto before = row(v, "/a.txt");
+    const auto other = row(v, "/b.txt")->encryption_iv;
+
+    (void)start(v);
+    const auto result = ra::run(v.id(), deps(v));
+    ASSERT_EQ(result.state, ra::State::Done) << result.error.value_or("");
+    EXPECT_EQ(row(v, "/a.txt")->object_uid, uid);
+    EXPECT_NE(row(v, "/a.txt")->encryption_iv, before->encryption_iv);
+    EXPECT_EQ(row(v, "/b.txt")->encryption_iv, other) << "a file that names itself is sent as it is";
+    for (const auto* path : {"/a.txt", "/b.txt"}) expectObjectIsLocalBytes(v, path);
+    EXPECT_EQ(pass(v), 0u) << "nothing left to transfer";
 }
 
 TEST_F(RemoteAttachTest, RemoteAttachEveryPreconditionRefusesWithNothingWritten) {

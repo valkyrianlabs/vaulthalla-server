@@ -14,6 +14,12 @@ namespace vh::sync::rotation {
 // cloud vaults, the cloud engine (objects carry their own IV/version as metadata).
 [[nodiscard]] Deps runtimeDeps(const std::shared_ptr<storage::Engine>& engine);
 
+// Before a file's local copy goes to a bucket that names objects by uid: a copy whose header names another file (an upload
+// in parts and some restores stored them that way before 1.44.2) is sealed again under the file's own uid, in place, and
+// `file` then describes it. True when that happened. A copy that doesn't authenticate as the file's row says is left to
+// whoever reads it next to refuse.
+bool sealUnderOwnUid(const std::shared_ptr<storage::Engine>& engine, const FileSP& file);
+
 // The pass a sync pass runs for the vault (sync::Local): sidecar recovery, the files on an older key version, the
 // remote index for a cloud vault, the buckets that still use an older key when there are several, finish, and `resealed`
 // telling the journal's observer that the vault's ciphertext was re-sealed (db::query::fs::ChangeLog::notifyResealed;

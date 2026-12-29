@@ -5,6 +5,7 @@
 #include "crypto/util/Gcm.hpp"
 #include "crypto/util/digest.hpp"
 #include "crypto/util/encrypt.hpp"
+#include "db/query/fs/File.hpp"
 #include "db/query/upload/Resumable.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
@@ -900,6 +901,23 @@ void resalt(const SessionPtr& s, const uint32_t ordinal, Cursor& c, const uint64
     c.fed = c.vhf1->fed();
 }
 
+// The object uid of the file this upload replaces: its sealing names it from the start, so the commit needn't seal the
+// content once more. Nothing for a new file, which takes the uid its own sealing draws (commitFile).
+[[nodiscard]] std::optional<vh::crypto::id::ObjectUid> replacedUid(const SessionPtr& s, const uint32_t ordinal,
+                                                                   const std::shared_ptr<storage::Engine>& engine) {
+    std::string path;
+    {
+        std::scoped_lock lock(s->m);
+        const auto& f = s->files[ordinal];
+        if (f.pre != Pre::IfMatch) return std::nullopt;
+        path = f.path;
+    }
+    const auto& cache = runtime::Deps::get().fsCache;
+    const auto there = cache ? cache->getEntry(engine->vaultPathToFusePath(path)) : nullptr;
+    if (!there || !there->inode) return std::nullopt;
+    return vh::db::query::fs::File::objectUidByInode(*there->inode);
+}
+
 // Opens the VHF1 cursor: the durable prefix is authenticated (never re-encrypted); bytes found past it, which a crash
 // left without a record, make the sealing continue under a new salt so no chunk index is sealed twice under one salt.
 [[nodiscard]] std::unique_ptr<Cursor> openVhf1Cursor(const SessionPtr& s, const uint32_t ordinal, const FileKey& key,
@@ -937,8 +955,10 @@ void resalt(const SessionPtr& s, const uint32_t ordinal, Cursor& c, const uint64
     if (::fstat(c->fd.fd, &st) != 0) throw std::system_error(errno, std::generic_category(), "stat sealed spool");
     // Once committed, the sealed file is a vault backing file (a hard link): never write it again.
     if (st.st_nlink > 1) throw storage::IntegrityError("The sealed spool file is linked elsewhere");
+    auto from = binding;
+    if (durable == 0) from.objectUid = replacedUid(s, ordinal, engine);
     c->vhf1 = vh::vault::content::PrefixSealer::resume(
-        {.fd = c->fd.fd, .binding = binding, .key = key.key, .plaintextSize = size}, durable);
+        {.fd = c->fd.fd, .binding = from, .key = key.key, .plaintextSize = size}, durable);
     if (c->vhf1->tail()) {
         resalt(s, ordinal, *c, durable);
     } else if (c->vhf1->generation() != generation) {
@@ -1394,7 +1414,7 @@ void commitFile(const SessionPtr& s, const uint32_t ordinal) {
             std::filesystem::copy_file(spool, dst);
         }
         return {.encryption_iv = plan.iv, .key_version = plan.keyVersion, .plaintext_size = size,
-                .mime_type = plan.mime, .content_hash = plan.contentHash, .facts = plan.facts};
+                .mime_type = plan.mime, .content_hash = plan.contentHash, .facts = plan.facts, .names_new_file = true};
     };
 
     std::shared_ptr<vh::fs::model::File> created;
