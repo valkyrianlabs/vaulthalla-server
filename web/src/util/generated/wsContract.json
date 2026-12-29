@@ -101293,14 +101293,20 @@
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "share_file_too_large",
+        "share_file_type",
+        "share_upload_full"
       ],
       "refusal_kinds": [
         "unauthorized",
         "denied",
         "not_found",
         "invalid",
-        "conflict"
+        "conflict",
+        "share_file_too_large",
+        "share_file_type",
+        "share_upload_full"
       ],
       "response": [
         {
@@ -115096,5 +115102,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "4ec0994f19d772cf731626f03edf68ef40772234014770083f034c7c3a6111d7"
+  "ws_hash": "9936768ce46db5d62f6a81d1c48e1d1ea14c4ac55cd234335254cc2301b8fe65"
 }

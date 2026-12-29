@@ -429,6 +429,8 @@ TEST(UsageContract, RefusalsSplitGenericKindsFromConfirmations) {
         {"proxy_denied", {"package.create", "package.update", "package.resume", "package.link", "package.link.replace",
                                    "share.link.create", "share.link.update", "share.link.rotate_token"}},
         {"proxy_busy", {"peer.proxy.visit", "peer.proxy.fetch"}},
+        {"share_file_too_large", {"share.upload.start"}}, {"share_file_type", {"share.upload.start"}},
+        {"share_upload_full", {"share.upload.start"}},
         {"package_code_refused", {"package.public.confirm", "peer.proxy.visit", "share.email.challenge.confirm"}},
         // design/core/lockbox.md: lockbox::Manager's own refusals (ops Refused).
         {"lockbox_disabled", {"lockbox.create", "lockbox.public.open", "lockbox.public.submit"}},

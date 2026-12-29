@@ -615,18 +615,19 @@ struct TransferHttpConfig {
 };
 
 struct TransferConfig {
-    // AES-GCM's single-message limit, (2^32 - 2) blocks: the largest file the vault format can hold.
-    static constexpr uint64_t kFormatMaxBytes = (uint64_t{1} << 36) - 32;
+    // The largest file a vault takes: what an object in a bucket can hold. The vault format (VHF1, chunks of 64 KiB that are sealed
+    // one by one) has no such limit; until it, a file was one AES-GCM message, of 68.7 GB at most.
+    static constexpr uint64_t kLargestFileBytes = 5'000'000'000'000;
 
     uint64_t part_default_bytes = 64ull << 20;  // @fact config:transfer.part_default_bytes default=67108864
     uint64_t part_min_bytes = 1ull << 20;  // @fact config:transfer.part_min_bytes default=1048576
     uint64_t max_part_bytes = 512ull << 20;  // device listener; @fact config:transfer.max_part_bytes default=536870912
     uint32_t max_parts_in_flight = 4;        // per session; @fact config:transfer.max_parts_in_flight
-    // 0 = only the format limit
+    // 0 = only kLargestFileBytes
     uint64_t max_file_bytes = 0;  // @fact config:transfer.max_file_bytes
     // The largest file anything may upload: the resumable lanes, `vh fs put`, the AI file tools.
     [[nodiscard]] uint64_t maxFileBytes() const {
-        return max_file_bytes > 0 && max_file_bytes < kFormatMaxBytes ? max_file_bytes : kFormatMaxBytes;
+        return max_file_bytes > 0 && max_file_bytes < kLargestFileBytes ? max_file_bytes : kLargestFileBytes;
     }
     uint32_t max_session_files = 4096;  // @fact config:transfer.max_session_files
     uint32_t commit_workers = 2;  // @fact config:transfer.commit_workers

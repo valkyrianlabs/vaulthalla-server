@@ -28,6 +28,7 @@
 #include "share/PrincipalResolver.hpp"
 #include "share/Token.hpp"
 #include "log/Registry.hpp"
+#include "units/Size.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -738,6 +739,13 @@ void attachScopedVaultRole(ShareStore& store, const Link& link, const Session& s
     return {link, session};
 }
 
+// The largest file a link takes over this lane; 0: any size.
+[[nodiscard]] uint64_t uploadLimit(const Link& link, const uint64_t laneMax, const ManagerOptions& options) {
+    const auto own = link.max_upload_size_bytes.value_or(options.default_max_upload_size_bytes);
+    if (own == 0 || laneMax == 0) return std::max(own, laneMax);
+    return std::min(own, laneMax);
+}
+
 void requireUploadAllowedByGrant(const Link& link, const StartUploadRequest& request, const ManagerOptions& options) {
     if (!link.grant().allows(Operation::Upload)) throw ops::Denied("Share upload denied: missing_upload_operation");
     if (link.target_type != TargetType::Directory)
@@ -748,36 +756,31 @@ void requireUploadAllowedByGrant(const Link& link, const StartUploadRequest& req
     if (request.original_filename.empty()) throw std::invalid_argument("Share upload original filename is required");
     if (request.resolved_filename.empty()) throw std::invalid_argument("Share upload resolved filename is required");
 
-    const auto maxSize = link.max_upload_size_bytes.value_or(options.default_max_upload_size_bytes);
-    if (request.expected_size_bytes > maxSize)
-        throw ops::Denied("Share upload denied: file size exceeds maximum");
+    if (const auto most = uploadLimit(link, request.lane_max_bytes, options); most > 0 && request.expected_size_bytes > most)
+        throw ops::Refused(kUploadTooLargeCode, "This link takes files of up to " + units::sizeText(most) + ", and this one has " +
+                                                    units::sizeText(request.expected_size_bytes) + ".");
 
-    if (!request.mime_type && !link.allowed_mime_types.empty())
-        throw ops::Denied("Share upload denied: MIME type is required");
-    if (request.mime_type && containsInsensitive(link.blocked_mime_types, *request.mime_type))
-        throw ops::Denied("Share upload denied: MIME type is blocked");
+    const auto refuseType = [] { throw ops::Refused(kUploadTypeCode, "This link doesn't take files of this type."); };
+    if (!request.mime_type && !link.allowed_mime_types.empty()) refuseType();
+    if (request.mime_type && containsInsensitive(link.blocked_mime_types, *request.mime_type)) refuseType();
     if (request.mime_type && !link.allowed_mime_types.empty() &&
         !containsInsensitive(link.allowed_mime_types, *request.mime_type))
-        throw ops::Denied("Share upload denied: MIME type is not allowed");
+        refuseType();
 
     const auto ext = extensionOf(request.resolved_filename);
-    if (!ext.empty() && containsExtension(link.blocked_extensions, ext))
-        throw ops::Denied("Share upload denied: extension is blocked");
-    if (!link.allowed_extensions.empty()) {
-        if (ext.empty()) throw ops::Denied("Share upload denied: extension is required");
-        if (!containsExtension(link.allowed_extensions, ext))
-            throw ops::Denied("Share upload denied: extension is not allowed");
-    }
+    if (!ext.empty() && containsExtension(link.blocked_extensions, ext)) refuseType();
+    if (!link.allowed_extensions.empty() && (ext.empty() || !containsExtension(link.allowed_extensions, ext))) refuseType();
 }
 
 void requireUploadQuota(ShareStore& store, const Link& link, const uint64_t expectedSize) {
     if (link.max_upload_files && store.countCompletedUploadFiles(link.id) >= *link.max_upload_files)
-        throw ops::Denied("Share upload denied: file count limit reached");
+        throw ops::Refused(kUploadFullCode, "This link has taken all the files it takes.");
     if (link.max_upload_total_bytes) {
         const auto completedBytes = store.sumCompletedUploadBytes(link.id);
         if (expectedSize > *link.max_upload_total_bytes ||
             completedBytes > *link.max_upload_total_bytes - expectedSize)
-            throw ops::Denied("Share upload denied: total byte limit exceeded");
+            throw ops::Refused(kUploadFullCode, "This link takes " + units::sizeText(*link.max_upload_total_bytes) +
+                                                    " in all, and this file doesn't fit any more.");
     }
 }
 
@@ -1242,6 +1245,14 @@ bool Manager::downloadMayContinue(const Principal& principal) const {
     return link && !link->isRevoked() && !link->isDisabled();
 }
 
+void Manager::keepUploadSession(Principal& principal) {
+    const auto until = now(options_) + kDownloadSessionSeconds;
+    store_->extendSession(principal.share_session_id, until);
+    const auto link = store_->getLink(principal.share_id);
+    const auto capped = link && link->expires_at ? std::min(until, *link->expires_at) : until;
+    principal.expires_at = std::max(principal.expires_at, capped);
+}
+
 void Manager::keepDownloadSession(const Principal& principal) {
     const bool package = principal.grant.target_type == TargetType::Package;
     store_->extendSession(principal.share_session_id, now(options_) + (package ? kPackageSessionSeconds : kDownloadSessionSeconds));
@@ -1378,7 +1389,7 @@ StartUploadResult Manager::startUpload(StartUploadRequest request) {
         return {
             .upload = created,
             .max_chunk_size_bytes = options_.max_upload_chunk_size_bytes,
-            .max_transfer_size_bytes = link->max_upload_size_bytes.value_or(options_.default_max_upload_size_bytes),
+            .max_transfer_size_bytes = uploadLimit(*link, request.lane_max_bytes, options_),
             .duplicate_policy = link->duplicate_policy
         };
     } catch (...) {

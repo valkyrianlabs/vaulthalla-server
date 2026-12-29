@@ -730,6 +730,56 @@ TEST_F(ShareManagerTest, UploadStartEnforcesSizeCountTotalMimeAndExtensionLimits
     }); }, std::runtime_error);
 }
 
+// A link that names no limit used to take 64 MiB, and the page said "no permission".
+TEST_F(ShareManagerTest, ALinkWithoutALimitTakesLargeFilesAndOneWithALimitSaysSo) {
+    const auto start = [&](const Principal& principal, const uint64_t size, const uint64_t lane) {
+        return manager->startUpload({.principal = principal, .target_parent_entry_id = 77, .target_path = "/reports/film.mov",
+                                     .original_filename = "film.mov", .resolved_filename = "film.mov", .expected_size_bytes = size,
+                                     .mime_type = "video/quicktime", .lane_max_bytes = lane});
+    };
+    const auto principalOf = [&](const Link& link) {
+        const auto created = manager->createLink(humanActor(), {.link = link});
+        return *manager->resolvePrincipal(manager->openPublicSession(created.public_token).session_token);
+    };
+    const auto code = [&](const auto& call) -> std::string {
+        try {
+            call();
+        } catch (const vh::ops::Refused& e) {
+            return e.code + ": " + e.what();
+        }
+        return "taken";
+    };
+    constexpr uint64_t kFilm = 60'000'000'000;
+
+    const auto open = principalOf(makeManagerLink());
+    const auto started = start(open, kFilm, 0);
+    EXPECT_EQ(started.upload->expected_size_bytes, kFilm);
+    EXPECT_EQ(started.max_transfer_size_bytes, 0u);
+    // A lane that can't carry it says so all the same, and its limit is what the caller hears.
+    EXPECT_EQ(start(open, 1000, 64'000'000).max_transfer_size_bytes, 64'000'000u);
+    EXPECT_EQ(code([&] { (void)start(open, kFilm, 64'000'000); }),
+              "share_file_too_large: This link takes files of up to 64 MB, and this one has 60 GB.");
+
+    auto limited = makeManagerLink();
+    limited.max_upload_size_bytes = 2'000'000'000;
+    const auto small = principalOf(limited);
+    EXPECT_EQ(code([&] { (void)start(small, kFilm, 0); }), "share_file_too_large: This link takes files of up to 2 GB, and this one has 60 GB.");
+    EXPECT_EQ(start(small, 2'000'000'000, 0).max_transfer_size_bytes, 2'000'000'000u);
+}
+
+TEST_F(ShareManagerTest, AnUploadKeepsTheVisitForADayWithinTheLink) {
+    auto link = makeManagerLink();
+    link.expires_at = kManagerNow + 7200 * 24;
+    const auto created = manager->createLink(humanActor(), {.link = link});
+    const auto opened = manager->openPublicSession(created.public_token);
+    auto principal = manager->resolvePrincipal(opened.session_token);
+    const auto before = principal->expires_at;
+    ASSERT_LE(before, kManagerNow + 3600);
+    manager->keepUploadSession(*principal);
+    EXPECT_EQ(principal->expires_at, kManagerNow + 24 * 3600);
+    EXPECT_EQ(store->getSession(opened.session->id)->expires_at, kManagerNow + 24 * 3600);
+}
+
 TEST_F(ShareManagerTest, UploadCancelAndFailRecordTerminalStatusWithoutLeakingSecrets) {
     const auto created = create();
     auto opened = manager->openPublicSession(created.public_token);

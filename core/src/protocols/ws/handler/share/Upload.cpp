@@ -30,7 +30,8 @@
 
 namespace vh::protocols::ws::handler::share {
 namespace share_upload_handler_detail {
-constexpr uint64_t kDefaultMaxUploadSize = 64u * 1024u * 1024u;
+// These uploads are held in memory until they are complete. Large files go through /upload/sessions, which has no such limit.
+constexpr uint64_t kLaneMaxUploadSize = 64u * 1024u * 1024u;
 constexpr uint64_t kMaxChunkSize = 256u * 1024u;
 
 enum class CommandSurface { Compatibility, Native };
@@ -320,7 +321,8 @@ void requireAcceptedDuplicatePolicy(const json& payload) {
         .original_filename = filename,
         .resolved_filename = filename,
         .expected_size_bytes = size,
-        .mime_type = mimeType(body)
+        .mime_type = mimeType(body),
+        .lane_max_bytes = kLaneMaxUploadSize
     });
 
     const auto uploadId = started.upload->id;
@@ -338,7 +340,7 @@ void requireAcceptedDuplicatePolicy(const json& payload) {
         .websocketSessionUuid = session->uuid,
         .expectedSize = size,
         .maxChunkSize = started.max_chunk_size_bytes ? started.max_chunk_size_bytes : kMaxChunkSize,
-        .maxTransferSize = started.max_transfer_size_bytes ? started.max_transfer_size_bytes : kDefaultMaxUploadSize,
+        .maxTransferSize = started.max_transfer_size_bytes ? started.max_transfer_size_bytes : kLaneMaxUploadSize,
         .onChunk = [mgr, sessionToken, uploadId, weakSession](const uint64_t bytes) {
             auto session = weakSession.lock();
             if (!session) throw std::runtime_error("Share upload connection closed");

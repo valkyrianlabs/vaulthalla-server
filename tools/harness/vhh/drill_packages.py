@@ -23,7 +23,8 @@ front, as a home server behind a router does. The visitor is a websocket client 
      has a new link;
   9. links to browse a folder and to upload into one, on front's share page: the lists, a page of thumbnails at once, a file, and
      parts of an upload over several connections are home's own, and front's memory and disk stay as they were; home is killed in the
-     middle of an upload, front says so, and the upload goes on when it is back;
+     middle of an upload, front says so, and the upload goes on when it is back; a link that names no limit takes a large file, and
+     an upload that is older than a visit and than the clean-up's six hours, and whose visitor was cut off, goes on all the same;
  10. what front's admin sees of all that, and counts; one link ended there stays ended, after a restart too, while another goes on;
      two downloads at once share home's speed limit;
  11. front has a quota for links: a download that has no room is refused before it starts, with the numbers, for a program and for a
@@ -788,6 +789,54 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
                          json.dumps(seen))
             report.check("9: with home back it goes on, and arrives whole", seen["finish"][0] == 200
                          and _sha256_in_vault(home, "Eingang/während home ausfiel.bin") == _sha256(sent), json.dumps(seen))
+
+            # A film of 90 GB over a home connection: longer than a visit (an hour) and than the clean-up waits (six), and the laptop sleeps.
+            open_end = world.share(vault, "/Eingang", "upload", "share_upload_dropbox", ["upload"])
+            data, part, name = sent.read_bytes(), 8 * MIB, "Film ohne Grenze.bin"
+            share_id = open_end["share"]["id"]
+
+            def put(page: Page, at: str, offset: int) -> int:
+                piece = data[offset:offset + part]
+                return page.http("PUT", f"{at}/files/f?share=1&offset={offset}", piece, {
+                    "Content-Type": "application/octet-stream",
+                    "Content-Digest": f"sha-256=:{base64.b64encode(hashlib.sha256(piece).digest()).decode()}:"})[0]
+
+            async def begin(page: Page) -> dict:
+                await page.open()
+                status, _, body = page.http("POST", "/upload/sessions?share=1", json.dumps({"files": [
+                    {"file_id": "f", "path": f"/{name}", "filename": name, "size_bytes": size, "duplicate_policy": "reject"}]}).encode(),
+                    {"Content-Type": "application/json"})
+                if status != 201:
+                    raise DrillError(f"a link without a limit refuses {size // MIB} MiB: {status} {body[:300]!r}")
+                at = f"/upload/sessions/{json.loads(body)['upload_id']}"
+                first = put(page, at, 0)
+                _sql(home, f"UPDATE share_session SET expires_at = now() + interval '15 seconds' WHERE share_id = '{share_id}'")
+                _sql(home, f"UPDATE share_upload SET started_at = now() - interval '7 hours' WHERE share_id = '{share_id}'")
+                return {"at": at, "page": page, "parts": [first, put(page, at, part)]}
+
+            async def go_on(page: Page, seen: dict) -> dict:
+                page.session = seen["page"].session
+                out = {"open": (await page.open())["data"].get("status")}
+                status, _, body = page.http("GET", f"{seen['at']}?share=1")
+                out["kept"] = [status, json.loads(body)["files"][0]["ranges"] if status == 200 else body[:200].decode(errors="replace")]
+                out["parts"] = sorted({put(page, seen["at"], o) for o in range(2 * part, size, part)})
+                for _ in range(120):
+                    status, header, body = page.http("POST", f"{seen['at']}/finish?share=1", b"{}", {"Content-Type": "application/json"})
+                    if status != 202:
+                        break
+                    await asyncio.sleep(float(header.get("retry-after", 1)))
+                return out | {"finish": [status, body[:300].decode(errors="replace") if status != 200 else ""]}
+
+            begun = world.on_page(open_end, begin)
+            left = int(_sql(home, f"SELECT min(extract(epoch FROM expires_at - now()))::bigint FROM share_session WHERE share_id = '{share_id}'"))
+            report.check("9: a link without a limit takes a large file, and every part keeps the visit open for another day",
+                         begun["parts"] == [200, 200] and left > 23 * 3600, f"{begun['parts']} {left} s left")
+            cut_off = put(begun["page"], begun["at"], 2 * part)
+            report.check("9: a visitor whose connection broke is told to come in again, and nothing is lost", cut_off == 401, str(cut_off))
+            seen = world.on_page(open_end, lambda page: go_on(page, begun))
+            report.check("9: let in again, the upload goes on where it was, hours later, and arrives whole", seen["kept"] == [200, [[0, 2 * part]]]
+                         and seen["parts"] == [200] and seen["finish"][0] == 200 and _sha256_in_vault(home, f"Eingang/{name}") == _sha256(sent), json.dumps(seen))
+            report.check("9: and home has it down as complete", _sql(home, f"SELECT status FROM share_upload WHERE share_id = '{share_id}'").strip() == "complete")
 
             say("10. what front's admin sees of it, ends, and home's speed limit")
             made = world.share(vault, f"/{NAMES[0]}", "download", "share_download_only", ["metadata", "download"], target_type="file")

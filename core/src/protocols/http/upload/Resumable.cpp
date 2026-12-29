@@ -638,6 +638,14 @@ struct PartLimits {
     return principal;
 }
 
+// The same for a request that brings an upload further. Each one keeps the visitor's session open for a day, as a running
+// download does: a large file over a home connection takes longer than a visit.
+[[nodiscard]] std::shared_ptr<share::Principal> uploadingPrincipal(const std::shared_ptr<ws::Session>& session, share::Manager& manager) {
+    auto principal = freshPrincipal(session, manager);
+    manager.keepUploadSession(*principal);
+    return principal;
+}
+
 [[nodiscard]] std::string joinVaultPath(const std::string& parent, const std::string& name) {
     const auto p = share::Scope::normalizeVaultPath(parent);
     return p == "/" ? "/" + name : p + "/" + name;
@@ -1604,7 +1612,7 @@ struct NewFile {
     if (shareMode) {
         manager = shareManager();
         resolver = shareResolver();
-        principal = freshPrincipal(caller.session, *manager);
+        principal = uploadingPrincipal(caller.session, *manager);
         vaultId = principal->vault_id;
     } else {
         if (!body.contains("vault_id") || !body.at("vault_id").is_number_unsigned())
@@ -1779,6 +1787,10 @@ struct NewFile {
                 }
                 if (dynamic_cast<const std::invalid_argument*>(&e) || dynamic_cast<const ops::Invalid*>(&e))
                     throw HttpError(status::bad_request, "bad_request", e.what(), {{"file_id", nf.row.file_id}});
+                // The link's own limits, in words for the person who uploads.
+                if (const auto* why = dynamic_cast<const ops::Refused*>(&e))
+                    throw HttpError(why->code == share::kUploadTooLargeCode ? status::payload_too_large : status::forbidden, why->code, why->what(),
+                                    {{"file_id", nf.row.file_id}});
                 throw HttpError(status::forbidden, "forbidden", e.what(), {{"file_id", nf.row.file_id}});
             }
         }
@@ -1868,7 +1880,7 @@ struct NewFile {
     const auto& s = o.session;
     if (s->share) {
         // Commits of a share session run with its principal as it is now (and resume here after a restart).
-        (void)freshPrincipal(o.caller.session, *shareManager());
+        (void)uploadingPrincipal(o.caller.session, *shareManager());
     }
     std::vector<uint32_t> requeue;
     {
@@ -2206,7 +2218,7 @@ PartBegun beginPart(const request& req, const std::optional<uint64_t> contentLen
         impl->sha = std::make_unique<crypto::util::EvpDigest>(EVP_sha256());
         if (s.share) {
             impl->manager = shareManager();
-            impl->principal = freshPrincipal(o.caller.session, *impl->manager);
+            impl->principal = uploadingPrincipal(o.caller.session, *impl->manager);
         }
 
         if (stored) {

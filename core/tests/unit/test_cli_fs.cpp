@@ -449,7 +449,7 @@ TEST_F(CliFsDbTest, PutTakesFilesUpToTheTransferLimit) {
         return put(writer, "fs put " + a("x /large.bin"), bytes, Send::Abort, {}, size);
     };
     EXPECT_TRUE(announce(3ull << 30).sawTransfer);
-    EXPECT_FALSE(announce(config::TransferConfig::kFormatMaxBytes + 1).sawTransfer);
+    EXPECT_FALSE(announce(config::TransferConfig::kLargestFileBytes + 1).sawTransfer);
 
     const auto before = config::Registry::get();
     auto limited = before;

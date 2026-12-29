@@ -102,8 +102,8 @@ output, and `vh` refuses to write them to a terminal unless you pass `-o -`.
 
 A `put` stores nothing unless the whole file arrives, and a replacement fails if the file changed while uploading.
 
-It takes files up to [`transfer.max_file_bytes`](/reference/configuration#resumable-uploads), by default as large as the
-vault format holds (68.7 GB). While a file is being stored, the server's data disk needs room for it twice.
+It takes files up to [`transfer.max_file_bytes`](/reference/configuration#resumable-uploads), by default up to 5 TB.
+While a file is being stored, the server's data disk needs room for it twice.
 
 ::docs-table[vh fs put]{kind="options" from="cli:fs put" complete}
 | Option | Aliases | Type | Default | Summary |

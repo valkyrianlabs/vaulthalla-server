@@ -49,7 +49,7 @@ Naming people needs [operator email](/admin/operator-emails) set up first.
 | Number of downloads | A number, or no limit | See [Download Counting And Limits](#download-counting-and-limits). |
 | Share through | An address of this server, or of a linked server that hands out its links | See [Where Links Open](#where-links-open). |
 | More options | The name on the page, and the role | The role fits what you chose. Another one can allow less. |
-| Upload limits (share API only) | Maximum upload size, file count, MIME types and extensions | Checked when an upload begins. Share uploads only create files; they never replace an existing one. |
+| Upload limits (share API only) | Maximum upload size, file count, MIME types and extensions | None unless you set them. Checked when an upload begins; the page says why it doesn't take a file. Share uploads only create files; they never replace an existing one. |
 
 ## Who Can Open It
 

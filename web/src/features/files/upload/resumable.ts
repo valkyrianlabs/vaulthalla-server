@@ -93,6 +93,7 @@ export const uploadResumable = async (request: ResumableRequest): Promise<Resuma
     random: Math.random,
     now: Date.now,
     signal: request.signal,
+    reopen: source.reopen,
     onBytes: request.onBytes,
     onFileSettled: result => {
       if (result.ok) request.onFileDone()

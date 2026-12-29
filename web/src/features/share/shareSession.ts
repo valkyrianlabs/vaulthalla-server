@@ -61,9 +61,12 @@ export const shareApi = new WsClient({
 export const openShare = async (publicToken: string, { quiet = false } = {}) => {
   const seq = ++openSeq
   const { token, via } = splitToken(publicToken)
+  // Opened before on this page: the same visit goes on, so that an upload that broke off finds what it has already sent.
+  const { publicToken: opened, sessionToken } = useShareSession.getState()
+  const visit = recall(publicToken) ?? ((opened === publicToken && sessionToken) || undefined)
   useShareSession.setState(quiet ? { publicToken, error: null } : { status: 'opening', publicToken, error: null })
   try {
-    const response = await shareApi.send('share.session.open', { public_token: token, via, session_token: recall(publicToken) })
+    const response = await shareApi.send('share.session.open', { public_token: token, via, session_token: visit })
     if (seq !== openSeq) return
     useShareSession.setState({
       status: response.status,

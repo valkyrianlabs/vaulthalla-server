@@ -317,7 +317,7 @@ TEST(ConfigSettingsSerialization, SizesSurviveASavedFile) {
 // Protocol 1 has websocket_server.max_upload_size_bytes: it reports the one upload limit and sets nothing.
 TEST(ConfigSettingsSerialization, TheOldUploadSizeReportsTheTransferLimit) {
     config::Config cfg;
-    EXPECT_EQ(json(cfg)["websocket_server"]["max_upload_size_bytes"], config::TransferConfig::kFormatMaxBytes);
+    EXPECT_EQ(json(cfg)["websocket_server"]["max_upload_size_bytes"], config::TransferConfig::kLargestFileBytes);
     cfg.transfer.max_file_bytes = 5000;
     json doc = cfg;
     EXPECT_EQ(doc["websocket_server"]["max_upload_size_bytes"], 5000);

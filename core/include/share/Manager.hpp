@@ -207,7 +207,9 @@ struct ManagerOptions {
     std::time_t session_ttl_seconds{3600};
     std::time_t challenge_ttl_seconds{900};
     uint32_t challenge_max_attempts{6};
-    uint64_t default_max_upload_size_bytes{64u * 1024u * 1024u};
+    // The largest file of an upload link that names no limit itself; 0: none. What the server and the vault take
+    // (transfer.max_file_bytes, the vault's free space) is checked where the upload begins.
+    uint64_t default_max_upload_size_bytes{};
     uint64_t max_upload_chunk_size_bytes{256u * 1024u};
     std::time_t stale_upload_ttl_seconds{6 * 60 * 60};
     uint64_t stale_upload_sweep_limit{100};
@@ -240,6 +242,11 @@ inline constexpr std::string_view kPackageDownloadPath = "/download/package?t=";
 
 // How long after its last byte an interrupted share download can be continued (a day).
 inline constexpr std::time_t kDownloadSessionSeconds = 24 * 3600;
+
+// Why a link doesn't take a file (ops::Refused): the uploader is told, in the words that come with it.
+inline constexpr const char* kUploadTooLargeCode = "share_file_too_large";
+inline constexpr const char* kUploadTypeCode = "share_file_type";
+inline constexpr const char* kUploadFullCode = "share_upload_full";
 
 struct CreateLinkResult {
     std::shared_ptr<Link> link;
@@ -328,12 +335,14 @@ struct StartUploadRequest {
     std::string resolved_filename;
     uint64_t expected_size_bytes{};
     std::optional<std::string> mime_type{};
+    // The most the lane it comes in on can carry, whatever the link says; 0: any size.
+    uint64_t lane_max_bytes{};
 };
 
 struct StartUploadResult {
     std::shared_ptr<Upload> upload;
     uint64_t max_chunk_size_bytes{};
-    uint64_t max_transfer_size_bytes{};
+    uint64_t max_transfer_size_bytes{};  // 0: no limit
     DuplicatePolicy duplicate_policy{DuplicatePolicy::Reject};
 };
 
@@ -402,6 +411,9 @@ public:
     // Keeps the visitor's session open for a day from now, a package's for a week (within the link's expiry), so that a
     // long download that breaks off can be continued.
     void keepDownloadSession(const Principal& principal);
+    // The same for somebody who is uploading: 90 GB over a home connection take most of a day, a visit lasts an hour.
+    // `principal` holds as long as the session does then.
+    void keepUploadSession(Principal& principal);
     [[nodiscard]] ScopeDecision authorize(
         const Principal& principal,
         Operation operation,
