@@ -1,3 +1,15 @@
+vaulthalla (1.44.2-1) unstable; urgency=high
+
+  * Uploads in parts (browser, Desktop, upload links) into a vault with opaque
+    storage name their own file in the content's header. They named another
+    one, so the file could neither be opened nor sent ("object_mismatch").
+  * Sync, and attaching a first bucket, seal files again that were stored that
+    way.
+  * Sealed content that another file had (a restored version) is sealed for the
+    file that gets it.
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Tue, 29 Dec 2026 17:38:19 +0000
+
 vaulthalla (1.44.1-1) unstable; urgency=high
 
   * Uploads through a share link: a link that names no size limit has none. It
