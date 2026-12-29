@@ -1,3 +1,257 @@
+vaulthalla (1.44.0-1) unstable; urgency=high
+
+  * web: show only a download button on download-only share links (#669)
+  * web: public download-only links download from their direct address, which
+    needs no session, so they resume (#669)
+  * web: open a share link again when the server no longer knows its visitor,
+    before a download (#669)
+  * web: one dialog for all share links, also to change one; "Download link..."
+    is part of it (#669)
+  * web: gifts and share links share the "Who can open it?" part, for one
+    person or several (#672)
+  * share.link.create and .rotate_token return url_path, the address to send;
+    share links list their recipients and role (#669)
+  * /download/link takes the session of a visitor who confirmed their address,
+    and sends whoever opens a link that has a page to that page (303) (#669)
+  * share.session.open takes the session_token of an earlier visit (#669)
+  * Migration 217 adds share_validated_recipient.email. Changing a link so that
+    somebody loses it ends its visits (#669)
+  * sharing.public_urls: the addresses links and gifts can have, the first is
+    the default (config.yaml and Settings) (#670)
+  * share.address.suggestions: addresses this server already seems to have
+    (#671)
+  * share.link.create, .rotate_token, package.link and package.options return
+    origin; share.address.check asks whether links open there (#670)
+  * meta.hello returns console_url, for apps that open the console (#670)
+  * docs: the paths links need behind your own reverse proxy (#670)
+  * share_transfer (migration 219) records each download through a link or
+    package: bytes sent by range, speed, state, why it stopped (#673)
+  * share.transfer.list, share.transfer.notices and the event
+    share.transfer.noticed; `transfers` and `notify` on ShareLink and Package;
+    capability share.transfers (#673)
+  * Audit actions share.transfer.started, .resumed, .interrupted and .complete,
+    with the bytes sent (#673)
+  * max_downloads: a range request goes on with a download only within limits
+    (`Tracker::goesOn`): what is sent twice is counted, and another visitor has
+    to begin about where it stopped (#673)
+  * web: the latest download of each link and gift, all of them on request, and
+    advice on the recipient's page (#673)
+  * Sizes count in 1000 (kB, MB, GB, TB) in the web console, `vh`, logs and
+    messages. Existing limits keep their bytes. (#674)
+  * `config.yaml` sizes have new names that take a unit
+    (`caching.max_size: 10GB`); the `_mb` names stay valid and count in 1024.
+  * `vh` size options read `10GB` and `10G` as 10^10 bytes, `10GiB` as 10 *
+    2^30, and refuse what they can't read.
+  * Price estimates for Amazon S3 and Wasabi use their GB of 2^30 bytes.
+  * S3 vaults whose buckets have readable names follow their bucket, and it
+    them, whatever the strategy; conflict setting `auto` (`keep_newest` before)
+    is the default for new vaults; the bucket is listed regularly
+    (`--list-every`). Migration 211.
+  * A bucket without the vault's files and without Vaulthalla's index, readable
+    or encrypted, stops the sync instead of removing files here
+    (`vh vault sync bucket <vault> --upload-again`, ws `sync.bucket.get`,
+    `sync.bucket.resend`).
+  * Files that mirrors never sent because of their conflict policy are
+    uploaded.
+  * What a bucket replaced or removed here stays in the trash for at least 24
+    hours, outside its size limit. A vault with a bucket always has a trash, of
+    an hour or more.
+  * Health: `system.storage.bucket_stopped`, `.files_unsent`, `.never_sent`.
+  * Sync: a file that a `cache` vault indexes from its bucket is updated in the
+    filesystem cache too, instead of showing its old size (0 bytes for a new
+    file) until the daemon restarts.
+  * Paired devices: a full-access device connected directly changes the
+    server's email settings on its own session (`email.config.update`,
+    capability `email.settings.device`); a new `email.resend.endpoint` still
+    needs an approval.
+  * Audit trail: every change to the email settings is recorded
+    (`email.settings.change`), with the paired device it came from.
+  * Filesystem cache: caching, evicting and looking up an entry use inverse
+    indexes instead of walking every cached path, so their cost no longer grows
+    with the number of files.
+  * S3 vaults: sync strategy `hybrid`. Each top-level entry is stored on disk
+    and in the bucket, or in the cloud only; its files then leave the server's
+    disk by themselves once every bucket is proven to have them. `vh fs store`,
+    `vh vault sync hybrid`, `fs.store.set`, `sync.hybrid.review`,
+    `sync.hybrid.convert`, `store` and `leaving` in listings; migration 211.
+  * New S3 vaults with upstream encryption are `hybrid` instead of `cache`
+    (`vaults.s3.default_remote_sync_strategy`); existing vaults and configured
+    values stay.
+  * S3 sync: finished uploads are recorded, and named in the bucket's manifest,
+    while a pass still sends others.
+  * Health: `system.storage.files_lost` (a file neither on the server nor in a
+    bucket) and a finding for files that can't leave the disk until somebody
+    does something.
+  * A full listing or an imported inventory of an encrypted bucket keeps the
+    generation of each object, and a sync completes an index that lost them.
+  * `vh vault recover` reads the generation from an object's header when the
+    manifest doesn't name it; an archived object no longer stops a recovery
+    that has to read its header, unless the bucket has no manifest (refused as
+    `archived_objects`).
+  * `disk.keep_free` (default 5 GB, or 5 % of a smaller disk) stays free on the
+    disk of the vaults: new files are refused and downloads wait below it. It
+    was a fixed 10 MB.
+  * Health finding `system.storage.low_disk`, also in `vh status` and
+    `vh trash server`.
+  * The sync strategy `sync` is an old name for `mirror`: still accepted, no
+    longer offered or sent. Existing vaults and gateway upstream profiles are
+    converted, and nothing else about them changes. Migration 215.
+  * Shared vaults (`vh vault join`, experimental): `mirror` takes a joined
+    server's changes, what that server deletes stays in the trash for at least
+    24 hours, and the strategy is each server's own. The reason
+    `manifest_mirror_shared` is now `manifest_hybrid_shared`.
+  * Health: `system.storage.server_joined`; ws
+    `SyncBucketStatus.server_joined_at`.
+  * Web console: a connection that has sent many commands gets each notice (a
+    device's approval request, a lockbox change) once instead of many times,
+    and the server's list of an account's connections no longer grows with
+    every command.
+  * Proxy Mirror: a linked server hands out packages and share links of another
+    one: peer.proxy.set, `vh peer proxy-mirror`, peer.proxy.offer, .visit and
+    .fetch between the servers (feature proxy_mirror), event peer.proxy.asked,
+    PUT /peer/proxy/<request> on the device listener, and migrations 208, 218
+    and 220 (peer.proxy_*, share_link.via_node_id and .address,
+    share_package.front_node_id and .address) (#671)
+  * The share page goes through as a whole: `via` in share.session.open and
+    share.email.challenge.*, then fs.list, fs.metadata, /download, /preview and
+    /upload/sessions of that visitor are answered by the linked server. The
+    bytes of an upload are fetched from the one with the public address (GET
+    /peer/proxy/<request>); connections between the two are kept for the next
+    request (#671)
+  * A link that asks for an address says nothing about what it leads to before
+    the address is confirmed: root_path is "/" and the label null until then
+    (#671)
+  * What goes through a Proxy Mirror, for super admins of the server with the
+    public address: peer.proxy.list and peer.proxy.stop,
+    `vh peer proxy-mirror --links | --stop | --allow-link`, audited as
+    proxy.link.stop and proxy.link.allow; peer.proxy.links and `stopped` in
+    peer.proxy.offer between the servers; problem code `stopped`. Migration
+    221: proxy_link, share_traffic, peer.proxy_speed and .proxy_stopped (#671)
+  * Speed limit for what a server sends through a linked one: `speed` in
+    peer.proxy.set, `vh peer proxy-mirror --speed 5MB` (#671)
+  * A quota for what a server hands out for linked ones:
+    `sharing.enable_max_share_bandwidth` (off),
+    `sharing.max_share_bandwidth_volume` and
+    `sharing.max_share_bandwidth_period`; refused before the first byte with
+    503, `X-Vaulthalla-Quota` and `Retry-After`, audited as
+    proxy.quota.refused. share.through.room, `quota` in peer.proxy.list,
+    peer.proxy.room and peer.proxy.refused between the servers, events
+    share.quota.noticed and share.download.refused, `transfers.refused`,
+    migration 222 (share_refusal) (#671)
+  * share.through.options: every address a link can have, and what is in the
+    way; `through` in share.link.create, .update, package.create, .update and
+    in their answers. A link that moves gets a new token (#671)
+  * `vh share servers | create | list | move | end`, not offered to agents
+    (#671)
+  * New vault permission share.through_server for files and folders (bit 19),
+    needed to share through a linked server. Migration 208 adds it to the
+    catalog and changes no role and no account. Refusal code proxy_denied.
+  * Web console: on a narrow screen the first tap on the menu button opens the
+    navigation; it used to close itself at once.
+  * Sync: the object index of an encrypted vault counts as current when its
+    bucket's manifest root was checked, not when the last object was uploaded.
+    Such a vault without event-driven sync stalled ("remote index is stale")
+    once nothing had been uploaded for `max_remote_index_age` (24 h), and
+    uploaded nothing more until a `vh vault sync reconcile`.
+  * Replaced content waits in the trash like deleted files
+    (`files_trashed.content_of`, migration 210); `vh trash restore --in-place`.
+  * ws `fs.replace.check`; `/upload/sessions` takes `modified_at` and
+    `confirmed`; the web console asks before it replaces a file.
+  * ws `fs.replace.ask.get|set` and `users.ask_before_replace`: a person's
+    choice not to be asked.
+  * `content_facts`: a keyed fingerprint of each content and the file's own
+    modification date.
+  * `fs.replace.ask.set` takes a `vault_id`: no question in that vault even
+    where the trash can't keep the old content (`replace_unasked`, migration
+    216); `fs.replace.ask.get` lists these vaults.
+  * Sync: an encrypted vault whose bucket is newer than the database (a
+    restored backup) takes the bucket's state in when the server can prove that
+    it published it (`published-roots/` in the log directory), instead of
+    stopping for good. Otherwise it writes nothing there and asks once for the
+    whole server: `vh vault remote catch-up all` (ws
+    `vault.remote.catch_up_all`), or Health > Storage in the console. New
+    health finding `system.storage.bucket_ahead`; migration 212 adds the table
+    `remote_ahead`.
+  * Docs: restoring a server whose buckets have moved on, and how to pause them
+    before the first start.
+  * S3 gateway (security): ListObjects, ListObjectsV2 and ListMultipartUploads
+    leave out what path overrides hide from the key's principal or from the
+    key's own role, by the mount's rule; paging, KeyCount, IsTruncated and
+    continuation tokens are those of a bucket holding only the visible keys.
+  * S3 gateway: a vault-allowlist key can be made for a principal whose access
+    to the vault is an allow override.
+  * S3 sync: a multipart part whose TLS handshake, name lookup or HTTP/2 stream
+    fails is sent again instead of ending the upload; retries are per part
+    (six, with backoff) within an allowance for the whole upload that its PUT
+    limit and the conservative cost estimate include.
+  * S3 sync: the parts of an upload share one connection, and a stalled one
+    fails its part after 60 seconds.
+  * Vaults: `vaults.retention_window` is 1 day by default (was 5 minutes); a
+    value in config.yaml stays.
+  * Web console: the share dialog starts with an end date in 30 days, which can
+    be cleared.
+  * Config: the built-in defaults are the shipped config.yaml's values, checked
+    by a test, and a missing group no longer stops the daemon.
+  * Settings: saving a setting changes that one value in config.yaml and keeps
+    comments, unknown keys and hand edits.
+  * Settings: a save no longer resets lockbox, vaults.read_grants,
+    vaults.opaque, vaults.format_conversion, vaults.layout_migration and
+    vaults.remote_attach to their defaults, nor secrets, mount and cloud in
+    memory.
+  * config.yaml is never left half written: a save that fails or is cut off by
+    a crash ends in the old file.
+  * Web console: idle sign-out and the preview size limit no longer ask for a
+    restart.
+  * Settings → Change something step by step (`/settings/change`): one question
+    per screen, a review of what a change does before it is saved, and undo
+    (`settings.change.*`, capability `settings.change`, protocol 1.44.0). It
+    replaces the Settings page's button for the setup guide, which is its last
+    choice.
+  * `vh setup change [<words>...]`: the same in a terminal; without one it
+    prints what can be changed and what is set.
+  * Setup guide: the web console leads the first super admin of a new server
+    through 14 questions about its settings, saved one by one; an upgraded
+    server offers it in one line (`setup.guide.*`, capability `setup.guide`,
+    migration 213).
+  * `vh setup guide`: the same guide in a terminal; without one it prints what
+    is set and what is still open.
+  * Paired devices: a full-access device connected directly saves the guide's
+    answers on its own session; weaker sign-in rules, less time for deleted
+    vaults or the history, and the open device port still need an approval.
+    Audited as `setup.guide.change`.
+  * Web console (security): signing out ends the sign-in in every open tab of
+    the browser: their connections close and their next request is refused.
+    Other browsers and paired devices of the account are not affected.
+  * Smart versioning: versions replaced by changes made in a bucket without
+    Vaulthalla wait for a decision (`outside_event`, `outside_change`,
+    `files_trashed.outside`, migration 214;
+    `vaults.smart_versioning.limit_gb`).
+  * ws `sync.outside.list|files|decide|hold`; `vh vault sync outside`; health
+    `system.storage.outside_changes`.
+  * S3 sync: live progress of the running pass (totals, speed, each file with
+    its own progress inside multipart uploads, retries, failures as they
+    happen, the next pass, a time-left range), in the console and by push:
+    `sync.progress.get|subscribe|unsubscribe`, event `sync.progress.changed`,
+    capability `sync.progress`.
+  * S3 sync: how complete each bucket's copy is, what confirms it and which
+    files are missing and why: `sync.parity.get`, `sync.parity.missing`.
+  * Web console: a Sync page over all vaults, and a sign on its sidebar entry
+    while a sync runs or needs a look.
+  * Trash: deleted and replaced files wait 24 hours (`trash.keep`, per vault
+    `vh trash keep`) on the server and in every bucket before they are purged;
+    before, every sync pass purged all of them. Migration 209 gives files of S3
+    vaults that are waiting already the full time from the upgrade.
+  * The trash takes at most 5 % of the disk (`trash.max_size`), and is emptied
+    early while less than 10 % of it is free (`trash.low_space`), oldest first.
+    What sync replaced or removed stays for a day outside that limit.
+  * `vh trash list|restore|empty|keep|server`, ws `trash.*`, and in the web
+    console a Trash window, settings, and the trash's size in Health > Storage.
+  * `trash.*` in `config.yaml` counts without a restart.
+  * Local vaults: the records of purged files are closed (they used to count as
+    trash forever).
+
+ -- Cooper Larson <cooper@valkyrianlabs.com>  Mon, 28 Dec 2026 23:37:31 +0000
+
 vaulthalla (1.43.0-1) unstable; urgency=high
 
   * `vh vault keys inspect` prints the recorded export (`exported_version`,

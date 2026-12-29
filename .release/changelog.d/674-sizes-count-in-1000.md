@@ -1,4 +1,0 @@
-- Sizes count in 1000 (kB, MB, GB, TB) in the web console, `vh`, logs and messages. Existing limits keep their bytes. (#674)
-- `config.yaml` sizes have new names that take a unit (`caching.max_size: 10GB`); the `_mb` names stay valid and count in 1024.
-- `vh` size options read `10GB` and `10G` as 10^10 bytes, `10GiB` as 10 * 2^30, and refuse what they can't read.
-- Price estimates for Amazon S3 and Wasabi use their GB of 2^30 bytes.

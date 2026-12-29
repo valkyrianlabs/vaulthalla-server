@@ -1,5 +1,497 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.44.0 -->
+## 1.44.0 — Files on disk or in the cloud, a trash that keeps them, and share links through another server
+
+_Released 2026-12-28_
+
+S3 and R2 vaults have a new kind, hybrid: you choose for each folder whether it is stored on this server's disk too, or only in the
+bucket. Deleted and replaced files stay in the trash for a day and can be restored. And a server that nobody can reach from outside
+can now hand out its links and gifts through one that can be reached.
+
+#### Before you upgrade
+
+- **Make a backup first**, as before every upgrade: `apt` changes the database, and going back to 1.43 means restoring that backup.
+- **Do you clean up buckets by hand?** Vaults without upstream encryption now follow what is deleted there. The files go to the trash
+  here. [A vault and its bucket follow each other](/vaults/sync) says how to keep them instead.
+- **Some vaults upload files they never sent before.** The vault, health and `vh status` say how many and how large they are.
+- **Deleted files use space for a day**, on the server and in the bucket. You can choose a shorter time.
+- **Update Vaulthalla Desktop** to 0.17.0 for the matching pages. Older versions go on working.
+
+#### A vault and its bucket follow each other
+
+S3 and R2 vaults without upstream encryption now have one rule, whatever their sync strategy: what changed on one side since the
+last sync, the other side does too. A file added, changed or deleted in the bucket is added, changed or moved to the trash here.
+The server lists the bucket regularly to notice it, every hour up to 100,000 files and every day above that. While event-driven
+sync works, it doesn't need to.
+
+- **If a file changed on both sides**, the vault's conflict setting decides. New vaults get `auto`, where the newer one wins. It is
+  the new name of `keep_newest`, which is still accepted. Existing vaults keep their setting.
+- **`keep_local` is for vaults whose bucket only Vaulthalla should write to.** What somebody changes or deletes there is put back.
+- **What a bucket replaces or removes here stays in the trash for at least 24 hours**, whatever the trash's time is, and doesn't
+  count towards its size.
+- **A bucket that was emptied or replaced takes nothing away.** If files are gone and Vaulthalla's own index too, syncing stops,
+  health reports an error, and you choose: upload everything again, or disconnect the bucket. Files that only the bucket had are
+  named as lost first. This goes for encrypted buckets, too: until now they were taken for complete although they were empty.
+- **Nothing in the bucket is deleted because the vault doesn't know it.** What can't be taken over is listed with the reason:
+  archived, no space, over the budget, or a name that no file can have.
+- `vh vault sync bucket <vault>` and the vault's **Sync & cost** tab show all of this.
+
+In encrypted buckets nobody can change a file by hand, so the server decides: it puts back what is missing or damaged.
+
+**After the upgrade**
+
+- **Files that were never sent are uploaded.** Vaults with the strategy `mirror` and another conflict policy than `keep_local` left
+  files unsent without saying so. The vault, health and `vh status` say how many and how large they are. This can cause traffic
+  and storage costs.
+- **Mirrors with `keep_local` no longer delete unknown objects** in a bucket with readable names. They take them over.
+- **Vaults take over deletions made in the bucket.** If you clean up a bucket by hand and want to keep the files here, disconnect it
+  first (`vh vault remote detach`).
+
+#### An encrypted vault opens from its bucket after a full listing
+
+After `vh vault sync reconcile`, the encrypted manifest in the bucket no longer said which content each object holds. The server
+itself wasn't affected, but a vault recovered from such a bucket showed all of its files and could open none of them.
+
+- A full listing or an imported inventory now keeps what the server knew.
+- A manifest that has already lost it is completed by the next sync, without a download, for every file whose object is proven
+  unchanged.
+- `vh vault recover` opens such a vault too: it reads the missing information from the start of each object. An archived file
+  opens once the provider has restored it. Only a bucket that has lost its manifest altogether needs its archived objects
+  restored before the recovery.
+
+If you have ever run a reconcile on an encrypted vault, let it sync once after the update.
+
+#### One sync strategy less: `sync` is now called `mirror`
+
+S3 and R2 vaults have three sync strategies: `hybrid`, `cache` and `mirror`. `sync` and `mirror` had come to do the same, so only
+one name is left. The console, Desktop, `vh` and its completion offer these three.
+
+- **Existing vaults keep working as they did.** A `sync` vault is shown as `mirror`.
+- **`sync` is still accepted** in scripts, over the API and in `config.yaml`, and means `mirror`.
+- **Experimental: vaults shared by several servers** (`vh vault join`). A `mirror` vault now takes the other server's changes,
+  deletions included, as `sync` did. What the other server deletes waits in this server's trash for at least 24 hours. When a server
+  joins, health, `vh status` and the vault's **Sync & cost** tab say so for a week. Each server now keeps its own strategy: until now
+  the joining server's replaced the first one's. A server that never joined, or one that runs with a copy of this server's
+  database, still stops the sync. Upgrade all servers of such a vault together: while one is older, each writes the manifest again
+  in every sync.
+- **Vaulthalla Desktop 0.16 and older** ask for the conflict setting **Keep local** before they add a second bucket to such a vault
+  or save its sync settings while it has several. In an encrypted vault, the only kind that can have several, the setting has no effect.
+
+### Sharing
+
+- A "Download only" link now opens a page with one Download button. It no longer shows the file browser. (#669)
+- A download from such a public link goes on where it stopped after the server restarted or the visitor's connection was
+  lost, also with the page closed. Before, the browser had to start over. (#669)
+- Downloading from any share link works again after the visitor's connection was lost, for example while their computer
+  slept. The page used to answer "Your session has ended. Sign in again to download". An email-checked link asks for a
+  new code then. (#669)
+
+- There is one dialog for every share link. It asks what people get (just the download, browse and download, or let people
+  upload), who can open it, until when, and how many downloads it allows. It gives you one address, the right one for what you
+  chose, and says what happens when somebody opens it. "Download link..." is gone from the file menu: choose "Just the download"
+  instead, which is already set for a file. (#669)
+- A link for named people can be a plain download too: they confirm their address, and the download starts. It can be resumed
+  after the page was closed or the server restarted, and a reload doesn't ask for a new code. (#669)
+- Share links can be changed: choose "Change..." on a link to change what people get, who can open it, its end or its number of
+  downloads. The address stays the same. Taking somebody off the list ends their access at once, running downloads included. (#669)
+- The Shares page shows who can open each link and how many of its downloads are used. Vaulthalla now keeps the addresses you list,
+  as it does for gifts. Links from before keep working; their addresses fill in as people use them. (#669)
+- Wrapping up a gift starts with "Who can open it?": anyone with the link, or the people you name. Addresses are entries you can
+  remove, and you can paste several at once. "For" is now "Name on the gift", which is only printed on it. (#672)
+- The page that asks for an email address no longer says that a gift is for one person alone. (#672)
+
+- Links and gifts can have your server's public address wherever you make them. Set it under Settings, Sharing, "Public addresses"
+  (`sharing.public_urls`). There can be several, and you choose one for each link. Without one, links have the address you are
+  using, and the dialog now says that they may only work in your network. (#670)
+- Before you copy a link, the server checks that it opens at its address, and says what is wrong if it doesn't: an unknown name, a
+  certificate that isn't valid, something else that answers there, or a linked server that isn't connected. Where it can't tell, as
+  behind many home routers, it says that too. (#670)
+- New in the documentation: how to let only links through your own reverse proxy, and nothing of the console. (#670)
+
+- See whether what you gave really arrived. Shares and Gifts show how far each download is and how fast, where it stopped, or that it
+  is complete, with the address of whoever confirmed one. "Complete" means that every byte was sent, also over several connections and
+  after interruptions. Until now, a download counted as soon as it began. (#673)
+- You are told when a download is complete, and when one has been interrupted for half an hour: in the web console, and by email if
+  operator emails are on. Clear "Tell me when it was downloaded" on a link or gift to switch it off. (#673)
+- The page of a gift or a download link tells the recipient what to do when the download stops, and how to check that a large ZIP
+  arrived in one piece. (#673)
+- A download that goes on after the server was restarted no longer uses up another of the downloads a link allows. (#673)
+
+- **Proxy Mirror: links and gifts of a server that nobody can reach from outside.** Any linked server with a public address can hand out
+  the links and gifts of another one: downloads, folders to browse, and folders to upload into. Nothing is stored there, no vault appears
+  there, and the server with the files opens no port: it makes every connection. While that one is off, the page says that it can't be reached
+  right now and that the link still works. Switch it on under **Linked servers › Proxy Mirror** on either server, and the other one
+  asks its admins to allow it; or use `vh peer proxy-mirror`. The files pass through the public server's memory decrypted, so use one
+  you control.
+- **Share through** is one menu for links and gifts: every public address of this server and of each linked one, by server. An address that
+  can't be used right now says why. You can move a link or gift to another address later; it gets a new link then.
+- **Sharing through a linked server takes a permission of its own**, "Share through a linked server"
+  (`share.through_server`, for files and folders). The upgrade gives it to nobody. Super admins may do it anyway; others,
+  including existing `admin` accounts, need a vault role that includes it. Ordinary gifts and links don't need it: whoever can
+  share today still can.
+- **The public server stays in charge of what it hands out.** Its admins see every link and gift of a linked server that opens there, with how
+  much went through, on **Shares**, **Gifts** and **Linked servers**, and can stop one or all of them. A stop lasts until they allow it
+  again. The server with the files can limit how fast it sends through the public one.
+- **A quota for what a server hands out for others**, for one with a traffic allowance: under **Settings › Sharing**, or
+  `sharing.enable_max_share_bandwidth` in `config.yaml`. Off by default. A download that doesn't fit is refused before it starts, with a page that
+  says what it needs, what is left, when there is room again and what to tell the administrator. What has started always ends, and the
+  server's own links are never refused.
+- **`vh share`** makes, lists, moves and ends links at the command line: `vh share create photos /trip.zip --through files.example.com`.
+
+### Storage
+
+#### Sizes mean the same everywhere
+
+The web console, `vh` and Vaulthalla Desktop now count sizes in 1000 and write them as kB, MB, GB and TB, the way disks are sold and
+macOS counts. The same file no longer has one size in the browser and another in Desktop. Nothing about your files changed: the
+console shows larger numbers than before (677 GB instead of 630 GB) for the same bytes. (#674)
+
+- **Your limits keep their size, to the byte.** A quota, a limit for a vault's disk space, a download cap or a value in `config.yaml`
+  that was 25 GiB still is, and is now shown as 26.8 GB. Where you edit it, the unit GiB stays selected until you choose another.
+  No file is rewritten.
+- **New names in `config.yaml` take a size with its unit:** `caching.max_size: 10GB`. The old names, such as `caching.max_size_mb`,
+  stay valid and keep counting in 1024. When you change such a value in the console, its line gets the new name. The list is under
+  Sizes in the configuration reference.
+- **`vh` takes `10GB` and counts it in 1000.** `10G` means the same now; it used to be 10 GiB. For a script that needs the old number
+  of bytes, write `10GiB`. A size `vh` can't read is refused. `--quota 10GB` was taken for 10 bytes.
+- **The request budget presets** cap a sync's downloads at 1, 10 and 100 GB. A vault that has the earlier 1, 10 or 100 GiB keeps it.
+- **Cost estimates fit the providers' own units.** Amazon S3 and Wasabi bill a GB of 1,073,741,824 bytes. Estimates for them were 7 % too
+  high, for Wasabi up to 10 %.
+- **Without a value of your own,** the preview cache now ends at 10 GB (it was 10.7 GB), and the server's log at 1 GB (it was 1.07 GB).
+
+#### A server that runs low on disk space says so, and keeps room for itself
+
+- **A warning** when less than 10 % of the disk is free (`trash.low_space`), or when files left the trash early because of it.
+  It says how much is free and how much went, in the console, in Vaulthalla Desktop's notifications, in `vh status` and
+  `vh trash server`, and goes by itself.
+- **More of the disk stays free.** The server used to write until 10 MB were left, which could stop the database on the same
+  disk. Now 5 GB stay free, or 5 % of a disk smaller than 100 GB (`disk.keep_free` in `config.yaml`). Below that, uploads and
+  other new files are refused with the reason, and downloads from buckets and copies of linked servers' vaults wait. A save on
+  the mounted drive that doesn't fit is refused, and the file stays as it was. Reading, deleting, emptying the trash and
+  signing in go on.
+
+A server that has less free than that when it is upgraded starts as always, warns, and takes no new files until there is more
+room. Set `disk.keep_free` lower if you need to. A vault's quota loses nothing to it. The S3 gateway answers such an upload
+with 507 `InsufficientStorage`.
+
+### S3 and R2 sync
+
+- **Files that arrive through the bucket are no longer empty in vaults with the `cache` strategy.** When a file was added to
+  the bucket by something other than Vaulthalla, the vault took it in, but the mount, the S3 gateway and the console showed it
+  with 0 bytes until the server was restarted. A file changed in the bucket kept its old size in the same way. Nothing was lost
+  in the bucket, and both now show correctly right after the sync.
+
+#### A dropped connection no longer ends a large upload
+
+Large files go up in parts, thousands of them for a file of tens of gigabytes. One TLS handshake cut off along the way
+(`CURL=35`) ended the whole upload, and the next sync round started the file again from its first byte.
+
+- **Such a part is sent again**, as are parts that fail because a name could not be looked up, an HTTP/2 stream was
+  closed, or S3 gave up on a quiet connection (`RequestTimeout`). A refused request or an untrusted certificate still
+  ends the upload at once.
+- **Each part has its own retries**: six, with growing pauses that add up to 45 to 90 seconds, so a short network outage
+  is waited out. Before, one upload had three retries for all its parts, sent without a pause.
+- **A connection that goes silent** fails its part after 60 seconds, and the part is sent again. Before, it could hold the
+  upload for good.
+- **Parts share one connection** instead of opening one each. A single upload in 5 MiB parts was 2 to 3 times as fast in
+  tests with a provider 25 to 80 ms away; with 64 MiB parts it gained about a fifth.
+
+An upload's request limit and the conservative cost estimate now allow six retries and one more for every 100 parts,
+instead of three. Every retry is counted as a request.
+
+#### Watch a sync while it runs
+
+A new **Sync** page in the web console shows the running syncs of all your vaults live, and each vault's **Sync & cost**
+tab shows its own. Vaulthalla Desktop gets the same page for each server:
+
+- **How far it is**: files and bytes done of the total, the current speed, and every file on its way with its own
+  progress. A 40 GB file no longer counts as nothing until its last byte is up.
+- **What goes wrong, when it goes wrong**: a failed file appears at once with its reason, and a part that is being sent
+  again says why and when. The next round's time is there too.
+- **An honest time left**: a range, made from how fast files go at each number of files at once. The last large file of a
+  sync goes alone and is slower, so the estimate counts that in and says so.
+- **A sign while files are on their way**: a dot with the percentage on the sidebar's Sync entry, or an exclamation mark
+  when a file failed or nothing has arrived for half a minute.
+
+#### How complete each copy is
+
+For each bucket of a vault: how many files and bytes it holds in their current version, which files it lacks and why, and
+the last full sync. The view keeps apart what the provider confirms (its own list, or the checksum it returned for the
+upload) and what only this server's records say.
+
+Looking costs no request to the provider. People see file names only for what their vault role lets them see, and totals
+for the same files unless they may see the vault's statistics.
+
+### Paired devices
+
+#### A paired Mac can change the server's email settings
+
+A super admin's Mac, paired with full access and connected directly, can now set up and change the server's email: the
+provider, the sender, who gets alerts, the weekly recap and security notices, and whether each is sent. The Mac's pairing
+and the account's rights decide, as they already do for the provider's key. Before, every change needed an approval that no
+page of the web console offered. Vaulthalla Desktop needs a version with an **Email** page.
+
+- **What stays closed:** every other setting, and the address Resend is reached at, because the stored API key is sent
+  there. AI agents, devices with limited access and devices connected through the relay can't change email settings
+  at all.
+- **It leaves a trace.** Every change to the email settings, from a Mac, the web console or `vh`, is now in the audit trail
+  as `email.settings.change`, with the device it came from and the settings it changed. A removed
+  security recipient, or security notices that reach nobody any more, are logged as a warning. Addresses and keys are never
+  in it.
+
+### Performance
+
+- **Taking in files no longer gets slower the more files a server holds.** Every new, changed or first-read file made the
+  server walk through all the files it knew. With 40,000 files that added up to more than a minute of pure searching for one
+  large copy or a first sync; it is now a fraction of a second. Nothing about how files are stored or shown changed.
+
+### S3 and R2 vaults
+
+#### Hybrid vaults: on this server's disk, or in the cloud only
+
+A new kind of S3 or R2 vault. For each file and folder at the top of the vault you choose **Store on disk** or **Store in
+cloud**, and everything inside is stored the same way:
+
+- **On disk**: on this server and in the bucket, like every file before. Everything starts like this.
+- **In the cloud**: in the bucket only. A file leaves this server's disk by itself, once every bucket of the vault is proven to
+  have it. Opening it downloads it again, and it then stays for a day.
+
+The menu of a file or folder in the web console and in Vaulthalla Desktop has the two choices, and a cloud marks what is stored
+there. Before anything leaves, you see what it costs to download it again. If the bucket archives the files, you also see how long
+a restore takes. On the command line it is `vh fs store <vault> <path> disk|cloud`.
+
+A hybrid vault is always encrypted, so nobody changes its bucket by hand, and there are no sync conflicts and no conflict policy. If the only copy
+of a file is gone from the bucket, the file stays listed, and health and the vault's settings name it.
+
+#### New vaults are hybrid
+
+An S3 or R2 vault that is created without a sync strategy is now hybrid instead of `cache`: its files are stored on this server's
+disk **and** in the bucket until you choose otherwise. A vault without upstream encryption still gets `cache`.
+
+- Existing vaults don't change, and neither does a value that your `config.yaml` sets.
+- To keep the old default, set `vaults.s3.default_remote_sync_strategy: cache` in `/etc/vaulthalla/config.yaml`, or create the
+  vault with `--sync-strategy cache`.
+
+#### Changing an existing vault to hybrid
+
+`vh vault sync hybrid <vault>`, or **Change to hybrid** on the vault's **Sync & cost** tab. The change moves no file in either
+direction. A mirror stays wholly on disk. For a cache vault you see for each file and folder at the top how much of it is here,
+and choose. It ends the vault's limit for this server's disk, "Keep on server" settings below the top level and the conflict
+policy, and shows them first. Going back to `mirror` needs all files on this server's disk.
+
+### Web console
+
+#### The menu opens on the first tap
+
+On a phone, the first tap on the web console's menu button did nothing and only the second opened the menu. One tap is
+enough now.
+
+#### Signing out ends every tab
+
+Signing out of the web console now signs out every open tab of that browser, and the tabs show the sign-in page. The
+account's other browsers and paired devices stay signed in; end those under **Account › Security**.
+
+### Sync
+
+#### Encrypted vaults keep syncing after a quiet day
+
+- **An encrypted S3 or R2 vault no longer stops after a day without uploads.** If nothing was uploaded for more than 24 hours
+  (`max_remote_index_age`), because nobody added anything or the server was off, its next sync stopped with "remote index is
+  stale". From then on nothing written there reached the bucket until someone ran `vh vault sync reconcile`. The files stayed on
+  the server the whole time; only their copy in the bucket was missing. Releases up to 1.43 are affected.
+- **Vaults that stopped this way go on by themselves after the upgrade** and upload what is missing. Nothing needs to be done.
+
+Vaults with event-driven sync and vaults whose files have readable names in the bucket were not affected.
+
+#### Files changed in the bucket, not through Vaulthalla
+
+When somebody changes or deletes files directly in a vault's bucket, the vault follows, and now keeps the versions you had until you
+decide. The Sync page of the web console and Desktop lists them as "Changed outside Vaulthalla", with **Keep the change** and
+**Bring mine back**. `vh vault sync outside` does the same.
+
+- This applies to vaults with the conflict setting `auto` that keep no versions of their own.
+- All vaults together use up to 25 GB for it (`vaults.smart_versioning.limit_gb`), and never reserve it: the versions go as soon as
+  the room is needed. A larger change stays for 24 hours, and the server warns you at once, at half time and an hour before.
+- When a file changed on both sides and yours was the later one, the bucket's version is fetched before it is replaced. That can
+  cause a small download.
+
+### Trash
+
+#### Upload over a file that is already there
+
+Uploading a file whose name is taken in the web console now asks once, for all files: replace, keep both, or cancel. Before,
+it was refused. The question also says when your file has the same content as the one here, when it is an earlier version, and
+when it is older than what it would replace.
+
+- **You aren't asked** in vaults that keep versions, nor after "Replace and don't ask me again", which you can undo in your
+  account's settings. Where the trash can't keep the old content, the window comes once more, with "Replace and don't ask me again
+  in this vault"; your account lists these vaults and can ask again in each. The window can also switch versions on for the vault.
+- **The replaced content goes into the trash** for the vault's time, whoever replaced it: an upload, the mounted drive, the S3
+  gateway, `vh fs put --overwrite`, or sync. In vaults with local versioning it becomes an earlier version, as before.
+- **Put it back** in Files > Trash, or with `vh trash restore <vault> <id> --in-place`; or restore it beside the file.
+- **A program that saves a file every few seconds** doesn't fill the trash: of what programs replace at one path, one an hour
+  and the newest stay. What a person confirms is always kept.
+
+After the upgrade, replaced content uses space for the time it waits, on the server and toward the vault's quota.
+
+#### Deleted files stay in the trash, and can be restored
+
+A deleted file now stays in its vault's trash for 24 hours, on the server and in every bucket, and you can bring it back
+until then. Before, the trash was emptied with every sync, often within minutes, and nothing could restore from it,
+although the documentation and the apps said so.
+
+- **Restore** in Files > Trash in the web console, or with `vh trash list <vault>` and `vh trash restore <vault> <id>`. You
+  see how long each file has left, and what a restore takes when the content is only in a bucket or archived there.
+- **Choose the time** for all vaults with `vh trash server --keep 2h`, in Settings > Trash or with `trash.keep` in
+  `config.yaml`. It counts without a restart, for every vault without a time of its own and for files that are in the trash
+  already. One vault can have its own time (`vh trash keep <vault> 7d`), or no trash (`off`).
+- **It can't fill the disk.** The trash of all vaults takes at most 5 % of the disk (`trash.max_size`), and while less than
+  10 % of the disk is free (`trash.low_space`) it is emptied early. The oldest files go first.
+- **You are told before**, when a file is too large for the trash and deleting it can't be undone, and when a low disk may
+  end its time early.
+- **You see what it takes**: Health > Storage, each vault's page and `vh trash server` show the trash as a figure of its own,
+  on the server and in the buckets, with a button to empty it.
+- **Delete for good** sooner with `vh trash empty`, or in the console.
+- **Files that sync removes** here, because they are gone from the bucket, go into the trash too, and so do files that
+  another one replaces when it is renamed over them. It always stays for at least 24 hours,
+  whatever time you choose, and doesn't count towards the limit. Only a full disk ends that early.
+
+After the upgrade:
+
+- Files of S3 vaults that are still waiting get the full time from the moment of the upgrade, if a bucket has them.
+- Vaults without a bucket kept only the records of deleted files, and counted them as trash forever. Those are closed.
+- Deleted files use space for the time they wait: on the server, where they count toward the vault's quota, and in the
+  bucket, which bills them. Delete them for good if you need the space at once.
+- Scripts that expect an object to be gone from the bucket right after a delete have to wait for the trash, or empty it.
+- `auditing.files_trashed.retention_days` stays and only says how long the records of files are kept that have left the
+  trash. The Settings page called it the time files stay in the trash, which it never was.
+
+The trash is not a backup. See [The Trash](https://vaulthalla.io/docs/vaults/trash).
+
+### Backup and recovery
+
+#### An encrypted vault goes on after a restore
+
+- **A server restored from an older backup takes in what its buckets gained since.** Encrypted S3 and R2 vaults used to stop
+  syncing for good in that case: the bucket held a newer state under the server's own name, which looks like a second server
+  with a copy of its database. The server now keeps a small list of what it published, beside its logs and outside the backup.
+  With it, it recognises the newer state as its own and takes it in without asking: new and changed files come in, and files
+  deleted since go to the trash.
+- **One question at most, for the whole server.** On new hardware there is no such list, so a second server can't be ruled
+  out. The server then keeps files open, writes nothing to those buckets and asks once for all vaults, under Health > Storage
+  in the console or with `vh vault remote catch-up all`.
+- **Changes made on both sides wait for you.** A file edited on the restored server and in the bucket becomes a conflict,
+  whatever the vault's conflict policy says.
+- **A real second server is still stopped.** If a bucket keeps changing while the server only watches, it says that another
+  server is writing, and refuses until you confirm that the other one is off.
+- **The trash waits too.** A restored server used to empty its trash before it looked at the bucket, which could delete a file
+  that had been taken out of the trash after the backup was made.
+
+Vaults whose files have readable names in the bucket need no question: the server takes in what it had sent there itself.
+
+**Going back to release 1.43 or older with a backup needs care**: its first sync can delete or overwrite files in such a bucket
+that are newer than the backup. Set the buckets to read-only before you start the server, as the backup guide describes.
+
+### S3 gateway
+
+#### A bucket lists only what the key may see
+
+**Security fix.** ListObjects, ListObjectsV2 and ListMultipartUploads now leave out every file and folder that a path
+override hides from the key's account or from the key itself, by the same rule as the mounted vault. Before, a key that
+could list a bucket at all was answered with every key of the vault: the names, sizes and modification times of files it
+could not read. Reading them was always refused, and still is.
+
+It affected accounts and gateway keys with path overrides that hide something: a deny override on a folder, or a vault
+role that allows nothing with an allow override for one folder. Accounts and keys without path overrides list what they
+listed before, at the same speed.
+
+- What is hidden is not there: it is not counted, makes no common prefix, never shortens a page, and is never named by a
+  marker or a continuation token.
+- For `vault-allowlist` and `global` keys, the key's own role and overrides hide as well as its account's.
+- A client that relied on seeing such names sees fewer of them after the upgrade. `rclone sync` and similar tools compare
+  what they can list: check with `--dry-run` before you sync *from* a bucket whose key has path overrides.
+- If a key's names must not have been readable, treat the names it could list before this release as known to its holder.
+
+#### Keys for accounts that reach a vault through an override
+
+`vh s3-gateway creds create --scope vault-allowlist` refused a vault ("the principal cannot access vault") when the
+account's only access to it was an allow override. Such a key can now be made; the account's own rights stay its ceiling.
+
+### Safer defaults
+
+- **A deleted vault can be restored for a day.** New installs keep a deleted vault for 1 day instead of 5 minutes before
+  its data is removed. **Delete now** still removes it at once. A server that has `vaults.retention_window` in its
+  `config.yaml` keeps its value; to change it, open **Settings** in the web console.
+- **New share links end after 30 days.** The share dialog in the web console starts with an end date 30 days from now.
+  Move it, or clear it for a link that works until you revoke it. Existing links don't change, and neither do links made
+  through the API without a date.
+- **A line missing from `config.yaml` now means the value the shipped file has.** For a few settings the server used
+  another value. This matters only if your file lacks one of these lines: `websocket_server.port` (now 36969) and
+  `http_preview_server.port` (now 36970), `http_preview_server.max_preview_size_mb` (now 512),
+  `sync.event_audit_max_entries` (now 5000), `vaults.retention_window` (now 1 day),
+  `services.connection_lifecycle_manager.unauthenticated_timeout_seconds` (now 60), or a level under
+  `logging.log_levels` (now the quieter one a server without that section has). To keep the old value, add the line.
+- **The server starts without the groups** `services.db_sweeper`, `services.connection_lifecycle_manager`,
+  `caching.thumbnails`, `auditing.audit_log`, `auditing.encryption_waivers` and `auditing.files_trashed`. Leaving one out
+  used to stop it.
+
+### Settings
+
+#### Saving a setting leaves the rest of `config.yaml` alone
+
+Saving one setting used to rewrite the whole file: your comments were gone, and settings the console doesn't show went
+back to their defaults. Now only the value you change is written.
+
+- **Settings that were lost:** any save in the console switched Lockbox back on if you had turned it off, and reset `vaults.read_grants`,
+  `vaults.opaque`, `vaults.format_conversion`, `vaults.layout_migration` and `vaults.remote_attach`. Until the next
+  restart it also turned `secrets.require_hardware` off. If you had changed one of these and saved something in the
+  console since, check it in `config.yaml`.
+- **Your own edits:** if you changed the file by hand and haven't restarted yet, your edits stay. Only a change to that
+  same setting is refused, with a message that says so.
+- **Crashes and full disks:** a save that fails or is cut off leaves the old file in place.
+- **Restart notes:** Settings no longer asks for a restart after changing idle sign-out or the largest file to preview.
+  Both apply right away.
+
+#### Change a setting step by step
+
+The Settings page has a second way in for people who'd rather be asked than search: **Change something step by step**. It asks
+what you'd like to change, for which vaults, and shows the choices with what is set now and what is recommended. Typing a
+word such as `trash`, `logout` or `price` leads straight to the setting.
+
+- **Before anything is saved** you see the old value, the new one, and what happens because of it, such as how many files in
+  the trash would go sooner.
+- **Undo** sets it back, unless files go for good because of the change.
+- **One vault or all of them:** how long deleted files are kept can be set for the whole server or for a single vault.
+
+The Settings page itself stays as it is. **In a terminal,** `vh setup change` asks the same questions, and `vh setup change
+trash` starts with that one.
+
+### Setup guide
+
+#### A new server asks what it should know
+
+The first super admin who signs in to a new server is led through a short guide: 14 questions about deleted files and vaults, who can
+get in, cost and disk space, the first vault, and what happens if the server breaks. Each one says what the setting does,
+what is set now, what is recommended, and what people often don't expect.
+
+- **Every answer is saved at once** and changes only the setting it is about. Stop at any point: the place is kept, for every
+  super admin.
+- **Use recommended settings** answers the rest. It never lowers a protection that is on.
+- **What is still open** is listed at the end: a backup of the keys, a copy of the server elsewhere, email.
+
+**On a server you already use,** nothing changes. The console offers the guide in one line, which you can send away. It opens
+with your own settings chosen. Later you find it under **Settings → Change something step by step**, as the last choice.
+
+**In a terminal,** `vh setup guide` asks the same questions and goes on at the same place.
+
+#### A paired Mac can save the guide's answers
+
+A super admin's Mac, paired with full access and connected directly, can answer the guide without an approval in the web
+console. This covers the guide's settings and nothing else. Keeping deleted vaults or the history for less time, asking
+fewer people for a second step at sign-in, changing anything about passkeys or how long the trash keeps files, and letting
+Vaulthalla Desktop connect from other computers still need one. Each change is in the audit trail as `setup.guide.change`, with the device it came from.
+
 <!-- vl-release:entry version=1.43.0 -->
 ## 1.43.0 — Gifts, and first-class Jellyfin streaming from encrypted vaults
 
