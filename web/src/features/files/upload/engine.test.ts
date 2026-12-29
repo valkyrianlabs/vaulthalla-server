@@ -419,6 +419,31 @@ test('a visitor the server has forgotten is let in again, once for all parts, an
   assert.ok(!server.log.some(l => l.method === 'DELETE'))
 })
 
+test('a proxy that turns the refusal into a 502 does not hide that the visitor has to come in again', async () => {
+  const server = fakeServer()
+  let known = true
+  let parts = 0
+  let reopened = 0
+  const http: UploadHttp = {
+    request: async (...args) => (known ? server.http.request(...args) : fail(401, 'unauthorized')),
+    putPart: async (...args) => {
+      if (++parts === 3) known = false
+      return known ? server.http.putPart(...args) : { status: 502, body: null, header: () => null }
+    },
+  }
+  const film = item('/film', 40_000)
+  const reopen = async () => {
+    reopened++
+    known = true
+    return true
+  }
+  const outcome = await uploadBatch([film], options(http, { query: '?share=1', vaultId: null, reopen }).opts)
+  assert.ok(outcome.kind === 'done' && outcome.results.every(r => r.ok), JSON.stringify(outcome))
+  assert.equal(reopened, 1)
+  assert.equal(server.sessions.size, 1)
+  assert.deepEqual([...server.sessions.values()][0].files[0].bytes, film.bytes)
+})
+
 test('a link that stays shut keeps what was sent, so that the same file can go on later', async () => {
   const server = fakeServer()
   let parts = 0

@@ -831,8 +831,9 @@ def run(build: Path, *, size_mib: int = 256, keep: bool = False, out: Path | Non
             left = int(_sql(home, f"SELECT min(extract(epoch FROM expires_at - now()))::bigint FROM share_session WHERE share_id = '{share_id}'"))
             report.check("9: a link without a limit takes a large file, and every part keeps the visit open for another day",
                          begun["parts"] == [200, 200] and left > 23 * 3600, f"{begun['parts']} {left} s left")
-            cut_off = put(begun["page"], begun["at"], 2 * part)
-            report.check("9: a visitor whose connection broke is told to come in again, and nothing is lost", cut_off == 401, str(cut_off))
+            # The part itself may come back as nginx's 502: front refuses it before it has read it. The page then asks for the status.
+            cut_off = [put(begun["page"], begun["at"], 2 * part), begun["page"].http("GET", f"{begun['at']}?share=1")[0]]
+            report.check("9: a visitor whose connection broke is told to come in again", cut_off[0] in (401, 502) and cut_off[1] == 401, str(cut_off))
             seen = world.on_page(open_end, lambda page: go_on(page, begun))
             report.check("9: let in again, the upload goes on where it was, hours later, and arrives whole", seen["kept"] == [200, [[0, 2 * part]]]
                          and seen["parts"] == [200] and seen["finish"][0] == 200 and _sha256_in_vault(home, f"Eingang/{name}") == _sha256(sent), json.dumps(seen))

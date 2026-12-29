@@ -270,9 +270,12 @@ export const uploadBatch = async (items: UploadItem[], o: EngineOptions): Promis
       if (++t.failures >= MAX_ATTEMPTS) throw new Exhausted(shutOut ? SHUT_OUT : INTERRUPTED)
       if (shutOut && (await letBackIn()) && t.failures <= partsInFlight(s.part)) continue
       if (verdict === 'resync') return 'resync'
-      // Lost answers may still have stored the part: after a few, ask the server what it has before resending.
-      if (!answer && ++connectionFailures >= RESYNC_AFTER_CONNECTION_FAILURES) {
-        await wait(t.failures - 1, null)
+      // Lost answers may still have stored the part: after a few, ask the server what it has before resending. A 5xx without a code
+      // comes from a proxy in between, which also turns a refusal into one when the server doesn't read the part first ("who are
+      // you?" becomes 502): the question is small, and its answer gets through.
+      const unexplained = !answer || (verdict === 'retry' && answer.status >= 500 && !error?.code)
+      if (unexplained && ++connectionFailures >= RESYNC_AFTER_CONNECTION_FAILURES) {
+        await wait(t.failures - 1, answer)
         return 'resync'
       }
       await wait(t.failures - 1, answer)
