@@ -57,14 +57,18 @@ export const shareApi = new WsClient({
 })
 
 // `publicToken` as it stands in the link: the token, and the linked server's node id when its files are there. `quiet` keeps the
-// page as it is until the answer is there.
-export const openShare = async (publicToken: string, { quiet = false } = {}) => {
+// page as it is until the answer is there; `stay` also when nobody answers, because an upload is running and goes on once the server is
+// back. Whether they are in.
+export const openShare = async (publicToken: string, { quiet = false, stay = false } = {}) => {
   const seq = ++openSeq
   const { token, via } = splitToken(publicToken)
+  // Opened before on this page: the same visit goes on, so that an upload that broke off finds what it has already sent.
+  const { publicToken: opened, sessionToken } = useShareSession.getState()
+  const visit = recall(publicToken) ?? ((opened === publicToken && sessionToken) || undefined)
   useShareSession.setState(quiet ? { publicToken, error: null } : { status: 'opening', publicToken, error: null })
   try {
-    const response = await shareApi.send('share.session.open', { public_token: token, via, session_token: recall(publicToken) })
-    if (seq !== openSeq) return
+    const response = await shareApi.send('share.session.open', { public_token: token, via, session_token: visit })
+    if (seq !== openSeq) return useShareSession.getState().status === 'ready'
     useShareSession.setState({
       status: response.status,
       sessionId: response.session_id,
@@ -73,24 +77,23 @@ export const openShare = async (publicToken: string, { quiet = false } = {}) => 
       error: null,
       ...(response.status === 'ready' ? { challengeId: null } : {}),
     })
+    return response.status === 'ready'
   } catch (error) {
-    if (seq !== openSeq) return
+    if (seq !== openSeq || (stay && isAway(error))) return false
     const message = errorMessage(error, 'This share link could not be opened')
     const lower = message.toLowerCase()
     useShareSession.setState({
       status: via && isAway(error) ? 'away' : lower.includes('revoked') ? 'revoked' : lower.includes('expired') ? 'expired' : 'error',
       error: message,
     })
+    return false
   }
 }
 
-// The server forgets a recipient when their socket closes (a laptop that slept, a restart), and refuses their downloads
+// The server forgets a recipient when their socket closes (a laptop that slept, a restart), and refuses their transfers
 // with 401 until the link is opened again. False when that takes the recipient: the page then shows what (a code by
 // email, or that the link has ended).
-export const reopenShare = async (publicToken: string) => {
-  await openShare(publicToken, { quiet: true })
-  return useShareSession.getState().status === 'ready'
-}
+export const reopenShare = (publicToken: string, { stay = false } = {}) => openShare(publicToken, { quiet: true, stay })
 
 export const startEmailChallenge = async (email: string) => {
   const { publicToken, sessionToken } = useShareSession.getState()

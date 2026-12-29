@@ -46,6 +46,8 @@ void vh::db::Connection::initPreparedShareUploads() const {
         FROM share_upload
         WHERE status IN ('pending', 'receiving')
           AND started_at < CURRENT_TIMESTAMP - ($1::bigint * INTERVAL '1 second')
+          -- One that comes in parts is as old as its upload session, which ends by itself when nothing comes any more.
+          AND NOT EXISTS (SELECT 1 FROM upload_session_file f WHERE f.share_upload_id = share_upload.id)
         ORDER BY started_at ASC
         LIMIT $2
     )SQL");

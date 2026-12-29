@@ -210,12 +210,15 @@ overwrite rules are those of `/upload/session` and `PUT /upload/content` today. 
   the mount is 412 too); something at the path: `reject` → 409 `already_exists`, `if_none_match` → 412
   `precondition_failed` + `ETag`, not a file → 409 `conflict`.
 - At most `transfer.max_session_files` files (default 4096). Each `size` ≤ `transfer.max_file_bytes` (default 0 =
-  no limit beyond the format) and ≤ 68 719 476 704 (the AES-GCM single-message limit, 2^36 − 32; larger files are
-  refused with 413 `file_too_large`). Sum of sizes plus the bytes promised to the vault's other open sessions ≤ the
+  no limit of its own) and ≤ 5 000 000 000 000 (what an object in a bucket can hold; larger files are refused with 413
+  `file_too_large`; until 1.44.0 it was 68 719 476 704, one AES-GCM message). Sum of sizes plus the bytes promised to
+  the vault's other open sessions ≤ the
   vault's `freeSpace()` (507 `insufficient_storage`).
 - Shares: `reject` or `if_none_match` only (`if_match` is 403: shares never replace); the link's limits
-  (`max_upload_size_bytes`, file count and total, MIME and extension rules) are applied by `startUpload` and refuse
-  with 403 `forbidden`.
+  (`max_upload_size_bytes`, none when the link names none; file count and total, MIME and extension rules) are applied by
+  `startUpload` and refuse with 413 `share_file_too_large`, 403 `share_file_type` and 403 `share_upload_full`, with a message for the
+  person who uploads. Create, parts and finish keep the visitor's session open for another day (within the link's expiry). A 401 means
+  that the server no longer knows the visitor: open the link again with the same `session_token` and send the part once more.
 - 201:
 
 ```json
@@ -374,13 +377,13 @@ file of a create carry its `file_id`; 409 `incomplete` carries the §3.2 status)
 | --- | --- |
 | 400 | `bad_request`, `digest_mismatch` |
 | 401 | `unauthorized` |
-| 403 | `forbidden` |
+| 403 | `forbidden`, `share_file_type`, `share_upload_full` |
 | 404 | `not_found` (unknown, expired, cancelled or someone else's session: no oracle) |
 | 405 | `method_not_allowed` |
 | 409 | `part_overlap`, `part_conflict`, `file_state`, `incomplete`, `already_exists`, `conflict` |
 | 411 | `length_required` |
 | 412 | `precondition_failed` (+ `ETag`) |
-| 413 | `file_too_large`, `part_too_large` |
+| 413 | `file_too_large`, `part_too_large`, `share_file_too_large` |
 | 429 | `too_many_parts_in_flight` |
 | 503 | `busy` |
 | 507 | `insufficient_storage` |

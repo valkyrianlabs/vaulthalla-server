@@ -298,7 +298,8 @@ protected:
 
     // A share link on `rootPath` (upload allowed) and a ready share ws session on it.
     [[nodiscard]] std::shared_ptr<ws::Session> shareSession(const std::string& rootPath,
-                                                            const std::optional<uint64_t> maxUpload = std::nullopt) const {
+                                                            const std::optional<uint64_t> maxUpload = std::nullopt,
+                                                            const std::optional<std::time_t> until = std::nullopt) const {
         const auto dir = runtime::Deps::get().fsCache->getEntry(engine->vaultPathToFusePath(rootPath));
         EXPECT_TRUE(dir);
         share::Manager manager;
@@ -310,8 +311,8 @@ protected:
         link.link_type = share::LinkType::Access;
         link.access_mode = share::AccessMode::Public;
         link.allowed_ops = share::bit(share::Operation::Upload) | share::bit(share::Operation::List);
-        link.expires_at = std::time(nullptr) + 3600;
-        link.max_upload_size_bytes = maxUpload.value_or(64ull << 20);
+        link.expires_at = until.value_or(std::time(nullptr) + 3600);
+        link.max_upload_size_bytes = maxUpload;
         link.duplicate_policy = share::DuplicatePolicy::Reject;
         const auto created = manager.createLink(rbac::Actor::human(admin), {
             .link = link,
@@ -582,22 +583,24 @@ TEST_F(ResumableUploadDbTest, CancelRemovesTheSessionAndKeepsCommittedFiles) {
 }
 
 TEST_F(ResumableUploadDbTest, QuotaAndSizeLimitsAreCheckedAtCreate) {
-    // The legacy lanes stop at 8 GiB; here only the AES-GCM format limit (2^36 - 32) and the vault's space apply.
+    // The legacy lanes stop at 8 GiB, and a file used to end at 68.7 GB (one AES-GCM message); here only what a bucket's object can hold
+    // and the vault's space apply.
     // No byte is written: the sizes are declared, and a part far past 8 GiB lands at its offset (a sparse spool).
-    constexpr uint64_t kFormatMax = (uint64_t{1} << 36) - 32;
-    auto tooBig = createSession(json::array({{{"file_id", "x"}, {"path", "/huge.bin"}, {"size", kFormatMax + 1}}}));
+    constexpr uint64_t kLargest = config::TransferConfig::kLargestFileBytes;
+    constexpr uint64_t kFilm = 70'000'000'000;  // more than one AES-GCM message
+    auto tooBig = createSession(json::array({{{"file_id", "x"}, {"path", "/huge.bin"}, {"size", kLargest + 1}}}));
     EXPECT_EQ(statusOf(tooBig), status::payload_too_large);
     EXPECT_EQ(codeOf(tooBig), "file_too_large");
 
     engine->vault->quota = 1ull << 40;  // 1 TiB, so the space check passes for these declared sizes
     const uint64_t twelveGiB = 12ull << 30;
     const auto id = createOk(json::array({{{"file_id", "g"}, {"path", "/big/12g.bin"}, {"size", twelveGiB}},
-                                          {{"file_id", "m"}, {"path", "/big/max.bin"}, {"size", kFormatMax}}}));
+                                          {{"file_id", "m"}, {"path", "/big/film.bin"}, {"size", kFilm}}}));
     const uint64_t at = 9ull << 30;
     const auto res = part(id, "g", at, pattern(at, 4096));
     ASSERT_EQ(statusOf(res), status::ok) << jsonOf(res).dump();
     EXPECT_EQ(jsonOf(res).at("ranges"), json::array({json::array({at, at + 4096})}));
-    const auto last = part(id, "m", kFormatMax - 10, pattern(0, 10));
+    const auto last = part(id, "m", kFilm - 10, pattern(0, 10));
     EXPECT_EQ(statusOf(last), status::ok) << "the last part of a file may be short";
     EXPECT_EQ(statusOf(send(verb::delete_, "/upload/sessions/" + id)), status::no_content);
 
@@ -794,7 +797,8 @@ TEST_F(ResumableUploadDbTest, ShareSessionsAreScopedToTheirShareAndItsLimits) {
 
     // Share-relative paths; the link's max_upload_size_bytes caps each file.
     auto tooBig = createSession(json::array({{{"file_id", "t"}, {"path", "/big.bin"}, {"size", 16 * 1024 + 1}}}), q);
-    EXPECT_EQ(statusOf(tooBig), status::forbidden) << jsonOf(tooBig).dump();
+    EXPECT_EQ(statusOf(tooBig), status::payload_too_large) << jsonOf(tooBig).dump();
+    EXPECT_EQ(codeOf(tooBig), "share_file_too_large");
     auto replace = createSession(json::array({{{"path", "/x.txt"}, {"size", 1}, {"if_match", "\"g1-x\""}}}), q);
     EXPECT_EQ(statusOf(replace), status::forbidden);
 
@@ -828,6 +832,42 @@ TEST_F(ResumableUploadDbTest, ShareSessionsAreScopedToTheirShareAndItsLimits) {
     // An existing target is refused at create (the link's duplicate policy is reject).
     auto dup = createSession(json::array({{{"path", "/sub/from-share.bin"}, {"size", 1}}}), q);
     EXPECT_EQ(codeOf(dup), "already_exists");
+}
+
+// A visit lasts an hour and the clean-up looks for uploads of six: neither may end one that is still coming in.
+TEST_F(ResumableUploadDbTest, AShareUploadOutlastsTheVisitAndTheCleanUp) {
+    engine->mkdir("/slow", admin);
+    const auto share = shareSession("/slow", std::nullopt, std::time(nullptr) + 30 * 24 * 3600);
+    asSession(share);
+    const auto created = createSession(json::array({{{"file_id", "s"}, {"path", "/film.bin"}, {"size", 12288}}}), "?share=1");
+    ASSERT_EQ(statusOf(created), status::created) << jsonOf(created).dump();
+    const auto id = jsonOf(created).at("upload_id").get<std::string>();
+    const auto shareUpload = fileStatus(jsonOf(created), "s").at("transfer_id").get<std::string>();
+    const auto left = [&] {
+        return db::Transactions::exec("test::visit", [&](pqxx::work& txn) {
+            return txn.exec("SELECT EXTRACT(EPOCH FROM expires_at - CURRENT_TIMESTAMP)::bigint FROM share_session WHERE id = $1",
+                            pqxx::params{share->shareSessionId()}).one_field().as<int64_t>();
+        });
+    };
+    EXPECT_GT(left(), 23 * 3600) << "the visit goes on with the upload";
+
+    // Seven hours in, almost at the end of the visit.
+    db::Transactions::exec("test::later", [&](pqxx::work& txn) {
+        txn.exec("UPDATE share_session SET expires_at = CURRENT_TIMESTAMP + INTERVAL '20 seconds' WHERE id = $1", pqxx::params{share->shareSessionId()});
+        txn.exec("UPDATE share_upload SET started_at = CURRENT_TIMESTAMP - INTERVAL '7 hours' WHERE id = $1", pqxx::params{shareUpload});
+    });
+    ASSERT_EQ(statusOf(part(id, "s", 0, pattern(0, 4096), {}, "&share=1")), status::ok);
+    EXPECT_GT(left(), 23 * 3600) << "each part keeps it open for another day";
+    (void)share::Manager{}.sweepStaleUploads();
+    ASSERT_EQ(statusOf(part(id, "s", 4096, pattern(4096, 4096), {}, "&share=1")), status::ok);
+    ASSERT_EQ(statusOf(part(id, "s", 8192, pattern(8192, 4096), {}, "&share=1")), status::ok);
+    const auto done = finishDone(id, "?share=1");
+    ASSERT_EQ(statusOf(done), status::ok) << jsonOf(done).dump();
+    EXPECT_EQ(fileStatus(jsonOf(done), "s").at("state"), "committed");
+    const auto recorded = db::Transactions::exec("test::recorded", [&](pqxx::work& txn) {
+        return txn.exec("SELECT status FROM share_upload WHERE id = $1", pqxx::params{shareUpload}).one_field().as<std::string>();
+    });
+    EXPECT_EQ(recorded, "complete");
 }
 
 TEST_F(ResumableUploadDbTest, AParallelPartBeyondTheLimitIs429) {

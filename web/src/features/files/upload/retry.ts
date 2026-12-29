@@ -36,6 +36,7 @@ export type PartVerdict =
   | 'resync' // the server's view differs from ours: read the status, send the gaps
   | 'file_state' // the file left `receiving`: read the status for the outcome
   | 'gone' // the session no longer exists (expired, cancelled elsewhere)
+  | 'signed_out' // the server doesn't know who this is any more
   | 'fatal' // the request can never succeed
 
 // The server that hands out this link has a quota for links and no room for this: a matter of hours, not of trying again.
@@ -52,6 +53,7 @@ export const classifyPart = (status: number, code: string | null): PartVerdict =
   if (status === 400 && code === 'digest_mismatch') return 'retry'
   if (status === 409) return code === 'file_state' ? 'file_state' : 'resync'
   if (status === 404) return 'gone'
+  if (status === 401) return 'signed_out'
   return 'fatal'
 }
 

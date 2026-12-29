@@ -67,7 +67,11 @@ size and modification time, says "Resuming … already on the server", and sends
 
 Upload links and links that allow uploads use the same resumable parts, with the link's own limits (maximum upload
 size, file count, MIME types and extensions) checked when the upload begins. Share uploads only create files: they
-never replace an existing one. The share manager drops a share upload that receives nothing for 6 hours.
+never replace an existing one. A link without a limit of its own takes files as large as the server does.
+
+An upload may take as long as it needs: every part keeps the visitor's session open for another day. When their connection
+breaks, because a laptop slept or a server restarted, the page opens the link again by itself and goes on. An upload that receives
+nothing for 24 hours (`transfer.session_idle_ttl_hours`) is dropped.
 
 ## Reverse Proxies
 
@@ -116,8 +120,8 @@ These rules apply to every resumable upload: browser, share link or Desktop.
 - **Space is reserved up front.** Creating an upload checks that its files, plus the bytes promised to the vault's
   other open uploads, fit the vault's free space (its quota, or the disk when it has none). Otherwise the upload is
   refused with "insufficient storage" before any data is sent.
-- **Larger files.** A file may be up to 68,719,476,704 bytes (68.7 GB, the limit of the vault's AES-256-GCM
-  format), instead of the 8.59 GB of the older upload path. `transfer.max_file_bytes` can set a lower limit.
+- **Larger files.** A file may be up to 5 TB, as large as an object in a bucket can be (68.7 GB before Vaulthalla 1.44.1).
+  `transfer.max_file_bytes` can set a lower limit.
 - **Durable on arrival.** A part is acknowledged only after it is written, flushed to disk and recorded in the
   database. It survives dropped connections and daemon restarts. Resending a part with the same bytes is harmless,
   and a part with different bytes for the same range is refused.

@@ -15,6 +15,13 @@ namespace {
 // verified", "target already exists", "transfer target changed") "conflict".
 std::vector<std::string> shareSessionRefusals() { return {"unauthorized", "denied", "not_found", "invalid", "conflict"}; }
 
+// The link's own limits: the size of a file, its type, how much it takes in all.
+std::vector<std::string> shareUploadRefusals() {
+    auto out = shareSessionRefusals();
+    for (const auto* code : {"share_file_too_large", "share_file_type", "share_upload_full"}) out.emplace_back(code);
+    return out;
+}
+
 // With `via`: package_unavailable is the one answer to whatever is wrong with the link, proxy_away says that its server can't be
 // reached at the moment while the link goes on.
 std::vector<std::string> shareSessionDoorRefusals(const std::optional<std::string>& also = std::nullopt) {
@@ -204,7 +211,7 @@ std::vector<WsCommandUsage> shareSessionCommands() {
                      str("path").desc("Share-relative path of the new file."), str("filename"),
                      uinteger("size_bytes"), uinteger("chunk_size").desc("Largest binary frame accepted."),
                      str("duplicate_policy").oneOf({"reject"})},
-        .refusal_codes = shareSessionRefusals(),
+        .refusal_codes = shareUploadRefusals(),
         .client_timeout = 30s,
     });
 

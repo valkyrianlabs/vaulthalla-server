@@ -389,6 +389,80 @@ function fakeServerAgain(server: ReturnType<typeof fakeServer>): UploadHttp {
   }
 }
 
+test('a visitor the server has forgotten is let in again, once for all parts, and nothing is sent twice', async () => {
+  // The connection breaks under the third part: everything answers 401 until the link is open again.
+  const server = fakeServer()
+  let known = true
+  let reopened = 0
+  const shut = <T extends unknown[]>(ask: (...args: T) => Promise<HttpAnswer>) => async (...args: T) => (known ? ask(...args) : fail(401, 'unauthorized'))
+  let parts = 0
+  const http: UploadHttp = {
+    request: shut(server.http.request),
+    putPart: shut(async (...args: Parameters<UploadHttp['putPart']>) => {
+      if (++parts === 3) known = false
+      return known ? server.http.putPart(...args) : fail(401, 'unauthorized')
+    }),
+  }
+  const reopen = async () => {
+    reopened++
+    await new Promise(resolve => setTimeout(resolve, 3))
+    known = true
+    return true
+  }
+  const film = item('/film', 40_000)
+  const outcome = await uploadBatch([film], options(http, { query: '?share=1', vaultId: null, reopen }).opts)
+  assert.equal(outcome.kind, 'done')
+  assert.ok(outcome.kind === 'done' && outcome.results.every(r => r.ok), JSON.stringify(outcome))
+  assert.equal(reopened, 1)
+  assert.equal(server.sessions.size, 1, 'the same upload went on')
+  assert.deepEqual([...server.sessions.values()][0].files[0].bytes, film.bytes)
+  assert.ok(!server.log.some(l => l.method === 'DELETE'))
+})
+
+test('a proxy that turns the refusal into a 502 does not hide that the visitor has to come in again', async () => {
+  const server = fakeServer()
+  let known = true
+  let parts = 0
+  let reopened = 0
+  const http: UploadHttp = {
+    request: async (...args) => (known ? server.http.request(...args) : fail(401, 'unauthorized')),
+    putPart: async (...args) => {
+      if (++parts === 3) known = false
+      return known ? server.http.putPart(...args) : { status: 502, body: null, header: () => null }
+    },
+  }
+  const film = item('/film', 40_000)
+  const reopen = async () => {
+    reopened++
+    known = true
+    return true
+  }
+  const outcome = await uploadBatch([film], options(http, { query: '?share=1', vaultId: null, reopen }).opts)
+  assert.ok(outcome.kind === 'done' && outcome.results.every(r => r.ok), JSON.stringify(outcome))
+  assert.equal(reopened, 1)
+  assert.equal(server.sessions.size, 1)
+  assert.deepEqual([...server.sessions.values()][0].files[0].bytes, film.bytes)
+})
+
+test('a link that stays shut keeps what was sent, so that the same file can go on later', async () => {
+  const server = fakeServer()
+  let parts = 0
+  const http: UploadHttp = {
+    request: async (method, url, body, signal) => (parts > 3 && method !== 'DELETE' ? fail(401, 'unauthorized') : server.http.request(method, url, body, signal)),
+    putPart: async (...args) => (++parts > 3 ? fail(401, 'unauthorized') : server.http.putPart(...args)),
+  }
+  const outcome = await uploadBatch([item('/film', 40_000)], options(http, { query: '?share=1', vaultId: null, reopen: async () => false }).opts)
+  assert.ok(outcome.kind === 'done' && !outcome.results[0].ok && outcome.results[0].resumable, JSON.stringify(outcome))
+  assert.match(outcome.kind === 'done' && !outcome.results[0].ok ? outcome.results[0].error : '', /opened again/)
+  assert.ok(!server.log.some(l => l.method === 'DELETE'), 'what the server holds stays')
+})
+
+test('signed out of the console, an upload ends as before', async () => {
+  const server = fakeServer({ partAnswers: new Map([[1, { status: 401, code: 'unauthorized' }]]) })
+  const outcome = await uploadBatch([item('/a', 1000)], options(server.http).opts)
+  assert.ok(outcome.kind === 'done' && !outcome.results[0].ok)
+})
+
 test('a stale record (session gone) starts a new session', async () => {
   const server = fakeServer()
   const storage = memory()

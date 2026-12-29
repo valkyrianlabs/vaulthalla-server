@@ -65,6 +65,9 @@ export interface EngineOptions {
   onFinishing?: (finishing: boolean) => void
   // A file picked up an unfinished upload from an earlier page (bytes already on the server).
   onResume?: (item: UploadItem, storedBytes: number) => void
+  // Share links: the server forgets a visitor when their connection breaks (a laptop that slept, a restart), and answers 401 until
+  // the link is opened again. False when that isn't possible right now.
+  reopen?: () => Promise<boolean>
   maxSessionFiles?: number
 }
 
@@ -114,6 +117,7 @@ const statusText = (status: number) => {
 }
 
 const INTERRUPTED = 'The connection to the server keeps failing. Choose the same files again to resume.'
+const SHUT_OUT = 'The link has to be opened again. Then choose the same files again to resume.'
 
 export const uploadBatch = async (items: UploadItem[], o: EngineOptions): Promise<BatchOutcome> => {
   const results = new Map<UploadItem, ItemResult>()
@@ -132,6 +136,10 @@ export const uploadBatch = async (items: UploadItem[], o: EngineOptions): Promis
     if (o.signal.aborted) throw abortError()
   }
   const wait = (attempt: number, answer: HttpAnswer | null) => o.sleep(backoffMs(attempt, parseRetryAfter(answer?.header('retry-after'), o.now()), o.random()), o.signal)
+
+  // One at a time: several parts hear of it at once.
+  let reopening: Promise<boolean> | null = null
+  const letBackIn = () => (reopening ??= (o.reopen?.() ?? Promise.resolve(false)).catch(() => false).finally(() => (reopening = null)))
 
   // Bytes shown for a file: what the server holds plus what's in flight, reported as deltas.
   const report = (t: Tracked) => {
@@ -199,8 +207,10 @@ export const uploadBatch = async (items: UploadItem[], o: EngineOptions): Promis
       } catch (error) {
         if (!(error instanceof TransportError)) throw error
       }
-      if (answer && !transient(answer.status, readError(answer.body)?.code ?? null)) return answer
-      if (attempt + 1 >= MAX_ATTEMPTS) throw new Exhausted(INTERRUPTED)
+      const shutOut = answer?.status === 401 && !!o.reopen
+      if (answer && !shutOut && !transient(answer.status, readError(answer.body)?.code ?? null)) return answer
+      if (attempt + 1 >= MAX_ATTEMPTS) throw new Exhausted(shutOut ? SHUT_OUT : INTERRUPTED)
+      if (shutOut && (await letBackIn()) && attempt === 0) continue
       await wait(attempt, answer)
     }
   }
@@ -254,13 +264,18 @@ export const uploadBatch = async (items: UploadItem[], o: EngineOptions): Promis
       t.inflight.delete(part.offset)
       report(t)
       if (verdict === 'gone') throw new SessionGone()
-      if (verdict === 'fatal') throw new FileFatal(errorText(error, statusText(answer?.status ?? 0)))
+      const shutOut = verdict === 'signed_out' && !!o.reopen
+      if (verdict === 'fatal' || (verdict === 'signed_out' && !shutOut)) throw new FileFatal(errorText(error, statusText(answer?.status ?? 0)))
       if (verdict === 'file_state') return 'file_state'
-      if (++t.failures >= MAX_ATTEMPTS) throw new Exhausted(INTERRUPTED)
+      if (++t.failures >= MAX_ATTEMPTS) throw new Exhausted(shutOut ? SHUT_OUT : INTERRUPTED)
+      if (shutOut && (await letBackIn()) && t.failures <= partsInFlight(s.part)) continue
       if (verdict === 'resync') return 'resync'
-      // Lost answers may still have stored the part: after a few, ask the server what it has before resending.
-      if (!answer && ++connectionFailures >= RESYNC_AFTER_CONNECTION_FAILURES) {
-        await wait(t.failures - 1, null)
+      // Lost answers may still have stored the part: after a few, ask the server what it has before resending. A 5xx without a code
+      // comes from a proxy in between, which also turns a refusal into one when the server doesn't read the part first ("who are
+      // you?" becomes 502): the question is small, and its answer gets through.
+      const unexplained = !answer || (verdict === 'retry' && answer.status >= 500 && !error?.code)
+      if (unexplained && ++connectionFailures >= RESYNC_AFTER_CONNECTION_FAILURES) {
+        await wait(t.failures - 1, answer)
         return 'resync'
       }
       await wait(t.failures - 1, answer)
