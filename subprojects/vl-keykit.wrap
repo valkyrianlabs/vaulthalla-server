@@ -1,10 +1,10 @@
 [wrap-file]
 directory = vl-keykit-0.6.0
-# No release exists yet: the tarball is `git archive` of vl-keykit's commit e2b92dbfc8c58ed0170d148352d2ee5dbf33ff47
-# (version 0.6.0, branch feat/kit-bucket-checkpoints: one checkpoint per bucket in a kit, spec 03 §5.3), made with
-#   git -C vl-keykit archive --format=tar --prefix=vl-keykit-0.6.0/ <commit> | xz -9 -T1 > vl-keykit-0.6.0.tar.xz
-# and committed under subprojects/packagecache/, so every build (and the Debian build, --wrap-mode=nodownload) uses it
-# without the network. source_url names the release asset 0.6.0 will publish; the wrap is bumped to that tarball then.
+# The v0.6.0 release tarball (one checkpoint per bucket in a kit, spec 03 §5.3): `git archive` of vl-keykit's commit
+# e2b92dbfc8c58ed0170d148352d2ee5dbf33ff47, reproducible with
+#   git -C vl-keykit archive --format=tar --prefix=vl-keykit-0.6.0/ v0.6.0 | xz -9 -T1 > vl-keykit-0.6.0.tar.xz
+# It is committed under subprojects/packagecache/, so every build (and the Debian build, --wrap-mode=nodownload) uses it
+# without the network.
 # 0.2.1 fixed the unity clash 0.2.0 needed a patch for.
 source_url = https://github.com/valkyrianlabs/vl-keykit/releases/download/v0.6.0/vl-keykit-0.6.0.tar.xz
 source_filename = vl-keykit-0.6.0.tar.xz
