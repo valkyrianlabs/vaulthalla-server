@@ -148,6 +148,23 @@ test('one draft over the groups, a review, and only what changed is sent', async
   expect(updates()).toEqual([{ websocket_server: { port: 40000 }, caching: { max_size_bytes: 25e9 }, sync: { event_audit_max_entries: 20000 } }])
 })
 
+test('unsaved changes are still there after a visit to another page, and the sidebar counts them', async ({ page }) => {
+  const { updates } = await script(page)
+  await page.goto('/settings/storage')
+  await page.getByLabel('Cache size limit').fill('25')
+  await expect(bar(page)).toContainText('1 unsaved change')
+  const entry = page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Settings/ })
+  await expect(entry).toContainText('1 unsaved change')
+  await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Notifications' }).click()
+  await expect(page).toHaveURL(/notifications$/)
+  await expect(entry.getByTestId('nav-waiting')).toHaveText('1')
+  await entry.click()
+  await expect(page.locator('main').getByRole('link', { name: /^Storage/ })).toContainText('1 unsaved')
+  await bar(page).getByRole('button', { name: 'Discard' }).click()
+  await expect(entry.getByTestId('nav-waiting')).toHaveCount(0)
+  expect(updates()).toHaveLength(0)
+})
+
 test('a wrong value is named with a way to it, and Discard drops everything', async ({ page }) => {
   const { updates } = await script(page)
   await page.goto('/settings/advanced')

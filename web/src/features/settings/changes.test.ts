@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { changesOf, describe, edit, patchOf, without, type Edits } from './changes.ts'
+import { changesOf, describe, edit, live, patchOf, without, type Edits } from './changes.ts'
 import type { JsonObject } from './patch.ts'
 
 const settings: JsonObject = {
@@ -47,4 +47,14 @@ test('values are shown in words', () => {
 test('two sizes that read the same are told apart', () => {
   const [change] = changesOf(settings, edit({}, ['caching', 'max_size_bytes'], 10_000_000_001, 10_000_000_000))
   assert.notEqual(change.before, change.after)
+})
+
+test('an edit the server has by now is dropped, the others are kept as they are', () => {
+  let edits: Edits = {}
+  edits = edit(edits, ['websocket_server', 'port'], 40000, 36969)
+  edits = edit(edits, ['caching', 'max_size_bytes'], 25_000_000_000, 10_000_000_000)
+  assert.equal(live(settings, edits), edits)
+  const saved: JsonObject = { ...settings, websocket_server: { enabled: true, port: 40000, later: 'kept' } }
+  assert.deepEqual(Object.keys(live(saved, edits)), ['caching.max_size_bytes'])
+  assert.deepEqual(live({ ...saved, caching: { max_size_bytes: 25_000_000_000 } }, edits), {})
 })

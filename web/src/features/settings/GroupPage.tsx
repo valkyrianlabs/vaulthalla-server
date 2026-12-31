@@ -5,8 +5,8 @@ import Link from 'next/link'
 import { PageHeader } from '@/components/ui/Panel'
 import { EmptyState } from '@/components/ui/State'
 import { MagnifyingGlassIcon } from '@/components/ui/icons'
-import { changesOf, type Change } from '@/features/settings/changes'
-import { useDraft, useHash } from '@/features/settings/draft'
+import type { Change } from '@/features/settings/changes'
+import { useChanges, useHash } from '@/features/settings/draft'
 import { GROUP_ICONS } from '@/features/settings/groupIcons'
 import { groupById, GROUPS, placeOf, sectionsIn, sectionsOf, settingId, type GroupId, type SettingsGroup } from '@/features/settings/groups'
 import type { JsonObject } from '@/features/settings/patch'
@@ -103,11 +103,10 @@ const useTarget = (settings: JsonObject) => {
 }
 
 const Group = ({ group, settings }: { group: SettingsGroup; settings: JsonObject }) => {
-  const { edits } = useDraft()
   const { target, marked } = useTarget(settings)
   const all = sectionsOf(settings)
   const sections = sectionsIn(group, all)
-  const changes = changesOf(settings, edits)
+  const changes = useChanges(settings)
   return (
     <div className="grid gap-5 lg:grid-cols-[14rem_minmax(0,1fr)] lg:gap-8">
       <Rail

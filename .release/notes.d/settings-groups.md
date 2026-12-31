@@ -7,3 +7,5 @@
   was searched for.
 - **Review before saving.** You can change settings in several groups and save them together. "Review changes" lists each
   one with its old and new value, says which need a restart, and has the command to copy.
+- **Unsaved changes wait for you.** Go to another page and come back: they are still there, and the Settings entry in the
+  sidebar shows how many.

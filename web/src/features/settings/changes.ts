@@ -3,7 +3,7 @@
 import { sizeText } from '../../lib/size.ts'
 import { titleCase } from '../../lib/format.ts'
 import { pathKey, settingsOf, valueOf, type Setting } from './groups.ts'
-import { mergePatch, parseDuration, parseInterval, sameJson, setAt, type Json, type JsonObject } from './patch.ts'
+import { getAt, mergePatch, parseDuration, parseInterval, sameJson, setAt, type Json, type JsonObject } from './patch.ts'
 import { LOG_LEVELS, needsRestart, type FieldKind } from './schema.ts'
 
 export const RESTART_COMMAND = 'sudo systemctl restart vaulthalla'
@@ -20,6 +20,12 @@ export const edit = (edits: Edits, path: string[], value: Json, before: Json | u
 // Without the edits that were saved. What was typed since stays.
 export const without = (edits: Edits, saved: Edits): Edits =>
   Object.fromEntries(Object.entries(edits).filter(([key, e]) => saved[key] !== e))
+
+// Without the edits the settings have by now. The same object when there are none.
+export const live = (settings: JsonObject, edits: Edits): Edits => {
+  const left = Object.entries(edits).filter(([, e]) => !sameJson(e.value, getAt(settings, e.path)))
+  return left.length === Object.keys(edits).length ? edits : Object.fromEntries(left)
+}
 
 export const applyEdits = (settings: JsonObject, edits: Edits): JsonObject =>
   Object.values(edits).reduce((doc, e) => setAt(doc, e.path, e.value), settings)

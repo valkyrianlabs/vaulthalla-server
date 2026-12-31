@@ -1,8 +1,9 @@
 'use client'
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
-import { edit, without, type Edits } from '@/features/settings/changes'
-import type { Json } from '@/features/settings/patch'
+import { changesOf, edit, live, without, type Edits } from '@/features/settings/changes'
+import { getEdits, setEdits, useEdits } from '@/features/settings/draftStore'
+import type { Json, JsonObject } from '@/features/settings/patch'
 
 interface Draft {
   edits: Edits
@@ -16,21 +17,14 @@ interface Draft {
 
 const DraftContext = createContext<Draft | null>(null)
 
-// One draft for all of /settings (the route's layout), so going from group to group loses nothing.
+// One draft for all of /settings (the route's layout). The edits are in draftStore, so they are still there after a
+// visit to another page.
 export const SettingsDraft = ({ children }: { children: React.ReactNode }) => {
-  const [edits, setEdits] = useState<Edits>({})
+  const edits = useEdits()
   const [search, setSearch] = useState('')
 
-  const dirty = Object.keys(edits).length > 0
-  useEffect(() => {
-    if (!dirty) return
-    const guard = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', guard)
-    return () => window.removeEventListener('beforeunload', guard)
-  }, [dirty])
-
-  const change = useCallback<Draft['change']>((path, value, before) => setEdits(e => edit(e, path, value, before)), [])
-  const drop = useCallback<Draft['drop']>(saved => setEdits(e => (saved ? without(e, saved) : {})), [])
+  const change = useCallback<Draft['change']>((path, value, before) => setEdits(edit(getEdits(), path, value, before)), [])
+  const drop = useCallback<Draft['drop']>(saved => setEdits(saved ? without(getEdits(), saved) : {}), [])
   const draft = useMemo(() => ({ edits, change, drop, search, setSearch }), [edits, change, drop, search])
   return <DraftContext value={draft}>{children}</DraftContext>
 }
@@ -39,6 +33,17 @@ export const useDraft = () => {
   const draft = useContext(DraftContext)
   if (!draft) throw new Error('useDraft outside of SettingsDraft')
   return draft
+}
+
+// What is changed now. An edit the server has by now (somebody else saved it) is dropped, so nothing waits that cannot
+// be saved or discarded.
+export const useChanges = (settings: JsonObject) => {
+  const { edits } = useDraft()
+  useEffect(() => {
+    const left = live(settings, edits)
+    if (left !== edits) setEdits(left)
+  }, [settings, edits])
+  return changesOf(settings, edits)
 }
 
 const onHash = (notify: () => void) => {

@@ -123,7 +123,7 @@ const Quota = ({ quota, period }: { quota: NonNullable<Overview['quota']>; perio
         <span className="font-medium text-fg">
           {formatBytes(quota.left)} left <span className="font-normal text-fg-muted">of {formatBytes(quota.volume)} {perPeriod(period)}</span>
         </span>
-        <Link href="/settings#sharing" className="text-xs text-accent-text hover:underline">
+        <Link href="/settings/security#sharing" className="text-xs text-accent-text hover:underline">
           Change the quota
         </Link>
       </div>

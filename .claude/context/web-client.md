@@ -105,7 +105,16 @@
   `offered | started | later`. `preselected` is what is set, or the recommendation on a fresh install, so Continue alone
   never changes a server that was in use. The console sends its `origin` for the passkeys question. Tests:
   `setup-guide.spec.ts` (scripted, runs offline); `provision_e2e_user.sh` dismisses the guide for the other specs.
-- **Change something step by step** (`/settings/change`, `features/settings/change`; button on the Settings page, whose panels stay
+- **Settings** (`/settings`, `/settings/<group>`; `features/settings`): `groups.ts` puts every section of `schema.ts` in one
+  of six groups (Network, Security and sharing, Storage, Connections, Monitoring, Advanced; unknown sections land in
+  Advanced). `/settings` is the landing page (search over every setting, one card per group); `/settings/<group>` has a rail
+  and that group's `SectionPanel`s. A field with `advanced: true` is behind the section's "Advanced" disclosure, which opens by
+  itself for a changed or searched setting. The unsaved edits are one draft for all groups in `draftStore.ts` (outside React:
+  they survive a visit to another page, the sidebar's Settings entry counts them, a session reset clears them); `SaveBar` and
+  `ReviewDialog` send them as one merge patch. Anchors: `#<section>` and `#setting-<path>`; `/settings#<section>` from before
+  (health remedies from core, old links) is redirected to its group by `SettingsPage`. Link other pages straight to
+  `/settings/<group>#<section>`. Tests: `groups.test.ts`, `changes.test.ts`, `search.test.ts`, `settings-groups.spec.ts`.
+- **Change something step by step** (`/settings/change`, `features/settings/change`; card on the Settings page, whose panels stay
   complete beside it): topics, settings and the words people type are one list on the server (`core/src/ops/SettingsChangeList.cpp`),
   questions about the whole server are the guide's, those about one vault are built in `core/src/ops/SettingsChange.cpp` and saved
   through the vault's own operations. A new guide question fails `SettingsChange.TheListLeadsToEverythingTheGuideAsks` until it has a

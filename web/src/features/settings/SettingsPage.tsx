@@ -10,8 +10,8 @@ import { Input } from '@/components/ui/Field'
 import { PageHeader } from '@/components/ui/Panel'
 import { ChevronRightIcon, ListIcon, MagnifyingGlassIcon } from '@/components/ui/icons'
 import { useIsSuperAdmin } from '@/features/cost/queries'
-import { changesOf, type Change } from '@/features/settings/changes'
-import { useDraft, useHash } from '@/features/settings/draft'
+import type { Change } from '@/features/settings/changes'
+import { useChanges, useDraft, useHash } from '@/features/settings/draft'
 import { GROUP_ICONS } from '@/features/settings/groupIcons'
 import { GROUPS, placeOf, sectionsIn, sectionsOf, settingId, type SettingsGroup } from '@/features/settings/groups'
 import type { JsonObject } from '@/features/settings/patch'
@@ -85,10 +85,10 @@ const Results = ({ found, text }: { found: Found[]; text: string }) => (
 
 const Landing = ({ settings }: { settings: JsonObject }) => {
   const router = useRouter()
-  const { edits, search, setSearch } = useDraft()
+  const { search, setSearch } = useDraft()
   const index = useMemo(() => searchIndex(settings), [settings])
   const found = useMemo(() => searchSettings(index, search), [index, search])
-  const changes = changesOf(settings, edits)
+  const changes = useChanges(settings)
 
   // Everything was on this page once, and anchors to it (/settings#pricing) are in health remedies and other pages.
   const place = placeOf(useHash(), settings)
