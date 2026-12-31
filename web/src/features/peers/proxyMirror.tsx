@@ -30,7 +30,7 @@ export const useOwnAddresses = () => useWs('share.through.options', {}, { staleT
 const NoAddress = () => (
   <>
     This server has no public address yet.{' '}
-    <Link href="/settings#sharing" className="text-accent-text hover:underline">
+    <Link href="/settings/network#public_addresses" className="text-accent-text hover:underline">
       Add one first
     </Link>
   </>

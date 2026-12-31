@@ -20,7 +20,7 @@ export const setAt = (root: JsonObject, path: string[], value: Json): JsonObject
   return { ...root, [head]: rest.length ? setAt(isObject(child) ? child : {}, rest, value) : value }
 }
 
-const same = (a: Json | undefined, b: Json | undefined) => JSON.stringify(a) === JSON.stringify(b)
+export const sameJson = (a: Json | undefined, b: Json | undefined) => JSON.stringify(a) === JSON.stringify(b)
 
 // RFC 7386 merge patch from `before` to `after`: only changed leaves, arrays replaced whole. Core merges it onto
 // the live config, so untouched sections are never sent (and never clobbered).
@@ -32,7 +32,7 @@ export const mergePatch = (before: JsonObject, after: JsonObject): JsonObject =>
     if (isObject(a) && isObject(b)) {
       const sub = mergePatch(a, b)
       if (Object.keys(sub).length) patch[key] = sub
-    } else if (!same(a, b)) {
+    } else if (!sameJson(a, b)) {
       patch[key] = b
     }
   }

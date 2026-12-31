@@ -14,6 +14,11 @@ namespace vh::stats::model {
 inline constexpr std::uint64_t kDbOldestTransactionWarningSeconds = 3600;
 inline constexpr std::uint64_t kDbOldestTransactionCriticalSeconds = 86400;
 
+// The cache hit ratio covers the last hour, and nothing is said about it below this many blocks asked for (80 MB).
+inline constexpr std::uint64_t kDbCacheHitWindowSeconds = 3600;
+inline constexpr std::uint64_t kDbCacheHitMinBlocks = 10000;
+inline constexpr std::uint64_t kDbDayWindowSeconds = 86400;
+
 struct DbTableStats {
     std::string tableName;
     std::uint64_t totalBytes = 0;
@@ -36,17 +41,38 @@ struct DbStats {
     std::uint64_t connectionsTotal = 0;
     std::optional<std::uint64_t> connectionsMax;
 
+    // Over the last kDbCacheHitWindowSeconds; unset below kDbCacheHitMinBlocks. Shown, never judged: how well PostgreSQL
+    // caches depends on whatever else it serves, and is not Vaulthalla's to answer for.
     std::optional<double> cacheHitRatio;
     bool pgStatStatementsEnabled = false;
     std::optional<std::uint64_t> slowQueryCount;
+    // PostgreSQL's own counters, since its statistics were last reset: they only grow, so they say nothing about now.
     std::uint64_t deadlocks = 0;
     std::uint64_t tempBytes = 0;
+    std::uint64_t blocksHit = 0;    // kept in the stored snapshots (SnapshotService), not in to_json
+    std::uint64_t blocksRead = 0;
+    // What they grew by in the last kDbDayWindowSeconds, or since the first sample when that is more recent; unset
+    // without an earlier sample.
+    std::optional<std::uint64_t> deadlocks24h;
+    std::optional<std::uint64_t> tempBytes24h;
     // nullopt while connected means no other transaction is open; when disconnected it means not measured.
     std::optional<std::uint64_t> oldestTransactionAgeSeconds;
 
     std::vector<DbTableStats> largestTables;
     std::uint64_t checkedAt = 0;
 };
+
+// One thing wrong with the database: the one rule behind its status, its findings and the tone of the metric.
+struct DbConcern {
+    std::string metricKey;   // the database card's metric
+    std::string severity;    // "error" or "warning"
+    std::string message;     // a whole sentence
+};
+
+// None while disconnected: that is a finding of its own.
+[[nodiscard]] std::vector<DbConcern> dbConcerns(const DbStats& stats);
+// "critical", "warning" or "healthy".
+[[nodiscard]] std::string dbStatus(const DbStats& stats);
 
 void to_json(nlohmann::json& j, const DbTableStats& table);
 void to_json(nlohmann::json& j, const DbStats& stats);

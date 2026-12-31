@@ -21,7 +21,7 @@ void checkHealthModels(Checker& c) {
     c.check(json(open), "HealthRemedy", "a place to open");
     c.check(json(command), "HealthRemedy", "a command to run");
 
-    const health::Mark silenced{.cls = "system.operations.active_work",
+    const health::Mark silenced{.cls = "system.retention.warning",
                                 .subject = "",
                                 .state = "silenced",
                                 .severity = "warning",
@@ -29,7 +29,7 @@ void checkHealthModels(Checker& c) {
                                 .setByName = "admin",
                                 .setAt = 1795700000,
                                 .expiresAt = 1795786400,
-                                .note = "Uploads all night."};
+                                .note = "Cleanup runs on Sunday."};
     const health::Mark acknowledged{.cls = "system.fuse.error_rate_high",
                                     .subject = "",
                                     .state = "acknowledged",

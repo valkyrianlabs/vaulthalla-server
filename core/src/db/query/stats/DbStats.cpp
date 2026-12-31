@@ -1,16 +1,20 @@
 #include "db/query/stats/DbStats.hpp"
 
 #include "db/Transactions.hpp"
+#include "log/Registry.hpp"
+#include "stats/model/DbCounterHistory.hpp"
 #include "stats/model/DbStats.hpp"
 
 #include <chrono>
 #include <exception>
+#include <mutex>
 #include <pqxx/pqxx>
 
 namespace vh::db::query::stats {
 
 namespace {
 
+using vh::stats::model::DbCounterSample;
 using vh::stats::model::DbTableStats;
 
 std::uint64_t unixTimestamp() {
@@ -32,12 +36,6 @@ std::optional<std::uint64_t> optionalUInt64(pqxx::row_ref row, const char* colum
     return static_cast<std::uint64_t>(value);
 }
 
-std::optional<double> optionalDouble(pqxx::row_ref row, const char* column) {
-    const auto field = row[column];
-    if (field.is_null()) return std::nullopt;
-    return field.as<double>();
-}
-
 std::optional<std::string> optionalString(pqxx::row_ref row, const char* column) {
     const auto field = row[column];
     if (field.is_null()) return std::nullopt;
@@ -51,7 +49,8 @@ void applySummary(vh::stats::model::DbStats& stats, const pqxx::result& res) {
     stats.databaseName = optionalString(row, "database_name");
     stats.dbSizeBytes = asUInt64(row, "db_size_bytes");
     stats.connectionsMax = optionalUInt64(row, "connections_max");
-    stats.cacheHitRatio = optionalDouble(row, "cache_hit_ratio");
+    stats.blocksHit = asUInt64(row, "blks_hit");
+    stats.blocksRead = asUInt64(row, "blks_read");
     stats.deadlocks = asUInt64(row, "deadlocks");
     stats.tempBytes = asUInt64(row, "temp_bytes");
     stats.oldestTransactionAgeSeconds = optionalUInt64(row, "oldest_transaction_age_seconds");
@@ -83,23 +82,56 @@ std::vector<DbTableStats> tablesFromResult(const pqxx::result& res) {
     return tables;
 }
 
-std::string classify(const vh::stats::model::DbStats& stats) {
-    if (!stats.connected) return "critical";
+// One history for the process: the console, the health notifier and SnapshotService all read through here.
+struct CounterHistory {
+    std::mutex mutex;
+    bool seeded = false;
+    vh::stats::model::DbCounterHistory samples;
+};
 
-    if (stats.connectionsMax && *stats.connectionsMax > 0) {
-        const auto ratio = static_cast<double>(stats.connectionsTotal) / static_cast<double>(*stats.connectionsMax);
-        if (ratio >= 0.95) return "critical";
-        if (ratio >= 0.80) return "warning";
+CounterHistory& counterHistory() {
+    static CounterHistory held;
+    return held;
+}
+
+std::vector<DbCounterSample> storedCounters() {
+    return Transactions::exec("DbStats::storedCounters", [](pqxx::work& txn) {
+        std::vector<DbCounterSample> out;
+        for (const auto& row : txn.exec(pqxx::prepped{"db_stats.counter_history"}))
+            out.push_back({.at = asUInt64(row, "sampled_at"),
+                           .deadlocks = asUInt64(row, "deadlocks"),
+                           .tempBytes = asUInt64(row, "temp_bytes"),
+                           .hasBlocks = !row["blks_hit"].is_null() && !row["blks_read"].is_null(),
+                           .blocksHit = asUInt64(row, "blks_hit"),
+                           .blocksRead = asUInt64(row, "blks_read")});
+        return out;
+    });
+}
+
+// Fills in what only the counters' past can say.
+void applyHistory(vh::stats::model::DbStats& stats, const DbCounterSample& now) {
+    auto& history = counterHistory();
+    std::scoped_lock lock(history.mutex);
+    if (!history.seeded) {
+        try {
+            history.samples.seed(storedCounters());
+            history.seeded = true;
+        } catch (const std::exception& e) {
+            log::Registry::db()->warn("[DbStats] stored counters not read, windows start now: {}", e.what());
+        }
     }
 
-    using vh::stats::model::kDbOldestTransactionCriticalSeconds;
-    using vh::stats::model::kDbOldestTransactionWarningSeconds;
-    if (stats.oldestTransactionAgeSeconds && *stats.oldestTransactionAgeSeconds >= kDbOldestTransactionCriticalSeconds) return "critical";
-    if (stats.deadlocks > 0) return "warning";
-    if (stats.oldestTransactionAgeSeconds && *stats.oldestTransactionAgeSeconds >= kDbOldestTransactionWarningSeconds) return "warning";
-    if (stats.cacheHitRatio && *stats.cacheHitRatio > 0.0 && *stats.cacheHitRatio < 0.80) return "warning";
-
-    return "healthy";
+    using vh::stats::model::kDbCacheHitMinBlocks;
+    if (const auto day = history.samples.increase(now, vh::stats::model::kDbDayWindowSeconds, false)) {
+        stats.deadlocks24h = day->deadlocks;
+        stats.tempBytes24h = day->tempBytes;
+    }
+    if (const auto hour = history.samples.increase(now, vh::stats::model::kDbCacheHitWindowSeconds, true)) {
+        const auto asked = hour->blocksHit + hour->blocksRead;
+        if (asked >= kDbCacheHitMinBlocks)
+            stats.cacheHitRatio = static_cast<double>(hour->blocksHit) / static_cast<double>(asked);
+    }
+    history.samples.observe(now);
 }
 
 std::optional<std::uint64_t> slowQueryCount() {
@@ -125,17 +157,22 @@ std::optional<std::uint64_t> slowQueryCount() {
 std::shared_ptr<vh::stats::model::DbStats> DbStats::snapshot() {
     auto stats = std::make_shared<vh::stats::model::DbStats>();
     stats->checkedAt = unixTimestamp();
+    std::uint64_t sampledAt = 0;
 
     try {
         Transactions::exec("DbStats::snapshot", [&](pqxx::work& txn) {
             stats->connected = true;
-            applySummary(*stats, txn.exec(pqxx::prepped{"db_stats.summary"}));
+            const auto summary = txn.exec(pqxx::prepped{"db_stats.summary"});
+            applySummary(*stats, summary);
+            sampledAt = asUInt64(summary.one_row_ref(), "sampled_at");
             applyConnections(*stats, txn.exec(pqxx::prepped{"db_stats.connections"}));
             const auto extension = txn.exec(pqxx::prepped{"db_stats.pg_stat_statements_enabled"});
             stats->pgStatStatementsEnabled = !extension.empty() && extension.one_row_ref()["enabled"].as<bool>(false);
             stats->largestTables = tablesFromResult(txn.exec(pqxx::prepped{"db_stats.largest_tables"}));
         });
 
+        applyHistory(*stats, {.at = sampledAt, .deadlocks = stats->deadlocks, .tempBytes = stats->tempBytes,
+                              .blocksHit = stats->blocksHit, .blocksRead = stats->blocksRead});
         if (stats->pgStatStatementsEnabled) stats->slowQueryCount = slowQueryCount();
     } catch (const std::exception& e) {
         stats->connected = false;
@@ -144,8 +181,15 @@ std::shared_ptr<vh::stats::model::DbStats> DbStats::snapshot() {
         return stats;
     }
 
-    stats->status = classify(*stats);
+    stats->status = vh::stats::model::dbStatus(*stats);
     return stats;
+}
+
+void DbStats::forgetHistoryForTesting() {
+    auto& history = counterHistory();
+    std::scoped_lock lock(history.mutex);
+    history.seeded = false;
+    history.samples = {};
 }
 
 }

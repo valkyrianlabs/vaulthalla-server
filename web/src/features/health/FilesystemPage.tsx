@@ -70,7 +70,7 @@ const FuseBody = ({ stats }: { stats: Raw }) => {
     <div className="space-y-6">
       <StatGrid className="xl:grid-cols-6">
         <StatTile label="Operations" value={int(stats.total_ops)} hint={num(stats.total_successes) !== null ? `${formatInt(stats.total_successes)} succeeded` : undefined} />
-        <StatTile label="Alertable errors" value={percent(stats.alertable_error_rate, 2)} hint={int(stats.alertable_errors) ? `${int(stats.alertable_errors)} calls` : undefined} />
+        <StatTile label="Alertable errors" value={percent(stats.alertable_error_rate_60m, 2)} hint={num(stats.alertable_error_rate_60m) === null ? 'too few operations in the last hour' : `${formatInt(stats.alertable_errors_60m)} calls, last hour`} />
         <StatTile label="All errors" value={percent(stats.error_rate, 2)} hint={int(stats.total_errors) ? `${int(stats.total_errors)} calls, ${int(stats.expected_errors)} expected` : undefined} />
         <StatTile label="Open handles" value={int(stats.open_handles_current)} hint={int(stats.open_handles_peak) ? `peak ${int(stats.open_handles_peak)}` : undefined} />
         <StatTile label="Read" value={bytes(stats.read_bytes)} />
