@@ -191,8 +191,10 @@ deps = [
     dependency('boost', modules: ['filesystem'], required: true),
     pqxx_dep,
     # apt.valkyrianlabs.com's Chromium-tracking build (<milestone>.<branch>.<n>). The retired 2025.06.29 fork snapshot sorts
-    # higher, so the upper bound is what keeps a stale host from building against (and depending on) it.
-    dependency('pdfium', version: ['>=155.8059', '<1000'], required: true),
+    # higher, so the upper bound is what keeps a stale host from building against (and depending on) it. PDFium 156 ends the
+    # process on an image with a Pattern color space; 159.8152 is the macOS pin (tools/macos/fetch-pdfium.sh), Linux has a
+    # later build of the same milestone (debian/control).
+    dependency('pdfium', version: ['>=159.8152', '<1000'], required: true),
     dependency('libmagic', required: true),
     dependency('yaml-cpp', required: true),
     dependency('libjpeg', required: true),

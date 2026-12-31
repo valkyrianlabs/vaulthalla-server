@@ -9,16 +9,16 @@
 #   <prefix>/lib/libpdfium.dylib          install name = its absolute path, so a Meson-built binary finds it
 #   <prefix>/include/pdfium/...           fpdfview.h, cpp/fpdf_scopers.h, ...
 #   <prefix>/lib/pkgconfig/pdfium.pc      Version <milestone>.<branch>.<patch> like the Linux SDK (core/meson.build
-#                                         requires pdfium >=155.8059,<1000)
+#                                         requires pdfium >=159.8152,<1000)
 # Idempotent: a matching install (same tag and checksum) is left alone. Bash 3.2 compatible (macOS /bin/bash).
 set -euo pipefail
 
 # Pin. To bump: pick a chromium/<branch> tag (gh release list -R bblanchon/pdfium-binaries), take the asset digest
 # (gh release view chromium/<branch> -R bblanchon/pdfium-binaries --json assets), update all four values.
-PDFIUM_TAG="chromium/8066"
-PDFIUM_CHROMIUM_VERSION="156.0.8066.0"
+PDFIUM_TAG="chromium/8152"
+PDFIUM_CHROMIUM_VERSION="159.0.8152.0"
 PDFIUM_ASSET="pdfium-mac-arm64.tgz"
-PDFIUM_SHA256="336219e80580b93c6523f44db7dc1de59cc497b13a7390ddac84223f68ca162b"
+PDFIUM_SHA256="30b0c3f55448840f0947b54bedbe35185bbaccbadd35b8cd960270d6fa6caf80"
 
 die() { printf 'fetch-pdfium: error: %s\n' "$*" >&2; exit 1; }
 log() { printf 'fetch-pdfium: %s\n' "$*"; }
