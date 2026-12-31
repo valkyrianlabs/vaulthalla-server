@@ -7,11 +7,10 @@ import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Badge } from '@/components/ui/Badge'
 import { DefinitionList } from '@/components/ui/Panel'
 import { StatGrid, StatTile } from '@/components/ui/Stat'
-import { formatDuration, formatInt, titleCase } from '@/lib/format'
+import { formatDuration, formatInt } from '@/lib/format'
 import { detailPoll, useHealthCards } from '@/features/health/hooks'
-import { Fact, HealthSection, SubHeading } from '@/features/health/components'
+import { Fact, HealthSection, Status, SubHeading } from '@/features/health/components'
 import { Donut } from '@/features/health/charts'
-import { statusTone } from '@/features/health/model'
 import { bool, int, num, obj, pair, seconds, type Raw } from '@/features/health/read'
 
 const CARDS = ['system.health', 'system.threadpools', 'system.connections']
@@ -152,7 +151,7 @@ const SystemHealthBody = ({ stats }: { stats: Raw }) => {
           <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
             <DefinitionList
               items={[
-                ['Configured', <Fact key="c" value={bool(gateway.configured)} yes="Yes" no="No" />],
+                ['Configured', <Fact key="c" value={bool(gateway.configured)} yes="Yes" no="No" neutral />],
                 ['Running', <Fact key="r" value={bool(gateway.running)} yes="Running" no="Stopped" />],
                 ['Ready', <Fact key="y" value={bool(gateway.ready)} />],
                 ['Listening on', typeof gateway.host === 'string' && num(gateway.port) !== null ? <span className="font-mono text-xs tabular">{`${gateway.host}:${gateway.port}`}</span> : <span className="text-fg-faint">not available</span>],
@@ -183,7 +182,7 @@ interface Pool {
 
 const poolColumns: Column<Pool>[] = [
   { key: 'name', header: 'Pool', cell: p => <span className="font-medium text-fg">{p.name}</span>, sortValue: p => p.name },
-  { key: 'status', header: 'Status', cell: p => <Badge tone={statusTone(p.status)} dot>{p.stopped ? 'Stopped' : titleCase(p.status || 'unknown')}</Badge> },
+  { key: 'status', header: 'Status', cell: p => p.stopped ? <Badge tone="danger">Stopped</Badge> : <Status value={p.status} /> },
   { key: 'workers', header: 'Workers', cell: p => <span className="tabular">{formatInt(p.worker_count)}</span>, sortValue: p => p.worker_count, className: 'text-right', headerClassName: 'text-right', hideBelow: 'sm' },
   { key: 'busy', header: 'Busy', cell: p => <span className="tabular">{formatInt(p.busy_worker_count)}</span>, sortValue: p => p.busy_worker_count, className: 'text-right', headerClassName: 'text-right', hideBelow: 'sm' },
   { key: 'idle', header: 'Idle', cell: p => <span className="tabular">{formatInt(p.idle_worker_count)}</span>, className: 'text-right', headerClassName: 'text-right', hideBelow: 'md' },

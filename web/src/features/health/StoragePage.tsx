@@ -4,14 +4,13 @@ import React, { useState } from 'react'
 import Link from 'next/link'
 import dynamic from 'next/dynamic'
 import { useWs } from '@/lib/query'
-import { Badge } from '@/components/ui/Badge'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { StatGrid, StatTile } from '@/components/ui/Stat'
-import { formatBytes, formatInt, titleCase } from '@/lib/format'
+import { formatBytes, formatInt } from '@/lib/format'
 import { detailPoll, useHealthCards } from '@/features/health/hooks'
-import { Fact, HealthSection, SubHeading } from '@/features/health/components'
+import { Fact, HealthSection, Status, SubHeading } from '@/features/health/components'
 import { BarList } from '@/features/health/charts'
-import { statusTone } from '@/features/health/model'
 import { keepText } from '@/models/trash'
 import { Panel } from '@/components/ui/Panel'
 import { hostsOpaqueVaults } from '@/features/vaults/opaque/model'
@@ -39,13 +38,9 @@ const vaultColumns: Column<Raw>[] = [
   {
     key: 'status',
     header: 'Status',
-    cell: v => (
-      <Badge tone={statusTone(text(v.backend_status))} dot>
-        {titleCase(text(v.backend_status) ?? 'unknown')}
-      </Badge>
-    ),
+    cell: v => <Status value={text(v.backend_status)} />,
   },
-  { key: 'active', header: 'Active', cell: v => <Fact value={bool(v.active)} yes="Active" no="Inactive" />, hideBelow: 'md' },
+  { key: 'active', header: 'Active', cell: v => <Fact value={bool(v.active)} yes="Active" no="Inactive" neutral />, hideBelow: 'md' },
   { key: 'size', header: 'Stored', cell: v => <span className="tabular">{bytes(v.vault_size_bytes) ?? muted('—')}</span>, sortValue: v => num(v.vault_size_bytes), ...right },
   {
     key: 'quota',
@@ -60,7 +55,7 @@ const vaultColumns: Column<Raw>[] = [
     cell: v => (
       <span className="tabular" title={bool(v.min_free_space_ok) === false ? 'Below the minimum free space' : undefined}>
         {bytes(v.free_space_bytes) ?? muted('—')}
-        {bool(v.min_free_space_ok) === false ? <span className="ml-1 text-warn">below minimum</span> : null}
+        {bool(v.min_free_space_ok) === false ? <span className="ml-1.5 inline-flex items-center gap-1 whitespace-nowrap text-warn"><StatusIcon tone="warn" />below minimum</span> : null}
       </span>
     ),
     sortValue: v => num(v.free_space_bytes),
@@ -75,7 +70,7 @@ const vaultColumns: Column<Raw>[] = [
   {
     key: 'enc',
     header: 'Upstream encryption',
-    cell: v => (text(v.type) === 's3' ? <Fact value={bool(v.upstream_encryption_enabled)} yes="On" no="Off" /> : muted('—')),
+    cell: v => (text(v.type) === 's3' ? <Fact value={bool(v.upstream_encryption_enabled)} yes="On" no="Off" neutral /> : muted('—')),
     hideBelow: 'lg',
   },
 ]

@@ -3,6 +3,7 @@
 // The server owns severity and state; nothing here invents either. Pure: see model.test.ts.
 import type { WsModels } from '@/util/generated/wsContract'
 import { formatDateTime, formatRelative } from '../../../lib/format.ts'
+import type { Overview } from '../model.ts'
 import { FINDINGS_COPY as C, SILENCE_LABELS } from './copy.ts'
 
 export type HealthFindings = WsModels['HealthFindings']
@@ -48,6 +49,40 @@ export interface Controls {
   silence: boolean
   turnBackOn: boolean
   remedies: (Remedy & { href: string })[]
+}
+
+// The findings a server without health.findings.list (or one that refuses it) still tells with the overview: no state and no
+// controls.
+export const findingsOf = (overview: Overview): HealthFindings => {
+  const findings = overview.attention.map(
+    (i): Finding => ({
+      class: i.code,
+      subject: '',
+      card_id: i.cardId ?? '',
+      severity: i.severity === 'error' ? 'error' : 'warning',
+      title: i.title ?? '',
+      class_title: i.title ?? i.code,
+      message: i.message,
+      href: i.href,
+      metric_key: i.metricKey,
+      notifies: true,
+      state: 'active',
+      mark: null,
+      remedies: [],
+    }),
+  )
+  const errors = findings.filter(f => f.severity === 'error').length
+  return {
+    overall_status: overview.overallStatus,
+    error_count: errors,
+    warning_count: findings.length - errors,
+    unattended_error_count: errors,
+    unattended_warning_count: findings.length - errors,
+    checked_at: typeof overview.checkedAt === 'number' ? overview.checkedAt : 0,
+    findings,
+    silences: [],
+    can_manage: false,
+  }
 }
 
 // Which controls apply (§3, §4, §11). Without admin.stats.manage (`can_manage`) there are none. Acknowledging is only
@@ -156,8 +191,8 @@ const statusText = (status: unknown) =>
 // The top bar badge (§3, §11): what needs a person, from the unattended counts. Findings everyone has acknowledged or
 // silenced leave the badge quiet but never green; a status the server could not determine stays unknown. A server
 // that sends no unattended counts is read by its true counts.
-export const badgeFor = (raw: Record<string, unknown> | undefined, stale: boolean): { tone: BadgeTone; label: string; title: string; alert: boolean } => {
-  if (stale || !raw) return { tone: 'unknown', label: C.badgeUnknown, title: C.badgeStale, alert: false }
+export const badgeFor = (raw: Record<string, unknown> | undefined, stale: boolean): { tone: BadgeTone; label: string; title: string } => {
+  if (stale || !raw) return { tone: 'unknown', label: C.badgeUnknown, title: C.badgeStale }
   const status = raw.overall_status
   const errors = count(raw.error_count)
   const warnings = count(raw.warning_count)
@@ -165,10 +200,10 @@ export const badgeFor = (raw: Record<string, unknown> | undefined, stale: boolea
   const openWarnings = count(raw.unattended_warning_count) ?? warnings
   if (openErrors || openWarnings) {
     const label = countText(openErrors, openWarnings)
-    return { tone: openErrors ? 'danger' : 'warn', label, title: C.badgeTitle(label), alert: Boolean(openErrors) }
+    return { tone: openErrors ? 'danger' : 'warn', label, title: C.badgeTitle(label) }
   }
-  if (errors || warnings) return { tone: 'info', label: C.badgeAllSeen, title: C.badgeAllSeenTitle(countText(errors, warnings)), alert: false }
-  const tone: BadgeTone = status === 'healthy' ? 'ok' : status === 'info' ? 'info' : status === 'warning' ? 'warn' : status === 'error' ? 'danger' : 'unknown'
+  if (errors || warnings) return { tone: 'info', label: C.badgeAllSeen, title: C.badgeAllSeenTitle(countText(errors, warnings)) }
+  const tone: BadgeTone = status === 'healthy' || status === 'info' ? 'ok' : status === 'warning' ? 'warn' : status === 'error' ? 'danger' : 'unknown'
   const label = statusText(status)
-  return { tone, label, title: C.badgeTitle(label), alert: status === 'error' }
+  return { tone, label, title: C.badgeTitle(label) }
 }

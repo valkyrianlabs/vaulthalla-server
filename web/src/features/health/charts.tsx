@@ -1,19 +1,19 @@
 'use client'
 
 // Small SVG charts for the health pages. No chart library: a time-series line/area chart with a crosshair tooltip,
-// a donut and a horizontal bar list. Series colors are decorative (accent → violet → pink, in that fixed order)
-// and never status colors.
+// a donut and a horizontal bar list. Series colors are the series tokens, in their fixed order, and never status colors.
 
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { cn } from '@/util/cn'
 import { toneClasses, type Tone } from '@/lib/tone'
-import { formatBytes, formatCompact, formatDateTime, formatDuration, formatPercent, formatTime } from '@/lib/format'
+import { formatBytes, formatCompact, formatDateTime, formatDuration, formatPercent } from '@/lib/format'
+import { sparkRuns } from '@/components/ui/sparklineShape'
 import type { SeriesPoint } from '@/features/health/model'
 
-export const SERIES_COLORS = ['text-accent', 'text-violet', 'text-pink'] as const
-const SERIES_DOTS = ['bg-accent', 'bg-violet', 'bg-pink'] as const
-const STACK_DOTS = ['bg-accent', 'bg-violet', 'bg-pink', 'bg-fg-subtle'] as const
-const STACK_TEXT = ['text-accent', 'text-violet', 'text-pink', 'text-fg-subtle'] as const
+const SERIES_COLORS = ['text-series-1', 'text-series-2', 'text-series-3'] as const
+const SERIES_DOTS = ['bg-series-1', 'bg-series-2', 'bg-series-3'] as const
+const STACK_DOTS = [...SERIES_DOTS, 'bg-fg-subtle'] as const
+const STACK_TEXT = [...SERIES_COLORS, 'text-fg-subtle'] as const
 
 export const formatUnit = (value: number | null | undefined, unit: string | null | undefined): string => {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
@@ -77,8 +77,18 @@ export interface ChartSeries {
   points: SeriesPoint[]
 }
 
-// Line chart over time; one area-filled series or up to three lines (more are cut, never recolored). Hover or
-// focus shows a crosshair with every series' value at the nearest sample.
+const TICK = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
+
+// A limit the server compared the series with: it is always drawn inside the chart, with its words.
+export interface ChartLimit {
+  value: number
+  label: string
+  tone: 'warn' | 'danger'
+}
+
+// Line chart over time; one area-filled series or up to three lines (more are cut, never recolored). A gap in the samples
+// stays open. Hover or focus shows a crosshair with every series' value at the nearest sample. `draw`: the lines draw
+// themselves once, when the chart appears. `mark`: a moment to point out, such as when a finding opened.
 export const TimeSeriesChart = ({
   series,
   unit,
@@ -86,6 +96,9 @@ export const TimeSeriesChart = ({
   compact = false,
   className,
   label,
+  limit,
+  mark,
+  draw = false,
 }: {
   series: ChartSeries[]
   unit: string
@@ -93,20 +106,25 @@ export const TimeSeriesChart = ({
   compact?: boolean
   className?: string
   label: string
+  limit?: ChartLimit
+  mark?: { t: number; label: string }
+  draw?: boolean
 }) => {
   const [ref, width] = useWidth<HTMLDivElement>()
   const clipId = useId()
   const [hover, setHover] = useState<number | null>(null)
   const shown = useMemo(() => series.filter(s => s.points.length > 0).slice(0, SERIES_COLORS.length), [series])
 
+  const limitAt = limit?.value
   const geometry = useMemo(() => {
     const all = shown.flatMap(s => s.points)
     if (all.length < 2 || width <= 0) return null
     const pad = compact ? { l: 2, r: 2, t: 4, b: 2 } : { l: 52, r: 8, t: 8, b: 22 }
     const t0 = Math.min(...all.map(p => p.t))
     const t1 = Math.max(...all.map(p => p.t))
-    const vmin = Math.min(0, ...all.map(p => p.v))
-    const vmax = niceMax(Math.max(...all.map(p => p.v)), unit)
+    const values = [...all.map(p => p.v), ...(limitAt === undefined ? [] : [limitAt])]
+    const vmin = Math.min(0, ...values)
+    const vmax = niceMax(Math.max(...values), unit)
     const w = Math.max(1, width - pad.l - pad.r)
     const h = Math.max(1, height - pad.t - pad.b)
     const x = (t: number) => pad.l + (t1 === t0 ? w / 2 : ((t - t0) / (t1 - t0)) * w)
@@ -114,7 +132,7 @@ export const TimeSeriesChart = ({
     // Union of sample times, for the crosshair.
     const times = [...new Set(all.map(p => p.t))].sort((a, b) => a - b)
     return { pad, t0, t1, vmin, vmax, w, h, x, y, times }
-  }, [shown, width, height, unit, compact])
+  }, [shown, width, height, unit, compact, limitAt])
 
   const onMove = useCallback(
     (event: React.PointerEvent<SVGSVGElement>) => {
@@ -197,30 +215,87 @@ export const TimeSeriesChart = ({
                   textAnchor={i === 0 ? 'start' : 'end'}
                   fill="currentColor"
                   className="tabular">
-                  {geometry.t1 - geometry.t0 > 86_400 ? formatDateTime(t) : formatTime(t)}
+                  {geometry.t1 - geometry.t0 > 86_400 ? formatDateTime(t) : TICK.format(t * 1000)}
                 </text>
               ))}
             </g>
           ) : null}
           <g clipPath={`url(#${clipId})`}>
             {shown.map((s, i) => {
-              const pts = s.points.map(p => [geometry.x(p.t), geometry.y(p.v)] as const)
-              const line = pts.map(([x, y], j) => `${j ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
               const base = geometry.y(Math.max(0, geometry.vmin))
-              const area =
-                pts.length > 1 ? `${line} L${pts[pts.length - 1][0].toFixed(1)},${base} L${pts[0][0].toFixed(1)},${base} Z` : ''
+              const runs = sparkRuns(s.points.map(p => ({ at: p.t, value: p.v }))).map(run => run.map(p => [geometry.x(p.at), geometry.y(p.value)] as const))
               return (
                 <g key={s.key} className={SERIES_COLORS[i]}>
-                  {shown.length === 1 && area ? <path d={area} fill="currentColor" opacity={0.1} /> : null}
-                  {pts.length > 1 ? (
-                    <path d={line} fill="none" stroke="currentColor" strokeWidth={compact ? 1.5 : 2} strokeLinejoin="round" strokeLinecap="round" />
-                  ) : (
-                    <circle cx={pts[0][0]} cy={pts[0][1]} r={3} fill="currentColor" />
-                  )}
+                  {runs.map((pts, j) => {
+                    if (pts.length < 2) return <circle key={j} cx={pts[0][0]} cy={pts[0][1]} r={2} fill="currentColor" />
+                    const line = pts.map(([x, y], k) => `${k ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
+                    return (
+                      <g key={j}>
+                        {shown.length === 1 ? (
+                          <path
+                            d={`${line} L${pts[pts.length - 1][0].toFixed(1)},${base} L${pts[0][0].toFixed(1)},${base} Z`}
+                            fill="currentColor"
+                            opacity={0.1}
+                            className={draw ? 'animate-fade-in' : undefined}
+                          />
+                        ) : null}
+                        <path
+                          d={line}
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth={compact ? 1.5 : 2}
+                          strokeLinejoin="round"
+                          strokeLinecap="round"
+                          {...(draw ? { pathLength: 1, strokeDasharray: 1, className: 'animate-draw' } : {})}
+                        />
+                      </g>
+                    )
+                  })}
                 </g>
               )
             })}
           </g>
+          {limit ? (
+            <g className={limit.tone === 'danger' ? 'text-danger' : 'text-warn'} fontSize={11}>
+              <line
+                x1={geometry.pad.l}
+                x2={geometry.pad.l + geometry.w}
+                y1={geometry.y(limit.value)}
+                y2={geometry.y(limit.value)}
+                stroke="currentColor"
+                strokeOpacity={0.8}
+                strokeDasharray="5 4"
+              />
+              <text
+                x={geometry.pad.l + 4}
+                y={geometry.y(limit.value) + (geometry.y(limit.value) < geometry.pad.t + 14 ? 13 : -5)}
+                fill="currentColor"
+                className="chart-label">
+                {limit.label}
+              </text>
+            </g>
+          ) : null}
+          {mark && mark.t > geometry.t0 && mark.t < geometry.t1 ? (
+            <g className="text-fg-muted" fontSize={11}>
+              <line
+                x1={geometry.x(mark.t)}
+                x2={geometry.x(mark.t)}
+                y1={geometry.pad.t}
+                y2={geometry.pad.t + geometry.h}
+                stroke="currentColor"
+                strokeOpacity={0.6}
+                strokeDasharray="2 3"
+              />
+              <text
+                x={geometry.x(mark.t) + (geometry.x(mark.t) > width / 2 ? -5 : 5)}
+                y={geometry.pad.t + 10}
+                textAnchor={geometry.x(mark.t) > width / 2 ? 'end' : 'start'}
+                fill="currentColor"
+                className="chart-label">
+                {mark.label}
+              </text>
+            </g>
+          ) : null}
           {hoverT !== null ? (
             <g>
               <line
@@ -367,49 +442,6 @@ export const Donut = ({
             <span className="text-fg-muted">{d.label}</span>
             <span className="ml-auto pl-3 font-medium text-fg tabular">
               {typeof d.value === 'number' ? format(d.value) : <span className="font-normal text-fg-faint">not available</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
-    </div>
-  )
-}
-
-export interface StackDatum {
-  key: string
-  label: string
-  value: number | null
-}
-
-// Parts of a count (session mix, backend types) in one bar with a valued legend. Unknown parts are listed as
-// "not available"; an all-zero total draws an empty track, never a "clear" color.
-export const StackBar = ({ data, className }: { data: StackDatum[]; className?: string }) => {
-  const total = data.reduce((sum, d) => sum + (typeof d.value === 'number' && d.value > 0 ? d.value : 0), 0)
-  return (
-    <div className={className}>
-      <div
-        className="flex h-2 w-full gap-0.5 overflow-hidden rounded-full bg-surface-3"
-        role="img"
-        aria-label={data.map(d => `${d.label} ${d.value ?? 'not available'}`).join(', ')}>
-        {total > 0
-          ? data.map((d, i) =>
-              typeof d.value === 'number' && d.value > 0 ? (
-                <div
-                  key={d.key}
-                  className={cn('h-full first:rounded-l-full last:rounded-r-full', STACK_DOTS[i % STACK_DOTS.length])}
-                  style={{ width: `${(d.value / total) * 100}%` }}
-                />
-              ) : null,
-            )
-          : null}
-      </div>
-      <ul className="mt-2 flex flex-wrap gap-x-3.5 gap-y-1 text-xs">
-        {data.map((d, i) => (
-          <li key={d.key} className="inline-flex items-center gap-1.5 text-fg-subtle">
-            <span className={cn('size-2 rounded-full', STACK_DOTS[i % STACK_DOTS.length])} aria-hidden />
-            {d.label}
-            <span className={cn('tabular', typeof d.value === 'number' ? 'font-medium text-fg' : 'text-fg-faint')}>
-              {typeof d.value === 'number' ? formatCompact(d.value) : 'not available'}
             </span>
           </li>
         ))}

@@ -3,22 +3,18 @@
 import React, { useMemo, useState } from 'react'
 import { keepPreviousData } from '@tanstack/react-query'
 import { useWs } from '@/lib/query'
-import { Badge } from '@/components/ui/Badge'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { Field, Select } from '@/components/ui/Field'
 import { Meter, StatGrid, StatTile } from '@/components/ui/Stat'
 import { Segmented } from '@/components/ui/Tabs'
 import { formatBytes, formatDateTime, formatInt, formatRelative, titleCase } from '@/lib/format'
-import { detailPoll, useHealthCards } from '@/features/health/hooks'
-import { HealthSection, SubHeading } from '@/features/health/components'
+import { TRENDS_POLL_MS, detailPoll, useHealthCards } from '@/features/health/hooks'
+import { HealthSection, Status, SubHeading } from '@/features/health/components'
 import { BarList, SeriesLegend, TimeSeriesChart, type ChartSeries } from '@/features/health/charts'
-import { statusTone } from '@/features/health/model'
 import { int, list, num, obj, seconds, text, type Raw } from '@/features/health/read'
 
 const CARDS = ['system.operations', 'system.trends']
-// Snapshots are written every five minutes; polling the (large) trend payload faster than that buys nothing.
-// 7 days is the default: daemons through 1.8 answer a 24 h window with raw per-minute samples (~4x the bytes).
-const TRENDS_POLL_MS = 300_000
+// 7 days is the default window: daemons through 1.8 answer a 24 h one with raw per-minute samples (~4x the bytes).
 
 const errorColumns: Column<Raw>[] = [
   {
@@ -31,11 +27,7 @@ const errorColumns: Column<Raw>[] = [
   {
     key: 'status',
     header: 'Status',
-    cell: e => (
-      <Badge tone={statusTone(text(e.status))} dot>
-        {titleCase(text(e.status) ?? 'unknown')}
-      </Badge>
-    ),
+    cell: e => <Status value={text(e.status)} />,
   },
   {
     key: 'path',

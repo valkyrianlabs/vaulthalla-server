@@ -12,7 +12,8 @@ export const OFFLINE = process.env.VAULTHALLA_E2E_OFFLINE === '1' || process.env
 
 export type Frame = { command: string; payload: Record<string, unknown> | null; requestId: string }
 // `errorData` joins `code` in the refusal's data (a step-up refusal carries its family and methods there).
-export type Answer = { data?: unknown; error?: string; code?: string; errorData?: Record<string, unknown> }
+// `hold`: no answer comes, as from a slow server.
+export type Answer = { hold?: true; data?: unknown; error?: string; code?: string; errorData?: Record<string, unknown> }
 
 export const NOW = Math.floor(Date.now() / 1000)
 const SUPER_ADMIN_PERMISSIONS = ['admin.identities.admins.delete', 'admin.vaults.admin.remove', 'admin.keys.encryption.rotate']
@@ -56,11 +57,17 @@ export const reply = (frame: Frame, a: Answer) =>
 
 // Scripts the commands `owns` claims and records every frame of theirs the console sent; an owned command `answer`
 // returns nothing for is refused `invalid` ("not scripted"). `onSocket` gets each console socket's way to push an event.
+// `down`: while it says so, the server is unreachable: sockets close as soon as they open. `onSocket`'s second argument closes
+// the one that is open.
 export const scriptWs = async (
   page: Page,
   owns: (command: string) => boolean,
   answer: (frame: Frame) => Answer | undefined,
-  { superAdmin, onSocket }: { superAdmin?: ScriptedRole; onSocket?: (push: (command: string, data: unknown) => void) => void } = {},
+  {
+    superAdmin,
+    onSocket,
+    down,
+  }: { superAdmin?: ScriptedRole; onSocket?: (push: (command: string, data: unknown) => void, close: () => void) => void; down?: () => boolean } = {},
 ) => {
   const role: ScriptedRole = superAdmin ?? false
   const sent: Frame[] = []
@@ -71,9 +78,16 @@ export const scriptWs = async (
   await page.routeWebSocket(
     url => url.pathname === '/ws',
     ws => {
+      if (down?.()) {
+        void ws.close({ code: 1011 })
+        return
+      }
       const server = OFFLINE ? null : ws.connectToServer()
       const refreshes = new Set<string>()
-      onSocket?.((command, data) => ws.send(JSON.stringify({ command, data })))
+      onSocket?.(
+        (command, data) => ws.send(JSON.stringify({ command, data })),
+        () => void ws.close({ code: 1011 }),
+      )
       ws.onMessage(message => {
         let frame: Frame | null = null
         if (typeof message === 'string') {
@@ -85,7 +99,8 @@ export const scriptWs = async (
         }
         if (frame && owns(frame.command)) {
           sent.push(frame)
-          ws.send(reply(frame, answer(frame) ?? { error: 'not scripted', code: 'invalid' }))
+          const said = answer(frame) ?? { error: 'not scripted', code: 'invalid' }
+          if (!said.hold) ws.send(reply(frame, said))
           return
         }
         if (!server) {

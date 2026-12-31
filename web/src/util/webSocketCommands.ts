@@ -48,11 +48,6 @@ import type { WsContract } from '@/util/generated/wsContract'
 import { ServerPolicy, Settings, SettingsSection } from '@/models/settings'
 import { File } from '@/models/file'
 import { Directory } from '@/models/directory'
-import {
-  DashboardPreference,
-  DashboardPreferencePayload,
-  DashboardPreferenceUpdatePayload,
-} from '@/models/dashboard/dashboardPreferences'
 import { CacheStats } from '@/models/stats/cacheStats'
 import { ConnectionStats } from '@/models/stats/connectionStats'
 import { DashboardOverview, DashboardOverviewRequest, type DashboardSeverity } from '@/models/stats/dashboardOverview'
@@ -865,13 +860,10 @@ export interface WebSocketCommandMap {
     response: Pick<PriceBudgetStatus, 'policies' | 'ledger' | 'trends'>
   }
 
-  // Dashboard preferences
-
-  'dashboard.preferences.get': { payload: DashboardPreferencePayload; response: { preferences: DashboardPreference } }
-
-  'dashboard.preferences.update': { payload: DashboardPreferenceUpdatePayload; response: { preferences: DashboardPreference } }
-
-  'dashboard.preferences.reset': { payload: DashboardPreferencePayload; response: { reset: boolean; deleted?: boolean } }
+  // What an account keeps for a page of its own: the trends pinned to the health overview (features/health/overview/pins.ts).
+  'dashboard.preferences.get': WsContract['dashboard.preferences.get']
+  'dashboard.preferences.update': WsContract['dashboard.preferences.update']
+  'dashboard.preferences.reset': WsContract['dashboard.preferences.reset']
 
   // Group commands
 

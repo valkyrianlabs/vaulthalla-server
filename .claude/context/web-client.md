@@ -81,7 +81,7 @@
   `SharingNotice` (`data-testid="sharing-disabled-notice"`) explains on link lists. The new-vault form seeds its S3
   strategy/conflict from the defaults unless the user changed them. The daemon enforces all of it; the UI only hides.
 - **Permissions (UI only):** `src/lib/permissions.ts` `useCan({superAdmin|permission|anyOf|prefix})` over the
-  session user's admin-role permission bits. Gate on the permission core checks: Health, the health dot and system
+  session user's admin-role permission bits. Gate on the permission core checks: Health, the health badge and system
   storage sizes use `STATS_VIEW` (`admin.stats.view`, core `ops::stats::canViewSystem`, #166); vault pages just ask
   for `stats.vault.*` and render the typed denial. `isAdminUser`/`useIsAdmin` mirror core `User::isAdmin()` and only
   remain inside `isSuperAdminUser` and the vault owner pickers. Nav items declare `requires`; pages render a typed denied state.
@@ -98,13 +98,14 @@
   warning, crossed circle for error) before the word for every status tone; `dot` only shows for accent and neutral, `icon`
   replaces the tone's own. `StatusChip` is the one-word health state (Healthy, Idle, Warning, Critical, Unknown;
   `healthState.ts` reads the backend's word, unknown when it doesn't know it). `Sparkline` (`sparklineShape.ts` has the
-  geometry) leaves gaps open, draws itself once and only takes series colours. `StatusChip` and `Sparkline` are not used by a page yet;
+  geometry) leaves gaps open, draws itself once and only takes series colours. The health overview uses both;
   the recovery cost panel still has the older `Sparkline` in `Stat.tsx`, which bridges gaps.
 - **Motion:** durations `duration-instant|quick|base|slow|long` (80, 140, 220, 320, 620 ms) and `ease-enter|exit|snap`, from the
   custom properties in `globals.css`; a bare `transition-*` is quick and enters. Reduced motion stops every loop and all travel there and
-  leaves 80 ms fades; a new looping animation needs its `--animate-*: none` in that block. `tests/e2e/shell-motion.spec.ts`.
+  leaves 80 ms fades; a new looping animation needs its `--animate-*: none` in that block. `tests/e2e/shell-motion.spec.ts`. `animate-live` is the one loop a page may have (it runs only while the readings really are live and the tab is
+  visible); digits roll (`health/overview/RollingText`) only when the server reports another value.
 - **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible; one `nav-marker` slides to the current entry), top bar (⌘K command palette, health
-  dot from `stats.dashboard.severity` for `admin.stats.view`, Sync Conflicts button, transfers, cost-alerts bell, user
+  badge from `stats.dashboard.severity` for `admin.stats.view`, Sync Conflicts button, transfers, cost-alerts bell, user
   menu), session gate (reconnecting state, never
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).
 - **Setup guide** (`/setup`, own route group `(setup)`: session gate and Step-up dialog, no sidebar; `features/setup`):
@@ -131,10 +132,23 @@
   line there. `model.ts` decides the next question and `shell/util/settingsChange.cpp` does the same for `vh setup change`:
   change both, their tests use the same cases. `settings.change.review` says what goes before `save`; undo ids are kept in memory,
   per user. Tests: `settings-change.spec.ts` (scripted, offline; `fixtures/settingsChange.json` is the server's list).
-- **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health dot counts
-  the unattended findings only; the Overview's "Needs attention" and "Silenced" lists carry each finding's state and,
-  for `can_manage` accounts, Acknowledge / Silence / Turn back on. The dot and every health view share one
-  `health.subscribe` (`push.ts`) and stop polling while it holds. `lib/hello.ts` `useHelloCapability` is the shared
+- **Health overview** (`features/health/OverviewPage.tsx`, `overview/`): a header that says the server's state and folds into a
+  bar on scroll (`--p` on the element), up to three findings worst first, seven check rows, up to three pinned trends, a
+  folded "N silenced". `checks.ts` (pure, tested) turns one `stats.dashboard.overview` answer, the findings and
+  `trash.server.get`'s disk into the rows: severity is always the server's; its `info` reads Idle where nothing happened yet and
+  Healthy elsewhere, never Unknown (`cardState`, `statusMark` in `model.ts`). Findings about files on their way (sync, buckets)
+  are the Sync row's although the storage card raises them: a new such class goes into `SYNC_CLASSES`. All
+  sparklines, pins and the inspector's chart share one 24 h `stats.system.trends` read; `trends.ts` maps a card's metric to its
+  series. Pins are `{id: <series key>, variant: 'trend', order}` cards in the account's `dashboard.preferences` (`dashboard.home`); the
+  card layouts stored there before are ignored. A finding opens `Inspector.tsx` (lazy) beside the page, in the address as
+  `?finding=<class>`; `findings/evidence.ts` reads what capability `health.evidence` adds, loosely, and what isn't sent has no
+  heading. When the socket drops, the last readings stay, dimmed, and every state is Unknown. No server sends an uptime yet: the
+  header shows a `system.health` metric `uptime` (seconds) once one does. `health.events.list` is audited per call, so don't poll it
+  for that. Tests: `tests/e2e/health.spec.ts` (scripted, offline; `VAULTHALLA_E2E_SHOTS` keeps pictures).
+- **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health badge counts
+  the unattended findings only; the overview's findings carry their state and, for `can_manage` accounts, Acknowledge /
+  Silence / Turn back on (`useFindingActions`, shared with the inspector). The badge and every health view share one
+  `health.subscribe` (`push.ts`) and stop polling the findings while it holds. `lib/hello.ts` `useHelloCapability` is the shared
   `meta.hello` capability read.
 - **Cost-alerts bell** (`features/cost/NotificationsBell.tsx`, super admins only): `pricing.notifications.list`
   `{limit: 8, include_acknowledged: false}` every 60 s (paused in hidden tabs). The badge count (capped "9+") and tone

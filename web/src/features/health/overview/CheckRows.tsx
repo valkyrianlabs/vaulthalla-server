@@ -1,0 +1,137 @@
+'use client'
+
+// One row per check. A row is there from the first moment, with placeholders where its readings go, so nothing moves when they
+// arrive.
+
+import React from 'react'
+import Link from 'next/link'
+import { cn } from '@/util/cn'
+import { Sparkline } from '@/components/ui/Sparkline'
+import { StatusChip } from '@/components/ui/StatusChip'
+import { ArrowsRotateIcon, ChevronRightIcon, DatabaseIcon, FolderTreeIcon, HardDriveIcon, ListIcon, MicrochipIcon, SackDollarIcon } from '@/components/ui/icons'
+import { formatUnit } from '@/features/health/charts'
+import { CHECKS, type CheckId, type CheckRow } from '@/features/health/overview/checks'
+import { RollingText } from '@/features/health/overview/RollingText'
+import { DAY_SECONDS, sparkDomain, sparkPoints, type DayTrends, type Trend } from '@/features/health/overview/trends'
+
+const ICON: Record<CheckId, React.ComponentType<React.SVGProps<SVGSVGElement>>> = {
+  runtime: MicrochipIcon,
+  filesystem: FolderTreeIcon,
+  storage: HardDriveIcon,
+  database: DatabaseIcon,
+  operations: ListIcon,
+  sync: ArrowsRotateIcon,
+  cost: SackDollarIcon,
+}
+
+const Bone = ({ className }: { className?: string }) => <span aria-hidden className={cn('skeleton block', className)} />
+
+export const trendLabel = (trend: Trend) => {
+  const values = trend.points.map(p => p.v)
+  const last = values[values.length - 1]
+  return `${trend.label}, last 24 hours: ${formatUnit(last, trend.unit)}, between ${formatUnit(Math.min(...values), trend.unit)} and ${formatUnit(Math.max(...values), trend.unit)}`
+}
+
+export const DaySparkline = ({ trend, until, className, width = 132, height = 30 }: { trend: Trend; until: number; className?: string; width?: number; height?: number }) => (
+  <Sparkline points={sparkPoints(trend)} label={trendLabel(trend)} span={[until - DAY_SECONDS, until]} domain={sparkDomain(trend)} width={width} height={height} className={className} />
+)
+
+const GRID =
+  'grid items-center gap-x-4 gap-y-1 px-2 sm:px-3 grid-cols-[2.5rem_minmax(0,1fr)_auto] lg:grid-cols-[2.5rem_6.5rem_minmax(0,1fr)_minmax(9rem,auto)_8.25rem_6.5rem_1rem]'
+
+const Row = ({
+  id,
+  row,
+  trends,
+  trendsPending,
+  href,
+  stale,
+}: {
+  id: CheckId
+  row: CheckRow | undefined
+  trends: DayTrends | undefined
+  trendsPending: boolean
+  href: string | null
+  stale: boolean
+}) => {
+  const def = CHECKS.find(c => c.id === id)!
+  const Icon = ICON[id]
+  const found = def.trend ? trends?.series.get(def.trend) : undefined
+  const trend = found && found.points.length > 1 ? found : undefined
+  const wrong = row && (row.state === 'warning' || row.state === 'critical')
+  const body = (
+    <>
+      <span className="row-span-2 grid size-10 place-items-center self-start rounded-control border border-line bg-surface-1 lg:row-span-1 lg:self-center">
+        <Icon aria-hidden className="size-[18px]" />
+      </span>
+      <span className="font-semibold text-fg">{def.name}</span>
+      <span className="justify-self-end lg:order-4 lg:justify-self-start">
+        {row ? <StatusChip key={row.state} state={row.state} className="animate-pop-in" /> : <Bone className="h-6 w-20 rounded-full" />}
+      </span>
+      <span className={cn('col-span-1 text-sm lg:order-1 lg:line-clamp-2', wrong ? 'text-fg' : 'text-fg-muted')} data-testid="check-fact">
+        {row ? <RollingText text={row.fact} /> : <Bone className="h-4 w-48 max-w-full" />}
+      </span>
+      <span className="col-start-2 text-xs text-fg-subtle lg:order-2 lg:col-start-auto lg:text-right lg:text-sm lg:whitespace-nowrap" data-testid="check-figure">
+        {row ? row.figure && <RollingText text={row.figure} /> : <Bone className="ml-auto hidden h-4 w-24 lg:block" />}
+      </span>
+      <span className="col-start-3 row-span-2 row-start-2 flex h-[30px] items-center justify-self-end lg:order-3 lg:col-start-auto lg:row-span-1 lg:row-start-auto lg:justify-self-start">
+        {trend && trends ? (
+          <DaySparkline trend={trend} until={trends.until} className={cn('w-20 lg:w-[132px]', stale && 'text-fg-faint')} />
+        ) : def.trend && trendsPending ? (
+          <Bone className="h-5 w-20 lg:w-[132px]" />
+        ) : null}
+      </span>
+      <ChevronRightIcon aria-hidden className={cn('order-5 hidden size-4 text-fg-subtle transition-transform group-hover:translate-x-0.5 lg:block', !href && 'lg:invisible')} />
+    </>
+  )
+  const box = cn(GRID, 'min-h-[4.25rem] py-3', stale && 'opacity-70')
+  return (
+    <li data-testid="health-check" data-check={id} data-state={row?.state ?? 'loading'} className="border-b border-line last:border-b-0">
+      {href ? (
+        <Link href={href} className={cn(box, 'group transition-colors hover:bg-surface-1')}>
+          {body}
+        </Link>
+      ) : (
+        <div className={box}>{body}</div>
+      )}
+    </li>
+  )
+}
+
+export const CheckRows = ({
+  rows,
+  hrefs,
+  trends,
+  trendsPending,
+  stale,
+}: {
+  // undefined: not known yet.
+  rows: CheckRow[] | undefined
+  // Where a row leads; null where this account has no page for it.
+  hrefs: Partial<Record<CheckId, string | null>>
+  trends: DayTrends | undefined
+  trendsPending: boolean
+  stale: boolean
+}) => (
+  <section aria-labelledby="health-checks" aria-busy={rows === undefined}>
+    <div className="mb-1.5 flex items-baseline justify-between px-2 sm:px-3">
+      <h2 id="health-checks" className="text-[15px] font-semibold text-fg">
+        Checks
+      </h2>
+      <span className="text-xs text-fg-subtle">Last 24 hours</span>
+    </div>
+    <ul className="border-t border-line">
+      {CHECKS.map(def => (
+        <Row
+          key={def.id}
+          id={def.id}
+          row={rows?.find(r => r.id === def.id)}
+          trends={trends}
+          trendsPending={trendsPending}
+          href={def.id in hrefs ? (hrefs[def.id] ?? null) : def.href}
+          stale={stale}
+        />
+      ))}
+    </ul>
+  </section>
+)

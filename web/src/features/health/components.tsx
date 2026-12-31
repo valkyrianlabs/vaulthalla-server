@@ -1,32 +1,22 @@
 'use client'
 
 // The one set of health building blocks every health page uses: live status, backend severity badges, issue
-// lists, section panels and boolean facts. Tones come only from backend severities (see model.ts).
+// lists, section panels and yes/no facts. States come only from the backend (see model.ts), and each has its icon.
 
 import React from 'react'
 import Link from 'next/link'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { cn } from '@/util/cn'
-import { Badge, SeverityBadge } from '@/components/ui/Badge'
+import { Badge } from '@/components/ui/Badge'
 import { Panel } from '@/components/ui/Panel'
 import { ErrorState, Skeleton } from '@/components/ui/State'
-import { StatTile } from '@/components/ui/Stat'
-import { CircleCheckIcon, CircleExclamationIcon, CircleInfoIcon, ChevronRightIcon, TriangleExclamationIcon } from '@/components/ui/icons'
-import { formatTime } from '@/lib/format'
-import { severityTone, toneClasses, type Tone } from '@/lib/tone'
+import { StatusChip } from '@/components/ui/StatusChip'
+import { StatusIcon } from '@/components/ui/StatusIcon'
+import { ChevronRightIcon } from '@/components/ui/icons'
+import { formatTime, titleCase } from '@/lib/format'
+import { severityTone } from '@/lib/tone'
 import { errorMessage } from '@/lib/ws/errors'
-import {
-  healthHref,
-  issueCountText,
-  metricDisplay,
-  metricTone,
-  severityText,
-  sortIssues,
-  type Card,
-  type Issue,
-  type Metric,
-  type Severity,
-} from '@/features/health/model'
+import { cardState, healthHref, sortIssues, statusMark, type Card, type Issue } from '@/features/health/model'
 
 type LiveQuery = Pick<UseQueryResult<unknown>, 'dataUpdatedAt' | 'isFetching' | 'isError' | 'error' | 'data'>
 
@@ -35,44 +25,21 @@ export const LiveStatus = ({ query, className }: { query: LiveQuery; className?:
   const updated = query.dataUpdatedAt ? formatTime(query.dataUpdatedAt) : null
   if (query.isError && query.data !== undefined)
     return (
-      <Badge tone="warn" dot className={className} title={errorMessage(query.error)}>
+      <Badge tone="warn" className={className} title={errorMessage(query.error)}>
         Stale · last update {updated}
       </Badge>
     )
   if (!updated) return null
   return (
-    <span className={cn('inline-flex items-center gap-1.5 text-xs text-fg-subtle tabular', className)} aria-live="off">
-      <span className={cn('size-1.5 rounded-full bg-accent', query.isFetching ? 'animate-pulse' : 'opacity-70')} aria-hidden />
-      {query.isFetching ? 'Updating…' : `Updated ${updated}`}
-    </span>
+    <span className={cn('text-xs text-fg-subtle tabular', className)}>Updated {updated}</span>
   )
 }
 
-// A backend severity with its issue counts. Missing severity reads "Unknown", never healthy.
-export const HealthBadge = ({
-  severity,
-  errors,
-  warnings,
-  className,
-}: {
-  severity: Severity | null | undefined
-  errors?: number | null
-  warnings?: number | null
-  className?: string
-}) => {
-  const counts = issueCountText(errors ?? null, warnings ?? null)
-  return <SeverityBadge severity={severity === 'unavailable' ? 'unknown' : severity} label={counts || severityText(severity)} className={className} />
-}
-
-const ISSUE_ICON: Partial<Record<Severity, React.ComponentType<React.SVGProps<SVGSVGElement>>>> = {
-  error: CircleExclamationIcon,
-  warning: TriangleExclamationIcon,
-  info: CircleInfoIcon,
-}
-
-export const SeverityIcon = ({ severity, className }: { severity: Severity; className?: string }) => {
-  const Icon = ISSUE_ICON[severity] ?? (severity === 'healthy' ? CircleCheckIcon : CircleInfoIcon)
-  return <Icon aria-hidden className={cn('size-4 shrink-0', toneClasses[severityTone(severity)].text, className)} />
+// A raw status word of a detail payload with its mark; `word` where the page knows a better one.
+export const Status = ({ value, word }: { value: string | null | undefined; word?: string }) => {
+  const mark = statusMark(value)
+  if ('state' in mark) return <StatusChip state={mark.state} />
+  return <Badge tone={mark.tone}>{word ?? titleCase(mark.word)}</Badge>
 }
 
 // Backend warnings/errors, worst first, each linking to where it can be looked at.
@@ -86,7 +53,7 @@ export const IssueList = ({ issues, limit, className }: { issues: Issue[]; limit
           <Link
             href={healthHref(issue.href)}
             className="group flex items-start gap-3 px-1 py-2.5 transition-colors hover:bg-surface-1 focus-visible:bg-surface-1">
-            <SeverityIcon severity={issue.severity} className="mt-0.5" />
+            <StatusIcon tone={severityTone(issue.severity)} className="mt-0.5 size-4" />
             <span className="min-w-0 flex-1">
               {issue.title ? <span className="mr-2 text-sm font-medium text-fg">{issue.title}</span> : null}
               <span className="text-sm text-fg-muted">{issue.message}</span>
@@ -102,28 +69,24 @@ export const IssueList = ({ issues, limit, className }: { issues: Issue[]; limit
   )
 }
 
-// One overview metric as a tile. Unknown values render "not available"; only warning/error get color.
-export const MetricTile = ({ metric, className }: { metric: Metric; className?: string }) => (
-  <StatTile label={metric.label} value={metricDisplay(metric)} tone={metricTone(metric)} className={className} />
-)
-
-// A yes/no fact the backend reported (a service running, a dependency ready). null is "not available".
+// A yes/no fact the backend reported (a service running, a dependency ready). null is "not available". `neutral`: a choice
+// somebody made (a feature switched off), so "no" is nothing bad.
 export const Fact = ({
   value,
   yes = 'Ready',
   no = 'Not ready',
+  neutral = false,
 }: {
   value: boolean | null | undefined
   yes?: string
   no?: string
+  neutral?: boolean
 }) => {
-  const tone: Tone = value === true ? 'ok' : value === false ? 'danger' : 'unknown'
+  if (value === null || value === undefined) return <span className="text-fg-faint">not available</span>
   return (
-    <span className="inline-flex items-center gap-1.5">
-      <span className={cn('size-1.5 shrink-0 rounded-full', toneClasses[tone].dot)} aria-hidden />
-      <span className={value === undefined || value === null ? 'text-fg-faint' : 'text-fg'}>
-        {value === true ? yes : value === false ? no : 'not available'}
-      </span>
+    <span className="inline-flex items-center gap-1.5 text-fg">
+      {neutral ? null : <StatusIcon tone={value ? 'ok' : 'danger'} />}
+      {value ? yes : no}
     </span>
   )
 }
@@ -159,13 +122,7 @@ export function HealthSection<T>({
       title={
         <span className="inline-flex flex-wrap items-center gap-2">
           {title}
-          {card ? (
-            <HealthBadge severity={card.severity} errors={card.errors.length} warnings={card.warnings.length} />
-          ) : cardPending ? (
-            <Skeleton className="h-6 w-20 rounded-full" />
-          ) : (
-            <HealthBadge severity="unknown" />
-          )}
+          {!card && cardPending ? <Skeleton className="h-6 w-20 rounded-full" /> : <StatusChip state={cardState(card)} />}
         </span>
       }
       description={card && !card.available ? (card.unavailableReason ?? description) : (card?.summary || description)}

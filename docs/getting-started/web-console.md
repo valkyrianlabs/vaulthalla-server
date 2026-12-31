@@ -186,11 +186,11 @@ The form defaults new S3 vaults toward bounded behavior: cache-style sync, upstr
 
 ## Health
 
-**Health** shows the daemon's own view of runtime, filesystem, storage and activity, with a customizable overview of cards. Severity always comes from the daemon: when a value isn't measured, or the daemon can't be reached, the console says "not available" or "unknown" rather than showing it as healthy. The dot next to the search box in the top bar shows the overall status.
+**Health** answers one question first: is anything wrong, and what. The overview lists what needs attention, then one row for each check (Runtime, Filesystem, Storage, Database, Operations, Sync and Cost) with its state and, where there is one, its trend over the last 24 hours. Select a finding for the details. **Pin a trend** keeps up to three charts on the page, for your account. Runtime, Filesystem, Storage and Activity have a page each with every reading. Severity always comes from the daemon: when a value isn't measured, or the daemon can't be reached, the console says "not available" or "unknown" rather than showing it as healthy. The badge in the top bar shows the overall status.
 
 For what each finding means and what to do about it, see [Server Health](/admin/health).
 
-Health and the top-bar dot need the `admin.stats.view` admin permission. The built-in `admin`, `auditor`, `platform_operator` and `super_admin` roles have it; grant it to another role in **Roles** (Health and stats) or with `vh role admin update <role> --allow-stats-view`. A vault's own statistics on its **Overview** tab don't need it: they are shown to the vault's owner and to admins whose role can view that vault's statistics (`admin.vaults.*.view_stats`).
+Health and the top-bar badge need the `admin.stats.view` admin permission. The built-in `admin`, `auditor`, `platform_operator` and `super_admin` roles have it; grant it to another role in **Roles** (Health and stats) or with `vh role admin update <role> --allow-stats-view`. A vault's own statistics on its **Overview** tab don't need it: they are shown to the vault's owner and to admins whose role can view that vault's statistics (`admin.vaults.*.view_stats`).
 
 ## Cost Control
 
