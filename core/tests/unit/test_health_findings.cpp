@@ -82,6 +82,12 @@ TEST(HealthCatalog, CoversEveryCodeTheCardsRaise) {
     for (auto it = std::sregex_iterator(body.begin(), body.end(), call); it != std::sregex_iterator(); ++it)
         raisedCodes.insert((*it)[1].str());
     ASSERT_GE(raisedCodes.size(), 27u);
+    // Every card can fail to be built (addUnexplainedFinding), whatever else it raises.
+    const std::regex descriptor(R"re(\{"(system\.[a-z_]+)", ")re");
+    std::size_t cards = 0;
+    for (auto it = std::sregex_iterator(body.begin(), body.end(), descriptor); it != std::sregex_iterator(); ++it, ++cards)
+        raisedCodes.insert((*it)[1].str() + ".unavailable");
+    ASSERT_GE(cards, 17u);
 
     std::set<std::string> known;
     for (const auto& cls : health::catalog()) {

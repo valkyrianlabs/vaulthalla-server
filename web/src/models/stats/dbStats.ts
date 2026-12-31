@@ -24,6 +24,8 @@ export interface IDbStats {
   slow_query_count: number | null
   deadlocks: number
   temp_bytes: number
+  deadlocks_24h: number | null
+  temp_bytes_24h: number | null
   oldest_transaction_age_seconds: number | null
   largest_tables: DbTableStats[]
   checked_at: number | string | null
@@ -114,6 +116,8 @@ export class DbStats implements IDbStats {
   slow_query_count: number | null = null
   deadlocks = 0
   temp_bytes = 0
+  deadlocks_24h: number | null = null
+  temp_bytes_24h: number | null = null
   oldest_transaction_age_seconds: number | null = null
   largest_tables: DbTableStats[] = []
   checked_at: number | string | null = null
@@ -135,6 +139,8 @@ export class DbStats implements IDbStats {
     this.slow_query_count = data.slow_query_count ?? this.slow_query_count
     this.deadlocks = data.deadlocks ?? this.deadlocks
     this.temp_bytes = data.temp_bytes ?? this.temp_bytes
+    this.deadlocks_24h = data.deadlocks_24h ?? this.deadlocks_24h
+    this.temp_bytes_24h = data.temp_bytes_24h ?? this.temp_bytes_24h
     this.oldest_transaction_age_seconds = data.oldest_transaction_age_seconds ?? this.oldest_transaction_age_seconds
     this.largest_tables = data.largest_tables ?? this.largest_tables
     this.checked_at = data.checked_at ?? this.checked_at
@@ -160,6 +166,8 @@ export class DbStats implements IDbStats {
       slow_query_count: asNullableNumber(data.slow_query_count),
       deadlocks: asNumber(data.deadlocks),
       temp_bytes: asNumber(data.temp_bytes),
+      deadlocks_24h: asNullableNumber(data.deadlocks_24h),
+      temp_bytes_24h: asNullableNumber(data.temp_bytes_24h),
       oldest_transaction_age_seconds: asNullableNumber(data.oldest_transaction_age_seconds),
       largest_tables: largestTables,
       checked_at: asCheckedAt(data.checked_at),

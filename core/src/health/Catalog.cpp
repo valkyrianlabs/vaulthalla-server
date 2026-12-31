@@ -1,6 +1,7 @@
 #include "health/Catalog.hpp"
 
 #include <algorithm>
+#include <utility>
 
 namespace vh::health {
 
@@ -38,7 +39,7 @@ constexpr auto kApiKeys = "/credentials";
 std::vector<FindingClass> build() {
     // `notifies`: every error, and the warnings that mean something is wrong or waits on a person. A warning that
     // describes normal work does not interrupt anyone: queued or active work is raised by every upload.
-    return {
+    std::vector<FindingClass> all{
         cls("system.health.unhealthy", "system.health", "The server is not healthy", "error", true,
             {open("Open system health", std::string(kRuntime) + "#system-health")}),
         cls("system.health.fuse_missing", "system.health", "The filesystem is not mounted", "warning", true,
@@ -154,6 +155,31 @@ std::vector<FindingClass> build() {
         cls("system.pricing.pending_overrides", "system.pricing_overrides", "Budget override requests are waiting",
             "warning", true, {open("Review override requests", kOverrides)}),
     };
+
+    // stats::model::addUnexplainedFinding: a card whose check threw or gave no result. They interrupt nobody: most often
+    // the database is away, which every card needs and system.db.disconnected already tells, once.
+    const std::pair<std::string, std::vector<std::pair<const char*, const char*>>> unavailable[] = {
+        {std::string(kRuntime) + "#system-health", {{"system.health", "System health"}}},
+        {std::string(kRuntime) + "#thread-pools", {{"system.threadpools", "Worker pools"}}},
+        {std::string(kRuntime) + "#connections", {{"system.connections", "Connections"}}},
+        {kFilesystem, {{"system.fuse", "The filesystem"}}},
+        {"/health/filesystem#fs-cache", {{"system.fs_cache", "The filesystem cache"}}},
+        {"/health/filesystem#http-cache", {{"system.http_cache", "The preview cache"}}},
+        {kStorage, {{"system.storage", "Storage"}}},
+        {kDatabase, {{"system.db", "The database"}}},
+        {kRetention, {{"system.retention", "Cleanup"}}},
+        {kOperations, {{"system.operations", "The operation queue"}}},
+        {kSpend, {{"system.pricing_budget", "Price budgets"}, {"system.pricing_providers", "Provider spend"},
+                  {"system.pricing_vaults", "Vault spend"}}},
+        {kCostAlerts, {{"system.pricing_alerts", "Budget alerts"}, {"system.pricing_catalog", "The price catalog"}}},
+        {kOverrides, {{"system.pricing_overrides", "Budget overrides"}}},
+        {"/health/activity#trends", {{"system.trends", "Trends"}}},
+    };
+    for (const auto& [href, cards] : unavailable)
+        for (const auto& [card, title] : cards)
+            all.push_back(cls(std::string(card) + ".unavailable", card, std::string(title) + " could not be checked", "warning",
+                              false, {open("Open health", href)}));
+    return all;
 }
 
 }

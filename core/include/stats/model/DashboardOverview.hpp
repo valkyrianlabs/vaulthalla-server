@@ -28,6 +28,9 @@ namespace vh::stats::model {
 inline constexpr std::size_t kDashboardOverviewMaxSeriesPerCard = 3;
 inline constexpr std::size_t kDashboardOverviewMaxPointsPerSeries = 64;
 
+struct DbStats;
+struct OperationStats;
+
 struct DashboardMetricSummary {
     std::string key;
     std::string label;
@@ -141,6 +144,17 @@ private:
     static DashboardOverview build(const DashboardOverviewRequest& request, bool full);
 };
 
+// A card that is neither healthy nor merely informative says why. One without a finding of its own gets the class
+// "<card id>.unavailable", a warning: its check threw, or gave no result. health::Catalog has one per card.
+inline constexpr const char* kCardUnavailableSuffix = ".unavailable";
+void addUnexplainedFinding(DashboardCardSummary& card);
+
+// The database card: metrics toned by dbConcerns, which also raises system.db.critical and system.db.warning.
+void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats);
+
+// system.operations.stalled, .failed_recent and .active_work, each on its own: one doesn't hide another.
+void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats);
+
 // Health class system.pricing.source_undecided (#547), on the price catalog card: one finding per node while no pricing
 // source is chosen, pricing is not administratively disabled and the node has an S3 upstream
 // (storage::s3::pricing::pricingSourceDecisionNeeded). Raises it, and the card's severity, when `decisionNeeded`.
@@ -214,10 +228,6 @@ namespace dashboard_tone {
 
 // A count that should be zero: unknown when unmeasured, healthy at zero, otherwise nonZeroTone.
 std::string zeroIsHealthy(const std::optional<std::uint64_t>& value, const std::string& nonZeroTone = "warning");
-
-// The database's oldest open transaction against kDbOldestTransaction{Warning,Critical}Seconds. Connected with no
-// age means no transaction is open (healthy); disconnected means it was not measured (unknown).
-std::string dbOldestTransaction(bool connected, const std::optional<std::uint64_t>& ageSeconds);
 
 // FUSE errno variety: only errnos with alertable occurrences can carry the card's severity. Expected errnos alone
 // (lookup ENOENT, statfs EACCES) are info.
