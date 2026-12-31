@@ -85,15 +85,25 @@
   storage sizes use `STATS_VIEW` (`admin.stats.view`, core `ops::stats::canViewSystem`, #166); vault pages just ask
   for `stats.vault.*` and render the typed denial. `isAdminUser`/`useIsAdmin` mirror core `User::isAdmin()` and only
   remain inside `isSuperAdminUser` and the vault owner pickers. Nav items declare `requires`; pages render a typed denied state.
-- **Design system:** tokens in `src/app/globals.css` (dark only; one cyan accent; `surface-1/2/3`, `line`,
-  `fg/-muted/-subtle/-faint`, status `ok|info|warn|danger|unknown`; utilities `glass`, `glass-strong`, `panel`,
-  `tabular`, `skeleton`). Primitives in `src/components/ui/*` (Button, IconButton, Field/Input/Select/Textarea,
+- **Design system:** tokens in `src/app/globals.css` (dark only; one cyan accent; canvas `bg`, `rail`, panels; the
+  translucent `surface-1/2/3`; `line`, `selection`; text as solid tones `fg/-muted/-subtle/-faint`, each at least 4.5:1 up
+  to `surface-3`; status `ok|info|warn|danger|unknown`; `series-1/2/3` for charts, never status; utilities `glass`,
+  `glass-strong`, `panel`, `tabular`, `skeleton`, `wordmark`). Primitives in `src/components/ui/*` (Button, IconButton, Field/Input/Select/Textarea,
   Choice (native Checkbox/Switch), Dialog/Sheet, `confirm()`, Menu (Dropdown + pointer-anchored context menu, Radix
-  lazy-loaded on first interaction), Popover (lazy), CSS-only Tooltip, Tabs/LinkTabs/Segmented, Badge, Panel/
-  PageHeader, Empty/Error/QueryState, Stat tiles/Meter/Sparkline/SegmentBar, DataTable, `notify`, `icons.ts`).
+  lazy-loaded on first interaction), Popover (lazy), CSS-only Tooltip, Tabs/LinkTabs/Segmented, Badge, StatusIcon, StatusChip, Panel/
+  PageHeader, Empty/Error/QueryState, Stat tiles/Meter/SegmentBar, Sparkline, DataTable, `notify`, `icons.ts`).
   `bin/check-colors.mjs` fails on raw palette/arbitrary colors outside `components/ui`. `/dev/ui` (development
-  builds only) renders every primitive.
-- **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible), top bar (⌘K command palette, health
+  builds only) renders every primitive. The name beside the logo is `wordmark` (Helvetica Neue); no serif type anywhere.
+- **Status is never colour alone:** warning and error are close in hue, so `Badge` puts the tone's icon (`StatusIcon`: triangle for
+  warning, crossed circle for error) before the word for every status tone; `dot` only shows for accent and neutral, `icon`
+  replaces the tone's own. `StatusChip` is the one-word health state (Healthy, Idle, Warning, Critical, Unknown;
+  `healthState.ts` reads the backend's word, unknown when it doesn't know it). `Sparkline` (`sparklineShape.ts` has the
+  geometry) leaves gaps open, draws itself once and only takes series colours. `StatusChip` and `Sparkline` are not used by a page yet;
+  the recovery cost panel still has the older `Sparkline` in `Stat.tsx`, which bridges gaps.
+- **Motion:** durations `duration-instant|quick|base|slow|long` (80, 140, 220, 320, 620 ms) and `ease-enter|exit|snap`, from the
+  custom properties in `globals.css`; a bare `transition-*` is quick and enters. Reduced motion stops every loop and all travel there and
+  leaves 80 ms fades; a new looping animation needs its `--animate-*: none` in that block. `tests/e2e/shell-motion.spec.ts`.
+- **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible; one `nav-marker` slides to the current entry), top bar (⌘K command palette, health
   dot from `stats.dashboard.severity` for `admin.stats.view`, Sync Conflicts button, transfers, cost-alerts bell, user
   menu), session gate (reconnecting state, never
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).

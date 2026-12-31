@@ -2,6 +2,7 @@ import React from 'react'
 import { cn } from '@/util/cn'
 import { toneClasses, type Tone } from '@/lib/tone'
 import { DASH } from '@/lib/format'
+import { StatusIcon, hasStatusIcon } from '@/components/ui/StatusIcon'
 
 // A labelled value. `value` null/undefined renders "not available" — never 0, never a healthy tone.
 export const StatTile = ({
@@ -28,11 +29,12 @@ export const StatTile = ({
       </div>
       <div
         className={cn(
-          'mt-1 truncate text-lg font-semibold tabular text-fg',
+          'mt-1 flex items-center gap-1.5 text-lg font-semibold tabular text-fg',
           missing && 'text-base font-normal text-fg-faint',
           !missing && tone && toneClasses[tone].text,
         )}>
-        {missing ? 'not available' : value}
+        {!missing && tone && hasStatusIcon(tone) ? <StatusIcon tone={tone} className="size-4" /> : null}
+        <span className="truncate">{missing ? 'not available' : value}</span>
       </div>
       {hint ? <div className="mt-0.5 truncate text-xs text-fg-subtle">{hint}</div> : null}
     </div>
@@ -66,12 +68,12 @@ export const Meter = ({
       aria-valuenow={known ? Math.round(pct) : undefined}
       aria-valuetext={known ? `${pct.toFixed(0)}%` : 'unknown'}
       className={cn('h-1.5 w-full overflow-hidden rounded-full bg-surface-3', !known && 'bg-[repeating-linear-gradient(45deg,transparent_0_4px,rgb(255_255_255/0.05)_4px_8px)]', className)}>
-      {known ? <div className={cn('h-full rounded-full transition-[width] duration-500', toneClasses[tone].dot)} style={{ width: `${pct}%` }} /> : null}
+      {known ? <div className={cn('h-full rounded-full transition-[width] duration-slow', toneClasses[tone].dot)} style={{ width: `${pct}%` }} /> : null}
     </div>
   )
 }
 
-// Tiny inline-SVG trend line. No chart library.
+// A stretched trend line that draws across gaps, still used by the recovery cost panel. New code uses components/ui/Sparkline.
 export const Sparkline = ({
   values,
   className,

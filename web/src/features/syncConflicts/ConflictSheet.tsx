@@ -77,6 +77,7 @@ const MetadataTable = ({ conflict }: { conflict: SyncConflict }) => (
                 title={row.title?.(side as SyncConflictSide)}
                 className={cn('truncate py-1.5 pr-3', row.mono && 'font-mono text-xs', differs ? 'text-warn' : 'text-fg')}>
                 {text as string}
+                {differs ? <span className="text-xs"> · differs</span> : null}
               </td>
             ))}
           </tr>

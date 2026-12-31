@@ -58,7 +58,7 @@ export const Switch = React.forwardRef<HTMLButtonElement, SwitchProps>(({ classN
     {...props}>
     <span
       aria-hidden
-      className={cn('block size-3.5 translate-x-0.5 rounded-full bg-fg shadow transition-transform', checked && 'translate-x-[18px] bg-accent-ink')}
+      className={cn('block size-3.5 translate-x-0.5 rounded-full bg-fg shadow transition-transform ease-snap', checked && 'translate-x-[18px] bg-accent-ink')}
     />
   </button>
 ))

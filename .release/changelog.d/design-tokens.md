@@ -1,0 +1,2 @@
+- Give the web console a new palette and motion tokens, and an icon beside every status.
+- Stop looping and moving animations in the web console when the device asks for reduced motion.

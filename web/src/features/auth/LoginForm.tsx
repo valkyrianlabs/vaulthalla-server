@@ -139,7 +139,7 @@ export const LoginForm = () => {
           height={132}
           className="mb-5 drop-shadow-[0_0_28px_rgb(34_211_238/0.22)]"
         />
-        <h1 className="text-xl font-semibold tracking-tight text-fg">Sign in to Vaulthalla</h1>
+        <h1 className="wordmark text-xl text-fg">Sign in to Vaulthalla</h1>
         <p className="mt-2 min-h-5 max-w-xs text-sm text-fg-subtle italic">{quote}</p>
       </div>
 
