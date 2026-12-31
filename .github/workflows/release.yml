@@ -416,8 +416,8 @@ jobs:
         run: vlr github-release
 
   # macOS: the self-contained installer package (tools/macos/pkg/), on GitHub-hosted Apple Silicon. One -O3 build
-  # (PR CI already ran the tests), packaged with the web console from release-artifacts' web bundle (only the Linux
-  # runner has the licensed icons; tools/macos/pkg/web-for-macos.sh swaps sharp's native addon for darwin-arm64), then
+  # (PR CI already ran the tests), packaged with the web console from release-artifacts' web bundle (built once on the
+  # Linux runner; tools/macos/pkg/web-for-macos.sh swaps sharp's native addon for darwin-arm64), then
   # installed through the Homebrew cask on this clean Mac before anything is published. Signed and notarized with the
   # Developer ID secrets (MACOS_SIGNING_P12 + MACOS_SIGNING_P12_PASSWORD holding the Application and Installer
   # identities; MACOS_NOTARY_APPLE_ID, MACOS_NOTARY_TEAM_ID, MACOS_NOTARY_PASSWORD); without them the job fails rather
