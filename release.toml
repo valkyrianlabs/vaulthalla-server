@@ -8,7 +8,7 @@ requires = ">=0.8.0,<1"
 [project]
 name = "Vaulthalla"
 package = "vaulthalla"
-repository = "valkyrianlabs/vaulthalla-server"
+repository = "vaulthalla/server"
 
 [version]
 canonical = "VERSION"

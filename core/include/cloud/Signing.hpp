@@ -6,7 +6,7 @@
 #include <string>
 #include <string_view>
 
-// Vaulthalla Cloud's installation request signatures, VHC1-Ed25519 (valkyrianlabs/vaulthalla-cloud
+// Vaulthalla Cloud's installation request signatures, VHC1-Ed25519 (vaulthalla/cloud
 // docs/design/installation-requests.md): every request this server makes as a linked installation carries
 //
 //   Authorization: VHC1-Ed25519 Installation=<id>, Timestamp=<unix s>, Nonce=<base64url>, Signature=<base64url>

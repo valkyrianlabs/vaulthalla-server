@@ -142,10 +142,10 @@ pqxx_dep = declare_dependency(
 
 # The kernel FUSE bridge (core/src/fuse/{Bridge,Reply,Resolver,Service}.cpp): required on Linux, which the Debian
 # package ships. macOS never builds it (#262): the server never mounts there, and Finder access belongs to Vaulthalla
-# Desktop's File Provider (valkyrianlabs/vaulthalla-desktop#1); fuse/unbuilt/Service.cpp is the darwin service.
+# Desktop's File Provider (vaulthalla/desktop#1); fuse/unbuilt/Service.cpp is the darwin service.
 if host_os == 'darwin'
     if get_option('fuse').enabled()
-        error('-Dfuse=enabled is not supported on macOS: the server never mounts there (Finder access is Vaulthalla Desktop\'s File Provider, valkyrianlabs/vaulthalla-desktop#1); leave -Dfuse at auto')
+        error('-Dfuse=enabled is not supported on macOS: the server never mounts there (Finder access is Vaulthalla Desktop\'s File Provider, vaulthalla/desktop#1); leave -Dfuse at auto')
     endif
     fuse_dep = dependency('', required: false)
 else
@@ -175,7 +175,7 @@ vl_vaultfmt_dep = dependency('vl-vaultfmt', version: '>=0.4.0', fallback: ['vl-v
 # root and namespace as before (`rbac/...`, vh::rbac): core/include/rbac/ keeps only the daemon's side (the resolver
 # shells, rbac/fs/{Decide,Share,...}, s3, Actor, Mirrored, PolicyEpoch), and no path is in both
 # (tools/contracts/test_rbac_library_contract.py). It builds against the vendored nlohmann/json overridden above: its
-# models are in the daemon's JSON API, so a second copy would not link. Changes land in valkyrianlabs/vl-rbac first.
+# models are in the daemon's JSON API, so a second copy would not link. Changes land in vaulthalla/rbac first.
 vl_rbac_dep = dependency('vl-rbac', version: '>=0.2.0', fallback: ['vl-rbac', 'vl_rbac_dep'])
 
 # The file tools AI apps get over MCP (fs_list ... fs_delete: their definitions, argument checks and results; Valkyrian

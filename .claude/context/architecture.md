@@ -268,7 +268,7 @@ shipped. The client waits at most `VAULTHALLA_CLI_TIMEOUT` (default 10s) for the
 healthy/degraded/critical and includes a live `SELECT 1` DB probe.
 
 **File transfer (`vh fs ls|get|put`, #229; `vh fs mkdir|mv|rm` call `ops::fs`).** The CLI file path on hosts without a mount (macOS: the server never
-mounts there, and Finder access is Vaulthalla Desktop's File Provider, valkyrianlabs/vaulthalla-desktop#1; #262). No macOS FUSE
+mounts there, and Finder access is Vaulthalla Desktop's File Provider, vaulthalla/desktop#1; #262). No macOS FUSE
 identity adapter is coming, so nothing retires it, but don't grow it into a second file API: `mkdir`, `mv` (rename within
 a folder, move into another) and `rm` (`--recursive` for a folder that isn't empty) are thin adapters over `ops::fs`, the
 console's own operations, with their refusals mapped to the transfer exit codes. Bytes ride the same length-prefixed JSON frames, never a second channel
@@ -454,7 +454,7 @@ See `link-sharing.md`.
 
 ### Device listener and pairing (Vaulthalla Desktop, S1a)
 
-Normative protocol: `docs/pairing.md` in `valkyrianlabs/vaulthalla-desktop` (its §8 test vectors are asserted in
+Normative protocol: `docs/pairing.md` in `vaulthalla/desktop` (its §8 test vectors are asserted in
 `test_device_crypto.cpp`). Decisions D1-D3 in that repo's `docs/architecture.md` §8.
 - **Listener** (`protocols/device/`): runtime service `DeviceServer` (after ProtocolService) with its own io_context
   (4 threads + work guard). Boost.Asio `ssl::stream`, TLS 1.3 only, no tickets/session cache, client certificate
@@ -1110,7 +1110,7 @@ warns while generated + file present and offers rotate / delete file / continue 
 
 ### Vaulthalla Cloud link (`vh cloud`, migration 134)
 
-Optional link to a vaulthalla.cloud account (valkyrianlabs/vaulthalla-cloud plan step 6; operator page
+Optional link to a vaulthalla.cloud account (vaulthalla/cloud plan step 6; operator page
 held in `design/cloud/server-link.md` until vaulthalla.cloud opens: the claims lint allows no published text about it). `cloud/Signing` is VHC1-Ed25519 request signing (libsodium; the cloud's documented vector is
 `CloudSigning.MatchesTheCloudsDocumentedVector`). `cloud/Identity` is the Ed25519 seed sealed in KeyProvider slot
 `cloud_identity` (`test_cloud_identity`), created by `vh cloud link` and destroyed by unlink; nothing is wrapped under
@@ -1181,7 +1181,7 @@ against a fake relay, and against the cloud's real `vaulthalla-cloud-relay` when
 ### WebAuthn verifier (vl-webauthn, from #355)
 
 The relying-party half of passkeys (design `docs/dev/mfa-design.md` 4.1, decision D5); the daemon's adapter is
-`auth/mfa/Passkeys.hpp` (#357, below). It is `valkyrianlabs/vl-webauthn` (MIT, shared with vaulthalla-cloud;
+`auth/mfa/Passkeys.hpp` (#357, below). It is `vaulthalla/webauthn` (MIT, shared with vaulthalla-cloud;
 namespace `vl::webauthn`, headers `<vl/webauthn/*.hpp>`), the release pinned in `subprojects/vl-webauthn.wrap` with its
 tarball in `subprojects/packagecache/`; its suites, vectors, fuzz targets and corpora live there
 (`tools/contracts/test_webauthn_contract.py` pins the wrap and that no in-tree copy remains). `Verifier` = check 1 (`ChallengeStore`: in-memory,
@@ -1735,7 +1735,7 @@ Range ignored; HEAD answers from the recorded artifact without contacting the bu
   `rotation_in_progress()` or a `vault_key_salvage` row is running. Config is YAML-only (not in the settings JSON).
   `vh vault format status` = `ops::vault_format::status` (encryption-key View permission).
 - **The vault format library vl-vaultfmt** (#443, `design/core/vault-format-library.md`, "As built: items 7 and 8"):
-  VHF1, the object keys and the encrypted manifest below are `valkyrianlabs/vl-vaultfmt` (AGPL-3.0-or-later, shared with
+  VHF1, the object keys and the encrypted manifest below are `vaulthalla/vaultfmt` (AGPL-3.0-or-later, shared with
   Desktop's vault engine and the portal's reader; namespaces `vl::vaultfmt::{vhf1,keys,manifest,test_support}`, headers
   `<vl/vaultfmt/...>`, the C API `vl_vaultfmt.h`), linked from the commit pinned in `subprojects/vl-vaultfmt.wrap` (a
   `git archive` tarball under `subprojects/packagecache/` until a release exists; 0.3.0 at its main `54742cb`). Server code names them fully
@@ -2501,7 +2501,7 @@ controller, strategies `cache|sync|mirror`, cost guardrails · `vault` vault mod
 crypto, server identity, in-memory pairing, handshake authorization (the listener itself is `protocols/device`) ·
 `peer` linked servers: card and transcript crypto, link requests, keys, the link service (see "Linked servers").
 
-**vl-rbac: the RBAC rules, the identity models and the resolver cores** are `valkyrianlabs/vl-rbac` (MIT, private
+**vl-rbac: the RBAC rules, the identity models and the resolver cores** are `vaulthalla/rbac` (MIT, private
 repository, shared with Vaulthalla Desktop), the commit pinned in `subprojects/vl-rbac.wrap` with its tarball in
 `subprojects/packagecache/`, statically linked (`vl_rbac_dep` in `core/meson.build`'s `deps`, after the nlohmann_json
 override, so the library builds against the vendored 3.12.0 and never its own fallback). The 154 files moved byte for
@@ -2989,7 +2989,7 @@ stage "Copy And Delete")
 - Rationale history: `history/stats-dashboard.md`.
 
 **S3 pricing / cost estimates** (`core/{include,src}/storage/s3/pricing/`)
-- Prices come from the **price bot**, a separate repo (`github.com/valkyrianlabs/vaulthalla-price-bot`, C++ since the
+- Prices come from the **price bot**, a separate repo (`github.com/vaulthalla/price-bot`, C++ since the
   #547 port; Python reference tagged). It fetches official provider pricing, normalizes it, and publishes
   **Ed25519-signed** files: `manifest.json` (+`.sig`) and `profiles/<provider>/<region>/<class>.json` (+`.sig`), each
   profile with `expires_at` (publish + 72 h) and `provenance.{retrieved_at, latest_attempt.{status, failing_since}}`.

@@ -1,5 +1,5 @@
 // Vaulthalla Cloud's request signatures (VHC1-Ed25519) and endpoint rules, DB-free. The vector is the cloud's
-// (valkyrianlabs/vaulthalla-cloud docs/design/installation-requests.md, "Test vector"), computed there independently
+// (vaulthalla/cloud docs/design/installation-requests.md, "Test vector"), computed there independently
 // of any C++; the cloud's own RequestSignature.MatchesTheDocumentedVector checks the same values.
 #include "cloud/Client.hpp"
 #include "cloud/Signing.hpp"

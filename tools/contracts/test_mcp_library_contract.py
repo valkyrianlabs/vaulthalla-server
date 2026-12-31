@@ -1,6 +1,6 @@
 """The file tools AI apps get over MCP are vl-mcp, pinned and packaged.
 
-- The tools' definitions, argument checks and results are valkyrianlabs/vl-mcp (MIT, shared with Vaulthalla Desktop),
+- The tools' definitions, argument checks and results are vaulthalla/mcp (MIT, shared with Vaulthalla Desktop),
   so every node answers an agent alike. The daemon links the commit pinned in subprojects/vl-mcp.wrap, whose tarball is
   committed for the offline Debian build, against the vendored nlohmann/json.
 - The daemon and the vh client link it; the usage module does not: its native copy (vhusage-native, for vh_usage) can't

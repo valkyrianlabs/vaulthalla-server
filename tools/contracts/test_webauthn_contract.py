@@ -1,6 +1,6 @@
 """The WebAuthn verifier is vl-webauthn, pinned and packaged (docs/dev/mfa-design.md section 4.1, decision D5).
 
-- The verifier (#355) moved to valkyrianlabs/vl-webauthn (MIT, shared with vaulthalla-cloud). The daemon links the
+- The verifier (#355) moved to vaulthalla/webauthn (MIT, shared with vaulthalla-cloud). The daemon links the
   release pinned in subprojects/vl-webauthn.wrap, whose tarball is committed for the offline Debian build, and keeps
   no in-tree copy.
 - UserVerification::Preferred (the spec policy knob the W3C vectors need) is never selected by the daemon: it always

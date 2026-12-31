@@ -2,7 +2,7 @@
 
 The rules (permission sets, roles, path globs, the permission resolver and the filesystem path decision), the user and
 group models (rbac::identities, rbac/AtomicSharedPtr.hpp) and the template cores of the vault and admin resolvers moved
-to valkyrianlabs/vl-rbac (MIT, shared with Vaulthalla Desktop) byte for byte, with the same include root and namespace
+to vaulthalla/rbac (MIT, shared with Vaulthalla Desktop) byte for byte, with the same include root and namespace
 (`#include "rbac/..."`, vh::rbac). The daemon links the commit pinned in subprojects/vl-rbac.wrap, whose tarball is
 committed for the offline Debian build, and keeps no in-tree copy. Its own side of RBAC stays in core/: the resolver
 shells (rbac/resolver/{Vault,Admin,VaultOwner,PeerVault}.hpp), the filesystem ContextPolicy, rbac/fs/{Decide,Share,

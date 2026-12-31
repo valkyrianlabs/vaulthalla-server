@@ -42,7 +42,7 @@ brew install --cask valkyrianlabs/tap/vaulthalla          # server + Vaulthalla 
 brew install --cask valkyrianlabs/tap/vaulthalla-server   # server only, for headless Macs
 ```
 
-Or with the installer package: download `vaulthalla-<version>-arm64.pkg` from the [GitHub releases](https://github.com/valkyrianlabs/vaulthalla-server/releases), then:
+Or with the installer package: download `vaulthalla-<version>-arm64.pkg` from the [GitHub releases](https://github.com/vaulthalla/server/releases), then:
 
 ```bash
 sudo installer -pkg vaulthalla-<version>-arm64.pkg -target /
@@ -105,11 +105,11 @@ If your audit discovers something concerning, we'd appreciate hearing about it, 
 An automated audit cannot guarantee software security, but independent scrutiny is an important part of establishing trust.
 
 ```bash
-git clone https://github.com/valkyrianlabs/vaulthalla-server.git
-cd vaulthalla-server
+git clone https://github.com/vaulthalla/server.git
+cd server
 ```
 
-Then open your AI coding agent in that folder and paste the prompt from [`SECURITY_AUDIT_PROMPT.md`](https://github.com/valkyrianlabs/vaulthalla-server/blob/main/SECURITY_AUDIT_PROMPT.md). The file also shows a one-line command that copies the prompt to your clipboard.
+Then open your AI coding agent in that folder and paste the prompt from [`SECURITY_AUDIT_PROMPT.md`](https://github.com/vaulthalla/server/blob/main/SECURITY_AUDIT_PROMPT.md). The file also shows a one-line command that copies the prompt to your clipboard.
 
 :::callout[The audit stays with you]{variant="info"}
 The audit runs locally with the agent you choose. Nothing in Vaulthalla starts an audit, sends your code or findings to Valkyrian Labs, or adds telemetry. The prompt tells your agent to change nothing, to ask you before preparing a report, and to send nothing without your explicit approval.

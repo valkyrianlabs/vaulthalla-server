@@ -3,7 +3,7 @@
 How a linked server lets a browser on `app.vaulthalla.cloud` reach it through one outbound connection to
 `relay.vaulthalla.cloud`, which forwards bytes it cannot read: the outbound service, the relayed streams on the
 device listener, the browser's key proof, pairing a browser, and the read-only set. The protocol is the cloud's
-`docs/design/relay.md`, "As built" (valkyrianlabs/vaulthalla-cloud); this note says what the server does with it,
+`docs/design/relay.md`, "As built" (vaulthalla/cloud); this note says what the server does with it,
 where it had to fix a detail, and what the portal implements against it. Held here, never published, until
 vaulthalla.cloud opens (the claims lint allows no product text about it).
 

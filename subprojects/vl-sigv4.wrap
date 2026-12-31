@@ -3,7 +3,7 @@ directory = vl-sigv4-0.3.0
 # The v0.3.0 release tarball, vl-sigv4 commit 0e44287: X.509 request signing and the certificate authority for AWS IAM
 # Roles Anywhere. Reproduce the offline archive with
 #   git -C vl-sigv4 archive --format=tar --prefix=vl-sigv4-0.3.0/ 0e44287 | xz -9 -T1 > vl-sigv4-0.3.0.tar.xz
-source_url = https://github.com/valkyrianlabs/vl-sigv4/releases/download/v0.3.0/vl-sigv4-0.3.0.tar.xz
+source_url = https://github.com/vaulthalla/sigv4/releases/download/v0.3.0/vl-sigv4-0.3.0.tar.xz
 source_filename = vl-sigv4-0.3.0.tar.xz
 source_hash = 2e758fdee743204140406a8cdebe35dc083b6e4008bc9dc10bc9760ceddbc4a3
 

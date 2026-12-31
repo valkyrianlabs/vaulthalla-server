@@ -1,7 +1,7 @@
 # Live sync progress and copies
 
 What a person can see of a cloud vault's sync while it runs, and how complete each bucket's copy is. Built 2026-12-25 for
-1.44.0 (capability `sync.progress`). Its Desktop half is the Sync page of a server in valkyrianlabs/vaulthalla-desktop; the
+1.44.0 (capability `sync.progress`). Its Desktop half is the Sync page of a server in vaulthalla/desktop; the
 console shows the same over all vaults on its **Sync** page, and of one vault on that vault's **Sync & cost** tab.
 
 Why: a first upload of several hundred gigabytes runs for most of a day. Before this there was one status per round

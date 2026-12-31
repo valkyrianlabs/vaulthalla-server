@@ -761,7 +761,7 @@ std::string readAll(const std::filesystem::path& path) {
 // it with SIGTERM and see it exit 0. Real waits, bounded (about 0.2 s); skipped otherwise. Run the test binary
 // directly (bin/tests/run_unit.sh clears the environment):
 //   VH_TEST_PRICE_BOT_BINARY=/path/to/vaulthalla-price-bot build/core/vh_unit_tests --gtest_filter='PriceBotRealBoundary*'
-// (build one: git clone https://github.com/valkyrianlabs/vaulthalla-price-bot && meson setup build && meson compile -C build)
+// (build one: git clone https://github.com/vaulthalla/price-bot && meson setup build && meson compile -C build)
 TEST(PriceBotRealBoundary, SpawnKeyOverThePipePublishVerifySigtermExitZero) {
     const char* binary = std::getenv("VH_TEST_PRICE_BOT_BINARY");
     if (!binary || !*binary) GTEST_SKIP() << "set VH_TEST_PRICE_BOT_BINARY to a built vaulthalla-price-bot";

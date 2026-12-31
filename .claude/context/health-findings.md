@@ -1,7 +1,7 @@
 # Health findings (classes, acknowledge, silence)
 
 Design: `design/health/findings.md` (server half of the "Round out the Mac experience" epic,
-valkyrianlabs/vaulthalla-desktop#75; server issues #482, #483).
+vaulthalla/desktop#75; server issues #482, #483).
 
 - **A finding is computed, never stored.** The dashboard cards raise it with `dashboardOverviewAddIssue`
   (`core/src/stats/model/DashboardOverview.cpp`). Its code is its **class** and is a contract: never reuse one for

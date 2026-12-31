@@ -13,9 +13,9 @@ repository is the product:
 
 | Product | Repository | View |
 |---|---|---|
-| Vaulthalla Server (daemon, CLI, web console, packaging) | `valkyrianlabs/vaulthalla-server` (public) | Server |
-| Vaulthalla Desktop (macOS app, File Provider) | `valkyrianlabs/vaulthalla-desktop` (public) | Desktop |
-| Vaulthalla Cloud (vaulthalla.cloud services daemon) | `valkyrianlabs/vaulthalla-cloud` (private) | Cloud |
+| Vaulthalla Server (daemon, CLI, web console, packaging) | `vaulthalla/server` (public) | Server |
+| Vaulthalla Desktop (macOS app, File Provider) | `vaulthalla/desktop` (public) | Desktop |
+| Vaulthalla Cloud (vaulthalla.cloud services daemon) | `vaulthalla/cloud` (private) | Cloud |
 
 - **Cross-product work:** split it into one issue per repository, linked as sub-issues or blocked-by. A server change
   that Desktop consumes is a server issue plus a desktop issue, never one issue covering both repositories.
