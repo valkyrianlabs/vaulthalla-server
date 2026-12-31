@@ -284,7 +284,7 @@ const openServer = async (page: Page, s: ReturnType<typeof server>, path: string
 
 test('the server’s setting says how much goes before it changes', async ({ page }) => {
   const s = server([])
-  const sent = await openServer(page, s, '/settings')
+  const sent = await openServer(page, s, '/settings/storage')
   const panel = page.getByTestId('server-trash-settings')
   await expect(panel).toContainText('200 GB now')
   await panel.getByLabel('Keep files for').selectOption({ label: '2 hours' })
