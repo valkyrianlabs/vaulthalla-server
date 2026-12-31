@@ -2,7 +2,7 @@
 # Local release rehearsal (`make deb`): builds the release artifacts exactly as release CI does, from a throwaway
 # worktree of HEAD, and copies them to ARTIFACT_ROOT. Nothing is committed, tagged or published, and this checkout's
 # files (staged .release/ docs, debian/changelog) are never touched.
-#   vlr prepare -> vlr build-deb (pre_build: icons + web build) -> vlr checksums -> vlr validate-artifacts
+#   vlr prepare -> vlr build-deb (pre_build: web build) -> vlr checksums -> vlr validate-artifacts
 # Commit first: uncommitted changes are not part of HEAD. Publishing only happens in the tag-triggered release
 # workflow (`vlr cut patch|minor|major --push`).
 set -euo pipefail

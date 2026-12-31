@@ -492,7 +492,7 @@ Still-open items are tracked in `.claude/context/production-hardening.md`.
   - Frontend continues to consume backend-owned `severity`, `warning_count`, `error_count`, `warnings`, `errors`, `attention`, and section/card summaries only.
 - Frontend surfaces:
   - `web/src/components/dashboard/dashboardSeverity.ts` centralizes dashboard severity tone/rank/count helpers.
-  - `web/src/components/dashboard/DashboardSeverityBadge.tsx` renders fa-duotone severity icons and count badges.
+  - `web/src/components/dashboard/DashboardSeverityBadge.tsx` renders duotone severity icons and count badges.
   - `web/src/components/dashboard/DashboardIssueList.tsx` renders warning/error issue rows from backend-provided issue arrays.
   - `web/src/components/nav/DashboardNavSeverityBadge.tsx` subscribes to dashboard overview state and starts lightweight nav polling.
   - `DashboardOverview` mini-cards and attention queue now use severity icons, count badges, and sharper warning/error presentation.

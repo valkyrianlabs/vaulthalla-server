@@ -44,7 +44,6 @@ run_doctor() {
   [[ "$have" == "$want" ]] || warn "pnpm ${have:-none} does not match packageManager $want"
   [[ -d web/node_modules ]] || warn "web/node_modules missing: pnpm --dir web install --frozen-lockfile"
   [[ -f build/build.ninja ]] || warn "build/ not configured: meson setup build -Dbuild_unit_tests=true"
-  [[ -d web/public/icons/fa ]] || warn "private web icons missing (web build will fail); see docs/contributors/development-setup.md"
   [[ -z "$(git status --porcelain)" ]] || warn "working tree is dirty"
   if command -v vlr >/dev/null; then
     vlr version check >/dev/null && log "release-managed versions in sync ($(cat VERSION))" || warn "vlr version check failed"

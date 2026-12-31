@@ -177,7 +177,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         # The compile-heavy build job runs on the ci-heavy VM runners; CI_HEAVY_LABEL=vps-ci fails it over to the VPS.
         self.assertEqual(ci.count("vars.CI_HEAVY_LABEL || 'ci-heavy'"), 1)
         self.assertNotIn("sudo", _code(ci))
-        for action in ("build", "test", "setup_web", "build_web", "test_web", "sync_web_icons"):
+        for action in ("build", "test", "setup_web", "build_web", "test_web"):
             text = _read(f".github/actions/{action}/action.yml")
             with self.subTest(action=action):
                 shells = re.findall(r"(?m)^\s+shell: (.+)$", text)
@@ -375,18 +375,7 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
                 with self.subTest(path=path, line=line):
                     self.assertTrue("DPkg::Lock::Timeout" in line or "APT_LOCK_OPTS" in line)
 
-    def test_every_job_that_checks_or_builds_the_web_syncs_the_icons_first(self) -> None:
-        for path in (".github/workflows/release.yml", ".github/workflows/build_and_test.yml"):
-            jobs = _jobs(_read(path))
-            for name, job in jobs.items():
-                uses_web = [a for a in ("./.github/actions/test_web", "./.github/actions/runner") if a in job]
-                if not uses_web:
-                    continue
-                with self.subTest(path=path, job=name):
-                    if "./.github/actions/runner" in job:
-                        continue  # the runner action syncs through build/build_web (checked below)
-                    self.assertIn("./.github/actions/sync_web_icons", job)
-                    self.assertLess(job.index("./.github/actions/sync_web_icons"), job.index("./.github/actions/test_web"))
+    def test_the_runner_action_builds_before_it_checks_the_web(self) -> None:
         runner = _read(".github/actions/runner/action.yml")
         self.assertLess(runner.index("./.github/actions/build"), runner.index("./.github/actions/test_web"))
 
@@ -396,13 +385,6 @@ class ReleaseWorkflowContractTests(unittest.TestCase):
         import json
         scripts = json.loads(_read("web/package.json"))["scripts"]
         self.assertTrue(scripts["typecheck"].startswith("next typegen && "), scripts["typecheck"])
-
-    def test_cpp_and_web_builds_sync_private_icons_through_one_script(self) -> None:
-        self.assertIn("web/bin/sync_private_icons.sh", _read(".github/actions/sync_web_icons/action.yml"))
-        self.assertIn("sync_private_icons.sh", _read("web/bin/build_release_payload.sh"))
-        # The CI C++ build job runs on the ci-heavy VM, which has no icon store: only the web build syncs icons.
-        self.assertIn("./.github/actions/sync_web_icons", _read(".github/actions/build_web/action.yml"))
-        self.assertNotIn("sync_web_icons", _read(".github/actions/build/action.yml"))
 
 
 class ReleaseTomlContractTests(unittest.TestCase):
