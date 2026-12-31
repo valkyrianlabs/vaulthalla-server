@@ -272,7 +272,7 @@ test.describe.serial('linked servers', () => {
     const dialog = page.getByRole('dialog', { name: 'Proxy Mirror with vps' })
     // Handing out another's links takes an address to do it at.
     await expect(dialog.getByRole('switch', { name: 'This server hands out vps’s links' })).toBeDisabled()
-    await expect(dialog.getByRole('link', { name: 'Add one first' })).toHaveAttribute('href', '/settings#sharing')
+    await expect(dialog.getByRole('link', { name: 'Add one first' })).toHaveAttribute('href', '/settings/network#public_addresses')
     await dialog.getByRole('switch', { name: 'vps may hand out this server’s links' }).click()
     await expect(dialog.getByText('vps is asked as soon as you save.')).toBeVisible()
     await dialog.getByRole('button', { name: 'Save' }).click()
