@@ -59,8 +59,8 @@ class MacosPackageScripts(unittest.TestCase):
     def test_vaulthalla_is_a_meta_cask(self) -> None:
         # It installs nothing itself: each dependency installs and upgrades to its own latest release.
         meta = (PKG / "homebrew" / "vaulthalla.rb.in").read_text()
-        self.assertIn('"valkyrianlabs/tap/vaulthalla-server"', meta)
-        self.assertIn('"valkyrianlabs/tap/vaulthalla-desktop"', meta)
+        self.assertIn('"vaulthalla/tap/vaulthalla-server"', meta)
+        self.assertIn('"vaulthalla/tap/vaulthalla-desktop"', meta)
         self.assertIn("stage_only true", meta)
         self.assertRegex(meta, r'url "[^"]*-arm64\.pkg\.sha256"')
         for artifact in (r"^\s*pkg ", r"^\s*app ", r"^\s*uninstall ", r"^\s*zap ", "choices:", "conflicts_with"):

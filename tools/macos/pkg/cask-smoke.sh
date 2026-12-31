@@ -4,7 +4,7 @@
 #   tools/macos/pkg/cask-smoke.sh PKG
 #
 # Renders both release casks for PKG into a local tap with file:// URLs, beside the published vaulthalla-desktop cask
-# (valkyrianlabs/homebrew-tap), with an empty Homebrew trust store, then:
+# (vaulthalla/homebrew-tap), with an empty Homebrew trust store, then:
 # - vaulthalla-server, named in full (no `brew trust`): `brew install --cask` (the package's postinstall provisions the
 #   service and enrolls the console user as the CLI admin); the three daemons run as _vaulthalla; `vh status` and
 #   `vh vault list` answer the console user; the web console answers; the daemon sealed its secrets with the Secure
@@ -85,8 +85,8 @@ mkdir -p "$casks"
   sed -e "s|^  url \".*\"\$|  url \"file://$PKG\"|" > "$casks/vaulthalla-server.rb"
 "$HERE/render-cask.sh" "$PKG" vaulthalla |
   sed -e "s|^  url \".*\"\$|  url \"file://$PKG.sha256\"|" \
-      -e "s|\"valkyrianlabs/tap/vaulthalla-|\"$TAP/vaulthalla-|" > "$casks/vaulthalla.rb"
-curl -fsSL https://raw.githubusercontent.com/valkyrianlabs/homebrew-tap/main/Casks/vaulthalla-desktop.rb \
+      -e "s|\"vaulthalla/tap/vaulthalla-|\"$TAP/vaulthalla-|" > "$casks/vaulthalla.rb"
+curl -fsSL https://raw.githubusercontent.com/vaulthalla/homebrew-tap/main/Casks/vaulthalla-desktop.rb \
   -o "$casks/vaulthalla-desktop.rb"
 grep -q "file://$PKG\"" "$casks/vaulthalla-server.rb" || die "the rendered vaulthalla-server cask's url wasn't replaced"
 grep -q "file://$PKG.sha256\"" "$casks/vaulthalla.rb" || die "the rendered vaulthalla cask's url wasn't replaced"
