@@ -96,7 +96,7 @@ export default function ServerTrash() {
                   Empty all ({filesText(own.reduce((n, v) => n + v.files, 0))})
                 </Button>
               : null}
-              <Link href="/settings#trash" className="text-accent-text text-sm hover:underline">
+              <Link href="/settings/storage#trash" className="text-accent-text text-sm hover:underline">
                 Time and size limit
               </Link>
             </div>

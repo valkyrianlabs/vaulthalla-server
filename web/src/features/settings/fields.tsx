@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { cn } from '@/util/cn'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
 import { SwitchRow } from '@/components/ui/Choice'
 import { SizeInput } from '@/components/ui/SizeInput'
@@ -48,6 +49,9 @@ export const validate = (type: FieldKind, value: Json | undefined): string | nul
   }
 }
 
+// Takes the whole width of the form.
+const isWide = ({ kind }: FieldKind) => ['bool', 'lines', 'tags', 'publicAddresses'].includes(kind)
+
 const SplitUnit = ({
   id,
   amount,
@@ -93,12 +97,15 @@ export const SettingField = ({
   def,
   value,
   changed,
+  highlighted,
   onChange,
 }: {
   id: string
   def: FieldDef
   value: Json | undefined
   changed: boolean
+  // Somebody was led to it (a search result, a link).
+  highlighted?: boolean
   onChange: (value: Json) => void
 }) => {
   const type = def.type
@@ -117,10 +124,17 @@ export const SettingField = ({
     </span>
   )
 
+  const frame = cn(
+    'rounded-control outline-2 outline-offset-6 transition-[outline-color] duration-200',
+    highlighted ? 'outline-accent-line' : 'outline-transparent',
+    isWide(type) && 'sm:col-span-2',
+  )
+  const hint = changed && def.changeWarning ? <span className="text-warn">{def.changeWarning}</span> : def.hint
+
   if (type.kind === 'bool')
     return (
-      <div className="sm:col-span-2">
-        <SwitchRow id={id} label={label} hint={def.hint} checked={value === true} onCheckedChange={v => onChange(v)} />
+      <div className={frame} data-highlighted={highlighted || undefined}>
+        <SwitchRow id={id} label={label} hint={hint} checked={value === true} onCheckedChange={v => onChange(v)} />
       </div>
     )
 
@@ -305,29 +319,11 @@ export const SettingField = ({
     }
   })()
 
-  const hint =
-    changed && def.changeWarning ? <span className="text-warn">{def.changeWarning}</span> : def.hint
   return (
-    <Field
-      label={label}
-      htmlFor={id}
-      hint={hint}
-      error={error ?? undefined}
-      className={type.kind === 'lines' || type.kind === 'tags' || type.kind === 'publicAddresses' ? 'sm:col-span-2' : undefined}>
-      {control}
-    </Field>
+    <div className={frame} data-highlighted={highlighted || undefined}>
+      <Field label={label} htmlFor={id} hint={hint} error={error ?? undefined}>
+        {control}
+      </Field>
+    </div>
   )
-}
-
-// A key the schema doesn't know: render by its JSON type so it still round-trips.
-export const genericDef = (key: string, value: Json | undefined): FieldDef | null => {
-  if (typeof value === 'number' && key.endsWith('_bytes')) return { key, label: titleCase(key.slice(0, -'_bytes'.length)), type: { kind: 'bytes' } }
-  const label = titleCase(key)
-  if (typeof value === 'boolean') return { key, label, type: { kind: 'bool' } }
-  if (typeof value === 'number') return { key, label, type: { kind: 'int' } }
-  if (typeof value === 'string') return { key, label, type: { kind: 'optionalText' } }
-  if (value === null) return { key, label, type: { kind: 'optionalText', placeholder: 'Not set' } }
-  if (Array.isArray(value))
-    return { key, label, type: { kind: 'tags', numeric: value.every(v => typeof v === 'number') && value.length > 0 } }
-  return null
 }

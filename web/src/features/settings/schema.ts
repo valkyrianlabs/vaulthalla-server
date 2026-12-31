@@ -26,6 +26,8 @@ export interface FieldDef {
   restart?: boolean
   // Shown in place of the hint once the field is changed (a consequence the operator should see before saving).
   changeWarning?: string
+  // Rarely changed: behind the section's "Advanced".
+  advanced?: true
 }
 
 export interface GroupDef {
@@ -48,6 +50,12 @@ export interface SectionDef {
   panel?: true
   // Keys of the section a dedicated control on this page edits (not shown as generic fields).
   hiddenKeys?: string[]
+  // The section of config.yaml its fields are in, when that isn't `key`.
+  at?: string
+  // Another place people look for here.
+  seeAlso?: { href: string; label: string; text: string }
+  // More words the search finds the section by: what its own control or page holds, which the search can't see.
+  keywords?: string
   fields: FieldDef[]
   groups?: GroupDef[]
 }
@@ -88,6 +96,7 @@ export const SECTIONS: SectionDef[] = [
       { key: 'port', label: 'Port', type: { kind: 'port' }, restart: true },
       {
         key: 'max_connections',
+        advanced: true,
         label: 'Max connections',
         hint: 'Open console and share sockets; more are refused until one closes.',
         type: int(undefined, 1, 1_000_000),
@@ -105,6 +114,7 @@ export const SECTIONS: SectionDef[] = [
       { key: 'port', label: 'Port', type: { kind: 'port' }, restart: true },
       {
         key: 'max_connections',
+        advanced: true,
         label: 'Max connections',
         hint: 'Each connection (a preview, download or media stream) has its own thread; more get 503.',
         type: int(undefined, 1, 1_000_000),
@@ -122,11 +132,11 @@ export const SECTIONS: SectionDef[] = [
       { key: 'enabled', label: 'Enabled', type: bool },
       { key: 'host', label: 'Listen address', type: host, restart: true },
       { key: 'port', label: 'Port', type: { kind: 'port' }, restart: true },
-      { key: 'max_connections', label: 'Max connections', type: int(undefined, 1) },
-      { key: 'max_body_size_bytes', label: 'Max request body', type: { kind: 'bytes' } },
-      { key: 'require_sigv4', label: 'Require SigV4 signatures', hint: 'Keep on outside development.', type: bool },
-      { key: 'allow_path_style', label: 'Path-style requests', type: bool },
-      { key: 'allow_virtual_hosted_style', label: 'Virtual-hosted-style requests', type: bool },
+      { key: 'max_connections', advanced: true, label: 'Max connections', type: int(undefined, 1) },
+      { key: 'max_body_size_bytes', advanced: true, label: 'Max request body', type: { kind: 'bytes' } },
+      { key: 'require_sigv4', advanced: true, label: 'Require SigV4 signatures', hint: 'Keep on outside development.', type: bool },
+      { key: 'allow_path_style', advanced: true, label: 'Path-style requests', type: bool },
+      { key: 'allow_virtual_hosted_style', advanced: true, label: 'Virtual-hosted-style requests', type: bool },
       {
         key: 'default_bucket_mode',
         label: 'Default mode for new buckets',
@@ -158,7 +168,7 @@ export const SECTIONS: SectionDef[] = [
         key: 'multipart',
         label: 'Multipart uploads',
         fields: [
-          { key: 'min_part_size_bytes', label: 'Minimum part size', type: { kind: 'bytes' } },
+          { key: 'min_part_size_bytes', advanced: true, label: 'Minimum part size', type: { kind: 'bytes' } },
           { key: 'abort_after_days', label: 'Abort unfinished uploads after', type: int('days', 1) },
         ],
       },
@@ -166,14 +176,14 @@ export const SECTIONS: SectionDef[] = [
         key: 'synthetic_local_request_cost_usd',
         label: 'Synthetic local request cost',
         fields: [
-          { key: 'list', label: 'LIST', type: { kind: 'decimal', unit: 'USD' } },
-          { key: 'head', label: 'HEAD', type: { kind: 'decimal', unit: 'USD' } },
-          { key: 'get', label: 'GET', type: { kind: 'decimal', unit: 'USD' } },
-          { key: 'put', label: 'PUT', type: { kind: 'decimal', unit: 'USD' } },
-          { key: 'delete', label: 'DELETE', type: { kind: 'decimal', unit: 'USD' } },
-          { key: 'copy', label: 'COPY', type: { kind: 'decimal', unit: 'USD' } },
-          { key: 'downloaded_gb', label: 'Per GB downloaded', type: { kind: 'decimal', unit: 'USD' } },
-          { key: 'uploaded_gb', label: 'Per GB uploaded', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'list', advanced: true, label: 'LIST', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'head', advanced: true, label: 'HEAD', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'get', advanced: true, label: 'GET', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'put', advanced: true, label: 'PUT', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'delete', advanced: true, label: 'DELETE', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'copy', advanced: true, label: 'COPY', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'downloaded_gb', advanced: true, label: 'Per GB downloaded', type: { kind: 'decimal', unit: 'USD' } },
+          { key: 'uploaded_gb', advanced: true, label: 'Per GB uploaded', type: { kind: 'decimal', unit: 'USD' } },
         ],
       },
     ],
@@ -185,6 +195,7 @@ export const SECTIONS: SectionDef[] = [
     label: 'Device listener',
     description: 'Vaulthalla Desktop’s mutual-TLS endpoint: remote connections, listener status and the server key.',
     managedAt: { href: '/devices/all#remote-connections', label: 'Devices' },
+    keywords: 'mac desktop pairing port',
     fields: [],
   },
   {
@@ -203,8 +214,8 @@ export const SECTIONS: SectionDef[] = [
             hint: 'Extensions that get thumbnails.',
             type: { kind: 'tags', mono: true },
           },
-          { key: 'sizes', label: 'Sizes', hint: 'Pixel widths to render.', type: { kind: 'tags', numeric: true } },
-          { key: 'expiry_days', label: 'Keep thumbnails for', type: int('days', 1) },
+          { key: 'sizes', advanced: true, label: 'Sizes', hint: 'Pixel widths to render.', type: { kind: 'tags', numeric: true } },
+          { key: 'expiry_days', advanced: true, label: 'Keep thumbnails for', type: int('days', 1) },
         ],
       },
     ],
@@ -215,7 +226,7 @@ export const SECTIONS: SectionDef[] = [
     description:
       'Sign-in session lifetimes, multi-factor sign-in (MFA), identity checks before protected vaults open, and the passkey (WebAuthn) relying party.',
     fields: [
-      { key: 'access_token_expiry_minutes', label: 'Access token lifetime', type: int('minutes', 1) },
+      { key: 'access_token_expiry_minutes', advanced: true, label: 'Access token lifetime', type: int('minutes', 1) },
       { key: 'refresh_token_expiry_days', label: 'Refresh token lifetime', type: int('days', 1) },
     ],
     groups: [
@@ -301,7 +312,7 @@ export const SECTIONS: SectionDef[] = [
             changeWarning:
               'Passkeys and security keys registered for the current ID stop working once it changes. They are kept, not deleted; people sign in another way and register new ones.',
           },
-          { key: 'rp_name', label: 'Name shown by authenticators', type: { kind: 'text', placeholder: 'Vaulthalla' } },
+          { key: 'rp_name', advanced: true, label: 'Name shown by authenticators', type: { kind: 'text', placeholder: 'Vaulthalla' } },
           {
             key: 'origins',
             label: 'Console origins',
@@ -315,9 +326,15 @@ export const SECTIONS: SectionDef[] = [
   {
     key: 'sharing',
     label: 'Sharing',
-    description: 'Which links can be made and opened, and the address they have.',
+    description: 'Which links can be made and opened, and how much may go through them.',
     applies:
       'Applies right away, to new links and to links already handed out (they stop opening while their kind is off and work again when it is turned back on).',
+    hiddenKeys: ['public_urls'],
+    seeAlso: {
+      href: '/settings/network#public_addresses',
+      label: 'Public addresses',
+      text: 'The addresses links start with are set under Network.',
+    },
     fields: [
       { key: 'enabled', label: 'Sharing', hint: 'Off: no link can be created or opened. Links are kept.', type: bool },
       { key: 'enable_anonymous', label: 'Anyone-with-the-link shares', type: bool },
@@ -326,13 +343,6 @@ export const SECTIONS: SectionDef[] = [
         label: 'Verified-email shares',
         hint: 'Links whose recipients confirm an invited address.',
         type: bool,
-      },
-      {
-        key: 'public_urls',
-        label: 'Public addresses',
-        hint: 'Where other people reach this server. Links and gifts start with the first one, unless you pick another. Linked servers can use them too, when this server hands out their links (Proxy Mirror). None: links have the address you are using at the time.',
-        type: { kind: 'publicAddresses' },
-        changeWarning: 'Links that are already out keep the address they were sent with, also one you take off this list. They stop working if this server can’t be reached there any more.',
       },
       {
         key: 'enable_max_share_bandwidth',
@@ -351,6 +361,22 @@ export const SECTIONS: SectionDef[] = [
         label: 'In',
         hint: 'The time before now, not the calendar’s day or month.',
         type: { kind: 'enum', options: [{ value: '1d', label: '24 hours' }, { value: '1w', label: '7 days' }, { value: '1m', label: '30 days' }] },
+      },
+    ],
+  },
+  {
+    key: 'public_addresses',
+    at: 'sharing',
+    label: 'Public addresses',
+    description: 'Where people outside your network reach this server.',
+    applies: 'Applies to new links right away.',
+    fields: [
+      {
+        key: 'public_urls',
+        label: 'Public addresses',
+        hint: 'Where other people reach this server. Links and gifts start with the first one, unless you pick another. Linked servers can use them too, when this server hands out their links (Proxy Mirror). None: links have the address you are using at the time.',
+        type: { kind: 'publicAddresses' },
+        changeWarning: 'Links that are already out keep the address they were sent with, also one you take off this list. They stop working if this server can’t be reached there any more.',
       },
     ],
   },
@@ -429,7 +455,7 @@ export const SECTIONS: SectionDef[] = [
     description: 'How much sync event detail is kept for troubleshooting.',
     fields: [
       { key: 'event_audit_retention_days', label: 'Keep events for', type: int('days', 7) },
-      { key: 'event_audit_max_entries', label: 'Keep at most', type: int('events', 1000) },
+      { key: 'event_audit_max_entries', advanced: true, label: 'Keep at most', type: int('events', 1000) },
     ],
   },
   {
@@ -446,12 +472,14 @@ export const SECTIONS: SectionDef[] = [
       },
       {
         key: 'accept_max_hops',
+        advanced: true,
         label: 'Longest accepted route',
         hint: 'Set to 1 for direct neighbors only or 0 to ignore offers and stop relaying. Peers report the distance.',
         type: int('hops', 0, 16),
       },
       {
         key: 'price_max_hops',
+        advanced: true,
         label: 'Price catalog fetch distance',
         hint: 'Limited by the longest accepted route. Set to 0 to see recommendations without fetching from peers.',
         type: int('hops', 0, 16),
@@ -464,6 +492,7 @@ export const SECTIONS: SectionDef[] = [
       },
       {
         key: 'price_pair_max_hops',
+        advanced: true,
         label: 'Automatic price pairing radius',
         hint: 'Each end checks its own distance. Set to 0 to stop automatic pairing. Full trust always requires approval.',
         type: int('hops', 0, 16),
@@ -475,10 +504,12 @@ export const SECTIONS: SectionDef[] = [
     label: 'Price catalog',
     description: 'Where this server may get storage prices from, for cost estimates and budgets.',
     hiddenKeys: ['source_policy'],
+    keywords: 'pricing source hosted linked servers policy cost',
     fields: [
       {
         key: 'enabled',
-        label: 'Pricing (advanced)',
+        advanced: true,
+        label: 'Use the price catalog',
         hint: 'Off stops the price catalog entirely: nothing is fetched, cached catalogs are kept but not used, and enforced budgets still refuse what they cannot price.',
         changeWarning: 'Turning this off removes every cost estimate; enforced budgets then refuse budgeted work.',
         type: bool,
@@ -495,15 +526,17 @@ export const SECTIONS: SectionDef[] = [
             hint: 'One signed file, the same for every server: {URL}/v1/catalog.bundle.json. Contacted only when the pricing source allows it.',
             type: { kind: 'text', mono: true },
           },
-          { key: 'timeout_ms', label: 'Request timeout', type: int('ms', 100) },
+          { key: 'timeout_ms', advanced: true, label: 'Request timeout', type: int('ms', 100) },
           {
             key: 'signature_public_key_path',
+            advanced: true,
             label: 'Independent publisher key',
             hint: 'The public key of a price publisher you run. Not set: only the hosted catalog’s built-in keys are trusted.',
             type: { kind: 'optionalText', mono: true, placeholder: 'Not set' },
           },
           {
             key: 'fallback_artifact_base_urls',
+            advanced: true,
             label: 'Mirror URLs',
             hint: 'One URL per line. Mirrors serve the same signed catalog.',
             type: { kind: 'lines', placeholder: 'https://…' },
@@ -518,12 +551,12 @@ export const SECTIONS: SectionDef[] = [
     description: 'Snapshots behind the health trends.',
     fields: [
       { key: 'enabled', label: 'Record snapshots', type: bool },
-      { key: 'runtime_interval_seconds', label: 'Runtime snapshot every', type: int('seconds', 1) },
-      { key: 'gauge_observation_interval_seconds', label: 'Sample gauges every', type: int('seconds', 1, 60) },
-      { key: 'vault_interval_seconds', label: 'Vault snapshot every', type: int('seconds', 300) },
+      { key: 'runtime_interval_seconds', advanced: true, label: 'Runtime snapshot every', type: int('seconds', 1) },
+      { key: 'gauge_observation_interval_seconds', advanced: true, label: 'Sample gauges every', type: int('seconds', 1, 60) },
+      { key: 'vault_interval_seconds', advanced: true, label: 'Vault snapshot every', type: int('seconds', 300) },
       { key: 'retention_days', label: 'Keep snapshots for', type: int('days', 1) },
-      { key: 'rollup_5m_retention_days', label: 'Keep 5-minute trends for', type: int('days', 1) },
-      { key: 'rollup_1h_retention_days', label: 'Keep hourly trends for', type: int('days', 1) },
+      { key: 'rollup_5m_retention_days', advanced: true, label: 'Keep 5-minute trends for', type: int('days', 1) },
+      { key: 'rollup_1h_retention_days', advanced: true, label: 'Keep hourly trends for', type: int('days', 1) },
     ],
   },
   {
@@ -536,7 +569,7 @@ export const SECTIONS: SectionDef[] = [
       {
         key: 'db_sweeper',
         label: 'Database sweeper',
-        fields: [{ key: 'sweep_interval_minutes', label: 'Sweep every', type: int('minutes', 5), restart: true }],
+        fields: [{ key: 'sweep_interval_minutes', advanced: true, label: 'Sweep every', type: int('minutes', 5), restart: true }],
       },
       {
         key: 'connection_lifecycle_manager',
@@ -550,11 +583,12 @@ export const SECTIONS: SectionDef[] = [
           },
           {
             key: 'unauthenticated_timeout_seconds',
+            advanced: true,
             label: 'Close unauthenticated connections after',
             type: int('seconds', 30),
             restart: true,
           },
-          { key: 'sweep_interval_seconds', label: 'Check every', type: int('seconds', 15), restart: true },
+          { key: 'sweep_interval_seconds', advanced: true, label: 'Check every', type: int('seconds', 15), restart: true },
         ],
       },
     ],
@@ -564,6 +598,7 @@ export const SECTIONS: SectionDef[] = [
     label: 'Trash',
     description: 'How long deleted and replaced files can be brought back, and how much of the disk they may take.',
     panel: true,
+    keywords: 'keep files for size limit free disk space empty restore deleted retention',
     fields: [],
   },
   {
@@ -578,10 +613,11 @@ export const SECTIONS: SectionDef[] = [
         label: 'Audit log',
         fields: [
           { key: 'retention_days', label: 'Keep logs for', type: int('days', 1), restart: true },
-          { key: 'rotate_max_size_bytes', label: 'Rotate at', type: { kind: 'bytes' }, restart: true },
-          { key: 'rotate_interval', label: 'Rotate every', type: { kind: 'intervalString' }, restart: true },
+          { key: 'rotate_max_size_bytes', advanced: true, label: 'Rotate at', type: { kind: 'bytes' }, restart: true },
+          { key: 'rotate_interval', advanced: true, label: 'Rotate every', type: { kind: 'intervalString' }, restart: true },
           {
             key: 'compression',
+            advanced: true,
             label: 'Compression',
             type: {
               kind: 'enum',
@@ -641,7 +677,7 @@ export const SECTIONS: SectionDef[] = [
       {
         key: 'levels.subsystem_levels',
         label: 'Subsystems',
-        fields: SUBSYSTEMS.map(key => ({ key, label: key, type: { kind: 'logLevel' } as FieldKind })),
+        fields: SUBSYSTEMS.map(key => ({ key, advanced: true, label: key, type: { kind: 'logLevel' } })),
       },
     ],
   },
@@ -658,7 +694,7 @@ export const SECTIONS: SectionDef[] = [
       { key: 'port', label: 'Port', type: { kind: 'port' } },
       { key: 'name', label: 'Database', type: { kind: 'text', mono: true } },
       { key: 'user', label: 'User', type: { kind: 'text', mono: true } },
-      { key: 'pool_size', label: 'Connection pool size', type: int(undefined, 1) },
+      { key: 'pool_size', advanced: true, label: 'Connection pool size', type: int(undefined, 1) },
     ],
   },
   {
@@ -666,6 +702,7 @@ export const SECTIONS: SectionDef[] = [
     label: 'Email delivery',
     description: 'Provider, sender and secrets for operator email.',
     managedAt: { href: '/notifications', label: 'Notifications' },
+    keywords: 'smtp mail server from address password',
     fields: [],
   },
   {
@@ -673,6 +710,7 @@ export const SECTIONS: SectionDef[] = [
     label: 'Operator emails',
     description: 'Recipients, alerts, weekly recap and security notices.',
     managedAt: { href: '/notifications', label: 'Notifications' },
+    keywords: 'mail notify report',
     fields: [],
   },
   {
@@ -686,12 +724,17 @@ export const SECTIONS: SectionDef[] = [
   },
 ]
 
+// Where a section's fields are in the settings document.
+export const rootOf = (section: SectionDef) => section.at ?? section.key
+
 // Whether a changed setting (its full path, e.g. services.db_sweeper.sweep_interval_minutes) waits for a restart.
 export const needsRestart = (path: string) =>
-  SECTIONS.some(
-    section =>
-      path.startsWith(`${section.key}.`)
+  SECTIONS.some(section => {
+    const root = rootOf(section)
+    return (
+      path.startsWith(`${root}.`)
       && (section.restart
-        || section.fields.some(f => f.restart && path === `${section.key}.${f.key}`)
-        || section.groups?.some(g => g.fields.some(f => f.restart && path === `${section.key}.${g.key}.${f.key}`))),
-  )
+        || section.fields.some(f => f.restart && path === `${root}.${f.key}`)
+        || section.groups?.some(g => g.fields.some(f => f.restart && path === `${root}.${g.key}.${f.key}`)))
+    )
+  })

@@ -144,7 +144,7 @@ const NoAddress = ({ className }: { className?: string }) => {
           'This server has no public address yet, so the link only works for people in your network.'
         : `This server has no public address set, so the link has the one you use now. It works for whoever can reach ${window.location.host}.`}{' '}
         {admin ? (
-          <Link href="/settings#sharing" className="text-accent-text hover:underline">
+          <Link href="/settings/network#public_addresses" className="text-accent-text hover:underline">
             Add a public address
           </Link>
         ) : (
