@@ -152,7 +152,11 @@ void addUnexplainedFinding(DashboardCardSummary& card);
 // The database card: metrics toned by dbConcerns, which also raises system.db.critical and system.db.warning.
 void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats);
 
-// system.operations.stalled, .failed_recent and .active_work, each on its own: one doesn't hide another.
+// The operations card: its metrics, its severity and addOperationFindings.
+void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats);
+
+// system.operations.stalled and .failed_recent, each on its own: one doesn't hide the other. Queued or running work is
+// normal: the card counts it and nothing is raised.
 void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats);
 
 // Health class system.pricing.source_undecided (#547), on the price catalog card: one finding per node while no pricing

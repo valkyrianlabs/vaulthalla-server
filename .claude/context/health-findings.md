@@ -7,8 +7,10 @@ vaulthalla/desktop#75; server issues #482, #483).
   (`core/src/stats/model/DashboardOverview.cpp`). Its code is its **class** and is a contract: never reuse one for
   another meaning.
 - **`health::Catalog`** (`core/src/health/Catalog.cpp`) lists every class: card, title, worst severity, whether it is
-  worth interrupting someone (`notifies`: every error; a warning only when it is not normal work, so not
-  `system.operations.active_work`), and remedies. A new code without a catalog entry fails
+  worth interrupting someone (`notifies`: every error; a warning only when something is wrong or waits on a person), and
+  remedies. Normal work is no finding: queued or running operations only show as counts (`fillOperationsCard`; `OperationFindings.*`).
+  Removing a class takes a migration that deletes its marks (223): `unsilence` refuses a class the catalog lacks, so a
+  silence without an expiry would be listed for good. A new code without a catalog entry fails
   `HealthCatalog.CoversEveryCodeTheCardsRaise`.
 - **A card that isn't healthy or info has a finding** (`addUnexplainedFinding`, last step of every card): one without its own
   gets `<card id>.unavailable` (warning, doesn't notify: usually the database is away, which `system.db.disconnected` tells).

@@ -113,7 +113,6 @@ to.
 | `system.retention.unknown` | Retention state is unavailable | warning | Health › Storage |
 | `system.operations.stalled` | An operation or upload has stalled | error | Health › Activity |
 | `system.operations.failed_recent` | Operations failed in the last day | warning | Health › Activity |
-| `system.operations.active_work` | Work is queued or running | warning | Health › Activity |
 | `system.pricing.blocked` | A budget blocked syncs | error | Cost control |
 | `system.pricing.warnings` | Budget warnings are waiting | warning | Cost control |
 | `system.pricing.vault_overage` | A vault is heading over budget | warning | Cost control |
@@ -138,7 +137,7 @@ or the server's price signing key cannot be read; `price_bot_crashing` after thr
 restarted after a growing delay); `price_bot_config_refused` when it exited with a configuration error and waits for
 the executable or its configuration to change. `vh pricing status` gives the reason.
 
-`system.operations.active_work` is normal work, not a fault. For what to do next, see
+Queued or running work is normal and never a finding: the Operations card only counts it. For what to do next, see
 [Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting),
 [General Troubleshooting](/troubleshooting/general-troubleshooting) and [Cost Control](/cost-control).
 

@@ -12,3 +12,5 @@
 - **A card that isn't healthy says why.** A check that can't run is a finding of its own, such as "Storage could not be
   checked". These findings notify nobody. Budget problems are told once, on the card they belong to.
 - The database findings name what is wrong: connections in use, a transaction left open, deadlocks.
+- **Queued or running work is normal.** It no longer turns the Operations card yellow or raises a finding. If you silenced that
+  finding (`system.operations.active_work`), the upgrade removes the silence.

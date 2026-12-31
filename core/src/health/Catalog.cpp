@@ -37,8 +37,9 @@ constexpr auto kMirrors = "/linked-servers/mirrors#opaque-copies";
 constexpr auto kApiKeys = "/credentials";
 
 std::vector<FindingClass> build() {
-    // `notifies`: every error, and the warnings that mean something is wrong or waits on a person. A warning that
-    // describes normal work does not interrupt anyone: queued or active work is raised by every upload.
+    // `notifies`: every error, and the warnings that mean something is wrong or waits on a person. Normal work, such as
+    // a queued or running operation, is no finding at all. Marks of a class removed here stay in health_finding_state,
+    // where nobody can turn them back on: remove them with a migration (223).
     std::vector<FindingClass> all{
         cls("system.health.unhealthy", "system.health", "The server is not healthy", "error", true,
             {open("Open system health", std::string(kRuntime) + "#system-health")}),
@@ -128,8 +129,6 @@ std::vector<FindingClass> build() {
             {open("Open the operation queue", kOperations)}),
         cls("system.operations.failed_recent", "system.operations", "Operations failed in the last day", "warning",
             true, {open("Open the operation queue", kOperations)}),
-        cls("system.operations.active_work", "system.operations", "Work is queued or running", "warning", false,
-            {open("Open the operation queue", kOperations)}),
         cls("system.pricing.blocked", "system.pricing_budget", "A budget blocked syncs", "error", true,
             {open("Open spend", kSpend)}),
         cls("system.pricing.warnings", "system.pricing_budget", "Budget warnings are waiting", "warning", true,

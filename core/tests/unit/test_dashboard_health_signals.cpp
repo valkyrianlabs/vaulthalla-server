@@ -163,20 +163,49 @@ TEST(DatabaseCard, DisconnectedIsOneFinding) {
     EXPECT_EQ(codes(card), std::vector<std::string>{"system.db.disconnected"});
 }
 
-TEST(OperationFindings, AStallHidesNeitherFailuresNorOtherWork) {
+sm::DashboardCardSummary operationsCard(sm::OperationStats stats) {
+    stats.finalize();
+    sm::DashboardCardSummary card;
+    card.id = "system.operations";
+    sm::fillOperationsCard(card, stats);
+    sm::addUnexplainedFinding(card);
+    return card;
+}
+
+TEST(OperationFindings, QueuedOrRunningWorkIsNoProblem) {
+    sm::OperationStats stats;
+    stats.pendingOperations = 5;
+    stats.inProgressOperations = 2;
+    stats.activeShareUploads = 3;
+    stats.oldestPendingOperationAgeSeconds = 60;
+    const auto busy = operationsCard(stats);
+    EXPECT_EQ(busy.severity, "healthy");
+    EXPECT_TRUE(codes(busy).empty());
+    EXPECT_EQ(metric(busy, "pending").numericValue, 5);
+    EXPECT_EQ(metric(busy, "in_progress").numericValue, 2);
+    for (const auto* key : {"pending", "in_progress", "active_uploads", "oldest_pending"})
+        EXPECT_EQ(metric(busy, key).tone, "info") << key;
+
+    stats.failedOperations24h = 1;
+    const auto failed = operationsCard(stats);
+    EXPECT_EQ(failed.severity, "warning");
+    EXPECT_EQ(codes(failed), std::vector<std::string>{"system.operations.failed_recent"});
+
+    stats.failedOperations24h = 0;
+    stats.stalledShareUploads = 1;
+    const auto stalled = operationsCard(stats);
+    EXPECT_EQ(stalled.severity, "error");
+    EXPECT_EQ(codes(stalled), std::vector<std::string>{"system.operations.stalled"});
+}
+
+TEST(OperationFindings, AStallDoesNotHideFailures) {
     sm::OperationStats stats;
     stats.stalledOperations = 1;
     stats.pendingOperations = 1;
     stats.failedOperations24h = 3;
     sm::DashboardCardSummary card;
     sm::addOperationFindings(card, stats);
-    EXPECT_EQ(codes(card), (std::vector<std::string>{"system.operations.stalled", "system.operations.failed_recent"}))
-        << "the stalled one is not also normal work";
-
-    stats.inProgressOperations = 1;
-    card = {};
-    sm::addOperationFindings(card, stats);
-    EXPECT_EQ(codes(card).size(), 3u);
+    EXPECT_EQ(codes(card), (std::vector<std::string>{"system.operations.stalled", "system.operations.failed_recent"}));
 }
 
 TEST(OperationFindings, CancellingIsNoProblem) {

@@ -648,36 +648,7 @@ DashboardCardSummary dashboardOverviewBuildOperations(const DashboardOverviewCar
     const auto stats = vh::db::query::stats::OperationStats::snapshot();
     if (!stats) return dashboardOverviewUnavailableCard(descriptor, "Operation queue stats are unavailable.");
 
-    card.checkedAt = stats->checkedAt;
-    card.severity = dashboardOverviewSeverityFromStatus(stats->overallStatus);
-    card.summary = stats->overallStatus == "healthy" ? "No stuck work is visible." : "Operation queue needs attention.";
-
-    const auto uploadProgress =
-        stats->uploadBytesExpectedActive > 0 ?
-            static_cast<double>(stats->uploadBytesReceivedActive) / static_cast<double>(stats->uploadBytesExpectedActive)
-        : 0.0;
-
-    dashboardOverviewAddMetric(card, "pending", "Pending", dashboardOverviewFormatCount(stats->pendingOperations), stats->pendingOperations == 0 ? "healthy" : "warning", static_cast<double>(stats->pendingOperations));
-    dashboardOverviewAddMetric(card, "in_progress", "In Progress", dashboardOverviewFormatCount(stats->inProgressOperations), "info", static_cast<double>(stats->inProgressOperations));
-    dashboardOverviewAddMetric(card, "stalled", "Stalled", dashboardOverviewFormatCount(stats->stalledOperations + stats->stalledShareUploads), stats->stalledOperations + stats->stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats->stalledOperations + stats->stalledShareUploads));
-    dashboardOverviewAddMetric(card, "failed_24h", "Failed 24h", dashboardOverviewFormatCount(stats->failedOperations24h + stats->failedShareUploads24h), stats->failedOperations24h + stats->failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats->failedOperations24h + stats->failedShareUploads24h));
-    dashboardOverviewAddMetric(card, "cancelled_24h", "Cancelled 24h", dashboardOverviewFormatCount(stats->cancelledOperations24h), "info", static_cast<double>(stats->cancelledOperations24h));
-    dashboardOverviewAddMetric(card, "active_uploads", "Uploads", dashboardOverviewFormatCount(stats->activeShareUploads), stats->activeShareUploads == 0 ? "healthy" : "info", static_cast<double>(stats->activeShareUploads));
-    dashboardOverviewAddMetric(card, "stalled_uploads", "Stalled Uploads", dashboardOverviewFormatCount(stats->stalledShareUploads), stats->stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats->stalledShareUploads));
-    dashboardOverviewAddMetric(card, "failed_uploads_24h", "Failed Uploads", dashboardOverviewFormatCount(stats->failedShareUploads24h), stats->failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats->failedShareUploads24h));
-    dashboardOverviewAddMetric(card, "upload_progress", "Upload Progress", dashboardOverviewFormatPercent(uploadProgress), "info", uploadProgress);
-    dashboardOverviewAddMetric(card, "upload_received", "Upload In", units::sizeText(stats->uploadBytesReceivedActive), "info", static_cast<double>(stats->uploadBytesReceivedActive), "bytes");
-    dashboardOverviewAddMetric(card, "upload_expected", "Upload Total", units::sizeText(stats->uploadBytesExpectedActive), "info", static_cast<double>(stats->uploadBytesExpectedActive), "bytes");
-    dashboardOverviewAddMetric(card, "oldest_pending", "Oldest Pending", dashboardOverviewFormatOptionalDuration(stats->oldestPendingOperationAgeSeconds), stats->oldestPendingOperationAgeSeconds ? "warning" : "healthy", dashboardOverviewOptionalDouble(stats->oldestPendingOperationAgeSeconds), "seconds");
-    dashboardOverviewAddMetric(card, "oldest_active", "Oldest Active", dashboardOverviewFormatOptionalDuration(stats->oldestInProgressOperationAgeSeconds), "info", dashboardOverviewOptionalDouble(stats->oldestInProgressOperationAgeSeconds), "seconds");
-    dashboardOverviewAddMetric(card, "oldest_upload", "Oldest Upload", dashboardOverviewFormatOptionalDuration(stats->oldestActiveUploadAgeSeconds), "info", dashboardOverviewOptionalDouble(stats->oldestActiveUploadAgeSeconds), "seconds");
-    dashboardOverviewAddMetric(card, "move_ops", "Move", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByType, "move")), "info", static_cast<double>(dashboardOverviewMapCount(stats->operationsByType, "move")));
-    dashboardOverviewAddMetric(card, "copy_ops", "Copy", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByType, "copy")), "info", static_cast<double>(dashboardOverviewMapCount(stats->operationsByType, "copy")));
-    dashboardOverviewAddMetric(card, "rename_ops", "Rename", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByType, "rename")), "info", static_cast<double>(dashboardOverviewMapCount(stats->operationsByType, "rename")));
-    dashboardOverviewAddMetric(card, "success_ops", "Success", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByStatus, "success")), "healthy", static_cast<double>(dashboardOverviewMapCount(stats->operationsByStatus, "success")));
-    dashboardOverviewAddMetric(card, "error_ops", "Error", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats->operationsByStatus, "error")), dashboardOverviewMapCount(stats->operationsByStatus, "error") == 0 ? "healthy" : "info", static_cast<double>(dashboardOverviewMapCount(stats->operationsByStatus, "error")));
-
-    addOperationFindings(card, *stats);
+    fillOperationsCard(card, *stats);
     return card;
 }
 
@@ -1340,17 +1311,46 @@ void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats) {
         dashboardOverviewAddIssue(card, "system.db.warning", "warning", message, metric);
 }
 
+void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats) {
+    card.checkedAt = stats.checkedAt;
+    card.severity = dashboardOverviewSeverityFromStatus(stats.overallStatus);
+    card.summary = stats.overallStatus == "healthy" ? "No stuck work is visible." : "Operation queue needs attention.";
+
+    const auto uploadProgress =
+        stats.uploadBytesExpectedActive > 0 ?
+            static_cast<double>(stats.uploadBytesReceivedActive) / static_cast<double>(stats.uploadBytesExpectedActive)
+        : 0.0;
+
+    dashboardOverviewAddMetric(card, "pending", "Pending", dashboardOverviewFormatCount(stats.pendingOperations), stats.pendingOperations == 0 ? "healthy" : "info", static_cast<double>(stats.pendingOperations));
+    dashboardOverviewAddMetric(card, "in_progress", "In Progress", dashboardOverviewFormatCount(stats.inProgressOperations), "info", static_cast<double>(stats.inProgressOperations));
+    dashboardOverviewAddMetric(card, "stalled", "Stalled", dashboardOverviewFormatCount(stats.stalledOperations + stats.stalledShareUploads), stats.stalledOperations + stats.stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats.stalledOperations + stats.stalledShareUploads));
+    dashboardOverviewAddMetric(card, "failed_24h", "Failed 24h", dashboardOverviewFormatCount(stats.failedOperations24h + stats.failedShareUploads24h), stats.failedOperations24h + stats.failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats.failedOperations24h + stats.failedShareUploads24h));
+    dashboardOverviewAddMetric(card, "cancelled_24h", "Cancelled 24h", dashboardOverviewFormatCount(stats.cancelledOperations24h), "info", static_cast<double>(stats.cancelledOperations24h));
+    dashboardOverviewAddMetric(card, "active_uploads", "Uploads", dashboardOverviewFormatCount(stats.activeShareUploads), stats.activeShareUploads == 0 ? "healthy" : "info", static_cast<double>(stats.activeShareUploads));
+    dashboardOverviewAddMetric(card, "stalled_uploads", "Stalled Uploads", dashboardOverviewFormatCount(stats.stalledShareUploads), stats.stalledShareUploads == 0 ? "healthy" : "error", static_cast<double>(stats.stalledShareUploads));
+    dashboardOverviewAddMetric(card, "failed_uploads_24h", "Failed Uploads", dashboardOverviewFormatCount(stats.failedShareUploads24h), stats.failedShareUploads24h == 0 ? "healthy" : "warning", static_cast<double>(stats.failedShareUploads24h));
+    dashboardOverviewAddMetric(card, "upload_progress", "Upload Progress", dashboardOverviewFormatPercent(uploadProgress), "info", uploadProgress);
+    dashboardOverviewAddMetric(card, "upload_received", "Upload In", units::sizeText(stats.uploadBytesReceivedActive), "info", static_cast<double>(stats.uploadBytesReceivedActive), "bytes");
+    dashboardOverviewAddMetric(card, "upload_expected", "Upload Total", units::sizeText(stats.uploadBytesExpectedActive), "info", static_cast<double>(stats.uploadBytesExpectedActive), "bytes");
+    dashboardOverviewAddMetric(card, "oldest_pending", "Oldest Pending", dashboardOverviewFormatOptionalDuration(stats.oldestPendingOperationAgeSeconds), stats.oldestPendingOperationAgeSeconds ? "info" : "healthy", dashboardOverviewOptionalDouble(stats.oldestPendingOperationAgeSeconds), "seconds");
+    dashboardOverviewAddMetric(card, "oldest_active", "Oldest Active", dashboardOverviewFormatOptionalDuration(stats.oldestInProgressOperationAgeSeconds), "info", dashboardOverviewOptionalDouble(stats.oldestInProgressOperationAgeSeconds), "seconds");
+    dashboardOverviewAddMetric(card, "oldest_upload", "Oldest Upload", dashboardOverviewFormatOptionalDuration(stats.oldestActiveUploadAgeSeconds), "info", dashboardOverviewOptionalDouble(stats.oldestActiveUploadAgeSeconds), "seconds");
+    dashboardOverviewAddMetric(card, "move_ops", "Move", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByType, "move")), "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByType, "move")));
+    dashboardOverviewAddMetric(card, "copy_ops", "Copy", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByType, "copy")), "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByType, "copy")));
+    dashboardOverviewAddMetric(card, "rename_ops", "Rename", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByType, "rename")), "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByType, "rename")));
+    dashboardOverviewAddMetric(card, "success_ops", "Success", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByStatus, "success")), "healthy", static_cast<double>(dashboardOverviewMapCount(stats.operationsByStatus, "success")));
+    dashboardOverviewAddMetric(card, "error_ops", "Error", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByStatus, "error")), dashboardOverviewMapCount(stats.operationsByStatus, "error") == 0 ? "healthy" : "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByStatus, "error")));
+
+    addOperationFindings(card, stats);
+}
+
 void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats) {
     const auto stalled = stats.stalledOperations + stats.stalledShareUploads;
     const auto failed = stats.failedOperations24h + stats.failedShareUploads24h;
-    // What has stalled is still pending or running: only the rest is normal work.
-    const auto open = stats.pendingOperations + stats.inProgressOperations + stats.activeShareUploads;
     if (stalled > 0)
         dashboardOverviewAddIssue(card, "system.operations.stalled", "error", "One or more operations or uploads appear stalled.", "stalled");
     if (failed > 0)
         dashboardOverviewAddIssue(card, "system.operations.failed_recent", "warning", "Operations or uploads failed in the last 24 hours.", "failed_24h");
-    if (open > stalled)
-        dashboardOverviewAddIssue(card, "system.operations.active_work", "warning", "Queued or active work is present.", "in_progress");
 }
 
 void addPricingSourceFinding(DashboardCardSummary& card, const bool decisionNeeded) {

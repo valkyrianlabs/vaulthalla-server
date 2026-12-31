@@ -49,8 +49,8 @@ console, every paired Mac, the CLI) shows the same state because the server hold
 
 `notifies` is the server's opinion of whether a class deserves to interrupt someone. It is `true` for every error
 class and for the warning classes that mean something is wrong or waits on a person (a degraded vault, a pending
-budget override). It is `false` for warnings that describe normal work: `system.operations.active_work` is raised
-by every upload. The full table is written with the catalog.
+budget override). It is `false` for warnings that can wait. Normal work is no finding at all: queued or running
+operations raise none (#698). The full table is written with the catalog.
 
 ## 3. State: acknowledged and silenced
 
