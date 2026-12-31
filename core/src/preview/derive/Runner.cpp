@@ -203,7 +203,7 @@ private:
     pid_t pid_ = -1;
     bool exited_ = false;   // exit observed (zombie), not necessarily reaped
     bool reaped_ = false;
-    bool killed_ = false;
+    bool killed_ = false;   // the run was ended early and has failed: what is still in the pipes is thrown away
     Fd pidfd_, out_, err_, res_, range_;
     std::exception_ptr pending_;   // reader/sink failure, rethrown after reaping
 
@@ -215,6 +215,7 @@ private:
 
     void spawn();
     void serve();
+    void signalGroup() const;
     void killGroup();
     bool pollExited();
     void reap(int status);
@@ -302,12 +303,18 @@ void Session::spawn() {
     setNonBlocking(range_);
 }
 
-void Session::killGroup() {
+// SIGKILLs whatever is left of the process group. Says nothing about how the run went (killGroup does).
+void Session::signalGroup() const {
     if (pid_ <= 0 || reaped_) return;
     // The (possibly zombie) leader keeps the process-group id reserved until it is reaped.
     ::kill(-pid_, SIGKILL);
     ::kill(pid_, SIGKILL);
+}
+
+// Ends the run as failed, also when the helper is already gone and only its output is still being read.
+void Session::killGroup() {
     killed_ = true;
+    signalGroup();
 }
 
 bool Session::pollExited() {
@@ -515,7 +522,9 @@ void Session::serve() {
 
     while (true) {
         if (exited_ && !reaped_) {
-            killGroup();   // sweep anything left in the group while the zombie still holds the pgid
+            // Sweep anything left in the group while the zombie still holds the pgid. Not killGroup(): a helper that
+            // exited by itself may have left the end of its output in the pipe, and that still goes to the sink.
+            signalGroup();
             int status = 0;
             pid_t got = 0;
             do got = ::waitpid(pid_, &status, 0);
@@ -617,8 +626,8 @@ void Session::run() {
 // ── RunResult ───────────────────────────────────────────────────────────────────────────────────────────────
 
 bool RunResult::ok() const {
-    return exitCode == 0 && !signal && !timedOut && !outputLimitExceeded && error.empty() && result.is_object() &&
-           result.value("ok", false);
+    return exitCode == 0 && !signal && !timedOut && !outputLimitExceeded && !threadLimitExceeded && error.empty() &&
+           result.is_object() && result.value("ok", false);
 }
 
 std::string RunResult::failureReason() const {

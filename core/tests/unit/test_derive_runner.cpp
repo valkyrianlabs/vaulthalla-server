@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <csignal>
@@ -22,6 +23,7 @@
 #include <filesystem>
 #include <fstream>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <stop_token>
 #include <string>
@@ -69,6 +71,20 @@ uint64_t le(const uint8_t* p, const std::size_t bytes) {
     uint64_t v = 0;
     for (std::size_t i = bytes; i > 0; --i) v = (v << 8) | p[i - 1];
     return v;
+}
+
+// "" when an echo run handed back exactly what it was sent; else what a log needs to tell a failed helper, an output
+// cut short and another run's bytes apart.
+std::string echoProblem(const RunResult& res, const std::vector<uint8_t>& sent, const std::vector<uint8_t>& got) {
+    if (res.ok() && got == sent) return {};
+    const auto differs = std::ranges::mismatch(sent, got).in1 - sent.begin();
+    std::ostringstream out;
+    out << (res.ok() ? "the run succeeded but its output is wrong" : res.failureMessage()) << "; error \"" << res.error
+        << "\", exit code " << res.exitCode << ", signal " << (res.signal ? std::to_string(*res.signal) : "none")
+        << "; sent " << sent.size() << " bytes, served " << res.inputBytesServed << ", the helper reported "
+        << res.result.dump() << ", the runner counted " << res.outputBytes << ", got " << got.size()
+        << ", equal up to byte " << differs << "; stderr \"" << res.stderrTail << '"';
+    return out.str();
 }
 
 class DeriveRunnerTest : public ::testing::Test {
@@ -352,6 +368,26 @@ TEST_F(DeriveRunnerTest, AThreadBombIsKilledAtTheThreadCap) {
     expectNoChildren();
 }
 
+// Ending a run throws the rest of its output away, and a helper can exit with 0 just before the SIGKILL lands: every
+// way of ending one has to fail it, or a cut-short artifact would be stored as finished.
+TEST_F(DeriveRunnerTest, ARunTheDaemonEndedIsNeverASuccess) {
+    RunResult finished;
+    finished.exitCode = 0;
+    finished.result = {{"ok", true}};
+    ASSERT_TRUE(finished.ok());
+
+    for (const auto flag : {&RunResult::timedOut, &RunResult::outputLimitExceeded, &RunResult::threadLimitExceeded}) {
+        auto ended = finished;
+        ended.*flag = true;
+        EXPECT_FALSE(ended.ok()) << ended.failureMessage();
+        EXPECT_NE(ended.failureReason(), "");
+    }
+    auto cancelled = finished;
+    cancelled.error = "cancelled";
+    EXPECT_FALSE(cancelled.ok());
+    EXPECT_EQ(cancelled.failureReason(), "cancelled");
+}
+
 // gtest_main switches the trust checks off for build-tree helpers; this test turns them back on.
 class TrustChecksOn {
 public:
@@ -453,28 +489,80 @@ TEST_F(DeriveRunnerTest, HelperPathResolvesUnderTheConfiguredDirectory) {
 }
 
 TEST_F(DeriveRunnerTest, ConcurrentRunsKeepTheirChannelsApart) {
+    std::array<std::string, 6> problems;   // one slot per run, written by its thread only
     std::vector<std::thread> threads;
-    std::atomic<int> okCount{0};
-    for (int i = 0; i < 6; ++i) {
-        threads.emplace_back([&, i] {
-            MemoryReader reader(randomBytes(static_cast<std::size_t>(300000 + i * 7919), static_cast<uint64_t>(i)));
-            std::vector<uint8_t> out;
+    for (std::size_t i = 0; i < problems.size(); ++i) {
+        threads.emplace_back([this, i, &problem = problems[i]] {
+            const auto sent = randomBytes(300000 + i * 7919, i);
+            MemoryReader reader(sent);
+            std::vector<uint8_t> got;
             RunRequest r;
             r.executable = helper_;
             r.command = "echo";
             r.input = &reader;
             r.limits.wallTimeout = std::chrono::seconds(30);
-            r.sink = [&out](std::span<const uint8_t> b) { out.insert(out.end(), b.begin(), b.end()); };
-            const auto res = Runner::run(r);
-            std::vector<uint8_t> expected(reader.size());
-            reader.read(0, expected);
-            if (res.ok() && out == expected) okCount.fetch_add(1);
+            r.sink = [&got](std::span<const uint8_t> b) { got.insert(got.end(), b.begin(), b.end()); };
+            try {
+                problem = echoProblem(Runner::run(r), sent, got);
+            } catch (const std::exception& e) {
+                problem = std::string("Runner::run threw: ") + e.what();
+            }
         });
     }
     for (auto& t : threads) t.join();
-    EXPECT_EQ(okCount.load(), 6);
+    for (std::size_t i = 0; i < problems.size(); ++i) EXPECT_EQ(problems[i], "") << "run " << i;
     expectNoChildren();
 }
+
+#if defined(__linux__)   // the helper needs packet-mode pipes; the runner's code is the same everywhere
+// A helper that exits before the daemon has read all of its output. Packet mode makes every read return one packet, so
+// more of them wait in the pipe than one round of the serve loop takes, and the sink holds the first one back until
+// the helper is gone: the runner always finds the exit with output still unread.
+class DeriveRunnerExitBeforeReadTest : public DeriveRunnerTest {
+protected:
+    static constexpr std::size_t kPackets = 64;
+    static std::size_t packetSize(const std::size_t i) { return 1000 - i; }   // each smaller than the one before
+
+    static std::vector<uint8_t> packets(const std::size_t count) {
+        std::vector<uint8_t> bytes;
+        for (std::size_t i = 0; i < count; ++i) bytes.insert(bytes.end(), packetSize(i), static_cast<uint8_t>(i));
+        return bytes;
+    }
+
+    RunRequest packetsRequest() {
+        auto r = request("packets");
+        r.args = {"--count", std::to_string(kPackets)};
+        r.sink = [this](std::span<const uint8_t> bytes) {
+            siginfo_t info{};
+            if (output_.empty()) {   // blocks until the helper is a zombie, which stays the runner's to reap
+                EXPECT_EQ(::waitid(P_ALL, 0, &info, WEXITED | WNOWAIT), 0);
+            }
+            output_.insert(output_.end(), bytes.begin(), bytes.end());
+        };
+        return r;
+    }
+};
+
+TEST_F(DeriveRunnerExitBeforeReadTest, OutputLeftInThePipeIsStillDelivered) {
+    const auto res = Runner::run(packetsRequest());
+    EXPECT_EQ(echoProblem(res, packets(kPackets), output_), "");
+    EXPECT_EQ(res.outputBytes, packets(kPackets).size());
+    expectNoChildren();
+}
+
+TEST_F(DeriveRunnerExitBeforeReadTest, TheOutputCapStillEndsTheStream) {
+    // Room for 40 packets and all but one byte of the next: packet 40 is refused, and the smaller ones after it, which
+    // would fit, must not be handed over in its place.
+    auto r = packetsRequest();
+    r.limits.maxOutputBytes = packets(41).size() - 1;
+    const auto res = Runner::run(r);
+    EXPECT_FALSE(res.ok());
+    EXPECT_TRUE(res.outputLimitExceeded);
+    EXPECT_EQ(res.failureReason(), "limit_exceeded");
+    EXPECT_TRUE(output_ == packets(40)) << output_.size() << " bytes, expected " << packets(40).size();
+    expectNoChildren();
+}
+#endif
 
 // ── preview.* config ────────────────────────────────────────────────────────────────────────────────────────
 
