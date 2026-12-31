@@ -3,9 +3,9 @@ import pkg from './package.json'
 
 const isTurbo = process.env.NEXT_TURBO === 'true'
 
-// Icons (FontAwesome SVGs) carry no fill of their own, so an SVG path would paint black: SVGR puts fill="currentColor"
-// on the root and marks it data-vh-icon, which globals.css colors with the brand cyan by default (#188). SVGR has no
-// `fill` option; it used to be passed here and was silently ignored.
+// Icons (src/icons/vh) set fill and stroke on their inner groups. SVGR marks the root data-vh-icon, which globals.css
+// colors with the brand cyan by default (#188), and puts fill="currentColor" there so a shape without a paint of its own
+// takes that color instead of black. SVGR has no `fill` option: one passed outside svgProps is silently ignored.
 const svgrOptions = { icon: true, svgProps: { fill: 'currentColor', 'data-vh-icon': '' } }
 
 const nextConfig: NextConfig = {

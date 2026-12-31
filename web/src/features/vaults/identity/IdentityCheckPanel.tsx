@@ -113,7 +113,7 @@ export const IdentityCheckPanel = ({ vault }: { vault: VaultDetail }) => {
           hint={
             byNode && !own ? (
               <>
-                Every vault on this server needs one now (<Link className="underline" href="/settings#auth">Settings › Security</Link>). Turn this on to keep it if that changes.
+                Every vault on this server needs one now (<Link className="underline" href="/settings/security#auth">Settings › Security</Link>). Turn this on to keep it if that changes.
               </>
             ) : own ? (
               'Files, previews, downloads and uploads ask for a passkey, or the password and a code, once per sign-in and again after a lock or an idle period. Cancelling never signs anyone out.'

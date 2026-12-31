@@ -165,7 +165,7 @@ test('without a public address the dialog says how far the link reaches', async 
   await console_(page, { answer: frame => (frame.command === 'share.address.check' ? { data: { state: 'no_address', origin: null, message: 'This server has no public address yet.' } } : undefined) })
   await share(page, 'notes.txt')
   await expect(page.getByText('This server has no public address yet, so the link only works for people in your network.')).toBeVisible()
-  await expect(page.getByRole('link', { name: 'Add a public address' })).toHaveAttribute('href', '/settings#sharing')
+  await expect(page.getByRole('link', { name: 'Add a public address' })).toHaveAttribute('href', '/settings/network#public_addresses')
 })
 
 test('Share through lists every address of every server, and why one can’t be picked', async ({ page }) => {

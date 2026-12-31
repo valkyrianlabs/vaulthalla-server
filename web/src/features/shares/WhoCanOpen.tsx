@@ -24,16 +24,16 @@ export const isComplete = ({ named, emails }: Audience) => !named || emails.leng
 const useKinds = () => {
   const policy = useSharingPolicy()
   const email = useWs('package.options', {}, { staleTime: 60_000 }).data?.email
-  const settings = (text: string) => (
-    <Link href="/settings" className="text-accent-text hover:underline">
+  const settings = (text: string, section: 'security#sharing' | 'connections#email') => (
+    <Link href={`/settings/${section}`} className="text-accent-text hover:underline">
       {text}
     </Link>
   )
   return {
-    anyone: policy.modes.includes('public') ? null : <>Turned off on this server. {settings('Open settings')}</>,
+    anyone: policy.modes.includes('public') ? null : <>Turned off on this server. {settings('Open settings', 'security#sharing')}</>,
     named:
-      !policy.modes.includes('email_validated') || email?.reason === 'disabled' ? <>Turned off on this server. {settings('Open settings')}</>
-      : email && !email.available ? <>Not available: this server can’t send email yet. {settings('Set up email')}</>
+      !policy.modes.includes('email_validated') || email?.reason === 'disabled' ? <>Turned off on this server. {settings('Open settings', 'security#sharing')}</>
+      : email && !email.available ? <>Not available: this server can’t send email yet. {settings('Set up email', 'connections#email')}</>
       : null,
   }
 }

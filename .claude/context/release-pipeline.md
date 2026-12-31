@@ -49,7 +49,7 @@ starts `release.yml`. Never without the maintainer's instruction: a `v*` tag pub
 ## Building
 
 `vlr build-deb` refuses an unprepared tree. It runs `[debian] pre_build` in the repo root
-(`web/bin/build_release_payload.sh build/web-payload`: private icons via `web/bin/sync_private_icons.sh`,
+(`web/bin/build_release_payload.sh build/web-payload`:
 `pnpm install --frozen-lockfile`, clean `pnpm build`, and the web tarball
 `vaulthalla-web_<VERSION>_next-standalone.tar.gz`), copies the work tree to `build/deb/src` (minus `build_excludes`:
 local secrets/overrides, stale build dirs, `.claude`), runs `dpkg-buildpackage -us -uc -b` there, and collects the
@@ -61,7 +61,6 @@ local secrets/overrides, stale build dirs, `.claude`), runs `dpkg-buildpackage -
 
 Local rehearsal of exactly that: `make deb` (`bin/install_deb.sh`): a throwaway worktree of **HEAD** → `vlr prepare`
 → `build-deb` → `checksums` → `validate-artifacts`, artifacts copied to `dist/`. Commit first; nothing is published.
-The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulthalla-web-icons`).
 
 ## GitHub workflows
 
@@ -143,22 +142,20 @@ The build needs the private icons (`$VAULTHALLA_WEB_ICON_SRC`, default `~/vaulth
     `NEXUS_REPO_URL=https://apt.valkyrianlabs.com` (was apt.vaulthalla.sh until 2026-10-27; that host is now an
     alias of the same Apthalla repository), `RELEASE_PUBLISH_MODE=nexus`. Environment-scoped values are only
     visible to jobs that declare `environment: Production`.
-- Composite actions (`.github/actions/`): `runner`, `build`, `test`, `setup_web`, `build_web`, `sync_web_icons`
-  (calls `web/bin/sync_private_icons.sh`), `test_web`, `setup_valkyrianlabs_tools` (vl-release, pmdocs from apt).
+- Composite actions (`.github/actions/`): `runner`, `build`, `test`, `setup_web`, `build_web`, `test_web`, `setup_valkyrianlabs_tools` (vl-release, pmdocs from apt).
   Heavy runners (2026-11-06): the compile-heavy `build` job runs on `vm-build-1..2` (label `ci-heavy`, VM `vl-gh-runner-home`;
   `CI_MEMORY=17g`, `CI_BUILD_JOBS=8`, 2 job slots). `runs-on` is `[self-hosted, Linux, X64, ${{ vars.CI_HEAVY_LABEL || 'ci-heavy' }}]`;
   failover: `gh variable set CI_HEAVY_LABEL --org valkyrianlabs --body vps-ci` (back to `ci-heavy` when the VM is up).
-  The licensed icon store (`/opt/ci/vaulthalla-web-icons`) exists only on the VPS: the `build` job is C++ only and the `web` job (VPS) mounts it.
+  The `build` job is C++ only; the `web` job runs on the VPS.
   Topology and install steps: valkyrianlabs/infra `docs/ci-runners.md`.
   Light runners: the Valkyrian Labs VPS build pool (valkyrianlabs org runners labelled `vps-ci`, in the shared `ci.slice`
   CPU/memory pool; the repository moved from vaulthalla/server in 2026-10). CI targets `[self-hosted, Linux, X64, vps-ci]`
-  (fork PRs: `ubuntu-latest`, which has no icon store); release jobs target the same labels. Every step runs in the
+  (fork PRs: `ubuntu-latest`); release jobs target the same labels. Every step runs in the
   disposable CI container (`ci/run-ci`, rootless Podman, `ci/Containerfile` with the Build-Depends, g++ 14, ccache,
   Node/pnpm, vl-release, pmdocs, gh, shellcheck) as the job's default shell, composite actions included: no host
   sudo/apt/Docker, `sudo meson install` only touches the container. The one exception is the required `build` job: no
   checkout, it only compares the other jobs' results in the runner's own shell. Caches persist on the runner in
-  `~/.cache/vaulthalla-ci/{ccache,pnpm-store,npm}` of the runner user; the licensed icon store
-  (`/opt/ci/vaulthalla-web-icons`) is mounted read-only (`CI_RO_MOUNTS`, `VAULTHALLA_WEB_ICON_SRC`).
+  `~/.cache/vaulthalla-ci/{ccache,pnpm-store,npm}` of the runner user.
   `setup_valkyrianlabs_tools` is no longer used by the workflows.
 
 ### Re-run rules
