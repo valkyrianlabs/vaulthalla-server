@@ -1,0 +1,2 @@
+- Replace the web console's third-party icons with Vaulthalla's own, committed under `web/src/icons/vh`.
+- Remove the private icon store and its sync step from the web build, CI and release workflows.

@@ -104,6 +104,3 @@ yarn-error.log*
 
 # vercel
 /web/.vercel
-
-# misc web
-/web/public/icons/fa/

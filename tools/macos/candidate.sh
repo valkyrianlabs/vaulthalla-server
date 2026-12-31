@@ -12,7 +12,7 @@
 #
 # Stage contents: meson install (prefix /usr/local, -O3, no unit tests) minus headers and static libraries; the web
 # console under share/vaulthalla-web: from VH_CANDIDATE_WEB_TARBALL (a release web bundle, made for macOS by
-# tools/macos/pkg/web-for-macos.sh; how CI does it, since only the Linux runner has the licensed icons), left out with
+# tools/macos/pkg/web-for-macos.sh; how CI does it), left out with
 # VH_CANDIDATE_WEB=none (added later), else this checkout's standalone build (web/.next, rebuilt unless
 # VH_CANDIDATE_REUSE_WEB=1), as
 # debian/rules does; the official Node 24 runtime under libexec/vaulthalla/node (Homebrew's node links @rpath

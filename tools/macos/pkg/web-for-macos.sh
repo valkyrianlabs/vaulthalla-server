@@ -1,7 +1,6 @@
 #!/bin/bash
 # The web console for the macOS package, from the release's web bundle (vaulthalla-web_<v>_next-standalone.tar.gz,
-# built by web/bin/build_release_payload.sh on the Linux runner, which has the licensed icon set; GitHub's macOS
-# runners don't, so the console is never built there).
+# built by web/bin/build_release_payload.sh on the Linux runner; the release builds the console once, never on macOS).
 #
 #   tools/macos/pkg/web-for-macos.sh TARBALL DESTDIR    # -> DESTDIR/usr/local/share/vaulthalla-web
 #
