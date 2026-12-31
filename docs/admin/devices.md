@@ -132,7 +132,7 @@ The protocol, including `may_pair_for_others`, which tells Desktop beforehand wh
 ### This Mac pairs on its own
 
 When Vaulthalla Desktop runs on the same Mac as the server, it sets that server up by itself: at launch, or as soon
-as a server is installed while it runs. The `valkyrianlabs/tap/vaulthalla` cask installs both and opens Desktop once,
+as a server is installed while it runs. The `vaulthalla/tap/vaulthalla` cask installs both and opens Desktop once,
 so the install ends with this Mac's server already in Desktop. There is no code to compare and nothing to click.
 
 The trust comes from your macOS account. Desktop runs `vh` as you, over the daemon's local socket, where the daemon

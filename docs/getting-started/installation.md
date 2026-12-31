@@ -37,9 +37,9 @@ Full guide: [Install On Linux](/linux/installation). If the install fails: [Linu
 With Homebrew:
 
 ```bash
-brew trust valkyrianlabs/tap                              # once: the meta cask's dependencies load from it
-brew install --cask valkyrianlabs/tap/vaulthalla          # server + Vaulthalla Desktop (macOS 27+)
-brew install --cask valkyrianlabs/tap/vaulthalla-server   # server only, for headless Macs
+brew trust vaulthalla/tap                              # once: the meta cask's dependencies load from it
+brew install --cask vaulthalla/tap/vaulthalla          # server + Vaulthalla Desktop (macOS 27+)
+brew install --cask vaulthalla/tap/vaulthalla-server   # server only, for headless Macs
 ```
 
 Or with the installer package: download `vaulthalla-<version>-arm64.pkg` from the [GitHub releases](https://github.com/vaulthalla/server/releases), then:

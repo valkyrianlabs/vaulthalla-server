@@ -538,7 +538,7 @@ jobs:
           key: release-macos-${{ github.run_id }}-${{ github.run_attempt }}
 
   # Attaches the package to the GitHub release and updates the Homebrew casks vaulthalla and vaulthalla-server
-  # (valkyrianlabs/homebrew-tap, with HOMEBREW_TAP_TOKEN: contents:write on that repository; without it the cask update
+  # (vaulthalla/homebrew-tap, with RELEASE_FINALIZE_TOKEN: contents:write on the org's repositories; without it the cask update
   # is skipped with a warning).
   macos-publish:
     name: Publish the macOS package
@@ -582,12 +582,12 @@ jobs:
 
       - name: Update the Homebrew casks
         env:
-          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          TAP_TOKEN: ${{ secrets.RELEASE_FINALIZE_TOKEN }}
           VERSION: ${{ needs.release-check.outputs.version }}
         run: |
           set -euo pipefail
-          if [ -z "$TAP_TOKEN" ]; then echo "::warning::no HOMEBREW_TAP_TOKEN: cask not updated"; exit 0; fi
-          git clone -q "https://x-access-token:${TAP_TOKEN}@github.com/valkyrianlabs/homebrew-tap.git" tap
+          if [ -z "$TAP_TOKEN" ]; then echo "::warning::no RELEASE_FINALIZE_TOKEN: cask not updated"; exit 0; fi
+          git clone -q "https://x-access-token:${TAP_TOKEN}@github.com/vaulthalla/homebrew-tap.git" tap
           mkdir -p tap/Casks
           cp pkg/vaulthalla.rb pkg/vaulthalla-server.rb tap/Casks/
           cd tap

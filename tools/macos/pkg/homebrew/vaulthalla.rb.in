@@ -1,10 +1,10 @@
 # Homebrew meta cask: Vaulthalla on this Mac, the server and the Desktop app (rendered per release by
-# tools/macos/pkg/render-cask.sh into the valkyrianlabs/homebrew-tap repository as Casks/vaulthalla.rb). It installs
-# nothing itself: it depends on the vaulthalla-server and vaulthalla-desktop casks, so each installs and upgrades to its
-# own latest release and neither release carries the other. A cask must download something, so this one fetches the
-# server package's .sha256 (a few bytes) and only stages it.
+# tools/macos/pkg/render-cask.sh into the vaulthalla/homebrew-tap repository as Casks/vaulthalla.rb). It installs
+# nothing itself: it depends on the vaulthalla-server and vaulthalla-desktop casks, so each installs and upgrades to
+# its own latest release and neither release carries the other. A cask must download something, so this one fetches
+# the server package's .sha256 (a few bytes) and only stages it.
 #
-# Homebrew loads a dependency cask only from a trusted tap: run `brew trust valkyrianlabs/tap` once first.
+# Homebrew loads a dependency cask only from a trusted tap: run `brew trust vaulthalla/tap` once first.
 cask "vaulthalla" do
   version "@VERSION@"
   sha256 "@SHA256_FILE_SHA256@"
@@ -15,8 +15,8 @@ cask "vaulthalla" do
   homepage "https://vaulthalla.io/"
 
   depends_on cask: [
-    "valkyrianlabs/tap/vaulthalla-server",
-    "valkyrianlabs/tap/vaulthalla-desktop",
+    "vaulthalla/tap/vaulthalla-server",
+    "vaulthalla/tap/vaulthalla-desktop",
   ]
 
   stage_only true
@@ -38,8 +38,8 @@ cask "vaulthalla" do
 
   caveats <<~EOS
     Vaulthalla is installed as two casks, which upgrade on their own:
-      valkyrianlabs/tap/vaulthalla-server   the service, web console and vh CLI (`brew upgrade`)
-      valkyrianlabs/tap/vaulthalla-desktop  the app (updates itself)
+      vaulthalla/tap/vaulthalla-server   the service, web console and vh CLI (`brew upgrade`)
+      vaulthalla/tap/vaulthalla-desktop  the app (updates itself)
     Vaulthalla Desktop sets itself up with this server when it opens: no pairing code to compare.
     Uninstalling this cask leaves both; uninstall them by name.
   EOS

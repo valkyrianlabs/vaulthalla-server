@@ -17,7 +17,7 @@ Vaulthalla runs on Apple Silicon Macs as a headless system service: the same C++
 To install the server now:
 
 ```bash
-brew install --cask valkyrianlabs/tap/vaulthalla-server
+brew install --cask vaulthalla/tap/vaulthalla-server
 ```
 
 Then sign in at `http://127.0.0.1:36968` as `admin`. [Install On macOS](/macos/installation) has the installer package, the Desktop cask and the first password.

@@ -27,28 +27,28 @@ Either path installs the same server and leaves it running. If the installer rep
 For a headless or self-hosted Mac, install the server only:
 
 ```bash
-brew install --cask valkyrianlabs/tap/vaulthalla-server
+brew install --cask vaulthalla/tap/vaulthalla-server
 ```
 
 For local-first use on this Mac, install the server and Vaulthalla Desktop (macOS 27 or later):
 
 ```bash
-brew trust valkyrianlabs/tap      # once: the meta cask's dependencies load from the tap
-brew install --cask valkyrianlabs/tap/vaulthalla
+brew trust vaulthalla/tap      # once: the meta cask's dependencies load from the tap
+brew install --cask vaulthalla/tap/vaulthalla
 ```
 
 ::docs-table[Homebrew casks]{kind="generic"}
 | Cask | Installs | For |
 | --- | --- | --- |
-| `valkyrianlabs/tap/vaulthalla` | Server + Desktop | local-first use on this Mac, the full experience (macOS 27 or later) |
-| `valkyrianlabs/tap/vaulthalla-server` | Server only | headless and self-hosted Macs (macOS 14 or later) |
-| `valkyrianlabs/tap/vaulthalla-desktop` | Desktop only | managing Vaulthalla nodes on other machines |
+| `vaulthalla/tap/vaulthalla` | Server + Desktop | local-first use on this Mac, the full experience (macOS 27 or later) |
+| `vaulthalla/tap/vaulthalla-server` | Server only | headless and self-hosted Macs (macOS 14 or later) |
+| `vaulthalla/tap/vaulthalla-desktop` | Desktop only | managing Vaulthalla nodes on other machines |
 
 `vaulthalla` is a meta cask: it installs nothing itself and depends on the other two, so each installs and upgrades to its own latest release. Homebrew loads dependency casks only from a trusted tap, which is why the meta cask needs `brew trust` once.
 
 The install ends by opening Vaulthalla Desktop once, already set up with the server on this Mac: there is no pairing code to compare, because your macOS account is the proof. Desktop pairs through the server's `vh` as you, so it acts as the Vaulthalla account you're bound to (`admin`, for the person who installed the server). See [This Mac Pairs On Its Own](/admin/devices#this-mac-pairs-on-its-own). Upgrades don't open it again.
 
-`vaulthalla-server` and `vaulthalla-desktop` alone need no `brew trust`: name them in full and Homebrew taps `valkyrianlabs/tap` and trusts the cask you named. The server asks for your password and installs the package with macOS's `installer`; Vaulthalla Desktop updates itself.
+`vaulthalla-server` and `vaulthalla-desktop` alone need no `brew trust`: name them in full and Homebrew taps `vaulthalla/tap` and trusts the cask you named. The server asks for your password and installs the package with macOS's `installer`; Vaulthalla Desktop updates itself.
 :::
 
 :::tab[Installer package]{value="pkg"}
@@ -59,7 +59,7 @@ shasum -a 256 -c vaulthalla-<version>-arm64.pkg.sha256
 sudo installer -pkg vaulthalla-<version>-arm64.pkg -target /
 ```
 
-The package installs the server. Vaulthalla Desktop is a separate download from its [releases](https://github.com/valkyrianlabs/vaulthalla-desktop-releases/releases).
+The package installs the server. Vaulthalla Desktop is a separate download from its [releases](https://github.com/vaulthalla/desktop-releases/releases).
 :::
 
 :::
@@ -150,8 +150,16 @@ The full map is in [Runtime Paths](/reference/runtime-paths).
 Install the newer package the same way you installed it, with Homebrew or the installer:
 
 ```bash
-brew upgrade --cask valkyrianlabs/tap/vaulthalla-server                     # Homebrew
+brew upgrade --cask vaulthalla/tap/vaulthalla-server                        # Homebrew
 sudo installer -pkg vaulthalla-<new-version>-arm64.pkg -target /            # installer package
+```
+
+If you installed the casks from `valkyrianlabs/tap`, where they lived until 2026-12-31, switch to their new tap once. Until you do, Homebrew offers no more upgrades. Nothing is reinstalled, and your data and settings stay as they are:
+
+```bash
+brew tap vaulthalla/tap
+brew trust vaulthalla/tap
+brew update
 ```
 
 The installer stops the LaunchDaemons, replaces the files, and provisioning starts them again, including Caddy if you configured it. Vaults, the database, configuration and the CLI binding are kept. Reinstalling the same version is safe and repairs a damaged install.
@@ -161,8 +169,8 @@ The installer stops the LaunchDaemons, replaces the files, and provisioning star
 ::docs-table[Uninstall commands]{kind="generic"}
 | Goal | Installer package | Homebrew |
 | --- | --- | --- |
-| Remove the program and keep your data, so a later install picks up where you left off | `sudo "/Library/Application Support/Vaulthalla/uninstall.sh"` | `brew uninstall --cask valkyrianlabs/tap/vaulthalla-server` |
-| Remove everything: vault data, the database, logs, configuration, certificates and the `_vaulthalla` account | `sudo "/Library/Application Support/Vaulthalla/uninstall.sh" --purge` | `brew uninstall --zap --cask valkyrianlabs/tap/vaulthalla-server` |
+| Remove the program and keep your data, so a later install picks up where you left off | `sudo "/Library/Application Support/Vaulthalla/uninstall.sh"` | `brew uninstall --cask vaulthalla/tap/vaulthalla-server` |
+| Remove everything: vault data, the database, logs, configuration, certificates and the `_vaulthalla` account | `sudo "/Library/Application Support/Vaulthalla/uninstall.sh" --purge` | `brew uninstall --zap --cask vaulthalla/tap/vaulthalla-server` |
 
 Uninstalling the `vaulthalla` meta cask leaves the server and the app installed.
 

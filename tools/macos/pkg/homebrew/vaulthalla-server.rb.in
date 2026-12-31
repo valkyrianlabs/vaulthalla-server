@@ -1,6 +1,6 @@
 # Homebrew cask for the Vaulthalla server (rendered per release by tools/macos/pkg/render-cask.sh into the
-# valkyrianlabs/homebrew-tap repository as Casks/vaulthalla-server.rb). `brew install --cask
-# valkyrianlabs/tap/vaulthalla-server` runs the same package as `sudo installer -pkg`, so both paths provision
+# vaulthalla/homebrew-tap repository as Casks/vaulthalla-server.rb). `brew install --cask
+# vaulthalla/tap/vaulthalla-server` runs the same package as `sudo installer -pkg`, so both paths provision
 # identically. The `vaulthalla` meta cask depends on it.
 cask "vaulthalla-server" do
   version "@VERSION@"
@@ -12,9 +12,9 @@ cask "vaulthalla-server" do
   homepage "https://vaulthalla.io/"
 
   depends_on arch: :arm64
-  depends_on macos: :sonoma
   # gpg: vault read grants (and key exports with --recipient) encrypt to OpenPGP keys with the system GnuPG.
   depends_on formula: "gnupg"
+  depends_on macos: :sonoma
 
   pkg "vaulthalla-#{version}-arm64.pkg"
 
@@ -35,6 +35,6 @@ cask "vaulthalla-server" do
     Vaulthalla runs as a system service (LaunchDaemons sh.vaulthalla.*) and starts at boot.
     Web console: http://127.0.0.1:36968 (user 'admin'; first password:
       sudo cat "/Library/Application Support/Vaulthalla/state/super_admin_initial_password")
-    Vaulthalla Desktop: brew install --cask valkyrianlabs/tap/vaulthalla-desktop
+    Vaulthalla Desktop: brew install --cask vaulthalla/tap/vaulthalla-desktop
   EOS
 end
