@@ -1,6 +1,6 @@
 # Vaulthalla icons
 
-Vaulthalla's own line icons (24x24), built from the `vaulthalla/icons` repository at version 0.1.0. `src/components/ui/icons.ts`
+Vaulthalla's own line icons (24x24), built from the `vaulthalla/icons` repository at version 0.1.1. `src/components/ui/icons.ts`
 exports every one of them. The files are committed: no build step fetches or generates them.
 
 To refresh them, build the set, copy its `icons/regular/*.svg` over this directory, update the version above and add
