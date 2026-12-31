@@ -557,12 +557,12 @@ wasm + wrapper emitted to `/_next/static/media` via `new URL(..., import.meta.ur
 - `next.config.ts`: SVGR loader (webpack + `turbopack.rules`), `images.localPatterns /preview**`, redirects,
   `devIndicators: false`. `package.json` `sideEffects: ["**/*.css"]`.
 
-## Private icons (build gotcha)
+## Icons
 
-FontAwesome Pro icons aren't in git (`/web/public/icons/fa/` is ignored). `web/bin/sync_private_icons.sh` (CI:
-`.github/actions/sync_web_icons`) copies only the icons the code imports (`@/fa-*/…svg`, mostly via
-`src/components/ui/icons.ts`) from `$VAULTHALLA_WEB_ICON_SRC` (default `~/vaulthalla-web-icons`). A fresh checkout's
-`pnpm build` fails without them; any new icon must exist in that store.
+Vaulthalla's own line icons (24x24, built from the `vl-vh-icons` set) are committed under `web/src/icons/vh/` and
+exported from `src/components/ui/icons.ts`, the only file that imports SVGs. Many export names differ from the file name
+(`HouseIcon` is `home.svg`); newer ones follow it. Nothing is fetched at build time. The README beside the files says how
+to refresh them; `tools/contracts/test_web_icons_contract.py` keeps files and exports in step.
 
 ## Testing
 

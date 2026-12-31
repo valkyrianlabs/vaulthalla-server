@@ -71,7 +71,7 @@ This is the contributor-facing map of the repo. It is not a full internal design
 
 The web client is a real contributor surface, but it is still wired into auth and websocket behavior. Small UX work is fair game. New flows, new command surfaces, and auth/session changes should start with discussion.
 
-One practical caveat: the CI web build syncs private icon assets from `~/vaulthalla-web-icons` in `.github/actions/build_web/action.yml`. If you are touching web UI and hit build failures related to missing private icons, coordinate with the maintainer rather than stubbing fake assets into the repo.
+Icons are Vaulthalla's own, committed under `web/src/icons/vh/` and exported from `web/src/components/ui/icons.ts`. Import them from there; the README beside the files says how the set is refreshed.
 
 ### Previews, downloads and the byte-serving spine
 

@@ -7,8 +7,8 @@ Integration branch `phase1/hardening` → PR #124. Issues #97–#133 on the "Vau
 
 - **Candidates are CI-built.** Every fix was installed on vh-storage from a `release.yml` *dry-run* artifact
   (`gh workflow run release.yml --ref <branch> -f publish=dry-run`, then `gh run download`): same pipeline,
-  same runner, nothing published. Local `.deb` builds aren't possible on the dev VM (private web icons live
-  only on the CI runner).
+  same runner, nothing published. Local `.deb` builds weren't possible on the dev VM then (the web icons
+  lived only on the CI runner; they are committed now).
 - **Copying to the lab:** vh-storage's sshd has no sftp Subsystem, so modern `scp` fails. Stream instead:
   `ssh vh-storage 'cat > /tmp/x.deb' < x.deb` (`tools/lab/lab_smoke.py` does this; since 2026-10-02 candidates never go on vh-storage).
 - **Crash diagnosis on the lab:** `systemd-coredump` + `gdb` are installed there. Shipped binaries are stripped;

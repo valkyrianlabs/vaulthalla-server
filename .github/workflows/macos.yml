@@ -181,8 +181,8 @@ jobs:
         with:
           node-version: '24'
 
-      # GitHub's Macs don't have the licensed icon set, so the console comes from the latest release's web bundle
-      # (built on the Linux runner), as release.yml takes it from release-artifacts.
+      # The console comes from the latest release's web bundle (built on the Linux runner), as release.yml takes it
+      # from release-artifacts.
       - name: Web bundle (latest release)
         env:
           GH_TOKEN: ${{ github.token }}

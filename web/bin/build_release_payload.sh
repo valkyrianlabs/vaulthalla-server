@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release web build (release.toml [debian] pre_build): private icons, a clean production build that
+# Release web build (release.toml [debian] pre_build): a clean production build that
 # debian/rules packages (web/.next/standalone + web/.next/static + web/public), and the standalone deployable
 # tarball attached to the GitHub release: <output-dir>/vaulthalla-web_<VERSION>_next-standalone.tar.gz.
 set -euo pipefail
@@ -11,8 +11,6 @@ OUTPUT_DIR="${1:?usage: build_release_payload.sh <output-dir>}"
 VERSION="$(tr -d '[:space:]' < "$REPO_ROOT/VERSION")"
 
 command -v pnpm >/dev/null 2>&1 || { echo "pnpm is not on PATH" >&2; exit 1; }
-
-bash "$WEB_DIR/bin/sync_private_icons.sh"
 
 echo "[web] pnpm install --frozen-lockfile"
 pnpm --dir "$WEB_DIR" install --frozen-lockfile

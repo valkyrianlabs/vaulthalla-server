@@ -3,8 +3,6 @@ description: 'Builds the web frontend.'
 runs:
   using: "composite"
   steps:
-    - name: Sync private web icons
-      uses: ./.github/actions/sync_web_icons
     - name: Install dependencies
       shell: bash ./ci/run-ci bash -euo pipefail {0}
       run: cd web && pnpm install --frozen-lockfile

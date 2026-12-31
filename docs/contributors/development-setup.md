@@ -37,7 +37,7 @@ From the repo root:
 bash tools/dev/verify.sh doctor
 ```
 
-The `doctor` profile checks for `git`, `python3`, `node`, `pnpm`, `meson`, and `ninja`, flags Node and pnpm versions that drift from `web/.nvmrc` and the `packageManager` pin, and reports a missing `web/node_modules`, missing private web icons, an unconfigured `build/` directory, and release-version drift.
+The `doctor` profile checks for `git`, `python3`, `node`, `pnpm`, `meson`, and `ninja`, flags Node and pnpm versions that drift from `web/.nvmrc` and the `packageManager` pin, and reports a missing `web/node_modules`, an unconfigured `build/` directory, and release-version drift.
 
 ## Toolchains
 
@@ -267,10 +267,6 @@ it under a prefix per test, and deletes it afterwards, also when tests fail. Not
 cd web
 pnpm install --frozen-lockfile
 ```
-
-### Web build failures caused by missing private icons
-
-The CI web build syncs private icons from `~/vaulthalla-web-icons` before `pnpm build`. If local web build work depends on those assets, coordinate with the maintainer instead of committing fake replacements.
 
 ### DB-backed unit tests outside `make test`
 

@@ -16,10 +16,10 @@ concurrency:
 
 # Runners: pushes and pull requests from branches of this repository run on the
 # Valkyrian Labs VPS build pool (label vps-ci); pull requests from forks (untrusted code that could also
-# rewrite this file) run on GitHub-hosted runners, which have no licensed icon store, so their icon sync fails.
+# rewrite this file) run on GitHub-hosted runners.
 # Every run step (including the composite actions') executes in the disposable CI container (ci/run-ci,
 # rootless Podman, ci/Containerfile): no host sudo, apt or Docker. ccache and the pnpm store persist in the
-# runner's cache; the licensed icon store is mounted read-only and never enters the repository.
+# runner's cache.
 env:
   CI_CACHE_NAMES: ccache
 
@@ -146,10 +146,6 @@ jobs:
       run:
         shell: bash ./ci/run-ci bash -euo pipefail {0}
     timeout-minutes: 30
-    # Only the web job needs the licensed icon store (mounted read-only; VPS runners only).
-    env:
-      CI_RO_MOUNTS: /opt/ci/vaulthalla-web-icons:/opt/vaulthalla-web-icons
-      VAULTHALLA_WEB_ICON_SRC: /opt/vaulthalla-web-icons
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/runner

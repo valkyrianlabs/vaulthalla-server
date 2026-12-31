@@ -30,7 +30,7 @@ finalize_commit_message = "chore(release): record v{version} [skip ci]"
 distribution = "unstable"
 urgency = "high"
 maintainer = "Cooper Larson <cooper@valkyrianlabs.com>"
-# Private icons and the Next.js production build; debian/rules packages web/.next/standalone + static.
+# The Next.js production build; debian/rules packages web/.next/standalone + static.
 # Also writes the web deployable tarball attached to the GitHub release (extra_artifacts).
 pre_build = [["bash", "web/bin/build_release_payload.sh", "build/web-payload"]]
 # Never copied into the build tree: local secrets and overrides (gitignored, absent in CI) and stale build dirs.
