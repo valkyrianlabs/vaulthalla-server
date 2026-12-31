@@ -1063,6 +1063,23 @@ private:
     std::filesystem::path oldMountPath_;
 };
 
+// Half of a disk of 1 TB is free, whatever the machine has (as db_suite.hpp does for the database suites). While the disk is
+// low, planning a download asks the trash what could go, which is in the database, and these tests run without one.
+class ScopedRoomyDisk {
+public:
+    ScopedRoomyDisk()
+        : before_(vh::storage::disk::setSpaceForTesting([] {
+              return std::filesystem::space_info{.capacity = 1ULL << 40, .free = 1ULL << 39, .available = 1ULL << 39};
+          })) {}
+    ~ScopedRoomyDisk() { vh::storage::disk::setSpaceForTesting(std::move(before_)); }
+
+    ScopedRoomyDisk(const ScopedRoomyDisk&) = delete;
+    ScopedRoomyDisk& operator=(const ScopedRoomyDisk&) = delete;
+
+private:
+    std::function<std::filesystem::space_info()> before_;
+};
+
 std::shared_ptr<vh::storage::CloudEngine> makePlanningEngine() {
     auto vault = std::make_shared<vh::vault::model::S3Vault>();
     vault->id = 77;
@@ -2592,6 +2609,7 @@ TEST(S3CostSafetyTest, PlannerIgnoresHttpUploadScratchOnEitherSide) {
 // What a pass may not download stays in the bucket and is listed; the rest of the pass goes on.
 TEST(S3CostSafetyTest, PlannerLeavesWhatIsOverTheDownloadBudget) {
     const ScopedPathRoots paths(vh::test::uniqueTempRoot("vh_planner_budget"));
+    const ScopedRoomyDisk disk;
     auto engine = makePlanningEngine();
     engine->paths = std::make_shared<vh::fs::model::Path>("planner-budget", "planner-budget");
     std::filesystem::create_directories(engine->paths->backingVaultRoot);
@@ -4458,6 +4476,7 @@ TEST(S3CostSafetyTest, PlannerBlocksArchiveBodyDownloads) {
 TEST(S3CostSafetyTest, PlannerDownloadsAnArchivedObjectOnceItsRestoreHasFinished) {
     // A planned download is checked against the vault's free space, so the engine needs real roots.
     ScopedPathRoots paths(vh::test::uniqueTempRoot("vh_planner_restored"));
+    const ScopedRoomyDisk disk;
     for (const bool finished : {false, true}) {
         SCOPED_TRACE(finished);
         auto engine = makePlanningEngine();
