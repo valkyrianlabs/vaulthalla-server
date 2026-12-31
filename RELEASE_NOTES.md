@@ -1,5 +1,26 @@
 # Vaulthalla release notes
 
+<!-- vl-release:entry version=1.44.3 -->
+## 1.44.3 — A malformed PDF can't stop the server
+
+_Released 2026-12-31_
+
+Showing the preview of one malformed PDF could stop the whole server. This release fixes that. On a Mac installed with
+Homebrew, it also needs one step from you before the next upgrade: the casks moved to another tap.
+
+### Previews
+
+- **One malformed PDF can no longer stop the server.** Showing the preview of a PDF with a certain kind of invalid image ended
+  the whole server process, not just that preview. Vaulthalla now requires a newer PDFium, which leaves such an image out. On
+  Linux the upgrade brings the new `libpdfium8059` along, and the macOS package includes it.
+
+### macOS
+
+- **The Homebrew casks moved to `vaulthalla/tap`.** Install with `brew install --cask vaulthalla/tap/vaulthalla-server`, or
+  `vaulthalla/tap/vaulthalla` for the server and Vaulthalla Desktop. If you installed them from `valkyrianlabs/tap`, run
+  `brew tap vaulthalla/tap`, `brew trust vaulthalla/tap` and `brew update` once. Until you do, Homebrew offers no more
+  upgrades. Nothing is reinstalled, and your data and settings stay as they are.
+
 <!-- vl-release:entry version=1.44.2 -->
 ## 1.44.2 — Uploads into encrypted cloud vaults
 

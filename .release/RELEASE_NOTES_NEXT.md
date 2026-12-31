@@ -11,7 +11,3 @@ Parallel changes: add a file per change to .release/notes.d/ (and .release/chang
 instead of editing this file; `vlr prepare` appends them below this body. The title here
 is still required; the body may then be empty.
 -->
-# A malformed PDF can't stop the server
-
-Showing the preview of one malformed PDF could stop the whole server. This release fixes that. On a Mac installed with
-Homebrew, it also needs one step from you before the next upgrade: the casks moved to another tap.
