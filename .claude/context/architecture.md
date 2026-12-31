@@ -21,7 +21,10 @@ core-backend, and protocol-map docs, with stale claims corrected.
   The two Vaulthalla-built SDKs come only from the Valkyrian Labs APT repository (apt.valkyrianlabs.com, alias apt.vaulthalla.sh): `libpqxx-vh-dev` (libpqxx 8, a **static** archive
   under its own pkg-config name `libpqxx-vh`, so servers need only `libpq5`) and `libpdfium-dev` (Chromium-tracking
   PDFium, runtime `libpdfium<branch>`, e.g. `libpdfium8059`). The pdfium dependency carries a version window
-  (`>=155.8059`, `<1000`) because the retired `20250629` fork snapshot sorts higher; `tools/contracts` pins both.
+  (`>=159.8152`, `<1000`): 156 ends the process on a PDF image with a Pattern color space, and the retired `20250629`
+  fork snapshot sorts higher. `debian/control` asks for the Linux build (`>= 159.8154.0`), which dpkg-shlibdeps also makes
+  the runtime minimum (the SDK's symbols file names `libpdfium-dev`). A new PDFium package doesn't rebuild the CI image:
+  raise the version check in `ci/Containerfile` with the minimum. `tools/contracts` pins all of it.
   libpqxx stays out of the -O0 PCH (GCC drops its `#pragma GCC diagnostic` fences there).
   It generates `paths.h` (config/runtime/mount/state/log/psql paths, lines ~35-44).
 - Artifacts: `vaulthalla-server`, `vaulthalla-cli` (links `vhusage` for `vh mcp` / `vh skill`), `vh_usage` (manpage markdown generator),

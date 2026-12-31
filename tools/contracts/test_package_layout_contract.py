@@ -111,7 +111,12 @@ class PackageLayoutContractTests(unittest.TestCase):
         self.assertNotIn("dependency('libpqxx'", meson)
         # The retired 2025.06.29 PDFium fork snapshot sorts above Chromium milestones; only the upper bound keeps a
         # stale build host from producing a package that depends on it.
-        self.assertIn("dependency('pdfium', version: ['>=155.8059', '<1000']", meson)
+        self.assertIn("dependency('pdfium', version: ['>=159.8152', '<1000']", meson)
+        # PDFium 156 aborts the daemon on a PDF image with a Pattern color space. The SDK's symbols file carries
+        # Build-Depends-Package, so this minimum also becomes the package's runtime dependency: a server upgrade brings
+        # the fixed library along. The CI image has to be rebuilt for it (its tag follows ci/Containerfile).
+        self.assertRegex(self._read("debian/control"), r"(?m)^ libpdfium-dev \(>= 159\.8154\.0\),$")
+        self.assertIn("pkg-config --atleast-version=159.8154.0 pdfium", self._read("ci/Containerfile"))
 
     def test_core_unit_wants_postgresql_and_bounds_restarts(self) -> None:
         unit = self._read("deploy/systemd/vaulthalla.service.in")

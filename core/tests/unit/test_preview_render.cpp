@@ -28,19 +28,8 @@ std::vector<uint8_t> jpeg(const int w, const int h, const bool progressive) {
     return out;
 }
 
-// One 600x100 pt page: red, green and blue path fills, then a 2x1 inline RGB image (orange, steel blue) scaled over
-// the right half, so both the path and the image compositors are checked for channel order.
-std::vector<uint8_t> colorBandsPdf() {
-    const std::string content =
-        "1 0 0 rg 0 0 100 100 re f 0 1 0 rg 100 0 100 100 re f 0 0 1 rg 200 0 100 100 re f "
-        "q 300 0 0 100 300 0 cm BI /W 2 /H 1 /CS /RGB /BPC 8 ID " +
-        std::string("\xff\x80\x00\x00\x40\xc0", 6) + " EI Q";  // explicit length: the pixels contain NULs
-    const std::vector<std::string> objects = {
-        "<< /Type /Catalog /Pages 2 0 R >>",
-        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 100] /Contents 4 0 R >>",
-        "<< /Length " + std::to_string(content.size()) + " >>\nstream\n" + content + "\nendstream",
-    };
+// A PDF file of `objects`, numbered from 1 in order (the first is the catalog), with its cross-reference table.
+std::vector<uint8_t> pdfOf(const std::vector<std::string>& objects) {
     std::string pdf = "%PDF-1.4\n";
     std::vector<std::size_t> offsets;
     for (std::size_t i = 0; i < objects.size(); ++i) {
@@ -57,6 +46,38 @@ std::vector<uint8_t> colorBandsPdf() {
     pdf += "trailer\n<< /Size " + std::to_string(objects.size() + 1) + " /Root 1 0 R >>\nstartxref\n" +
            std::to_string(xref) + "\n%%EOF\n";
     return {pdf.begin(), pdf.end()};
+}
+
+std::string pdfStream(const std::string& dict, const std::string& data) {
+    return "<< " + dict + "/Length " + std::to_string(data.size()) + " >>\nstream\n" + data + "\nendstream";
+}
+
+// One 600x100 pt page: red, green and blue path fills, then a 2x1 inline RGB image (orange, steel blue) scaled over
+// the right half, so both the path and the image compositors are checked for channel order.
+std::vector<uint8_t> colorBandsPdf() {
+    const std::string content =
+        "1 0 0 rg 0 0 100 100 re f 0 1 0 rg 100 0 100 100 re f 0 0 1 rg 200 0 100 100 re f "
+        "q 300 0 0 100 300 0 cm BI /W 2 /H 1 /CS /RGB /BPC 8 ID " +
+        std::string("\xff\x80\x00\x00\x40\xc0", 6) + " EI Q";  // explicit length: the pixels contain NULs
+    return pdfOf({
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 100] /Contents 4 0 R >>",
+        pdfStream("", content),
+    });
+}
+
+// One 100x100 pt page filled by a 1x1 8-bit image with a Pattern color space, which PDF doesn't allow for images (ISO
+// 32000-1, table 89). The same document as PDFium's testing/resources/image_pattern_colorspace.pdf.
+std::vector<uint8_t> patternImagePdf() {
+    return pdfOf({
+        "<< /Type /Catalog /Pages 2 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /XObject << /Im0 5 0 R >> >> >>",
+        pdfStream("", "q 100 0 0 100 0 0 cm /Im0 Do Q"),
+        pdfStream("/Type /XObject /Subtype /Image /Width 1 /Height 1 /BitsPerComponent 8 /ColorSpace [/Pattern /DeviceRGB] ",
+                  "abcd"),
+    });
 }
 
 std::array<uint8_t, 3> pixelAt(const Raster& r, const double fx) {
@@ -89,6 +110,20 @@ TEST_F(PreviewRenderPdf, PagesRenderStraightIntoRgbInTrueChannelOrder) {
     EXPECT_EQ(pixelAt(r, 7.0 / 12), (std::array<uint8_t, 3>{255, 128, 0}));
     EXPECT_EQ(pixelAt(r, 11.0 / 12), (std::array<uint8_t, 3>{0, 64, 192}));
     EXPECT_THROW((void)renderPdfPage(pdf, 1, 301, Limits{}, pages), InvalidInput);
+}
+
+// PDFium runs inside the daemon, so a failed CHECK in it ends the server, not just the preview. PDFium 156 raised SIGTRAP
+// on this page (fixed upstream in bbb9926d), so one uploaded file was enough. A blank page and a refusal are both fine.
+TEST_F(PreviewRenderPdf, AnImageWithAPatternColorSpaceDoesNotEndTheProcess) {
+    uint32_t pages = 0;
+    try {
+        const auto r = renderPdfPage(patternImagePdf(), 0, 100, Limits{}, pages);
+        EXPECT_EQ(r.width, 100u);
+        EXPECT_EQ(r.height, 100u);
+        EXPECT_EQ(r.rgb.size(), 100u * 100u * 3u);
+    } catch (const InvalidInput&) {
+        SUCCEED();
+    }
 }
 
 TEST(PreviewRender, ProgressiveJpegsGetHalfThePixelBudgetBecauseTheirDecoderBuffersFullResolution) {

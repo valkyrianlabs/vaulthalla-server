@@ -16,7 +16,7 @@ Build-Depends:
  libboost-filesystem-dev,
  libboost-system-dev,
  libpqxx-vh-dev (>= 8.0.2),
- libpdfium-dev,
+ libpdfium-dev (>= 159.8154.0),
  libmagic-dev,
  libyaml-cpp-dev,
  libjpeg-dev,

@@ -109,7 +109,7 @@ runs outside the sandbox. Contract: `test_macos_pkg_contract.py`; parity: `Devic
 
 ## Build and test on a Mac
 
-`tools/macos/bootstrap.sh` (Brewfile, pinned PDFium `chromium/8066`, `libpqxx-vh.pc` alias over Homebrew's shared
+`tools/macos/bootstrap.sh` (Brewfile, pinned PDFium `chromium/8152`, `libpqxx-vh.pc` alias over Homebrew's shared
 libpqxx), then `source tools/macos/env.sh && meson setup build-macos -Dbuild_unit_tests=true && meson compile -C
 build-macos`. DB-backed tests: `eval "$(tools/macos/test-db.sh up)"; meson test -C build-macos; tools/macos/test-db.sh
 down` (disposable cluster on :54329, never the brew service). The required pull-request `build` check includes
