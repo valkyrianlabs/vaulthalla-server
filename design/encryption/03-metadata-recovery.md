@@ -450,7 +450,7 @@ sent to Valkyrian Labs until such a service is designed, approved and explicitly
 
 ### 5.8 As implemented (#370)
 
-- **Codecs.** The vl-keykit library (`valkyrianlabs/vl-keykit`, MIT, pinned in `subprojects/vl-keykit.wrap`; shared
+- **Codecs.** The vl-keykit library (`vaulthalla/keykit`, MIT, pinned in `subprojects/vl-keykit.wrap`; shared
   with Vaulthalla Cloud): `vl::keykit::kev1` (`wrap`, `unwrap` with the reader's checks in §5.2's order, `inspect`,
   `kid`, `skippedByRestore`; suites 1 and 2, OpenSSL 3), `vl::keykit::RecoverySeed` and the kit (`parseKit`/`toJson`).
   Every `kev1`, `recovery_seed` and `object_ids` vector passes in its suite; its `vectors/` is a byte-identical copy of

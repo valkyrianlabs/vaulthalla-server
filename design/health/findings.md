@@ -1,6 +1,6 @@
 # Health findings: classes, acknowledge and silence, remedies, push
 
-Design for the server half of the "Round out the Mac experience" epic (valkyrianlabs/vaulthalla-desktop;
+Design for the server half of the "Round out the Mac experience" epic (vaulthalla/desktop;
 its Desktop half is `docs/mac-experience.md` there). Status: design 2026-11-26; built 2026-11-27: classes, state,
 commands, agents, remedies as data and audit (#499), the push of §6 (`protocols::ws::HealthNotifier`) and the console
 of §11 (#483, `web/src/features/health/findings/`).

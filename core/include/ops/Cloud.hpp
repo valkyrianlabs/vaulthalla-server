@@ -9,7 +9,7 @@
 #include <optional>
 #include <string>
 
-// Vaulthalla Cloud linking (design/cloud/server-link.md, the operator page held until the service opens; valkyrianlabs/vaulthalla-cloud docs/design/installation-linking.md):
+// Vaulthalla Cloud linking (design/cloud/server-link.md, the operator page held until the service opens; vaulthalla/cloud docs/design/installation-linking.md):
 // this server as an installation of a vaulthalla.cloud account. Never required: nothing here runs, and nothing
 // contacts the cloud, until a super admin asks. Super admins only; CLI only (`vh cloud`), and never an agent: linking
 // decides which account this server's recovery records may later be sent to.

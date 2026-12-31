@@ -153,7 +153,7 @@ a dead replica, rotation refused while replicated and done once solo, a join tha
 `test_cloud_relay_protocol.cpp` is DB-free (tickets, the key proof, the read-only walk of every ws command);
 `test_cloud_relay_db.cpp` needs `VH_TEST_DB_*` (relayed streams through the real listener, `CloudRelayService` against
 a fake relay and a fake cloud over the http seam). `CloudRelayServiceTest.AgainstTheRealRelay` runs only with
-`VH_TEST_CLOUD_RELAY_BINARY=<vaulthalla-cloud-relay>` (built from valkyrianlabs/vaulthalla-cloud in a scratch copy:
+`VH_TEST_CLOUD_RELAY_BINARY=<vaulthalla-cloud-relay>` (built from vaulthalla/cloud in a scratch copy:
 `meson setup <scratch>/build && ninja -C <scratch>/build vaulthalla-cloud-relay`); it spawns the relay on a free
 loopback port with a generated `relay.yaml` and carries a browser stream through it. Design: `design/cloud/relay.md`.
 
@@ -230,7 +230,7 @@ Web: `web/tests/e2e/recovery.spec.ts` (scripted ws answers; see `web-client.md`)
 ## WebAuthn verifier (vl-webauthn)
 
 The verifier's suites (W3C L3 vectors, per-check negatives, strict parsers, recorded Chrome ceremonies, fuzz-corpus
-replay) and its libFuzzer targets moved with it to `valkyrianlabs/vl-webauthn`, whose CI runs them and fuzzes every
+replay) and its libFuzzer targets moved with it to `vaulthalla/webauthn`, whose CI runs them and fuzzes every
 change (decision D5). Here the daemon's passkey tests (sign-in, step-up, device approvals) sign with the test-only
 authenticator in `tests/unit/webauthn/Fixtures.hpp`. The VHF1 libFuzzer target moved to vl-vaultfmt (#443), so the
 server builds none.

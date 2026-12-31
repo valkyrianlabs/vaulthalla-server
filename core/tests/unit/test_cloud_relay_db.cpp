@@ -768,7 +768,7 @@ TEST_F(CloudRelayServiceTest, ItRenewsAtTheMidpointAndAnUnknownInstallationStops
 }
 
 // ---- against the cloud's real relay binary (VH_TEST_CLOUD_RELAY_BINARY: vaulthalla-cloud-relay, built from
-// valkyrianlabs/vaulthalla-cloud) ----------------------------------------------------------------------------------------
+// vaulthalla/cloud) ----------------------------------------------------------------------------------------
 
 // The browser's end at the relay: wss /v1/browser, TICKET, WELCOME, then DATA and CREDIT (no stream id) pumped to and
 // from a socketpair the test's Browser speaks TLS on; the stream's end is the WebSocket close code.

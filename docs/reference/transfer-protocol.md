@@ -19,7 +19,7 @@ This page is for client implementers: Vaulthalla Desktop, the web console and an
 :::
 
 Normative for the daemon (`core/`), the web console (`web/`) and Vaulthalla Desktop
-(`valkyrianlabs/vaulthalla-desktop`). "MUST", "SHOULD" and "MAY" are normative. Sizes are bytes; "MiB" is 2^20,
+(`vaulthalla/desktop`). "MUST", "SHOULD" and "MAY" are normative. Sizes are bytes; "MiB" is 2^20,
 "MB" is 10^6. Every size and offset on the wire is an unsigned 64-bit integer (JSON numbers ≤ 2^53, which every
 legal value is).
 

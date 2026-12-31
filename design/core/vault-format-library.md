@@ -74,7 +74,7 @@ What has to move or be inverted:
 
 ## The cut
 
-Name: **`vl-vaultfmt`** (`valkyrianlabs/vl-vaultfmt`), namespace `vl::vaultfmt`, headers `<vl/vaultfmt/*.hpp>`,
+Name: **`vl-vaultfmt`** (`vaulthalla/vaultfmt`), namespace `vl::vaultfmt`, headers `<vl/vaultfmt/*.hpp>`,
 following `vl::keykit` and `vl::sigv4`. Sub-namespaces: `vhf1` (file format), `keys` (object keys), `manifest`
 (documents, content, partition, objects, chain, version log, reader, publisher, store seam), `engine` (the
 database-free session, wave 4), and `c` for the C API. It depends on vl-keykit for `Uid`, `SecretBytes`, `wipe`,
@@ -265,7 +265,7 @@ MIT, for consistency with vl-keykit, vl-sigv4 and vl-webauthn. Work item 7 is no
 Items 1-6 had already landed on main, so the cut was the contract's candidate set as it stood at fc636330: VHF1
 (`crypto/vhf1`), `storage/ObjectKeys`, the manifest (`sync/manifest`: Document, Content, Partition, Objects, Chain,
 VersionLog, Reader, Publisher, Reconcile, Session, Store, WriteCapability), the fuzz target and the two store test
-doubles. It moved unchanged apart from names into `valkyrianlabs/vl-vaultfmt` 0.1.0 (a local repository, untagged, no
+doubles. It moved unchanged apart from names into `vaulthalla/vaultfmt` 0.1.0 (a local repository, untagged, no
 remote yet); the server links it through `subprojects/vl-vaultfmt.wrap` and keeps no copy
 (`tools/contracts/test_format_library_contract.py`). Every golden vector is unchanged; both repositories' suites pass.
 

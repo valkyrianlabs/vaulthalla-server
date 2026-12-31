@@ -16,8 +16,8 @@ read-only audit of this repository before you install it.
 ## How to use it
 
 ```bash
-git clone https://github.com/valkyrianlabs/vaulthalla-server.git
-cd vaulthalla-server
+git clone https://github.com/vaulthalla/server.git
+cd server
 ```
 
 Open your AI coding agent in that folder and paste the prompt below. To copy just the prompt to your clipboard:

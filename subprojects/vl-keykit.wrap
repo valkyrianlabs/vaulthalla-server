@@ -6,7 +6,7 @@ directory = vl-keykit-0.6.0
 # It is committed under subprojects/packagecache/, so every build (and the Debian build, --wrap-mode=nodownload) uses it
 # without the network.
 # 0.2.1 fixed the unity clash 0.2.0 needed a patch for.
-source_url = https://github.com/valkyrianlabs/vl-keykit/releases/download/v0.6.0/vl-keykit-0.6.0.tar.xz
+source_url = https://github.com/vaulthalla/keykit/releases/download/v0.6.0/vl-keykit-0.6.0.tar.xz
 source_filename = vl-keykit-0.6.0.tar.xz
 source_hash = 4e60bf456a216c356c70e6d6b8d91a4a6285f1fe26a60916db70af22b43fdeea
 

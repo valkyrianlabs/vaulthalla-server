@@ -9,7 +9,7 @@ cask "vaulthalla" do
   version "@VERSION@"
   sha256 "@SHA256_FILE_SHA256@"
 
-  url "https://github.com/valkyrianlabs/vaulthalla-server/releases/download/v#{version}/vaulthalla-#{version}-arm64.pkg.sha256"
+  url "https://github.com/vaulthalla/server/releases/download/v#{version}/vaulthalla-#{version}-arm64.pkg.sha256"
   name "Vaulthalla"
   desc "Self-hosted encrypted cloud with the Desktop app, web console and vh CLI"
   homepage "https://vaulthalla.io/"

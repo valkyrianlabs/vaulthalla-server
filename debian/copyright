@@ -1,5 +1,5 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
-Source: https://github.com/valkyrianlabs/vaulthalla-server
+Source: https://github.com/vaulthalla/server
 Upstream-Name: Vaulthalla
 Upstream-Contact: Valkyrian Labs LLC <cooper@valkyrianlabs.com>
 Comment:
@@ -27,7 +27,7 @@ Copyright:
   2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
 License: MIT
 Comment:
- vl-sigv4 (https://github.com/valkyrianlabs/vl-sigv4), the AWS SigV4 library
+ vl-sigv4 (https://github.com/vaulthalla/sigv4), the AWS SigV4 library
  statically linked into vaulthalla-server, built from the release tarball
  pinned in subprojects/vl-sigv4.wrap.
 
@@ -38,7 +38,7 @@ Copyright:
   2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
 License: MIT
 Comment:
- vl-keykit (https://github.com/valkyrianlabs/vl-keykit), the KEV1 key envelope,
+ vl-keykit (https://github.com/vaulthalla/keykit), the KEV1 key envelope,
  recovery seed, recovery kit and account key format library statically linked into
  vaulthalla-server and vh-recovery, built from the release tarball pinned in
  subprojects/vl-keykit.wrap (with the build patch it lists).
@@ -49,7 +49,7 @@ Copyright:
   2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
 License: MIT
 Comment:
- vl-webauthn (https://github.com/valkyrianlabs/vl-webauthn), the WebAuthn
+ vl-webauthn (https://github.com/vaulthalla/webauthn), the WebAuthn
  relying-party verifier statically linked into vaulthalla-server, built from
  the release tarball pinned in subprojects/vl-webauthn.wrap.
 
@@ -59,7 +59,7 @@ Copyright:
   2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
 License: AGPL-3.0+
 Comment:
- vl-vaultfmt (https://github.com/valkyrianlabs/vl-vaultfmt), the vault format
+ vl-vaultfmt (https://github.com/vaulthalla/vaultfmt), the vault format
  library (VHF1 files, object keys, the encrypted manifest) extracted from
  vaulthalla-server and statically linked into it, built from the tarball
  pinned in subprojects/vl-vaultfmt.wrap. The tarball carries vl-keykit's
@@ -72,7 +72,7 @@ Copyright:
   2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
 License: MIT and Unicode-3.0
 Comment:
- vl-rbac (https://github.com/valkyrianlabs/vl-rbac, a private repository), the
+ vl-rbac (https://github.com/vaulthalla/rbac, a private repository), the
  RBAC rules (permission sets, roles, path globs, the filesystem decision), the
  user and group models and the resolver cores, extracted from
  vaulthalla-server and statically linked into it, built from the tarball
@@ -88,7 +88,7 @@ Copyright:
   2026 Valkyrian Labs LLC <cooper@valkyrianlabs.com>
 License: MIT
 Comment:
- vl-mcp (https://github.com/valkyrianlabs/vl-mcp, a private repository), the
+ vl-mcp (https://github.com/vaulthalla/mcp, a private repository), the
  file tools Vaulthalla offers AI apps over MCP (their definitions, argument
  checks and results), shared with Vaulthalla Desktop and statically linked
  into this package, built from the tarball pinned in subprojects/vl-mcp.wrap.

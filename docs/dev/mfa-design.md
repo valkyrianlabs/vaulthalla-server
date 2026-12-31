@@ -12,7 +12,7 @@ tags:
 
 # MFA, Step-Up And Device Approvals
 
-Design for [#325](https://github.com/valkyrianlabs/vaulthalla-server/issues/325), **approved** (PR #343,
+Design for [#325](https://github.com/vaulthalla/server/issues/325), **approved** (PR #343,
 2026-11-05). Binding inputs: the three maintainer comments on #325 (the design review, the 1Password/WebAuthn addendum
 and the Desktop clarification) and the maintainer's decisions on PR #343. Section 1 maps each of them to the part of
 the design that encodes it, and section 14 records the decisions. The work is split into the issues in section 13.
@@ -115,7 +115,7 @@ an operator compliant, and the docs must not say it does.
 **Verifier.** An in-tree verifier in `core/src/auth/webauthn/` on **libcbor** (CBOR, Ubuntu `libcbor-dev`, Homebrew
 `libcbor`) and the **OpenSSL 3** and **libsodium** already linked (`core/meson.build:156`, `:170`). It handles
 registration (`none` and `packed` self attestation) and assertions, with an interface clean enough to extract later
-as a `vl-*` library like `vl-sigv4` (decision D5). It has since been extracted: `valkyrianlabs/vl-webauthn` (MIT,
+as a `vl-*` library like `vl-sigv4` (decision D5). It has since been extracted: `vaulthalla/webauthn` (MIT,
 namespace `vl::webauthn`, shared with vaulthalla-cloud), pinned in `subprojects/vl-webauthn.wrap`.
 
 The verifier is acceptable only when all of these hold:
@@ -1097,9 +1097,9 @@ own migration at the next free number.
 | 6 | #359 Step-up framework and families | #357 |
 | 7 | #360 Policy, lockout, admin and CLI reset, auditable recovery | #359 |
 | 8 | #361 Device approval keys and action-bound approvals (server) | #359 |
-| 8a | valkyrianlabs/vaulthalla-desktop#47 Secure Enclave approval key, Touch ID approvals, `docs/pairing.md`, interop tests | #361 |
+| 8a | vaulthalla/desktop#47 Secure Enclave approval key, Touch ID approvals, `docs/pairing.md`, interop tests | #361 |
 | 9 | #362 Key-backup grants and the migrated-grant upgrade | #361 |
-| 9a | valkyrianlabs/vaulthalla-desktop#48 Grant consent, confirm-or-revoke, 1Password backup interop | #362, desktop#47 |
+| 9a | vaulthalla/desktop#48 Grant consent, confirm-or-revoke, 1Password backup interop | #362, desktop#47 |
 | 10 | #363 Operator docs and the end-to-end browser demo with and without 1Password | #358, #360, #362 |
 
 ## 14. Decisions

@@ -4,8 +4,8 @@ directory = vl-rbac-0.2.0
 # carries (rbac/fs/tree), the user and group models and the resolver cores. Reproduce the offline archive with
 #   git -C vl-rbac archive --format=tar --prefix=vl-rbac-0.2.0/ 8e9913a6ef750548ff2abf61d41cead55d51b428 \
 #     | xz -9 -T1 > vl-rbac-0.2.0.tar.xz
-# A change to a rule, an identity model or a resolver core lands in valkyrianlabs/vl-rbac first; this wrap is bumped then.
-source_url = https://github.com/valkyrianlabs/vl-rbac/releases/download/v0.2.0/vl-rbac-0.2.0.tar.xz
+# A change to a rule, an identity model or a resolver core lands in vaulthalla/rbac first; this wrap is bumped then.
+source_url = https://github.com/vaulthalla/rbac/releases/download/v0.2.0/vl-rbac-0.2.0.tar.xz
 source_filename = vl-rbac-0.2.0.tar.xz
 source_hash = 8d3fec1eb1021090ad4bbe3b9968e7f2683bc6c01adbe9071d36c1bbd1fc5cfa
 

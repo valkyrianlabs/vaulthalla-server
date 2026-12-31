@@ -16,7 +16,7 @@ The dev infrastructure is on the maintainer's home Proxmox server. All VMs are o
   `vaulthalla-dev*.service`, `/mnt/vh_dev`, DB `vaulthalla_dev`, ports +100, `vh-dev`), and `VH_INSTANCE= make dev` is
   the old in-place dev install.
 - `vaulthalla-price-bot.service` (gunicorn on `127.0.0.1:36933`) runs the **price bot**, a separate repo checked out at
-  `/srv/vaulthalla-price-bot` (github.com/valkyrianlabs/vaulthalla-price-bot). It drives S3 cost estimates; see
+  `/srv/vaulthalla-price-bot` (github.com/vaulthalla/price-bot). It drives S3 cost estimates; see
   `architecture.md` → S3 pricing. It's outside this repo's install lifecycle: `make uninstall/dev` must not touch it,
   and `vaulthalla*` unit globs match it.
 - Dev HTTPS: `Caddyfile` → `https://vh.home.arpa:8443` (tls internal; `/ws`→36969, `/preview|/download|/upload`
@@ -29,7 +29,7 @@ The dev infrastructure is on the maintainer's home Proxmox server. All VMs are o
   dev's `/srv/vaulthalla/.bashrc` is byte-identical to the Mac's) and root-owned `cloudflare.ini`. **Never cat, print,
   or commit these.** Source them to use them. The two older env files under `deploy/` are retired
   (2026-10-22); `bin/tests/retire_legacy_test_env.sh` offers to delete stray copies.
-- Git remotes: `origin` (github.com/valkyrianlabs/vaulthalla-server), `web-repo` (legacy web repo history).
+- Git remotes: `origin` (github.com/vaulthalla/server), `web-repo` (legacy web repo history).
 
 ## dev-db contents (surveyed 2026-09-30)
 

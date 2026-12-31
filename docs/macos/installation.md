@@ -52,7 +52,7 @@ The install ends by opening Vaulthalla Desktop once, already set up with the ser
 :::
 
 :::tab[Installer package]{value="pkg"}
-Download `vaulthalla-<version>-arm64.pkg` (and its `.sha256`) from the [GitHub releases](https://github.com/valkyrianlabs/vaulthalla-server/releases), check it, and install it from the command line:
+Download `vaulthalla-<version>-arm64.pkg` (and its `.sha256`) from the [GitHub releases](https://github.com/vaulthalla/server/releases), check it, and install it from the command line:
 
 ```bash
 shasum -a 256 -c vaulthalla-<version>-arm64.pkg.sha256
