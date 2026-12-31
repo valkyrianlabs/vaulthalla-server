@@ -39,6 +39,12 @@ json Health::findingsList(const json& payload, const std::shared_ptr<Session>& s
     return {{"health", ops::health::list(healthActor(session), includeCatalog)}};
 }
 
+json Health::eventsList(const json& payload, const std::shared_ptr<Session>& session) {
+    return ops::health::events(healthActor(session), {.since = healthField<std::uint64_t>(payload, "since"),
+                                                      .until = healthField<std::uint64_t>(payload, "until"),
+                                                      .limit = healthField<std::uint64_t>(payload, "limit")});
+}
+
 json Health::findingAcknowledge(const json& payload, const std::shared_ptr<Session>& session) {
     const auto cls = healthClass(payload, "health.finding.acknowledge");
     return {{"health", ops::health::acknowledge(healthActor(session), cls,

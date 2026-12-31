@@ -47,10 +47,24 @@ public:
     static std::vector<EventPtr> getEvents(unsigned int vaultId);
     static void heartbeat(const EventPtr& event);
 
-    // Vaults (sync on) whose last kFailingRuns finished passes all ended in error, by id. A pass that is running, or
+    // Vaults (sync on) whose last kFailingRuns finished passes all ended in error, by id, each with its last error. A pass that is running, or
     // one a budget stopped (stalled, a finding of its own), changes nothing.
     static constexpr unsigned int kFailingRuns = 3;
-    static std::vector<unsigned int> vaultsFailing();
+    struct Failing {
+        unsigned int vault_id{};
+        std::optional<std::string> error{};   // the last failed pass's
+        std::optional<std::time_t> last_at{};
+    };
+    static std::vector<Failing> vaultsFailing();
+
+    // Passes that ended in error, since <= end < until, newest first (health::events).
+    struct FailedRun {
+        std::uint64_t at{};
+        unsigned int vault_id{};
+        std::string vault_name{};
+        std::optional<std::string> error{};
+    };
+    static std::vector<FailedRun> failedBetween(std::uint64_t since, std::uint64_t until, std::size_t limit);
 
     static void purgeOld();
 };

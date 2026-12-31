@@ -1,6 +1,7 @@
 #pragma once
 
 #include "health/Catalog.hpp"
+#include "health/Evidence.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -42,12 +43,16 @@ struct Active {
     std::string message{};
     std::optional<std::string> href{};
     std::optional<std::string> metricKey{};
+    Why why{};
 };
 
 struct Finding {
     Active raised{};
     std::string state = "active";  // "active" | "acknowledged" | "silenced"
     std::optional<Mark> mark{};      // the mark behind `state`, when it isn't "active"
+    // From the history (health/History.hpp); unset while it can't be read or written.
+    std::optional<std::uint64_t> openedAt{};     // when this server first saw it, epoch seconds
+    std::optional<std::uint64_t> opened7d{};     // how often it opened in the last 7 days, this time included
 };
 
 using Key = std::pair<std::string, std::string>;  // class, subject
@@ -87,10 +92,11 @@ struct Snapshot {
 [[nodiscard]] std::vector<Active> activeFindings(const stats::model::DashboardOverview& overview);
 
 // The current findings with their state: evaluates the dashboard (severity only: no trend series), reads the marks,
-// applies the rules and deletes the stale marks. Reads the database.
+// applies the rules, deletes the stale marks and records in the history what opened, changed and cleared. Reads the database.
 [[nodiscard]] Snapshot snapshot();
 // The same for an overview already built (stats.dashboard.overview): sets each attention item's state and the
-// overview's unattended counts. If the marks can't be read, nothing is marked: every finding stays unattended.
+// overview's unattended counts. If the marks can't be read, nothing is marked: every finding stays unattended. An overview of
+// some cards only says nothing about the others, so it neither ends an acknowledgement nor goes into the history.
 void annotate(stats::model::DashboardOverview& overview);
 
 // Tests only: what the cards raise comes from `source` instead of the dashboard, until reset with an empty function.
@@ -102,7 +108,8 @@ void stateChanged() noexcept;
 // The one listener stateChanged() calls; an empty function removes it.
 void setStateListener(std::function<void()> listener);
 
-// A value that changes exactly when what a client would show changes: the findings, their severities and states.
+// A value that changes exactly when what a client would show changes: the findings, their severities, states and subjects. Not
+// the numbers of the evidence, which are never the same twice.
 [[nodiscard]] std::string digest(const Snapshot& snapshot);
 
 void to_json(nlohmann::json& j, const Mark& mark);

@@ -106,6 +106,11 @@
       "since": "1.17.0"
     },
     {
+      "description": "Each health finding says why: evidence (the numbers and limits that raised it), subjects (which vaults, pools or services), opened_at, opened_count_7d, an explanation and remedies of kind shell; and health.events.list answers what happened in a range of time (design/health/findings.md §2a-2d).",
+      "name": "health.evidence",
+      "since": "1.46.0"
+    },
+    {
       "description": "Health findings carry a state operators set (health.findings.list; health.finding.acknowledge, .silence and .unsilence with admin.stats.manage), and stats.dashboard.overview and .severity answer unattended_error_count and unattended_warning_count: the counts without acknowledged and silenced findings (design/health/findings.md).",
       "name": "health.findings",
       "since": "1.28.0"
@@ -7722,6 +7727,321 @@
       "name": "GroupMember"
     },
     {
+      "description": "Something that happened on this server (ops::health::events). Every field is there; what doesn't apply to the kind is null, or empty for the arrays.",
+      "fields": [
+        {
+          "enum": [
+            "server_started",
+            "version_changed",
+            "finding_opened",
+            "finding_severity_changed",
+            "finding_cleared",
+            "sync_failed",
+            "config_changed"
+          ],
+          "name": "kind",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Epoch seconds.",
+          "minimum": 0,
+          "name": "at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "message",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "finding_cleared: the last one it had.",
+          "enum": [
+            "warning",
+            "error"
+          ],
+          "name": "severity",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "warning",
+            "error"
+          ],
+          "name": "previous_severity",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "finding_*: the finding's class.",
+          "name": "class",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "subject",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "finding_*: what the class means.",
+          "name": "title",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "finding_*: when this occurrence began.",
+          "minimum": 0,
+          "name": "opened_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "finding_*: at that moment.",
+          "items": "object",
+          "model": "HealthEvidence",
+          "name": "evidence",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "HealthSubject",
+          "name": "subjects",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "server_started, version_changed.",
+          "name": "version",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "previous_version",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "name": "vault_name",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "sync_failed.",
+          "name": "error",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "config_changed: the audit trail's action.",
+          "name": "action",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "actor",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "HealthEvent"
+    },
+    {
+      "description": "One comparison behind a finding (core/src/health/Evidence.cpp to_json): `value` `comparison` `threshold` is true, or was when the finding opened. The server owns the thresholds: show them, never judge by them.",
+      "fields": [
+        {
+          "description": "Stable name of the rule: \"fuse.error_rate\".",
+          "name": "rule",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What was measured.",
+          "name": "label",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The metric of the finding's card that shows this value.",
+          "name": "metric_key",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "null: unknown.",
+          "name": "value",
+          "required": true,
+          "types": [
+            "number",
+            "null"
+          ]
+        },
+        {
+          "description": "ratio: 0.05 is 5%. boolean: 0 or 1.",
+          "enum": [
+            "count",
+            "ratio",
+            "bytes",
+            "seconds",
+            "boolean"
+          ],
+          "name": "unit",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "gt",
+            "gte",
+            "lt",
+            "lte",
+            "eq"
+          ],
+          "name": "comparison",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "threshold",
+          "required": true,
+          "types": [
+            "number",
+            "null"
+          ]
+        },
+        {
+          "description": "Measured over this long; null: at that moment.",
+          "minimum": 0,
+          "name": "window_seconds",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Epoch seconds.",
+          "minimum": 0,
+          "name": "observed_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The same as a line for people: \"Failed filesystem operations: 5.3% in the last hour (reported above 2%)\".",
+          "name": "text",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "HealthEvidence"
+    },
+    {
+      "description": "What a class of finding means, for whoever runs the server (core/src/health/Catalog.cpp).",
+      "fields": [
+        {
+          "name": "meaning",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What it usually is, not what it is this time.",
+          "items": "string",
+          "name": "causes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "What to do, in order.",
+          "items": "string",
+          "name": "try",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "HealthExplanation"
+    },
+    {
       "description": "An active health finding with its state (core/src/health/Findings.cpp to_json).",
       "fields": [
         {
@@ -7833,6 +8153,55 @@
           "types": [
             "array"
           ]
+        },
+        {
+          "description": "The numbers that raised it (capability health.evidence).",
+          "items": "object",
+          "model": "HealthEvidence",
+          "name": "evidence",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "What it is about: which vaults, pools, services.",
+          "items": "object",
+          "model": "HealthSubject",
+          "name": "subjects",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Since when it is open (epoch seconds); null: not known now.",
+          "minimum": 0,
+          "name": "opened_at",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "How often it opened in the last 7 days, this time included.",
+          "minimum": 0,
+          "name": "opened_count_7d",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "model": "HealthExplanation",
+          "name": "explanation",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "name": "HealthFinding"
@@ -7886,6 +8255,14 @@
           "required": true,
           "types": [
             "array"
+          ]
+        },
+        {
+          "model": "HealthExplanation",
+          "name": "explanation",
+          "required": false,
+          "types": [
+            "object"
           ]
         }
       ],
@@ -8071,7 +8448,7 @@
       "name": "HealthFindings"
     },
     {
-      "description": "Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or an existing command: running it goes through that command's own permission check and confirmation.",
+      "description": "Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or an existing command: running it goes through that command's own permission check and confirmation. A client that doesn't know a kind leaves the remedy out.",
       "fields": [
         {
           "description": "Stable within its class.",
@@ -8091,7 +8468,8 @@
         {
           "enum": [
             "open",
-            "command"
+            "command",
+            "shell"
           ],
           "name": "kind",
           "required": true,
@@ -8139,9 +8517,76 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "kind shell: a line for a terminal on the server, to show with a copy button. Never run by a client. <vault> stands for a vault's name or id.",
+          "name": "shell",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
         }
       ],
       "name": "HealthRemedy"
+    },
+    {
+      "description": "What a finding is about (core/src/health/Evidence.cpp to_json). Never a file's name.",
+      "fields": [
+        {
+          "description": "vault, pool, service, component, listener, errno, operation, backlog, setting, provider, aws_credentials and others: treat one you don't know as text.",
+          "name": "kind",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Of its kind: a vault's id, a pool's name, \"EIO\". May be empty.",
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "name",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "A stable word: \"low_space\".",
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "For people.",
+          "name": "detail",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "When it happened (epoch seconds).",
+          "minimum": 0,
+          "name": "at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "name": "HealthSubject"
     },
     {
       "description": "http_preview_server.* (Config.cpp to_json(HttpPreviewConfig)).",
@@ -36308,7 +36753,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "dde479119794d8c96e7bbdb4b83061a9aadf93842d8dc0cdae236d9ad4efac35",
+  "models_hash": "ccc861e51771101efdb2c198ecfab40e17dae10327bf31efe9690052d57431ea",
   "protocol": {
     "min": 1,
     "version": 1
@@ -52225,6 +52670,114 @@
     {
       "auth": "human",
       "client_timeout_ms": 15000,
+      "command": "health.events.list",
+      "confirmations": [],
+      "description": "What happened on this server in a range of time, newest first: Vaulthalla started, its version changed, a health finding opened, changed severity or cleared, a sync failed, the configuration was changed. It says what happened near a time, never what caused what. Needs admin.stats.view; configuration changes need admin.audits.view as well and are otherwise left out and named in `omitted`. With it, each call is recorded in the audit trail as a look at it, so ask when somebody wants to see it, not again and again.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "From this time on (epoch seconds). Default: a day before until.",
+          "minimum": 0,
+          "name": "since",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Before this time (epoch seconds), at most 90 days after since. Default: now.",
+          "minimum": 0,
+          "name": "until",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "How many events. Default: 100.",
+          "maximum": 500,
+          "minimum": 1,
+          "name": "limit",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "refusal_kinds": [
+        "denied",
+        "invalid",
+        "unauthorized"
+      ],
+      "response": [
+        {
+          "items": "object",
+          "model": "HealthEvent",
+          "name": "events",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "since",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "until",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "limit",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "There are more, older ones in this range.",
+          "name": "truncated",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "Kinds of events this account may not see.",
+          "items": "string",
+          "name": "omitted",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
       "command": "health.finding.acknowledge",
       "confirmations": [],
       "description": "\"I have seen this occurrence\": marks an active finding acknowledged. The mark ends when the finding clears or its severity rises. Refused (conflict) when the class is not active or is silenced. Needs admin.stats.manage; recorded in the audit trail. Never available to agents or scoped devices.",
@@ -52456,7 +53009,7 @@
       "client_timeout_ms": 15000,
       "command": "health.findings.list",
       "confirmations": [],
-      "description": "The health findings that are active now, each with what an operator said about it (active, acknowledged, silenced), whether it is worth a notification, and its remedies; the silences whose class is not active; and the counts with and without acknowledged and silenced findings. Severity is never changed by a mark. Needs admin.stats.view.",
+      "description": "The health findings that are active now, each with what an operator said about it (active, acknowledged, silenced), whether it is worth a notification, its evidence and subjects, since when it is open, what it means and its remedies; the silences whose class is not active; and the counts with and without acknowledged and silenced findings. Severity is never changed by a mark. Needs admin.stats.view.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -115152,5 +115705,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "9936768ce46db5d62f6a81d1c48e1d1ea14c4ac55cd234335254cc2301b8fe65"
+  "ws_hash": "f70c7537e44690016b60c47e47f47efa0c10a9fe1e04e5142b0f3d49fbcb35c7"
 }

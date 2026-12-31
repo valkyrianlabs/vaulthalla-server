@@ -1,5 +1,7 @@
 #pragma once
 
+#include "health/Evidence.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -221,6 +223,8 @@ struct SystemHealth {
     std::optional<CloudAccountKeyHealth> cloudAccountKey;           // degraded when set
     std::vector<CloudStorageHealth> cloudStorage;                   // degraded unless every one is info
     HealthSummary summary;
+    // The finding classes whose check could not run now: whether they hold is unknown, not that they don't. Not in to_json.
+    std::vector<std::string> unchecked;
 
     [[nodiscard]] bool healthy() const noexcept;
     [[nodiscard]] std::string overallStatusString() const;
@@ -229,6 +233,16 @@ struct SystemHealth {
 };
 
 std::string to_string(SystemHealthStatus status);
+
+// One check of the system that failed, as the finding of its class ("system.health.<check>"). The one rule behind
+// overallStatus and the system health card's findings: critical with an "error", degraded with only warnings.
+struct SystemHealthConcern {
+    std::string code;
+    std::string severity;
+    std::string message;
+    health::Why why;
+};
+[[nodiscard]] std::vector<SystemHealthConcern> systemHealthConcerns(const SystemHealth& health);
 
 void to_json(nlohmann::json& j, const RuntimeServiceHealth& health);
 void to_json(nlohmann::json& j, const RuntimeHealth& health);

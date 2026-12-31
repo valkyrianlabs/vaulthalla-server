@@ -3,7 +3,7 @@
 Design for the server half of the "Round out the Mac experience" epic (vaulthalla/desktop;
 its Desktop half is `docs/mac-experience.md` there). Status: design 2026-11-26; built 2026-11-27: classes, state,
 commands, agents, remedies as data and audit (#499), the push of §6 (`protocols::ws::HealthNotifier`) and the console
-of §11 (#483, `web/src/features/health/findings/`).
+of §11 (#483, `web/src/features/health/findings/`). Evidence, history, events and explanations (§2a-2d) built 2026-12-31, server side.
 
 The goal: a warning or error should lead somewhere. A person can say "I have seen this" (acknowledge), "stop
 telling me about this kind of thing" (silence), or do something about it (a remedy), and every surface (the web
@@ -51,6 +51,34 @@ console, every paired Mac, the CLI) shows the same state because the server hold
 class and for the warning classes that mean something is wrong or waits on a person (a degraded vault, a pending
 budget override). It is `false` for warnings that can wait. Normal work is no finding at all: queued or running
 operations raise none (#698). The full table is written with the catalog.
+
+### 2a. Evidence and subjects
+
+A finding carries `evidence[]` (rule, label, metric key, value, unit, comparison, threshold, window, time observed) and
+`subjects[]` (kind, id, name, reason, detail, time). Each rule builds both from the values it compared and words its message
+from the same, so the two can't disagree: `value comparison threshold` is true of every evidence with all three. What wasn't
+measured is null. A subject here is data about the finding; the `subject` of §2 stays the key of its state, still `''`.
+
+The one class for the whole system, `system.health.unhealthy`, became one per check (`stats::model::systemHealthConcerns`, the
+rule behind `overall_status` as well). Its marks were deleted (migration 224): nobody said which check they meant.
+
+### 2b. History
+
+A finding is still computed, never stored. `health_finding_event` holds only transitions (`opened`, `severity_changed`,
+`cleared`) with the evidence at that moment, written by `health::history::record` wherever the whole set of findings is
+evaluated, and at least every minute by the `HealthNotifier` without anybody subscribed. From it a finding gets `opened_at` and
+`opened_count_7d`. A check that could not run ends nothing. Kept 90 days; beyond 500 events of one finding, 8 days.
+
+### 2c. Events
+
+`health.events.list {since?, until?, limit?}` merges starts and version changes (`server_start`), transitions, failed syncs and
+configuration changes from the audit trail (with `admin.audits.view`, otherwise named in `omitted`), newest first. It tells what
+happened near a time and never claims a cause.
+
+### 2d. Explanations
+
+Each class says what it means, its usual causes and what to try, and may have remedies of kind `shell`: a line that only reads,
+for a terminal on the server. A client shows it with a copy button and never runs it.
 
 ## 3. State: acknowledged and silenced
 
@@ -105,6 +133,7 @@ One operation layer, `ops::health`, used by the ws handlers and the CLI.
 | ws command | Effect | Does |
 | --- | --- | --- |
 | `health.findings.list` | read | Active findings (class, subject, card, severity, title, message, href, metric, `notifies`, state and its details, remedies), silences that are set but not active, and the counts of §3. Optional `include_catalog` returns every class. |
+| `health.events.list` | read | What happened in a range of time (§2c). |
 | `health.finding.acknowledge` | write | `{class, subject?, note?}` → the finding |
 | `health.finding.silence` | write | `{class, subject?, for_seconds? \| until?, note?}` → the silence |
 | `health.finding.unsilence` | write | `{class, subject?}` → the finding as it stands now |
@@ -128,7 +157,7 @@ The same pattern as `fs.changed`.
   `health.findings.list`.
 - **When it is evaluated.** While any session is subscribed, a `HealthNotifier` service evaluates the findings
   every 15 seconds (the same aggregation as `stats.dashboard.severity`, no trend series) and compares a digest of
-  (class, subject, severity, state). No subscriber, no evaluation. An acknowledge, silence or unsilence pushes at
+  (class, subject, severity, state, what it is about). Without a subscriber it evaluates every minute, for the history (§2b). An acknowledge, silence or unsilence pushes at
   once.
 - **Permission is re-checked** every 30 seconds; a session that lost `admin.stats.view` gets one last event with
   `"subscribed": false`.

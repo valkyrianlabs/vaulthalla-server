@@ -1,5 +1,7 @@
 #pragma once
 
+#include "health/Evidence.hpp"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -18,6 +20,9 @@ inline constexpr std::uint64_t kDbOldestTransactionCriticalSeconds = 86400;
 inline constexpr std::uint64_t kDbCacheHitWindowSeconds = 3600;
 inline constexpr std::uint64_t kDbCacheHitMinBlocks = 10000;
 inline constexpr std::uint64_t kDbDayWindowSeconds = 86400;
+// Connections in use, of max_connections.
+inline constexpr double kDbConnectionsWarning = 0.80;
+inline constexpr double kDbConnectionsCritical = 0.95;
 
 struct DbTableStats {
     std::string tableName;
@@ -67,6 +72,7 @@ struct DbConcern {
     std::string metricKey;   // the database card's metric
     std::string severity;    // "error" or "warning"
     std::string message;     // a whole sentence
+    health::Evidence evidence;
 };
 
 // None while disconnected: that is a finding of its own.

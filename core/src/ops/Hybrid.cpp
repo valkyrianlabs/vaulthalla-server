@@ -285,7 +285,7 @@ Review convert(const Actor& actor, const uint32_t vaultId, const Ask& ask) {
         d::Settings::becomeHybrid(txn, vaultId, inCloud, archives ? std::make_optional(actor->id) : std::nullopt);
     });
     d::push(engine);
-    audit::record({.action = "vault.sync.hybrid.convert", .outcome = audit::Outcome::Success, .actor_id = actor->id,
+    vh::audit::record({.action = "vault.sync.hybrid.convert", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
                    .actor = actor->name(), .vault_id = vaultId,
                    .details = {{"from", shown.from}, {"in_cloud", inCloud.size()}, {"settings_ended", shown.settings.size()},
                                {"limit_ended", shown.limit.has_value()}, {"archived_ok", archives}}},

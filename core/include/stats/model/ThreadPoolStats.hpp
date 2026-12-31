@@ -8,6 +8,10 @@
 
 namespace vh::stats::model {
 
+// Jobs waiting per worker of a pool: above the first it is pressured, above the second saturated.
+inline constexpr std::uint64_t kPoolPressuredAbove = 2;
+inline constexpr std::uint64_t kPoolSaturatedAbove = 8;
+
 struct ThreadPoolSnapshot {
     std::string name;
     std::uint64_t queueDepth = 0;

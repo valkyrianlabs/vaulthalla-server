@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '9936768ce46db5d62f6a81d1c48e1d1ea14c4ac55cd234335254cc2301b8fe65'
+export const WS_CONTRACT_HASH = 'f70c7537e44690016b60c47e47f47efa0c10a9fe1e04e5142b0f3d49fbcb35c7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'dde479119794d8c96e7bbdb4b83061a9aadf93842d8dc0cdae236d9ad4efac35'
+export const WS_MODELS_HASH = 'ccc861e51771101efdb2c198ecfab40e17dae10327bf31efe9690052d57431ea'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -38,6 +38,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'fs.entry.content_version',
   'fs.entry.metadata_version',
   'fs.entry.stable_id',
+  'health.evidence',
   'health.findings',
   'health.push',
   'http.upload.content',
@@ -1109,6 +1110,50 @@ export interface WsModels {
    */
   'GroupMember': { user: WsModels['PublicUser'] | null; joined_at: string }
   /**
+   * Something that happened on this server (ops::health::events). Every field is there; what doesn't apply to
+   * the kind is null, or empty for the arrays.
+   */
+  'HealthEvent': {
+    kind: 'server_started' | 'version_changed' | 'finding_opened' | 'finding_severity_changed' | 'finding_cleared' | 'sync_failed' | 'config_changed'
+    at: number
+    message: string
+    severity: 'warning' | 'error' | null
+    previous_severity: 'warning' | 'error' | null
+    class: string | null
+    subject: string | null
+    title: string | null
+    opened_at: number | null
+    evidence: WsModels['HealthEvidence'][]
+    subjects: WsModels['HealthSubject'][]
+    version: string | null
+    previous_version: string | null
+    vault_id: number | null
+    vault_name: string | null
+    error: string | null
+    action: string | null
+    actor: string | null
+  }
+  /**
+   * One comparison behind a finding (core/src/health/Evidence.cpp to_json): `value` `comparison` `threshold`
+   * is true, or was when the finding opened. The server owns the thresholds: show them, never judge by them.
+   */
+  'HealthEvidence': {
+    rule: string
+    label: string
+    metric_key: string | null
+    value: number | null
+    unit: 'count' | 'ratio' | 'bytes' | 'seconds' | 'boolean'
+    comparison: 'gt' | 'gte' | 'lt' | 'lte' | 'eq' | null
+    threshold: number | null
+    window_seconds: number | null
+    observed_at: number | null
+    text: string
+  }
+  /**
+   * What a class of finding means, for whoever runs the server (core/src/health/Catalog.cpp).
+   */
+  'HealthExplanation': { meaning: string; causes: string[]; try: string[] }
+  /**
    * An active health finding with its state (core/src/health/Findings.cpp to_json).
    */
   'HealthFinding': {
@@ -1125,6 +1170,11 @@ export interface WsModels {
     state: 'active' | 'acknowledged' | 'silenced'
     mark: WsModels['HealthFindingMark'] | null
     remedies: WsModels['HealthRemedy'][]
+    evidence?: WsModels['HealthEvidence'][]
+    subjects?: WsModels['HealthSubject'][]
+    opened_at?: number | null
+    opened_count_7d?: number | null
+    explanation?: WsModels['HealthExplanation'] | null
   }
   /**
    * A class of health finding (core/src/health/Catalog.cpp to_json).
@@ -1136,6 +1186,7 @@ export interface WsModels {
     max_severity: 'warning' | 'error'
     notifies: boolean
     remedies: WsModels['HealthRemedy'][]
+    explanation?: WsModels['HealthExplanation']
   }
   /**
    * What an operator said about a finding class (core/src/health/Findings.cpp to_json; health_finding_state).
@@ -1170,16 +1221,29 @@ export interface WsModels {
   }
   /**
    * Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or
-   * an existing command: running it goes through that command's own permission check and confirmation.
+   * an existing command: running it goes through that command's own permission check and confirmation. A
+   * client that doesn't know a kind leaves the remedy out.
    */
   'HealthRemedy': {
     id: string
     label: string
-    kind: 'open' | 'command'
+    kind: 'open' | 'command' | 'shell'
     href: string | null
     command: string | null
     payload: object | null
     effect: 'read' | 'write' | 'destructive' | null
+    shell?: string | null
+  }
+  /**
+   * What a finding is about (core/src/health/Evidence.cpp to_json). Never a file's name.
+   */
+  'HealthSubject': {
+    kind: string
+    id: string
+    name: string | null
+    reason: string | null
+    detail: string | null
+    at: number | null
   }
   /**
    * http_preview_server.* (Config.cpp to_json(HttpPreviewConfig)).
@@ -7481,6 +7545,24 @@ export interface WsContract {
     response: { groups: WsModels['Group'][] }
   }
   /**
+   * What happened on this server in a range of time, newest first: Vaulthalla started, its version changed, a
+   * health finding opened, changed severity or cleared, a sync failed, the configuration was changed. It says
+   * what happened near a time, never what caused what. Needs admin.stats.view; configuration changes need
+   * admin.audits.view as well and are otherwise left out and named in `omitted`. With it, each call is
+   * recorded in the audit trail as a look at it, so ask when somebody wants to see it, not again and again.
+   */
+  'health.events.list': {
+    payload: { since?: number | null; until?: number | null; limit?: number | null }
+    response: {
+      events: WsModels['HealthEvent'][]
+      since: number
+      until: number
+      limit: number
+      truncated: boolean
+      omitted: string[]
+    }
+  }
+  /**
    * "I have seen this occurrence": marks an active finding acknowledged. The mark ends when the finding
    * clears or its severity rises. Refused (conflict) when the class is not active or is silenced. Needs
    * admin.stats.manage; recorded in the audit trail. Never available to agents or scoped devices.
@@ -7516,9 +7598,9 @@ export interface WsContract {
   }
   /**
    * The health findings that are active now, each with what an operator said about it (active, acknowledged,
-   * silenced), whether it is worth a notification, and its remedies; the silences whose class is not active;
-   * and the counts with and without acknowledged and silenced findings. Severity is never changed by a mark.
-   * Needs admin.stats.view.
+   * silenced), whether it is worth a notification, its evidence and subjects, since when it is open, what it
+   * means and its remedies; the silences whose class is not active; and the counts with and without
+   * acknowledged and silenced findings. Severity is never changed by a mark. Needs admin.stats.view.
    */
   'health.findings.list': {
     payload: { include_catalog?: boolean }
@@ -14991,6 +15073,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'group.update',
   'groups.list',
   'groups.list.byUser',
+  'health.events.list',
   'health.finding.acknowledge',
   'health.finding.silence',
   'health.finding.unsilence',

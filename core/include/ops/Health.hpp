@@ -38,6 +38,20 @@ nlohmann::json silence(const Actor& actor, const SilenceRequest& request);
 // Removes whatever mark the class has (a silence, or an acknowledgement). NotFound when it has none.
 nlohmann::json unsilence(const Actor& actor, const std::string& cls, const std::string& subject);
 
+struct EventsRequest {
+    std::optional<std::uint64_t> since{};   // epoch seconds; default: a day before `until`
+    std::optional<std::uint64_t> until{};   // not included; default: now
+    std::optional<std::uint64_t> limit{};   // 1..kMaxEvents, default kDefaultEvents
+};
+
+// What happened on this server between two times, newest first: starts and version changes, findings that opened, changed
+// severity or cleared, syncs that failed, and configuration changes. The last need admin.audits.view besides: without it they
+// are left out, and `omitted` says so. Nearness in time is all it tells, never a cause.
+[[nodiscard]] nlohmann::json events(const Actor& actor, const EventsRequest& request);
+
+inline constexpr std::uint64_t kDefaultEvents = 100;
+inline constexpr std::uint64_t kMaxEvents = 500;
+inline constexpr std::uint64_t kMaxEventRange = 90ull * 24 * 3600;
 inline constexpr std::size_t kMaxNoteLength = 500;
 inline constexpr std::uint64_t kMinSilenceSeconds = 60;
 inline constexpr std::uint64_t kMaxSilenceSeconds = 366ull * 24 * 3600;

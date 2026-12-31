@@ -453,6 +453,7 @@ void PriceBotSupervisor::report(const PriceBotNeed& need, const PriceBotProbe& p
     s.providers = need.providers;
     s.consecutive_crashes = crashes_;
     s.crash_finding = crashes_ >= policy_.crash_finding_after;
+    s.crash_finding_after = policy_.crash_finding_after;
     s.last_exit = last_exit_;
     s.last_exit_at = last_exit_at_;
     s.last_exit_requested = last_exit_requested_;

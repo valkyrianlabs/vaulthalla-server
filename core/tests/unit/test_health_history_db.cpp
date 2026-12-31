@@ -1,0 +1,246 @@
+// vh-test-tier: db-only
+// Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
+// What became of health findings and what happened near a time (migration 224): health::history::record, its retention, and
+// ops::health::events.
+
+#include "../helpers/db_suite.hpp"
+#include "../helpers/identities.hpp"
+#include "audit/Trail.hpp"
+#include "db/query/health/FindingEvent.hpp"
+#include "db/query/health/FindingState.hpp"
+#include "db/query/sync/Event.hpp"
+#include "health/Findings.hpp"
+#include "health/History.hpp"
+#include "ops/Error.hpp"
+#include "ops/Health.hpp"
+#include "ops/Vaults.hpp"
+#include "protocols/ws/Router.hpp"
+#include "protocols/ws/Session.hpp"
+#include "protocols/ws/handler/Health.hpp"
+#include "rbac/role/Admin.hpp"
+#include "stats/model/DashboardOverview.hpp"
+#include "sync/model/Event.hpp"
+#include "vault/model/Vault.hpp"
+
+#include <nlohmann/json.hpp>
+#include <pqxx/pqxx>
+
+#include <algorithm>
+#include <ctime>
+#include <string>
+#include <vector>
+
+namespace vh::test_health_history_db {
+
+using json = nlohmann::json;
+using Store = db::query::health::FindingEvent;
+using db::query::health::ServerStart;
+namespace history = health::history;
+
+constexpr std::uint64_t kDay = 86400;
+constexpr std::uint64_t kNow = 1'800'000'000;
+constexpr std::uint64_t kEnd = 4'000'000'000;
+const health::Key kWarning{"system.db.warning", ""};
+
+class HealthHistoryDb : public vh::test::db::Suite {
+protected:
+    static void SetUpTestSuite() { (void)setUpDbSuite("health_history"); }
+    static void TearDownTestSuite() {
+        health::setActiveSourceForTesting({});
+        tearDownDbSuite();
+    }
+
+    void SetUp() override {
+        Suite::SetUp();
+        if (IsSkipped()) return;
+        db::Transactions::exec("test clear", [](pqxx::work& txn) {
+            txn.exec("TRUNCATE health_finding_event, server_start, health_finding_state, sync_event CASCADE");
+        });
+        history::resetForTesting();
+    }
+
+    static health::Active warning(const std::string& severity = "warning") {
+        return {.code = kWarning.first, .cardId = "system.db", .severity = severity, .title = "Database", .message = "2 deadlocks",
+                .why = {.evidence = {health::anyOf("db.deadlocks", "Database deadlocks", 2, "deadlocks", kDay)},
+                        .subjects = {{.kind = "operation", .id = "operation", .detail = "said \x01\xff nonsense", .at = kNow}}}};
+    }
+
+    static std::vector<std::string> kinds() {
+        std::vector<std::string> out;
+        for (const auto& e : Store::between(0, kEnd, 1000)) out.push_back(e.kind);
+        std::ranges::reverse(out);
+        return out;
+    }
+
+    static std::uint64_t rows() { return Store::between(0, kEnd, 100000).size(); }
+};
+
+TEST_F(HealthHistoryDb, AnOpenFindingKnowsSinceWhenAndHowOften) {
+    auto since = history::record({warning()}, {}, kNow);
+    EXPECT_EQ(since.at(kWarning).openedAt, kNow);
+    EXPECT_EQ(since.at(kWarning).opened7d, 1u);
+    since = history::record({warning()}, {}, kNow + 60);
+    EXPECT_EQ(since.at(kWarning).openedAt, kNow) << "still the same occurrence";
+    EXPECT_EQ(kinds(), std::vector<std::string>{"opened"});
+
+    since = history::record({warning("error")}, {}, kNow + 120);
+    EXPECT_EQ(since.at(kWarning).openedAt, kNow);
+    EXPECT_TRUE(history::record({}, {}, kNow + 180).empty());
+    since = history::record({warning()}, {}, kNow + 240);
+    EXPECT_EQ(since.at(kWarning).openedAt, kNow + 240);
+    EXPECT_EQ(since.at(kWarning).opened7d, 2u);
+    EXPECT_EQ(kinds(), (std::vector<std::string>{"opened", "severity_changed", "cleared", "opened"}));
+    EXPECT_EQ(history::record({warning()}, {}, kNow + 8 * kDay).at(kWarning).opened7d, 0u) << "it opened longer ago than that";
+
+    const auto first = Store::between(kNow, kNow + 1, 10);
+    ASSERT_EQ(first.size(), 1u);
+    EXPECT_EQ(first.front().evidence.front().value, 2.0);
+    ASSERT_EQ(first.front().subjects.size(), 1u);
+    EXPECT_FALSE(first.front().subjects.front().detail) << "an operation's error can hold a path: not kept";
+}
+
+// A restarted server goes on with what was open, and says nothing while it stops.
+TEST_F(HealthHistoryDb, ItOutlivesTheProcessAndRestsWhileItStops) {
+    (void)history::record({warning()}, {}, kNow);
+    history::setPaused(true);
+    (void)history::record({}, {}, kNow + 10);
+    history::resetForTesting();
+    EXPECT_EQ(history::record({warning()}, {}, kNow + 20).at(kWarning).openedAt, kNow);
+    EXPECT_EQ(kinds(), std::vector<std::string>{"opened"});
+}
+
+TEST_F(HealthHistoryDb, WhatOpenedWhileNothingCouldBeWrittenIsWrittenLater) {
+    db::Transactions::exec("test away", [](pqxx::work& txn) { txn.exec("ALTER TABLE health_finding_event RENAME TO away"); });
+    EXPECT_TRUE(history::record({warning()}, {}, kNow).empty()) << "since when: not known now";
+    EXPECT_TRUE(history::record({warning()}, {}, kNow + 60).empty());
+    db::Transactions::exec("test back", [](pqxx::work& txn) { txn.exec("ALTER TABLE away RENAME TO health_finding_event"); });
+    EXPECT_TRUE(history::record({}, {}, kNow + 120).empty());
+    const auto events = Store::between(0, kEnd, 10);
+    ASSERT_EQ(events.size(), 2u);
+    EXPECT_EQ(events[1].kind, "opened");
+    EXPECT_EQ(events[1].at, kNow);
+    EXPECT_EQ(events[0].kind, "cleared");
+    EXPECT_EQ(events[0].openedAt, kNow);
+}
+
+TEST_F(HealthHistoryDb, RetentionKeepsWhatIsOpenAndBoundsWhatComesAndGoes) {
+    const auto add = [](const std::string& cls, const std::string& kind, const std::uint64_t at, const int times) {
+        db::Transactions::exec("test add", [&](pqxx::work& txn) {
+            txn.exec("INSERT INTO health_finding_event (class, kind, severity, at, opened_at) "
+                     "SELECT $1, $2, 'warning', to_timestamp($3::bigint), to_timestamp($3::bigint) FROM generate_series(1, $4::int)",
+                     pqxx::params{cls, kind, static_cast<long long>(at), times});
+        });
+    };
+    add("a.open_for_long", "opened", kNow - 200 * kDay, 1);
+    add("b.over_for_long", "cleared", kNow - 200 * kDay, 3);
+    add("c.flaps", "cleared", kNow - 20 * kDay, 600);
+    add("d.flaps_now", "cleared", kNow - kDay, 600);
+    ServerStart::add(kNow - 200 * kDay, "1.0.0");
+    (void)history::record({{.code = "a.open_for_long", .severity = "warning"}}, {}, kNow);
+    std::map<std::string, int> left;
+    for (const auto& e : Store::between(0, kEnd, 100000)) ++left[e.cls];
+    EXPECT_EQ(left, (std::map<std::string, int>{{"a.open_for_long", 1}, {"c.flaps", 500}, {"d.flaps_now", 600}}));
+    EXPECT_EQ(ServerStart::between(0, kEnd, 10).size(), 1u) << "the last start stays, whenever it was";
+}
+
+// An overview of some cards says nothing about the others: neither are their findings over nor their acknowledgements.
+TEST_F(HealthHistoryDb, APartialOverviewEndsNothing) {
+    using db::query::health::FindingState;
+    (void)history::record({warning()}, {}, kNow);
+    FindingState::put({.cls = kWarning.first, .state = "acknowledged", .severity = "warning", .setByName = "admin"});
+    stats::model::DashboardOverview partial;
+    health::annotate(partial);
+    EXPECT_EQ(FindingState::list().size(), 1u);
+    EXPECT_EQ(rows(), 1u);
+    partial.complete = true;
+    stats::model::DashboardCardSummary card;
+    card.id = "system.db";
+    card.unchecked = {kWarning.first};
+    partial.cards = {card};
+    health::annotate(partial);
+    EXPECT_EQ(FindingState::list().size(), 1u) << "its check could not run";
+    EXPECT_EQ(rows(), 1u);
+    partial.cards.front().unchecked.clear();
+    health::annotate(partial);
+    EXPECT_TRUE(FindingState::list().empty());
+    EXPECT_EQ(kinds(), (std::vector<std::string>{"opened", "cleared"}));
+}
+
+TEST_F(HealthHistoryDb, TheTimelineMergesEverySourceNewestFirst) {
+    const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+    ServerStart::add(now - 500, "1.45.0");
+    ServerStart::add(now - 400, "1.46.0");
+    ServerStart::add(now - 300, "1.46.0");
+    (void)history::record({warning()}, {}, now - 200);
+    (void)history::record({warning("error")}, {}, now - 150);
+    (void)history::record({}, {}, now - 100);
+    const auto vault = ops::vaults::create(superUser, {.name = "timeline", .type = vault::model::VaultType::Local});
+    const auto run = std::make_shared<sync::model::Event>();
+    run->vault_id = vault->id;
+    run->timestamp_begin = static_cast<std::time_t>(now - 60);
+    run->status = sync::model::Event::Status::RUNNING;
+    db::query::sync::Event::create(run);
+    run->status = sync::model::Event::Status::ERROR;
+    run->timestamp_end = static_cast<std::time_t>(now - 50);
+    run->error_message = "AccessDenied";
+    db::query::sync::Event::upsert(run);
+    health::setActiveSourceForTesting([] { return std::vector<health::Active>{}; });
+    (void)ops::health::silence(superUser, {.cls = "system.retention.warning"});
+    vh::audit::record({.action = "auth.password.change", .actor_id = superUser->id, .actor = "x"}, "[auth] no configuration");
+    (void)vh::audit::Trail::instance()->flushNow();
+
+    const auto timeline = ops::health::events(superUser, {.since = now - 1000});
+    std::vector<std::string> kindsSeen;
+    for (const auto& e : timeline.at("events")) kindsSeen.push_back(e.at("kind"));
+    EXPECT_EQ(kindsSeen, (std::vector<std::string>{"config_changed", "sync_failed", "finding_cleared", "finding_severity_changed",
+                                                   "finding_opened", "server_started", "version_changed", "server_started"}));
+    const auto& events = timeline.at("events");
+    EXPECT_EQ(events[0].at("action"), "health.finding.silence");
+    EXPECT_EQ(events[1].at("error"), "AccessDenied");
+    EXPECT_EQ(events[1].at("vault_name"), "timeline");
+    EXPECT_EQ(events[6].at("previous_version"), "1.45.0");
+    EXPECT_TRUE(timeline.at("omitted").empty());
+    EXPECT_FALSE(timeline.at("truncated").get<bool>());
+
+    const auto two = ops::health::events(superUser, {.since = now - 1000, .until = now - 100, .limit = 2});
+    ASSERT_EQ(two.at("events").size(), 2u);
+    EXPECT_EQ(two.at("events")[0].at("kind"), "finding_severity_changed") << "until is not included";
+    EXPECT_TRUE(two.at("truncated").get<bool>());
+
+    // Who may see the health but not the audit trail is told what is left out.
+    auto role = rbac::role::Admin::OrgAdmin();
+    role.audits = {};
+    const auto viewer = test::identities::detachedUser(9201, "events_viewer", std::make_shared<rbac::role::Admin>(role));
+    const auto seen = ops::health::events(viewer, {.since = now - 1000});
+    EXPECT_EQ(seen.at("omitted"), json::array({"config_changed"}));
+    for (const auto& e : seen.at("events")) EXPECT_NE(e.at("kind"), "config_changed");
+    const auto none = test::identities::detachedUser(9202, "events_none",
+                                                     std::make_shared<rbac::role::Admin>(rbac::role::Admin::None()));
+    EXPECT_THROW((void)ops::health::events(none, {}), ops::Denied);
+
+    EXPECT_THROW((void)ops::health::events(superUser, {.since = now, .until = now}), ops::Invalid);
+    EXPECT_THROW((void)ops::health::events(superUser, {.since = now - 91 * kDay}), ops::Invalid);
+    EXPECT_THROW((void)ops::health::events(superUser, {.limit = 501}), ops::Invalid);
+    const auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
+    session->user = superUser;
+    EXPECT_EQ(protocols::ws::handler::Health::eventsList(json{{"limit", 1}}, session).at("events").size(), 1u);
+    EXPECT_THROW((void)protocols::ws::handler::Health::eventsList(json{{"limit", "x"}}, session), ops::Invalid);
+}
+
+TEST_F(HealthHistoryDb, TheListCarriesTheHistoryAndTheExplanation) {
+    health::setActiveSourceForTesting([] { return std::vector<health::Active>{warning()}; });
+    const auto answer = ops::health::list(superUser);
+    const auto& f = answer.at("findings").at(0);
+    EXPECT_TRUE(f.at("opened_at").is_number_unsigned());
+    EXPECT_EQ(f.at("opened_count_7d"), 1);
+    EXPECT_EQ(f.at("evidence")[0].at("text"), "Database deadlocks: 2 in the last 24 hours");
+    EXPECT_FALSE(f.at("explanation").at("try").empty());
+}
+
+TEST_F(HealthHistoryDb, AStartIsRecordedOnce) {
+    EXPECT_TRUE(history::recordServerStart("1.46.0"));
+    EXPECT_TRUE(history::recordServerStart("1.46.0"));
+    EXPECT_EQ(ServerStart::between(0, kEnd, 10).size(), 1u);
+}
+
+}

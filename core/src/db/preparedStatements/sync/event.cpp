@@ -217,13 +217,16 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     // ---------------------------------------
     conn_->prepare("sync_event.vaults_failing",
         R"SQL(
-            SELECT v.id
+            SELECT v.id, r.error, r.last_at
             FROM vault v
             JOIN sync s ON s.vault_id = v.id AND s.enabled
             CROSS JOIN LATERAL (
-                SELECT count(*) AS runs, count(*) FILTER (WHERE last.status = 'error') AS failed
+                SELECT count(*) AS runs, count(*) FILTER (WHERE last.status = 'error') AS failed,
+                       (array_agg(last.error ORDER BY last.begun DESC, last.id DESC))[1] AS error,
+                       EXTRACT(EPOCH FROM max(last.ended))::bigint AS last_at
                 FROM (
-                    SELECT e.status
+                    SELECT e.status, e.id, e.timestamp_begin AS begun, e.timestamp_end AS ended,
+                           COALESCE(NULLIF(e.error_message, ''), NULLIF(e.error_code, '')) AS error
                     FROM sync_event e
                     WHERE e.vault_id = v.id AND e.status IN ('success', 'error')
                     ORDER BY e.timestamp_begin DESC, e.id DESC

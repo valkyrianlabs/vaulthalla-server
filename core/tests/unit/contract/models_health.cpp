@@ -45,8 +45,18 @@ void checkHealthModels(Checker& c) {
                                 .title = "FUSE Filesystem",
                                 .message = "FUSE alertable error rate is above 10%.",
                                 .href = "/health/filesystem#fuse",
-                                .metricKey = "alertable_error_rate"};
-    const health::Finding active{.raised = raised};
+                                .metricKey = "alertable_error_rate",
+                                .why = {.evidence = {{.rule = "fuse.error_rate", .label = "Failed filesystem operations",
+                                                      .metricKey = "alertable_error_rate", .value = 0.12, .unit = "ratio",
+                                                      .comparison = "gt", .threshold = 0.1, .windowSeconds = 3600,
+                                                      .observedAt = 1795700000},
+                                                     health::unmeasured("fuse.checked", "Checked")},
+                                        .subjects = {{.kind = "errno", .id = "EIO", .name = "Input/output error", .reason = "disk",
+                                                      .detail = "12 in the last hour", .at = 1795700000},
+                                                     health::vaultSubject(9)}}};
+    for (const auto& e : raised.why.evidence) c.check(json(e), "HealthEvidence", e.rule);
+    for (const auto& s : raised.why.subjects) c.check(json(s), "HealthSubject", s.kind);
+    const health::Finding active{.raised = raised, .openedAt = 1795600000, .opened7d = 3};
     const health::Finding marked{.raised = raised, .state = "acknowledged", .mark = acknowledged};
     health::Active unknown = raised;
     unknown.code = "system.not_in_the_catalog";
@@ -56,6 +66,9 @@ void checkHealthModels(Checker& c) {
     c.check(json(marked), "HealthFinding", "an acknowledged finding");
     c.check(json(health::Finding{.raised = unknown}), "HealthFinding", "a finding of a class the catalog lacks");
 
+    c.check(json(health::Remedy{.id = "log", .label = "Read the log", .kind = "shell", .shell = "vh status"}), "HealthRemedy",
+            "a line for a terminal");
+    c.check(json(health::findClass("system.db.warning")->explanation), "HealthExplanation", "a class's explanation");
     for (const auto& cls : health::catalog()) c.check(json(cls), "HealthFindingClass", cls.code);
 
     health::Snapshot snapshot{.overallStatus = "error",

@@ -322,7 +322,7 @@ db::query::mirror::AcceptVaults setAcceptAll(const Actor& actor, const std::stri
     if (peer.revoked()) throw Conflict("that server is unlinked: link it again first");
     const auto before = Q::acceptVaults(peer.id);
     Q::setAcceptVaults(peer.id, enabled, actor->id);
-    audit::record({.action = "mirror.accept_all.set", .actor_id = actor->id, .actor = actor->name(),
+    vh::audit::record({.action = "mirror.accept_all.set", .actor_id = actor->id, .actor = actor->name(),
                    .details = {{"peer", peer.id}, {"node_id", peer.node_id}, {"enabled", enabled},
                                {"was", before.enabled}}},
                   fmt::format("[mirror] {} {} accepting every vault linked server {} ('{}') offers", actor->name(),
@@ -343,7 +343,7 @@ db::query::mirror::AcceptVaults setKeepRemoved(const Actor& actor, const std::st
     if (peer.revoked()) throw Conflict("that server is unlinked: link it again first");
     const auto before = Q::keepVaults(peer.id);
     Q::setKeepVaults(peer.id, enabled, actor->id);
-    audit::record({.action = "mirror.keep_removed.set", .actor_id = actor->id, .actor = actor->name(),
+    vh::audit::record({.action = "mirror.keep_removed.set", .actor_id = actor->id, .actor = actor->name(),
                    .details = {{"peer", peer.id}, {"node_id", peer.node_id}, {"enabled", enabled},
                                {"was", before.enabled}}},
                   fmt::format("[mirror] {} turned {} keeping the vaults linked server {} ('{}') removes", actor->name(),
@@ -404,7 +404,7 @@ db::query::mirror::AcceptVaults setMirrorAll(const Actor& actor, const std::stri
     if (enabled && !before.enabled)
         auth::stepup::require(auth::stepup::Family::Keys, "mirror.mirror_all:" + std::to_string(peer.id));
     Q::setMirrorVaults(peer.id, enabled, actor->id);
-    audit::record({.action = "mirror.mirror_all.set", .actor_id = actor->id, .actor = actor->name(),
+    vh::audit::record({.action = "mirror.mirror_all.set", .actor_id = actor->id, .actor = actor->name(),
                    .details = {{"peer", peer.id}, {"node_id", peer.node_id}, {"enabled", enabled},
                                {"was", before.enabled}}},
                   fmt::format("[mirror] {} {} mirroring every vault of this server to linked server {} ('{}')",
@@ -723,7 +723,7 @@ db::query::mirror::HeldChange discardHeld(const Actor& actor, const uint64_t id)
         throw Conflict("held change " + std::to_string(id) + " is " + h->state + " already");
     // The person's sealed bytes go with it (the person's own act).
     vh::mirror::submit::contents::dropBlob(vh::mirror::submit::contents::heldBlob(h->vault_id, id));
-    audit::record({.action = "mirror.held.discard", .actor_id = actor->id, .actor = actor->name(), .vault_id = h->vault_id,
+    vh::audit::record({.action = "mirror.held.discard", .actor_id = actor->id, .actor = actor->name(), .vault_id = h->vault_id,
                    .details = {{"held", id}, {"kind", h->kind}, {"op", h->op}, {"reason_code", h->reason_code}}},
                   fmt::format("[mirror] {} discarded held change {} ({}) of vault {}", actor->name(), id, h->op,
                               h->vault_id));
@@ -763,7 +763,7 @@ db::query::mirror::HeldChange retryHeld(const Actor& actor, const uint64_t id) {
         db::query::mirror::Pending::ready(row.id);
     }
     vh::mirror::follow::Follower::instance()->wake(h->vault_id);
-    audit::record({.action = "mirror.held.retry", .actor_id = actor->id, .actor = actor->name(), .vault_id = h->vault_id,
+    vh::audit::record({.action = "mirror.held.retry", .actor_id = actor->id, .actor = actor->name(), .vault_id = h->vault_id,
                    .details = {{"held", id}, {"op", h->op}, {"reason_code", h->reason_code}}},
                   fmt::format("[mirror] {} retried held change {} ({}) of vault {}", actor->name(), id, h->op,
                               h->vault_id));

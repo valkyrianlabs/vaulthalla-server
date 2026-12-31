@@ -42,6 +42,8 @@ StorageVaultBackendStats snapshotVault(const std::shared_ptr<storage::Engine>& e
 
     if (!engine || !engine->vault) {
         out.backendStatus = "error";
+        out.statusReason = "not_started";
+        out.statusEvidence = health::notSo("storage.started", "Storage started");
         return out;
     }
 
@@ -61,6 +63,7 @@ StorageVaultBackendStats snapshotVault(const std::shared_ptr<storage::Engine>& e
         }
     }
 
+    health::Evidence space;
     try {
         const auto vaultSize = static_cast<std::uint64_t>(engine->getVaultSize());
         const auto cacheSize = static_cast<std::uint64_t>(engine->getCacheSize());
@@ -71,21 +74,37 @@ StorageVaultBackendStats snapshotVault(const std::shared_ptr<storage::Engine>& e
             const auto usedWithReserve = vaultSize + cacheSize + storage::Engine::MIN_FREE_SPACE;
             out.freeSpaceBytes = out.quotaBytes > usedWithReserve ? out.quotaBytes - usedWithReserve : 0;
             out.minFreeSpaceOk = out.quotaBytes > usedWithReserve;
+            const auto used = vaultSize + cacheSize;
+            space = {.rule = "storage.quota_left", .label = "Left of the vault's quota",
+                     .value = static_cast<double>(out.quotaBytes > used ? out.quotaBytes - used : 0), .unit = "bytes",
+                     .comparison = "lte", .threshold = static_cast<double>(storage::Engine::MIN_FREE_SPACE)};
         } else {
             const auto available = safeAvailableSpace(engine);
             out.freeSpaceBytes = available;
             out.minFreeSpaceOk = available >= storage::Engine::MIN_FREE_SPACE;
+            space = {.rule = "storage.disk_free", .label = "Free on the vault's disk", .value = static_cast<double>(available),
+                     .unit = "bytes", .comparison = "lt", .threshold = static_cast<double>(storage::Engine::MIN_FREE_SPACE)};
         }
     } catch (const std::exception& e) {
         out.backendStatus = "error";
         out.lastProviderError = e.what();
+        out.statusReason = "stats_failed";
+        out.statusEvidence = health::notSo("storage.measured", "Storage could be read");
         return out;
     }
 
-    if (!out.active || (out.minFreeSpaceOk && !*out.minFreeSpaceOk)) {
+    if (!out.active) {
         out.backendStatus = "degraded";
+        out.statusReason = "inactive";
+        out.statusEvidence = health::notSo("storage.active", "Vault active");
+    } else if (out.minFreeSpaceOk && !*out.minFreeSpaceOk) {
+        out.backendStatus = "degraded";
+        out.statusReason = "low_space";
+        out.statusEvidence = space;
     } else if (out.type == "s3" && (!out.bucket || out.bucket->empty())) {
         out.backendStatus = "degraded";
+        out.statusReason = "no_bucket";
+        out.statusEvidence = health::notSo("storage.bucket", "Bucket configured");
     } else {
         out.backendStatus = "healthy";
     }
@@ -97,6 +116,8 @@ StorageVaultBackendStats snapshotMissingVault(const std::uint32_t vaultId) {
     StorageVaultBackendStats out;
     out.vaultId = vaultId;
     out.backendStatus = "error";
+    out.statusReason = "not_started";
+    out.statusEvidence = health::notSo("storage.started", "Storage started");
     return out;
 }
 

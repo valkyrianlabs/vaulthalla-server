@@ -14,11 +14,12 @@ tags:
 
 The server reports what is wrong as **health findings**: a database it can't reach, worker pools under pressure, a
 budget that blocked syncs. Each finding has a stable **class** (such as `system.fuse.error_rate_high`), a severity
-(warning or error) and the place to look. An operator can **acknowledge** a finding ("I have seen this") or **silence**
+(warning or error), the numbers behind it and what to try. An operator can **acknowledge** a finding ("I have seen this") or **silence**
 a class ("stop telling me about this"). Nothing is hidden or made to look healthy: a silenced error is still an error.
 
 ```bash
-vh health                          # the findings and their state; exit 0, 1 or 2
+vh health                          # the findings, why, and what to try; exit 0, 1 or 2
+vh health events --since 24h       # what happened, newest first
 vh health ack <class>              # I have seen this
 vh health silence <class> --for 24h
 vh health unsilence <class>
@@ -45,6 +46,43 @@ In the web console: **System › Health**. The **Overview** lists findings under
 The server keeps this state, so every operator, `vh` and every paired Mac see the same thing. Each change is recorded
 in the [audit trail](/admin/audit-trail) (`health.finding.acknowledge`, `.silence`, `.unsilence`) with who did it.
 
+## Why A Finding Is There
+
+`vh health` shows under each finding:
+
+- **The numbers that raised it**, with the limit they passed and the time they cover, such as "Failed filesystem operations:
+  5.3% in the last hour (reported above 2%)".
+- **What it is about:** which vaults, worker pools, services, errors or backlogs, and what each one has to say. Files are
+  counted, never named.
+- **Since when** it is open, and how often it began within the last 7 days if more than once.
+- **What to try**, and commands to look closer. They only read. Run them on the server; Vaulthalla never runs one by itself.
+
+```text
+warning  system.db.warning  2 database deadlock(s) in the last 24 hours.
+    Database deadlocks: 2 in the last 24 hours
+    since 2026-12-30 14:05 UTC, the 3. time in 7 days
+    - See which connections are open, in PostgreSQL's pg_stat_activity.
+```
+
+What can't be measured is unknown and says so. When a check can't run, the finding it raised before is neither ended nor
+renewed until it runs again.
+
+## What Happened Near A Time
+
+`vh health events` lists what happened on the server, newest first: Vaulthalla started or its version changed, a finding
+began, changed its severity or ended, a sync failed, and the configuration was changed.
+
+```bash
+vh health events --since 7d
+vh health events --since "2026-12-30 14:00" --until "2026-12-30 16:00"
+```
+
+It says what happened near a time, not what caused what. Findings are checked every minute, whether or not anybody looks, so
+the times are exact to about a minute. Findings and starts are kept for 90 days from the upgrade that brought this list on
+(less of a finding that comes and goes all the time); syncs and configuration changes as long as the sync history and the
+[audit trail](/admin/audit-trail) keep them. Configuration changes are shown to accounts that may see the audit trail
+(`admin.audits.view`), and each look at them is recorded there.
+
 ## What Changes And What Doesn't
 
 - The Health pages, `overall_status` and the error and warning counts keep the true status: a silenced error is still
@@ -65,7 +103,7 @@ in the [audit trail](/admin/audit-trail) (`health.finding.acknowledge`, `.silenc
 ::docs-table[Health permissions]{kind="generic"}
 | Action | Needs |
 | --- | --- |
-| See findings (`vh health`, the Health pages) | `admin.stats.view` |
+| See findings and events (`vh health`, `vh health events`, the Health pages) | `admin.stats.view`; configuration changes among the events also `admin.audits.view` |
 | Acknowledge, silence, turn back on | `admin.stats.manage` (the built-in `super_admin` role has it; add it to another admin role with `--allow-stats-manage`) |
 | AI agents and scoped devices | Read findings only, never change their state |
 
@@ -79,8 +117,21 @@ to.
 ::docs-table[Health finding classes]{kind="generic"}
 | Class | Finding | Worst severity | Where to look |
 | --- | --- | --- | --- |
-| `system.health.unhealthy` | The server is not healthy | error | Health › Runtime |
+| `system.health.services` | A background service is not running; the message names it. An error if none is registered at all | error | Health › Runtime |
+| `system.health.components` | Part of the server did not start; the message names it. An error if storage, sign-in and sessions are all missing | error | Health › Runtime |
+| `system.health.database` | The server can't reach its database or reconnecting keeps failing (an error), or lost connections are not replaced yet (a warning) | error | Health › Runtime |
+| `system.health.listeners` | A listener that is turned on takes no connections: the console's, previews and downloads, or the S3 gateway | warning | Health › Runtime |
 | `system.health.fuse_missing` | The filesystem is not mounted | warning | Health › Runtime |
+| `system.health.vaults_unavailable` | A vault can't be opened on this server, for example since its key can't be read; each vault with its reason | warning | Health › Runtime |
+| `system.health.recovery_material` | A vault can't be recovered if this server is lost, as no key was saved elsewhere ([Backup And Recovery](/vaults/backup-and-recovery)) | warning | Health › Runtime |
+| `system.health.manifest_unpublishable` | A bucket can't take its vault's encrypted index safely, so syncing waits | warning | Health › Runtime |
+| `system.health.remote_attach_failed` | Moving a vault into a bucket failed; its files are still here | warning | Health › Runtime |
+| `system.health.remote_detach_failed` | Moving a vault out of its bucket failed; it still syncs as before | warning | Health › Runtime |
+| `system.health.remote_read_only` | A bucket is read only, and changes wait | warning | Health › Runtime |
+| `system.health.remote_unavailable` | A bucket is paused or its access is off | warning | Health › Runtime |
+| `system.health.account_key` | The linked account's recovery key needs a decision | warning | Health › Runtime |
+| `system.health.managed_storage` | Managed storage of the linked account needs attention | warning | Health › Runtime |
+| `system.health.sealed_secrets` | The server's sealed secrets don't match the policy, or no backup of them was made | warning | Health › Runtime |
 | `system.threadpools.pressured` | Worker pools are under pressure | warning | Health › Runtime |
 | `system.threadpools.saturated` | Worker pools are saturated | error | Health › Runtime |
 | `system.threadpools.degraded` | A worker pool is degraded | error | Health › Runtime |
@@ -137,6 +188,9 @@ or the server's price signing key cannot be read; `price_bot_crashing` after thr
 restarted after a growing delay); `price_bot_config_refused` when it exited with a configuration error and waits for
 the executable or its configuration to change. `vh pricing status` gives the reason.
 
+Before 1.46.0, one class, `system.health.unhealthy`, stood for all the `system.health.*` checks but the filesystem's. The upgrade
+removes it with its silence or acknowledgement, as the server can't know which check was meant: silence the one you mean.
+
 Queued or running work is normal and never a finding: the Operations card only counts it. For what to do next, see
 [Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting),
 [General Troubleshooting](/troubleshooting/general-troubleshooting) and [Cost Control](/cost-control).
@@ -145,6 +199,7 @@ Queued or running work is normal and never a finding: the Operations card only c
 
 A client that subscribes (`health.subscribe`, the `health.push` capability) is told within 15 seconds when a finding
 appears, clears or changes, and at once when someone acknowledges, silences or turns one back on. An account that can no
-longer see the findings is told nothing more about them. See [WebSocket Protocol](/reference/ws-protocol).
+longer see the findings is told nothing more about them. The evidence, the explanations and `health.events.list` come with the
+`health.evidence` capability; a client that doesn't know them shows the findings as before. See [WebSocket Protocol](/reference/ws-protocol).
 
 Command reference: [vh health](/cli/health).

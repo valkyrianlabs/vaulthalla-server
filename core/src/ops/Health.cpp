@@ -1,7 +1,10 @@
 #include "ops/Health.hpp"
 
 #include "audit/Trail.hpp"
+#include "db/query/health/FindingEvent.hpp"
 #include "db/query/health/FindingState.hpp"
+#include "db/query/sync/Event.hpp"
+#include "ops/Audit.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Stats.hpp"
 #include "rbac/permission/admin/Stats.hpp"
@@ -73,6 +76,34 @@ nlohmann::json answer(const Actor& actor, const bool includeCatalog) {
 
 }
 
+namespace {
+
+// Every event has every field: what doesn't apply to its kind is null.
+nlohmann::json timelineEvent(const std::string& kind, const std::uint64_t at, std::string message) {
+    return {{"kind", kind}, {"at", at}, {"message", std::move(message)}, {"severity", nullptr}, {"previous_severity", nullptr},
+            {"class", nullptr}, {"subject", nullptr}, {"title", nullptr}, {"opened_at", nullptr},
+            {"evidence", nlohmann::json::array()}, {"subjects", nlohmann::json::array()},
+            {"version", nullptr}, {"previous_version", nullptr}, {"vault_id", nullptr}, {"vault_name", nullptr}, {"error", nullptr},
+            {"action", nullptr}, {"actor", nullptr}};
+}
+
+nlohmann::json timelineFinding(const vh::health::history::Event& e) {
+    const auto* cls = vh::health::findClass(e.cls);
+    const auto title = cls ? cls->title : e.cls;
+    auto j = timelineEvent("finding_" + e.kind, e.at, e.kind == "cleared" ? title + ": over." : e.message);
+    j["severity"] = e.severity;
+    if (e.previousSeverity) j["previous_severity"] = *e.previousSeverity;
+    j["class"] = e.cls;
+    j["subject"] = e.subject;
+    j["title"] = title;
+    j["opened_at"] = e.openedAt;
+    j["evidence"] = e.evidence;
+    j["subjects"] = e.subjects;
+    return j;
+}
+
+}
+
 bool canManage(const Actor& actor) {
     if (!actor) return false;
     using Perm = rbac::permission::admin::StatsPermissions;
@@ -82,6 +113,58 @@ bool canManage(const Actor& actor) {
 nlohmann::json list(const Actor& actor, const bool includeCatalog) {
     stats::requireSystem(actor, "health findings");
     return answer(actor, includeCatalog);
+}
+
+nlohmann::json events(const Actor& actor, const EventsRequest& request) {
+    stats::requireSystem(actor, "health events");
+    const auto until = request.until.value_or(nowSeconds() + 1);
+    const auto since = request.since.value_or(until > 86400 ? until - 86400 : 0);
+    const auto limit = request.limit.value_or(kDefaultEvents);
+    if (limit < 1 || limit > kMaxEvents) throw Invalid("limit must be 1.." + std::to_string(kMaxEvents));
+    if (since >= until) throw Invalid("since must be before until");
+    // A minute more: "90 days ago" was worked out a moment before now.
+    if (until - since > kMaxEventRange + 60) throw Invalid("the time between since and until is at most 90 days");
+    if (until > 253402300800ull) throw Invalid("until is out of range");
+
+    // Each source gives its newest `limit` and one more, so the newest of all are among them.
+    const auto wanted = static_cast<std::size_t>(limit) + 1;
+    std::vector<nlohmann::json> found;
+    for (const auto& e : db::query::health::FindingEvent::between(since, until, wanted)) found.push_back(timelineFinding(e));
+    for (const auto& s : db::query::health::ServerStart::between(since, until, wanted)) {
+        const bool changed = s.previousVersion && *s.previousVersion != s.version;
+        auto j = timelineEvent(changed ? "version_changed" : "server_started", s.at,
+                               changed ? "Vaulthalla started with version " + s.version + ", before it was " + *s.previousVersion + "."
+                                       : "Vaulthalla started, version " + s.version + ".");
+        j["version"] = s.version;
+        if (s.previousVersion) j["previous_version"] = *s.previousVersion;
+        found.push_back(std::move(j));
+    }
+    for (const auto& run : db::query::sync::Event::failedBetween(since, until, wanted)) {
+        auto j = timelineEvent("sync_failed", run.at, "A sync of vault " + std::to_string(run.vault_id) + " ('" + run.vault_name + "') failed.");
+        j["severity"] = "error";
+        j["vault_id"] = run.vault_id;
+        j["vault_name"] = run.vault_name;
+        if (run.error) j["error"] = *run.error;
+        found.push_back(std::move(j));
+    }
+    auto omitted = nlohmann::json::array();
+    if (audit::canView(actor)) {
+        for (const auto& r : audit::configChanges(actor, since * 1'000'000, until * 1'000'000, wanted)) {
+            auto j = timelineEvent("config_changed", r.occurred_us / 1'000'000, r.message);
+            j["action"] = r.action;
+            if (!r.actor.empty()) j["actor"] = r.actor;
+            if (r.vault_id) j["vault_id"] = *r.vault_id;
+            found.push_back(std::move(j));
+        }
+    } else {
+        omitted.push_back("config_changed");
+    }
+
+    std::ranges::stable_sort(found, std::ranges::greater{}, [](const auto& j) { return j.at("at").template get<std::uint64_t>(); });
+    const bool truncated = found.size() > limit;
+    if (truncated) found.resize(limit);
+    return {{"events", std::move(found)}, {"since", since}, {"until", until}, {"limit", limit}, {"truncated", truncated},
+            {"omitted", std::move(omitted)}};
 }
 
 nlohmann::json acknowledge(const Actor& actor, const std::string& cls, const std::string& subject,

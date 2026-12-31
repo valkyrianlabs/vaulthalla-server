@@ -139,7 +139,7 @@ vh::mirror::versions::Setting setVersions(const Actor& actor, const VersionsRequ
                                                   .max_age_days = request.max_age_days,
                                                   .quota_bytes = request.quota_bytes},
                                                  actor->id);
-    audit::record({.action = "mirror.versions.set", .actor_id = actor->id, .actor = actor->name(),
+    vh::audit::record({.action = "mirror.versions.set", .actor_id = actor->id, .actor = actor->name(),
                    .vault_id = request.vault_id,
                    .details = {{"enabled", after.policy.enabled}, {"was", before.policy.enabled},
                                {"keep_last", after.policy.keep_last ? nlohmann::json(*after.policy.keep_last) : nlohmann::json(nullptr)},

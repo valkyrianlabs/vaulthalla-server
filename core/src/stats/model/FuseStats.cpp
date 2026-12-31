@@ -106,17 +106,21 @@ std::int64_t FuseStats::currentMinute() const noexcept {
     return std::chrono::duration_cast<std::chrono::minutes>(clock_().time_since_epoch()).count();
 }
 
-void FuseStats::recordMinute(const bool alertable) noexcept {
+void FuseStats::recordMinute(const std::optional<int> alertableErrno) noexcept {
     const auto now = currentMinute();
     auto& slot = minutes_[static_cast<std::size_t>(now) % minutes_.size()];
     auto held = slot.minute.load(std::memory_order_relaxed);
-    // An operation recorded between the exchange and the two stores can be lost to them: a rate doesn't need it.
+    // An operation recorded between the exchange and the stores can be lost to them: a rate doesn't need it.
     if (held < now && slot.minute.compare_exchange_strong(held, now, std::memory_order_relaxed)) {
         slot.ops.store(0, std::memory_order_relaxed);
         slot.alertableErrors.store(0, std::memory_order_relaxed);
+        for (auto& count : slot.alertableErrnos) count.store(0, std::memory_order_relaxed);
     }
     slot.ops.fetch_add(1, std::memory_order_relaxed);
-    if (alertable) slot.alertableErrors.fetch_add(1, std::memory_order_relaxed);
+    if (!alertableErrno) return;
+    slot.alertableErrors.fetch_add(1, std::memory_order_relaxed);
+    const auto known = *alertableErrno > 0 && static_cast<std::size_t>(*alertableErrno) < slot.alertableErrnos.size();
+    slot.alertableErrnos[known ? static_cast<std::size_t>(*alertableErrno) : 0].fetch_add(1, std::memory_order_relaxed);
 }
 
 void FuseStats::record_success(
@@ -132,7 +136,7 @@ void FuseStats::record_success(
     if (bytesWritten > 0) counters.bytesWritten.v.fetch_add(bytesWritten, std::memory_order_relaxed);
     counters.totalUs.v.fetch_add(elapsedUs, std::memory_order_relaxed);
     observeMax(counters.maxUs, elapsedUs);
-    recordMinute(false);
+    recordMinute(std::nullopt);
 }
 
 void FuseStats::record_error(
@@ -152,7 +156,7 @@ void FuseStats::record_error(
     }
     counters.totalUs.v.fetch_add(elapsedUs, std::memory_order_relaxed);
     observeMax(counters.maxUs, elapsedUs);
-    recordMinute(!expected);
+    recordMinute(expected ? std::nullopt : std::optional<int>(errnum));
 
     if (errnum >= 0 && errnum < kErrnoBucketCount) {
         errnoCounts_[static_cast<std::size_t>(errnum)].fetch_add(1, std::memory_order_relaxed);
@@ -254,12 +258,24 @@ FuseStatsSnapshot FuseStats::snapshot() const {
     out.expectedErrorRate = ratio(out.expectedErrors, out.totalOps);
     out.alertableErrorRate = ratio(out.alertableErrors, out.totalOps);
     const auto minute = currentMinute();
+    std::array<std::uint64_t, std::tuple_size_v<decltype(MinuteCounters::alertableErrnos)>> errnos60m{};
     for (const auto& slot : minutes_) {
         const auto held = slot.minute.load(std::memory_order_relaxed);
         if (held < 0 || held > minute || minute - held > kWindowMinutes) continue;
         out.ops60m += slot.ops.load(std::memory_order_relaxed);
         out.alertableErrors60m += slot.alertableErrors.load(std::memory_order_relaxed);
+        for (std::size_t i = 0; i < errnos60m.size(); ++i)
+            errnos60m[i] += slot.alertableErrnos[i].load(std::memory_order_relaxed);
     }
+    for (std::size_t i = 0; i < errnos60m.size(); ++i) {
+        if (errnos60m[i] == 0) continue;
+        out.alertableErrnos60m.push_back({.errnoValue = i == 0 ? -1 : static_cast<int>(i),
+                                          .name = i == 0 ? "ERRNO_UNKNOWN" : errnoName(static_cast<int>(i)),
+                                          .count = errnos60m[i],
+                                          .alertableCount = errnos60m[i]});
+    }
+    std::ranges::stable_sort(out.alertableErrnos60m, std::ranges::greater{}, &FuseErrnoStatsSnapshot::count);
+    if (out.alertableErrnos60m.size() > 5) out.alertableErrnos60m.resize(5);
     if (out.ops60m >= kFuseErrorRateMinOps) out.alertableErrorRate60m = ratio(out.alertableErrors60m, out.ops60m);
     out.openHandlesCurrent = openHandlesCurrent_.v.load(std::memory_order_relaxed);
     out.openHandlesPeak = openHandlesPeak_.v.load(std::memory_order_relaxed);

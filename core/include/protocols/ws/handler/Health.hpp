@@ -12,6 +12,7 @@ using json = nlohmann::json;
 // (admin.stats.view to read, admin.stats.manage to acknowledge, silence and turn back on).
 struct Health {
     static json findingsList(const json& payload, const std::shared_ptr<Session>& session);
+    static json eventsList(const json& payload, const std::shared_ptr<Session>& session);
     static json findingAcknowledge(const json& payload, const std::shared_ptr<Session>& session);
     static json findingSilence(const json& payload, const std::shared_ptr<Session>& session);
     static json findingUnsilence(const json& payload, const std::shared_ptr<Session>& session);
