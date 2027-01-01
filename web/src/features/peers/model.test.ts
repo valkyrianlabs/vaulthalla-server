@@ -67,14 +67,17 @@ test('another major protocol is a warning, not health, and says what to do', () 
 })
 
 test('a link that is down says why and when it tries again, and never reads as healthy', () => {
-  assert.deepEqual(healthText(live({ last_error: 'connection refused', next_attempt_at: 9 }), when), {
+  assert.deepEqual(healthText(live({ last_error: 'connection refused', next_attempt_at: 9 }), when, 0), {
     label: 'Not connected',
     tone: 'danger',
     line: 'Can’t reach it: connection refused. Tries again t9.',
     facts: [['Last error', 'connection refused']],
   })
-  const waits = healthText(live({ next_attempt_at: 9 }), when)
+  const waits = healthText(live({ next_attempt_at: 9 }), when, 0)
   assert.deepEqual([waits.tone, waits.line], ['warn', 'Not in touch at the moment. Tries again t9.'])
+  // Once that time has passed, the try is under way: never "Tries again 2 minutes ago".
+  assert.equal(healthText(live({ next_attempt_at: 9 }), when, 9).line, 'Not in touch at the moment. Trying again now.')
+  assert.equal(healthText(live({ last_error: 'connection refused', next_attempt_at: 9 }), when, 60).line, 'Can’t reach it: connection refused. Trying again now.')
   // The accepting side before the first dial: nothing known yet, so unknown, not ok.
   assert.equal(healthText(live({}), when).tone, 'unknown')
   assert.deepEqual(healthText({ revoked: true, revoked_at: 50, health: down }, when), { label: 'Unlinked', tone: 'neutral', line: 'Unlinked t50.', facts: [] })
