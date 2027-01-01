@@ -2604,6 +2604,9 @@ set (per-UID; the daemon's threads would count): process creation is denied by t
 CAD helper denies clone outright, and the runner SIGKILLs a helper whose thread count (/proc/<pid>/stat, sampled
 every 20 ms poll tick) exceeds `Limits::maxThreads` (64; limit_exceeded). Each poll iteration reads a bounded
 amount per pipe (stderr/result one chunk, stdout 1 MiB), so a flooding helper cannot starve the deadline checks.
+A helper that exits by itself may leave output in the pipe: it is still read to the end and handed to the sink. Only a
+run the daemon ended (`killGroup()`: caps, timeout, stop, protocol, reader/sink failure) has the rest thrown away, and
+such a run is never `ok()`, because the queue stores whatever an `ok()` run produced.
 Helpers refuse to run (exit 5, `sandbox_unavailable`, queue reports `converter_unavailable`) without BOTH Landlock
 and seccomp; the seccomp filter also limits pid-taking syscalls (prlimit64, setpriority, ioprio_set, sched_set*,
 move/migrate_pages) to self, denies fcntl F_SETOWN/F_SETOWN_EX/F_SETSIG/F_SETLEASE and ioctl FIOSETOWN/SIOCSPGRP

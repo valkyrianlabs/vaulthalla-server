@@ -25,7 +25,10 @@
 #include "ops/Devices.hpp"
 #include "ops/Error.hpp"
 #include "protocols/device/Endpoints.hpp"
+#include "protocols/ws/ChangeNotifier.hpp"
 #include "protocols/ws/Handler.hpp"
+#include "protocols/ws/HealthNotifier.hpp"
+#include "protocols/ws/SyncNotifier.hpp"
 #include "protocols/ws/handler/Devices.hpp"
 #include "runtime/Deps.hpp"
 #include "sync/Controller.hpp"
@@ -86,6 +89,12 @@ protected:
 
     void TearDown() override {
         if (skipTests) return;
+        // ADeviceSessionNeverPromptsForARoutineCommand runs every ws command on the process's own notifiers. What its
+        // session followed there (sync progress, changes, health) would stay for the suites that run after this one
+        // in the same process: a sync follower alone has ChangeNotifier::tick sequence the journal.
+        protocols::ws::SyncNotifier::instance()->reset();
+        protocols::ws::ChangeNotifier::instance()->reset();
+        protocols::ws::HealthNotifier::instance()->reset();
         setPushForTesting({});
         resetForTesting();
         vh::device::Pairing::instance().resetForTesting();
