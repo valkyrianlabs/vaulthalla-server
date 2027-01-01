@@ -132,19 +132,33 @@
   line there. `model.ts` decides the next question and `shell/util/settingsChange.cpp` does the same for `vh setup change`:
   change both, their tests use the same cases. `settings.change.review` says what goes before `save`; undo ids are kept in memory,
   per user. Tests: `settings-change.spec.ts` (scripted, offline; `fixtures/settingsChange.json` is the server's list).
-- **Health overview** (`features/health/OverviewPage.tsx`, `overview/`): a header that says the server's state and folds into a
+- **Health overview** (`features/health/OverviewPage.tsx`, `overview/`; what all Health pages read is in `state.tsx`, held by
+  `HealthShell`, whose header, tabs, inspector and explorer stay while the page changes): a header that says the server's state and folds into a
   bar on scroll (`--p` on the element), up to three findings worst first, seven check rows, up to three pinned trends, a
   folded "N silenced". `checks.ts` (pure, tested) turns one `stats.dashboard.overview` answer, the findings and
   `trash.server.get`'s disk into the rows: severity is always the server's; its `info` reads Idle where nothing happened yet and
   Healthy elsewhere, never Unknown (`cardState`, `statusMark` in `model.ts`). Findings about files on their way (sync, buckets)
   are the Sync row's although the storage card raises them: a new such class goes into `SYNC_CLASSES`. All
-  sparklines, pins and the inspector's chart share one 24 h `stats.system.trends` read; `trends.ts` maps a card's metric to its
+  sparklines, pins and the inspector's chart share one 24 h `stats.system.trends` read; `trends/series.ts` names the series and maps a card's metric to its
   series. Pins are `{id: <series key>, variant: 'trend', order}` cards in the account's `dashboard.preferences` (`dashboard.home`); the
   card layouts stored there before are ignored. A finding opens `Inspector.tsx` (lazy) beside the page, in the address as
   `?finding=<class>`; `findings/evidence.ts` reads what capability `health.evidence` adds, loosely, and what isn't sent has no
-  heading. When the socket drops, the last readings stay, dimmed, and every state is Unknown. No server sends an uptime yet: the
-  header shows a `system.health` metric `uptime` (seconds) once one does. `health.events.list` is audited per call, so don't poll it
-  for that. Tests: `tests/e2e/health.spec.ts` (scripted, offline; `VAULTHALLA_E2E_SHOTS` keeps pictures).
+  heading. When the socket drops, the last readings stay, dimmed, and every state is Unknown. The header shows `uptime_seconds` (the
+  `system.health` card's, else `stats.system.health`'s) where the server sends it. Tests: `tests/e2e/health.spec.ts` (scripted, offline; `VAULTHALLA_E2E_SHOTS` keeps pictures).
+- **Health pages** (`RuntimePage.tsx` and its four siblings on `PartPage` in `components.tsx`): `pages.ts` (pure, tested) says which
+  checks a page is about, its figures (each with a unit and a window) and its sentence. The rest is in `Disclosure`s, whose bodies are
+  lazy chunks in `details/` and ask the server only while open; a link to a section's id opens it. The database left Storage:
+  `moved.ts` maps `/health/storage#database`, which core's remedies still say, to `/health/database`. No system series records the
+  disk's free space, so that figure has a meter.
+- **Trend explorer** (`trends/Explorer.tsx`, lazy; `address.ts`, `time.ts`, `moments.ts` pure, tested): any sparkline or trend opens it
+  as `?trend=<series key>&range=1h|7d|30d&with=<series key>`. One scale per chart (`TimeSeriesChart` takes one series); the second
+  metric has a chart of its own under the same crosshair. Marks come from `health.events.list` (capability `health.evidence`), which
+  the server audits per call: asked once per range when somebody opens the explorer, never polled. Without it, the open
+  findings' `opened_at` is marked.
+- **Living header** (`overview/LivingGate.tsx`, lazy after idle; `gateLight.ts` has the states and the shader): WebGL light over
+  `midnight-gate.webp`, whose ring position the shader knows: new art needs new numbers there. At most 30 pictures a second at
+  one pixel per CSS pixel; none while scrolling, folded, hidden, unreachable or under reduced motion (`data-living`). Tests of
+  all three: `tests/e2e/health-pages.spec.ts` (scripted, offline).
 - **Health findings** (#483, `features/health/findings`, details in `health-findings.md`): the top bar health badge counts
   the unattended findings only; the overview's findings carry their state and, for `can_manage` accounts, Acknowledge /
   Silence / Turn back on (`useFindingActions`, shared with the inspector). The badge and every health view share one
@@ -522,7 +536,7 @@ Typed ws `recovery.*` / `vault.recovery.*` (`models/recovery.ts`, `RECOVERY_CODE
 
 `/login`, `/files/[vaultId]/[...path]`, `/shares`, `/vaults` (+ `/new`, `/[id]` tabs: overview, access, shares,
 sync, gateway, settings), `/users` (+ `/new`, `/[name]`), `/groups`, `/roles` (+ `/new?type=`, `/[type]/[id]`),
-`/credentials` (+ `/new`, `/[id]`), `/cost`, `/s3-gateway`, `/health` (+ runtime, filesystem, storage, activity),
+`/credentials` (+ `/new`, `/[id]`), `/cost`, `/s3-gateway`, `/health` (+ runtime, filesystem, storage, database, activity),
 `/notifications`, `/settings`, `/sync`, `/sync-conflicts`, `/account`, `/devices` (+ `/all`), `/linked-servers` (+ `/mirrors`,
 `/mirrors/[vaultId]`; super admins), `/share/[token]/[...path]` (public, no shell). Old URLs (`/fs`,
 `/dashboard/*`, `/api-keys/*`, `/pricing-budget`, `/operator-email`, `/users/add`, `/vaults/:id/edit|assign`,

@@ -21,8 +21,8 @@ export const CHECKS: CheckDef[] = [
   { id: 'runtime', name: 'Runtime', cards: ['system.health', 'system.threadpools', 'system.connections', 'system.trends'], href: '/health/runtime', trend: 'connections_active_ws' },
   { id: 'filesystem', name: 'Filesystem', cards: ['system.fuse', 'system.fs_cache', 'system.http_cache'], href: '/health/filesystem', trend: 'fuse_latency_avg_ms' },
   { id: 'storage', name: 'Storage', cards: ['system.storage', 'system.retention'], href: '/health/storage' },
-  { id: 'database', name: 'Database', cards: ['system.db'], href: '/health/storage#database', trend: 'db_connections_total' },
-  { id: 'operations', name: 'Operations', cards: ['system.operations'], href: '/health/activity#operation-queue', trend: 'operations_in_progress' },
+  { id: 'database', name: 'Database', cards: ['system.db'], href: '/health/database', trend: 'db_connections_total' },
+  { id: 'operations', name: 'Operations', cards: ['system.operations'], href: '/health/activity', trend: 'operations_in_progress' },
   { id: 'sync', name: 'Sync', cards: [], href: '/sync' },
   {
     id: 'cost',
@@ -70,7 +70,11 @@ export interface CheckContext {
 export interface CheckRow {
   id: CheckId
   state: HealthState
+  // In place of the state's own word, where that would claim more than is known.
+  word: string | null
   fact: string
+  // What the check's own page says first while nothing is wrong. Defaults to the fact.
+  lead: string | null
   // The lead metric now: what the sparkline shows, where there is one.
   figure: string | null
 }
@@ -104,12 +108,13 @@ const join = (...parts: (string | null | undefined | false)[]) => parts.filter(B
 type Card_ = (id: string) => Card | undefined
 
 // What there is to say while nothing is wrong. null: the server didn't measure it.
-const quiet: Record<CheckId, (card: Card_, ctx: CheckContext) => { fact: string | null; figure: string | null }> = {
+const quiet: Record<CheckId, (card: Card_, ctx: CheckContext) => { fact: string | null; figure: string | null; lead?: string | null }> = {
   runtime: card => {
     const services = /^(\d+)\s*\/\s*(\d+)$/.exec(metricOf(card('system.health'), 'services')?.value ?? '')
     const sessions = metricNumber(card('system.connections'), 'sessions')
     return {
       fact: services && `${services[1]} of ${services[2]} services running`,
+      lead: services && (services[1] === services[2] ? `All ${services[2]} services are running` : `${services[1]} of ${services[2]} services are running`),
       figure: sessions === null ? null : count(sessions, 'session'),
     }
   },
@@ -127,7 +132,7 @@ const quiet: Record<CheckId, (card: Card_, ctx: CheckContext) => { fact: string 
     const vaults = metricNumber(card('system.storage'), 'vaults')
     const disk = ctx.disk && ctx.disk.size_bytes > 0 ? `${formatBytes(ctx.disk.free_bytes)} free of ${formatBytes(ctx.disk.size_bytes)}` : null
     const held = vaults === null ? null : count(vaults, 'vault')
-    return disk ? { fact: disk, figure: held } : { fact: held, figure: null }
+    return disk ? { fact: disk, figure: held, lead: `${formatBytes(ctx.disk!.free_bytes)} of ${formatBytes(ctx.disk!.size_bytes)} is free` } : { fact: held, figure: null }
   },
   database: card => {
     const db = card('system.db')
@@ -135,6 +140,7 @@ const quiet: Record<CheckId, (card: Card_, ctx: CheckContext) => { fact: string 
     const max = metricNumber(db, 'max_connections')
     const cached = metricNumber(db, 'cache_hit') === null ? null : metricDisplay(metricOf(db, 'cache_hit')!)
     return {
+      lead: inUse === null ? null : `Connected, with ${max ? `${formatInt(inUse)} of ${formatInt(max)} connections` : count(inUse, 'connection')} in use`,
       fact: inUse === null ? null : cached ? `${cached} of reads came from cache` : 'Connected',
       figure: inUse === null ? null : max ? `${formatInt(inUse)} of ${formatInt(max)} connections` : count(inUse, 'connection'),
     }
@@ -150,7 +156,7 @@ const quiet: Record<CheckId, (card: Card_, ctx: CheckContext) => { fact: string 
   sync: (card, ctx) => {
     const buckets = metricNumber(card('system.storage'), 's3')
     return {
-      fact: buckets === null ? null : buckets === 0 ? 'No vault has a bucket' : `${count(buckets, 'vault')} with a bucket, none failing`,
+      fact: buckets === null ? null : buckets === 0 ? 'No vault has a bucket' : `${count(buckets, 'vault')} with a bucket`,
       figure: ctx.syncing ? ctx.syncing.charAt(0).toUpperCase() + ctx.syncing.slice(1) : null,
     }
   },
@@ -173,9 +179,12 @@ export const checkRows = (overview: Overview, ctx: CheckContext): CheckRow[] => 
     return {
       id: def.id,
       state,
+      // Nothing reports a problem: that isn't the same as every file being where it belongs.
+      word: def.id === 'sync' && state === 'healthy' ? 'No sync problems' : null,
       // One that could not be checked is only the worst fact while nothing else is wrong.
       fact: (own.find(f => !unchecked(f.class)) ?? own[0])?.message ?? calm.fact ?? card(def.cards[0])?.unavailableReason ?? 'Not measured',
       figure: calm.figure,
+      lead: calm.lead ?? null,
     }
   })
 }

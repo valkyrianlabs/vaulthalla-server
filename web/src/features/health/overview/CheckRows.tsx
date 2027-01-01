@@ -9,10 +9,11 @@ import { cn } from '@/util/cn'
 import { Sparkline } from '@/components/ui/Sparkline'
 import { StatusChip } from '@/components/ui/StatusChip'
 import { ArrowsRotateIcon, ChevronRightIcon, DatabaseIcon, FolderTreeIcon, HardDriveIcon, ListIcon, MicrochipIcon, SackDollarIcon } from '@/components/ui/icons'
-import { formatUnit } from '@/features/health/charts'
+import { formatUnit } from '@/features/health/units'
 import { CHECKS, type CheckId, type CheckRow } from '@/features/health/overview/checks'
+import { useHealth } from '@/features/health/state'
 import { RollingText } from '@/features/health/overview/RollingText'
-import { DAY_SECONDS, sparkDomain, sparkPoints, type DayTrends, type Trend } from '@/features/health/overview/trends'
+import { DAY_SECONDS, sparkDomain, sparkPoints, type DayTrends, type Trend } from '@/features/health/trends/series'
 
 const ICON: Record<CheckId, React.ComponentType<React.SVGProps<SVGSVGElement>>> = {
   runtime: MicrochipIcon,
@@ -36,8 +37,23 @@ export const DaySparkline = ({ trend, until, className, width = 132, height = 30
   <Sparkline points={sparkPoints(trend)} label={trendLabel(trend)} span={[until - DAY_SECONDS, until]} domain={sparkDomain(trend)} width={width} height={height} className={className} />
 )
 
+// A sparkline that opens its metric large. It lies above the link of the row it stands in.
+export const TrendButton = ({ trend, className, children }: { trend: Trend; className?: string; children: React.ReactNode }) => {
+  const { explore } = useHealth()
+  return (
+    <button
+      type="button"
+      aria-haspopup="dialog"
+      title={`Explore ${trend.label}`}
+      onClick={() => explore(trend.key)}
+      className={cn('relative z-10 -m-1.5 cursor-zoom-in rounded-control p-1.5 transition-colors hover:bg-surface-3', className)}>
+      {children}
+    </button>
+  )
+}
+
 const GRID =
-  'grid items-center gap-x-4 gap-y-1 px-2 sm:px-3 grid-cols-[2.5rem_minmax(0,1fr)_auto] lg:grid-cols-[2.5rem_6.5rem_minmax(0,1fr)_minmax(9rem,auto)_8.25rem_6.5rem_1rem]'
+  'grid items-center gap-x-4 gap-y-1 px-2 sm:px-3 grid-cols-[2.5rem_minmax(0,1fr)_auto] lg:grid-cols-[2.5rem_6.5rem_minmax(0,1fr)_minmax(9rem,auto)_8.25rem_9.25rem_1rem]'
 
 const Row = ({
   id,
@@ -64,9 +80,15 @@ const Row = ({
       <span className="row-span-2 grid size-10 place-items-center self-start rounded-control border border-line bg-surface-1 lg:row-span-1 lg:self-center">
         <Icon aria-hidden className="size-[18px]" />
       </span>
-      <span className="font-semibold text-fg">{def.name}</span>
+      {href ? (
+        <Link href={href} className="font-semibold text-fg after:absolute after:inset-0">
+          {def.name}
+        </Link>
+      ) : (
+        <span className="font-semibold text-fg">{def.name}</span>
+      )}
       <span className="justify-self-end lg:order-4 lg:justify-self-start">
-        {row ? <StatusChip key={row.state} state={row.state} className="animate-pop-in" /> : <Bone className="h-6 w-20 rounded-full" />}
+        {row ? <StatusChip key={row.state} state={row.state} word={row.word} className="animate-pop-in" /> : <Bone className="h-6 w-20 rounded-full" />}
       </span>
       <span className={cn('col-span-1 text-sm lg:order-1 lg:line-clamp-2', wrong ? 'text-fg' : 'text-fg-muted')} data-testid="check-fact">
         {row ? <RollingText text={row.fact} /> : <Bone className="h-4 w-48 max-w-full" />}
@@ -76,7 +98,9 @@ const Row = ({
       </span>
       <span className="col-start-3 row-span-2 row-start-2 flex h-[30px] items-center justify-self-end lg:order-3 lg:col-start-auto lg:row-span-1 lg:row-start-auto lg:justify-self-start">
         {trend && trends ? (
-          <DaySparkline trend={trend} until={trends.until} className={cn('w-20 lg:w-[132px]', stale && 'text-fg-faint')} />
+          <TrendButton trend={trend}>
+            <DaySparkline trend={trend} until={trends.until} className={cn('w-20 lg:w-[132px]', stale && 'text-fg-faint')} />
+          </TrendButton>
         ) : def.trend && trendsPending ? (
           <Bone className="h-5 w-20 lg:w-[132px]" />
         ) : null}
@@ -87,13 +111,7 @@ const Row = ({
   const box = cn(GRID, 'min-h-[4.25rem] py-3', stale && 'opacity-70')
   return (
     <li data-testid="health-check" data-check={id} data-state={row?.state ?? 'loading'} className="border-b border-line last:border-b-0">
-      {href ? (
-        <Link href={href} className={cn(box, 'group transition-colors hover:bg-surface-1')}>
-          {body}
-        </Link>
-      ) : (
-        <div className={box}>{body}</div>
-      )}
+      <div className={cn(box, 'group relative', href && 'transition-colors hover:bg-surface-1')}>{body}</div>
     </li>
   )
 }

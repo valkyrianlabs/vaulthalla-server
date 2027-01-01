@@ -151,11 +151,6 @@ export const parseOverview = (raw: unknown): Overview => {
   }
 }
 
-export const SEVERITY_RANK: Record<Severity, number> = { error: 5, warning: 4, unknown: 3, info: 2, unavailable: 1, healthy: 0 }
-
-export const sortIssues = <T extends { severity: Severity }>(issues: T[]) =>
-  [...issues].sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity])
-
 export const metricOf = (card: Card | undefined, key: string): Metric | undefined => card?.metrics.find(m => m.key === key)
 export const metricNumber = (card: Card | undefined, key: string): number | null => metricOf(card, key)?.numeric ?? null
 
@@ -200,9 +195,6 @@ export const statusMark = (status: string | null | undefined): { state: HealthSt
   if (NEUTRAL_WORDS.has(status)) return { tone: 'neutral', word: status }
   return { tone: severityTone(status), word: status }
 }
-
-// Drilldown links come from the daemon as console routes (/health/*, /cost).
-export const healthHref = (href: string | null | undefined, fallback = '/health'): string => href || fallback
 
 const UNKNOWN_WORDS = new Set(['', 'unknown', 'n/a', 'not available', 'unavailable'])
 

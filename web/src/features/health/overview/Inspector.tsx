@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { cn } from '@/util/cn'
 import { IconButton } from '@/components/ui/IconButton'
 import { StatusChip } from '@/components/ui/StatusChip'
-import { CircleCheckIcon, XmarkIcon } from '@/components/ui/icons'
+import { ChevronRightIcon, CircleCheckIcon, XmarkIcon } from '@/components/ui/icons'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { TimeSeriesChart } from '@/features/health/charts'
 import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
@@ -19,7 +19,8 @@ import { reducedMotion } from '@/features/health/hooks'
 import { metricDisplay, metricOf, type Overview } from '@/features/health/model'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
 import { RollingText } from '@/features/health/overview/RollingText'
-import { trendFor, type DayTrends } from '@/features/health/overview/trends'
+import { useHealth } from '@/features/health/state'
+import { trendFor, type DayTrends } from '@/features/health/trends/series'
 
 export interface Origin {
   // Where the title stood when the finding was opened, and its size.
@@ -97,6 +98,7 @@ const Body = ({
   const trend = trendFor(trends, finding.card_id, lead?.metricKey ?? finding.metric_key, lead?.unit)
   const limit = lead && trend && lead.unit === trend.unit ? limitText(lead) : null
   const tone = finding.severity === 'error' ? 'danger' : 'warn'
+  const { explore } = useHealth()
   return (
     <>
       {why.evidence.length || reading ? (
@@ -124,11 +126,15 @@ const Body = ({
       {trend ? (
         <figure className="rounded-card border border-line px-3 pt-3 pb-1.5" data-testid="inspector-chart">
           <figcaption className="mb-1.5 flex items-baseline justify-between gap-3 text-xs text-fg-subtle">
-            <span className="text-sm font-medium text-fg">{trend.label}</span>
-            {C.lastDay}
+            <button type="button" aria-haspopup="dialog" className="group flex min-w-0 cursor-zoom-in items-center gap-1.5 text-left text-sm font-medium text-fg" onClick={() => explore(trend.key)}>
+              <span className="truncate">{trend.label}</span>
+              <ChevronRightIcon aria-hidden className="size-3 shrink-0 transition-transform group-hover:translate-x-0.5" />
+            </button>
+            <span className="shrink-0">{C.lastDay}</span>
           </figcaption>
           <TimeSeriesChart
-            series={[trend]}
+            points={trend.points}
+            name={trend.label}
             unit={trend.unit}
             height={180}
             label={`${trend.label}, last 24 hours`}

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { parseTrends, sparkDomain, trendFor } from './trends.ts'
+import { parseTrends, sparkDomain, trendFor } from './series.ts'
 
 const pts = (...v: number[]) => v.map((value, i) => ({ created_at: 1000 + i * 300, value }))
 const day = parseTrends({
@@ -28,5 +28,5 @@ test('a metric finds its series, in the unit of the rule where there is a choice
 
 test('a sparkline starts at zero, and one that is all zero lies at the bottom', () => {
   assert.deepEqual(sparkDomain(day.series.get('db_connections_total')!), [0, 10])
-  assert.deepEqual(sparkDomain({ key: 'x', label: 'x', unit: 'count', points: [{ t: 1, v: 0 }, { t: 2, v: 0 }] }), [0, 1])
+  assert.deepEqual(sparkDomain({ key: 'x', label: 'x', unit: 'count', source: '', points: [{ t: 1, v: 0 }, { t: 2, v: 0 }] }), [0, 1])
 })

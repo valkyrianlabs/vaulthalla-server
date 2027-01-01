@@ -4,6 +4,7 @@
 import type { WsModels } from '@/util/generated/wsContract'
 import { formatDateTime, formatRelative } from '../../../lib/format.ts'
 import type { Overview } from '../model.ts'
+import { movedHref } from '../moved.ts'
 import { FINDINGS_COPY as C, SILENCE_LABELS } from './copy.ts'
 
 export type HealthFindings = WsModels['HealthFindings']
@@ -42,7 +43,7 @@ export const stateText = (finding: Pick<Finding, 'state' | 'mark'>, now = Date.n
 // Remedies the console offers as links (§8): kind `open` with a console route. A `command` remedy names a ws command
 // this list does not run, and an href that is not a path on this console is never made a link.
 export const openRemedies = (remedies: Remedy[]): (Remedy & { href: string })[] =>
-  remedies.filter((r): r is Remedy & { href: string } => r.kind === 'open' && typeof r.href === 'string' && /^\/(?!\/)/.test(r.href))
+  remedies.filter((r): r is Remedy & { href: string } => r.kind === 'open' && typeof r.href === 'string' && /^\/(?!\/)/.test(r.href)).map(r => ({ ...r, href: movedHref(r.href) }))
 
 export interface Controls {
   acknowledge: boolean

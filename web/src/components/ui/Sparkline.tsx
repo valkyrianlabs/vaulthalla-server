@@ -19,6 +19,7 @@ export const Sparkline = ({
   gapAfter,
   span,
   domain,
+  stretch = false,
   className,
 }: {
   points: SparkPoint[]
@@ -30,12 +31,14 @@ export const Sparkline = ({
   gapAfter?: number
   span?: [number, number]
   domain?: [number, number]
+  // Fills the size its class gives it; the line stays as thin.
+  stretch?: boolean
   className?: string
 }) => {
   const mask = useId()
   const { lines, bands, dots } = sparkShape(points, { width, height, gapAfter, span, domain })
   return (
-    <svg role="img" aria-label={label} viewBox={`0 0 ${width} ${height}`} width={width} height={height} className={cn('shrink-0', SERIES[series], className)}>
+    <svg role="img" aria-label={label} viewBox={`0 0 ${width} ${height}`} width={width} height={height} preserveAspectRatio={stretch ? 'none' : undefined} className={cn('shrink-0', SERIES[series], className)}>
       <mask id={mask} maskUnits="userSpaceOnUse" x="0" y="0" width={width} height={height}>
         <path d={`M0,${height / 2}H${width}`} pathLength={1} strokeDasharray={1} fill="none" stroke="#fff" strokeWidth={height} className="animate-draw" />
       </mask>
@@ -44,7 +47,7 @@ export const Sparkline = ({
           <path key={i} d={d} fill="currentColor" opacity="0.18" />
         ))}
         {lines.map((d, i) => (
-          <path key={i} d={d} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <path key={i} d={d} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" vectorEffect={stretch ? 'non-scaling-stroke' : undefined} />
         ))}
         {dots.map(dot => (
           <circle key={dot.x} cx={dot.x} cy={dot.y} r="1.5" fill="currentColor" />

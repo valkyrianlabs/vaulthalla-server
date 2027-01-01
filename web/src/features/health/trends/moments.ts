@@ -1,0 +1,106 @@
+// What happened to a metric besides its values: findings about it that opened and cleared, and the server starting. From
+// health.events.list, or from the open findings where the server has no such list. Pure: see moments.test.ts.
+import type { Trend } from './series.ts'
+
+type Obj = Record<string, unknown>
+const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Obj) : {})
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
+const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
+
+export type MomentKind = 'opened' | 'changed' | 'cleared' | 'started'
+
+export interface Moment {
+  kind: MomentKind
+  at: number
+  title: string
+  severity: 'warning' | 'error' | null
+  // The finding it is about.
+  finding: string | null
+}
+
+// The time a finding was open, inside the window.
+export interface OpenSpan {
+  from: number
+  to: number
+  severity: 'warning' | 'error'
+}
+
+export interface Known {
+  class: string
+  subject: string
+  card_id: string
+  severity: string
+  title: string
+  opened_at: number | null
+}
+
+const severityOf = (v: unknown): 'warning' | 'error' | null => (v === 'error' || v === 'warning' ? v : null)
+// A finding's card, where nothing says it: the class begins with it.
+const cardOf = (cls: string, cards: Map<string, string>) => cards.get(cls) ?? cls.split('.').slice(0, 2).join('.')
+const about = (trend: Pick<Trend, 'source'>, card: string) =>
+  card === trend.source || (trend.source === 'system.cache' && (card === 'system.fs_cache' || card === 'system.http_cache'))
+
+const KIND: Record<string, MomentKind> = {
+  finding_opened: 'opened',
+  finding_severity_changed: 'changed',
+  finding_cleared: 'cleared',
+  server_started: 'started',
+  version_changed: 'started',
+}
+
+export interface History {
+  moments: Moment[]
+  open: OpenSpan[]
+  // Older moments than this one are not in the answer.
+  truncatedAt: number | null
+}
+
+// `events` is the answer of health.events.list, null where the server has none; `cards` tells a class's card.
+export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, number], events: unknown, known: Known[], cards: Map<string, string>): History => {
+  const mine = known.filter(f => about(trend, f.card_id) && severityOf(f.severity))
+  if (!events) {
+    const open = mine.filter(f => f.opened_at !== null && f.opened_at < to)
+    return {
+      moments: open.filter(f => f.opened_at! >= from).map(f => ({ kind: 'opened' as const, at: f.opened_at!, title: f.title, severity: severityOf(f.severity), finding: f.class })),
+      open: open.map(f => ({ from: Math.max(from, f.opened_at!), to, severity: severityOf(f.severity)! })),
+      truncatedAt: null,
+    }
+  }
+  const answer = obj(events)
+  const list = (Array.isArray(answer.events) ? answer.events.map(obj) : [])
+    .map(e => ({ kind: KIND[str(e.kind) ?? ''], at: num(e.at), cls: str(e.class), subject: str(e.subject) ?? '', title: str(e.title), openedAt: num(e.opened_at), severity: severityOf(e.severity), version: str(e.version), raw: str(e.kind) }))
+    .filter((e): e is typeof e & { at: number } => e.at !== null && !!e.kind)
+    .sort((a, b) => a.at - b.at)
+  const moments: Moment[] = []
+  const open: OpenSpan[] = []
+  // Which findings are open as the list is read, by class and subject.
+  const running = new Map<string, OpenSpan>()
+  for (const e of list) {
+    if (e.kind === 'started') {
+      if (e.at < from || e.at > to) continue
+      moments.push({ kind: 'started', at: e.at, title: e.raw === 'version_changed' && e.version ? `The server started with version ${e.version}` : 'The server started', severity: null, finding: null })
+      continue
+    }
+    if (!e.cls || !about(trend, cardOf(e.cls, cards))) continue
+    const key = `${e.cls}|${e.subject}`
+    if (e.at >= from && e.at <= to) moments.push({ kind: e.kind, at: e.at, title: e.title ?? e.cls, severity: e.severity, finding: e.cls })
+    const since = running.get(key)
+    if (e.kind === 'cleared') {
+      open.push(since ? { ...since, to: e.at } : { from: Math.max(from, e.openedAt ?? from), to: e.at, severity: e.severity ?? 'warning' })
+      running.delete(key)
+    } else if (e.kind === 'opened') running.set(key, { from: Math.max(from, e.at), to, severity: e.severity ?? 'warning' })
+    else {
+      // It got better or worse: another shade from here on.
+      const before = since ?? { from: Math.max(from, e.openedAt ?? from), to, severity: e.severity ?? 'warning' }
+      open.push({ ...before, to: e.at })
+      running.set(key, { from: e.at, to, severity: e.severity ?? 'warning' })
+    }
+  }
+  open.push(...running.values())
+  // Open since before the window began: no event tells it.
+  for (const f of mine) {
+    const told = list.some(e => e.cls === f.class && e.subject === f.subject)
+    if (!told && f.opened_at !== null && f.opened_at < to) open.push({ from: Math.max(from, f.opened_at), to, severity: severityOf(f.severity)! })
+  }
+  return { moments, open: open.filter(s => s.to > s.from).sort((a, b) => a.from - b.from), truncatedAt: answer.truncated === true && list.length ? list[0].at : null }
+}

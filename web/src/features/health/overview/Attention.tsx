@@ -11,10 +11,12 @@ import { ChevronDownIcon, ChevronRightIcon } from '@/components/ui/icons'
 import { formatDuration } from '@/lib/format'
 import { severityTone, toneClasses } from '@/lib/tone'
 import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
-import { momentText, openText, whyOf } from '@/features/health/findings/evidence'
+import { limitText, momentText, openText, subjectName, valueText, whyOf, windowText, type Why as WhyRaised } from '@/features/health/findings/evidence'
 import { stateText, type Finding } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
 import { withResolved, type Resolved } from '@/features/health/overview/resolved'
+import { onPage, type HealthPage } from '@/features/health/pages'
+import { useHealth } from '@/features/health/state'
 
 export interface ResolvedFinding extends Resolved<Finding> {
   // Epoch seconds: the server's answer that no longer had it.
@@ -32,16 +34,48 @@ const DrawnCheck = () => (
   </svg>
 )
 
+const ABOUT = 3
+
+// The values a rule compared and what it is about, in a line each: enough to know why without opening the inspector.
+const Why = ({ why }: { why: WhyRaised }) => {
+  const rest = why.subjects.length - ABOUT
+  if (!why.evidence.length && !why.subjects.length) return null
+  return (
+    <div className="mt-2 space-y-1.5 text-sm" data-testid="health-finding-why">
+      {why.evidence.map((e, i) => (
+        <p key={`${e.rule}-${i}`} className="text-fg-muted">
+          {e.value === null ? null : <span className="mr-2 font-semibold text-fg tabular">{valueText(e.value, e.unit)}</span>}
+          {[e.label.charAt(0).toLowerCase() + e.label.slice(1), windowText(e.windowSeconds)].filter(Boolean).join(' ')}
+          {limitText(e) ? `, ${limitText(e)}` : null}
+        </p>
+      ))}
+      {why.subjects.length ? (
+        <ul className="space-y-0.5 text-fg-muted">
+          {why.subjects.slice(0, ABOUT).map((s, i) => (
+            <li key={`${s.kind}-${s.id}-${i}`}>
+              <span className="font-medium text-fg">{subjectName(s)}</span>
+              {s.detail ? `: ${s.detail}` : null}
+            </li>
+          ))}
+          {rest > 0 ? <li className="text-fg-subtle">and {rest} more</li> : null}
+        </ul>
+      ) : null}
+    </div>
+  )
+}
+
 const Card = ({
   finding,
   resolved,
   actions,
+  detailed,
   onInspect,
   onGone,
 }: {
   finding: Finding
   resolved: ResolvedFinding | null
   actions: FindingActions
+  detailed: boolean
   onInspect: (finding: Finding, title: HTMLElement | null) => void
   onGone: () => void
 }) => {
@@ -64,7 +98,8 @@ const Card = ({
 
   const tone = done ? 'ok' : severityTone(finding.severity)
   const title = finding.class_title || finding.title
-  const { openedAt } = whyOf(finding)
+  const why = whyOf(finding)
+  const { openedAt } = why
   const inspect = (event: React.MouseEvent<HTMLElement>) =>
     onInspect(finding, event.currentTarget.closest('[data-finding]')?.querySelector<HTMLElement>('[data-finding-title]') ?? null)
   return (
@@ -101,6 +136,7 @@ const Card = ({
                     </span>
                     <span className="mt-0.5 block text-sm text-fg-muted">{finding.message}</span>
                   </button>
+                  {detailed ? <Why why={why} /> : null}
                   <p className="mt-1 text-xs text-fg-subtle empty:hidden" data-testid="health-finding-state">
                     {[openedAt ? openText(openedAt) : null, finding.state === 'active' ? null : stateText(finding)].filter(Boolean).join(' · ') || null}
                   </p>
@@ -117,20 +153,13 @@ const Card = ({
   )
 }
 
-export const Attention = ({
-  attention,
-  resolved,
-  actions,
-  onInspect,
-  onGone,
-}: {
-  attention: Finding[]
-  resolved: ResolvedFinding[]
-  actions: FindingActions
-  onInspect: (finding: Finding, title: HTMLElement | null) => void
-  onGone: (resolved: ResolvedFinding) => void
-}) => {
+// `page`: only what that page is about, each with the values behind it.
+export const Attention = ({ page }: { page?: HealthPage }) => {
+  const { lists, resolved: gone, dropResolved, unreachable, actions, inspect } = useHealth()
   const [all, setAll] = useState(false)
+  // Nothing is told about a server that can't be asked.
+  const attention = unreachable ? [] : (lists?.attention ?? []).filter(f => !page || onPage(page, f))
+  const resolved = gone.filter(r => !page || onPage(page, r.finding))
   const items = withResolved(attention, resolved)
   if (!items.length) return null
   // One that just cleared is seen wherever it stood, and never pushes an open one out.
@@ -141,7 +170,7 @@ export const Attention = ({
     <section id="health-attention" aria-label={C.attentionTitle}>
       <ul>
         {shown.map(({ key, finding, resolved: r }) => (
-          <Card key={key} finding={finding} resolved={r} actions={actions} onInspect={onInspect} onGone={() => r && onGone(r)} />
+          <Card key={key} finding={finding} resolved={r} actions={actions} detailed={page !== undefined} onInspect={inspect} onGone={() => r && dropResolved(r)} />
         ))}
       </ul>
       {more > 0 ? (

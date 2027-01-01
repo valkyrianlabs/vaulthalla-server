@@ -6,12 +6,14 @@
 import React, { useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { Button } from '@/components/ui/Button'
 import { notify } from '@/components/ui/Toast'
 import { ArrowRightIcon, BellIcon, BellOffIcon, CheckIcon } from '@/components/ui/icons'
 import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
 import { controlsFor, type Finding } from '@/features/health/findings/model'
 import { useAcknowledge, useTurnBackOn } from '@/features/health/findings/queries'
+import { leadsHere } from '@/features/health/pages'
 import type { SilenceTarget } from '@/features/health/findings/SilenceDialog'
 
 const SilenceDialog = dynamic(() => import('@/features/health/findings/SilenceDialog'), { ssr: false })
@@ -51,13 +53,14 @@ export const useFindingActions = (canManage: boolean): { actions: FindingActions
   }
 }
 
-// The buttons that apply to a finding now, then the places its remedies name.
+// The buttons that apply to a finding now, then the places its remedies name: not the page it stands on.
 export const FindingControls = ({ finding, actions }: { finding: Finding; actions: FindingActions }) => {
   const controls = controlsFor(finding, actions.canManage)
   const busy = actions.busy(finding)
+  const pathname = usePathname() ?? ''
   return (
     <>
-      {controls.remedies.map(remedy => (
+      {controls.remedies.filter(remedy => !leadsHere(remedy.href, pathname)).map(remedy => (
         <Button key={remedy.id + remedy.href} size="sm" asChild>
           <Link href={remedy.href}>
             {remedy.label}

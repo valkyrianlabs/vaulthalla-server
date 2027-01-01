@@ -1,6 +1,7 @@
 'use client'
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import NextImage from 'next/image'
 import { cn } from '@/util/cn'
 import { StatusIcon } from '@/components/ui/StatusIcon'
@@ -9,6 +10,8 @@ import { CircleDottedIcon } from '@/components/ui/icons'
 import { reducedMotion, usePageVisible } from '@/features/health/hooks'
 import type { Headline } from '@/features/health/overview/checks'
 import Gate from '@/public/midnight-gate.webp'
+
+const LivingGate = dynamic(() => import('@/features/health/overview/LivingGate'), { ssr: false })
 
 // How much of the header goes away on scroll. Its heights are --hero and --hero-bar on the element.
 const TRAVEL = 112
@@ -37,7 +40,23 @@ const useCollapse = () => {
   return ref
 }
 
-// The page's one loop: these readings are being kept up to date right now.
+// After the page stands and the browser has nothing better to do.
+const useSettled = () => {
+  const [settled, setSettled] = useState(false)
+  useEffect(() => {
+    const done = () => setSettled(true)
+    // Safari has no idle callback.
+    if (!('requestIdleCallback' in window)) {
+      const timer = setTimeout(done, 600)
+      return () => clearTimeout(timer)
+    }
+    const id = requestIdleCallback(done, { timeout: 2_000 })
+    return () => cancelIdleCallback(id)
+  }, [])
+  return settled
+}
+
+// The page's one loop in the text: these readings are being kept up to date right now.
 const LiveMarker = ({ live, note }: { live: boolean; note: string | null }) => {
   const visible = usePageVisible()
   if (!live && !note) return null
@@ -54,6 +73,7 @@ const LiveMarker = ({ live, note }: { live: boolean; note: string | null }) => {
 }
 
 export const Header = ({
+  name,
   headline,
   version,
   uptime,
@@ -61,6 +81,8 @@ export const Header = ({
   note,
   dimmed,
 }: {
+  // The page, where it isn't the overview of all of them.
+  name: string | null
   // null: not known yet.
   headline: Headline | null
   version: string | null
@@ -71,6 +93,7 @@ export const Header = ({
   dimmed: boolean
 }) => {
   const ref = useCollapse()
+  const settled = useSettled()
   const facts = [uptime && `Up ${uptime}`, version && `Version ${version}`].filter(Boolean)
   return (
     <header
@@ -82,16 +105,20 @@ export const Header = ({
       <div
         aria-hidden
         className={cn('absolute inset-0 transition-[filter,opacity] duration-long ease-enter', dimmed ? 'opacity-60 brightness-50 grayscale' : 'max-sm:opacity-60')}>
-        <NextImage
-          src={Gate}
-          alt=""
-          priority
-          unoptimized
-          className="absolute top-0 right-0 h-full w-auto max-w-none animate-fade-in [mask-composite:intersect] [mask-image:linear-gradient(90deg,transparent_8%,#000_62%),linear-gradient(0deg,transparent,#000_55%)] max-sm:[mask-image:linear-gradient(90deg,transparent,#000_70%),linear-gradient(0deg,transparent_25%,#000_80%)]"
-          style={{ transform: 'translateY(calc(var(--p, 0) * 2.25rem)) scale(1.04)', transformOrigin: '78% 47%', opacity: 'calc(1 - var(--p, 0) * 0.65)' }}
-        />
+        {/* The picture and the light over it move, fade and are masked as one. */}
+        <div
+          className="absolute top-0 right-0 aspect-[3/1] h-full animate-fade-in [mask-composite:intersect] [mask-image:linear-gradient(90deg,transparent_8%,#000_62%),linear-gradient(0deg,transparent,#000_55%)] max-sm:[mask-image:linear-gradient(90deg,transparent,#000_70%),linear-gradient(0deg,transparent_25%,#000_80%)]"
+          style={{ transform: 'translateY(calc(var(--p, 0) * 2.25rem)) scale(1.04)', transformOrigin: '78% 47%', opacity: 'calc(1 - var(--p, 0) * 0.65)' }}>
+          <NextImage src={Gate} alt="" priority unoptimized className="h-full w-full max-w-none" />
+          {settled ? <LivingGate src={Gate.src} state={headline?.state ?? null} reachable={!dimmed} /> : null}
+        </div>
       </div>
       <div className="absolute inset-x-4 bottom-0 flex h-(--hero) flex-col justify-end pb-5 sm:inset-x-6 lg:inset-x-8" style={{ paddingBottom: 'calc(1.25rem - var(--p, 0) * 0.1rem)' }}>
+        {name ? (
+          <p aria-hidden className="mb-1 pl-10 text-sm font-medium text-accent-text" style={{ opacity: 'calc(1 - var(--p, 0) * 2)' }}>
+            {name}
+          </p>
+        ) : null}
         <div className="flex items-center gap-3" style={{ transform: 'translateY(calc(var(--p, 0) * 1.5rem))' }}>
           {headline ? (
             <span key={headline.state} className="animate-pop-in">
@@ -101,7 +128,7 @@ export const Header = ({
             <span aria-hidden className="skeleton size-7 rounded-full" />
           )}
           <h1 className="font-semibold tracking-tight text-fg" style={{ fontSize: 'calc(1.875rem - var(--p, 0) * 0.625rem)', lineHeight: 1.2 }}>
-            <span className="sr-only">Health: </span>
+            <span className="sr-only">{name ?? 'Health'}: </span>
             {headline ? (
               <span key={headline.title} className="animate-fade-in">
                 {headline.title}

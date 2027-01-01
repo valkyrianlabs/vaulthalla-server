@@ -5,9 +5,9 @@ import { cn } from '@/util/cn'
 import { Checkbox } from '@/components/ui/Choice'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Field'
-import { formatUnit } from '@/features/health/charts'
+import { formatUnit } from '@/features/health/units'
 import { DaySparkline } from '@/features/health/overview/CheckRows'
-import type { DayTrends } from '@/features/health/overview/trends'
+import type { DayTrends } from '@/features/health/trends/series'
 
 // Loaded with next/dynamic and mounted only while open. A choice is saved as it is made.
 export default function PinDialog({
