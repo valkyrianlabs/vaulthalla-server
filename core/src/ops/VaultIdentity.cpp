@@ -2,7 +2,6 @@
 
 #include "ops/VaultIdentity.hpp"
 
-#include "audit/Trail.hpp"
 #include "auth/identity/Gate.hpp"
 #include "config/Registry.hpp"
 #include "db/model/ListQueryParams.hpp"
@@ -13,6 +12,7 @@
 #include "rbac/identities/User.hpp"
 #include "mirror/access/Access.hpp"
 #include "ops/Error.hpp"
+#include "ops/VaultSettings.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "rbac/resolver/vault/all.hpp"
@@ -96,9 +96,10 @@ std::vector<std::string> vaultIdentityWarnings(const vault::model::Vault& v) {
     return out;
 }
 
-}
+constexpr const char* kVaultIdentityAction = "vault.identity.set";
+constexpr const char* kVaultIdentityTag = "ops::vault_identity";
 
-Result set(const Actor& actor, const Change& change) {
+Result vaultIdentitySet(const Actor& actor, const Change& change) {
     requireActor(actor);
     const auto existing = vaultIdentityRequire(change.vault_id);
     // A copy's settings are its core's (the mirror carries these flags): said to whoever may see the vault.
@@ -133,27 +134,44 @@ Result set(const Actor& actor, const Change& change) {
     if (sharesBefore && !sharesAfter) out.share_links = vaultIdentityLinks(*existing);
 
     if (out.changed) {
-        db::query::vault::Vault::setIdentityCheck(existing->id, required, allowS3, allowShares);
-        auto staged = vaultIdentityCopy(existing);
-        staged->require_identity_check = required;
-        staged->identity_allow_s3 = allowS3;
-        staged->identity_allow_shares = allowShares;
-        if (required) auth::identity::noteProtectedVault();
-        runtime::Deps::get().storageManager->updateVault(staged);  // the engine reloads the row with its flags
-        audit::record({.action = "vault.identity.set", .actor_id = actor->id, .actor = actor->name(),
-                       .vault_id = existing->id,
-                       .details = {{"required", required}, {"allow_s3", allowS3}, {"allow_shares", allowShares},
-                                   {"was_required", existing->require_identity_check},
-                                   {"was_allow_s3", existing->identity_allow_s3},
-                                   {"was_allow_shares", existing->identity_allow_shares},
-                                   {"s3_credentials_cut_off", static_cast<int64_t>(out.s3_credentials.size())},
-                                   {"share_links_cut_off", static_cast<int64_t>(out.share_links.size())}}},
-                      "[ops::vault_identity] " + actor->name() + " changed the identity check of vault " +
-                          std::to_string(existing->id),
-                      weakens ? spdlog::level::warn : spdlog::level::info);
+        vault_settings::record(actor, existing->id, [&](vault_settings::Event&) {
+            db::query::vault::Vault::setIdentityCheck(existing->id, required, allowS3, allowShares);
+            auto staged = vaultIdentityCopy(existing);
+            staged->require_identity_check = required;
+            staged->identity_allow_s3 = allowS3;
+            staged->identity_allow_shares = allowShares;
+            if (required) auth::identity::noteProtectedVault();
+            runtime::Deps::get().storageManager->updateVault(staged);  // the engine reloads the row with its flags
+        }, {.action = kVaultIdentityAction,
+            .tag = kVaultIdentityTag,
+            .details = {{"required", required}, {"allow_s3", allowS3}, {"allow_shares", allowShares},
+                        {"was_required", existing->require_identity_check},
+                        {"was_allow_s3", existing->identity_allow_s3},
+                        {"was_allow_shares", existing->identity_allow_shares},
+                        {"s3_credentials_cut_off", static_cast<int64_t>(out.s3_credentials.size())},
+                        {"share_links_cut_off", static_cast<int64_t>(out.share_links.size())}},
+            .level = weakens ? spdlog::level::warn : spdlog::level::info});
     }
     out.vault = vaultIdentityRequire(existing->id);
     out.warnings = vaultIdentityWarnings(*out.vault);
+    return out;
+}
+
+}
+
+Result set(const Actor& actor, const Change& change) {
+    Result out;
+    vault_settings::refusals(actor, change.vault_id, [&] {
+        const auto v = vaultIdentityRequire(change.vault_id);
+        std::string names;
+        const auto add = [&](const char* name, const std::optional<bool>& wanted, const bool is) {
+            if (wanted && *wanted != is) names += (names.empty() ? "" : ",") + std::string("identity_check.") + name;
+        };
+        add("required", change.required, v->require_identity_check);
+        add("allow_s3", change.allow_s3, v->identity_allow_s3);
+        add("allow_shares", change.allow_shares, v->identity_allow_shares);
+        return names;
+    }, [&] { out = vaultIdentitySet(actor, change); }, {.action = kVaultIdentityAction, .tag = kVaultIdentityTag});
     return out;
 }
 

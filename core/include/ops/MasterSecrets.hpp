@@ -59,6 +59,13 @@ struct JwtRotation {
 // No rollback: the old secret is discarded (the tokens it signed are revoked anyway).
 [[nodiscard]] JwtRotation rotateJwtSecret(const Actor& actor, bool confirmed);
 
+// `vh secret set jwt-secret <file>`: the given secret signs every session from now on (a restore on another host). Who may use the
+// command decides the shell. Audited as secrets.set, with the secret's name and never its value, refusals and failures included;
+// the same secret again changes nothing and leaves no event.
+void setJwtSecret(const Actor& actor, const std::string& secret);
+// What `vh secret set` refuses before it gets to a secret, for the trail. `code`: denied, invalid, not_supported.
+void recordSecretRefused(const Actor& actor, const std::string& name, const std::string& code);
+
 struct DeviceIdentityRotation {
     unsigned int from{}, to{};
     std::string spki_sha256{}, previous_spki_sha256{};

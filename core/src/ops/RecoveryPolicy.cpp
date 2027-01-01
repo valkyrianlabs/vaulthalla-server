@@ -18,6 +18,7 @@
 #include "log/Registry.hpp"
 #include "ops/Stats.hpp"
 #include "ops/Upstream.hpp"
+#include "ops/VaultSettings.hpp"
 #include "rbac/permission/admin/Upstream.hpp"
 #include "rbac/permission/admin/keys/API.hpp"
 #include "rbac/permission/vault/sync/Config.hpp"
@@ -306,26 +307,34 @@ std::string polLocalShortening(const uint32_t vaultId, const std::string& vaultN
            "recovered. Accept to apply it.";
 }
 
-std::string polOptText(const std::optional<uint64_t>& v) { return v ? std::to_string(*v) : std::string("none"); }
-std::string polOptText(const std::optional<unsigned int>& v) { return v ? std::to_string(*v) : std::string("none"); }
+std::optional<std::string> polRetentionChange(const std::string& from, const std::string& to) {
+    return from == to ? std::nullopt : std::optional("from " + from + " to " + to);
+}
 
-// What a policy write changes, field by field ("name before -> after"), for the audit log.
-std::vector<std::string> polPolicyChanges(const rq::PolicyRow& a, const rq::PolicyRow& b) {
-    std::vector<std::string> out;
-    const auto diff = [&](const std::string& name, const std::string& x, const std::string& y) {
-        if (x != y) out.push_back(name + " " + x + " -> " + y);
+vault_settings::Event polEvent() { return {.action = "vault.recovery.set", .tag = "ops::recovery"}; }
+
+// What an update asks to change, by the names of vault_settings::fields(), for the event of one that is refused.
+std::string polAsked(const uint32_t vaultId, const Update& req) {
+    const auto row = rq::Policy::get(vaultId);
+    std::string names;
+    const auto add = [&](const char* name, const bool asked) {
+        if (asked) names += (names.empty() ? "" : ",") + std::string("recovery.") + name;
     };
-    const auto alert = [](const rq::PolicyRow& r) {
-        return r.cost_alert_monthly ? *r.cost_alert_monthly + " " + r.cost_alert_currency.value_or("") : std::string("none");
-    };
-    diff("mode", vh::recovery::to_string(a.mode), vh::recovery::to_string(b.mode));
-    diff("snapshot_quota_bytes", polOptText(a.snapshot_quota_bytes), polOptText(b.snapshot_quota_bytes));
-    diff("cost_alert_monthly", alert(a), alert(b));
-    diff("local_versioning", a.local_versioning.enabled ? "on" : "off", b.local_versioning.enabled ? "on" : "off");
-    diff("keep_last", polOptText(a.local_versioning.keep_last), polOptText(b.local_versioning.keep_last));
-    diff("max_age_days", polOptText(a.local_versioning.max_age_days), polOptText(b.local_versioning.max_age_days));
-    diff("quota_bytes", polOptText(a.local_versioning.quota_bytes), polOptText(b.local_versioning.quota_bytes));
-    return out;
+    // 0 clears a limit.
+    const auto limit = [&](const char* name, const auto& wanted, const auto& is) { add(name, wanted && *wanted != is.value_or(0)); };
+    add("mode", req.mode && *req.mode != row.mode);
+    add("provider_retention", req.provider_retention.has_value());
+    limit("snapshot_quota", req.snapshot_quota_bytes, row.snapshot_quota_bytes);
+    add("cost_alert_monthly", req.cost_alert_monthly && *req.cost_alert_monthly != row.cost_alert_monthly.value_or(""));
+    if (req.local_versioning) {
+        add("local_versioning", req.local_versioning->enabled && *req.local_versioning->enabled != row.local_versioning.enabled);
+        limit("keep_last", req.local_versioning->keep_last, row.local_versioning.keep_last);
+        limit("max_age_days", req.local_versioning->max_age_days, row.local_versioning.max_age_days);
+        limit("version_quota", req.local_versioning->quota_bytes, row.local_versioning.quota_bytes);
+    }
+    add("abort_incomplete_multipart_days",
+        req.abort_incomplete_multipart_days && *req.abort_incomplete_multipart_days != row.abort_incomplete_multipart_days);
+    return names;
 }
 
 void polRecordCheck(const pol::VaultBucket& vb, const std::string& status, const std::optional<bool> mfa,
@@ -663,18 +672,15 @@ std::optional<PolHistoryOff> polPlanHistoryOff(const Actor& actor, const uint32_
     return plan;
 }
 
-}
-
 // ---- update --------------------------------------------------------------------------------------------------------
 
-Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
+Status polUpdate(const Actor& actor, const uint32_t vaultId, const Update& req) {
     requireActor(actor);
     const auto vault = polRequireVault(vaultId);
     polRequireSync(actor, vaultId, PolSyncPerm::Edit, vault->name);
     vh::mirror::access::refuseIfHeld(vaultId, "vault.recovery.update");   // a copy's recovery policy is its core's
 
     auto row = rq::Policy::get(vaultId);
-    const auto before = row;
     const auto previousMode = row.mode;
     const auto newMode = req.mode.value_or(row.mode);
     const auto abortDays = req.abort_incomplete_multipart_days.value_or(row.abort_incomplete_multipart_days);
@@ -745,7 +751,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
             db::query::upstream::Bucket::recordRetention(vb.row->id, "latest", std::nullopt, actor->id);
             polRecordCleanupApplied(vb, abortDays);
             for (const auto& w : applied.warnings) warnings.push_back(w);
-            providerRetentionSet = (previous ? previous->str() : std::string("unset")) + " -> latest";
+            providerRetentionSet = polRetentionChange(previous ? previous->str() : "not set", "latest");
             polAudit(actor, "recovery.history.off", vb, PolOutcome::Ok,
                      {{"previous", previous ? previous->str() : std::string("unset")}, {"written", applied.written},
                       {"prefix", polScope(vb).prefix.value_or("")}, {"foreign_rules", applied.foreign_rules}});
@@ -851,7 +857,7 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
             if (applied.foreign_whole_days && (target->indefinite || *applied.foreign_whole_days < target->days))
                 warnings.push_back("another application's lifecycle rule deletes noncurrent versions after " +
                                    std::to_string(*applied.foreign_whole_days) + " days, sooner than the retention chosen");
-            providerRetentionSet = (current ? current->str() : std::string("unset")) + " -> " + target->str();
+            providerRetentionSet = polRetentionChange(current ? current->str() : "not set", target->str());
             polAudit(actor, "recovery.retention.set", vb, PolOutcome::Ok,
                      {{"retention", target->str()}, {"previous", current ? current->str() : std::string("unset")},
                       {"written", applied.written}, {"effective_days", applied.effective_days ? nlohmann::json(*applied.effective_days)
@@ -903,33 +909,34 @@ Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
     row.local_versioning = nextLocal;
     row.abort_incomplete_multipart_days = abortDays;
     row.updated_by = actor->id;
-    try {
-        rq::Policy::upsert(row);
-    } catch (const pqxx::check_violation& e) {
-        throw Invalid(std::string("the recovery settings are out of range: ") + e.what());
+    // Bucket-affecting steps are also in upstream_audit, above.
+    auto event = polEvent();
+    if (providerRetentionSet) event.more.emplace_back("recovery.provider_retention", *providerRetentionSet);
+    if (!localCut.empty()) {
+        event.level = spdlog::level::warn;
+        event.note = " (accepted: local versions are deleted sooner)";
     }
-    vh::recovery::local::invalidatePolicy(vaultId);   // the local versioning harness re-reads the policy
-
-    // Every change, field by field (bucket-affecting steps are also in upstream_audit, above).
-    auto changes = polPolicyChanges(before, row);
-    if (abortDays != before.abort_incomplete_multipart_days)
-        changes.push_back("unfinished upload cleanup " + std::to_string(abortDays) + " days");
-    if (providerRetentionSet) changes.push_back("provider retention " + *providerRetentionSet);
-    if (!changes.empty()) {
-        std::string text;
-        for (const auto& c : changes) text += (text.empty() ? "" : ", ") + c;
-        if (!localCut.empty())
-            log::Registry::audit()->warn("[ops::recovery] {} changed the recovery settings of vault {} ('{}'): {} "
-                                         "(accepted: local versions are deleted sooner)", actor->name(), vaultId,
-                                         vault->name, text);
-        else
-            log::Registry::audit()->info("[ops::recovery] {} changed the recovery settings of vault {} ('{}'): {}",
-                                         actor->name(), vaultId, vault->name, text);
-    }
+    vault_settings::record(actor, vaultId, [&](vault_settings::Event&) {
+        try {
+            rq::Policy::upsert(row);
+        } catch (const pqxx::check_violation& e) {
+            throw Invalid(std::string("the recovery settings are out of range: ") + e.what());
+        }
+        vh::recovery::local::invalidatePolicy(vaultId);   // the local versioning harness re-reads the policy
+    }, std::move(event));
 
     auto st = polBuildStatus(actor, vaultId, false);
     for (auto& w : warnings) st.warnings.push_back(std::move(w));
     return st;
+}
+
+}
+
+Status update(const Actor& actor, const uint32_t vaultId, const Update& req) {
+    Status out;
+    vault_settings::refusals(actor, vaultId, [&] { return polAsked(vaultId, req); }, [&] { out = polUpdate(actor, vaultId, req); },
+                             polEvent());
+    return out;
 }
 
 // ---- a new bucket's history (Backblaze B2) ---------------------------------------------------------------------------

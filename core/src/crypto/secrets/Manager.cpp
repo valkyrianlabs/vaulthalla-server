@@ -235,6 +235,10 @@ std::string Manager::decryptStoredSecret(const std::vector<uint8_t>& value, cons
 
 void Manager::setEncryptedValue(const std::string& key, const std::string& value) const {
     std::scoped_lock lock(mutex_);
+    if (testSecrets_) {
+        (*testSecrets_)[key] = value;
+        return;
+    }
 
     std::vector<uint8_t> iv;
     const auto ciphertext = encrypt_aes256_gcm(viewBytes(value), tpmKeyProvider_->getMasterKey(), iv);

@@ -1,6 +1,7 @@
 #include "ops/MasterSecrets.hpp"
 #include "db/query/device/BackupGrant.hpp"
 #include "ops/BackupGrants.hpp"
+#include "ops/Told.hpp"
 #include "auth/stepup/StepUp.hpp"
 
 #include "audit/Trail.hpp"
@@ -30,6 +31,8 @@ namespace {
 
 namespace rw = crypto::secrets::rewrap;
 namespace vs = crypto::secrets::versioned;
+
+constexpr const char* kSetSecret = "secrets.set";
 
 constexpr std::chrono::seconds kMaxWindow{std::chrono::hours(24 * 90)};
 
@@ -261,6 +264,40 @@ JwtRotation rotateJwtSecret(const Actor& actor, const bool confirmed) {
                 spdlog::level::warn);
         return out;
     });
+}
+
+void recordSecretRefused(const Actor& actor, const std::string& name, const std::string& code) {
+    const auto why = code == "denied"          ? std::string("not allowed")
+                     : code == "invalid"       ? "a value isn't valid"
+                     : code == "fault"         ? "something went wrong"
+                     : code == "not_supported" ? "it isn't changed this way"
+                                               : "it was refused (" + code + ")";
+    nlohmann::json details{{"secret", name}, {"code", code}};
+    told::addChannel(details);
+    auditAs(actor, kSetSecret, code == "denied" ? vh::audit::Outcome::Denied : vh::audit::Outcome::Failure, std::move(details),
+            "could not change " + name + ": " + why, spdlog::level::warn);
+}
+
+void setJwtSecret(const Actor& actor, const std::string& secret) {
+    const std::string name = "jwt-secret";
+    requireActor(actor);
+    told::onRefusal([&] {
+        if (secret.empty()) throw Invalid("the JWT secret cannot be empty");
+        auth::stepup::require(auth::stepup::Family::Secrets);  // #359: host-exempt, never an agent
+        const auto& manager = runtime::Deps::get().secretsManager;
+        if (!manager) throw std::runtime_error("the secrets manager is not running");
+        const bool had = manager->hasSecret("jwt_secret");
+        try {
+            if (had && manager->getSecret("jwt_secret") == secret) return;
+        } catch (const std::exception&) {
+            // What is stored can't be opened any more: the new one replaces it.
+        }
+        manager->setJWTSecret(secret);
+        nlohmann::json details{{"secret", name}};
+        told::addChannel(details);
+        auditAs(actor, kSetSecret, vh::audit::Outcome::Success, std::move(details),
+                "changed " + name + " " + told::secretInWords(had, true), spdlog::level::warn);
+    }, [&](const told::Refusal& refusal) { recordSecretRefused(actor, name, refusal.code); }, true);
 }
 
 // ---- the device listener identity -------------------------------------------------------------------------------

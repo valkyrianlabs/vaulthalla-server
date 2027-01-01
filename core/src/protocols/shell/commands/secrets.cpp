@@ -27,6 +27,7 @@
 
 #include <fmt/format.h>
 
+#include <algorithm>
 #include <cctype>
 #include <fstream>
 #include <paths.h>
@@ -48,6 +49,13 @@ static std::vector<uint8_t> trimSecret(const std::vector<uint8_t>& secret) {
 static CommandResult handle_mfa_key_import(const CommandCall& call, const std::string& secretArg,
                                            const std::vector<uint8_t>& fileBytes);
 
+// Recorded before it gets to the secret's own operation. Only names there are: whatever else was typed might be the secret.
+static CommandResult secretNotSet(const CommandCall& call, const std::string& name, const std::string& code, const std::string& text) {
+    static const std::vector<std::string> kNames{"db-password", "jwt-secret", "mfa-seal", "mfa-pepper"};
+    if (std::ranges::contains(kNames, name)) vh::ops::master_secrets::recordSecretRefused(call.user, name, code);
+    return invalid(text);
+}
+
 static CommandResult handle_secrets_set(const CommandCall& call) {
     const auto usage = resolveUsage({"secrets", "set"});
     validatePositionals(call, usage);
@@ -60,7 +68,7 @@ static CommandResult handle_secrets_set(const CommandCall& call) {
         // next daemon restart or pool reconnect failed authentication. The role password and the sealed copy have
         // to change together, and the running pool's connection string only changes on restart, so this is an
         // operator procedure, not an in-daemon operation.
-        return invalid(
+        return secretNotSet(call, secretArg, "not_supported",
             "secrets set db-password: refusing to change only the sealed copy of the database password; the "
             "PostgreSQL role password must change with it or the daemon can no longer connect.\n"
             "To rotate the database password:\n"
@@ -72,16 +80,16 @@ static CommandResult handle_secrets_set(const CommandCall& call) {
     }
 
     if (!std::filesystem::path(fileArg).is_absolute())
-        return invalid("secrets set: the secret file path must be absolute (it is read by the vaulthalla daemon, "
-                       "not in your current directory): " + fileArg);
-    if (!std::filesystem::exists(fileArg)) return invalid("secrets set: file does not exist: " + fileArg);
+        return secretNotSet(call, secretArg, "invalid", "secrets set: the secret file path must be absolute (it is read by the "
+                                                        "vaulthalla daemon, not in your current directory): " + fileArg);
+    if (!std::filesystem::exists(fileArg))
+        return secretNotSet(call, secretArg, "invalid", "secrets set: file does not exist: " + fileArg);
 
     const auto secret = trimSecret(readFileToVector(fileArg));
-    if (secret.empty()) return invalid("secrets set: secret file is empty: " + fileArg);
+    if (secret.empty()) return secretNotSet(call, secretArg, "invalid", "secrets set: secret file is empty: " + fileArg);
 
     if (secretArg == "jwt-secret") {
-        vh::auth::stepup::require(vh::auth::stepup::Family::Secrets);  // #359: host-exempt, never an agent
-        runtime::Deps::get().secretsManager->setJWTSecret({secret.begin(), secret.end()});
+        vh::ops::master_secrets::setJwtSecret(call.user, {secret.begin(), secret.end()});
         return ok("Successfully updated JWT secret");
     }
 
@@ -536,7 +544,8 @@ static CommandResult handle_secrets(const CommandCall& call) {
         return handle_secrets_reseal(subcall);
     }
     if (!call.user->encryptionKeysPerms().canExport())
-        return invalid("secrets export: insufficient permissions to export secrets. Requires encryption keys export permission.");
+        return secretNotSet(call, call.positionals.size() > 1 && isSecretsMatch("set", call.positionals[0]) ? call.positionals[1] : "",
+                            "denied", "secrets export: insufficient permissions to export secrets. Requires encryption keys export permission.");
 
     if (call.positionals.empty() || hasKey(call, "help") || hasKey(call, "h"))
         return usage(call.constructFullArgs());

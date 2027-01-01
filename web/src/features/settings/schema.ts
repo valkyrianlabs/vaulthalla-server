@@ -23,6 +23,7 @@ export interface FieldDef {
   label: string
   hint?: string
   type: FieldKind
+  // As core's waitsForRestart (ops/Config.cpp) has it, for the audit trail: tools/contracts/test_settings_restart_contract.py.
   restart?: boolean
   // Shown in place of the hint once the field is changed (a consequence the operator should see before saving).
   changeWarning?: string
