@@ -16,12 +16,14 @@
 #include "db/query/stats/Snapshot.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
+#include "ops/Roles.hpp"
 #include "ops/Stats.hpp"
 #include "ops/Vaults.hpp"
 #include "preview/cache/Maintenance.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/Stats.hpp"
+#include "protocols/ws/handler/vault/Vaults.hpp"
 #include "rbac/role/Admin.hpp"
 #include "stats/model/CacheStats.hpp"
 #include "stats/model/DashboardOverview.hpp"
@@ -291,6 +293,52 @@ TEST_F(StatsAccessTest, VaultStatsFollowTheAdminVaultPermissionsNotStatsView) {
     EXPECT_TRUE(ops::stats::canViewVault(orgAdmin, aliceVault));
     EXPECT_FALSE(ops::stats::canViewVault(bob, aliceVault));
     EXPECT_FALSE(ops::stats::canViewVault(nullptr, aliceVault));
+}
+
+// Whoever may see a vault is told whether its syncs work; why is for those who may read its runs or the findings.
+TEST_F(StatsAccessTest, AVaultSaysWhetherItsSyncsWorkToWhoeverMaySeeIt) {
+    using Vaults = protocols::ws::handler::Vaults;
+    const auto failing = vaultFor(alice);
+    db::Transactions::exec("failing runs", [&](pqxx::work& txn) {
+        txn.exec("INSERT INTO sync_event (vault_id, status, timestamp_begin, timestamp_end, error_message) SELECT $1, 'error', "
+                 "to_timestamp(1767225600 + n), to_timestamp(1767225600 + n), 'the bucket said no' FROM generate_series(0, 2) n", pqxx::params{failing});
+    });
+    const auto looker = "sa_looks_" + statsTag();
+    (void)ops::roles::createAdminRole(superUser, {.name = looker, .permissions = {.changes = {{"admin.vaults.user.view", true}}}}, "test");
+    const auto looks = createUser("sa_looks", looker);
+    ASSERT_FALSE(ops::stats::canViewVault(looks, failing));
+    ASSERT_FALSE(ops::stats::canViewSystem(looks));
+
+    const auto shown = [&](const UserPtr& user) {
+        const auto got = Vaults::get(json{{"id", failing}}, sessionFor(user)).at("vault").at("sync_state");
+        const auto rows = Vaults::list(sessionFor(user)).at("vaults");
+        for (const auto& row : rows)
+            if (row.at("id") == failing) {
+                EXPECT_EQ(row.at("sync_state"), got) << user->name();
+                return got;
+            }
+        ADD_FAILURE() << user->name() << " doesn't list it";
+        return got;
+    };
+    const json without{{"state", "failing"}, {"since", 1767225600}, {"reason", nullptr}};
+    auto with = without;
+    with["reason"] = "the bucket said no";
+    EXPECT_EQ(shown(looks), without);
+    for (const auto& user : {superUser, orgAdmin, vaultAdmin, support}) EXPECT_EQ(shown(user), with) << user->name();
+    // Somebody with only a role on the vault has it on the accessible list, not on the one of who administers vaults.
+    EXPECT_THROW((void)Vaults::get(json{{"id", failing}}, sessionFor(bob)), ops::Denied);
+    (void)ops::roles::assignVaultRole(superUser, {.target = {.vault_id = failing, .subject = {.type = "user", .id = bob->id}}, .role = std::string("reader")});
+    EXPECT_TRUE(Vaults::list(sessionFor(bob)).at("vaults").empty());
+    const auto reached = [&](const UserPtr& user) {
+        const auto rows = Vaults::listAccessible(sessionFor(user)).at("vaults");
+        const auto it = std::ranges::find_if(rows, [&](const json& r) { return r.at("id") == failing; });
+        return it == rows.end() ? json(nullptr) : *it;
+    };
+    const auto of = reached(bob);
+    ASSERT_TRUE(of.is_object());
+    EXPECT_TRUE(of.at("browse"));
+    EXPECT_EQ(of.at("sync_state"), without);
+    EXPECT_EQ(reached(alice).at("sync_state"), with) << "its owner may read its runs";
 }
 
 // #160 payload shapes against a live (idle) test database.

@@ -218,13 +218,11 @@ void addLocalLimitFinding(DashboardCardSummary& card, const std::vector<db::quer
 void addFilesLostFinding(DashboardCardSummary& card, const std::vector<db::query::fs::LocalSpace::LostFile>& files, const VaultNames& names = {});
 // Files stored in the cloud (hybrid vaults) that stay on the disk for a reason somebody has to see to.
 void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vault::local_space::Stuck>& vaults, const VaultNames& names = {});
-// system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
+// system.storage.sync_failing: the vaults whose sync keeps failing (stats/model/SyncTroubles.hpp).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Failing>& vaults, const VaultNames& names = {});
 // system.storage.sync_stalling, a warning: the vaults with a bucket whose every recent sync stalled, each with the reason of the last
-// one (db::query::sync::Event::bucketsStalling). Left out are those stallHasItsOwnFinding is true of.
+// one (stats/model/SyncTroubles.hpp, which leaves out what another finding tells).
 void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Stalling>& buckets, const VaultNames& names = {});
-// Whether what made a run stall is a state some other class reports, such as files that wait for a decision (files_unsent).
-[[nodiscard]] bool stallHasItsOwnFinding(std::string_view reason);
 
 // system.storage.bucket_ahead (storage/BucketAhead.hpp): the vaults whose bucket holds a newer state than this server
 // remembers, so that nothing is written to it until a person decides.

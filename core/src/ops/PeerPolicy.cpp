@@ -124,6 +124,7 @@ LinkPolicy set(const Actor& actor, const std::string& peerRef, const std::option
                       std::string(rbac::resolver::kPeerNoAccessRole) + " --peer <server>)");
 
     const auto before = VaultPolicyQuery::get(peer.id);
+    if ((before.role ? before.role->id : 0u) == (staged ? staged->id : 0u)) return policyOf(peer);   // as it was: nothing to record
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
     VaultPolicyQuery::set(peer.id, staged ? std::optional<uint32_t>(staged->id) : std::nullopt, actor->id);
     const auto out = policyOf(peer);
@@ -168,6 +169,10 @@ void setAccountRole(const Actor& actor, const std::string& peerRef, const uint32
         throw Conflict("the vault must be mirrored from this core to the linked server");
     const auto definition = role ? requirePolicyRole(*role) : nullptr;
     const auto roleId = definition ? std::optional<uint32_t>(definition->id) : std::nullopt;
+    // As it was: nothing to record. A first "none" is a change, as it takes the account's rights.
+    if (const auto before = VaultPolicyQuery::accountGrant(peer.id, vaultId, accountId, accountCreated);
+        before.linked && before.account_created == accountCreated && (before.role ? before.role->id : 0u) == roleId.value_or(0u))
+        return;
     auth::stepup::require(auth::stepup::Family::IdentityAdmin);
     if (!VaultPolicyQuery::setAccountGrant(peer.id, vaultId, accountId, accountCreated, roleId, actor->id))
         throw Conflict("the vault is no longer mirrored with this server");

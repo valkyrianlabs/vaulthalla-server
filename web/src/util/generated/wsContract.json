@@ -704,6 +704,15 @@
           "types": [
             "object"
           ]
+        },
+        {
+          "description": "storage.vault.accessible.list.",
+          "model": "VaultSyncState",
+          "name": "sync_state",
+          "required": false,
+          "types": [
+            "object"
+          ]
         }
       ],
       "name": "AccessibleVault"
@@ -28377,7 +28386,7 @@
       "name": "UserSummary"
     },
     {
-      "description": "A vault (vault::model::to_json(Vault), core/src/vault/model/Vault.cpp). S3 vaults add their upstream members (to_json(S3Vault)) where the vault is serialized as its dynamic type: storage.vault.list rows and storage.vault.get. storage.vault.list and storage.vault.get add `owner`; storage.vault.get adds an S3 vault's `sync` (handler::Vaults::detailsJson). storage.vault.add/update/restore send the base members only.",
+      "description": "A vault (vault::model::to_json(Vault), core/src/vault/model/Vault.cpp). S3 vaults add their upstream members (to_json(S3Vault)) where the vault is serialized as its dynamic type: storage.vault.list rows and storage.vault.get. storage.vault.list and storage.vault.get add `owner` and `sync_state`; storage.vault.get adds an S3 vault's `sync` (handler::Vaults::detailsJson). storage.vault.add/update/restore send the base members only.",
       "fields": [
         {
           "minimum": 0,
@@ -28582,6 +28591,15 @@
           "required": false,
           "types": [
             "string"
+          ]
+        },
+        {
+          "description": "storage.vault.list and storage.vault.get.",
+          "model": "VaultSyncState",
+          "name": "sync_state",
+          "required": false,
+          "types": [
+            "object"
           ]
         },
         {
@@ -36890,6 +36908,44 @@
       "name": "VaultSyncRuns"
     },
     {
+      "description": "Whether the vault's syncs work, for whoever may see the vault (ops::vaults::SyncStates, core/src/ops/VaultSyncState.cpp). failing and stalling are what the findings system.storage.sync_failing and system.storage.sync_stalling name the vault for.",
+      "fields": [
+        {
+          "description": "failing: every recent sync failed; stalling: every recent sync of a bucket stopped before its end; ok: neither; unknown: no sync has succeeded yet, sync is off, or the syncs stop for what another finding reports.",
+          "enum": [
+            "ok",
+            "failing",
+            "stalling",
+            "unknown"
+          ],
+          "name": "state",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Unix seconds: when the first failed or stopped sync in a row began. null for ok and unknown.",
+          "name": "since",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The server's reason in one line. null when there is none, or when the caller may read neither the vault's sync runs nor the health findings.",
+          "name": "reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "VaultSyncState"
+    },
+    {
       "description": "vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are config duration strings (\"30s\", \"5m\", \"12h\", \"90d\", \"2w\").",
       "fields": [
         {
@@ -37063,7 +37119,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "d98f2abbded10e0db5ed33ced950158779dc7c80b2a8470d4f2e62edd73edf7e",
+  "models_hash": "3f6ec0ebe63bbd95bd84dacaac42031eae5659be20e74790c0c86ef7e12f3278",
   "protocol": {
     "min": 1,
     "version": 1

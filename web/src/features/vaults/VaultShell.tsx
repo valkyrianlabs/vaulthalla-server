@@ -22,12 +22,12 @@ import {
   SackDollarIcon,
 } from '@/components/ui/icons'
 import { formatDate } from '@/lib/format'
-import { useCredentials, useUserNames, useVault, useVaultId } from '@/features/vaults/hooks'
+import { useCredentials, useUserNames, useVault, useVaultId, VAULT_POLL_MS } from '@/features/vaults/hooks'
 import { providerLabel, type VaultDetail } from '@/features/vaults/model'
 import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
 import { StorageStatus, UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
-import { SyncTrouble, useSyncTroubles } from '@/features/vaults/SyncTrouble'
-import type { SyncTrouble as Trouble } from '@/features/vaults/troubles'
+import { SyncTrouble } from '@/features/vaults/SyncTrouble'
+import { syncTrouble } from '@/features/vaults/troubles'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
 const VaultContext = createContext<VaultDetail | null>(null)
@@ -57,9 +57,7 @@ export const VaultShell = ({ children }: { children: React.ReactNode }) => {
 }
 
 const VaultShellLoaded = ({ id, children }: { id: number; children: React.ReactNode }) => {
-  const vault = useVault(id)
-  // Asked for beside the vault, so the header is whole as it comes.
-  const trouble = useSyncTroubles().get(id)
+  const vault = useVault(id, VAULT_POLL_MS)
 
   return (
     <div className="min-w-0">
@@ -80,7 +78,7 @@ const VaultShellLoaded = ({ id, children }: { id: number; children: React.ReactN
         </div>
       ) : (
         <VaultContext.Provider value={vault.data}>
-          <VaultHeader vault={vault.data} trouble={trouble} />
+          <VaultHeader vault={vault.data} />
           <LinkTabs
             className="mt-5"
             tabs={[
@@ -131,7 +129,8 @@ const SyncNowButton = ({ vault }: { vault: VaultDetail }) => {
   )
 }
 
-const VaultHeader = ({ vault, trouble }: { vault: VaultDetail; trouble: Trouble | undefined }) => {
+const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
+  const trouble = syncTrouble(vault.sync_state)
   const credentials = useCredentials(vault.type === 's3')
   const { names } = useUserNames()
   const backend = useVaultBackend(vault.id)
@@ -149,6 +148,7 @@ const VaultHeader = ({ vault, trouble }: { vault: VaultDetail; trouble: Trouble 
             <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="vault-sync-trouble">
               <SyncTrouble vaultId={vault.id} trouble={trouble} />
               {trouble.why ? <span className="min-w-0 text-sm break-words text-fg-muted">{trouble.why}</span> : null}
+              {trouble.since ? <span className="text-xs text-fg-subtle">{trouble.since}</span> : null}
             </div>
           ) : null}
           <div className="mt-2.5 flex flex-wrap items-center gap-2">

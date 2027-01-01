@@ -2,7 +2,6 @@
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { useParams, useRouter } from 'next/navigation'
-import { useWs } from '@/lib/query'
 import { Button } from '@/components/ui/Button'
 import { DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
 import { EmptyState, ErrorState, Loading } from '@/components/ui/State'
@@ -10,7 +9,7 @@ import { ChevronDownIcon, CloudIcon, HardDriveIcon, VaultIcon, CheckIcon } from 
 import { FileBrowser } from '@/features/files/FileBrowser'
 import { authSource } from '@/features/files/source'
 import { normalizePath, type Entry } from '@/features/files/entries'
-import type { VaultIdentityCheck } from '@/features/vaults/model'
+import { useOpenVaults } from '@/features/vaults/reach'
 import { CloudFolder, ServerMark } from '@/features/files/server/ServerMark'
 import type { ServerAction } from '@/features/files/server/ServerSpaceDialog'
 import { canStore, commonStore, STORE_NAME } from '@/models/storedWhere'
@@ -51,7 +50,7 @@ export function FilesPage() {
   const slug = useMemo(() => params.slug ?? [], [params.slug])
   const vaultParam = slug[0] ? Number(slug[0]) : null
   const path = useMemo(() => normalizePath(slug.slice(1).map(s => decodeURIComponent(s)).join('/')), [slug])
-  const vaults = useWs('storage.vault.list', null, { staleTime: 60_000 })
+  const vaults = useOpenVaults()
   const canCreateVault = useCan({ anyOf: ['admin.vaults.self.create', 'admin.vaults.user.create', 'admin.vaults.admin.create'] })
   const [shareTarget, setShareTarget] = useState<Entry | null>(null)
   const [historyTarget, setHistoryTarget] = useState<Entry | null>(null)
@@ -86,7 +85,7 @@ export function FilesPage() {
   // No "Share link…" while the operator allows no kind of link (sharing.*); the daemon would refuse it.
   const canShare = useSharingPolicy().modes.length > 0
 
-  const list = useMemo(() => vaults.data?.vaults ?? [], [vaults.data])
+  const list = useMemo(() => vaults.data ?? [], [vaults.data])
   const vault = list.find(v => v.id === vaultParam) ?? null
 
   // No vault in the URL (or an unknown one): go to the last used vault, else the first.
@@ -159,8 +158,7 @@ export function FilesPage() {
   )
 
   // A protected vault's lock state and "Lock now" (design/core/identity-gates.md); nothing for any other vault.
-  const identityCheck = (vault as { identity_check?: VaultIdentityCheck }).identity_check
-  const lockState = identityCheck?.required ? <IdentityLockState check={identityCheck} /> : null
+  const lockState = vault.identity_check.required ? <IdentityLockState check={vault.identity_check} /> : null
 
   return (
     <>

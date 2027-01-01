@@ -173,8 +173,8 @@ def run(build: Path, *, keep: bool = False, out: Path | None = None) -> tuple[bo
             n = Node(inst, admin, private)
             n.faults = faults  # type: ignore[attr-defined]
             nodes.append(n)
-            code, _ = n.frame(["api-key", "create", "drill", "--access", bucket.access, "--secret", bucket.secret,
-                               "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region])
+            code, _ = n.frame(["api-key", "create", "drill", "--access", bucket.access,
+                               "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region], (bucket.secret,))
             if code != 0:
                 raise DrillError(f"node {tag}: api-key create failed ({code})")
             return n

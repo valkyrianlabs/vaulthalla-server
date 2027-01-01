@@ -110,8 +110,8 @@ protected:
 
 TEST_F(APIKeyParityTest, CliAndWsCreateTheSameKeyForTheCaller) {
     const auto cliName = "ak_cli_" + tag(), wsName = "ak_ws_" + tag();
-    ASSERT_EQ(cli("api-key create " + cliName + " --access AKIACLI --secret s3cr3t --provider aws --endpoint https://s3.example.com",
-                  alice), 0);
+    ASSERT_EQ(test::parity::cliWithSecrets(*router, "api-key create " + cliName + " --access AKIACLI --provider aws --endpoint https://s3.example.com",
+                                           alice, {"s3cr3t"}).first, 0);
     (void)protocols::ws::handler::APIKeys::add(json{{"name", wsName}, {"provider", "AWS"}, {"access_key", "AKIAWS"},
         {"secret_access_key", "s3cr3t"}, {"region", "auto"}, {"endpoint", "https://s3.example.com"}}, ws(alice));
 
@@ -123,6 +123,44 @@ TEST_F(APIKeyParityTest, CliAndWsCreateTheSameKeyForTheCaller) {
     EXPECT_EQ(a->region, b->region);
     // The secret is sealed: the stored row never carries plaintext.
     EXPECT_TRUE(a->secret_access_key.empty());
+}
+
+// A secret key is typed or read from standard input. Given as an argument it is refused, not used and not repeated.
+TEST_F(APIKeyParityTest, TheSecretKeyIsNeverAnArgument) {
+    using test::terminal::At;
+    const auto run = [&](const std::string& line, const std::vector<std::string>& secrets, const At at = At::Pipe) {
+        auto said = test::parity::cliWithSecrets(*router, line, superUser, secrets, at);
+        EXPECT_EQ(said.second.find("hunter2"), std::string::npos) << line << ": " << said.second;
+        return said;
+    };
+    const auto secretOf = [](const std::string& name) {
+        const auto key = db::query::vault::APIKey::getAPIKey(name);
+        return key ? runtime::Deps::get().apiKeyManager->getAPIKey(key->id)->secret_access_key : std::string("(no key)");
+    };
+    const auto name = "ak_asks_" + tag();
+    const auto create = "api-key create " + name + " --provider other --access AKIAASKS --endpoint https://s3.example.com";
+    for (const auto* given : {" --secret hunter2", " --secret 'hunter2 and more'"}) {
+        const auto refused = run(create + given, {"hunter2-piped"});
+        EXPECT_NE(refused.first, 0);
+        EXPECT_NE(refused.second.find("--secret takes no value"), std::string::npos) << refused.second;
+        EXPECT_NE(refused.second.find("standard input: vh api-key create"), std::string::npos) << refused.second;
+    }
+    EXPECT_EQ(secretOf(name), "(no key)");
+    EXPECT_NE(run("api-key create " + name + " --provider other --access AKIAASKS", {"hunter2"}).second.find("--endpoint"), std::string::npos);
+    EXPECT_NE(cli(create, superUser), 0) << "nobody to ask";
+
+    ASSERT_EQ(run(create, {"hunter2-typed"}, At::Terminal).first, 0);
+    EXPECT_EQ(secretOf(name), "hunter2-typed");
+    const auto refused = run("api-key update " + name + " --secret hunter2", {"hunter2-piped"});
+    EXPECT_NE(refused.first, 0);
+    EXPECT_NE(refused.second.find("standard input: vh api-key update"), std::string::npos) << refused.second;
+    EXPECT_EQ(secretOf(name), "hunter2-typed");
+    ASSERT_EQ(run("api-key update " + name + " --secret", {"hunter2-piped"}).first, 0);
+    EXPECT_EQ(secretOf(name), "hunter2-piped");
+    EXPECT_EQ(run("api-key update " + name + " --region eu-1", {}).first, 0) << "nothing is asked for what stays";
+
+    const protocols::shell::AgentCallScope agent;
+    EXPECT_NE(cli("api-key update " + name + " --secret", superUser), 0);
 }
 
 TEST_F(APIKeyParityTest, OwnersAndPrivilegedAdminsRemoveKeysOnBothSurfaces) {

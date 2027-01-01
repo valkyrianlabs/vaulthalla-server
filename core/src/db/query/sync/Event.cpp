@@ -263,24 +263,33 @@ std::size_t Event::closeInterrupted() {
     });
 }
 
-std::vector<Event::Failing> Event::vaultsFailing() {
+std::vector<Event::Failing> Event::vaultsFailing(const std::optional<unsigned int> vaultId) {
     return Transactions::exec("SyncEvent::vaultsFailing", [&](pqxx::work& txn) {
         std::vector<Failing> out;
-        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns}))
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns, vaultId}))
             out.push_back({.vault_id = row[0].as<unsigned int>(), .error = row[1].as<std::optional<std::string>>(),
                            .last_at = row[2].as<std::optional<std::time_t>>(), .vault_name = row[3].as<std::string>(),
-                           .runs = row[4].as<unsigned int>()});
+                           .runs = row[4].as<unsigned int>(), .since = row[5].as<std::optional<std::time_t>>()});
         return out;
     });
 }
 
-std::vector<Event::Stalling> Event::bucketsStalling() {
+std::vector<Event::Stalling> Event::bucketsStalling(const std::optional<unsigned int> vaultId) {
     return Transactions::exec("SyncEvent::bucketsStalling", [&](pqxx::work& txn) {
         std::vector<Stalling> out;
-        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.buckets_stalling"}, pqxx::params{kFailingRuns}))
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.buckets_stalling"}, pqxx::params{kFailingRuns, vaultId}))
             out.push_back({.vault_id = row[0].as<unsigned int>(), .vault_name = row[1].as<std::string>(),
                            .remote_name = row[2].as<std::string>(), .reason = row[3].as<std::string>(),
-                           .last_at = row[4].as<std::optional<std::time_t>>(), .runs = row[5].as<unsigned int>()});
+                           .last_at = row[4].as<std::optional<std::time_t>>(), .runs = row[5].as<unsigned int>(),
+                           .since = row[6].as<std::optional<std::time_t>>()});
+        return out;
+    });
+}
+
+std::vector<unsigned int> Event::vaultsSynced(const std::optional<unsigned int> vaultId) {
+    return Transactions::exec("SyncEvent::vaultsSynced", [&](pqxx::work& txn) {
+        std::vector<unsigned int> out;
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_synced"}, pqxx::params{vaultId})) out.push_back(row[0].as<unsigned int>());
         return out;
     });
 }
