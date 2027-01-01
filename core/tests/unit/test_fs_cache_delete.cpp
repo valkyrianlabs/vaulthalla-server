@@ -434,7 +434,7 @@ TEST_F(FsCacheDeleteTest, AnUploadThroughTheMountIsOneActivity) {
         f->size_bytes = size;
         File::updateFile(f);
     };
-    auto file = makeFile("/cache_vault/upload-once.txt", aliasFor('U'));
+    auto file = makeFile("/cache_vault/upload-once.txt", aliasFor('Y'));
     file->size_bytes = 0;
     file->id = File::upsertFile(file);
     save(file, 0);
@@ -451,12 +451,26 @@ TEST_F(FsCacheDeleteTest, AnUploadThroughTheMountIsOneActivity) {
     save(file, 0);
     EXPECT_EQ(activity()->uploads24h - before, 4u) << "emptied is a change, too";
 
+    save(file, 0);
+    vh::db::Transactions::exec("test age activity", [&](pqxx::work& txn) {
+        txn.exec("UPDATE file_activity SET timestamp = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE file_id = $1", pqxx::params{file->id});
+    });
+    const auto aged = activity()->uploads24h;
+    save(file, 40);
+    EXPECT_EQ(activity()->uploads24h - aged, 1u) << "days later: a change of its own, and the old one keeps its date";
+    EXPECT_EQ(vh::db::Transactions::exec("test old activity", [&](pqxx::work& txn) {
+        return txn.exec("SELECT count(*) FROM file_activity WHERE file_id = $1 AND timestamp < CURRENT_TIMESTAMP - INTERVAL '2 days'",
+                        pqxx::params{file->id}).one_field_ref().as<unsigned>();
+    }), 4u);
+    save(file, 0);
+
     const auto other = vh::db::Transactions::exec("test other writer", [](pqxx::work& txn) {
         return vh::test::s3gw::insertUser(txn, "fs_cache_other_writer", "fs-cache-other@vaulthalla.test");
     });
     file->last_modified_by = other;
+    const auto mine = activity()->uploads24h;
     save(file, 10);
-    EXPECT_EQ(activity()->uploads24h - before, 5u) << "what somebody else did stays theirs";
+    EXPECT_EQ(activity()->uploads24h - mine, 1u) << "what somebody else did stays theirs";
 }
 
 } // namespace

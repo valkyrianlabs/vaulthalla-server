@@ -252,7 +252,7 @@ TEST_F(HealthDrilldownDb, TheStalledFindingSaysWhichUploadItIs) {
                                    pqxx::params{superUser->id, vaultId}).one_field_ref().as<std::string>();
         const auto session = txn.exec("INSERT INTO share_session (share_id, session_token_lookup_id, session_token_hash, expires_at) "
                                       "VALUES ($1, gen_random_uuid(), '\\x00', CURRENT_TIMESTAMP + INTERVAL '1 day') RETURNING id",
-                                      link).one_field_ref().as<std::string>();
+                                      pqxx::params{link}).one_field_ref().as<std::string>();
         return txn.exec("INSERT INTO share_upload (share_id, share_session_id, target_parent_entry_id, target_path, original_filename, "
                         "  resolved_filename, expected_size_bytes, received_size_bytes, status, started_at) SELECT $1, $2, MIN(id), "
                         "  '/private/taxes.pdf', 'taxes.pdf', 'taxes.pdf', 4000, 1000, 'receiving', CURRENT_TIMESTAMP - INTERVAL '20 minutes' "

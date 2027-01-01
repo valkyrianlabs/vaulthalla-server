@@ -24048,6 +24048,7 @@
           ]
         },
         {
+          "description": "What started it: manual, a person; webhook, the bucket's own notifications; schedule, the server by itself, also soon after files were written here. Older servers recorded webhook for most of what wasn't scheduled.",
           "enum": [
             "schedule",
             "manual",
@@ -24109,6 +24110,7 @@
           ]
         },
         {
+          "description": "What it did, however it ended; what it put off (a limit, files that wait) isn't counted.",
           "minimum": 0,
           "name": "num_ops_total",
           "required": true,
@@ -24157,6 +24159,7 @@
           ]
         },
         {
+          "description": "For people: what failed, and the provider's status, code and message.",
           "name": "error_message",
           "required": true,
           "types": [
@@ -37042,7 +37045,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "67e7ecbdd1e278f7ddd7155932eaf55acc7a3bd327f3edb28d845ba5ef52dab2",
+  "models_hash": "a6e6f05d05bac3a0cf9cb6a04de1b980260f370ea5a35d7f10f03a95be2e3be5",
   "protocol": {
     "min": 1,
     "version": 1

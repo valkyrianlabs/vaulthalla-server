@@ -44,7 +44,8 @@ public:
     // The pass of one of its remotes only.
     RunNowResult runNow(vault::model::RemoteRef remote, uint8_t trigger = 1);
 
-    // A run for files written here is the schedule's own (Trigger::SCHEDULE). Coalesce writes per vault. An open upload sends progress for a bounded checkpoint, then Change at completion.
+    // Coalesce writes per vault. An open upload sends progress for a bounded checkpoint, then Change at completion. The run is
+    // recorded as the schedule's own (Trigger::SCHEDULE).
     enum class Write { Change, OpenBatch };
     void requestSync(unsigned int vaultId, Write write = Write::Change);
     static constexpr std::chrono::seconds kWriteQuiet{2};

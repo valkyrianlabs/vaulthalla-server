@@ -18,6 +18,7 @@
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "storage/upstream/Guard.hpp"
+#include "sync/model/Event.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "vault/model/S3Vault.hpp"

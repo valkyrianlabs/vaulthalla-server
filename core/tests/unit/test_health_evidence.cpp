@@ -256,7 +256,7 @@ TEST(HealthEvidence, AFailedOperationSaysWhyWithoutAPath) {
     for (const auto& s : issue.why.subjects) said.push_back(s.detail.value_or("-"));
     const std::string unnamed = "its error names a file; the operation queue shows it";
     EXPECT_EQ(said, (std::vector<std::string>{"the target exists already", "permission denied", "the source or the target folder is gone",
-                                              "no space left", unnamed, unnamed, "strange things happened"}));
+                                              "No space left on device", unnamed, unnamed, "strange things happened"}));
 
     stats.recentFailures.resize(1);
     stats.failedOperations24h = 1;

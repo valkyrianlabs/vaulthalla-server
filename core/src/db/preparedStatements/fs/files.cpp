@@ -319,7 +319,8 @@ void vh::db::Connection::initPreparedFiles() const {
     conn_->prepare("continue_file_activity",
                    "UPDATE file_activity SET timestamp = CURRENT_TIMESTAMP "
                    "WHERE id = (SELECT max(id) FROM file_activity WHERE file_id = $1) "
-                   "  AND user_id IS NOT DISTINCT FROM $2::integer AND action IN ('created', 'modified')");
+                   "  AND user_id IS NOT DISTINCT FROM $2::integer AND action IN ('created', 'modified') "
+                   "  AND timestamp > CURRENT_TIMESTAMP - INTERVAL '1 day'");   // later it is a change of its own
 
     conn_->prepare("insert_file_activity",
                    "INSERT INTO file_activity (file_id, user_id, action) "

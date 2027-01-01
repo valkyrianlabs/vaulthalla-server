@@ -1409,7 +1409,7 @@ std::optional<std::string> operationFailureText(const RecentOperationError& fail
     struct Known { const char* part; const char* words; };
     for (const auto& [part, words] : std::to_array<Known>({{"already exists", "the target exists already"}, {"File exists", "the target exists already"},
                                       {"ermission denied", "permission denied"}, {"not permitted", "permission denied"},
-                                      {"No space left", "no space left"}, {"quota", "the vault's quota is used up"},
+                                      {"No space left", "No space left on device"}, {"quota", "the vault's quota is used up"},
                                       {"does not exist", "the source or the target folder is gone"},
                                       {"No such file", "the source or the target folder is gone"},
                                       {"Directory not empty", "the target folder isn't empty"}, {"ead-only", "the vault is read-only"}}))
