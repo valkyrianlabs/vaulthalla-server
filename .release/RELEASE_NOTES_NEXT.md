@@ -11,8 +11,3 @@ Parallel changes: add a file per change to .release/notes.d/ (and .release/chang
 instead of editing this file; `vlr prepare` appends them below this body. The title here
 is still required; the body may then be empty.
 -->
-# Settings in groups, health warnings that mean something, and Vaulthalla's own icons
-
-The web console's Settings page is no longer one long list: it has six groups, a search over every setting, and a review of
-your changes before they are saved. Health stops warning about how it measured and warns about what is wrong. And the
-console now draws its own icons.
