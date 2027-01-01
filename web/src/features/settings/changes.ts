@@ -43,7 +43,7 @@ export const describe = (type: FieldKind, value: Json | undefined): string => {
     case 'int':
       return type.unit && typeof value === 'number' ? amount(value, type.unit) : String(value)
     case 'bytes':
-      return typeof value === 'number' ? sizeText(value) : String(value)
+      return typeof value === 'number' ? ((value === 0 && type.zero) || sizeText(value)) : String(value)
     case 'gigabytes':
       return typeof value === 'number' ? sizeText(Math.round(value * 1e9)) : String(value)
     case 'enum':

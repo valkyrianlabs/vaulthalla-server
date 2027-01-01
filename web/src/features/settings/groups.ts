@@ -48,8 +48,8 @@ export const GROUPS: SettingsGroup[] = [
     // Also every section the schema doesn't know.
     id: 'advanced',
     label: 'Advanced',
-    description: 'Background services, the database connection and development mode.',
-    sections: ['services', 'database', 'dev'],
+    description: 'Background services, uploads, the database connection and development mode.',
+    sections: ['services', 'transfer', 'database', 'dev'],
   },
 ]
 
@@ -64,7 +64,7 @@ export const settingId = (key: string) => `setting-${key}`
 // A key the schema doesn't know: render by its JSON type so it still round-trips.
 export const genericDef = (key: string, value: Json | undefined): FieldDef | null => {
   if (typeof value === 'number' && key.endsWith('_bytes'))
-    return { key, label: titleCase(key.slice(0, -'_bytes'.length)), type: { kind: 'bytes' } }
+    return { key, label: titleCase(key.slice(0, -'_bytes'.length)), type: value === 0 ? { kind: 'bytes', zero: '0 B' } : { kind: 'bytes' } }
   const label = titleCase(key)
   if (typeof value === 'boolean') return { key, label, type: { kind: 'bool' } }
   if (typeof value === 'number') return { key, label, type: { kind: 'int' } }

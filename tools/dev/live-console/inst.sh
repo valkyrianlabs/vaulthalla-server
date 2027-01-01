@@ -10,7 +10,8 @@
 #   sudo inst.sh up <build-dir> [device-port] [actor-account]   start, seed, enable remote device connections
 #   sudo inst.sh status                                         what is running (JSON; also in status.json)
 #   sudo inst.sh restart [--kill]                               stop the daemon (SIGTERM, or SIGKILL as a crash) and
-#                                                               start it again on the same database and run directory
+#                                                               start it again on the same database and run directory;
+#                                                               one that is gone is only started
 #   sudo inst.sh down                                           stop the daemon, drop the database, remove the run dir
 #   <run>/vh <args>, <run>/vh-admin <args>                      vh as the seeded user, and as the super admin
 #
@@ -88,6 +89,11 @@ launch() {
     chgrp vaulthalla "$RUN/cli.sock"
 }
 
+# The daemon unmounts on a clean stop; after a kill the mount may remain (lazy unmount of our own path only).
+umount_ours() {
+    if grep -q " $RUN/mnt " /proc/self/mountinfo; then umount -l "$RUN/mnt" || true; fi
+}
+
 # Stops our daemon, and only it: SIGTERM with a 20 s grace (then SIGKILL), or SIGKILL at once with `kill` (a crash).
 stop_daemon() {
     local how=${1:-term}
@@ -100,8 +106,7 @@ stop_daemon() {
         kill -KILL "$PID"
         while kill -0 "$PID" 2>/dev/null; do sleep 0.1; done
     fi
-    # The daemon unmounts on a clean stop; after a kill the mount may remain (lazy unmount of our own path only).
-    if grep -q " $RUN/mnt " /proc/self/mountinfo; then umount -l "$RUN/mnt" || true; fi
+    umount_ours
 }
 
 # Stops the daemon and starts it again on the same database, run dir and port (the seeded state and every open
@@ -113,8 +118,8 @@ cmd_restart() {
     [[ ${1:-} == --kill ]] && how='kill'
     # shellcheck disable=SC1090
     . "$STATE"
-    ours "$PID" "$SERVER" "$DB" || die "pid $PID is not our running instance"
-    stop_daemon "$how"
+    # One that crashed, or that the walk killed itself, is started again; a pid that is somebody else's by now is left alone.
+    if ours "$PID" "$SERVER" "$DB"; then stop_daemon "$how"; else umount_ours; fi
     rm -f "$RUN/cli.sock"
     local deadline=$((SECONDS + 30))
     while listening "$PORT"; do

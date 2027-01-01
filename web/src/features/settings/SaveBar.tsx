@@ -50,6 +50,7 @@ export const SaveBar = ({ settings, changes, here }: { settings: JsonObject; cha
   return (
     <div
       data-testid="settings-save-bar"
+      data-bottom-bar
       className="glass-strong rounded-panel animate-arrive data-leaving:animate-shrink-out sticky bottom-3 z-30 order-last mt-5 flex flex-wrap items-center gap-3 px-4 py-3">
       <div className="min-w-0 flex-1 basis-52 text-sm">
         <span className="text-fg font-medium">

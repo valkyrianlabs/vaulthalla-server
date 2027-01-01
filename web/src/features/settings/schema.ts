@@ -5,10 +5,10 @@ export type FieldKind =
   | { kind: 'bool' }
   | { kind: 'int'; unit?: string; min?: number; max?: number }
   | { kind: 'port' }
-  | { kind: 'text'; mono?: boolean; placeholder?: string }
+  | { kind: 'text'; mono?: boolean; placeholder?: string; empty?: true } // `empty`: may be left empty, as ""
   | { kind: 'optionalText'; mono?: boolean; placeholder?: string }
   | { kind: 'enum'; options: { value: string; label: string }[] }
-  | { kind: 'bytes' } // integer bytes
+  | { kind: 'bytes'; zero?: string } // integer bytes; `zero`: what 0, an empty field, stands for
   | { kind: 'gigabytes' } // a number of GB, 0 too
   | { kind: 'intervalString' } // "24h" / "1d"
   | { kind: 'durationString' } // "30s" / "5m" / "12h" / "90d" / "2w"
@@ -155,7 +155,7 @@ export const SECTIONS: SectionDef[] = [
         key: 'default_upstream_profile',
         label: 'Default upstream profile',
         hint: 'Used by keys set to follow the server default when they create a bucket. Empty: none. Profiles are on the S3 gateway page.',
-        type: { kind: 'text', mono: true, placeholder: 'vl-b2' },
+        type: { kind: 'text', mono: true, placeholder: 'vl-b2', empty: true },
       },
       {
         key: 'reapply_upstream_profile_changes',
@@ -452,8 +452,8 @@ export const SECTIONS: SectionDef[] = [
   },
   {
     key: 'sync',
-    label: 'Sync history',
-    description: 'How much sync event detail is kept for troubleshooting.',
+    label: 'Sync',
+    description: 'How much of the sync history is kept for troubleshooting, and how much is done at once.',
     fields: [
       { key: 'event_audit_retention_days', label: 'Keep events for', type: int('days', 7) },
       {
@@ -463,6 +463,8 @@ export const SECTIONS: SectionDef[] = [
         hint: 'Counts sync runs that succeeded, of all vaults. Runs that failed or stalled stay for the days above, for each vault its newest this many.',
         type: int('events', 1000),
       },
+      { key: 'worker_threads', advanced: true, label: 'Operations at once', hint: 'Across all vaults. 0: one for each CPU core.', type: int(undefined, 0), restart: true },
+      { key: 'max_concurrent_passes', advanced: true, label: 'Syncs at once', hint: 'Others that are due wait their turn.', type: int(undefined, 1), restart: true },
     ],
   },
   {
@@ -719,6 +721,23 @@ export const SECTIONS: SectionDef[] = [
     managedAt: { href: '/notifications', label: 'Notifications' },
     keywords: 'mail notify report',
     fields: [],
+  },
+  {
+    key: 'transfer',
+    label: 'Uploads',
+    description: 'How large files are sent in parts, and how long an upload that stopped can go on.',
+    applies: 'Applies to new uploads; the number of files finished at once after the daemon restarts.',
+    fields: [
+      { key: 'max_file_bytes', label: 'Largest file', hint: 'Of any upload: in this console, Vaulthalla Desktop, vh and AI apps. Empty: 5 TB.', type: { kind: 'bytes', zero: '5 TB' } },
+      { key: 'session_idle_ttl_hours', label: 'Keep an unfinished upload for', hint: 'After its last part.', type: int('hours', 1) },
+      { key: 'session_max_age_hours', label: 'But no longer than', hint: 'After it began.', type: int('hours', 1) },
+      { key: 'max_session_files', advanced: true, label: 'Files in one upload', type: int('files', 1, 65_536) },
+      { key: 'max_parts_in_flight', advanced: true, label: 'Parts at once', hint: 'Of one upload.', type: int(undefined, 1, 16) },
+      { key: 'part_default_bytes', advanced: true, label: 'Suggested part size', type: { kind: 'bytes' } },
+      { key: 'part_min_bytes', advanced: true, label: 'Smallest part', type: { kind: 'bytes' } },
+      { key: 'max_part_bytes', advanced: true, label: 'Largest part', type: { kind: 'bytes' } },
+      { key: 'commit_workers', advanced: true, label: 'Files finished at once', hint: 'Encrypted and put in their place.', type: int(undefined, 1, 8), restart: true },
+    ],
   },
   {
     key: 'dev',

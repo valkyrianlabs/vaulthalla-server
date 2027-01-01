@@ -7,6 +7,8 @@ import { stopText } from './runs/model.ts'
 const some = (n: number | null | undefined): n is number => typeof n === 'number' && n > 0
 const count = (n: number, one: string, many = `${one}s`) => `${formatInt(n)} ${n === 1 ? one : many}`
 
+export const NO_LIMIT = 'No limit is set under Request guardrails, so a run may send any number of requests.'
+
 export const statusReasons = (s: SyncHealthStats & { latest_event?: { status?: string | null } | null }): string[] => {
   const over = s.latest_event?.status === 'success'
   switch (s.overall_status) {
@@ -29,7 +31,7 @@ export const statusReasons = (s: SyncHealthStats & { latest_event?: { status?: s
         some(s.conflict_count_open) ? `${count(s.conflict_count_open, 'conflict')} to decide about.` : null,
         some(s.error_count_24h) ? `${count(s.error_count_24h, 'run')} failed in 24 hours, the last one succeeded.` : some(s.error_count_7d) ? `${count(s.error_count_7d, 'run')} failed in 7 days, the last one succeeded.` : some(s.failed_ops_24h) ? `${count(s.failed_ops_24h, 'operation')} failed in 24 hours, the last run succeeded.` : null,
         s.remote_index_stale ? 'What is known of the bucket is older than it may be.' : null,
-        s.s3_budget_unlimited_legacy ? 'No limit is set under Request guardrails, so a run may send any number of requests.' : null,
+        s.s3_budget_unlimited_legacy ? NO_LIMIT : null,
       ].filter((r): r is string => r !== null)
     default:
       return []

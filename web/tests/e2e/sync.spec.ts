@@ -176,6 +176,8 @@ interface World {
   others?: object[]
   capabilities?: string[]
   pushes?: boolean
+  // The server is unreachable while this is true.
+  down?: boolean
 }
 
 const script = async (page: Page, world: World) => {
@@ -210,12 +212,17 @@ const script = async (page: Page, world: World) => {
     }
     return undefined
   }
-  const sent = await scriptWs(page, owns, answers, { onSocket: push => pushes.push(push) })
+  let close = () => {}
+  const sent = await scriptWs(page, owns, answers, { onSocket: (push, end) => { pushes.push(push); close = end }, down: () => world.down === true })
+  const stop = () => {
+    world.down = true
+    close()
+  }
   const push = (vault: object) => {
     world.progress = vault
     pushes.at(-1)?.('sync.progress.changed', { now: Math.floor(Date.now() / 1000), vault })
   }
-  return { sent, push }
+  return { sent, push, stop }
 }
 
 // The two panels at desktop and phone width: no sideways scrolling, nothing past the edge.
@@ -303,6 +310,53 @@ test('a round that got everything through says so for a moment, then its card cl
   push(progressOf({ running: null, last: { ...ROUND, phase: null, status: 'success', done: ROUND.total, active: [], ended_at: NOW }, next: DUE }))
   await expect(page.getByTestId('sync-progress').getByRole('status')).toHaveText('Success')
   await expect(page.getByTestId('sync-progress')).toHaveCount(0)
+})
+
+test('the copies are read again when a round ends, and its card leaves no gap', async ({ page }) => {
+  const { sent, push } = await script(page, { progress: progressOf({ running: null, next: DUE }) })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`/vaults/${ID}/sync`)
+  await expect(page.getByTestId('sync-copies')).toContainText('808 of 840 files')
+  const copies = page.getByTestId('sync-copies')
+  const before = (await copies.boundingBox())!.y
+  const first = count(sent, 'sync.parity.get')
+  // The card that comes makes its room, it doesn't push the page down at once: the copies are seen on their way.
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="sync-copies"]')!
+    const seen = new Set<number>()
+    Object.assign(window, { __seen: seen })
+    const look = () => {
+      seen.add(Math.round(el.getBoundingClientRect().y))
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })
+  push(progressOf({ running: ROUND, next: AFTER }))
+  await expect(page.getByTestId('sync-progress')).toContainText('65%')
+  await expect.poll(async () => (await copies.boundingBox())!.y).toBeGreaterThan(before + 200)
+  await page.waitForTimeout(500)
+  const there = (await copies.boundingBox())!.y
+  const between = (await page.evaluate(() => [...(window as unknown as { __seen: Set<number> }).__seen])).filter(y => y > before + 5 && y < there - 5)
+  expect(between.length, 'places between').toBeGreaterThan(2)
+  const began = count(sent, 'sync.parity.get')
+  expect(began, 'asked again as the round began').toBe(first + 1)
+  push(progressOf({ running: null, last: { ...ROUND, phase: null, status: 'success', done: ROUND.total, active: [], ended_at: NOW }, next: DUE }))
+  await expect.poll(() => count(sent, 'sync.parity.get')).toBe(began + 1)
+  await expect(page.getByTestId('sync-progress')).toHaveCount(0, { timeout: 15_000 })
+  expect((await copies.boundingBox())!.y).toBeCloseTo(before, 0)
+})
+
+test('a server that goes away: a round no longer claims to run', async ({ page }) => {
+  const { stop } = await script(page, { progress: progressOf({ running: ROUND, next: AFTER }) })
+  await page.goto('/sync')
+  const round = page.getByTestId('sync-progress')
+  await expect(round).toContainText('52 MB/s now')
+  stop()
+  await expect(round).toContainText('Can’t reach the server')
+  await expect(round).toContainText('65%')
+  await expect(round).not.toContainText('/s now')
+  await expect(page.getByText('Can’t reach the server. This is what it said last.')).toBeVisible()
+  await expect(page.getByTestId('sync-copies')).toContainText('808 of 840 files')
 })
 
 test('without push the page asks every few seconds', async ({ page }) => {
