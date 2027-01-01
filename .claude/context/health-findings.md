@@ -83,6 +83,10 @@ vaulthalla/desktop#75; server issues #482, #483).
   with each one's last error (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
   Its evidence counts the failures since the last success, and message and subjects have the vault's name.
+  Both sync findings and the `sync_state` of a vault (`ops::vaults::SyncStates`; `storage.vault.list`, `.get`, `.accessible.list`) are made
+  of `stats::model::SyncTroubles`, so they can't disagree. `sync_state` is for whoever may see the vault; its `reason` only for those who may
+  read the vault's runs (`ops::stats::canViewVault`) or the findings. The console reads it there (`features/vaults/troubles.ts`), never from
+  the findings. Tests: `SyncFindingsDbTest.AVaultsStateSaysWhatTheFindingsSay`, `StatsAccessTest.AVaultSaysWhetherItsSyncsWork*`.
 - **`system.storage.sync_stalling`** (card `system.storage`, warning, notifies, remedy Health › Storage): the buckets in use whose last 3
   finished passes all stalled, each with the last one's reason as the subject's detail (`Event::bucketsStalling`,
   `addSyncStallingFinding`). One state, one finding: `stallHasItsOwnFinding` leaves out the reasons other classes report

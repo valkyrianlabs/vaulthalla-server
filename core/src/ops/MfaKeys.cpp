@@ -153,8 +153,7 @@ ImportResult import(const Actor& actor, const Key which, const std::span<const u
                                          " stored TOTP seed(s): it is not this database's mfa-seal. Nothing was changed");
         } else {
             if (recoveryCode.empty())
-                throw Invalid("mfa-pepper is verified against a recovery code of yours: pass one with --code "
-                              "(used or unused; it is not spent)");
+                throw Invalid("mfa-pepper is verified against a recovery code of yours (used or unused; it is not spent)");
             const auto c = checkPepper(key, actor->id, recoveryCode);
             rows = c.rows;
             verified = c.matched;

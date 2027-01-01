@@ -103,7 +103,8 @@ AccountGrant VaultPolicy::accountGrant(const uint32_t peerId, const uint32_t vau
         if (res.empty()) return out;
         out.linked = true;
         const auto row = res.one_row_ref();
-        if (row["account_created"].as<int64_t>() == accountCreated)
+        out.account_created = static_cast<std::time_t>(row["account_created"].as<int64_t>());
+        if (out.account_created == accountCreated)
             out.role = peerVaultRoleById(txn, peerOptionalId(row, "role_id"));
         return out;
     });

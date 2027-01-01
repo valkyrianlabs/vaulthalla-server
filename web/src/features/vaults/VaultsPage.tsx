@@ -12,11 +12,12 @@ import { PlusIcon, VaultIcon } from '@/components/ui/icons'
 import { useCan } from '@/lib/permissions'
 import { formatDate } from '@/lib/format'
 import { severityTone } from '@/lib/tone'
-import { useCredentials, useStorageOverview, useUserNames, useVaultList, VAULT_CREATE, VAULT_REMOVE } from '@/features/vaults/hooks'
+import { useCredentials, useStorageOverview, useUserNames, useVaultList, VAULT_CREATE, VAULT_POLL_MS, VAULT_REMOVE } from '@/features/vaults/hooks'
 import { providerLabel, vaultTypeLabel, type VaultRow } from '@/features/vaults/model'
 import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
 import { StorageStatus, UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
-import { SyncTrouble, useSyncTroubles } from '@/features/vaults/SyncTrouble'
+import { SyncTrouble } from '@/features/vaults/SyncTrouble'
+import { syncTrouble } from '@/features/vaults/troubles'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
 // Pending and purged-with-key deletions (#162); only for accounts that may delete vaults.
@@ -25,14 +26,14 @@ const DeletedVaults = dynamic(() => import('@/features/vaults/DeletedVaults'), {
 const HostedOpaqueVaults = dynamic(() => import('@/features/vaults/opaque/HostedOpaqueVaults'), { ssr: false })
 
 export const VaultsPage = () => {
-  const vaults = useVaultList()
+  // Read again as the storage figures are: whether syncs work changes by itself.
+  const vaults = useVaultList(VAULT_POLL_MS)
   const canCreate = useCan(VAULT_CREATE)
   const canRemove = useCan(VAULT_REMOVE)
   const isSuperAdmin = useCan({ superAdmin: true })
   const credentials = useCredentials()
   const { names } = useUserNames()
   const storage = useStorageOverview()
-  const troubles = useSyncTroubles()
 
   const backend = useMemo(() => {
     const map = new Map<number, BackendEntry>()
@@ -93,11 +94,11 @@ export const VaultsPage = () => {
     {
       key: 'status',
       header: 'Status',
-      sortValue: v => (v.is_active ? (troubles.get(v.id)?.word ?? backend.get(v.id)?.backend_status ?? 'active') : 'inactive'),
+      sortValue: v => (v.is_active ? (syncTrouble(v.sync_state)?.word ?? backend.get(v.id)?.backend_status ?? 'active') : 'inactive'),
       cell: v => {
         if (!v.is_active) return <Badge tone="neutral">Inactive</Badge>
         const status = backend.get(v.id)?.backend_status
-        const trouble = troubles.get(v.id)
+        const trouble = syncTrouble(v.sync_state)
         // That its storage works is no news beside a sync that doesn't.
         const quiet = trouble && (!status || severityTone(status) === 'ok')
         return (

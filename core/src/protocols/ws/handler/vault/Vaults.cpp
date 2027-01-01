@@ -19,6 +19,7 @@
 #include "storage/s3/provider/Registry.hpp"
 #include "protocols/ws/Session.hpp"
 #include "ops/Vaults.hpp"
+#include "ops/VaultSyncState.hpp"
 #include "ops/Error.hpp"
 #include "ops/UpstreamJson.hpp"
 #include "config/util.hpp"
@@ -277,7 +278,10 @@ json Vaults::restore(const json &payload, const std::shared_ptr<Session> &sessio
 }
 
 json Vaults::get(const json &payload, const std::shared_ptr<Session> &session) {
-    return {{"vault", detailsJson(vh::ops::vaults::get(session->user, payload.at("id").get<unsigned int>()))}};
+    const auto id = payload.at("id").get<unsigned int>();
+    auto vault = detailsJson(vh::ops::vaults::get(session->user, id));
+    vault["sync_state"] = vh::ops::vaults::toJson(vh::ops::vaults::SyncStates(session->user, id).of(id));
+    return {{"vault", std::move(vault)}};
 }
 
 json Vaults::detailsJson(const vh::ops::vaults::Details& details) {
@@ -297,8 +301,10 @@ json Vaults::detailsJson(const vh::ops::vaults::Details& details) {
 
 json Vaults::list(const std::shared_ptr<Session> &session) {
     // Each row also carries the owner's name (as storage.vault.get does), so a list needs no per-owner user lookup,
-    // which a caller allowed to see a vault may not be allowed to make (#161).
+    // which a caller allowed to see a vault may not be allowed to make (#161), and whether its syncs work.
     json rows = vh::ops::vaults::list(session->user);
+    if (rows.empty()) return json{{"vaults", json::array()}};
+    const vh::ops::vaults::SyncStates syncs(session->user);
     std::unordered_map<uint32_t, std::string> owners;
     for (auto& row : rows) {
         const auto ownerId = row.at("owner_id").get<uint32_t>();
@@ -309,13 +315,20 @@ json Vaults::list(const std::shared_ptr<Session> &session) {
             it = owners.emplace(ownerId, owner ? owner->name() : std::string{}).first;
         }
         row["owner"] = it->second;
+        row["sync_state"] = vh::ops::vaults::toJson(syncs.of(row.at("id").get<uint32_t>()));
     }
     return json{{"vaults", std::move(rows)}};
 }
 
 json Vaults::listAccessible(const std::shared_ptr<Session> &session) {
     json rows = json::array();
-    for (const auto& entry : vh::ops::vaults::listAccessible(session->user)) rows.push_back(vh::ops::vaults::toJson(entry));
+    const auto reached = vh::ops::vaults::listAccessible(session->user);
+    if (reached.empty()) return json{{"vaults", std::move(rows)}};
+    const vh::ops::vaults::SyncStates syncs(session->user);
+    for (const auto& entry : reached) {
+        rows.push_back(vh::ops::vaults::toJson(entry));
+        rows.back()["sync_state"] = vh::ops::vaults::toJson(syncs.of(entry.vault->id));
+    }
     return json{{"vaults", std::move(rows)}};
 }
 

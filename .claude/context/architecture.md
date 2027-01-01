@@ -1263,7 +1263,7 @@ the vl-webauthn verifier (#355): `fromVerified(vl::webauthn::NewCredential, …)
 `ws::LogRedaction` redacts codes, seeds, `otpauth:` URIs (by value) and WebAuthn material. `vh secrets export
 mfa-seal|mfa-pepper` (base64); `vh secret set mfa-seal|mfa-pepper <file>` imports that file on a new host (#398,
 `ops::mfa_keys`, super admin, confirmed, audited `secrets.mfa_key.import`): the seal must open a stored TOTP seed, the pepper must
-reproduce the hash of a recovery code the actor passes (`--code`), a readable stored key is never replaced, a mismatch changes nothing. Tests: `MfaTotp*`, `MfaRecoveryCodes*`, `MfaSeal*`, `MfaLogRedaction*`,
+reproduce the hash of a recovery code the actor is asked for (`secretInput.hpp`), a readable stored key is never replaced, a mismatch changes nothing. Tests: `MfaTotp*`, `MfaRecoveryCodes*`, `MfaSeal*`, `MfaLogRedaction*`,
 `MfaFactorsDb*`, `MfaKeyImportDb*`, `SqlDeployerHistoryDb.MfaFactors*`.
 
 **Pending-MFA sign-in and guided enrollment (#357; MFA design note §5.2, §7.1, §7.2, §8).** `auth::mfa::policy`
@@ -2979,7 +2979,7 @@ stage "Copy And Delete")
 
 **Operator email** (`email/`, `notifications/`, `085_operator_notifications.sql`, `vh email …`)
 - Provider secrets are encrypted in `internal_secrets` and typed without an echo or read from standard input (`shell/util/secretInput.hpp`, the
-  one way a command asks for a secret: `--yes` answers confirmations only; the client says in `secret_input` where it can read one). They never go in `.env` or files, and are never logged or rendered.
+  one way a command asks for a secret, never an argument: `refuseValue` answers `--secret <value>`; `--yes` answers confirmations only; the client says in `secret_input` where it can read one). They never go in `.env` or files, and are never logged or rendered.
   Secret reveal was deliberately removed (`a7cc2f4b`).
 - If email is disabled, the server must still report healthy. Security alerts are enqueued only after a successful DB write
   and never block the mutation. `Manager::startWatchdog()` stays restart-only.

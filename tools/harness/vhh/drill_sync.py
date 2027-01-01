@@ -341,8 +341,8 @@ def run(build: Path, *, mb: int = 500, s3: str = "fake", keep: bool = False, out
         inst = Instance(build, run_id=f"syncdrill_{run_id}", own_tpm=True)
         inst.start()
         node = Node(inst, admin, private)
-        code, _ = node.frame(["api-key", "create", "drill", "--access", bucket.access, "--secret", bucket.secret,
-                              "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region])
+        code, _ = node.frame(["api-key", "create", "drill", "--access", bucket.access,
+                              "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region], (bucket.secret,))
         if code != 0:
             raise DrillError(f"api-key create failed ({code})")
         vid = vault_id_of(node.vh("vault", "create", VAULT, "--s3", "--api-key", "drill", "--bucket", bucket.name).stdout)

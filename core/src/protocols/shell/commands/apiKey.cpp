@@ -7,6 +7,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/rolesAnywhere.hpp"
 #include "protocols/shell/util/runOp.hpp"
+#include "protocols/shell/util/secretInput.hpp"
 #include "ops/APIKeys.hpp"
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
@@ -55,30 +56,45 @@ static CommandResult handleListAPIKeys(const CommandCall &call) {
         });
 }
 
+constexpr auto* kSecretKey = "the secret key";
+constexpr auto* kEitherSignIn = "a key uses either IAM Roles Anywhere or an access key, not both";
+
+static std::string askSecretKey(const CommandCall& call, const std::string& command) {
+    return secret_input::ask(call, kSecretKey, "Secret key:", command);
+}
+
 static CommandResult handleCreateAPIKey(const CommandCall &call) {
     const auto usage = resolveUsage({"api-key", "create"});
     validatePositionals(call, usage);
 
     return runOp("api-key create", [&] {
+        const std::string command = "api-key create <name> --provider <provider> --access <access-key> --endpoint <url>";
+        secret_input::refuseValue(call, "secret", kSecretKey, command);
         const auto provider = optVal(call, usage->resolveRequired("provider")->option_tokens);
         ops::api_keys::Create req{
             .name = call.positionals[0],
             .provider = s3_provider_from_shell_input(provider.value_or("")),
             .access_key = optVal(call, usage->resolveOptional("access")->option_tokens).value_or(""),
-            .secret_access_key = optVal(call, usage->resolveOptional("secret")->option_tokens).value_or(""),
             .endpoint = optVal(call, usage->resolveOptional("endpoint")->option_tokens).value_or(""),
             .region = optVal(call, usage->resolveOptional("region")->option_tokens).value_or("auto"),
             .roles_anywhere = rolesAnywhereFromOptions(call)
         };
+        const bool accessKey = !req.access_key.empty() || hasKey(call, "secret");
+        if (req.roles_anywhere && accessKey) throw ops::Invalid(kEitherSignIn);
         // AWS without credentials on the command line: Roles Anywhere is what to use.
-        if (req.provider == S3Provider::AWS && !req.roles_anywhere && req.access_key.empty() &&
-            req.secret_access_key.empty()) {
+        if (req.provider == S3Provider::AWS && !req.roles_anywhere && !accessKey) {
             if (!call.io)
                 throw ops::Invalid("an AWS key needs --setup-code (`vh aws setup " + req.name +
-                                   "` prints the link that makes one), or --access and --secret");
+                                   "` prints the link that makes one), or --access and --endpoint for an access key, "
+                                   "whose secret key is then asked for");
             req.roles_anywhere = setUpRolesAnywhere(
                 call, {.key = req.name,
                        .region = req.region == "auto" ? std::nullopt : std::optional(req.region)});
+        }
+        if (!req.roles_anywhere) {
+            if (req.access_key.empty() || req.endpoint.empty())
+                throw ops::Invalid("an access key needs --access and --endpoint; its secret key is then asked for");
+            req.secret_access_key = askSecretKey(call, command);
         }
         return ops::api_keys::create(call.user, req);
     }, [](const auto &key) {
@@ -93,20 +109,24 @@ static CommandResult handleUpdateAPIKey(const CommandCall &call) {
     validatePositionals(call, usage);
 
     return runOp("api-key update", [&] {
+        const std::string command = "api-key update <key> --secret";
+        secret_input::refuseValue(call, "secret", kSecretKey, command);
         const auto ref = apiKeyCliRef(call.positionals[0]);
         const auto option = [&](const char* name) { return optVal(call, usage->resolveOptional(name)->option_tokens); };
         ops::api_keys::Update req{
             .name = option("name"),
             .access_key = option("access"),
-            .secret_access_key = option("secret"),
             .endpoint = option("endpoint"),
             .region = option("region"),
             .roles_anywhere = rolesAnywhereFromOptions(call, ops::api_keys::get(call.user, ref)->roles_anywhere)
         };
         if (const auto provider = option("provider")) req.provider = s3_provider_from_shell_input(*provider);
-        if (!req.name && !req.provider && !req.access_key && !req.secret_access_key && !req.endpoint && !req.region &&
+        const bool secret = hasKey(call, "secret");
+        if (!req.name && !req.provider && !req.access_key && !secret && !req.endpoint && !req.region &&
             !req.roles_anywhere)
             throw ops::Invalid("nothing to change; see vh api-key update --help");
+        if (req.roles_anywhere && (secret || req.access_key)) throw ops::Invalid(kEitherSignIn);
+        if (secret) req.secret_access_key = askSecretKey(call, command);
         return ops::api_keys::update(call.user, ref, req);
     }, [](const auto &key) {
         std::string out = "API key updated.\n" + to_string(key);

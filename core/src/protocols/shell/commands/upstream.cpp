@@ -279,12 +279,13 @@ CommandResult adminEnable(const CommandCall& call) {
     validatePositionals(call, usage);
     up::AdminEnable req;
     req.clear_provider_token = hasFlag(call, "clear-provider-token");
-    if (hasFlag(call, "provider-token")) {
+    if (hasKey(call, "provider-token")) {
         if (req.clear_provider_token) return invalid("upstream admin enable: --provider-token and --clear-provider-token exclude each other");
+        constexpr auto* kToken = "the Cloudflare API token";
+        constexpr auto* kCommand = "upstream admin enable <api-key> --provider-token";
         try {
-            req.provider_token = secret_input::ask(call, "the Cloudflare API token",
-                                                   "Cloudflare API token (Queues Edit + Workers R2 Storage Edit):",
-                                                   "upstream admin enable <api-key> --provider-token");
+            secret_input::refuseValue(call, "provider-token", kToken, kCommand);
+            req.provider_token = secret_input::ask(call, kToken, "Cloudflare API token (Queues Edit + Workers R2 Storage Edit):", kCommand);
         } catch (const ops::Error& e) {
             return invalid(std::string("upstream admin enable: ") + e.what());
         }

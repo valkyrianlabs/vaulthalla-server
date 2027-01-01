@@ -100,14 +100,15 @@ class Node:
         except (ValueError, json.JSONDecodeError):
             return cp.returncode, {"raw": text[-800:]}
 
-    def frame(self, args: list[str], timeout: float = 60) -> tuple[int, str]:
-        """A command sent over the socket by the drill itself (for arguments that are secrets)."""
+    def frame(self, args: list[str], secrets: tuple[str, ...] = (), timeout: float = 60) -> tuple[int, str]:
+        """A command sent over the socket by the drill itself; `secrets` answer what it asks for, as standard input does."""
+        answers = iter(secrets)
         if self.connector is None:
             self.connector = Connector(str(self.inst.socket_path), self.admin)
         sock = self.connector.connect(10)
         with sock:
             _send_frame(sock, {"cmd": args[0], "args": args[1:], "argv": args, "line": shlex.join(args),
-                               "interactive": False})
+                               "interactive": False, "secret_input": "stdin"})
             out = []
             end = time.monotonic() + timeout
             while True:
@@ -117,6 +118,9 @@ class Node:
                     continue
                 if f.get("type") == "output":
                     out.append(f.get("text", ""))
+                    continue
+                if f.get("type") == "prompt":
+                    _send_frame(sock, {"type": "input", "id": f["id"], "value": next(answers, "")})
                     continue
                 code = f.get("exit_code")
                 if not isinstance(code, int):
@@ -282,9 +286,9 @@ def run(build: Path, *, files: int = 2000, s3: str = "fake", negative: bool = Tr
             inst.start()
             n = Node(inst, admin, private)
             nodes.append(n)
-            code, text = n.frame(["api-key", "create", "drill", "--access", bucket.access, "--secret", bucket.secret,
+            code, text = n.frame(["api-key", "create", "drill", "--access", bucket.access,
                                   "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region",
-                                  bucket.region])
+                                  bucket.region], (bucket.secret,))
             if code != 0:
                 raise DrillError(f"node {tag}: api-key create failed ({code})")
             return n

@@ -344,6 +344,16 @@ class SecretQuestions(unittest.TestCase):
         self.assertEqual((d.request["interactive"], d.request["secret_input"]), (False, "stdin"))
         self.assertNotIn(b"hunter2", r.stdout + r.stderr)
 
+    def test_a_new_api_keys_secret_is_read_and_never_in_the_line(self) -> None:
+        d = self.daemon("secret")
+        r = run_vh(["api-key", "create", "b2", "--provider", "backblaze-b2", "--access", "id", "--endpoint", "https://s3.example.com"],
+                   d.path, stdin=b"hunter2\n")
+        d.join()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.answers, ["hunter2"])
+        self.assertEqual(d.request["secret_input"], "stdin")
+        self.assertNotIn("hunter2", json.dumps(d.request))
+
     def test_at_a_terminal_yes_still_asks_for_the_secret_without_an_echo(self) -> None:
         keyboard, terminal = pty.openpty()
 
