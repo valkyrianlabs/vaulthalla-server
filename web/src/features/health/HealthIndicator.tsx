@@ -8,7 +8,7 @@ import { STATS_VIEW, useCan } from '@/lib/permissions'
 import { toneClasses } from '@/lib/tone'
 import { isWsError } from '@/lib/ws/errors'
 import { StatusIcon } from '@/components/ui/StatusIcon'
-import { badgeFor } from '@/features/health/findings/model'
+import { badgeFor } from '@/features/health/findings/badge'
 import { useHealthPush } from '@/features/health/findings/push'
 
 const POLL_MS = 30_000

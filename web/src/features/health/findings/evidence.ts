@@ -2,7 +2,7 @@
 // and what can be done. Every field is optional, because an older server sends none of them: what isn't there is not mentioned.
 // The rule and its threshold are the server's; nothing here knows one. Pure: see evidence.test.ts.
 // The fields are read loosely, so this console also works with a contract generated before they existed.
-import { formatBytes, formatDateTime, formatDuration, formatInt, formatPercent } from '../../../lib/format.ts'
+import { formatBytes, formatDuration, formatInt, formatPercent } from '../../../lib/format.ts'
 import { plainError } from '../../../lib/plainError.ts'
 
 type Obj = Record<string, unknown>
@@ -117,20 +117,6 @@ export const windowText = (seconds: number | null): string | null => {
   if (seconds % 86_400 === 0 && seconds > 86_400) return `in the last ${seconds / 86_400} days`
   if (seconds % 3600 === 0) return `in the last ${seconds / 3600} hours`
   return `in the last ${formatDuration(seconds)}`
-}
-
-const clock = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
-
-// A moment of today is a time of day, any other a date.
-export const momentText = (epoch: number, now = Date.now()) => {
-  const at = new Date(epoch * 1000)
-  return at.toDateString() === new Date(now).toDateString() ? clock.format(at) : formatDateTime(epoch)
-}
-
-// "Open since 01:12, 11 h 48 min"
-export const openText = (openedAt: number, now = Date.now()) => {
-  const seconds = Math.max(0, now / 1000 - openedAt)
-  return `Open since ${momentText(openedAt, now)}, ${seconds < 60 ? 'less than a minute' : formatDuration(Math.floor(seconds / 60) * 60)}`
 }
 
 // The place of a failed operation in the list on the Activity page, whose section it opens.

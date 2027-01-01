@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { FINDINGS_COPY as C, SILENCE_LABELS, allCopy } from './copy.ts'
+import { FINDINGS_COPY } from './copy.ts'
+import { LATER_COPY, SILENCE_LABELS, allCopy } from './laterCopy.ts'
+
+const C = { ...FINDINGS_COPY, ...LATER_COPY }
 
 test('every state has its own words', () => {
   assert.equal(C.active, 'Not acknowledged')

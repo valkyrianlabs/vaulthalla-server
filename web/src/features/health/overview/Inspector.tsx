@@ -11,8 +11,10 @@ import { StatusChip } from '@/components/ui/StatusChip'
 import { ChevronRightIcon, CircleCheckIcon, XmarkIcon } from '@/components/ui/icons'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
 import { TimeSeriesChart } from '@/features/health/charts'
-import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
-import { limitText, momentText, openText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from '@/features/health/findings/evidence'
+import { FINDINGS_COPY } from '@/features/health/findings/copy'
+import { LATER_COPY as C } from '@/features/health/findings/laterCopy'
+import { limitText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from '@/features/health/findings/evidence'
+import { momentText, openText } from '@/features/health/findings/when'
 import { stateText, type Finding, type HealthFindings } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
 import { reducedMotion } from '@/features/health/hooks'
@@ -20,7 +22,9 @@ import { metricDisplay, metricOf, type Overview } from '@/features/health/model'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
 import { RollingText } from '@/features/health/overview/RollingText'
 import { useHealth } from '@/features/health/state'
-import { DAY_SECONDS, trendFor, type DayTrends } from '@/features/health/trends/series'
+import { useVaultLinks } from '@/features/health/vaultLinks'
+import { trendFor } from '@/features/health/trends/find'
+import { DAY_SECONDS, type DayTrends } from '@/features/health/trends/series'
 
 export interface Origin {
   // Where the title stood when the finding was opened, and its size.
@@ -99,9 +103,11 @@ const Body = ({
   // The whole day, also where the series is younger: it says "Last 24 hours".
   const day = useMemo<[number, number] | undefined>(() => (until === undefined ? undefined : [until - DAY_SECONDS, until]), [until])
   const trend = trendFor(trends, finding.card_id, lead?.metricKey ?? finding.metric_key, lead?.unit)
-  const limit = lead && trend && lead.unit === trend.unit ? limitText(lead) : null
+  // A limit on a day's total has no place on bars of half an hour.
+  const limit = lead && trend && !trend.counts && lead.unit === trend.unit ? limitText(lead) : null
   const tone = finding.severity === 'error' ? 'danger' : 'warn'
   const { explore } = useHealth()
+  const opens = useVaultLinks(why.subjects.some(s => s.kind === 'vault'))
   return (
     <>
       {why.evidence.length || reading ? (
@@ -163,7 +169,7 @@ const Body = ({
                   <div className="flex items-baseline justify-between gap-3">
                     <span className="flex min-w-0 flex-wrap gap-x-3">
                       {group.map(s => {
-                        const href = subjectHref(s)
+                        const href = s.kind !== 'vault' || opens(Number(s.id), s.reason === 'sync_failed') ? subjectHref(s) : null
                         return href ? (
                           <Link key={s.id} href={href} aria-label={s.recordId ? C.openFailure(subjectName(s), s.at ? momentText(s.at) : null) : undefined} className="max-w-full truncate font-medium text-accent-text hover:underline">
                             {subjectName(s)}
@@ -310,7 +316,7 @@ export default function Inspector({
         {finding ? (
           <div className="shrink-0 border-t border-line px-5 py-3.5">
             {finding.state === 'active' ? null : <p className="mb-2 text-xs text-fg-subtle">{stateText(finding)}</p>}
-            {finding.state !== 'active' && finding.mark?.note ? <p className="mb-2 text-xs break-words whitespace-pre-line text-fg-subtle">{C.note(finding.mark.note)}</p> : null}
+            {finding.state !== 'active' && finding.mark?.note ? <p className="mb-2 text-xs break-words whitespace-pre-line text-fg-subtle">{FINDINGS_COPY.note(finding.mark.note)}</p> : null}
             <div className="flex flex-wrap items-center gap-1.5 empty:hidden [&>a]:w-full [&>a]:justify-between">
               <FindingControls finding={finding} actions={actions} />
             </div>

@@ -19,17 +19,20 @@ import { Segmented } from '@/components/ui/Tabs'
 import { ChevronRightIcon, CircleInfoIcon, PinIcon, XmarkIcon } from '@/components/ui/icons'
 import { TimeSeriesChart, type Geometry } from '@/features/health/charts'
 import { formatExact, formatUnit } from '@/features/health/units'
-import { momentText, whyOf } from '@/features/health/findings/evidence'
+import { whyOf } from '@/features/health/findings/evidence'
+import { momentText } from '@/features/health/findings/when'
 import { useTrends } from '@/features/health/hooks'
 import { PIN_LIMIT } from '@/features/health/overview/pins'
 import { RollingText } from '@/features/health/overview/RollingText'
 import { usePins } from '@/features/health/overview/usePins'
 import { useHealth } from '@/features/health/state'
+import { useVaultLinks } from '@/features/health/vaultLinks'
 import { RANGES, type Explored } from '@/features/health/trends/address'
 import { reachOf } from '@/features/health/trends/band'
 import { Band, MomentMark, Moments, OpenSpans } from '@/features/health/trends/marks'
 import { grouped, historyOf, runHref, type History, type Known, type Moment } from '@/features/health/trends/moments'
-import { groupOf, groupTrends, readingOf, type DayTrends, type Trend } from '@/features/health/trends/series'
+import { groupOf, groupTrends } from '@/features/health/trends/find'
+import { readingOf, type DayTrends, type Trend } from '@/features/health/trends/series'
 import { coverageOf, summaryOf } from '@/features/health/trends/time'
 
 const EVENTS = 'health.events.list'
@@ -73,8 +76,11 @@ const Pick = ({ id, label, value, none, trends, first, onChange }: { id: string;
   )
 }
 
+type Opens = (run: NonNullable<Moment['run']>) => boolean
+const NONE_OPEN: Opens = () => false
+
 // One metric over the window with what is drawn around it: the range behind a line, or a bar for each count.
-const TrendChart = ({ trend, label, series, height, span, history, marked = false, at, onAt }: { trend: Trend; label: string; series: 1 | 2; height: number; span: [number, number]; history: History | undefined; marked?: boolean; at: number | null; onAt: (at: number | null) => void }) => {
+const TrendChart = ({ trend, label, series, height, span, history, marked = false, opens = NONE_OPEN, at, onAt }: { trend: Trend; label: string; series: 1 | 2; height: number; span: [number, number]; history: History | undefined; marked?: boolean; opens?: Opens; at: number | null; onAt: (at: number | null) => void }) => {
   const reach = useMemo(() => reachOf(trend.points), [trend.points])
   return (
     <TimeSeriesChart
@@ -93,7 +99,7 @@ const TrendChart = ({ trend, label, series, height, span, history, marked = fals
           {reach ? <Band points={trend.points} geometry={geometry} className={series === 1 ? 'text-series-1' : 'text-series-2'} /> : null}
         </>
       )}
-      over={marked ? geometry => <Moments moments={history?.moments ?? []} points={trend.points} geometry={geometry} /> : undefined}
+      over={marked ? geometry => <Moments moments={history?.moments ?? []} points={trend.points} geometry={geometry} opens={opens} /> : undefined}
       at={at}
       onAt={onAt}
       draw
@@ -135,20 +141,20 @@ const Numbers = ({ trend }: { trend: Trend }) => {
   )
 }
 
-const WHAT: Record<Moment['kind'], string> = { opened: 'opened', changed: 'changed', cleared: 'cleared', started: '', sync_failed: '' }
+const WHAT: Record<Moment['kind'], string> = { opened: 'opened', changed: 'changed', cleared: 'cleared', started: '', sync_failed: '', configured: '' }
 
-const Happened = ({ moments, open, onAt }: { moments: Moment[]; open: Set<string>; onAt: (at: number | null) => void }) => (
+const Happened = ({ moments, hidesChanges, open, opens, onAt }: { moments: Moment[]; hidesChanges: boolean; open: Set<string>; opens: Opens; onAt: (at: number | null) => void }) => (
   <section>
     <h3 className="mb-1 text-sm font-medium text-fg">What happened</h3>
-    <ul className="max-h-44 overflow-y-auto scrollbar-thin" data-testid="explorer-moments">
+    {moments.length ? <ul className="max-h-44 overflow-y-auto scrollbar-thin" data-testid="explorer-moments">
       {grouped(moments).reverse().map((m, i) => {
-        const href = m.run ? runHref(m.run) : m.finding && open.has(m.finding) ? `/health?finding=${encodeURIComponent(m.finding)}` : null
+        const href = m.run ? (opens(m.run) ? runHref(m.run) : null) : m.finding && open.has(m.finding) ? `/health?finding=${encodeURIComponent(m.finding)}` : null
         const body = (
           <>
             <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden className="shrink-0">
               <MomentMark moment={m} x={7} y={m.kind === 'started' ? 11 : 7} />
             </svg>
-            <span className="min-w-0 flex-1 text-fg-muted">
+            <span className="min-w-0 flex-1 break-words text-fg-muted">
               {m.finding ? (
                 <>
                   <span className="text-fg">{m.title}</span> {WHAT[m.kind]}
@@ -174,7 +180,8 @@ const Happened = ({ moments, open, onAt }: { moments: Moment[]; open: Set<string
           </li>
         )
       })}
-    </ul>
+    </ul> : null}
+    {hidesChanges ? <p className="mt-1 px-1 text-xs text-fg-subtle">This account can’t see configuration changes.</p> : null}
   </section>
 )
 
@@ -204,6 +211,8 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
     [health],
   )
   const history = useMemo(() => trend && historyOf(trend, span, events.data ?? null, known, cards), [trend, span, events.data, known, cards])
+  const opensVault = useVaultLinks(history?.moments.some(m => m.run) ?? false)
+  const opens: Opens = run => opensVault(run.vault, true)
   const last = trend?.points[trend.points.length - 1]
   const reading = trend ? readingOf(trend) : null
   const notes = trend ? gapText(trend, span) : []
@@ -239,6 +248,7 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
             span={span}
             history={history}
             marked
+            opens={opens}
             at={at}
             onAt={setAt}
           />
@@ -278,8 +288,7 @@ const Body = ({ explored, trends, trend, stale, onChange }: { explored: Explored
         </section>
       ) : null}
 
-      {history?.moments.length ? <Happened moments={history.moments} open={new Set(known.map(f => f.class))} onAt={setAt} /> : null}
-
+      {history && (history.moments.length || history.hidesChanges) ? <Happened moments={history.moments} hidesChanges={history.hidesChanges} open={new Set(known.map(f => f.class))} opens={opens} onAt={setAt} /> : null}
     </div>
   )
 }

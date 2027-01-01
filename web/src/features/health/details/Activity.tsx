@@ -17,7 +17,8 @@ import { detailPoll, useHash } from '@/features/health/hooks'
 import { int, list, num, obj, seconds, text } from '@/features/health/read'
 import { DaySparkline } from '@/features/health/overview/CheckRows'
 import { useHealth } from '@/features/health/state'
-import { DAY_SECONDS, groupTrends, readingOf, type Trend } from '@/features/health/trends/series'
+import { groupTrends } from '@/features/health/trends/find'
+import { DAY_SECONDS, readingOf, type Trend } from '@/features/health/trends/series'
 
 const useOperations = () => useWs('stats.system.operations', null, detailPoll)
 const sentence = (word: string) => titleCase(word).replace(/ (\w)/g, (_, c: string) => ` ${c.toLowerCase()}`)

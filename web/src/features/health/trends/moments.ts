@@ -1,5 +1,6 @@
-// What happened to a metric besides its values: findings about it that opened and cleared, and the server starting. From
-// health.events.list, or from the open findings where the server has no such list. Pure: see moments.test.ts.
+// What happened to a metric besides its values: findings about it that opened and cleared, the server starting, its configuration
+// changing and syncs failing. From health.events.list, or from the open findings where the server has no such list. Pure: see moments.test.ts.
+import { plainError } from '../../../lib/plainError.ts'
 import type { Trend } from './series.ts'
 
 type Obj = Record<string, unknown>
@@ -7,7 +8,7 @@ const obj = (v: unknown): Obj => (v && typeof v === 'object' && !Array.isArray(v
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null)
 const str = (v: unknown) => (typeof v === 'string' && v ? v : null)
 
-export type MomentKind = 'opened' | 'changed' | 'cleared' | 'started' | 'sync_failed'
+export type MomentKind = 'opened' | 'changed' | 'cleared' | 'started' | 'sync_failed' | 'configured'
 
 export interface Moment {
   kind: MomentKind
@@ -49,6 +50,14 @@ const KIND: Record<string, MomentKind> = {
   server_started: 'started',
   version_changed: 'started',
   sync_failed: 'sync_failed',
+  config_changed: 'configured',
+}
+
+// The audit trail's own sentence, which mostly begins with who it was.
+const changeText = (message: string, actor: string | null) => {
+  const said = plainError(message)
+  if (!said) return actor ? `${actor} changed the configuration` : 'The configuration was changed'
+  return actor && !said.includes(actor) ? `${said}, by ${actor}` : said
 }
 
 const failedSyncs = (name: string, times: number) => (times === 1 ? `A sync of ${name} failed` : `${times} syncs of ${name} failed`)
@@ -74,6 +83,8 @@ export interface History {
   open: OpenSpan[]
   // Older moments than this one are not in the answer.
   truncatedAt: number | null
+  // This account may not see configuration changes, and the server said so.
+  hidesChanges: boolean
 }
 
 // `events` is the answer of health.events.list, null where the server has none; `cards` tells a class's card.
@@ -85,11 +96,12 @@ export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, num
       moments: open.filter(f => f.opened_at! >= from).map(f => ({ kind: 'opened' as const, at: f.opened_at!, title: f.title, severity: severityOf(f.severity), finding: f.class })),
       open: open.map(f => ({ from: Math.max(from, f.opened_at!), to, severity: severityOf(f.severity)! })),
       truncatedAt: null,
+      hidesChanges: false,
     }
   }
   const answer = obj(events)
   const list = (Array.isArray(answer.events) ? answer.events.map(obj) : [])
-    .map(e => ({ kind: KIND[str(e.kind) ?? ''], at: num(e.at), cls: str(e.class), subject: str(e.subject) ?? '', title: str(e.title), openedAt: num(e.opened_at), severity: severityOf(e.severity), version: str(e.version), raw: str(e.kind), vault: num(e.vault_id), vaultName: str(e.vault_name), run: num(e.run_id) }))
+    .map(e => ({ kind: KIND[str(e.kind) ?? ''], at: num(e.at), cls: str(e.class), subject: str(e.subject) ?? '', title: str(e.title), openedAt: num(e.opened_at), severity: severityOf(e.severity), version: str(e.version), raw: str(e.kind), vault: num(e.vault_id), vaultName: str(e.vault_name), run: num(e.run_id), message: str(e.message) ?? '', actor: str(e.actor) }))
     .filter((e): e is typeof e & { at: number } => e.at !== null && !!e.kind)
     .sort((a, b) => a.at - b.at)
   const moments: Moment[] = []
@@ -100,6 +112,11 @@ export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, num
     if (e.kind === 'started') {
       if (e.at < from || e.at > to) continue
       moments.push({ kind: 'started', at: e.at, title: e.raw === 'version_changed' && e.version ? `The server started with version ${e.version}` : 'The server started', severity: null, finding: null })
+      continue
+    }
+    if (e.kind === 'configured') {
+      // Near in time as well: a changed limit is often why a finding opened.
+      if (e.at >= from && e.at <= to) moments.push({ kind: 'configured', at: e.at, title: changeText(e.message, e.actor), severity: null, finding: null })
       continue
     }
     if (e.kind === 'sync_failed') {
@@ -130,5 +147,5 @@ export const historyOf = (trend: Pick<Trend, 'source'>, [from, to]: [number, num
     const told = list.some(e => e.cls === f.class && e.subject === f.subject)
     if (!told && f.opened_at !== null && f.opened_at < to) open.push({ from: Math.max(from, f.opened_at), to, severity: severityOf(f.severity)! })
   }
-  return { moments, open: open.filter(s => s.to > s.from).sort((a, b) => a.from - b.from), truncatedAt: answer.truncated === true && list.length ? list[0].at : null }
+  return { moments, open: open.filter(s => s.to > s.from).sort((a, b) => a.from - b.from), truncatedAt: answer.truncated === true && list.length ? list[0].at : null, hidesChanges: Array.isArray(answer.omitted) && answer.omitted.includes('config_changed') }
 }

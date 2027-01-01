@@ -41,13 +41,16 @@ export const OpenSpans = ({ open, geometry: g }: { open: OpenSpan[]; geometry: G
   </>
 )
 
-const TONE = (m: Moment) => (m.kind === 'started' ? 'text-fg-subtle' : m.kind === 'cleared' ? 'text-ok' : m.severity === 'error' ? 'text-danger' : 'text-warn')
+const TONE = (m: Moment) => (m.kind === 'started' ? 'text-fg-subtle' : m.kind === 'configured' ? 'text-info' : m.kind === 'cleared' ? 'text-ok' : m.severity === 'error' ? 'text-danger' : 'text-warn')
 
 // One shape per kind, so they are told apart without their colours: a full disc for a finding that opened (or got worse or
-// better), a ring for one that cleared, a small upright triangle for the server that started, a cross for a sync that failed.
+// better), a ring for one that cleared, a small upright triangle for the server that started, a
+// diamond for a configuration that was changed, a cross for a sync that failed.
 export const MomentMark = ({ moment, x, y }: { moment: Moment; x: number; y: number }) =>
   moment.kind === 'started' ? (
     <path d={`M${x - 5},${y} h10 l-5,-8 z`} fill="currentColor" className={cn(TONE(moment), 'stroke-bg')} strokeWidth={1.5} strokeLinejoin="round" />
+  ) : moment.kind === 'configured' ? (
+    <path d={`M${x},${y - 5.5} l5.5,5.5 l-5.5,5.5 l-5.5,-5.5 z`} fill="currentColor" className={cn(TONE(moment), 'stroke-bg')} strokeWidth={1.5} strokeLinejoin="round" />
   ) : moment.kind === 'sync_failed' ? (
     <path d={`M${x - 3.5},${y - 3.5} l7,7 m0,-7 l-7,7`} fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" className={TONE(moment)} />
   ) : moment.kind === 'cleared' ? (
@@ -57,29 +60,39 @@ export const MomentMark = ({ moment, x, y }: { moment: Moment; x: number; y: num
   )
 
 // Failed syncs keep to a lane at the foot of the chart: there can be many, and they aren't about the line. Of those that would
-// lie on each other the newest stays. A click on one opens its run; the list below the chart is the way for the keyboard.
-export const Moments = ({ moments, points, geometry: g }: { moments: Moment[]; points: Sample[]; geometry: Geometry }) => {
+// lie on each other the newest stays. A click on one opens its run, where this account may; the list below the chart is the way for
+// the keyboard. Configuration changes that would lie on each other are thinned out the same way: one change is often several.
+export const Moments = ({ moments, points, geometry: g, opens }: { moments: Moment[]; points: Sample[]; geometry: Geometry; opens: (run: NonNullable<Moment['run']>) => boolean }) => {
   const router = useRouter()
   const base = g.pad.t + g.h
   const syncs: { m: Moment; x: number }[] = []
+  const marks: Moment[] = []
+  let changed = Infinity
   for (const m of [...moments].reverse()) {
     const x = g.x(m.at)
-    if (m.run && !syncs.some(s => s.x - x < 10)) syncs.push({ m, x })
+    if (m.run) {
+      if (!syncs.some(s => s.x - x < 10)) syncs.push({ m, x })
+    } else if (m.kind !== 'configured') marks.unshift(m)
+    else if (changed - x >= 10) {
+      changed = x
+      marks.unshift(m)
+    }
   }
   return (
     <>
-      {moments.filter(m => !m.run).map((m, i) => {
+      {marks.map((m, i) => {
         const on = readingAt(points, m.at)
         const x = g.x(m.at)
         return (
           <g key={`${m.kind}-${m.at}-${i}`} data-testid="chart-moment" data-kind={m.kind} className="animate-fade-in" style={{ animationDelay: `${Math.min(i * 60, 480)}ms` }}>
+            {m.kind === 'configured' ? <title>{m.title}</title> : null}
             <line x1={x} x2={x} y1={g.pad.t} y2={base} stroke="currentColor" strokeOpacity={0.55} strokeDasharray="2 3" className={TONE(m)} />
-            <MomentMark moment={m} x={x} y={on && m.kind !== 'started' ? g.y(on.v) : base} />
+            <MomentMark moment={m} x={x} y={m.kind === 'configured' ? base - 6 : on && m.kind !== 'started' ? g.y(on.v) : base} />
           </g>
         )
       })}
       {syncs.map(({ m, x }) => (
-        <g key={`sync-${m.run!.id}`} data-testid="chart-moment" data-kind={m.kind} className="cursor-pointer animate-fade-in" onClick={() => router.push(runHref(m.run!))}>
+        <g key={`sync-${m.run!.id}`} data-testid="chart-moment" data-kind={m.kind} className={cn('animate-fade-in', opens(m.run!) && 'cursor-pointer')} onClick={opens(m.run!) ? () => router.push(runHref(m.run!)) : undefined}>
           <title>{m.title}</title>
           <rect x={x - 10} y={base - 20} width={20} height={22} fill="transparent" />
           <MomentMark moment={m} x={x} y={base - 9} />

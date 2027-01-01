@@ -1,0 +1,6 @@
+- Web: the trend explorer lists and marks configuration changes, with who changed what, or says that the account can't see them
+- Web: the Operations row of the Health overview counts what stalled instead of saying "Queue idle" beside that finding
+- Web: the details of a finding about failed operations show when they failed
+- Web: Health names a vault the account may not open in plain text instead of linking to a refusal
+- Web: the Health pages load about 10 to 15 KB less JavaScript at first, other pages with tabs up to 9 KB
+- Tools: `tools/dev/live-console` runs the console against a private daemon with a fake S3 and makes trouble on purpose

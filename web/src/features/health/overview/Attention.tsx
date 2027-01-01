@@ -11,7 +11,7 @@ import { ChevronDownIcon, ChevronRightIcon } from '@/components/ui/icons'
 import { formatDuration } from '@/lib/format'
 import { severityTone, toneClasses } from '@/lib/tone'
 import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
-import { limitText, momentText, openText, subjectGroups, subjectName, valueText, whyOf, windowText, type Why as WhyRaised } from '@/features/health/findings/evidence'
+import { momentText, openText, openedAtOf } from '@/features/health/findings/when'
 import { stateText, type Finding } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
 import { withResolved, type Resolved } from '@/features/health/overview/resolved'
@@ -34,50 +34,18 @@ const DrawnCheck = () => (
   </svg>
 )
 
-const ABOUT = 3
-
-// The values a rule compared and what it is about, in a line each: enough to know why without opening the inspector.
-const Why = ({ why }: { why: WhyRaised }) => {
-  const groups = subjectGroups(why.subjects)
-  // The server names the newest failures only, and counts them all.
-  const rest = Math.max(why.subjects.length, why.evidence[0]?.metricKey === 'failed_24h' ? (why.evidence[0].value ?? 0) : 0) - groups.slice(0, ABOUT).flat().length
-  if (!why.evidence.length && !why.subjects.length) return null
-  return (
-    <div className="mt-2 space-y-1.5 text-sm" data-testid="health-finding-why">
-      {why.evidence.map((e, i) => (
-        <p key={`${e.rule}-${i}`} className="text-fg-muted">
-          {e.value === null ? null : <span className="mr-2 font-semibold text-fg tabular">{valueText(e.value, e.unit)}</span>}
-          {[e.label.charAt(0).toLowerCase() + e.label.slice(1), windowText(e.windowSeconds)].filter(Boolean).join(' ')}
-          {limitText(e) ? `, ${limitText(e)}` : null}
-        </p>
-      ))}
-      {why.subjects.length ? (
-        <ul className="space-y-0.5 text-fg-muted">
-          {groups.slice(0, ABOUT).map((group, i) => (
-            <li key={i}>
-              <span className="font-medium text-fg">{group.map(subjectName).join(', ')}</span>
-              {group[0].detail ? `: ${group[0].detail}` : null}
-            </li>
-          ))}
-          {rest > 0 ? <li className="text-fg-subtle">and {rest} more</li> : null}
-        </ul>
-      ) : null}
-    </div>
-  )
-}
-
 const Card = ({
   finding,
   resolved,
   actions,
-  detailed,
+  detail: Detail,
   onInspect,
   onGone,
 }: {
   finding: Finding
   resolved: ResolvedFinding | null
   actions: FindingActions
-  detailed: boolean
+  detail?: React.ComponentType<{ finding: Finding }>
   onInspect: (finding: Finding, title: HTMLElement | null) => void
   onGone: () => void
 }) => {
@@ -100,8 +68,7 @@ const Card = ({
 
   const tone = done ? 'ok' : severityTone(finding.severity)
   const title = finding.class_title || finding.title
-  const why = whyOf(finding)
-  const { openedAt } = why
+  const openedAt = openedAtOf(finding)
   const inspect = (event: React.MouseEvent<HTMLElement>) =>
     onInspect(finding, event.currentTarget.closest('[data-finding]')?.querySelector<HTMLElement>('[data-finding-title]') ?? null)
   return (
@@ -138,7 +105,7 @@ const Card = ({
                     </span>
                     <span className="mt-0.5 block text-sm text-fg-muted">{finding.message}</span>
                   </button>
-                  {detailed ? <Why why={why} /> : null}
+                  {Detail ? <Detail finding={finding} /> : null}
                   <p className="mt-1 text-xs text-fg-subtle empty:hidden" data-testid="health-finding-state">
                     {[openedAt ? openText(openedAt) : null, finding.state === 'active' ? null : stateText(finding)].filter(Boolean).join(' · ') || null}
                   </p>
@@ -155,8 +122,8 @@ const Card = ({
   )
 }
 
-// `page`: only what that page is about, each with the values behind it.
-export const Attention = ({ page }: { page?: HealthPage }) => {
+// `page`: only what that page is about. `detail`: what to say of each besides (Why.tsx), which the overview leaves to the inspector.
+export const Attention = ({ page, detail }: { page?: HealthPage; detail?: React.ComponentType<{ finding: Finding }> }) => {
   const { lists, resolved: gone, dropResolved, unreachable, actions, inspect } = useHealth()
   const [all, setAll] = useState(false)
   // Nothing is told about a server that can't be asked.
@@ -172,7 +139,7 @@ export const Attention = ({ page }: { page?: HealthPage }) => {
     <section id="health-attention" aria-label={C.attentionTitle}>
       <ul>
         {shown.map(({ key, finding, resolved: r }) => (
-          <Card key={key} finding={finding} resolved={r} actions={actions} detailed={page !== undefined} onInspect={inspect} onGone={() => r && dropResolved(r)} />
+          <Card key={key} finding={finding} resolved={r} actions={actions} detail={detail} onInspect={inspect} onGone={() => r && dropResolved(r)} />
         ))}
       </ul>
       {more > 0 ? (
