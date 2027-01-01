@@ -4,6 +4,8 @@
 //   echo        pull the whole input, write it to stdout
 //   ranges      pull --count random ranges (--seed); stdout gets "u64 offset, u32 asked, u32 got, bytes" per range
 //   flood       write to stdout forever
+//   packets     put --count packets into the stdout pipe without waiting for a reader (packet i: 1000 - i bytes of
+//               value i, one read each), then succeed; Linux only
 //   sleep       block forever
 //   crash       SIGSEGV
 //   alloc       allocate and touch 16 MiB blocks until allocation fails (reports how far it got)
@@ -301,6 +303,23 @@ int main(int argc, char** argv) {
         std::vector<uint8_t> block(1u << 16, 0x5a);
         while (true) writeAll(1, block.data(), block.size());
     }
+#if defined(__linux__)
+    if (command == "packets") {
+        const uint64_t count = u64("count", 64);
+        // Every packet takes a page of the pipe. Non-blocking: a pipe too small for them all fails the run (exit 10)
+        // instead of waiting for a reader who waits for this process to exit.
+        if (::fcntl(1, F_SETPIPE_SZ, static_cast<int>(count * static_cast<uint64_t>(::getpagesize()))) < 0) return 14;
+        if (::fcntl(1, F_SETFL, O_WRONLY | O_DIRECT | O_NONBLOCK) < 0) return 15;
+        uint64_t total = 0;
+        for (uint64_t i = 0; i < count; ++i) {
+            const std::vector<uint8_t> packet(1000 - i, static_cast<uint8_t>(i));
+            writeAll(1, packet.data(), packet.size());
+            total += packet.size();
+        }
+        result({{"ok", true}, {"bytes", total}});
+        return 0;
+    }
+#endif
     if (command == "sleep") {
         while (true) ::pause();
     }
