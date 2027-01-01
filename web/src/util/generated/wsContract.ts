@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = '9cc7957210a31e42e5a6050e23c76172dd7c9b37bb3385a2f6adf4d09ce0f34b'
+export const WS_CONTRACT_HASH = '6e649f3837680fc18cedfdbd9b082ed03ed02e1da574953774f75f82f3323d85'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'd46667011c6ed2376f6c6b3de37c58f4f31640fb0f76fe56b08717d8d46874ef'
+export const WS_MODELS_HASH = 'fb19194866d570c95238f4a443f0acaf5e660074a947378c40a9a1fb5692f248'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -38,6 +38,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'fs.entry.content_version',
   'fs.entry.metadata_version',
   'fs.entry.stable_id',
+  'health.drilldown',
   'health.evidence',
   'health.findings',
   'health.push',
@@ -1244,6 +1245,7 @@ export interface WsModels {
     reason: string | null
     detail: string | null
     at: number | null
+    record_id?: string | null
   }
   /**
    * http_preview_server.* (Config.cpp to_json(HttpPreviewConfig)).
@@ -1625,6 +1627,7 @@ export interface WsModels {
     oldest_active_upload_age_seconds: number | null
     recent_operation_errors: {
       source: string
+      id?: string
       operation: string
       status: string
       target: string
@@ -3173,7 +3176,7 @@ export interface WsModels {
       label: string
       unit: string
       snapshot_type: string
-      points: { created_at: number; value: number }[]
+      points: { created_at: number; value: number; min?: number | null; avg?: number | null; max?: number | null }[]
     }[]
     checked_at: number
   }
@@ -3536,6 +3539,29 @@ export interface WsModels {
       due_at: number | null
       after_seconds: number | null
     }
+  }
+  /**
+   * One recorded sync run, in short (core/src/ops/Stats.cpp syncRunJson).
+   */
+  'SyncRun': {
+    id: number
+    run_uuid: string
+    remote_id: number | null
+    status: 'pending' | 'running' | 'success' | 'stalled' | 'error' | 'cancelled'
+    trigger: 'schedule' | 'manual' | 'startup' | 'webhook' | 'retry'
+    retry_attempt: number
+    started_at: number
+    ended_at: number | null
+    heartbeat_at: number | null
+    duration_seconds: number | null
+    num_ops_total: number
+    num_failed_ops: number
+    num_conflicts: number
+    bytes_up: number
+    bytes_down: number
+    error_code: string | null
+    error_message: string | null
+    stall_reason: string | null
   }
   /**
    * A conflict recorded by a sync run (core/src/sync/model/Conflict.cpp to_json).
@@ -5306,6 +5332,10 @@ export interface WsModels {
     last_stall_reason: string | null
     checked_at: number
   }
+  /**
+   * A page of a vault's recorded sync runs, the newest first (ops::stats::syncRuns).
+   */
+  'VaultSyncRuns': { vault_id: number; runs: WsModels['SyncRun'][]; limit: number; next_before: number | null }
   /**
    * vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are
    * config duration strings ("30s", "5m", "12h", "90d", "2w").
@@ -13271,7 +13301,8 @@ export interface WsContract {
     response: { stats: WsModels['ThreadPoolManagerSnapshot'] }
   }
   /**
-   * System metric trend series from the stats rollups. Needs admin.stats.view.
+   * System metric trend series from the stats rollups (operations_failed: what failed in each point's time;
+   * operations_failed_24h: a rolling day). Needs admin.stats.view.
    */
   'stats.system.trends': {
     payload: { window_hours?: number }
@@ -13357,8 +13388,24 @@ export interface WsContract {
     response: { stats: WsModels['VaultSyncHealth'] | null }
   }
   /**
-   * A vault's metric trend series from the stats rollups. Needs vault ownership or the admin vault
-   * View/ViewStats permission on the vault.
+   * A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how
+   * each ended, its counts and its error. At most `limit` of them; for older ones ask again with before_id =
+   * next_before. Runs are kept as long as sync.event_audit_retention_days says (30 days unless changed).
+   * Needs vault ownership or the admin vault View/ViewStats permission on the vault.
+   */
+  'stats.vault.sync.runs': {
+    payload: {
+      vault_id: number
+      since?: number | null
+      until?: number | null
+      limit?: number | null
+      before_id?: number | null
+    }
+    response: { stats: WsModels['VaultSyncRuns'] }
+  }
+  /**
+   * A vault's metric trend series from the stats rollups (operations_failed: what failed since the point
+   * before). Needs vault ownership or the admin vault View/ViewStats permission on the vault.
    */
   'stats.vault.trends': {
     payload: { vault_id: number; window_hours?: number }
@@ -15381,6 +15428,7 @@ export const WS_CONTRACT_COMMANDS: readonly WsContractCommand[] = [
   'stats.vault.shares',
   'stats.vault.storage',
   'stats.vault.sync',
+  'stats.vault.sync.runs',
   'stats.vault.trends',
   'storage.apiKey.add',
   'storage.apiKey.get',

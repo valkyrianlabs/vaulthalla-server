@@ -882,7 +882,7 @@ Runs are kept for `sync.event_audit_retention_days` (30 days), and at most `sync
 | `--until` |  | `time` |  | Started before this time, written the same way. |
 | `--limit` |  | `n` | `100` | How many runs (1..500). |
 | `--before` |  | `id` |  | Only runs older than the one with this ID, for the next page. |
-| `--json` |  | `flag` |  | Print the result as JSON (the ws shapes). |
+| `--json` | `-j` | `flag` |  | Print the result as JSON (the ws shapes). |
 
 ### `vh vault sync dry-run`
 
