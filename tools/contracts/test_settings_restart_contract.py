@@ -16,8 +16,7 @@ SCHEMA_TS = ROOT / "web" / "src" / "features" / "settings" / "schema.ts"
 
 # In Config.cpp's list, and in config.yaml only: the console has no field for them. One it gets has to leave this list.
 NOT_SHOWN = {
-    "lockbox.", "auditing.trail.syslog", "auditing.trail.syslog_facility", "preview.media.integrity", "preview.media.remote",
-    "preview.derive.failure_ttl_hours", "preview.derive.max_concurrency",
+    "lockbox.", "auditing.trail.syslog", "auditing.trail.syslog_facility",
 }
 
 
