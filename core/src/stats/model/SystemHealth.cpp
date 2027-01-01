@@ -210,23 +210,27 @@ std::vector<SystemHealthConcern> systemHealthConcerns(const SystemHealth& health
                              .reason = health.deps.mountState.empty() ? std::nullopt : std::optional(health.deps.mountState)}}});
 
     // One finding for all vaults with the problem, each vault with its own reason.
-    const auto vaults = [&raise](const char* code, const char* rule, const char* label, const auto& list, const std::string& problem,
+    const auto named = [&health](const auto& v) {
+        const auto it = health.vaultNames.find(v.vaultId);
+        return it == health.vaultNames.end() ? v.vaultName : it->second;
+    };
+    const auto vaults = [&raise, &named](const char* code, const char* rule, const char* label, const auto& list, const std::string& problem,
                                  const auto& subjectOf) {
         if (list.empty()) return;
         std::vector<std::string> names;
         std::vector<Subject> subjects;
         for (const auto& v : list) {
-            names.push_back(vaultLabel(v.vaultId, v.vaultName));
+            names.push_back(vaultLabel(v.vaultId, named(v)));
             subjects.push_back(subjectOf(v));
         }
         raise(code, false, problem + ": " + listedHealth(names) + ".",
               {.evidence = {health::anyOf(rule, label, list.size())}, .subjects = std::move(subjects)});
     };
     const auto text = [](const std::string& value) { return value.empty() ? std::nullopt : std::optional<std::string>(value); };
-    const auto detailed = [&text](const auto& v) { return health::vaultSubject(v.vaultId, std::nullopt, text(v.detail), v.vaultName); };
-    const auto reasoned = [&text](const auto& v) { return health::vaultSubject(v.vaultId, text(v.reason), text(v.detail), v.vaultName); };
-    const auto remote = [&text](const VaultRemoteAccessHealth& v) {
-        auto subject = health::vaultSubject(v.vaultId, v.paused ? "paused" : "access", text(v.reason), v.vaultName);
+    const auto detailed = [&text, &named](const auto& v) { return health::vaultSubject(v.vaultId, std::nullopt, text(v.detail), named(v)); };
+    const auto reasoned = [&text, &named](const auto& v) { return health::vaultSubject(v.vaultId, text(v.reason), text(v.detail), named(v)); };
+    const auto remote = [&text, &named](const VaultRemoteAccessHealth& v) {
+        auto subject = health::vaultSubject(v.vaultId, v.paused ? "paused" : "access", text(v.reason), named(v));
         if (!v.remote.empty()) subject.detail = "remote " + v.remote + (v.reason.empty() ? std::string{} : ": " + v.reason);
         if (v.since > 0) subject.at = static_cast<std::uint64_t>(v.since);
         return subject;
@@ -460,8 +464,13 @@ SystemHealth SystemHealth::snapshot() {
             log::Registry::vaulthalla()->warn("[SystemHealth] account recovery key check failed: {}", e.what());
         }
         try {
+            out.vaultNames = db::query::vault::Vault::names();
+        } catch (const std::exception& e) {
+            log::Registry::vaulthalla()->warn("[SystemHealth] the vaults' names couldn't be read: {}", e.what());
+        }
+        try {
             const auto issues = ops::cloud_storage::health();
-            const auto names = issues.empty() ? std::map<std::uint32_t, std::string>{} : db::query::vault::Vault::names();
+            const auto& names = out.vaultNames;
             for (const auto& issue : issues) {
                 const auto name = issue.vault_id ? names.find(*issue.vault_id) : names.end();
                 out.cloudStorage.push_back({.code = issue.code, .severity = issue.severity, .vault_id = issue.vault_id,

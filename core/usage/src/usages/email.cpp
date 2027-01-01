@@ -16,14 +16,15 @@ std::shared_ptr<CommandUsage> providerResendSet(const std::weak_ptr<CommandUsage
     const auto cmd = baseUsage(parent);
     cmd->aliases = {"set"};
     cmd->effect = CommandEffect::Write;
-    cmd->description = "Set the encrypted Resend API key using a hidden prompt.";
+    cmd->description = "Store the Resend API key, encrypted. It is typed without an echo, or read from standard input.";
     cmd->optional_flags = {
         Flag::Alias("api_key", "Prompt for the Resend API key", "api-key"),
-        Flag::Alias("yes", "Replace an already stored key without asking", "yes")
+        Flag::Alias("yes", "Replace an already stored key without asking; the new one is still asked for", "yes")
     };
     cmd->examples = {
         {"vh email provider resend set", "Prompt for and store the Resend API key."},
-        {"vh email provider resend set --api-key", "Explicitly prompt for and store the Resend API key."}
+        {"vh email provider resend set --api-key", "Explicitly prompt for and store the Resend API key."},
+        {"vh email provider resend set --yes < resend.key", "Store the key that is the first line of a file, without a question."}
     };
     return cmd;
 }
@@ -45,15 +46,15 @@ std::shared_ptr<CommandUsage> providerSesSet(const std::weak_ptr<CommandUsage>& 
     cmd->aliases = {"set"};
     cmd->effect = CommandEffect::Write;
     cmd->description = "Set how SES email signs in to AWS: IAM Roles Anywhere (recommended; vh aws setup --email prints the "
-                       "AWS side) or an encrypted access key. Asks for what the options leave out; access keys are only "
-                       "ever read from hidden prompts.";
+                       "AWS side) or an encrypted access key. Asks for what the options leave out; access keys are typed "
+                       "without an echo, or read from standard input with --access --secret, a line each.";
     cmd->optional = aku::rolesAnywhereOptions();
     cmd->optional.push_back(Optional::Same("region", "AWS region SES sends from"));
     cmd->optional_flags = {
         aku::managedCertificatesFlag(),
-        Flag::Alias("access", "Prompt only for the SES access key ID", "access"),
-        Flag::Alias("secret", "Prompt only for the SES secret access key", "secret"),
-        Flag::Alias("yes", "Replace already stored credentials without asking", "yes")
+        Flag::Alias("access", "Ask for the SES access key ID; without --secret only for that", "access"),
+        Flag::Alias("secret", "Ask for the SES secret access key; without --access only for that", "secret"),
+        Flag::Alias("yes", "Replace already stored credentials without asking; the new ones are still asked for", "yes")
     };
     cmd->examples = {
         {"vh email provider ses set --setup-code <code> --region us-east-1",

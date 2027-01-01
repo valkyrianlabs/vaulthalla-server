@@ -153,7 +153,8 @@ std::vector<Event::Run> Event::runs(const unsigned int vaultId, const RunsWanted
                                         "       EXTRACT(EPOCH FROM heartbeat_at::timestamptz)::bigint, "
                                         "       num_ops_total, num_failed_ops, num_conflicts, bytes_up, bytes_down, "
                                         "       NULLIF(error_code, ''), NULLIF(error_message, ''), NULLIF(stall_reason, ''), "
-                                        "       (SELECT r.name FROM vault_remote r WHERE r.id = sync_event.remote_id) "
+                                        "       (SELECT r.name FROM vault_remote r WHERE r.id = sync_event.remote_id), "
+                                        "       COALESCE(bucket, (SELECT r.bucket FROM vault_remote r WHERE r.id = sync_event.remote_id)) "
                                         "FROM sync_event WHERE vault_id = $1 "
                                         "  AND ($2::bigint IS NULL OR timestamp_begin::timestamptz >= to_timestamp($2::bigint)) "
                                         "  AND ($3::bigint IS NULL OR timestamp_begin::timestamptz < to_timestamp($3::bigint)) "
@@ -171,7 +172,8 @@ std::vector<Event::Run> Event::runs(const unsigned int vaultId, const RunsWanted
                            .error_code = row[14].as<std::optional<std::string>>(),
                            .error_message = row[15].as<std::optional<std::string>>(),
                            .stall_reason = row[16].as<std::optional<std::string>>(),
-                           .remote_name = row[17].as<std::optional<std::string>>()});
+                           .remote_name = row[17].as<std::optional<std::string>>(),
+                           .bucket = row[18].as<std::optional<std::string>>()});
         return out;
     });
 }

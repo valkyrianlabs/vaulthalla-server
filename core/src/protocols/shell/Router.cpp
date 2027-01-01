@@ -186,7 +186,8 @@ std::string Router::canonicalFor(const std::string& nameOrAlias) const {
 }
 
 CommandResult Router::executeLine(const std::string& line, const std::shared_ptr<User>& user, SocketIO* io,
-                                  std::optional<TransferPeer> transfer, std::optional<std::string> input) const {
+                                  std::optional<TransferPeer> transfer, std::optional<std::string> input,
+                                  const SecretSource secrets) const {
     log::Registry::shell()->debug("[Router] Executing line: '{}'", redactLineForLog(line));
 
     auto call = parseTokens(tokenize(line));
@@ -195,6 +196,7 @@ CommandResult Router::executeLine(const std::string& line, const std::shared_ptr
     call.io = io;
     call.transfer = std::move(transfer);
     call.input = std::move(input);
+    call.secrets = secrets;
 
     if (call.name.empty()) return invalid("No command provided.");
 

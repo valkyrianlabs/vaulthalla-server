@@ -58,7 +58,7 @@ in the [audit trail](/admin/audit-trail) (`health.finding.acknowledge`, `.silenc
 - **The numbers that raised it**, with the limit they passed and the time they cover, such as "Failed filesystem operations:
   5.3% in the last hour (reported above 2%)".
 - **What it is about:** which vaults, worker pools, services, errors or backlogs, and what each one has to say. Files are
-  counted, never named.
+  counted, never named. Two owners can have a vault of the same name: such a vault is told with its owner, as `photos (bob's)`.
 - **Since when** it is open, and how often it began within the last 7 days if more than once.
 - **What to try**, and commands to look closer. They only read. Run them on the server; Vaulthalla never runs one by itself.
 

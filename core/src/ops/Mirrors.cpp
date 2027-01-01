@@ -321,6 +321,7 @@ db::query::mirror::AcceptVaults setAcceptAll(const Actor& actor, const std::stri
     const auto peer = peers::resolveRef(peerRef);
     if (peer.revoked()) throw Conflict("that server is unlinked: link it again first");
     const auto before = Q::acceptVaults(peer.id);
+    if (before.enabled == enabled) return before;
     Q::setAcceptVaults(peer.id, enabled, actor->id);
     vh::audit::record({.action = "mirror.accept_all.set", .actor_id = actor->id, .actor = actor->name(),
                    .details = {{"peer", peer.id}, {"node_id", peer.node_id}, {"enabled", enabled},
@@ -342,6 +343,7 @@ db::query::mirror::AcceptVaults setKeepRemoved(const Actor& actor, const std::st
     const auto peer = peers::resolveRef(peerRef);
     if (peer.revoked()) throw Conflict("that server is unlinked: link it again first");
     const auto before = Q::keepVaults(peer.id);
+    if (before.enabled == enabled) return before;
     Q::setKeepVaults(peer.id, enabled, actor->id);
     vh::audit::record({.action = "mirror.keep_removed.set", .actor_id = actor->id, .actor = actor->name(),
                    .details = {{"peer", peer.id}, {"node_id", peer.node_id}, {"enabled", enabled},
@@ -400,8 +402,12 @@ db::query::mirror::AcceptVaults setMirrorAll(const Actor& actor, const std::stri
     const auto peer = peers::resolveRef(peerRef);
     if (peer.revoked()) throw Refused("peer_not_linked", "server '" + peer.name + "' is unlinked: link it again first");
     const auto before = Q::mirrorVaults(peer.id);
+    if (before.enabled == enabled) {
+        if (enabled) vh::mirror::start::Service::instance()->wake();   // what isn't offered yet is, at once
+        return before;
+    }
     // Every vault's keys go to that server from now on: the keys step-up, bound to the server (none to turn it off).
-    if (enabled && !before.enabled)
+    if (enabled)
         auth::stepup::require(auth::stepup::Family::Keys, "mirror.mirror_all:" + std::to_string(peer.id));
     Q::setMirrorVaults(peer.id, enabled, actor->id);
     vh::audit::record({.action = "mirror.mirror_all.set", .actor_id = actor->id, .actor = actor->name(),

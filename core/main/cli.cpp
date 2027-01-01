@@ -180,15 +180,10 @@ static bool is_help_request(const std::vector<std::string>& argv_norm) {
     return has_flag(argv_norm, "--help") || has_flag(argv_norm, "--h") || has_flag(argv_norm, "-h") || has_flag(argv_norm, "?");
 }
 
-static bool is_interactive_allowed(const std::vector<std::string>& argv_norm) {
-    // Hard opt-out via env or flags
-    if (const char* env = std::getenv("VAULTHALLA_NONINTERACTIVE")) {
-        if (std::string_view(env) == "1" || std::string_view(env) == "true") return false;
-    }
-    if (has_flag(argv_norm, "--non-interactive") || has_flag(argv_norm, "--yes"))
-        return false;
-    // Avoid interactivity if stdin isn't a TTY
-    return ::isatty(STDIN_FILENO) == 1;
+static vh::protocols::shell::client_input::Questions questions_allowed(const std::vector<std::string>& argv_norm) {
+    const char* env = std::getenv("VAULTHALLA_NONINTERACTIVE");
+    const bool off = env && (std::string_view(env) == "1" || std::string_view(env) == "true");
+    return vh::protocols::shell::client_input::questions(argv_norm, ::isatty(STDIN_FILENO) == 1, off);
 }
 
 // `vh vault keys import --file <path|->`: the caller's file, read here with the caller's own access (the daemon never
@@ -238,6 +233,7 @@ static std::string read_line_from_stdin() {
     return line;
 }
 
+// Without an echo at a terminal; else the next line of what is piped in.
 static std::string read_secret_line_from_stdin() {
     termios oldTerm{};
     const bool haveTerm = ::tcgetattr(STDIN_FILENO, &oldTerm) == 0;
@@ -254,6 +250,8 @@ static std::string read_secret_line_from_stdin() {
     if (haveTerm) {
         (void)::tcsetattr(STDIN_FILENO, TCSAFLUSH, &oldTerm);
         fmt::print("\n");
+    } else if (line.ends_with('\r')) {
+        line.pop_back();
     }
 
     return line;
@@ -1085,7 +1083,8 @@ int main(const int argc, char** argv) {
     }
 
     // Prepare request
-    const bool interactive = is_interactive_allowed(argv_norm);
+    const auto questions = questions_allowed(argv_norm);
+    const bool interactive = questions.interactive;
 
     nlohmann::json j;
     j["cmd"]  = argv_norm.front();
@@ -1098,6 +1097,7 @@ int main(const int argc, char** argv) {
     j["argv"] = argv_norm;
     j["line"] = line;
     j["interactive"] = interactive;
+    j["secret_input"] = questions.secrets;
     if (plan.kind != tx::LocalPlan::Kind::None) {
         j["interactive"] = false;
         j["transfer"] = {{"v", tx::kVersion}};
@@ -1183,14 +1183,15 @@ int main(const int argc, char** argv) {
             const auto defval = frame.value("default", std::string{});
 
             // If we somehow got a prompt in non-interactive mode, bail cleanly
-            if (!interactive) {
+            const bool secret = style == "secret" && questions.secrets != ci::Questions::kNoSecrets;
+            if (!interactive && !secret) {
                 fmt::print(stderr, "{}", "Interactive input requested but disabled. Re-run with --yes/flags.\n");
                 ::close(s);
                 return 1;
             }
 
             // Print the prompt exactly as sent
-            if (!text.empty()) {
+            if (!text.empty() && !(secret && questions.secrets == ci::Questions::kPiped)) {
                 // Don't double-append newline if server already included it
                 if (text.back() == '\n')
                     fmt::print("{}", text);
@@ -1200,7 +1201,7 @@ int main(const int argc, char** argv) {
             }
 
             // Read one line from user
-            std::string value = style == "secret"
+            std::string value = secret
                 ? read_secret_line_from_stdin()
                 : read_line_from_stdin();
             if (value.empty()) value = defval; // honor default on empty submit
@@ -1212,6 +1213,10 @@ int main(const int argc, char** argv) {
                 {"value", value}
             };
             (void)send_json_frame(s, reply);
+            if (secret) {
+                std::ranges::fill(value, '\0');
+                std::ranges::fill(reply["value"].get_ref<std::string&>(), '\0');
+            }
             continue;
         }
 

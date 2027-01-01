@@ -115,6 +115,7 @@ void require(const Actor& actor, const uint32_t userId, const bool required, con
     // An account's MFA requirement is identity administration (design 10: auth.mfa.admin.require, identity.admin).
     vh::auth::stepup::require(vh::auth::stepup::Family::IdentityAdmin);
     const auto before = authmfa::userState(target->id);
+    if ((before && before->required) == required) return;
     authmfa::setRequired(target->id, required);
     vh::audit::record({.action = "auth.mfa.admin.require", .actor_id = actor->id, .actor = actor->name(),
                        .details = {{"target_id", target->id}, {"required", required},

@@ -147,7 +147,7 @@ static std::shared_ptr<CommandUsage> set_super_admin_password(const std::weak_pt
     cmd->aliases = {"set-super-admin-password", "super-admin-password"};
     cmd->effect = CommandEffect::Write;
     cmd->description = "Change the web console password of the built-in super-admin account ('admin'). Asks for the new "
-                       "password. Only the Linux user bound as the Vaulthalla super admin (see 'vh setup assign-admin') may "
+                       "password, or reads it from standard input. Only the Linux user bound as the Vaulthalla super admin (see 'vh setup assign-admin') may "
                        "run it; do not use sudo. Ends the account's web sessions and removes the initial password file "
                        "(/var/lib/vaulthalla/super_admin_initial_password) if it is still there. Keeping the generated "
                        "initial password instead is fine: delete that file.";

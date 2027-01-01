@@ -30,7 +30,11 @@ struct Seen {
     std::size_t asked{0};
 };
 
-inline Seen run(const std::function<CommandResult(const CommandCall&)>& command, CommandCall call, const std::vector<std::string>& answers) {
+// At a terminal, there with questions off (`--yes`), or without one: the client then reads secrets from its standard input.
+enum class At { Terminal, TerminalWithoutQuestions, Pipe };
+
+inline Seen run(const std::function<CommandResult(const CommandCall&)>& command, CommandCall call, const std::vector<std::string>& answers,
+                const At at = At::Terminal) {
     int fds[2];
     if (::socketpair(AF_UNIX, SOCK_STREAM, 0, fds) != 0) throw std::runtime_error("socketpair");
     for (const int fd : fds) {
@@ -53,7 +57,8 @@ inline Seen run(const std::function<CommandResult(const CommandCall&)>& command,
         ::shutdown(fd, SHUT_RDWR);
     });
     protocols::shell::SocketIO io(fds[0]);
-    call.io = &io;
+    if (at == At::Terminal) call.io = &io;
+    call.secrets = {.io = &io, .piped = at == At::Pipe};
     try {
         seen.result = command(call);
     } catch (const std::runtime_error&) {}

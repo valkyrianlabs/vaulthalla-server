@@ -71,6 +71,8 @@ nothing.
   `https://name:password@host` is left out as well.
 - A refused change has the outcome `denied` or `failure` and names the settings, not the values. A change that waits for a confirmation or
   a [step-up](/admin/mfa) isn't refused yet: the step-up has an event of its own.
+- Setting something to what it is already records nothing: `vh s3-gateway enable` while the gateway is on starts it again and leaves no event.
+- A change that is saved and can't take effect, such as a device port that another program holds, has a second event with the outcome `failure`.
 - `config.yaml` edited by hand is not recorded, except for `trash`, which the server reads again while it runs.
 
 ### Vault Settings

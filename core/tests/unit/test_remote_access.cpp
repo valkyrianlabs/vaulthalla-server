@@ -14,6 +14,7 @@
 #include "../helpers/versioned_bucket.hpp"
 #include "../helpers/remote_of.hpp"
 
+#include "audit/Trail.hpp"
 #include "db/Transactions.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/sync/Event.hpp"
@@ -243,6 +244,12 @@ TEST_F(RemoteAccessTest, RemoteAccessOperatorSetterAndRotationWaits) {
     EXPECT_EQ(setCode, 0) << setOut;
     EXPECT_NE(setOut.find("read-only"), std::string::npos) << setOut;
     EXPECT_EQ(rac::state(remoteOf(v.id())).set_by, std::optional<std::string>("user:" + superUser->name()));
+    EXPECT_EQ(test::parity::cli(*router, "vault remote access " + id + " --set read-only --reason maintenance", superUser).first, 0);
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(db::Transactions::exec("events", [&](pqxx::work& txn) {
+                  return txn.exec("SELECT count(*) FROM audit_event WHERE action = 'vault.remote.access' AND vault_id = $1",
+                                  pqxx::params{v.id()}).one_field_ref().as<int>();
+              }), 1) << "the same again is no change";
     EXPECT_NE(test::parity::cli(*router, "vault remote access " + id + " --set sideways", superUser).first, 0);
     EXPECT_NE(test::parity::cli(*router, "vault remote access " + id, superUser).first, 0);
 

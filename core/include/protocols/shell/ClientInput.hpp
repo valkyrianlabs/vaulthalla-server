@@ -36,6 +36,22 @@ struct Plan {
     std::vector<std::pair<std::string, std::string>> bundle{};
 };
 
+// What the client may ask its person, sent with the request as "interactive" and "secret_input". `--yes` answers confirmations
+// only: a secret is still typed at a terminal. Without a terminal a secret is a line of standard input, and nothing else is asked.
+struct Questions {
+    bool interactive = false;
+    std::string_view secrets = kNoSecrets;
+
+    static constexpr std::string_view kNoSecrets = "none", kTyped = "terminal", kPiped = "stdin";
+};
+
+[[nodiscard]] inline Questions questions(const std::vector<std::string>& argv, const bool terminal, const bool switchedOff) {
+    const auto has = [&](const std::string_view flag) { return std::ranges::find(argv, flag) != argv.end(); };
+    if (!terminal) return {.interactive = false, .secrets = Questions::kPiped};
+    if (switchedOff || has("--non-interactive")) return {};
+    return {.interactive = !has("--yes"), .secrets = Questions::kTyped};
+}
+
 namespace detail {
 inline std::string lower(std::string_view s) {
     std::string out(s);

@@ -6,6 +6,7 @@ core/include/protocols/shell/Transfer.hpp, and checks what only the client can g
 complete and atomically (and an existing one survives a failed download), stdout is binary-safe, out-of-order or
 short or oversized transfers are refused with the right exit status, standard input is spooled so its size is
 announced, a refusal in the middle of an upload is reported, and nothing local is sent to the daemon but the line.
+And how it answers a question for a secret: at a terminal without an echo, else from standard input, also with --yes.
 
   python3 core/tests/cli/test_fs_client.py <path to vaulthalla-cli>      (meson test `cli_fs_client`)
 """
@@ -14,12 +15,15 @@ from __future__ import annotations
 import base64
 import json
 import os
+import pty
 import socket
 import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -304,6 +308,75 @@ class FsClient(unittest.TestCase):
         big.write_bytes(b" " * (512 * 1024 + 1))
         r = run_vh(["vault", "keys", "import", "12", "--file", str(big)], nobody)
         self.assertEqual(r.returncode, 66, r.stderr)
+
+
+@unittest.skipUnless(VH and os.access(VH, os.X_OK), "pass the vaulthalla-cli binary (argv[1] or VH_CLI)")
+class SecretQuestions(unittest.TestCase):
+    ARGS = ["email", "provider", "resend", "set", "--yes"]
+
+    def setUp(self) -> None:
+        self.tmp = Path(tempfile.mkdtemp(prefix="vhsec-", dir="/tmp"))
+        self.answers: list = []
+
+    def tearDown(self) -> None:
+        for p in self.tmp.iterdir():
+            p.unlink()
+        self.tmp.rmdir()
+
+    def daemon(self, *styles: str, asked=lambda: None) -> FakeDaemon:
+        def script(d, conn, req):
+            for i, style in enumerate(styles):
+                send(conn, {"type": "prompt", "id": str(i), "style": style, "text": "Resend API key:"})
+                asked()
+                answer = recv(conn)
+                if answer is None:
+                    return
+                self.answers.append(answer["value"])
+            send(conn, {"type": "result", "ok": True, "exit_code": 0})
+        return FakeDaemon(self.tmp, script)
+
+    def test_without_a_terminal_each_secret_is_a_line_of_standard_input(self) -> None:
+        d = self.daemon("secret", "secret")
+        r = run_vh(self.ARGS, d.path, stdin=b"hunter2-first\r\nhunter2-second\n")
+        d.join()
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.answers, ["hunter2-first", "hunter2-second"])
+        self.assertEqual((d.request["interactive"], d.request["secret_input"]), (False, "stdin"))
+        self.assertNotIn(b"hunter2", r.stdout + r.stderr)
+
+    def test_at_a_terminal_yes_still_asks_for_the_secret_without_an_echo(self) -> None:
+        keyboard, terminal = pty.openpty()
+
+        def person_types() -> None:  # once the echo is off: what was typed before is thrown away
+            give_up = time.monotonic() + 20
+            while termios.tcgetattr(terminal)[3] & termios.ECHO:
+                if time.monotonic() > give_up:
+                    raise AssertionError("the echo stayed on")
+                time.sleep(0.005)
+            os.write(keyboard, b"hunter2\n")
+
+        d = self.daemon("secret", asked=person_types)
+        try:
+            env = dict(os.environ, VAULTHALLA_CLI_SOCKET=d.path, VAULTHALLA_CLI_TIMEOUT="5")
+            env.pop("VAULTHALLA_NONINTERACTIVE", None)
+            r = subprocess.run([VH, *self.ARGS], stdin=terminal, capture_output=True, env=env, timeout=60)
+        finally:
+            os.close(keyboard)
+            os.close(terminal)
+        d.join()
+        self.assertIsNone(d.error)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertEqual(self.answers, ["hunter2"])
+        self.assertEqual((d.request["interactive"], d.request["secret_input"]), (False, "terminal"))
+        self.assertIn(b"Resend API key:", r.stdout)
+        self.assertNotIn(b"hunter2", r.stdout + r.stderr)
+
+    def test_nothing_else_is_answered_from_standard_input(self) -> None:
+        d = self.daemon("")
+        r = run_vh(self.ARGS, d.path, stdin=b"yes\n")
+        d.join()
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(self.answers, [])
 
 
 if __name__ == "__main__":

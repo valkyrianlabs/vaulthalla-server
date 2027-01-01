@@ -29,6 +29,7 @@ struct StalledOperation {
     std::string vaultName;
     std::uint64_t bytesExpected = 0, bytesReceived = 0;   // of an upload
     std::optional<std::uint64_t> startedAt;
+    std::uint32_t vaultId = 0;       // 0: none
 };
 
 struct OperationStats {

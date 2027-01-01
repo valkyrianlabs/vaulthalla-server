@@ -50,6 +50,43 @@ TEST(HealthWording, BucketFindingsNameTheVaults) {
     EXPECT_TRUE(only(joined, {"photos", "music"}).starts_with("Another server joined vaults \"photos\" and \"music\"."));
 }
 
+// A vault came with a name of its own; where another one has it too, the finding says whose it is.
+TEST(HealthWording, AVaultWhoseNameIsSomebodyElsesTooIsToldWithItsOwner) {
+    const sm::VaultNames names{{4, "photos (ann's)"}, {7, "photos (bob's)"}};
+    sm::DashboardCardSummary failing;
+    sm::addSyncFailingFinding(failing, {{.vault_id = 7, .error = "boom", .vault_name = "photos"}}, names);
+    EXPECT_NE(only(failing, {"photos (bob's)"}).find("\"photos (bob's)\""), std::string::npos);
+    sm::DashboardCardSummary stalling;
+    sm::addSyncStallingFinding(stalling, {{.vault_id = 4, .vault_name = "photos", .reason = "request limit"}}, names);
+    EXPECT_NE(only(stalling, {"photos (ann's)"}).find("\"photos (ann's)\""), std::string::npos);
+
+    sm::OperationStats operations;
+    operations.stalledOperations = 1;
+    auto& move = operations.stalledNow.emplace_back();
+    move.source = "operation";
+    move.id = "9";
+    move.operation = "move";
+    move.vaultName = "photos";
+    move.vaultId = 7;
+    sm::DashboardCardSummary stuck;
+    sm::addOperationFindings(stuck, operations, names);
+    ASSERT_EQ(stuck.errors.size(), 1u);
+    EXPECT_EQ(stuck.errors.front().why.subjects.at(0).detail, "in vault \"photos (bob's)\"");
+
+    sm::SystemHealth health;
+    health.vaultNames = names;
+    auto& paused = health.vaultsRemoteUnavailable.emplace_back();
+    paused.vaultId = 7;
+    paused.vaultName = "photos";
+    paused.paused = true;
+    std::string subject, message;
+    for (const auto& c : sm::systemHealthConcerns(health))
+        for (const auto& s : c.why.subjects)
+            if (s.kind == "vault") subject = s.name.value_or("-"), message = c.message;
+    EXPECT_EQ(subject, "photos (bob's)");
+    EXPECT_NE(message.find("photos (bob's)"), std::string::npos) << message;
+}
+
 TEST(HealthWording, AManagedStorageProblemNamesItsVault) {
     sm::SystemHealth health;
     health.cloudStorage.push_back({.code = "ended", .severity = "warning", .vault_id = 4, .detail = "Its storage ended.", .vault_name = "photos"});

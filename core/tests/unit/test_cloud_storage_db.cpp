@@ -1199,7 +1199,22 @@ TEST_F(CloudStorageTest, SurfacesAuthorizeAndAgentsOnlyRead) {
     EXPECT_EQ(code([&] { return cs::setNewVaultsDefault(superUser, false, cs::Channel::Agent); }), "denied");
     EXPECT_EQ(code([&] { return cs::billingHandoff(superUser, "portal", std::nullopt, cs::Channel::Agent); }), "denied");
     EXPECT_EQ(code([&] { return cs::status(superUser); }), "ok");
+    const auto events = [] {
+        EXPECT_TRUE(audit::Trail::instance()->flushNow());
+        return db::Transactions::exec("events", [](pqxx::work& txn) {
+            return txn.exec("SELECT count(*) FROM audit_event WHERE action = 'cloud.storage.new_vaults'").one_field_ref().as<int>();
+        });
+    };
+    EXPECT_TRUE(cs::setNewVaultsDefault(superUser, true, cs::Channel::Cli).new_vaults);
+    const auto consent = DB::account()->new_vaults_consent->at;
+    auto before = events();
+    EXPECT_EQ(cs::setNewVaultsDefault(superUser, true, cs::Channel::Cli).state, "on");
+    EXPECT_EQ(DB::account()->new_vaults_consent->at, consent);
+    EXPECT_EQ(events(), before) << "on already";
     EXPECT_FALSE(cs::setNewVaultsDefault(superUser, false, cs::Channel::Cli).new_vaults);
+    EXPECT_EQ(events(), ++before);
+    EXPECT_FALSE(cs::setNewVaultsDefault(superUser, false, cs::Channel::Cli).new_vaults);
+    EXPECT_EQ(events(), before) << "off already";
     const auto h = cs::billingHandoff(superUser, "portal", std::nullopt, cs::Channel::Cli);
     EXPECT_TRUE(h.url.starts_with("https://"));
     const auto j = cs::toJson(cs::status(superUser));

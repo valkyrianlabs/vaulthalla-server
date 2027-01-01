@@ -140,7 +140,8 @@ sudo vh setup caddy [--listen <address>] [--trust] [--hosts-entry] [--dry-run] [
 ::usage[vh setup set-super-admin-password]
 
 Changes the web console password of the built-in `admin` account. Only the local user bound as the super admin may run
-it, without `sudo`; it ends the account's web sessions and removes the generated initial password file.
+it, without `sudo`; it ends the account's web sessions and removes the generated initial password file. The new password is
+typed twice, without an echo. Without a terminal it is read once from [standard input](/cli#secrets).
 
 ### `vh setup guide`
 
