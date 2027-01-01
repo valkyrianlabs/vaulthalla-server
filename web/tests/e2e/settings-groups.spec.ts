@@ -29,7 +29,12 @@ const initial = {
     multipart: { min_part_size_bytes: 5_000_000, abort_after_days: 7 },
     synthetic_local_request_cost_usd: { list: '0', head: '0', get: '0', put: '0', delete: '0', copy: '0', downloaded_gb: '0', uploaded_gb: '0' },
   },
-  preview: { max_render_pixels: 50_000_000 },
+  preview: {
+    max_render_pixels: 50_000_000,
+    media: { transcode: 'on_demand', hwaccel: 'auto', integrity: 'optimistic', remote: 'hydrate' },
+    text: { max_edit_bytes: 2_097_152 },
+    derive: { max_concurrency: 2, max_queue: 64, max_ram_bytes: 4_294_967_296, max_output_bytes: 2_147_483_648, max_cpu_seconds: 3600, wall_timeout_seconds: 7200, failure_ttl_hours: 24 },
+  },
   caching: { max_size_bytes: 10_000_000_000, thumbnails: { formats: ['jpg', 'png', 'pdf'], sizes: [128, 256], expiry_days: 30 } },
   auth: {
     access_token_expiry_minutes: 60, refresh_token_expiry_days: 7,
@@ -110,6 +115,16 @@ test('the limit for previews stands under Storage by its name', async ({ page })
   await expect(field).toHaveValue(/^50[.,\s]?000[.,\s]?000$/)
   await field.scrollIntoViewIfNeeded()
   await shot(page, '7-previews')
+
+  // What is nested under it has names, too, and says when it waits for a restart.
+  const previews = page.locator('#preview')
+  await expect(previews.getByLabel('Convert what a browser can’t play')).toBeVisible()
+  await expect(previews.getByLabel('Largest text file to save')).toBeVisible()
+  await previews.getByLabel('Files that are only in the cloud').selectOption('ranged')
+  await expect(bar(page)).toContainText('1 needs a restart')
+  for (const more of await previews.getByRole('button', { name: /^Advanced/ }).all()) await more.click()
+  await expect(previews.getByLabel('Conversions at once')).toHaveValue('2')
+  await shot(page, '8-previews-advanced')
 })
 
 test('links to the one long page still land', async ({ page }) => {

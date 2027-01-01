@@ -324,12 +324,12 @@ const MovingFile = ({ file, skew, now }: { file: SyncFile; skew: number; now: nu
   const amount = fetching ? (file.bytes_fetched ?? 0) : file.bytes_done
   return (
     <li className="py-2.5">
-      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 text-sm sm:grid-cols-[minmax(0,1.5fr)_minmax(5rem,1fr)_9.5rem_5.5rem]">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 text-sm lg:grid-cols-[minmax(0,1.5fr)_minmax(5rem,1fr)_9.5rem_5.5rem]">
         <span className="truncate text-fg" title={file.path}>
           {fileName(file.path)}
         </span>
         <Bar
-          className="order-last col-span-2 h-1 sm:order-none sm:col-span-1"
+          className="order-last col-span-2 h-1 lg:order-none lg:col-span-1"
           label={fileName(file.path)}
           text={wholePercent(percent)}
           parts={[{ percent, fill: 'accent' }]}
@@ -337,7 +337,7 @@ const MovingFile = ({ file, skew, now }: { file: SyncFile; skew: number; now: nu
         <span className="text-right text-xs text-fg-subtle tabular">
           {formatBytes(amount)} of {formatBytes(file.bytes)}
         </span>
-        <span className="hidden text-right text-xs text-fg-subtle tabular sm:block">
+        <span className="hidden text-right text-xs text-fg-subtle tabular lg:block">
           {file.bytes_per_second === null ? '' : `${formatBytes(file.bytes_per_second)}/s`}
         </span>
       </div>

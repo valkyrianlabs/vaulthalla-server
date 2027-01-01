@@ -431,10 +431,11 @@ const RecipientsPanel = ({ settings }: { settings: EmailSettings }) => {
         {rows.length === 0 ?
           <p className="text-fg-subtle text-sm">No recipients yet.</p>
         : <div className="rounded-control border-line overflow-x-auto border">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-line text-fg-subtle border-b text-left text-xs">
-                  <th className="h-9 px-3 font-medium">Address</th>
+            {/* On a phone an address has a line of its own, and its marks stand under it. */}
+            <table className="w-full text-sm max-sm:block">
+              <thead className="max-sm:block">
+                <tr className="border-line text-fg-subtle border-b text-left text-xs max-sm:grid max-sm:grid-cols-[1fr_1fr_1fr_3rem] max-sm:items-center">
+                  <th className="h-9 px-3 font-medium max-sm:hidden">Address</th>
                   {GROUPS.map(g => (
                     <th key={g.key} className="h-9 px-3 text-center font-medium" title={g.hint}>
                       {g.label}
@@ -443,12 +444,12 @@ const RecipientsPanel = ({ settings }: { settings: EmailSettings }) => {
                   <th className="w-10" aria-label="Actions" />
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="max-sm:block">
                 {rows.map(row => (
-                  <tr key={row.email} className="border-line/60 border-b last:border-0">
-                    <td className="text-fg h-10 px-3 break-all">{row.email}</td>
+                  <tr key={row.email} className="border-line/60 border-b last:border-0 max-sm:grid max-sm:grid-cols-[1fr_1fr_1fr_3rem] max-sm:items-center">
+                    <td className="text-fg h-10 px-3 break-all max-sm:col-span-full max-sm:h-auto max-sm:pt-2.5">{row.email}</td>
                     {GROUPS.map(g => (
-                      <td key={g.key} className="h-10 px-3 text-center">
+                      <td key={g.key} className="h-10 px-3 text-center max-sm:grid max-sm:place-items-center">
                         <Checkbox
                           aria-label={`${g.label} for ${row.email}`}
                           checked={row.groups[g.key]}

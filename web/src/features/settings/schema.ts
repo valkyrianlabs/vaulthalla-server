@@ -225,13 +225,147 @@ export const SECTIONS: SectionDef[] = [
     key: 'preview',
     label: 'Previews',
     description: 'How much work this server puts into the picture of a file.',
-    applies: 'Applies to the next preview.',
+    applies: 'Applies to the next preview, except where it says that the server has to restart.',
     fields: [
       {
         key: 'max_render_pixels',
         label: 'Largest picture to preview',
         hint: 'Width times height, of an image or a PDF page. A larger one has no preview and can still be downloaded. For a progressive JPEG it is half of this.',
         type: int('pixels', 1_000_000, 1_000_000_000),
+      },
+    ],
+    // `preview.derive.helper_dir` isn't here: the server takes it from config.yaml only.
+    groups: [
+      {
+        key: 'media',
+        label: 'Videos, music and large files',
+        fields: [
+          {
+            key: 'transcode',
+            label: 'Convert what a browser can’t play',
+            hint: 'Needs the package vaulthalla-preview-media on the server.',
+            type: {
+              kind: 'enum',
+              options: [
+                { value: 'on_demand', label: 'When somebody asks for it' },
+                { value: 'off', label: 'Never' },
+              ],
+            },
+          },
+          {
+            key: 'hwaccel',
+            advanced: true,
+            label: 'Convert videos with',
+            hint: 'Where the chosen graphics hardware can’t do it, the processor does.',
+            type: {
+              kind: 'enum',
+              options: [
+                { value: 'auto', label: 'Whatever works (recommended)' },
+                { value: 'software', label: 'The processor only' },
+                { value: 'vaapi', label: 'VAAPI' },
+                { value: 'qsv', label: 'Intel Quick Sync' },
+                { value: 'nvenc', label: 'NVIDIA NVENC' },
+              ],
+            },
+          },
+          {
+            key: 'remote',
+            label: 'Files that are only in the cloud',
+            hint: 'How a preview or a download reads a file this server holds no copy of. Parts that are read on their own can’t be checked against the file’s key. Lists of files never fetch anything for their small pictures.',
+            restart: true,
+            type: {
+              kind: 'enum',
+              options: [
+                { value: 'hydrate', label: 'Fetch the whole file once and keep it' },
+                { value: 'ranged', label: 'Fetch only the parts that are read' },
+                { value: 'off', label: 'Don’t fetch them: no preview, no download' },
+              ],
+            },
+          },
+          {
+            key: 'integrity',
+            advanced: true,
+            label: 'Check that a file is unchanged',
+            hint: 'Checking while it is sent starts at once, and cuts the file off if it was tampered with. Checking first makes large files start later.',
+            restart: true,
+            type: {
+              kind: 'enum',
+              options: [
+                { value: 'optimistic', label: 'While it is sent' },
+                { value: 'strict', label: 'Before the first byte is sent' },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        key: 'text',
+        label: 'Text files',
+        fields: [
+          {
+            key: 'max_edit_bytes',
+            label: 'Largest text file to save',
+            hint: 'In the text editor, from 1 KB to 268 MB. This console opens text files up to 2.1 MB, whatever is set here.',
+            type: { kind: 'bytes' },
+          },
+        ],
+      },
+      {
+        key: 'derive',
+        label: 'Conversions',
+        fields: [
+          {
+            key: 'max_concurrency',
+            advanced: true,
+            label: 'Conversions at once',
+            hint: 'Of videos, camera pictures and 3D models. Each takes processor time and memory of its own.',
+            restart: true,
+            type: int(undefined, 1, 64),
+          },
+          {
+            key: 'max_queue',
+            advanced: true,
+            label: 'Conversions that may wait',
+            hint: 'When this many wait, the next one is told that the server is busy.',
+            type: int(undefined, 1, 100_000),
+          },
+          {
+            key: 'max_ram_bytes',
+            advanced: true,
+            label: 'Memory for one conversion',
+            hint: 'At least 268 MB. One that needs more fails.',
+            type: { kind: 'bytes' },
+          },
+          {
+            key: 'max_output_bytes',
+            advanced: true,
+            label: 'Largest result of a conversion',
+            hint: 'For example a converted video or 3D model. At least 1.05 MB.',
+            type: { kind: 'bytes' },
+          },
+          {
+            key: 'max_cpu_seconds',
+            advanced: true,
+            label: 'Processor time for one conversion',
+            hint: 'One that uses more is stopped.',
+            type: int('seconds', 1, 86_400),
+          },
+          {
+            key: 'wall_timeout_seconds',
+            advanced: true,
+            label: 'Longest conversion',
+            hint: 'One that still runs after this time is stopped.',
+            type: int('seconds', 1, 86_400),
+          },
+          {
+            key: 'failure_ttl_hours',
+            advanced: true,
+            label: 'Try a failed conversion again after',
+            hint: 'A file that changed is tried again at once.',
+            restart: true,
+            type: int('hours', 0, 8760),
+          },
+        ],
       },
     ],
   },

@@ -177,7 +177,7 @@ const Lockboxes = () => {
       cell: row => {
         const opener = openerText(row as LockboxRow, deviceNames)
         return (
-          <div className="min-w-48 space-y-1 py-1">
+          <div className="space-y-1 py-1 sm:min-w-48">
             <Badge tone={STATE_TONE[row.state]} dot={row.state === 'sealed'}>
               {STATE_LABEL[row.state]}
             </Badge>

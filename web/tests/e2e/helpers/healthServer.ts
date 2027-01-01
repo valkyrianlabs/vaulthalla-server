@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test'
 import { DETAILS, EVENTS, RUN_EVENTS, TRASH } from './healthDetails'
-import { NOW, scriptWs, type Answer, type Frame } from './scriptedWs'
+import { NOW, scriptWs, type Answer, type Frame, type ScriptedRole } from './scriptedWs'
 
 // A scripted server for the Health pages: its cards, trends, findings, detail readings and events. health.spec.ts proves the
 // overview with it, health-pages.spec.ts the detail pages, the trend explorer and the header.
@@ -188,12 +188,15 @@ interface State {
   details: Record<string, Obj>
   // How long the answer to a command takes, in milliseconds.
   delay: Record<string, number>
+  // What it answers besides (or instead), by command, and what it says it can do besides: a console with every page in it.
+  also: Record<string, unknown>
+  capabilities: string[]
 }
 
-export const start = async (page: Page, role: string[], over: Partial<State> = {}, path = '/health') => {
-  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, young: false, stalled: 0, changes: [], omitted: [], vaults: [vault(4, 'Photos'), vault(5, 'Family tapes')], details: {}, delay: {}, ...over }
+export const start = async (page: Page, role: ScriptedRole, over: Partial<State> = {}, path = '/health') => {
+  const state: State = { findings: [], silences: [], sessions: 6, layout: {}, down: false, hold: false, trends: true, events: true, drilldown: false, young: false, stalled: 0, changes: [], omitted: [], vaults: [vault(4, 'Photos'), vault(5, 'Family tapes')], details: {}, delay: {}, also: {}, capabilities: [], ...over }
   const sockets: { push: (command: string, data: unknown) => void; close: () => void }[] = []
-  const manage = role.includes('admin.stats.manage')
+  const manage = role === 'all' || (Array.isArray(role) && role.includes('admin.stats.manage'))
 
   const health = () => {
     const n = (severity: string, unattended = false) => state.findings.filter(f => f.severity === severity && (!unattended || f.state === 'active')).length
@@ -210,9 +213,10 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
 
   const answer = (frame: Frame): Answer | undefined => {
     const p = frame.payload ?? {}
+    if (frame.command in state.also) return { data: state.also[frame.command] }
     switch (frame.command) {
       case 'meta.hello':
-        return { data: { server: { name: 'vaulthalla', version: '1.45.0' }, protocol: { version: 3, min: 1, max: 3 }, capabilities: ['health.findings', 'health.push', ...(state.events ? ['health.evidence'] : []), ...(state.drilldown ? ['health.drilldown'] : [])], commands: [], contract: { contract_version: 3, contract_hash: 'x', ws_hash: 'x', models_hash: 'x' } } }
+        return { data: { server: { name: 'vaulthalla', version: '1.45.0' }, protocol: { version: 3, min: 1, max: 3 }, capabilities: ['health.findings', 'health.push', ...(state.events ? ['health.evidence'] : []), ...(state.drilldown ? ['health.drilldown'] : []), ...state.capabilities], commands: [], contract: { contract_version: 3, contract_hash: 'x', ws_hash: 'x', models_hash: 'x' } } }
       case 'health.subscribe':
         return { data: { revision: 1 } }
       case 'health.unsubscribe':
@@ -273,7 +277,7 @@ export const start = async (page: Page, role: string[], over: Partial<State> = {
     const said = answer(frame)
     return said && state.delay[frame.command] ? { ...said, after: state.delay[frame.command] } : said
   }
-  const sent = await scriptWs(page, c => OWNED.test(c), inTime, {
+  const sent = await scriptWs(page, c => OWNED.test(c) || c in state.also, inTime, {
     superAdmin: role,
     down: () => state.down,
     onSocket: (push, close) => sockets.push({ push, close }),

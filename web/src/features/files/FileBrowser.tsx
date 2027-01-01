@@ -672,20 +672,20 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
         </div>
         {/* selection bar */}
         {selectedEntries.length > 0 ?
-          <div className="animate-pop-in data-leaving:animate-fade-out rounded-card border-accent-line bg-bg-raised absolute inset-x-0 top-0 z-20 flex min-h-full flex-wrap items-center gap-1 border px-3 text-sm shadow-[var(--shadow-pop)] max-md:py-1.5 md:gap-2">
+          <div className="animate-pop-in data-leaving:animate-fade-out rounded-card border-accent-line bg-bg-raised absolute inset-x-0 top-0 z-20 flex min-h-full flex-wrap items-center gap-1 border px-3 text-sm shadow-[var(--shadow-pop)] max-lg:py-1.5 lg:gap-2">
             <span className="text-fg tabular mr-1 font-medium whitespace-nowrap">
               <RollingText text={formatInt(selectedEntries.length)} /> selected
             </span>
             {/* On a phone: how many and the way out on the first line, what to do with them on the second. */}
-            <div className="flex flex-wrap items-center gap-1 max-md:order-last max-md:w-full max-md:justify-between md:gap-2">
+            <div className="flex flex-wrap items-center gap-1 max-lg:order-last max-lg:w-full max-lg:justify-between lg:gap-2">
             {source.caps.download ?
               <Button size="sm" variant="ghost" onClick={() => selectedEntries.forEach(download)}>
-                <DownloadIcon aria-hidden /> <span className="max-md:sr-only">Download</span>
+                <DownloadIcon aria-hidden /> <span className="max-lg:sr-only">Download</span>
               </Button>
             : null}
             {source.caps.share && onPack ?
               <Button size="sm" variant="ghost" onClick={() => onPack.start(selectedEntries)}>
-                <GiftIcon aria-hidden /> <span className="max-md:sr-only">{onPack.label}</span>
+                <GiftIcon aria-hidden /> <span className="max-lg:sr-only">{onPack.label}</span>
               </Button>
             : null}
             {serverMenu.length ?
@@ -694,7 +694,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                 entries={serverMenu}
                 trigger={
                   <Button size="sm" variant="ghost">
-                    <HardDriveIcon aria-hidden /> <span className="max-md:sr-only">{selectedEntries[0].store ? 'Store' : 'On server'}</span>
+                    <HardDriveIcon aria-hidden /> <span className="max-lg:sr-only">{selectedEntries[0].store ? 'Store' : 'On server'}</span>
                   </Button>
                 }
               />
@@ -706,23 +706,23 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                     size="sm"
                     variant="ghost"
                     onClick={() => setNaming({ mode: 'rename', entry: selectedEntries[0] })}>
-                    <PenIcon aria-hidden /> <span className="max-md:sr-only">Rename</span>
+                    <PenIcon aria-hidden /> <span className="max-lg:sr-only">Rename</span>
                   </Button>
                 : null}
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => setDestination({ mode: 'move', entries: selectedEntries })}>
-                  <ArrowsUpDownLeftRightIcon aria-hidden /> <span className="max-md:sr-only">Move</span>
+                  <ArrowsUpDownLeftRightIcon aria-hidden /> <span className="max-lg:sr-only">Move</span>
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => setDestination({ mode: 'copy', entries: selectedEntries })}>
-                  <CopyIcon aria-hidden /> <span className="max-md:sr-only">Copy</span>
+                  <CopyIcon aria-hidden /> <span className="max-lg:sr-only">Copy</span>
                 </Button>
                 <Button size="sm" variant="danger" onClick={() => void remove(selectedEntries)}>
-                  <TrashIcon aria-hidden /> <span className="max-md:sr-only">Delete</span>
+                  <TrashIcon aria-hidden /> <span className="max-lg:sr-only">Delete</span>
                 </Button>
               </>
             : null}
@@ -739,7 +739,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
       <div className="panel relative overflow-hidden">
         {FolderNote && listing.data?.dir && !stale ? <FolderNote folder={listing.data.dir} /> : null}
         {view === 'list' ?
-          <div className="border-line text-fg-subtle grid grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 py-2 text-xs max-md:grid-cols-[2rem_minmax(0,1fr)_2.5rem]">
+          <div className="border-line text-fg-subtle grid grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 py-2 text-xs max-lg:grid-cols-[2rem_minmax(0,1fr)_2.5rem]">
             <Checkbox
               aria-label="Select all"
               checked={
@@ -765,7 +765,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                 }
                 className={cn(
                   'hover:text-fg flex items-center gap-1 text-left font-medium capitalize',
-                  key !== 'name' && 'max-md:hidden',
+                  key !== 'name' && 'max-lg:hidden',
                   key === 'size' && 'flex-row-reverse',
                   key === 'modified' && 'pl-3',
                 )}>
@@ -1020,7 +1020,7 @@ const Row = React.memo(function Row({
       onDoubleClick={onOpen}
       onContextMenu={onContext}
       className={cn(
-        'group border-line/50 hover:bg-surface-2 absolute inset-x-0 grid cursor-default select-none grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 text-sm transition-[background-color,box-shadow,transform] max-md:grid-cols-[2rem_minmax(0,1fr)_2.5rem]',
+        'group border-line/50 hover:bg-surface-2 absolute inset-x-0 grid cursor-default select-none grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 text-sm transition-[background-color,box-shadow,transform] max-lg:grid-cols-[2rem_minmax(0,1fr)_2.5rem]',
         selected && 'bg-accent-soft hover:bg-accent-soft',
         added && 'animate-arrived',
         focused && 'shadow-[inset_2px_0_0_var(--accent)]',
@@ -1055,13 +1055,13 @@ const Row = React.memo(function Row({
             </button>
             {ServerMark ? <ServerMark entry={entry} /> : null}
           </div>
-          <div className="text-fg-subtle truncate text-xs md:hidden">
+          <div className="text-fg-subtle truncate text-xs lg:hidden">
             {entry.kind === 'dir' ? 'Folder' : entry.missing ? 'Contents missing' : formatBytes(entry.size)}
             {entry.modified ? ` · ${formatRelative(entry.modified)}` : ''}
           </div>
         </div>
       </div>
-      <span className="text-fg-subtle tabular text-right max-md:hidden">
+      <span className="text-fg-subtle tabular text-right max-lg:hidden">
         {entry.kind === 'dir' ?
           entry.fileCount !== undefined ?
             countLabel(entry.fileCount + (entry.dirCount ?? 0), 'item')
@@ -1070,7 +1070,7 @@ const Row = React.memo(function Row({
         : formatBytes(entry.size)}
       </span>
       <span
-        className="text-fg-subtle truncate pl-3 max-md:hidden"
+        className="text-fg-subtle truncate pl-3 max-lg:hidden"
         title={entry.modified ? formatDateTime(entry.modified) : undefined}>
         {entry.modified ? formatRelative(entry.modified) : '—'}
       </span>
