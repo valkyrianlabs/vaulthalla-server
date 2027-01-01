@@ -29,7 +29,8 @@ export const RUN_WORD: Record<RunState, string> = {
 }
 export const RUN_TONE: Record<RunState, Tone> = { success: 'ok', error: 'danger', stalled: 'danger', cancelled: 'neutral', running: 'info', pending: 'neutral', silent: 'unknown' }
 
-// The server writes "webhook" for every run outside the schedule: "Sync now", a change that was made here, a bucket's notice.
+// "webhook" is a bucket's notice. Servers before 1.46.0 wrote it for every run outside the schedule ("Sync now" too), so
+// its words stay true of both.
 const TRIGGER: Partial<Record<string, string>> = { schedule: 'by the schedule', manual: 'by hand', startup: 'when the server started', webhook: 'outside the schedule', retry: 'as a retry' }
 // "by the schedule", "as retry 2"
 export const triggerText = (run: SyncRun) =>
