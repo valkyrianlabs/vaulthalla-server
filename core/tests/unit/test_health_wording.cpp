@@ -54,7 +54,7 @@ TEST(HealthWording, BucketFindingsNameTheVaults) {
 TEST(HealthWording, AVaultWhoseNameIsSomebodyElsesTooIsToldWithItsOwner) {
     const sm::VaultNames names{{4, "photos (ann's)"}, {7, "photos (bob's)"}};
     sm::DashboardCardSummary failing;
-    sm::addSyncFailingFinding(failing, {{.vault_id = 7, .vault_name = "photos", .error = "boom"}}, names);
+    sm::addSyncFailingFinding(failing, {{.vault_id = 7, .error = "boom", .vault_name = "photos"}}, names);
     EXPECT_NE(only(failing, {"photos (bob's)"}).find("\"photos (bob's)\""), std::string::npos);
     sm::DashboardCardSummary stalling;
     sm::addSyncStallingFinding(stalling, {{.vault_id = 4, .vault_name = "photos", .reason = "request limit"}}, names);

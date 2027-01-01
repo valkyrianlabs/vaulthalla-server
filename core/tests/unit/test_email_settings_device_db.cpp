@@ -13,6 +13,7 @@
 #include "audit/Trail.hpp"
 #include "auth/mfa/Recovery.hpp"
 #include "config/Registry.hpp"
+#include "crypto/secrets/Manager.hpp"
 #include "db/Transactions.hpp"
 #include "device/ServerIdentity.hpp"
 #include "email/providers/ResendProvider.hpp"
@@ -252,7 +253,7 @@ TEST_F(EmailSettingsDeviceDb, AProviderKeyIsTypedOrReadAlsoWithYes) {
         EXPECT_TRUE(seen.result);
         for (const auto& secret : answers) {
             const auto all = seen.text + (seen.result ? seen.result->stdout_text + seen.result->stderr_text : "");
-            if (secret.size() > 3) EXPECT_EQ(all.find(secret), std::string::npos) << line;
+            EXPECT_EQ(all.find(secret), std::string::npos) << line;
         }
         return seen;
     };
@@ -317,7 +318,7 @@ TEST_F(EmailSettingsDeviceDb, AListenerThatCantTakeItsNewPortIsTold) {
     });
     ASSERT_EQ(told.size(), 2u);
     EXPECT_EQ(told[0][0], "success");
-    EXPECT_NE(told[0][1].find("device_server.enabled from off to on"), std::string::npos) << told[0][1];
+    EXPECT_NE(told[0][1].find("changed device_server: enabled from off to on, port from "), std::string::npos) << told[0][1];
     EXPECT_EQ(told[1][0], "failure");
     EXPECT_NE(told[1][1].find("changed in device_server is saved but doesn't work yet: "), std::string::npos) << told[1][1];
     const auto details = json::parse(told[1][2]);

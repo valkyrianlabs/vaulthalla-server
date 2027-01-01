@@ -21,7 +21,9 @@ import struct
 import subprocess
 import sys
 import tempfile
+import termios
 import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -321,10 +323,11 @@ class SecretQuestions(unittest.TestCase):
             p.unlink()
         self.tmp.rmdir()
 
-    def daemon(self, *styles: str) -> FakeDaemon:
+    def daemon(self, *styles: str, asked=lambda: None) -> FakeDaemon:
         def script(d, conn, req):
             for i, style in enumerate(styles):
                 send(conn, {"type": "prompt", "id": str(i), "style": style, "text": "Resend API key:"})
+                asked()
                 answer = recv(conn)
                 if answer is None:
                     return
@@ -342,10 +345,18 @@ class SecretQuestions(unittest.TestCase):
         self.assertNotIn(b"hunter2", r.stdout + r.stderr)
 
     def test_at_a_terminal_yes_still_asks_for_the_secret_without_an_echo(self) -> None:
-        d = self.daemon("secret")
         keyboard, terminal = pty.openpty()
-        try:
+
+        def person_types() -> None:  # once the echo is off: what was typed before is thrown away
+            give_up = time.monotonic() + 20
+            while termios.tcgetattr(terminal)[3] & termios.ECHO:
+                if time.monotonic() > give_up:
+                    raise AssertionError("the echo stayed on")
+                time.sleep(0.005)
             os.write(keyboard, b"hunter2\n")
+
+        d = self.daemon("secret", asked=person_types)
+        try:
             env = dict(os.environ, VAULTHALLA_CLI_SOCKET=d.path, VAULTHALLA_CLI_TIMEOUT="5")
             env.pop("VAULTHALLA_NONINTERACTIVE", None)
             r = subprocess.run([VH, *self.ARGS], stdin=terminal, capture_output=True, env=env, timeout=60)
@@ -353,6 +364,7 @@ class SecretQuestions(unittest.TestCase):
             os.close(keyboard)
             os.close(terminal)
         d.join()
+        self.assertIsNone(d.error)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual(self.answers, ["hunter2"])
         self.assertEqual((d.request["interactive"], d.request["secret_input"]), (False, "terminal"))

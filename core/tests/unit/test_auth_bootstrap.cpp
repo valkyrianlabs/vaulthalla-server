@@ -19,7 +19,6 @@
 #include "ops/Users.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
-#include "protocols/shell/commands/router.hpp"
 #include "../helpers/terminal.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -281,9 +280,12 @@ TEST_F(AuthBootstrapDbTest, TheNewPasswordIsTypedTwiceOrReadOnce) {
     using test::terminal::At;
     (void)freshGenerated();
     bindAdminUid(64004);
-    const auto set = [](const std::vector<std::string>& answers, const At at) {
-        return test::terminal::run(protocols::shell::commands::setup::handleSetSuperAdminPassword,
-                                   {.name = "setup", .positionals = {"set-super-admin-password"}, .user = admin()}, answers, at);
+    const auto router = std::make_shared<protocols::shell::Router>();
+    protocols::shell::commands::registerSetupCommands(router);
+    const auto set = [&](const std::vector<std::string>& answers, const At at) {
+        return test::terminal::run([&](const protocols::shell::CommandCall& call) {
+            return router->executeLine("setup set-super-admin-password", admin(), call.io, std::nullopt, std::nullopt, call.secrets);
+        }, {}, answers, at);
     };
     const auto differs = set({"Typed-Pass-1234567", "Typed-Pass-7654321"}, At::Terminal);
     ASSERT_TRUE(differs.result);

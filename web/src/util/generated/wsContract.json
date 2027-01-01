@@ -24042,6 +24042,15 @@
           ]
         },
         {
+          "description": "The bucket it ran against, also when that remote has another one now or is gone; null for a local vault, and where an older server didn't record it.",
+          "name": "bucket",
+          "required": false,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
           "enum": [
             "pending",
             "running",
@@ -37054,7 +37063,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "dcd6b2f4f64df4ab3bbaaa6992fd561b350e1522022833d7197e4bcf0a759b6b",
+  "models_hash": "d98f2abbded10e0db5ed33ced950158779dc7c80b2a8470d4f2e62edd73edf7e",
   "protocol": {
     "min": 1,
     "version": 1

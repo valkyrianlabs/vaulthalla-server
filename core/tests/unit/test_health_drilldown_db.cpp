@@ -278,7 +278,8 @@ TEST_F(HealthDrilldownDb, ARunKeepsTheBucketItWorkedWith) {
     });
     const auto buckets = [&] {
         std::vector<json> out;
-        for (const auto& r : page({}).at("runs")) out.push_back(r.at("bucket"));
+        const auto answer = page({});   // GCC 14: a loop doesn't keep it
+        for (const auto& r : answer.at("runs")) out.push_back(r.at("bucket"));
         return out;
     };
     const auto recorded = [&](const std::uint64_t after) {
