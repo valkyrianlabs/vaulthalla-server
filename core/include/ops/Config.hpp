@@ -82,6 +82,8 @@ void recordRefusal(const Actor& actor, const std::function<std::string()>& setti
 
 // The one place, with any change: tests only.
 Config commitForTesting(const Actor& actor, const Config& next);
+// Called instead of restarting the S3 gateway of this process; none: it is restarted.
+void setGatewayRestartForTesting(std::function<void()> restart);
 
 // Refuses an invalid document (throws ops::Invalid) without touching anything. preview.derive.helper_dir is
 // read-only: a document that changes it is invalid (config.yaml only).

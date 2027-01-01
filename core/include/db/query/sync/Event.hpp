@@ -56,6 +56,7 @@ public:
         std::uint64_t num_ops_total{}, num_failed_ops{}, num_conflicts{}, bytes_up{}, bytes_down{};
         std::optional<std::string> error_code{}, error_message{}, stall_reason{};
         std::optional<std::string> remote_name{};        // as `vh vault remote list` has it
+        std::optional<std::string> bucket{};             // that it ran against, also when the remote has another one now or is gone
     };
     struct RunsWanted {
         std::optional<std::uint64_t> since{}, until{};   // since <= its start < until (epoch seconds)

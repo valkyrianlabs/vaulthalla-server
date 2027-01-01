@@ -13,7 +13,7 @@ tags:
 
 `vh email` configures the emails the server sends its operators: alerts, the weekly recap and security notices.
 AWS SES signs in with [IAM Roles Anywhere](/vaults/aws-roles-anywhere#ses-email), without a stored access key. Other
-provider credentials are entered at a hidden prompt and stored encrypted. See [Operator Emails](/admin/operator-emails).
+provider credentials are typed without an echo, or read from [standard input](/cli#secrets), and stored encrypted. See [Operator Emails](/admin/operator-emails).
 
 ```bash
 vh email provider resend set
@@ -56,17 +56,23 @@ vh email history --limit 100
 ::docs-table[vh email provider resend]{#vh-email-provider-resend-commands kind="commands" from="cli:email provider resend" complete}
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
-| `set` |  |  | write | Set the encrypted Resend API key using a hidden prompt. |
+| `set` |  |  | write | Store the Resend API key, encrypted. |
 
 ### `vh email provider resend set`
 
 ::usage[vh email provider resend set [--api-key] [--yes]]
 
+`--yes` only answers the question whether to replace a stored key. The new key is still asked for, or read from standard input:
+
+```bash
+vh email provider resend set --yes < resend.key
+```
+
 ::docs-table[vh email provider resend set]{kind="options" from="cli:email provider resend set" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--api-key` |  | `flag` |  | Prompt for the Resend API key. |
-| `--yes` |  | `flag` |  | Replace an already stored key without asking. |
+| `--yes` |  | `flag` |  | Replace an already stored key without asking; the new one is still asked for. |
 
 ### `vh email provider ses`
 
@@ -81,8 +87,9 @@ vh email history --limit 100
 
 With `--setup-code`, SES email signs in with IAM Roles Anywhere; `vh aws setup --email` prints the link that makes the code.
 `--trust-anchor`, `--profile` and `--role` take the same three ARNs one by one. Vaulthalla gets a session from AWS before it saves anything, and deletes a stored SES
-access key afterwards. Without options the command asks which way to sign in and does the whole setup. Access keys are only read from hidden
-prompts.
+access key afterwards. Without options the command asks which way to sign in and does the whole setup. Access keys are typed
+without an echo. Without a terminal, `--access --secret` reads both from [standard input](/cli#secrets): the ID, then the secret on a line
+of its own.
 
 ::docs-table[vh email provider ses set]{kind="options" from="cli:email provider ses set" complete}
 | Option | Aliases | Type | Default | Summary |
@@ -97,9 +104,9 @@ prompts.
 | `--chain` |  | `file` |  | PEM file with the intermediate certificates of `--certificate`. |
 | `--region` |  | `region` |  | AWS region SES sends from. |
 | `--managed` |  | `flag` |  | Go back from certificate files to the certificates Vaulthalla issues. |
-| `--access` |  | `flag` |  | Prompt only for the SES access key ID. |
-| `--secret` |  | `flag` |  | Prompt only for the SES secret access key. |
-| `--yes` |  | `flag` |  | Replace already stored credentials without asking. |
+| `--access` |  | `flag` |  | Ask for the SES access key ID; without `--secret` only for that. |
+| `--secret` |  | `flag` |  | Ask for the SES secret access key; without `--access` only for that. |
+| `--yes` |  | `flag` |  | Replace already stored credentials without asking; the new ones are still asked for. |
 
 ### `vh email provider use`
 

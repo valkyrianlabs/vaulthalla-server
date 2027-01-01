@@ -111,7 +111,7 @@ These change host services or privileged configuration and must run with `sudo`:
 
 Details: [Install On Linux](/linux/installation#local-postgresql-bootstrap) for the database and [Serve Vaulthalla With nginx](/https/nginx) for nginx.
 
-For unattended automation, set `VAULTHALLA_NONINTERACTIVE=1` (with `sudo -E`), or pass `--non-interactive` or `--yes` where a command supports it.
+For unattended automation, set `VAULTHALLA_NONINTERACTIVE=1` (with `sudo -E`), or pass `--non-interactive` or `--yes` where a command supports it. A command that needs a [secret](/cli#secrets) then reads it from standard input.
 
 ## Health Checks
 

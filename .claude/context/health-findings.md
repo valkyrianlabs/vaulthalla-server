@@ -25,7 +25,8 @@ vaulthalla/desktop#75; server issues #482, #483).
   Every change of a setting is recorded in `ops::config`'s one commit and worded by `changesInWords` (architecture.md, "Saving settings");
   never log a section as JSON. A vault's settings: `ops::vault_settings` (same place).
 - **Vaults by name:** each `add*Finding` of the storage card takes `VaultNames` (`db::query::vault::Vault::names`) for its message and
-  subjects; without a name the number stands. `HealthWording.*`.
+  subjects; without a name the number stands. A name that two vaults have comes with the owner ("photos (bob's)"), so no finding may take a vault's
+  name from its own row when `names` has it. `HealthWording.*`.
 - **Late is what a cleanup left behind** (`retention_stats.*`): "past retention" counts from two days (or two sweeps) after the time, as
   the audit trail is cleaned once a day; the preview cache is over its limit only if what was there before then doesn't fit.
 - **Explanations** (design §2d): `FindingClass::explanation` and `shell` remedies (read-only lines; `<vault>` is filled in when

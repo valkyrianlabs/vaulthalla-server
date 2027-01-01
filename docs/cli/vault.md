@@ -875,7 +875,8 @@ Runs are kept for 30 days (`sync.event_audit_retention_days`). A busy server kee
 `sync.event_audit_max_entries` of all vaults ([Configuration](/reference/configuration)); of its other runs a vault keeps its newest
 that many. A run that the server's stop cut short is
 closed as `cancelled` at the next start and says so; it ends at its last sign of life, and how long it took is a dash, as nobody
-saw it end. The bucket is shown by its name in the vault (`vh vault remote list`).
+saw it end. The bucket is the one the run worked with, also when the vault has another one since or none; a dash where that wasn't
+recorded.
 
 ::docs-table[vh vault sync runs]{kind="options" from="cli:vault sync runs" complete}
 | Option | Aliases | Type | Default | Summary |

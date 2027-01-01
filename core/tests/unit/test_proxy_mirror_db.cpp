@@ -21,6 +21,7 @@
 #include "protocols/proxy/Home.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
+#include "audit/Trail.hpp"
 #include "protocols/ws/core/Refusal.hpp"
 #include "protocols/ws/handler/PeerProxy.hpp"
 #include "protocols/ws/handler/share/Links.hpp"
@@ -1794,6 +1795,9 @@ TEST_F(ProxyMirrorControlTest, AnEndedLinkStaysEnded) {
     EXPECT_THROW(ops::proxy_mirror::setStopped(sender, homeRow.node_id, id, true), ops::Denied);
     EXPECT_THROW(stop("00000000-0000-4000-8000-000000000000"), ops::NotFound);
     stop(id);
+    stop(id);   // ended already: no second event
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(sql("SELECT count(*)::text FROM audit_event WHERE action = 'proxy.link.stop' AND details::jsonb->>'link' = $1", id), "1");
     EXPECT_THROW(for (;;) got += running.reader->read(got, buffer), std::runtime_error) << "what runs ends";
     EXPECT_LT(got, kBig);
     running.reader.reset();

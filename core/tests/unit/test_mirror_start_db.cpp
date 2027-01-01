@@ -1101,6 +1101,15 @@ TEST_F(MirrorStartDbTest, TheKeepSettingIsASuperAdminsAndAudited) {
     EXPECT_FALSE(MirrorStart::keepVaults(core.id).enabled) << "off by default";
     EXPECT_TRUE(ops::mirrors::setKeepRemoved(superUser, std::to_string(core.id), true).enabled);
     EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    const auto events = "SELECT count(*) FROM audit_event WHERE action IN ('mirror.keep_removed.set', 'mirror.accept_all.set', "
+                        "'mirror.mirror_all.set') AND details::jsonb->>'peer' = '" + std::to_string(core.id) + "'";
+    EXPECT_EQ(scalar(events), "1");
+    // What it is already leaves no event.
+    EXPECT_TRUE(ops::mirrors::setKeepRemoved(superUser, std::to_string(core.id), true).enabled);
+    EXPECT_FALSE(ops::mirrors::setAcceptAll(superUser, std::to_string(core.id), false).enabled);
+    EXPECT_FALSE(ops::mirrors::setMirrorAll(superUser, std::to_string(core.id), false).enabled);
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(scalar(events), "1");
     EXPECT_EQ(scalar("SELECT details::jsonb->>'enabled' FROM audit_event WHERE action = 'mirror.keep_removed.set' "
                      "ORDER BY seq DESC LIMIT 1"),
               "true");

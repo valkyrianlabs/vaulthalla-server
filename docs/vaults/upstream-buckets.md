@@ -114,7 +114,7 @@ Edit** and **Account › Workers R2 Storage: Edit**, and store it on the same cr
 vh upstream admin enable <api-key> --provider-token
 ```
 
-The token is asked for at a hidden prompt, sealed like the S3 secret, and never shown again (the console only says
+The token is typed without an echo, or read from [standard input](/cli#secrets), sealed like the S3 secret, and never shown again (the console only says
 whether one is stored). `--clear-provider-token` removes it. The account ID comes from the R2 endpoint
 (`https://<account-id>.r2.cloudflarestorage.com`). R2 signs every request with region `auto`; location hints such as
 `wnam` are only used when creating a bucket.

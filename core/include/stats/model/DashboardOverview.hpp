@@ -164,22 +164,26 @@ private:
 inline constexpr const char* kCardUnavailableSuffix = ".unavailable";
 void addUnexplainedFinding(DashboardCardSummary& card);
 
+// What vaults are called, by id (db::query::vault::Vault::names: with the owner where two have the same name). A finding names a
+// vault so in its message and its subjects; one that isn't in here is told by the name it came with, else by its number.
+using VaultNames = std::map<std::uint32_t, std::string>;
+
 // The database card: metrics toned by dbConcerns, which also raises system.db.critical and system.db.warning.
 void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats);
 
 // The operations card: its metrics, its severity and addOperationFindings.
-void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats);
+void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats, const VaultNames& names = {});
 
 // system.operations.stalled and .failed_recent, each on its own: one doesn't hide the other. Queued or running work is
 // normal: the card counts it and nothing is raised.
-void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats);
+void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats, const VaultNames& names = {});
 
 // system.threadpools.degraded, .saturated or .pressured, naming the pools and what waits in each.
 void addThreadPoolFinding(DashboardCardSummary& card, const ThreadPoolManagerSnapshot& stats);
 // system.fuse.error_rate_high or .error_rate_elevated (fuseErrorSeverity), naming the errnos of the last hour.
 void addFuseErrorFinding(DashboardCardSummary& card, const FuseStatsSnapshot& stats);
 // system.storage.error_vaults and .degraded_vaults, naming each vault and why.
-void addVaultBackendFindings(DashboardCardSummary& card, const StorageBackendStats& stats);
+void addVaultBackendFindings(DashboardCardSummary& card, const StorageBackendStats& stats, const VaultNames& names = {});
 // system.retention.overdue, .warning or .unknown (retentionConcerns), naming each backlog or missing setting.
 void addRetentionFinding(DashboardCardSummary& card, const RetentionStats& stats);
 
@@ -193,10 +197,6 @@ void addPricingSourceFinding(DashboardCardSummary& card, bool decisionNeeded);
 // least one (none at zero or while unknown: a kind most servers never hold), and system.storage.no_vaults when it has
 // no vault backends and no opaque vault (a server hosting only opaque vaults has vaults, just no backends).
 void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats& stats);
-
-// Vaults by id (db::query::vault::Vault::names). A finding names a vault as people do, in its message and its subjects; one that
-// isn't in here is told by its number.
-using VaultNames = std::map<std::uint32_t, std::string>;
 
 // The rule for bucket vaults (.claude/context/bucket-rule.md): system.storage.bucket_stopped, an error: vaults whose bucket isn't
 // the one they knew; system.storage.files_unsent, a warning: files that wait because of the rule, by vault; and
@@ -219,10 +219,10 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<db::query
 // Files stored in the cloud (hybrid vaults) that stay on the disk for a reason somebody has to see to.
 void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vault::local_space::Stuck>& vaults, const VaultNames& names = {});
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
-void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Failing>& vaults);
+void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Failing>& vaults, const VaultNames& names = {});
 // system.storage.sync_stalling, a warning: the vaults with a bucket whose every recent sync stalled, each with the reason of the last
 // one (db::query::sync::Event::bucketsStalling). Left out are those stallHasItsOwnFinding is true of.
-void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Stalling>& buckets);
+void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Stalling>& buckets, const VaultNames& names = {});
 // Whether what made a run stall is a state some other class reports, such as files that wait for a decision (files_unsent).
 [[nodiscard]] bool stallHasItsOwnFinding(std::string_view reason);
 

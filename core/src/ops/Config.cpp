@@ -405,6 +405,8 @@ void recordNoEffect(const Actor& actor, const std::string& section, const std::s
                       spdlog::level::warn);
 }
 
+std::function<void()> gatewayRestartForTesting;
+
 struct Save {
     bool restartGateway = false;   // restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands)
     const vh::config::TrashConfig* trash = nullptr;   // the only one that changes trash.*; everybody else keeps what config.yaml has,
@@ -431,12 +433,13 @@ Config commit(const Actor& actor, Config next, const Save& how = {}) {
         if (const auto links = vh::peer::linkService()) links->offerProxyToAll();
     }
     if (how.restartGateway || next.s3_gateway.enabled != was.s3_gateway.enabled) {
-        auto& runtime = runtime::Manager::instance();
+        if (gatewayRestartForTesting) gatewayRestartForTesting();
         // Only a daemon that runs the gateway restarts it; elsewhere the change applies on the next start.
-        if (runtime.getS3GatewayService()) runtime.restartService("S3GatewayService");
+        else if (auto& runtime = runtime::Manager::instance(); runtime.getS3GatewayService()) runtime.restartService("S3GatewayService");
+        // Nothing was changed, so the audit trail has nothing to tell.
         if (next.s3_gateway.enabled == was.s3_gateway.enabled)
-            log::Registry::audit()->info("[ops::config] {} asked for the S3 gateway to be {}, as it was", actor->name(),
-                                         next.s3_gateway.enabled ? "on" : "off");
+            log::Registry::runtime()->info("[ops::config] {} asked for the S3 gateway to be {}, as it was", actor->name(),
+                                           next.s3_gateway.enabled ? "on" : "off");
     }
     // The price catalog service picks up a new source policy, switch or source at once (#547).
     if (next.pricing != was.pricing || next.discovery != was.discovery) vh::storage::s3::pricing::notifyPricingConfigChanged();
@@ -474,6 +477,8 @@ void refused(const Actor& actor, const std::string& settings, const vh::audit::O
 }
 
 std::vector<ToldChange> changesInWords(const Config& was, const Config& now) { return toldBySection(changedSettings(was, now)); }
+
+void setGatewayRestartForTesting(std::function<void()> restart) { gatewayRestartForTesting = std::move(restart); }
 
 Config commitForTesting(const Actor& actor, const Config& next) {
     const auto trash = next.trash;

@@ -19,6 +19,7 @@
 #include "ops/Users.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
+#include "../helpers/terminal.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
 #include "protocols/ws/handler/Auth.hpp"
@@ -271,7 +272,30 @@ TEST_F(AuthBootstrapDbTest, OnlyTheConfiguredSuperAdminUidMaySetThePassword) {
         << refused.stderr_text;
     const auto noTerminal = router->executeLine("setup set-super-admin-password", admin(), nullptr);
     EXPECT_NE(noTerminal.exit_code, 0);
-    EXPECT_NE(noTerminal.stderr_text.find("interactive terminal"), std::string::npos) << noTerminal.stderr_text;
+    EXPECT_NE(noTerminal.stderr_text.find("type the new password in a terminal, or give it on standard input: vh setup"), std::string::npos)
+        << noTerminal.stderr_text;
+}
+
+TEST_F(AuthBootstrapDbTest, TheNewPasswordIsTypedTwiceOrReadOnce) {
+    using test::terminal::At;
+    (void)freshGenerated();
+    bindAdminUid(64004);
+    const auto router = std::make_shared<protocols::shell::Router>();
+    protocols::shell::commands::registerSetupCommands(router);
+    const auto set = [&](const std::vector<std::string>& answers, const At at) {
+        return test::terminal::run([&](const protocols::shell::CommandCall& call) {
+            return router->executeLine("setup set-super-admin-password", admin(), call.io, std::nullopt, std::nullopt, call.secrets);
+        }, {}, answers, at);
+    };
+    const auto differs = set({"Typed-Pass-1234567", "Typed-Pass-7654321"}, At::Terminal);
+    ASSERT_TRUE(differs.result);
+    EXPECT_NE(differs.result->stderr_text.find("do not match"), std::string::npos) << differs.result->stderr_text;
+    EXPECT_TRUE(bootstrap::superAdminPasswordIsGenerated());
+
+    const auto read = set({"Piped-Pass-1234567"}, At::Pipe);
+    ASSERT_TRUE(read.result);
+    EXPECT_EQ(read.result->exit_code, 0) << read.result->stderr_text;
+    EXPECT_TRUE(crypto::hash::verifyPassword("Piped-Pass-1234567", hashOf(admin()->id)));
 }
 
 TEST_F(AuthBootstrapDbTest, RotationTakesEffectAndRemovesTheFile) {

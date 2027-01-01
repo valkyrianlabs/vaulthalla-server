@@ -139,6 +139,7 @@ vh::mirror::versions::Setting setVersions(const Actor& actor, const VersionsRequ
                                                   .max_age_days = request.max_age_days,
                                                   .quota_bytes = request.quota_bytes},
                                                  actor->id);
+    if (after.policy == before.policy) return after;
     vh::audit::record({.action = "mirror.versions.set", .actor_id = actor->id, .actor = actor->name(),
                    .vault_id = request.vault_id,
                    .details = {{"enabled", after.policy.enabled}, {"was", before.policy.enabled},

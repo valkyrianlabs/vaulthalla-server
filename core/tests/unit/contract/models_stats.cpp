@@ -265,7 +265,8 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
 
     const json run = ops::stats::syncRunJson({.id = 9, .run_uuid = "u", .remote_id = 4, .status = "error", .trigger = "manual",
                                               .started_at = 1700000000, .ended_at = 1700000060, .heartbeat_at = 1700000050,
-                                              .error_code = "AccessDenied", .error_message = "no", .stall_reason = "budget", .remote_name = "b2"});
+                                              .error_code = "AccessDenied", .error_message = "no", .stall_reason = "budget", .remote_name = "b2",
+                                              .bucket = "photos-b2"});
     c.check(run, "SyncRun", "a failed run");
     const json running = ops::stats::syncRunJson({.id = 10, .run_uuid = "v", .status = "running", .trigger = "schedule",
                                                   .started_at = 1700000000});

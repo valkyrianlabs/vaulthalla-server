@@ -65,7 +65,7 @@ or `adopt`; see [vh vault create](/cli/vault#vh-vault-create).
 ::docs-table[vh upstream admin enable]{kind="options" from="cli:upstream admin enable" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--provider-token` |  | `flag` |  | Cloudflare R2: ask for the account API token (Queues Edit + Workers R2 Storage Edit) at a hidden prompt and store it sealed. |
+| `--provider-token` |  | `flag` |  | Cloudflare R2: ask for the account API token (Queues Edit + Workers R2 Storage Edit), typed without an echo or read from standard input, and store it sealed. |
 | `--clear-provider-token` |  | `flag` |  | Remove the stored Cloudflare API token. |
 
 ### `vh upstream admin disable`

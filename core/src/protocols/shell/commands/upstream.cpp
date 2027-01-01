@@ -10,6 +10,7 @@
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/lineHelpers.hpp"
 #include "protocols/shell/util/runOp.hpp"
+#include "protocols/shell/util/secretInput.hpp"
 #include "db/encoding/timestamp.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Upstream.hpp"
@@ -280,11 +281,13 @@ CommandResult adminEnable(const CommandCall& call) {
     req.clear_provider_token = hasFlag(call, "clear-provider-token");
     if (hasFlag(call, "provider-token")) {
         if (req.clear_provider_token) return invalid("upstream admin enable: --provider-token and --clear-provider-token exclude each other");
-        if (!call.io) return invalid("upstream admin enable: the Cloudflare API token is asked at a hidden prompt; run it in an interactive terminal");
-        auto token = call.io->promptSecret("Cloudflare API token (Queues Edit + Workers R2 Storage Edit):");
-        if (token.empty()) return invalid("upstream admin enable: the token cannot be empty");
-        req.provider_token = token;
-        sodium_memzero(token.data(), token.size());
+        try {
+            req.provider_token = secret_input::ask(call, "the Cloudflare API token",
+                                                   "Cloudflare API token (Queues Edit + Workers R2 Storage Edit):",
+                                                   "upstream admin enable <api-key> --provider-token");
+        } catch (const ops::Error& e) {
+            return invalid(std::string("upstream admin enable: ") + e.what());
+        }
     }
     auto result = runOp("upstream admin enable", [&] { return up::enableAdmin(call.user, keyRef(call.positionals[0]), req); },
                         formatAdmin);

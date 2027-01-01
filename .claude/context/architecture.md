@@ -2978,7 +2978,8 @@ stage "Copy And Delete")
   an Enforce budget refuses like any missing price.
 
 **Operator email** (`email/`, `notifications/`, `085_operator_notifications.sql`, `vh email …`)
-- Provider secrets are encrypted in `internal_secrets` and entered by hidden prompt. They never go in `.env` or files, and are never logged or rendered.
+- Provider secrets are encrypted in `internal_secrets` and typed without an echo or read from standard input (`shell/util/secretInput.hpp`, the
+  one way a command asks for a secret: `--yes` answers confirmations only; the client says in `secret_input` where it can read one). They never go in `.env` or files, and are never logged or rendered.
   Secret reveal was deliberately removed (`a7cc2f4b`).
 - If email is disabled, the server must still report healthy. Security alerts are enqueued only after a successful DB write
   and never block the mutation. `Manager::startWatchdog()` stays restart-only.

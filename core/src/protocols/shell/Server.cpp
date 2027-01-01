@@ -355,8 +355,14 @@ void Server::handleClient(const int cfd) {
             input = in["text"].get<std::string>();
         }
 
+        // An older client sends no "secret_input": what it can answer, it types.
+        const bool interactive = !peer && req.value("interactive", false);
+        const auto secretInput = req.value("secret_input", std::string{});
+        using Questions = client_input::Questions;
+        const bool piped = secretInput == Questions::kPiped;
+        const bool givesSecrets = !peer && !req.value("agent", false) && (piped || secretInput == Questions::kTyped);
         std::unique_ptr<SocketIO> io;
-        if (!peer && req.value("interactive", false)) {
+        if (interactive || givesSecrets) {
             io = std::make_unique<SocketIO>(cfd);
             setCliSocketTimeout(cfd, SO_RCVTIMEO, kPromptTimeout); // a person answering prompts gets longer
         }
@@ -368,7 +374,8 @@ void Server::handleClient(const int cfd) {
             // #359: the host account (peer credentials) is exempt from step-up; an agent can never produce one.
             const vh::auth::stepup::Scope stepUpScope(agent ? vh::auth::stepup::Channel::Agent
                                                             : vh::auth::stepup::Channel::Host);
-            const auto res = router_->executeLine(line, user, io.get(), std::move(peer), std::move(input));
+            const auto res = router_->executeLine(line, user, interactive ? io.get() : nullptr, std::move(peer), std::move(input),
+                                                  {.io = givesSecrets ? io.get() : nullptr, .piped = piped});
 
             json reply{
                 {"type", "result"},

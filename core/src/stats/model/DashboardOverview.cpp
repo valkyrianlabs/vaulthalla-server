@@ -172,9 +172,9 @@ std::string dashboardOverviewVaultName(const unsigned int id, const std::string&
     return name.empty() ? std::to_string(id) : "\"" + name + "\"";
 }
 
-std::string dashboardOverviewNameOf(const unsigned int id, const VaultNames& names) {
+std::string dashboardOverviewNameOf(const unsigned int id, const VaultNames& names, const std::string& otherwise = {}) {
     const auto it = names.find(id);
-    return it == names.end() ? std::string{} : it->second;
+    return it == names.end() ? otherwise : it->second;
 }
 
 std::string dashboardOverviewVaultName(const unsigned int id, const VaultNames& names) {
@@ -598,16 +598,16 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     dashboardOverviewAddMetric(card, "degraded", "Degraded", dashboardOverviewFormatCount(stats.degradedVaultCount), stats.degradedVaultCount == 0 ? "healthy" : "warning", static_cast<double>(stats.degradedVaultCount));
     dashboardOverviewAddMetric(card, "backend_errors", "Errors", dashboardOverviewFormatCount(stats.errorVaultCount), stats.errorVaultCount == 0 ? "healthy" : "error", static_cast<double>(stats.errorVaultCount));
 
-    addVaultBackendFindings(card, stats);
+    const auto names = vh::db::query::vault::Vault::names();
+    addVaultBackendFindings(card, stats, names);
     addOpaqueVaultFigures(card, stats);
     const auto failing = vh::db::query::sync::Event::vaultsFailing();
-    addSyncFailingFinding(card, failing);
+    addSyncFailingFinding(card, failing, names);
     auto stalling = vh::db::query::sync::Event::bucketsStalling();
     std::erase_if(stalling, [&](const auto& b) {   // told as failing already
         return std::ranges::contains(failing, b.vault_id, &vh::db::query::sync::Event::Failing::vault_id);
     });
-    addSyncStallingFinding(card, stalling);
-    const auto names = vh::db::query::vault::Vault::names();
+    addSyncStallingFinding(card, stalling, names);
     addBucketAheadFinding(card, vh::db::query::vault::RemoteAhead::waiting(), names);
     addOpaqueCopyBehindFinding(card, vh::db::query::mirror::OpaqueLinkPublish::behindSince(
                                          static_cast<std::time_t>(dashboardOverviewUnixTimestamp()) -
@@ -671,7 +671,7 @@ DashboardCardSummary dashboardOverviewBuildOperations(const DashboardOverviewCar
     const auto stats = vh::db::query::stats::OperationStats::snapshot();
     if (!stats) return dashboardOverviewUnavailableCard(descriptor, "Operation queue stats are unavailable.");
 
-    fillOperationsCard(card, *stats);
+    fillOperationsCard(card, *stats, stats->stalledNow.empty() ? VaultNames{} : vh::db::query::vault::Vault::names());
     return card;
 }
 
@@ -1385,7 +1385,7 @@ void fillDatabaseCard(DashboardCardSummary& card, const DbStats& stats) {
         dashboardOverviewAddIssue(card, "system.db.warning", "warning", message, why, metric);
 }
 
-void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats) {
+void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats, const VaultNames& names) {
     card.checkedAt = stats.checkedAt;
     card.severity = dashboardOverviewSeverityFromStatus(stats.overallStatus);
     card.summary = stats.overallStatus == "healthy" ? "No stuck work is visible." : "Operation queue needs attention.";
@@ -1415,7 +1415,7 @@ void fillOperationsCard(DashboardCardSummary& card, const OperationStats& stats)
     dashboardOverviewAddMetric(card, "success_ops", "Success", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByStatus, "success")), "healthy", static_cast<double>(dashboardOverviewMapCount(stats.operationsByStatus, "success")));
     dashboardOverviewAddMetric(card, "error_ops", "Error", dashboardOverviewFormatCount(dashboardOverviewMapCount(stats.operationsByStatus, "error")), dashboardOverviewMapCount(stats.operationsByStatus, "error") == 0 ? "healthy" : "info", static_cast<double>(dashboardOverviewMapCount(stats.operationsByStatus, "error")));
 
-    addOperationFindings(card, stats);
+    addOperationFindings(card, stats, names);
 }
 
 namespace {
@@ -1452,7 +1452,7 @@ std::string operationsText(const std::uint64_t n) {
 
 }
 
-void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats) {
+void addOperationFindings(DashboardCardSummary& card, const OperationStats& stats, const VaultNames& names) {
     const auto stalled = stats.stalledOperations + stats.stalledShareUploads;
     const auto failed = stats.failedOperations24h + stats.failedShareUploads24h;
     if (stalled > 0) {
@@ -1471,7 +1471,8 @@ void addOperationFindings(DashboardCardSummary& card, const OperationStats& stat
                pending ? stats.oldestPendingOperationAgeSeconds : stats.oldestInProgressOperationAgeSeconds);
         oldest("share_upload", "oldest_upload", stats.stalledShareUploads, stats.oldestActiveUploadAgeSeconds);
         for (const auto& s : stats.stalledNow) {
-            auto detail = s.vaultName.empty() ? std::string{} : "in vault \"" + s.vaultName + "\"";
+            const auto vault = dashboardOverviewNameOf(s.vaultId, names, s.vaultName);
+            auto detail = vault.empty() ? std::string{} : "in vault \"" + vault + "\"";
             if (s.bytesExpected > 0)
                 detail += (detail.empty() ? "" : ", ") + units::sizeText(s.bytesReceived) + " of " + units::sizeText(s.bytesExpected) + " arrived";
             why.subjects.push_back({.kind = "operation", .id = s.source, .name = s.operation, .reason = "stalled",
@@ -1547,21 +1548,22 @@ void addFuseErrorFinding(DashboardCardSummary& card, const FuseStatsSnapshot& st
     else dashboardOverviewAddIssue(card, "system.fuse.error_rate_elevated", "warning", message, std::move(why), "alertable_error_rate");
 }
 
-void addVaultBackendFindings(DashboardCardSummary& card, const StorageBackendStats& stats) {
+void addVaultBackendFindings(DashboardCardSummary& card, const StorageBackendStats& stats, const VaultNames& names) {
     const auto collect = [&](const std::string& status, std::string& list) {
         health::Why why;
         for (const auto& v : stats.vaults) {
             if (v.backendStatus != status) continue;
+            const auto name = dashboardOverviewNameOf(v.vaultId, names, v.vaultName);
             const std::string words = v.statusReason == "inactive"       ? "it is turned off"
                                       : v.statusReason == "low_space"    ? "it is almost out of space"
                                       : v.statusReason == "no_bucket"    ? "it has no bucket"
                                       : v.statusReason == "not_started"  ? "its storage did not start"
                                       : v.statusReason == "stats_failed" ? "its storage could not be read"
                                                                          : "the reason is unknown";
-            list += (list.empty() ? "" : "; ") + (v.vaultId > 0 ? "vault " + dashboardOverviewVaultName(v.vaultId, v.vaultName)
+            list += (list.empty() ? "" : "; ") + (v.vaultId > 0 ? "vault " + dashboardOverviewVaultName(v.vaultId, name)
                                                             : std::string("a vault")) + ": " + words;
             auto subject = health::vaultSubject(v.vaultId, dashboardOverviewText(v.statusReason),
-                                                v.lastProviderError ? v.lastProviderError : std::optional(words), v.vaultName);
+                                                v.lastProviderError ? v.lastProviderError : std::optional(words), name);
             if (v.vaultId == 0) subject.id.clear();
             why.subjects.push_back(std::move(subject));
             if (v.statusEvidence) why.evidence.push_back(*v.statusEvidence);
@@ -1641,20 +1643,22 @@ void addOpaqueVaultFigures(DashboardCardSummary& card, const StorageBackendStats
                                                  .value = 0.0, .comparison = "lt", .threshold = 1.0}}}, "vaults");
 }
 
-void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::Event::Failing>& vaults) {
+void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::Event::Failing>& vaults,
+                           const VaultNames& names) {
     if (vaults.empty()) return;
     using Runs = vh::db::query::sync::Event;
-    std::vector<std::string> names;
+    std::vector<std::string> list;
     const auto most = std::ranges::max(vaults, {}, &Runs::Failing::runs).runs;
     health::Why why{.evidence = {{.rule = "sync.failing_runs", .label = "Syncs that failed in a row",
                                   .value = static_cast<double>(most), .comparison = "gte",
                                   .threshold = static_cast<double>(Runs::kFailingRuns)}}};
     for (const auto& v : vaults) {
-        names.push_back(dashboardOverviewVaultName(v.vault_id, v.vault_name));
-        why.subjects.push_back(health::vaultSubject(v.vault_id, "sync_failed", v.error, v.vault_name));
+        const auto name = dashboardOverviewNameOf(v.vault_id, names, v.vault_name);
+        list.push_back(dashboardOverviewVaultName(v.vault_id, name));
+        why.subjects.push_back(health::vaultSubject(v.vault_id, "sync_failed", v.error, name));
         if (v.last_at) why.subjects.back().at = static_cast<std::uint64_t>(*v.last_at);
     }
-    const auto ids = dashboardOverviewList(names);
+    const auto ids = dashboardOverviewList(list);
     dashboardOverviewAddIssue(card, "system.storage.sync_failing", "error",
                               (vaults.size() == 1 ? "Vault " + ids + " has" : "Vaults " + ids + " have") +
                                   " failed every recent sync. Changes may not be reaching the upstream storage.",
@@ -1674,26 +1678,27 @@ bool stallHasItsOwnFinding(const std::string_view reason) {
            reason.contains("price budget");                 // system.pricing.blocked, which counts them by these words
 }
 
-void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::Event::Stalling>& buckets) {
+void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::Event::Stalling>& buckets,
+                            const VaultNames& names) {
     using Runs = vh::db::query::sync::Event;
-    std::vector<std::string> names;
+    std::vector<std::string> list;
     health::Why why;
     unsigned int most = 0;
     for (const auto& b : buckets) {
         if (stallHasItsOwnFinding(b.reason)) continue;
         most = std::max(most, b.runs);
-        const auto name = dashboardOverviewVaultName(b.vault_id, b.vault_name);
-        if (names.empty() || names.back() != name) names.push_back(name);
+        const auto name = dashboardOverviewNameOf(b.vault_id, names, b.vault_name);
+        if (const auto told = dashboardOverviewVaultName(b.vault_id, name); list.empty() || list.back() != told) list.push_back(told);
         why.subjects.push_back(health::vaultSubject(
-            b.vault_id, "sync_stalled", dashboardOverviewText(b.remote_name.empty() ? b.reason : b.remote_name + ": " + b.reason), b.vault_name));
+            b.vault_id, "sync_stalled", dashboardOverviewText(b.remote_name.empty() ? b.reason : b.remote_name + ": " + b.reason), name));
         if (b.last_at) why.subjects.back().at = static_cast<std::uint64_t>(*b.last_at);
     }
-    if (names.empty()) return;
+    if (list.empty()) return;
     why.evidence = {{.rule = "sync.stalling_runs", .label = "Syncs that stalled in a row", .value = static_cast<double>(most),
                      .comparison = "gte", .threshold = static_cast<double>(Runs::kFailingRuns)}};
     dashboardOverviewAddIssue(card, "system.storage.sync_stalling", "warning",
-                              (names.size() == 1 ? "Vault " : "Vaults ") + dashboardOverviewList(names) +
-                                  (names.size() == 1 ? " stops" : " stop") + " before the end of every sync. Changes reach the upstream "
+                              (list.size() == 1 ? "Vault " : "Vaults ") + dashboardOverviewList(list) +
+                                  (list.size() == 1 ? " stops" : " stop") + " before the end of every sync. Changes reach the upstream "
                                   "storage late or not at all.",
                               std::move(why), "vaults");
     if (card.severity == "healthy" || card.severity == "info" || card.severity == "unknown") card.severity = "warning";

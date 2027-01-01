@@ -22,8 +22,8 @@ struct VaultRole {
     };
 
     struct RecipientAssignmentInput {
-        std::string email;
-        std::vector<uint8_t> email_hash;
+        std::string email{};
+        std::vector<uint8_t> email_hash{};
         uint32_t vault_role_id{};
         std::vector<vh::rbac::permission::Override> overrides;
     };

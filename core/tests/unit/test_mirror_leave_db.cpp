@@ -1067,6 +1067,10 @@ TEST_F(MirrorLeaveDbTest, VersionsOnTheMirrorAreASuperAdminsChoiceBoundedRestore
     EXPECT_TRUE(set.policy.enabled);
     EXPECT_EQ(set.policy.keep_last.value_or(0), 2u);
     EXPECT_EQ(set.policy.max_age_days.value_or(0), vh::mirror::versions::kDefaultMaxAgeDays);
+    (void)ops::mirrors::setVersions(superUser, {.vault_id = h.vaultId, .enabled = true, .keep_last = 2});
+    EXPECT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(count("SELECT count(*) FROM audit_event WHERE action = 'mirror.versions.set' AND outcome = 'success' AND vault_id = " +
+                    std::to_string(h.vaultId)), 1) << "the same again is no change";
     const auto policy = vh::mirror::versions::policyFor(h.vaultId);
     ASSERT_TRUE(policy);
 

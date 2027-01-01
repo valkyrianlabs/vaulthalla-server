@@ -339,7 +339,13 @@ std::vector<Vault::VaultPtr> Vault::listLiveVaults() {
 std::map<std::uint32_t, std::string> Vault::names() {
     return Transactions::exec("Vault::names", [&](pqxx::work& txn) {
         std::map<std::uint32_t, std::string> out;
-        for (const auto& row : txn.exec("SELECT id, name FROM vault")) out.emplace(row[0].as<std::uint32_t>(), row[1].as<std::string>());
+        for (const auto& row : txn.exec("SELECT v.id, v.name, count(*) OVER (PARTITION BY v.name, v.deleted_at IS NULL) > 1, u.name "
+                                        "FROM vault v LEFT JOIN users u ON u.id = v.owner_id")) {
+            const auto id = row[0].as<std::uint32_t>();
+            auto name = row[1].as<std::string>();
+            if (row[2].as<bool>()) name += row[3].is_null() ? " (vault " + std::to_string(id) + ")" : " (" + row[3].as<std::string>() + "'s)";
+            out.emplace(id, std::move(name));
+        }
         return out;
     });
 }

@@ -64,6 +64,7 @@ nlohmann::json syncRunJson(const db::query::sync::Event::Run& run) {
             {"run_uuid", run.run_uuid},
             {"remote_id", orNull(run.remote_id)},
             {"remote_name", orNull(run.remote_name)},
+            {"bucket", orNull(run.bucket)},
             {"status", run.status},
             {"trigger", run.trigger},
             {"retry_attempt", run.retry_attempt},
