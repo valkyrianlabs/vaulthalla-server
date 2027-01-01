@@ -81,6 +81,11 @@
       "since": "1.16.0"
     },
     {
+      "description": "Why something failed, as data (Failure: step, code, cause, whether a retry can help, the provider's answer): on sync runs with their failed_operations, on recent_operation_errors, on sync_state and on the subjects of health findings.",
+      "name": "diag.failures",
+      "since": "1.46.0"
+    },
+    {
       "description": "A full-access paired device connected directly changes the server's email settings on its own session (email.config.update), with no approval; only a new email.resend.endpoint still answers step_up_required. Without it, a device needs an approval in the web console for all of them.",
       "name": "email.settings.device",
       "since": "1.44.0"
@@ -5325,6 +5330,167 @@
       "name": "EncryptionWaiverConfig"
     },
     {
+      "description": "What failed in a sync run: each kind once, the most frequent first, without naming a file.",
+      "fields": [
+        {
+          "description": "As a run's throughput has it: upload, download, index, delete, rename, copy.",
+          "name": "operation",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "count",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "model": "Failure",
+          "name": "failure",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "FailedOperations"
+    },
+    {
+      "description": "Why something failed or stalled, as data (core/src/diag/Failure.cpp to_json; capability diag.failures). Every code: docs/admin/failure-codes.md.",
+      "fields": [
+        {
+          "description": "The step it failed at, such as upload: treat one you don't know as unknown.",
+          "name": "stage",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "\"uploading\", to follow \"while\".",
+          "name": "stage_words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Stable, such as s3.access_denied; never renamed or reused. unknown: this server has no name for it. Treat one you don't know as that.",
+          "name": "code",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What the code means, as a sentence for people.",
+          "name": "words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What kind of thing it is. user_action: nothing is broken, and somebody has to decide.",
+          "enum": [
+            "unknown",
+            "credentials",
+            "permission",
+            "network",
+            "provider_limit",
+            "provider_outage",
+            "disk",
+            "database",
+            "configuration",
+            "deployment_dependency",
+            "integrity",
+            "user_action",
+            "vaulthalla_bug"
+          ],
+          "name": "cause",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "name": "cause_words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "Trying again can help without anybody doing something.",
+          "name": "retryable",
+          "required": true,
+          "types": [
+            "boolean"
+          ]
+        },
+        {
+          "description": "What the provider answered; null when it isn't about one.",
+          "fields": [
+            {
+              "minimum": 0,
+              "name": "http_status",
+              "required": true,
+              "types": [
+                "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "Such as AccessDenied.",
+              "name": "provider_code",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            },
+            {
+              "description": "The provider's own, to quote to its support.",
+              "name": "request_id",
+              "required": true,
+              "types": [
+                "string",
+                "null"
+              ]
+            }
+          ],
+          "name": "upstream",
+          "required": true,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "The message itself. It may quote a path.",
+          "name": "detail",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Where the documentation tells about the code: /admin/failure-codes#...",
+          "name": "docs",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        }
+      ],
+      "name": "Failure"
+    },
+    {
       "description": "auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long the record of a file is kept that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).",
       "fields": [
         {
@@ -8617,6 +8783,16 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "Why a sync or an operation failed (capability diag.failures); null where that wasn't recorded.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "name": "HealthSubject"
@@ -11218,6 +11394,16 @@
               "required": true,
               "types": [
                 "integer",
+                "null"
+              ]
+            },
+            {
+              "description": "null for an older or a cancelled one.",
+              "model": "Failure",
+              "name": "failure",
+              "required": false,
+              "types": [
+                "object",
                 "null"
               ]
             }
@@ -22524,6 +22710,25 @@
           ]
         },
         {
+          "description": "Why it failed or stalled; null otherwise, and for an older run.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "FailedOperations",
+          "name": "failed_operations",
+          "required": false,
+          "types": [
+            "array"
+          ]
+        },
+        {
           "minimum": 0,
           "name": "num_ops_total",
           "required": true,
@@ -24201,6 +24406,26 @@
           "types": [
             "string",
             "null"
+          ]
+        },
+        {
+          "description": "Why it failed or stalled (capability diag.failures); null for a run that did neither, for a cancelled one, and where an older server recorded it.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
+        },
+        {
+          "description": "What its failed operations failed of.",
+          "items": "object",
+          "model": "FailedOperations",
+          "name": "failed_operations",
+          "required": false,
+          "types": [
+            "array"
           ]
         }
       ],
@@ -36941,6 +37166,16 @@
             "string",
             "null"
           ]
+        },
+        {
+          "description": "The same as data, for the same people.",
+          "model": "Failure",
+          "name": "failure",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "name": "VaultSyncState"
@@ -37119,7 +37354,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "3f6ec0ebe63bbd95bd84dacaac42031eae5659be20e74790c0c86ef7e12f3278",
+  "models_hash": "1a7fb9f8e0faebf598b889329f0e4efca8f6801fbce6d2c6a90970b8429baed0",
   "protocol": {
     "min": 1,
     "version": 1

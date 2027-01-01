@@ -39,7 +39,11 @@ public:
         Certificate,   // this side could not produce a usable certificate
     };
     SessionError(Kind kind, const std::string& code, const std::string& message)
-        : ContentUnavailable(message), kind_(kind), code_(code) {}
+        : ContentUnavailable(message, {.code = kind == Kind::Refused       ? diag::Code::AwsSignInRefused
+                                               : kind == Kind::Unreachable ? diag::Code::AwsSignInUnreachable
+                                                                           : diag::Code::AwsCertificate,
+                                       .upstream = diag::upstream(0, code)}),
+          kind_(kind), code_(code) {}
     [[nodiscard]] Kind kind() const noexcept { return kind_; }
     [[nodiscard]] const std::string& code() const noexcept { return code_; }   // "AccessDeniedException", ...
 

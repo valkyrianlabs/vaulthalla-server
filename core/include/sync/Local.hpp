@@ -1,6 +1,7 @@
 #pragma once
 
 #include "concurrency/Task.hpp"
+#include "diag/Failure.hpp"
 #include "fs/Fwd.hpp"
 #include "sync/model/Throughput.hpp"
 #include "storage/Fwd.hpp"
@@ -27,6 +28,7 @@ namespace vh::sync {
 struct Stage {
     const char* name;
     std::function<void()> fn;
+    diag::Stage step{diag::Stage::Unknown};   // what a failure that doesn't say where it happened is put down to
 };
 
 struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
@@ -110,7 +112,7 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     void startTask();
     void processSharedOps();
     [[nodiscard]] bool markBudgetExceededIfAny() const;
-    void handleError(const std::string& message) const;
+    void handleError(const std::string& message, const diag::Reason& why = {}, diag::Stage at = diag::Stage::Unknown) const;
     // An exception that escaped the pass's stages (startTask included): logged and recorded as the pass's error.
     void recordEscapedException(std::exception_ptr error) const;
     // A run that failed, or left something, because somebody stopped it is cancelled.

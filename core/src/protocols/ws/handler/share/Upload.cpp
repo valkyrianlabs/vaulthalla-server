@@ -398,7 +398,7 @@ void requireAcceptedDuplicatePolicy(const json& payload) {
         },
         .onFail = [mgr, principalSnapshot, uploadId](const std::string& error) {
             try {
-                mgr->failUpload(principalSnapshot, uploadId, error);
+                mgr->failUpload(principalSnapshot, uploadId, error, {.code = diag::Code::UploadInterrupted});
             } catch (...) {
             }
         }
@@ -432,7 +432,7 @@ void requireAcceptedDuplicatePolicy(const json& payload) {
         };
     } catch (const std::exception& e) {
         try {
-            mgr->failUpload(*principal, uploadId, e.what());
+            mgr->failUpload(*principal, uploadId, e.what(), diag::reasonOf(e));
         } catch (...) {
         }
         throw;

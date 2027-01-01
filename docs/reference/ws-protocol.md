@@ -118,6 +118,7 @@ Names are stable dotted lower-case identifiers (`fs.entry.metadata_version`). A 
 | `device.mcp` | 1.16.0 | The device listener serves remote MCP at `POST /mcp`. |
 | `device.server.identity` | 1.16.0 | A paired device can read the server key's pin over its own session. |
 | `errors.unknown_command_code` | 1.19.0 | Unknown commands carry `data.code` `unknown_command`. |
+| `diag.failures` | 1.46.0 | `failure` (the step, a stable [code](/admin/failure-codes), its cause, whether a retry can help and the provider's answer) on sync runs, `recent_operation_errors`, `sync_state` and health subjects; `failed_operations` on sync runs. |
 | `fs.entry.content_version` | 1.17.0 | Entries carry `content_version`, equal to the download ETag. |
 | `fs.entry.metadata_version` | 1.17.0 | Entries carry `metadata_version`, which changes on rename and move. |
 | `fs.entry.stable_id` | 1.17.0 | An entry keeps its id across rename and move. |

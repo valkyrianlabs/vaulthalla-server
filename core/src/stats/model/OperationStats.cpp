@@ -36,6 +36,7 @@ void to_json(nlohmann::json& j, const RecentOperationError& error) {
         {"path", error.path},
         {"error", nullableOperationValue(error.error)},
         {"occurred_at", nullableOperationValue(error.occurredAt)},
+        {"failure", diag::orNull(error.failure)},
     };
 }
 

@@ -48,7 +48,7 @@ bool isStillThere(const Remote& remote, const File& planned) {
     if (s3::etag::unquoted(head->etag) == s3::etag::unquoted(*planned.remote_etag)) return true;
     (void)remote.relearnObject(key);
     throw vh::sync::model::SyncStalled(key + " changed in the bucket before it was deleted there; the next pass decides what "
-                                             "becomes of it");
+                                             "becomes of it", {.code = vh::diag::Code::S3Changed, .stage = vh::diag::Stage::Delete});
 }
 
 } // namespace
@@ -111,7 +111,7 @@ void Delete::operator()() {
                 if (type != Type::PURGE && type != Type::REMOTE) return;
                 if (const auto replay = vh::recovery::local::backlog::replayBeforeRemoteDelete(*cloud, path, key);
                     replay.blocked)
-                    throw std::runtime_error("earlier versions could not be replayed upstream: " +
+                    throw vh::diag::Error(replay.why, "earlier versions could not be replayed upstream: " +
                                              replay.error.value_or("unknown"));
             };
 
@@ -148,7 +148,7 @@ void Delete::operator()() {
         if (op) op->not_done = true;
         waits = std::current_exception();   // no failure: the pass says what it waits for (Local::processFutures)
     } catch (const std::exception& e) {
-        if (op) op->error = e.what();
+        if (op) op->failed(e, vh::diag::Stage::Delete);
         log::Registry::sync()->error(
             "[DeleteTask] Failed to delete file: {} - {}",
             getPathString(target),

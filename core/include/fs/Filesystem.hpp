@@ -14,6 +14,7 @@
 #include <utility>
 #include <pqxx/pqxx>
 
+#include "diag/Reason.hpp"
 #include "fuse/resolver/Resolved.hpp"
 #include "fs/Fwd.hpp"
 #include "fs/PlaintextSource.hpp"
@@ -112,8 +113,8 @@ struct NewFileContext {
     bool accepted = false;
 };
 
-struct ContentConflict final : std::runtime_error {
-    using std::runtime_error::runtime_error;
+struct ContentConflict final : std::runtime_error, diag::Reasoned {
+    explicit ContentConflict(const std::string& message) : std::runtime_error(message), Reasoned(diag::Code::ContentChanged) {}
 };
 
 struct MkdirContext {

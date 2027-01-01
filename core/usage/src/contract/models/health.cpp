@@ -33,6 +33,30 @@ std::vector<WsModel> healthModels() {
          str("text").desc("The same as a line for people: \"Failed filesystem operations: 5.3% in the last hour (reported "
                           "above 2%)\".")}));
 
+    out.push_back(model("Failure",
+        "Why something failed or stalled, as data (core/src/diag/Failure.cpp to_json; capability diag.failures). Every code: "
+        "docs/admin/failure-codes.md.",
+        {str("stage").desc("The step it failed at, such as upload: treat one you don't know as unknown."),
+         str("stage_words").desc("\"uploading\", to follow \"while\"."),
+         str("code").desc("Stable, such as s3.access_denied; never renamed or reused. unknown: this server has no name for it. Treat one "
+                          "you don't know as that."),
+         str("words").desc("What the code means, as a sentence for people."),
+         str("cause").oneOf({"unknown", "credentials", "permission", "network", "provider_limit", "provider_outage", "disk", "database",
+                             "configuration", "deployment_dependency", "integrity", "user_action", "vaulthalla_bug"}).desc(
+             "What kind of thing it is. user_action: nothing is broken, and somebody has to decide."),
+         str("cause_words"),
+         boolean("retryable").desc("Trying again can help without anybody doing something."),
+         object("upstream", "", {uinteger("http_status").nullable(), str("provider_code").nullable().desc("Such as AccessDenied."),
+                                 str("request_id").nullable().desc("The provider's own, to quote to its support.")})
+             .nullable().desc("What the provider answered; null when it isn't about one."),
+         str("detail").nullable().desc("The message itself. It may quote a path."),
+         str("docs").desc("Where the documentation tells about the code: /admin/failure-codes#...")}));
+
+    out.push_back(model("FailedOperations",
+        "What failed in a sync run: each kind once, the most frequent first, without naming a file.",
+        {str("operation").desc("As a run's throughput has it: upload, download, index, delete, rename, copy."),
+         uinteger("count"), object("failure", "Failure")}));
+
     out.push_back(model("HealthSubject",
         "What a finding is about (core/src/health/Evidence.cpp to_json). Never a file's name.",
         {str("kind").desc("vault, pool, service, component, listener, errno, operation, backlog, setting, provider, "
@@ -42,7 +66,9 @@ std::vector<WsModel> healthModels() {
          uinteger("at").nullable().desc("When it happened (epoch seconds)."),
          str("record_id").opt().nullable().desc("The one record it is about (capability health.drilldown). kind operation: the "
                                                 "row's id, in the table this subject's id names (the source of "
-                                                "recent_operation_errors).")}));
+                                                "recent_operation_errors)."),
+         object("failure", "Failure").opt().nullable().desc("Why a sync or an operation failed (capability diag.failures); null where that "
+                                                            "wasn't recorded.")}));
 
     out.push_back(model("HealthExplanation",
         "What a class of finding means, for whoever runs the server (core/src/health/Catalog.cpp).",

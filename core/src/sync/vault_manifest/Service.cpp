@@ -292,13 +292,13 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
     const bool keyIsBack = waiting && !before->epoch && keys_->hasKeyVersion(before->key_version.value_or(0));
     if (waiting && !before->accepted() && !keyIsBack && before->etag &&
         store_->headEtag(std::string(vl::vaultfmt::manifest::kRootKey)) == before->etag)
-        throw ApplyStopped(ahead::message(*before), ahead::kStop);   // still the same: not loaded again every pass
+        throw ApplyStopped(ahead::message(*before), diag::Code::BucketAhead, ahead::kStop);   // still the same: not loaded again every pass
     const auto [verified, sealed] = look(before);
     noRoot_ = !verified && !sealed;
-    if (sealed) throw ApplyStopped(ahead::message(*sealed), ahead::kStop);
+    if (sealed) throw ApplyStopped(ahead::message(*sealed), diag::Code::BucketAhead, ahead::kStop);
     const bool ownUnknown = verified && verified->own_unexplained;
     if (ownUnknown) {
-        if (const auto row = noteAhead(*verified); !row.accepted()) throw ApplyStopped(ahead::message(row), ahead::kStop);
+        if (const auto row = noteAhead(*verified); !row.accepted()) throw ApplyStopped(ahead::message(row), diag::Code::BucketAhead, ahead::kStop);
     } else if (waiting) {
         ahead::settleWaiting(remote_);   // the bucket holds a root this server knows, or another server's, again
     }
@@ -317,7 +317,7 @@ std::optional<ApplyReport> Service::applyRemote(const ApplyOptions& options) {
     if (ownUnknown) {
         if (!report.recorded)   // still between two states: the bucket stays held
             throw ApplyStopped(fmt::format("{} change(s) of the bucket's newer state were not taken in yet, as the files changed "
-                                           "here meanwhile; the next pass goes on", report.skipped), ahead::kStop);
+                                           "here meanwhile; the next pass goes on", report.skipped), diag::Code::BucketAhead, ahead::kStop);
         ahead::taken(remote_);
     }
     return report;
@@ -373,7 +373,7 @@ bool Service::bucketAhead() {
 
 std::optional<AheadReport> Service::previewAhead() {
     const std::unique_lock lock(applyMutex_, std::try_to_lock);
-    if (!lock) throw ApplyStopped("a sync pass is taking in the bucket's state now; try again shortly");
+    if (!lock) throw ApplyStopped("a sync pass is taking in the bucket's state now; try again shortly", diag::Code::ManifestStopped);
     const auto [verified, sealed] = look(db::query::vault::RemoteAhead::get(remote_));
     if (sealed)
         return AheadReport{.row = *sealed,

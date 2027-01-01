@@ -34,6 +34,7 @@ struct Response {
     long status = 0;
     std::string body;
     bool truncated = false;
+    int curl_code = 0;              // curl's, when transport_ok is false
     std::vector<std::pair<std::string, std::string>> headers;   // as received (names keep their case)
 
     [[nodiscard]] std::optional<std::string> header(std::string_view name) const;   // case-insensitive

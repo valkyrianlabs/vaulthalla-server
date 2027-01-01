@@ -102,6 +102,7 @@ public:
     std::unordered_map<std::string, std::string> session_by_lookup;
     std::unordered_map<std::string, std::shared_ptr<vh::share::EmailChallenge>> challenges;
     std::unordered_map<std::string, std::shared_ptr<vh::share::Upload>> uploads;
+    std::unordered_map<std::string, vh::diag::Failure> failures;   // of the uploads that failed, by id
     std::unordered_map<std::string, std::shared_ptr<Role>> vault_roles;
     std::unordered_map<uint32_t, std::shared_ptr<Role>> role_templates;
     std::unordered_map<std::string, uint32_t> role_template_by_name;
@@ -427,9 +428,10 @@ public:
         finish(*upload, vh::share::UploadStatus::Complete);
     }
 
-    void failUpload(const std::string& uploadId, const std::string& error) override {
+    void failUpload(const std::string& uploadId, const vh::diag::Failure& failure) override {
         auto upload = requireUpload(uploadId);
-        upload->error = error;
+        upload->error = failure.detail;
+        failures[uploadId] = failure;
         finish(*upload, vh::share::UploadStatus::Failed);
     }
 

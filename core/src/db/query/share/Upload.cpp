@@ -89,10 +89,10 @@ void Upload::complete(const std::string& upload_id, const uint32_t entry_id, con
     });
 }
 
-void Upload::fail(const std::string& upload_id, const std::string& error) {
+void Upload::fail(const std::string& upload_id, const diag::Failure& failure) {
     upload_query_detail::require_uuid(upload_id, "id");
     Transactions::exec("share::Upload::fail", [&](pqxx::work& txn) {
-        upload_query_detail::expect_row(txn.exec(pqxx::prepped{"share_upload_fail"}, pqxx::params{upload_id, error}), "fail");
+        upload_query_detail::expect_row(txn.exec(pqxx::prepped{"share_upload_fail"}, pqxx::params{upload_id, failure.detail, diag::stored(failure)}), "fail");
     });
 }
 

@@ -4,6 +4,7 @@
 #include "storage/s3/curl/Http.hpp"
 #include "log/Redact.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/Reasons.hpp"
 
 #include <fmt/format.h>
 #include <pugixml.hpp>
@@ -39,7 +40,7 @@ RestoreAnswer Controller::restoreObject(const std::string& key, const RestoreOpt
     const auto response = curl::http::perform(http);
 
     if (!response.transport_ok)
-        throw std::runtime_error(fmt::format("S3 restore of {} failed (transport: {})", key, response.transport_error));
+        throw diag::Error(reasons::ofFailed(response), fmt::format("S3 restore of {} failed (transport: {})", key, response.transport_error));
     if (response.status == 202) return RestoreAnswer::Requested;
     if (response.status == 200) return RestoreAnswer::Extended;
 
@@ -49,15 +50,15 @@ RestoreAnswer Controller::restoreObject(const std::string& key, const RestoreOpt
     if (response.status == 409 && code == "RestoreAlreadyInProgress") return RestoreAnswer::InProgress;
     if (response.status == 403 && (code == "ObjectAlreadyInActiveTierError" || code == "InvalidObjectState"))
         return RestoreAnswer::NotArchived;
-    if (response.status == 404) throw ObjectNotFound(fmt::format("S3 object {} not found", key));
+    if (response.status == 404) throw ObjectNotFound(fmt::format("S3 object {} not found", key), reasons::ofFailed(response));
 
     const auto why = fmt::format("HTTP {}{}{}", response.status, code.empty() ? "" : " " + code,
                                  code.empty() ? std::string{} : std::string(": ") + error.child_value("Message"));
     log::Registry::cloud()->warn("[S3Provider] restore of {} refused: {}", log::path(key), why);
     if (response.status == 400 || response.status == 403 || response.status == 501)
         throw RestoreRefused(why + (code == "AccessDenied" ? " (the bucket's credentials need s3:RestoreObject)" : ""),
-                             code);
-    throw std::runtime_error(fmt::format("S3 restore of {} failed ({})", key, why));
+                             code, reasons::ofFailed(response));
+    throw diag::Error(reasons::ofFailed(response), fmt::format("S3 restore of {} failed ({})", key, why));
 }
 
 }

@@ -169,9 +169,11 @@ Response perform(const Request& request) {
     if (rc == CURLE_ABORTED_BY_CALLBACK) {
         out.transport_ok = false;
         out.transport_error = "cancelled";
+        out.curl_code = rc;
     } else if (rc != CURLE_OK && !(rc == CURLE_WRITE_ERROR && sink.truncated)) {
         out.transport_ok = false;
         out.transport_error = errorBuffer[0] ? std::string(errorBuffer) : std::string(curl_easy_strerror(rc));
+        out.curl_code = rc;
     }
     return out;
 }

@@ -11,6 +11,11 @@ void ScopedOp::stop() {
     ended.store(true, std::memory_order_release);
 }
 
+void ScopedOp::failed(const std::exception& e, const vh::diag::Stage at) {
+    error = e.what();
+    failure = vh::diag::failureOf(e, at);
+}
+
 void ScopedOp::start(const uint64_t size_bytes) {
     this->size_bytes = size_bytes;
     start();

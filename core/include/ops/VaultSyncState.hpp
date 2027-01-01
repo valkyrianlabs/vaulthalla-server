@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Failure.hpp"
 #include "ops/Actor.hpp"
 #include "stats/model/SyncTroubles.hpp"
 
@@ -27,6 +28,7 @@ struct SyncState {
     // The server's reason in one line, only for those who may read it elsewhere already: the vault's runs (stats::canViewVault) or
     // the findings (stats::canViewSystem).
     std::optional<std::string> reason{};
+    std::optional<diag::Failure> failure{};   // the same as data, for the same people
 };
 
 // The states of every vault, or of one, read at once. Asked about vaults `actor` may see: it checks only who gets the reason.
@@ -41,7 +43,7 @@ private:
     std::vector<unsigned int> synced_;
 };
 
-// {state, since, reason}
+// {state, since, reason, failure}
 [[nodiscard]] nlohmann::json toJson(const SyncState& state);
 
 }

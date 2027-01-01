@@ -154,14 +154,17 @@ std::vector<Event::Run> Event::runs(const unsigned int vaultId, const RunsWanted
                                         "       num_ops_total, num_failed_ops, num_conflicts, bytes_up, bytes_down, "
                                         "       NULLIF(error_code, ''), NULLIF(error_message, ''), NULLIF(stall_reason, ''), "
                                         "       (SELECT r.name FROM vault_remote r WHERE r.id = sync_event.remote_id), "
-                                        "       COALESCE(bucket, (SELECT r.bucket FROM vault_remote r WHERE r.id = sync_event.remote_id)) "
+                                        "       COALESCE(bucket, (SELECT r.bucket FROM vault_remote r WHERE r.id = sync_event.remote_id)), "
+                                        "       failure::text, failed_operations::text "
                                         "FROM sync_event WHERE vault_id = $1 "
                                         "  AND ($2::bigint IS NULL OR timestamp_begin::timestamptz >= to_timestamp($2::bigint)) "
                                         "  AND ($3::bigint IS NULL OR timestamp_begin::timestamptz < to_timestamp($3::bigint)) "
                                         "  AND ($4::bigint IS NULL OR id < $4::bigint) "
                                         "ORDER BY id DESC LIMIT $5",
                                         pqxx::params{vaultId, number(wanted.since), number(wanted.until), number(wanted.before_id),
-                                                     static_cast<long long>(wanted.limit)}))
+                                                     static_cast<long long>(wanted.limit)})) {
+            const auto error = row[15].as<std::optional<std::string>>();
+            const auto stalled = row[16].as<std::optional<std::string>>();
             out.push_back({.id = row[0].as<std::uint64_t>(), .run_uuid = row[1].as<std::string>(),
                            .remote_id = row[2].as<std::optional<std::uint64_t>>(), .status = row[3].as<std::string>(),
                            .trigger = row[4].as<std::string>(), .retry_attempt = row[5].as<std::uint64_t>(),
@@ -170,10 +173,12 @@ std::vector<Event::Run> Event::runs(const unsigned int vaultId, const RunsWanted
                            .num_failed_ops = row[10].as<std::uint64_t>(), .num_conflicts = row[11].as<std::uint64_t>(),
                            .bytes_up = row[12].as<std::uint64_t>(), .bytes_down = row[13].as<std::uint64_t>(),
                            .error_code = row[14].as<std::optional<std::string>>(),
-                           .error_message = row[15].as<std::optional<std::string>>(),
-                           .stall_reason = row[16].as<std::optional<std::string>>(),
+                           .error_message = error, .stall_reason = stalled,
+                           .failure = diag::fromStored(row[19].as<std::optional<std::string>>(), stalled ? *stalled : error.value_or("")),
+                           .failed_operations = diag::failedFromStored(row[20].as<std::optional<std::string>>()),
                            .remote_name = row[17].as<std::optional<std::string>>(),
                            .bucket = row[18].as<std::optional<std::string>>()});
+        }
         return out;
     });
 }
@@ -298,10 +303,13 @@ std::size_t Event::closeInterrupted() {
 std::vector<Event::Failing> Event::vaultsFailing(const std::optional<unsigned int> vaultId) {
     return Transactions::exec("SyncEvent::vaultsFailing", [&](pqxx::work& txn) {
         std::vector<Failing> out;
-        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns, vaultId}))
-            out.push_back({.vault_id = row[0].as<unsigned int>(), .error = row[1].as<std::optional<std::string>>(),
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns, vaultId})) {
+            const auto error = row[1].as<std::optional<std::string>>();
+            out.push_back({.vault_id = row[0].as<unsigned int>(), .error = error,
                            .last_at = row[2].as<std::optional<std::time_t>>(), .vault_name = row[3].as<std::string>(),
-                           .runs = row[4].as<unsigned int>(), .since = row[5].as<std::optional<std::time_t>>()});
+                           .runs = row[4].as<unsigned int>(), .since = row[5].as<std::optional<std::time_t>>(),
+                           .failure = diag::fromStored(row[6].as<std::optional<std::string>>(), error.value_or(""))});
+        }
         return out;
     });
 }
@@ -313,7 +321,8 @@ std::vector<Event::Stalling> Event::bucketsStalling(const std::optional<unsigned
             out.push_back({.vault_id = row[0].as<unsigned int>(), .vault_name = row[1].as<std::string>(),
                            .remote_name = row[2].as<std::string>(), .reason = row[3].as<std::string>(),
                            .last_at = row[4].as<std::optional<std::time_t>>(), .runs = row[5].as<unsigned int>(),
-                           .since = row[6].as<std::optional<std::time_t>>()});
+                           .since = row[6].as<std::optional<std::time_t>>(),
+                           .failure = diag::fromStored(row[7].as<std::optional<std::string>>(), row[3].as<std::string>())});
         return out;
     });
 }

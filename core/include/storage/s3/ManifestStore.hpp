@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "storage/Fwd.hpp"
 #include <vl/vaultfmt/manifest/Store.hpp>
 
@@ -31,8 +32,9 @@ inline constexpr std::chrono::seconds kManifestRootPutDeadline{60};
 
 // The bucket has no root of the vault any more, though this server knew one: whether it is still the vault's bucket isn't known
 // (sync::Cloud::lookAtEncryptedBucket), and nothing is written into it.
-struct RootGone final : std::runtime_error {
-    using std::runtime_error::runtime_error;
+struct RootGone final : std::runtime_error, diag::Reasoned {
+    explicit RootGone(const std::string& message)
+        : std::runtime_error(message), Reasoned({.code = diag::Code::BucketReplaced, .stage = diag::Stage::Manifest}) {}
 };
 
 class ManifestStore final : public vl::vaultfmt::manifest::ObjectStore {

@@ -46,6 +46,7 @@ void Download::operator()() {
         shown.notDone();
     } catch (const storage::ContentArchived& e) {
         // Not an error of the object or the vault: nothing was stored, and it stays remote until it is restored.
+        if (op) op->failure = vh::diag::failureOf(e, vh::diag::Stage::Download);
         log::Registry::sync()->warn("[DownloadTask] Not downloaded: {} - {}", log::file(file->id, file->path), e.what());
         shown.notDone();
     } catch (const model::SyncStalled&) {
@@ -53,7 +54,7 @@ void Download::operator()() {
         waits = std::current_exception();   // no room in the trash for what is there now: the pass says so (Local::processFutures)
         shown.notDone();
     } catch (const std::exception& e) {
-        if (op) op->error = e.what();
+        if (op) op->failed(e, vh::diag::Stage::Download);
         log::Registry::sync()->error("[DownloadTask] Failed to download file: {} - {}", log::file(file->id, file->path), e.what());
         shown.failed(e.what());
     }

@@ -99,7 +99,7 @@ void RemoteRangedReader::fetchRange(const uint64_t first, const uint64_t last, s
     if (usage_.get_requests + 1 > maxGets_ || usage_.downloaded_bytes + length > maxBytes_)
         throw ContentUnavailable(fmt::format(
             "Ranged remote read budget exhausted for {} ({} GETs / {} bytes used, caps {} / {})",
-            params_.objectKey.string(), usage_.get_requests, usage_.downloaded_bytes, maxGets_, maxBytes_));
+            params_.objectKey.string(), usage_.get_requests, usage_.downloaded_bytes, maxGets_, maxBytes_), {.code = diag::Code::BudgetRequests});
 
     out.clear();
     out.reserve(static_cast<std::size_t>(length));
@@ -129,13 +129,13 @@ void RemoteRangedReader::fetchRange(const uint64_t first, const uint64_t last, s
     } catch (const s3::ConditionalRequestFailed&) {
         fold();
         throw IntegrityError("Remote object changed: " + params_.objectKey.string());
-    } catch (const s3::ObjectNotFound&) {
+    } catch (const s3::ObjectNotFound& e) {
         fold();
-        throw ContentUnavailable("Remote object no longer exists: " + params_.objectKey.string());
+        throw ContentUnavailable("Remote object no longer exists: " + params_.objectKey.string(), e.reason());
     } catch (const s3::RequestBudgetExceeded& e) {
         fold();
         throw ContentUnavailable(fmt::format("S3 request budget refused a ranged read of {}: {}",
-                                             params_.objectKey.string(), e.what()));
+                                             params_.objectKey.string(), e.what()), e.reason());
     } catch (...) {
         fold();
         throw;

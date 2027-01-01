@@ -267,14 +267,14 @@ void PriceReservation::reserve(const uint32_t vaultId, const storage::s3::pricin
         if (!decision.allowed)
             throw storage::ContentUnavailable(fmt::format("S3 price budget refused {}: {}", what_,
                                                           decision.reason.empty() ? "budget would be exceeded"
-                                                                                  : decision.reason));
+                                                                                  : decision.reason), {.code = diag::Code::BudgetPrice});
         reservations_ = decision.reservations;
         if (estimate.available) estimatedCost_ = estimate.estimated_cost;
     } catch (const storage::ContentUnavailable&) {
         throw;
     } catch (const std::exception& e) {
         // Fail closed: no price decision, nothing sent.
-        throw storage::ContentUnavailable(fmt::format("S3 price preflight for {} failed: {}", what_, e.what()));
+        throw storage::ContentUnavailable(fmt::format("S3 price preflight for {} failed: {}", what_, e.what()), diag::reasonOf(e));
     }
 }
 

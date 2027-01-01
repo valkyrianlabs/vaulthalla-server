@@ -79,7 +79,7 @@ void harden(string_response& res, const std::string& mime, const std::string& na
     } catch (const sync::ConflictStale& e) {
         return jsonError(req, status::conflict, "conflict_changed", e.what());
     } catch (const storage::s3::RequestBudgetExceeded& e) {
-        throw storage::ContentUnavailable(e.what());
+        throw storage::ContentUnavailable(e.what(), e.reason());
     } catch (const storage::s3::ObjectNotFound&) {
         return jsonError(req, status::conflict, "conflict_changed", "The remote object no longer exists");
     }

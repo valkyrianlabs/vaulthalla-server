@@ -92,7 +92,7 @@ std::unordered_map<std::string, std::string> CloudEngine::getMetaMapFromFile(con
     if (f->content_hash) meta[std::string(META_CONTENT_HASH_FLAG)] = *f->content_hash;
     if (encrypt) {
         if (f->encryption_iv.empty() || f->encrypted_with_key_version == 0)
-            throw std::runtime_error("[CloudStorageEngine] Missing encryption metadata for upload: " + f->path.string());
+            throw vh::diag::Error({.code = vh::diag::Code::IntegrityMismatch}, "[CloudStorageEngine] Missing encryption metadata for upload: " + f->path.string());
         meta[std::string(META_VH_KEY_VERSION_FLAG)] = std::to_string(f->encrypted_with_key_version);
         meta[std::string(META_VH_IV_FLAG)] = f->encryption_iv;
     }
@@ -138,7 +138,7 @@ std::vector<const Remote*> CloudEngine::requireReadable(const char* method) cons
     auto readable = readableRemotes();
     if (readable.empty() && !remotes_.empty()) {
         remote_access::requireRead(remotes_.front()->ref(), method);
-        throw ContentUnavailable("temporarily unavailable: try again");   // its access was opened meanwhile
+        throw ContentUnavailable("temporarily unavailable: try again", {.code = vh::diag::Code::BucketRestricted});   // its access was opened meanwhile
     }
     return readable;
 }
@@ -244,7 +244,7 @@ namespace {
 [[noreturn]] void anotherIsThere(const Remote& remote, const std::string& key) {
     remote.relearnObject(key);
     throw SyncStalled(fmt::format("{} changed in the bucket while it was being uploaded; the next pass decides what becomes "
-                                  "of it", key));
+                                  "of it", key), {.code = vh::diag::Code::S3Changed, .stage = vh::diag::Stage::Upload});
 }
 }
 
@@ -268,7 +268,7 @@ void CloudEngine::upload(const Remote& remote, const std::shared_ptr<File>& f, c
     } catch (const s3::ConditionalRequestFailed&) {
         waits();
     } catch (const s3::PreconditionsUnsupported& e) {
-        throw SyncStalled(bucket_capability::noteChanged(remote.ref(), e.what()));
+        throw SyncStalled(bucket_capability::noteChanged(remote.ref(), e.what()), {.code = vh::diag::Code::S3Unsupported, .stage = vh::diag::Stage::Upload});
     } catch (const std::exception&) {
         if (!bound.moved) throw;   // a multipart upload gives its own reason
         waits();
@@ -301,7 +301,7 @@ void CloudEngine::uploadTo(const Remote& remote, const std::shared_ptr<File>& f,
 
     if (backingSize == 0) {
         if (!encryptionManager)
-            throw std::runtime_error("[CloudStorageEngine] Encryption manager unavailable for empty encrypted upload");
+            throw vh::diag::Error({.code = vh::diag::Code::KeyMissing}, "[CloudStorageEngine] Encryption manager unavailable for empty encrypted upload");
         const auto ciphertext = encryptionManager->encrypt({}, f);
         if (opaqueLayout()) requireOpaqueHeader(ciphertext, *f);
         putContent(remote, s3Key, f, ciphertext, bound);
@@ -313,7 +313,7 @@ void CloudEngine::uploadTo(const Remote& remote, const std::shared_ptr<File>& f,
         std::vector<uint8_t> header(std::min<uint64_t>(backingSize, vl::vaultfmt::vhf1::kHeaderSize));
         if (std::ifstream in(backingPath, std::ios::binary);
             !in.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size())))
-            throw std::runtime_error("[CloudStorageEngine] Could not read the sealed header of " + s3Key.string());
+            throw vh::diag::Error({.code = vh::diag::Code::DiskFailed}, "[CloudStorageEngine] Could not read the sealed header of " + s3Key.string());
         requireOpaqueHeader(header, *f);
     }
     putContent(remote, s3Key, f, backingPath, backingSize, bound);
@@ -343,7 +343,7 @@ s3::RequestOptions CloudEngine::uploadOptionsFor(const Remote& remote, const s3:
     if (!opaqueLayout()) options.metadata = getMetaMapFromFile(f);
     else if (f->encryption_iv.empty() || f->encrypted_with_key_version == 0)
         // Nothing of it goes on the object (its header carries the generation), but nothing unsealed goes up either.
-        throw std::runtime_error("[CloudStorageEngine] Missing encryption metadata for upload: " + objectKeyOf(*f));
+        throw vh::diag::Error({.code = vh::diag::Code::IntegrityMismatch}, "[CloudStorageEngine] Missing encryption metadata for upload: " + objectKeyOf(*f));
     return options;
 }
 
@@ -387,7 +387,7 @@ void CloudEngine::putContent(const Remote& remote, const std::string& key, const
         std::vector<uint8_t> bytes(size);
         if (std::ifstream in(source, std::ios::binary);
             size && !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size)))
-            throw std::runtime_error("[CloudStorageEngine] Could not read the sealed file of " + key);
+            throw vh::diag::Error({.code = vh::diag::Code::DiskFailed}, "[CloudStorageEngine] Could not read the sealed file of " + key);
         putContent(remote, key, f, bytes, bound);
         return;
     }
@@ -488,7 +488,7 @@ std::shared_ptr<File> CloudEngine::uploadBufferObject(
     std::vector<uint8_t> payload;
     if (s3Vault()->encrypt_upstream) {
         if (!encryptionManager)
-            throw std::runtime_error("[CloudStorageEngine] Encryption manager unavailable for buffer upload");
+            throw vh::diag::Error({.code = vh::diag::Code::KeyMissing}, "[CloudStorageEngine] Encryption manager unavailable for buffer upload");
         payload = encryptionManager->encrypt(plaintext, file);
         file->remote_encrypted = true;
     } else {
@@ -554,7 +554,7 @@ std::vector<uint8_t> CloudEngine::decryptRemotePayload(
     const auto context = resolveRemoteEncryptionContext(remote, rel_path, remoteFile, options);
     if (!context.encrypted) return payload;
     if (!context.payload)
-        throw std::runtime_error("[CloudStorageEngine] No IV found for encrypted file: " + rel_path.string());
+        throw vh::diag::Error({.code = vh::diag::Code::IntegrityMismatch}, "[CloudStorageEngine] No IV found for encrypted file: " + rel_path.string());
 
     const auto& [iv_b64, key_version] = *context.payload;
     return encryptionManager->decrypt(payload, iv_b64, key_version);

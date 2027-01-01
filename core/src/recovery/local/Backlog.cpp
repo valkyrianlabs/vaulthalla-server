@@ -241,6 +241,7 @@ ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, 
             ++report.failed;
             report.blocked = true;
             report.error = e.what();
+            report.why = diag::reasonOf(e);
             break;
         }
 
@@ -274,6 +275,7 @@ ReplayReport guarded(const char* what, const std::function<ReplayReport()>& fn) 
         ReplayReport report;
         report.blocked = true;
         report.error = e.what();
+        report.why = diag::reasonOf(e);
         return report;
     }
 }

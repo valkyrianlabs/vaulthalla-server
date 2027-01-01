@@ -485,7 +485,7 @@ BatchResult rotateRange(const std::vector<FileSP>& files, const std::size_t begi
             ++result.waiting;
             log::Registry::sync()->debug("[KeyRotation] {} waits: {}", log::file(file->id, file->path), e.what());
         } catch (const std::exception& e) {
-            result.failures.push_back({file->path, e.what()});
+            result.failures.push_back({file->path, e.what(), diag::reasonOf(e)});
             log::Registry::sync()->error("[KeyRotation] Failed to rotate {}: {}", log::file(file->id, file->path), e.what());
         } catch (...) {
             result.failures.push_back({file->path, "unknown error"});
@@ -536,6 +536,7 @@ PassResult runPass(const PassDeps& deps) {
             deps.reconcile();
         } catch (const std::exception& e) {
             result.reconcileError = e.what();
+            result.reconcileWhy = diag::reasonOf(e);
         }
     }
 

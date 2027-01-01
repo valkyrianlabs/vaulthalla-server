@@ -3,6 +3,7 @@
 #include "concurrency/Backoff.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/Reasons.hpp"
 #include "storage/s3/TransferObserver.hpp"
 
 #include <pugixml.hpp>
@@ -47,7 +48,7 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
     std::vector<std::string> etags;
     etags.reserve(parts);
     const auto uploadId = initiateMultipartUpload(key, options);
-    if (uploadId.empty()) throw std::runtime_error("Failed to initiate multipart upload for: " + key.string());
+    if (uploadId.empty()) throw vh::diag::Error(vh::diag::Code::S3BadAnswer, "Failed to initiate multipart upload for: " + key.string());
 
     auto retriesLeft = multipartRetryAllowance(parts);
     try {
@@ -57,7 +58,8 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
             std::string part(length, '\0');
             try {
                 if (read(offset, {reinterpret_cast<uint8_t*>(part.data()), part.size()}) != part.size())
-                    throw std::runtime_error("Multipart source ended before its recorded size");
+                    throw vh::diag::Error({.code = vh::diag::Code::ContentChanged, .stage = vh::diag::Stage::LocalRead},
+                                      "Multipart source ended before its recorded size");
                 std::string etag;
                 // Reuse the upload ID, number, and verified bytes. A provider that stored the first attempt
                 // replaces that part on retry. Initiate and complete have different ambiguity and aren't retried.
@@ -80,13 +82,13 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
                         pauseBeforePartRetry(pause);
                     }
                 }
-                if (etag.empty()) throw std::runtime_error("The provider returned no ETag");
+                if (etag.empty()) throw vh::diag::Error(vh::diag::Code::S3BadAnswer, "The provider returned no ETag");
                 etags.push_back(std::move(etag));
             } catch (const RequestBudgetExceeded&) {
                 throw;
             } catch (const std::exception& e) {
-                throw std::runtime_error(fmt::format("Multipart upload of {} failed at part {}: {}",
-                                                     key.string(), number, e.what()));
+                throw vh::diag::Error(vh::diag::reasonOf(e), fmt::format("Multipart upload of {} failed at part {}: {}",
+                                                                 key.string(), number, e.what()));
             }
             offset += length;
             if (auto* watching = ScopedTransferObserver::current()) watching->confirmed(offset);
@@ -122,7 +124,7 @@ std::string Controller::initiateMultipartUpload(
     }
 
     CURL* curl = curl_easy_init();
-    if (!curl) return "";
+    if (!curl) throw vh::diag::Error(vh::diag::Code::SystemResources, "Failed to init curl for S3 multipart upload");
 
     const auto keyStr = key.u8string();
     const auto [canonicalPath, url] = constructPaths(curl, keyStr, "?uploads");
@@ -157,7 +159,10 @@ std::string Controller::initiateMultipartUpload(
         response = aws::redactSignedEcho(std::move(response));
         log::Registry::cloud()->error("[S3Provider] initiateMultipartUpload failed: CURL={} HTTP={} Response:\n{}",
                                     res, httpCode, response);
-        return "";
+        throw vh::diag::Error(reasons::of(res, httpCode, response),
+                          fmt::format("Failed to initiate multipart upload for: {} ({}): {}", key.string(),
+                                      res == CURLE_OK ? fmt::format("HTTP {}", httpCode) : std::string(curl_easy_strerror(res)),
+                                      response));
     }
 
     std::smatch m;
@@ -184,7 +189,7 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     CurlHandle handle = scope ? std::move(scope->connection_) : nullptr;
     if (!handle) handle.reset(curl_easy_init());
     CURL* curl = handle.get();
-    if (!curl) throw std::runtime_error("Failed to init curl for S3 multipart upload");
+    if (!curl) throw vh::diag::Error(vh::diag::Code::SystemResources, "Failed to init curl for S3 multipart upload");
 
     const auto keyStr = key.u8string();
     const std::string query = "?partNumber=" + std::to_string(partNumber) + "&uploadId=" + uploadId;
@@ -224,12 +229,14 @@ void Controller::uploadPart(const std::filesystem::path& key, const std::string&
     if (res != CURLE_OK || httpCode != 200) {
         const auto error = fmt::format("Failed to upload part {}: CURL={} HTTP={}{}", partNumber, res, httpCode,
                                        res == CURLE_OK ? "" : fmt::format(" ({})", curl_easy_strerror(res)));
-        if (retryableUploadFailure(res, httpCode, respBody)) throw RetryableUploadPartError(error, res != CURLE_OK);
-        throw std::runtime_error(error);
+        auto why = reasons::of(res, httpCode, respBody, respHdr);
+        if (retryableUploadFailure(res, httpCode, respBody))
+            throw RetryableUploadPartError(error, res != CURLE_OK, std::move(why));
+        throw vh::diag::Error(std::move(why), error);
     }
 
     if (!extractETag(respHdr, etagOut))
-        throw std::runtime_error(fmt::format("Failed to extract ETag for uploaded part {}", partNumber));
+        throw vh::diag::Error(vh::diag::Code::S3BadAnswer, fmt::format("Failed to extract ETag for uploaded part {}", partNumber));
     if (scope) {
         curl_easy_reset(handle.get());   // drops the pointers into this call, keeps the open connection
         scope->connection_ = std::move(handle);
@@ -244,7 +251,7 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
     recordRequest(RequestKind::MultipartPut);
 
     CURL* curl = curl_easy_init();
-    if (!curl) throw std::runtime_error("Failed to init curl for S3 complete multipart upload");
+    if (!curl) throw vh::diag::Error(vh::diag::Code::SystemResources, "Failed to init curl for S3 complete multipart upload");
 
     std::u8string keyStr = key.u8string();
     const std::string query = "?uploadId=" + uploadId;
@@ -281,7 +288,8 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
         response = aws::redactSignedEcho(std::move(response));
         log::Registry::cloud()->error("[S3Provider] completeMultipartUpload failed: CURL={} HTTP={} Response:\n{}",
                                     res, httpCode, response);
-        throw std::runtime_error(
+        throw vh::diag::Error(
+            reasons::of(res, httpCode, response, responseHeaders),
             fmt::format("Failed to complete multipart upload to S3 (HTTP {}): {}", httpCode, response));
     }
 
@@ -291,12 +299,13 @@ void Controller::completeMultipartUpload(const std::filesystem::path& key, const
     if (parsed && doc.child("Error")) {
         log::Registry::cloud()->error("[S3Provider] completeMultipartUpload failed after HTTP 200: {}",
                                       aws::redactSignedEcho(response));
-        throw std::runtime_error(fmt::format("Failed to complete multipart upload to S3 ({}): {}",
+        throw vh::diag::Error(reasons::ofAnswer(httpCode, response, responseHeaders),
+                          fmt::format("Failed to complete multipart upload to S3 ({}): {}",
                                              doc.child("Error").child_value("Code"),
                                              doc.child("Error").child_value("Message")));
     }
     const std::string etag = parsed ? doc.child("CompleteMultipartUploadResult").child_value("ETag") : "";
-    if (etag.empty()) throw std::runtime_error("Multipart completion did not confirm the stored object");
+    if (etag.empty()) throw vh::diag::Error(vh::diag::Code::S3BadAnswer, "Multipart completion did not confirm the stored object");
     recordPutResponse(responseHeaders, etag);
 }
 
@@ -307,7 +316,7 @@ void Controller::abortMultipartUpload(const std::filesystem::path& key, const st
     recordRequest(RequestKind::Delete, 1, false);
 
     CURL* curl = curl_easy_init();
-    if (!curl) throw std::runtime_error("Failed to init curl for S3 abort multipart upload");
+    if (!curl) throw vh::diag::Error(vh::diag::Code::SystemResources, "Failed to init curl for S3 abort multipart upload");
 
     const auto keyStr = key.u8string();
     const std::string query = "?uploadId=" + uploadId;
@@ -329,5 +338,5 @@ void Controller::abortMultipartUpload(const std::filesystem::path& key, const st
     curl_easy_cleanup(curl);
 
     if (res != CURLE_OK)
-        throw std::runtime_error("Failed to abort multipart upload to S3: CURL error " + std::to_string(res));
+        throw vh::diag::Error(reasons::ofTransport(res), "Failed to abort multipart upload to S3: CURL error " + std::to_string(res));
 }

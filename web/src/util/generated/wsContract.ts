@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = 'e68ad689b3ef55f36adb22006e7ea7910876e5ee1c0e3a3df6d8b2b3dad4dee7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '3f6ec0ebe63bbd95bd84dacaac42031eae5659be20e74790c0c86ef7e12f3278'
+export const WS_MODELS_HASH = '1a7fb9f8e0faebf598b889329f0e4efca8f6801fbce6d2c6a90970b8429baed0'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -33,6 +33,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'device.mcp',
   'device.scope',
   'device.server.identity',
+  'diag.failures',
   'email.settings.device',
   'errors.unknown_command_code',
   'fs.entry.content_version',
@@ -785,6 +786,26 @@ export interface WsModels {
    */
   'EncryptionWaiverConfig': { retention_days: number }
   /**
+   * What failed in a sync run: each kind once, the most frequent first, without naming a file.
+   */
+  'FailedOperations': { operation: string; count: number; failure: WsModels['Failure'] }
+  /**
+   * Why something failed or stalled, as data (core/src/diag/Failure.cpp to_json; capability diag.failures).
+   * Every code: docs/admin/failure-codes.md.
+   */
+  'Failure': {
+    stage: string
+    stage_words: string
+    code: string
+    words: string
+    cause: 'unknown' | 'credentials' | 'permission' | 'network' | 'provider_limit' | 'provider_outage' | 'disk' | 'database' | 'configuration' | 'deployment_dependency' | 'integrity' | 'user_action' | 'vaulthalla_bug'
+    cause_words: string
+    retryable: boolean
+    upstream: { http_status: number | null; provider_code: string | null; request_id: string | null } | null
+    detail: string | null
+    docs: string
+  }
+  /**
    * auditing.files_trashed.* (Config.cpp to_json(FilesTrashedConfig)): how long the record of a file is kept
    * that has left the trash. How long it stays in the trash is trash.keep (trash.server.set).
    */
@@ -1248,6 +1269,7 @@ export interface WsModels {
     detail: string | null
     at: number | null
     record_id?: string | null
+    failure?: WsModels['Failure'] | null
   }
   /**
    * http_preview_server.* (Config.cpp to_json(HttpPreviewConfig)).
@@ -1636,6 +1658,7 @@ export interface WsModels {
       path: string
       error: string | null
       occurred_at: number | null
+      failure?: WsModels['Failure'] | null
     }[]
     checked_at: number
   }
@@ -3360,6 +3383,8 @@ export interface WsModels {
     stall_reason: string
     error_code: string
     error_message: string
+    failure?: WsModels['Failure'] | null
+    failed_operations?: WsModels['FailedOperations'][]
     num_ops_total: number
     num_failed_ops: number
     num_conflicts: number
@@ -3566,6 +3591,8 @@ export interface WsModels {
     error_code: string | null
     error_message: string | null
     stall_reason: string | null
+    failure?: WsModels['Failure'] | null
+    failed_operations?: WsModels['FailedOperations'][]
   }
   /**
    * A conflict recorded by a sync run (core/src/sync/model/Conflict.cpp to_json).
@@ -5346,7 +5373,12 @@ export interface WsModels {
    * core/src/ops/VaultSyncState.cpp). failing and stalling are what the findings system.storage.sync_failing
    * and system.storage.sync_stalling name the vault for.
    */
-  'VaultSyncState': { state: 'ok' | 'failing' | 'stalling' | 'unknown'; since: number | null; reason: string | null }
+  'VaultSyncState': {
+    state: 'ok' | 'failing' | 'stalling' | 'unknown'
+    since: number | null
+    reason: string | null
+    failure?: WsModels['Failure'] | null
+  }
   /**
    * vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are
    * config duration strings ("30s", "5m", "12h", "90d", "2w").

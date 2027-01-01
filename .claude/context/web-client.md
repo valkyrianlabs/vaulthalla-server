@@ -189,6 +189,9 @@
 - **Two vault lists:** where a person picks a vault to work in (Files, Gifts, Shares, the command palette, the identity check of HTTP lanes)
   the console reads `storage.vault.accessible.list` (`features/vaults/reach.ts`); `storage.vault.list` is for administering vaults only.
   `invalidate('storage.vault.list')` drops both. Offline specs that script only the plain list get the other one from it (`scriptedWs.ts`).
+- **Why something failed** (capability `diag.failures`): `features/health/failure.ts` + `FailureSaid.tsx` show a `Failure` in the server's words with the
+  cause and the message under "Details"; used by a run's details, the failed operations and a vault's "What failed". No code or word is
+  copied into the client. null and `unknown` fall back to the message. `typed-failures.spec.ts`.
 - **Drill-down** (capability `health.drilldown`): a point with `min`/`max` gets a band (`trends/band.ts`; only between points that have
   one); `operations_failed` is a count (`Trend.counts`, `COUNTS` in `series.ts`): `parseTrends` adds it up in steps (`binned`), every chart
   draws bars and its number is the sum (`readingOf`). What only the explorer draws is in

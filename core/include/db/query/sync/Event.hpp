@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Failure.hpp"
 #include "sync/Fwd.hpp"
 #include "vault/model/RemoteRef.hpp"
 
@@ -55,6 +56,8 @@ public:
         std::optional<std::time_t> ended_at{}, heartbeat_at{};
         std::uint64_t num_ops_total{}, num_failed_ops{}, num_conflicts{}, bytes_up{}, bytes_down{};
         std::optional<std::string> error_code{}, error_message{}, stall_reason{};
+        std::optional<diag::Failure> failure{};          // why it failed or stalled, as data; none: it did neither, or is an older one
+        std::vector<diag::FailedOperations> failed_operations{};
         std::optional<std::string> remote_name{};        // as `vh vault remote list` has it
         std::optional<std::string> bucket{};             // that it ran against, also when the remote has another one now or is gone
     };
@@ -92,6 +95,7 @@ public:
         std::string vault_name{};
         unsigned int runs = kFailingRuns;     // failed since the last one that succeeded
         std::optional<std::time_t> since{};   // the start of the first of these
+        std::optional<diag::Failure> failure{};   // the last one's
     };
     static std::vector<Failing> vaultsFailing(std::optional<unsigned int> vaultId = std::nullopt);   // of every vault, or of one
     // Vaults (sync on) with a pass that succeeded, by id.
@@ -107,6 +111,7 @@ public:
         std::optional<std::time_t> last_at{};
         unsigned int runs = kFailingRuns;     // stalled since the last one that ended otherwise
         std::optional<std::time_t> since{};   // the start of the first of these
+        std::optional<diag::Failure> failure{};   // the last one's
     };
     static std::vector<Stalling> bucketsStalling(std::optional<unsigned int> vaultId = std::nullopt);
 

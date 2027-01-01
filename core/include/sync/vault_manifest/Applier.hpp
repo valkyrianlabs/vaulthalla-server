@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "vault/model/RemoteRef.hpp"
 
 #include <vl/vaultfmt/manifest/Reconcile.hpp>
@@ -38,10 +39,10 @@ namespace vh::sync::vault_manifest {
 
 // The pass stalls: theirs names a key version this server doesn't hold or holds with another key check, or the head
 // didn't load completely (a segment from an older root or blind: applying it would delete what it lost).
-class ApplyStopped : public std::runtime_error {
+class ApplyStopped : public std::runtime_error, public diag::Reasoned {
 public:
-    explicit ApplyStopped(const std::string& message, const char* code = "manifest_apply_stopped")
-        : std::runtime_error(message), code_(code) {}
+    ApplyStopped(const std::string& message, const diag::Code why, const char* code = "manifest_apply_stopped")
+        : std::runtime_error(message), Reasoned({.code = why, .stage = diag::Stage::Manifest}), code_(code) {}
     // The first word of the stalled pass's reason: manifest_apply_stopped, or bucket_ahead (storage/BucketAhead.hpp).
     [[nodiscard]] const char* code() const noexcept { return code_; }
 

@@ -2,6 +2,7 @@
 #include "vault/model/APIKey.hpp"
 #include "storage/s3/curl/helpers.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/Reasons.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -81,7 +82,8 @@ Controller::getHeadObject(const std::filesystem::path &key) const {
         curl_easy_setopt(h, CURLOPT_NOBODY, 1L); // HEAD request
         curl_easy_setopt(h, CURLOPT_HTTPHEADER, headers.get());
     });
-    lastHead = {.performed = true, .transport_ok = resp.curl == CURLE_OK, .http_status = resp.http};
+    lastHead = {.performed = true, .transport_ok = resp.curl == CURLE_OK, .http_status = resp.http,
+                .why = resp.ok() ? vh::diag::Reason{} : reasons::of(resp.curl, resp.http, {}, resp.hdr)};
 
     if (!resp.ok()) {
         // 404 is an answer (the object is absent: a vault's first manifest HEAD, a removal check), not a failure.
@@ -145,7 +147,8 @@ void Controller::setObjectContentHash(const std::filesystem::path &key, const st
                                       key.string(), resp.curl, resp.http);
 
     if (!resp.ok())
-        throw std::runtime_error(
+        throw vh::diag::Error(
+            reasons::of(resp.curl, resp.http, resp.body, resp.hdr),
             fmt::format("Failed to set content hash metadata on S3 object (HTTP {}): {}", resp.http, resp.body));
 }
 
@@ -187,6 +190,7 @@ void Controller::setObjectEncryptionMetadata(const std::string &key, const std::
                                       key, resp.curl, resp.http);
 
     if (!resp.ok())
-        throw std::runtime_error(
+        throw vh::diag::Error(
+            reasons::of(resp.curl, resp.http, resp.body, resp.hdr),
             fmt::format("Failed to set encryption metadata on S3 object (HTTP {}): {}", resp.http, resp.body));
 }

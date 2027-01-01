@@ -18,7 +18,8 @@ public:
     static void deleteOperation(unsigned int id);
     static std::vector<OperationPtr> listOperationsByVault(unsigned int vaultId);
     static void markOperationCompleted(const OperationPtr& op);
-    static void markOperationStatus(unsigned int id, vh::sync::model::Operation::Status status, const std::optional<std::string>& error = std::nullopt);
+    static void markOperationStatus(unsigned int id, vh::sync::model::Operation::Status status, const std::optional<std::string>& error = std::nullopt,
+                                    const std::optional<diag::Failure>& failure = std::nullopt);
 };
 
 }

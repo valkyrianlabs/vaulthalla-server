@@ -40,7 +40,7 @@ void Relay::operator()() {
                                      e.what());
         shown.notDone();
     } catch (const std::exception& e) {
-        if (op) op->error = e.what();
+        if (op) op->failed(e, diag::Stage::Upload);
         log::Registry::sync()->error("[RelayTask] Not sent to remote {}: {} - {}", remote.row().name,
                                      log::file(file->id, file->path), e.what());
         shown.failed(e.what());

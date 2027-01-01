@@ -1,5 +1,7 @@
 #pragma once
 
+#include "diag/Failure.hpp"
+
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -19,6 +21,7 @@ struct RecentOperationError {
     std::string path;
     std::optional<std::string> error;
     std::optional<std::uint64_t> occurredAt;
+    std::optional<diag::Failure> failure{};   // why, as data; none: an older row, or a cancelled one
 };
 
 // One that has not moved for OperationStats::staleThresholdSeconds.

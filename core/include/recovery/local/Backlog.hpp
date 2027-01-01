@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "fs/Fwd.hpp"
 #include "recovery/Model.hpp"
 #include "storage/Fwd.hpp"
@@ -38,6 +39,7 @@ struct ReplayReport {
     uint64_t sent{}, already_upstream{}, skipped{}, released{}, failed{};
     bool blocked{false};                     // a replay request failed: don't write the key now
     std::optional<std::string> error;
+    diag::Reason why;                        // of `error`
 };
 
 // Before the current content of `file` (a live file of the engine's vault) is uploaded. Pending generations of the

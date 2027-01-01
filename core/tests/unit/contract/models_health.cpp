@@ -54,7 +54,8 @@ void checkHealthModels(Checker& c) {
                                                      health::unmeasured("fuse.checked", "Checked")},
                                         .subjects = {{.kind = "errno", .id = "EIO", .name = "Input/output error", .reason = "disk",
                                                       .detail = "12 in the last hour", .at = 1795700000},
-                                                     {.kind = "operation", .id = "operation", .name = "copy", .recordId = "812"},
+                                                     {.kind = "operation", .id = "operation", .name = "copy", .recordId = "812",
+                                                      .failure = diag::failure({.code = diag::Code::DiskFull}, diag::Stage::Transfer, "")},
                                                      health::vaultSubject(9)}}};
     for (const auto& e : raised.why.evidence) c.check(json(e), "HealthEvidence", e.rule);
     for (const auto& s : raised.why.subjects) c.check(json(s), "HealthSubject", s.kind);

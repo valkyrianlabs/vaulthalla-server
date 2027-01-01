@@ -32,6 +32,8 @@ export interface Subject {
   at: number | null
   // The one record it is about (capability `health.drilldown`): for an operation, the row `id` names the table of.
   recordId: string | null
+  // Why it failed, as the server has it (capability `diag.failures`).
+  failure?: unknown
 }
 
 export interface Explanation {
@@ -72,7 +74,7 @@ export const whyOf = (finding: object, entry?: object): Why => {
       }))
       .filter(e => e.label),
     subjects: list(raw.subjects)
-      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), reason: str(s.reason), detail: stopText(str(s.detail) ?? '') || null, at: num(s.at), recordId: str(s.record_id) }))
+      .map(s => ({ kind: str(s.kind) ?? '', id: str(s.id) ?? '', name: str(s.name), reason: str(s.reason), detail: stopText(str(s.detail) ?? '') || null, at: num(s.at), recordId: str(s.record_id), ...(s.failure ? { failure: s.failure } : {}) }))
       // "The disk", with nothing more to say about it, is what the finding said already.
       .filter(s => (s.id || s.name) && (s.kind !== 'disk' || s.name || s.detail)),
     openedAt: num(raw.opened_at),

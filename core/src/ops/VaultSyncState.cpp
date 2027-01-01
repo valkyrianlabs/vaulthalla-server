@@ -30,19 +30,21 @@ SyncStates::SyncStates(Actor actor, const std::optional<std::uint32_t> vaultId)
     : actor_(std::move(actor)), troubles_(vh::stats::model::SyncTroubles::now(vaultId)), synced_(SyncRuns::vaultsSynced(vaultId)) {}
 
 SyncState SyncStates::of(const std::uint32_t vaultId) const {
-    const auto told = [&](const SyncState::Kind kind, const std::optional<std::time_t> since, const std::string& why) {
+    const auto told = [&](const SyncState::Kind kind, const std::optional<std::time_t> since, const std::string& why,
+                          const std::optional<diag::Failure>& failure) {
         SyncState out{.kind = kind, .since = since};
-        if (const auto line = inOneLine(why); !line.empty() && (stats::canViewVault(actor_, vaultId) || stats::canViewSystem(actor_)))
-            out.reason = line;
+        if (!stats::canViewVault(actor_, vaultId) && !stats::canViewSystem(actor_)) return out;
+        if (const auto line = inOneLine(why); !line.empty()) out.reason = line;
+        out.failure = failure;
         return out;
     };
     if (const auto it = std::ranges::find(troubles_.failing, vaultId, &SyncRuns::Failing::vault_id); it != troubles_.failing.end())
-        return told(SyncState::Kind::Failing, it->since, it->error.value_or(""));
+        return told(SyncState::Kind::Failing, it->since, it->error.value_or(""), it->failure);
     // Of several buckets the one that has stalled longest.
     const SyncRuns::Stalling* stalling = nullptr;
     for (const auto& bucket : troubles_.stalling)
         if (bucket.vault_id == vaultId && (!stalling || bucket.since < stalling->since)) stalling = &bucket;
-    if (stalling) return told(SyncState::Kind::Stalling, stalling->since, vh::stats::model::stallReason(*stalling));
+    if (stalling) return told(SyncState::Kind::Stalling, stalling->since, vh::stats::model::stallReason(*stalling), stalling->failure);
     if (std::ranges::contains(troubles_.told_elsewhere, vaultId) || !std::ranges::contains(synced_, vaultId)) return {};
     return {.kind = SyncState::Kind::Ok};
 }
@@ -54,7 +56,8 @@ nlohmann::json toJson(const SyncState& state) {
                                                                  : "unknown";
     return {{"state", word},
             {"since", state.since ? nlohmann::json(static_cast<std::int64_t>(*state.since)) : nlohmann::json(nullptr)},
-            {"reason", state.reason ? nlohmann::json(*state.reason) : nlohmann::json(nullptr)}};
+            {"reason", state.reason ? nlohmann::json(*state.reason) : nlohmann::json(nullptr)},
+            {"failure", diag::orNull(state.failure)}};
 }
 
 }

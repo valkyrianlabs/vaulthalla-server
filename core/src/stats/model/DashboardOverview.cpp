@@ -1484,7 +1484,8 @@ void addOperationFindings(DashboardCardSummary& card, const OperationStats& stat
         for (const auto& e : stats.recentFailures) {
             // The path stays out: whoever sees the health need not see the vault.
             why.subjects.push_back({.kind = "operation", .id = e.source, .name = e.operation, .reason = "failed", .detail = operationFailureText(e),
-                                    .at = e.occurredAt, .recordId = e.id.empty() ? std::nullopt : std::optional(e.id)});
+                                    .at = e.occurredAt, .recordId = e.id.empty() ? std::nullopt : std::optional(e.id), .failure = e.failure});
+            if (auto& told = why.subjects.back(); told.failure) told.failure->detail = told.detail.value_or("");
         }
         dashboardOverviewAddIssue(card, "system.operations.failed_recent", "warning",
                                   operationsText(failed) + " failed in the last 24 hours.", std::move(why),
@@ -1653,6 +1654,7 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<vh::db:
         const auto name = dashboardOverviewNameOf(v.vault_id, names, v.vault_name);
         list.push_back(dashboardOverviewVaultName(v.vault_id, name));
         why.subjects.push_back(health::vaultSubject(v.vault_id, "sync_failed", v.error, name));
+        why.subjects.back().failure = v.failure;
         if (v.last_at) why.subjects.back().at = static_cast<std::uint64_t>(*v.last_at);
     }
     const auto ids = dashboardOverviewList(list);
@@ -1675,6 +1677,7 @@ void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<vh::db
         if (const auto told = dashboardOverviewVaultName(b.vault_id, name); list.empty() || list.back() != told) list.push_back(told);
         why.subjects.push_back(health::vaultSubject(
             b.vault_id, "sync_stalled", dashboardOverviewText(stallReason(b)), name));
+        why.subjects.back().failure = b.failure;
         if (b.last_at) why.subjects.back().at = static_cast<std::uint64_t>(*b.last_at);
     }
     if (list.empty()) return;

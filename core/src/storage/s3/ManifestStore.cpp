@@ -8,6 +8,7 @@
 
 #include <cstdio>
 #include <ctime>
+#include <exception>
 
 namespace vh::storage::s3 {
 
@@ -115,9 +116,9 @@ std::string ManifestStore::put(const std::string& key, const std::vector<uint8_t
     try {
         s3_->uploadBufferWithMetadataConditional(key, bytes, manifest_store_detail::optionsFor(key), ifMatch, ifNoneMatch);
     } catch (const ConditionalRequestFailed& e) {
-        throw vl::vaultfmt::manifest::PreconditionFailed(e.what());
+        std::throw_with_nested(vl::vaultfmt::manifest::PreconditionFailed(e.what()));
     } catch (const PreconditionsUnsupported& e) {
-        throw vl::vaultfmt::manifest::ConditionsUnsupported(e.what());
+        std::throw_with_nested(vl::vaultfmt::manifest::ConditionsUnsupported(e.what()));
     }
     return Controller::lastPutOutcome().etag;
 }
@@ -133,7 +134,7 @@ vl::vaultfmt::manifest::PutResult ManifestStore::put(const std::string& key, con
         throw;
     } catch (const std::runtime_error& e) {
         // A transport failure or a non-2xx answer: the provider may have applied the PUT all the same.
-        throw vl::vaultfmt::manifest::PutOutcomeUnknown(e.what());
+        std::throw_with_nested(vl::vaultfmt::manifest::PutOutcomeUnknown(e.what()));
     }
     const auto outcome = Controller::lastPutOutcome();
     return {outcome.etag, outcome.version_id};
@@ -156,7 +157,7 @@ std::vector<vl::vaultfmt::manifest::ListedObject> ManifestStore::list(const std:
     const auto xml = s3_->listObjects(prefix);
     pugi::xml_document doc;
     if (!doc.load_buffer(xml.data(), xml.size()))
-        throw std::runtime_error("manifest: the bucket listing of " + prefix + " is not XML");
+        throw diag::Error(diag::Code::S3BadAnswer, "manifest: the bucket listing of " + prefix + " is not XML");
     std::vector<vl::vaultfmt::manifest::ListedObject> out;
     for (const auto page : doc.children("ListBucketResult")) {
         for (const auto contents : page.children("Contents")) {

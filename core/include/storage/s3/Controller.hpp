@@ -1,6 +1,7 @@
 #pragma once
 
 #include "curl/wrappers.hpp"
+#include "diag/Reason.hpp"
 #include "storage/upstream/Guard.hpp"
 #include "vault/Fwd.hpp"
 #include "vault/model/RemoteRef.hpp"
@@ -72,10 +73,10 @@ namespace vh::storage::s3 {
         std::optional<std::chrono::seconds> timeout{};
     };
 
-    class RequestBudgetExceeded final : public std::runtime_error {
+    class RequestBudgetExceeded final : public std::runtime_error, public diag::Reasoned {
     public:
         explicit RequestBudgetExceeded(const std::string& message, std::string kind = {})
-            : std::runtime_error(message), kind_(std::move(kind)) {}
+            : std::runtime_error(message), Reasoned(diag::Code::BudgetRequests), kind_(std::move(kind)) {}
 
         [[nodiscard]] const std::string& kind() const noexcept { return kind_; }
 
@@ -83,39 +84,44 @@ namespace vh::storage::s3 {
         std::string kind_;
     };
 
-    class ConditionalRequestFailed final : public std::runtime_error {
+    class ConditionalRequestFailed final : public std::runtime_error, public diag::Reasoned {
     public:
-        explicit ConditionalRequestFailed(const std::string& message) : std::runtime_error(message) {}
+        explicit ConditionalRequestFailed(const std::string& message, diag::Reason why = {.code = diag::Code::S3Changed})
+            : std::runtime_error(message), Reasoned(std::move(why)) {}
     };
 
     // A conditional PUT (If-Match / If-None-Match) the provider refused to evaluate: HTTP 501, or a 400 whose error
     // code is NotImplemented (Backblaze B2 answers both headers with 501 NotImplemented). Nothing was written. Distinct
     // from ConditionalRequestFailed (the condition was evaluated and did not hold) and from every other failure: the
     // bucket can't do conditional writes at all (design/encryption/06-publish-without-preconditions.md §7).
-    class PreconditionsUnsupported final : public std::runtime_error {
+    class PreconditionsUnsupported final : public std::runtime_error, public diag::Reasoned {
     public:
-        explicit PreconditionsUnsupported(const std::string& message) : std::runtime_error(message) {}
+        explicit PreconditionsUnsupported(const std::string& message, diag::Reason why = {.code = diag::Code::S3Unsupported})
+            : std::runtime_error(message), Reasoned(std::move(why)) {}
     };
 
-    class ObjectNotFound final : public std::runtime_error {
+    class ObjectNotFound final : public std::runtime_error, public diag::Reasoned {
     public:
-        explicit ObjectNotFound(const std::string& message) : std::runtime_error(message) {}
+        explicit ObjectNotFound(const std::string& message, diag::Reason why = {.code = diag::Code::S3NoSuchKey})
+            : std::runtime_error(message), Reasoned(std::move(why)) {}
     };
 
     // A ListObjectVersions the provider doesn't implement: HTTP 501, or an error whose code is NotImplemented
     // (Cloudflare R2 keeps no object versions and answers ?versions so). The bucket has no version history to list,
     // which is not a failed request: ManifestStore reports it as an empty listing (vl-vaultfmt Store.hpp), while every
     // other failure still throws.
-    class VersionListingUnsupported final : public std::runtime_error {
+    class VersionListingUnsupported final : public std::runtime_error, public diag::Reasoned {
     public:
-        explicit VersionListingUnsupported(const std::string& message) : std::runtime_error(message) {}
+        explicit VersionListingUnsupported(const std::string& message, diag::Reason why = {.code = diag::Code::S3Unsupported})
+            : std::runtime_error(message), Reasoned(std::move(why)) {}
     };
 
     // A CopyObject whose source is larger than one request may copy (5 GiB). Thrown before anything is sent or
     // metered; the caller falls back to a bounded transfer (GET + PUT).
-    class ObjectTooLargeForCopy final : public std::runtime_error {
+    class ObjectTooLargeForCopy final : public std::runtime_error, public diag::Reasoned {
     public:
-        explicit ObjectTooLargeForCopy(const std::string& message) : std::runtime_error(message) {}
+        explicit ObjectTooLargeForCopy(const std::string& message, diag::Reason why = {.code = diag::Code::S3TooLarge})
+            : std::runtime_error(message), Reasoned(std::move(why)) {}
     };
 
     // A streamed GET (Controller::streamObject).
@@ -190,10 +196,11 @@ namespace vh::storage::s3 {
     // A DELETE the provider refused for this object or version (HTTP 403/409/400 with an S3 error code, e.g.
     // AccessDenied for a version under Object Lock retention or a legal hold, or a permission the key lacks). Nothing
     // was deleted. Transport failures and 5xx are std::runtime_error (retryable) instead.
-    class DeleteRefused final : public std::runtime_error {
+    class DeleteRefused final : public std::runtime_error, public diag::Reasoned {
     public:
-        DeleteRefused(const std::string& message, std::string code, const long status)
-            : std::runtime_error(message), code_(std::move(code)), status_(status) {}
+        DeleteRefused(const std::string& message, std::string code, const long status,
+                      diag::Reason why = {.code = diag::Code::S3AccessDenied})
+            : std::runtime_error(message), Reasoned(std::move(why)), code_(std::move(code)), status_(status) {}
         [[nodiscard]] const std::string& code() const noexcept { return code_; }
         [[nodiscard]] long status() const noexcept { return status_; }
 
@@ -226,10 +233,10 @@ namespace vh::storage::s3 {
 
     // A RestoreObject the provider refused for a reason every other object would meet too (HTTP 400/403/501: no
     // s3:RestoreObject permission, a provider without the operation). Nothing was requested.
-    class RestoreRefused final : public std::runtime_error {
+    class RestoreRefused final : public std::runtime_error, public diag::Reasoned {
     public:
-        explicit RestoreRefused(const std::string& message, std::string code)
-            : std::runtime_error(message), code_(std::move(code)) {}
+        RestoreRefused(const std::string& message, std::string code, diag::Reason why = {.code = diag::Code::S3Rejected})
+            : std::runtime_error(message), Reasoned(std::move(why)), code_(std::move(code)) {}
         [[nodiscard]] const std::string& code() const noexcept { return code_; }
 
     private:
@@ -470,6 +477,7 @@ namespace vh::storage::s3 {
             bool performed = false;
             bool transport_ok = false;
             long http_status = 0;
+            diag::Reason why{};   // of an answer that isn't a success
         };
         static void resetLastHeadOutcome() noexcept;
         [[nodiscard]] static HeadOutcome lastHeadOutcome() noexcept;
@@ -570,6 +578,7 @@ namespace vh::storage::s3 {
             std::string transport_error;
             long http_status{};
             std::string headers;  // raw response header lines
+            CURLcode curl{CURLE_OK};   // why transport_ok is false
         };
 
         // (HTTP status, body bytes) -> false aborts the transfer.
@@ -604,11 +613,12 @@ namespace vh::storage::s3 {
                                             const std::optional<std::string> &ifSourceMatchEtag) const;
 
         enum class RequestKind { List, Head, Get, Put, MultipartPut, Copy, Delete, DownloadBytes };
-        class RetryableUploadPartError : public std::runtime_error {
+        class RetryableUploadPartError : public std::runtime_error, public diag::Reasoned {
         public:
             // `connection`: the connection failed; false: the provider answered that it is busy.
-            explicit RetryableUploadPartError(const std::string& what, const bool connection = true)
-                : std::runtime_error(what), connection_(connection) {}
+            explicit RetryableUploadPartError(const std::string& what, const bool connection = true,
+                                              diag::Reason why = {.code = diag::Code::NetFailed})
+                : std::runtime_error(what), Reasoned(std::move(why)), connection_(connection) {}
             [[nodiscard]] bool connection() const noexcept { return connection_; }
 
         private:

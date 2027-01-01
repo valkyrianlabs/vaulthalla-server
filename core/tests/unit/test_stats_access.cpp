@@ -15,6 +15,7 @@
 #include "db/query/stats/MetricSamples.hpp"
 #include "db/query/stats/Snapshot.hpp"
 #include "rbac/identities/User.hpp"
+#include "diag/Failure.hpp"
 #include "ops/Error.hpp"
 #include "ops/Roles.hpp"
 #include "ops/Stats.hpp"
@@ -300,8 +301,9 @@ TEST_F(StatsAccessTest, AVaultSaysWhetherItsSyncsWorkToWhoeverMaySeeIt) {
     using Vaults = protocols::ws::handler::Vaults;
     const auto failing = vaultFor(alice);
     db::Transactions::exec("failing runs", [&](pqxx::work& txn) {
-        txn.exec("INSERT INTO sync_event (vault_id, status, timestamp_begin, timestamp_end, error_message) SELECT $1, 'error', "
-                 "to_timestamp(1767225600 + n), to_timestamp(1767225600 + n), 'the bucket said no' FROM generate_series(0, 2) n", pqxx::params{failing});
+        txn.exec("INSERT INTO sync_event (vault_id, status, timestamp_begin, timestamp_end, error_message, failure) SELECT $1, 'error', "
+                 "to_timestamp(1767225600 + n), to_timestamp(1767225600 + n), 'the bucket said no', $2::jsonb FROM generate_series(0, 2) n",
+                 pqxx::params{failing, diag::stored(diag::failure({.code = diag::Code::S3AccessDenied}, diag::Stage::Upload, ""))});
     });
     const auto looker = "sa_looks_" + statsTag();
     (void)ops::roles::createAdminRole(superUser, {.name = looker, .permissions = {.changes = {{"admin.vaults.user.view", true}}}}, "test");
@@ -320,9 +322,10 @@ TEST_F(StatsAccessTest, AVaultSaysWhetherItsSyncsWorkToWhoeverMaySeeIt) {
         ADD_FAILURE() << user->name() << " doesn't list it";
         return got;
     };
-    const json without{{"state", "failing"}, {"since", 1767225600}, {"reason", nullptr}};
+    const json without{{"state", "failing"}, {"since", 1767225600}, {"reason", nullptr}, {"failure", nullptr}};
     auto with = without;
     with["reason"] = "the bucket said no";
+    with["failure"] = diag::failure({.code = diag::Code::S3AccessDenied}, diag::Stage::Upload, "the bucket said no");
     EXPECT_EQ(shown(looks), without);
     for (const auto& user : {superUser, orgAdmin, vaultAdmin, support}) EXPECT_EQ(shown(user), with) << user->name();
     // Somebody with only a role on the vault has it on the accessible list, not on the one of who administers vaults.

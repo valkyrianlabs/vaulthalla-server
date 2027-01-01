@@ -12,6 +12,8 @@ import { plainError } from '@/lib/plainError'
 import { BarList } from '@/features/health/charts'
 import { formatUnit } from '@/features/health/units'
 import { Detail, DetailSkeleton, Readings, Status, SubHeading } from '@/features/health/components'
+import { failureOf } from '@/features/health/failure'
+import { FailureSaid } from '@/features/health/FailureSaid'
 import { failureId, whyOf, type Subject } from '@/features/health/findings/evidence'
 import { detailPoll } from '@/features/health/hooks'
 import { useHash } from '@/features/health/pageHooks'
@@ -24,7 +26,9 @@ import { DAY_SECONDS, readingOf, type Trend } from '@/features/health/trends/ser
 const useOperations = () => useWs('stats.system.operations', null, detailPoll)
 const sentence = (word: string) => titleCase(word).replace(/ (\w)/g, (_, c: string) => ` ${c.toLowerCase()}`)
 
-const Failure = ({ id, here, operation, status, at, path, error }: { id?: string; here: boolean; operation: string | null; status: string | null; at: unknown; path: string | null; error: string | null }) => (
+const Failure = ({ id, here, operation, status, at, path, error, failure }: { id?: string; here: boolean; operation: string | null; status: string | null; at: unknown; path: string | null; error: string | null; failure?: unknown }) => {
+  const typed = failureOf(failure)
+  return (
   <li
     id={id}
     aria-current={here || undefined}
@@ -37,9 +41,16 @@ const Failure = ({ id, here, operation, status, at, path, error }: { id?: string
       </span>
     </div>
     {path ? <p className="mt-1 font-mono text-xs break-all text-fg-muted">{path}</p> : null}
-    {error ? <p className="mt-1 break-words text-fg-muted">{plainError(error)}</p> : null}
+    {typed ? (
+      <div className="mt-1">
+        <FailureSaid failure={typed} line={error && plainError(error)} />
+      </div>
+    ) : error ? (
+      <p className="mt-1 break-words text-fg-muted">{plainError(error)}</p>
+    ) : null}
   </li>
-)
+  )
+}
 
 // The failure a link names that the list doesn't have: the finding counts a whole day, the list only holds the latest. What the
 // finding itself knows of it is shown, which is everything but the path.
@@ -50,7 +61,7 @@ const Elsewhere = ({ id, subject }: { id: string; subject: Subject | undefined }
     </p>
     {subject ? (
       <ul className="border-y border-line">
-        <Failure id={id} here operation={subject.name} status="error" at={subject.at} path={null} error={subject.detail} />
+        <Failure id={id} here operation={subject.name} status="error" at={subject.at} path={null} error={subject.detail} failure={subject.failure} />
       </ul>
     ) : null}
   </div>
@@ -84,6 +95,7 @@ export const Failures = () => {
                     at={e.occurred_at}
                     path={text(e.path) ?? text(e.target)}
                     error={text(e.error)}
+                    failure={e.failure}
                   />
                 ))}
               </ul>

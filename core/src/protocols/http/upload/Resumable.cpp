@@ -750,6 +750,16 @@ void settleSessionIfDone(const SessionPtr& s) {
     }
 }
 
+// Of a file's stable code (Failure::code) what it means to the failure of a share link's upload.
+[[nodiscard]] diag::Code codeOfFailure(const std::string_view code) {
+    if (code == "key_rotated" || code == "precondition_failed") return diag::Code::ContentChanged;
+    if (code == "integrity") return diag::Code::IntegrityMismatch;
+    if (code == "forbidden") return diag::Code::FsDenied;
+    if (code == "read_only") return diag::Code::FsReadOnly;
+    if (code == "conflict" || code == "already_exists") return diag::Code::FsExists;
+    return diag::Code::Unknown;
+}
+
 void failFile(const SessionPtr& s, const uint32_t ordinal, const std::string& code, const std::string& message,
               const std::optional<std::string>& etag = std::nullopt) {
     std::string fileId, shareUploadId;
@@ -780,7 +790,7 @@ void failFile(const SessionPtr& s, const uint32_t ordinal, const std::string& co
     if (s->share && !shareUploadId.empty() && shareCaller) {
         try {
             if (const auto principal = shareCaller->sharePrincipal())
-                shareManager()->failUpload(*principal, shareUploadId, "resumable_" + code);
+                shareManager()->failUpload(*principal, shareUploadId, "resumable_" + code, {.code = codeOfFailure(code)});
         } catch (const std::exception&) {
         }
     }
@@ -1573,7 +1583,7 @@ void removeSession(const SessionPtr& s, const std::string& reason) {
                 for (const auto& id : openShareUploads) {
                     try {
                         if (reason == "http_upload_cancelled") manager->cancelUpload(*principal, id);
-                        else manager->failUpload(*principal, id, reason);
+                        else manager->failUpload(*principal, id, reason, {.code = diag::Code::UploadInterrupted});
                     } catch (const std::exception&) {
                     }
                 }
@@ -1801,7 +1811,7 @@ struct NewFile {
             } catch (const std::exception& e) {
                 for (const auto& sid : started) {
                     try {
-                        manager->failUpload(*principal, sid, "resumable_create_failed");
+                        manager->failUpload(*principal, sid, "resumable_create_failed", diag::reasonOf(e));
                     } catch (const std::exception&) {
                     }
                 }

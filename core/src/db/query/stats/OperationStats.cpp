@@ -86,6 +86,7 @@ std::vector<RecentError> recentErrors(const pqxx::result& res) {
     out.reserve(res.size());
 
     for (const auto& row : res) {
+        const auto error = optionalOperationStatsString(row, "error");
         out.push_back(RecentError{
             .source = operationStatsString(row, "source"),
             .id = operationStatsString(row, "id"),
@@ -93,8 +94,9 @@ std::vector<RecentError> recentErrors(const pqxx::result& res) {
             .status = operationStatsString(row, "status"),
             .target = operationStatsString(row, "target"),
             .path = operationStatsString(row, "path"),
-            .error = optionalOperationStatsString(row, "error"),
+            .error = error,
             .occurredAt = optionalOperationStatsTimestamp(row, "occurred_at"),
+            .failure = diag::fromStored(optionalOperationStatsString(row, "failure"), error.value_or("")),
         });
     }
     return out;

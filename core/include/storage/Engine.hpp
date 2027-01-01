@@ -9,6 +9,7 @@
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
+#include "diag/Reason.hpp"
 #include "fs/Fwd.hpp"
 #include "rbac/identities/Fwd.hpp"
 #include "sync/Fwd.hpp"
@@ -33,9 +34,9 @@ namespace vh::storage {
     // Engine::copy failed for a reason other than its authorizer's refusal: `error` is the errno fs::Filesystem::copy
     // reported (ENOSPC: the vault's quota; ENODATA: content not stored here and not fetched; ...), what() says it in
     // words. Nothing was copied.
-    struct CopyFailed final : std::runtime_error {
+    struct CopyFailed final : std::runtime_error, diag::Reasoned {
         int error{};
-        CopyFailed(const int err, const std::string& what) : std::runtime_error(what), error(err) {}
+        CopyFailed(const int err, const std::string& what) : std::runtime_error(what), Reasoned(diag::reasonOfTransfer(err)), error(err) {}
     };
 
     struct Engine : std::enable_shared_from_this<Engine> {

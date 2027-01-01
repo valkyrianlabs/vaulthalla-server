@@ -42,9 +42,9 @@ std::optional<std::string> CloudEngine::uploadGeneration(const Remote& remote, c
                                                          const db::query::recovery::GenerationRow& generation) const {
     std::error_code ec;
     if (!std::filesystem::is_regular_file(blob, ec))
-        throw ContentUnavailable("the retained generation's blob is missing: " + blob.string());
+        throw ContentUnavailable("the retained generation's blob is missing: " + blob.string(), {.code = diag::Code::DiskMissing});
     if (!generation.encryption_iv || generation.encryption_iv->empty() || !generation.key_version)
-        throw ContentUnavailable("the retained generation has no encryption metadata: " + generation.path);
+        throw ContentUnavailable("the retained generation has no encryption metadata: " + generation.path, {.code = diag::Code::IntegrityMismatch});
 
     // The generation as the files row described it then: its own IV, key version and hash go on the object.
     auto file = std::make_shared<vh::fs::model::File>();
@@ -62,19 +62,19 @@ std::optional<std::string> CloudEngine::uploadGeneration(const Remote& remote, c
     const bool opaque = opaqueLayout();
     if (opaque) {
         file->object_uid = vl::vaultfmt::keys::uidOfContentKey(key.string());
-        if (!file->object_uid) throw ContentUnavailable("the retained generation has no object key: " + generation.path);
+        if (!file->object_uid) throw ContentUnavailable("the retained generation has no object key: " + generation.path, {.code = diag::Code::IntegrityMismatch});
     }
 
     auto options = remote.requestOptionsFor(s3::provider::RequestOperation::PutObject, key.string(), file->path);
     if (!opaque) options.metadata = getMetaMapFromFile(file);
 
     if (!s3Vault()->encrypt_upstream) {
-        if (!encryptionManager) throw ContentUnavailable("no encryption manager for vault " + std::to_string(vault->id));
+        if (!encryptionManager) throw ContentUnavailable("no encryption manager for vault " + std::to_string(vault->id), {.code = diag::Code::KeyMissing});
         crypto::SecretKeyPtr secret;
         try {
             secret = encryptionManager->historicalKeySnapshot(*generation.key_version);
         } catch (const vh::vault::KeyVersionUnavailable& e) {
-            throw ContentUnavailable(e.what());
+            throw ContentUnavailable(e.what(), e.reason());
         }
         std::vector<uint8_t> plaintext;
         const BacklogWipeOnExit wipePlaintext{plaintext};
@@ -109,7 +109,7 @@ std::optional<std::string> CloudEngine::uploadGeneration(const Remote& remote, c
         std::vector<uint8_t> header(std::min<uint64_t>(size, vl::vaultfmt::vhf1::kHeaderSize));
         if (std::ifstream in(blob, std::ios::binary);
             !in.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size())))
-            throw ContentUnavailable("the retained generation's blob is unreadable: " + blob.string());
+            throw ContentUnavailable("the retained generation's blob is unreadable: " + blob.string(), {.code = diag::Code::DiskFailed});
         try {
             requireOpaqueHeader(header, *file);
         } catch (const IntegrityError& e) {

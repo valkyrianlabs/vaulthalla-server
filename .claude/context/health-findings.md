@@ -11,6 +11,15 @@ vaulthalla/desktop#75; server issues #482, #483).
   comparison holds, a `metric_key` names a card metric with that very value) is checked by `HealthEvidence.*`
   (`test_health_evidence.cpp`). Vault ids and counts, never a file's name or an operation's path. The overview and severity answers
   don't carry them; `health.findings.list` does.
+- **Typed failures** (`diag/`, migration 229, capability `diag.failures`, `docs/admin/failure-codes.md`): `diag::Failure` is step, code,
+  cause, `retryable`, the provider's answer and `detail` (the old line, kept in the row's own text column, never in the jsonb: the typed
+  fields leave the node later and name no file). `diag/Catalog.cpp` is the one place for a code's words, cause, default retry and docs
+  heading; codes are appended, never renamed (`FailureCatalog.*` checks the list, and the page line by line). **Classify where the error
+  originates, never by text:** throw `diag::Error(reason, message)`, or give a typed exception the `diag::Reasoned` mixin; S3 answers and
+  curl codes go through `storage/s3/Reasons.hpp`; errno, libpqxx, the pool and `ops::` refusals are read from the type by
+  `diag::reasonOf`. Rethrowing in other words: pass `diag::reasonOf(e)` on, or `std::throw_with_nested`. A new `SyncStalled` takes a
+  reason. Runs: `Event::failure` (of what most of its operations failed of) and `failed_operations` (kinds with counts, at most 16);
+  a cancelled run has none. Told only where the reason is (`VaultSyncState`). Tests: `test_diag_failure.cpp`, `HealthSignalsDbTest`.
 - **System health** (`system.health.*`): one class per check from `stats::model::systemHealthConcerns`, the one rule behind
   `SystemHealth::overallStatus`, too. `SystemHealth::unchecked` / `DashboardCardSummary::unchecked` name classes whose check could
   not run: a `catch` around a check adds its class there. `system.health.unhealthy` is gone (224 deletes its marks).

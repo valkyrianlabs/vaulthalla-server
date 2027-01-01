@@ -1,5 +1,7 @@
 #pragma once
 
+#include "diag/Failure.hpp"
+
 #include <nlohmann/json_fwd.hpp>
 
 #include <cstdint>
@@ -34,6 +36,7 @@ struct Subject {
     std::optional<std::string> detail{};                 // for people
     std::optional<std::uint64_t> at{};                   // when it happened (epoch seconds)
     std::optional<std::string> recordId{};               // the one row it is about, where `id` only says of which table
+    std::optional<diag::Failure> failure{};              // why it failed or stalled, as data, where that was recorded
 };
 
 struct Why {

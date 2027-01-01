@@ -10,6 +10,8 @@ import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Notice } from '@/components/ui/Notice'
 import { DefinitionList } from '@/components/ui/Panel'
 import { InlineError, Loading } from '@/components/ui/State'
+import { failureOf, kindText } from '@/features/health/failure'
+import { FailureSaid } from '@/features/health/FailureSaid'
 import { formatBytes, formatDateTime, formatInt } from '@/lib/format'
 import type { VaultDetail } from '@/features/vaults/model'
 import { cutShort, lastSign, lengthText, reasonOf, RUN_TONE, RUN_WORD, runState, triggerText, uncounted, type SyncRun } from '@/features/vaults/sync/runs/model'
@@ -19,6 +21,10 @@ import { hasSeveralBuckets } from '@/models/vaultBuckets'
 const Body = ({ run, vault, now }: { run: SyncRun; vault: VaultDetail; now: number }) => {
   const state = runState(run, now)
   const reason = reasonOf(run)
+  const failure = failureOf(run.failure)
+  // Of one kind, it is what the run itself says.
+  const kinds = run.failed_operations ?? []
+  const several = kinds.length > 1 || (kinds.length === 1 && kinds[0].failure.code !== failure?.code)
   const remote = hasSeveralBuckets(vault) ? vault.remotes?.find(r => r.id === run.remote_id) : undefined
   const ended = run.ended_at !== null && !cutShort(run)
   const rows: [React.ReactNode, React.ReactNode][] = [
@@ -51,10 +57,20 @@ const Body = ({ run, vault, now }: { run: SyncRun; vault: VaultDetail; now: numb
   ]
   return (
     <div className="space-y-4">
-      {reason ? (
+      {reason || failure ? (
         <Notice tone={state === 'error' || state === 'stalled' ? 'danger' : 'info'}>
-          <p className="break-words">{reason}</p>
+          {failure ? <FailureSaid failure={failure} line={reason} /> : <p className="break-words">{reason}</p>}
         </Notice>
+      ) : null}
+      {several ? (
+        <ul aria-label="What failed" className="divide-y divide-line border-y border-line text-sm" data-testid="sync-run-failed">
+          {kinds.map((kind, i) => (
+            <li key={i} className="flex gap-3 py-2">
+              <span className="shrink-0 text-fg-muted tabular">{kindText(kind)}</span>
+              <span className="min-w-0 break-words">{kind.failure.words}</span>
+            </li>
+          ))}
+        </ul>
       ) : null}
       {state === 'silent' ? <p className="text-sm text-fg-muted">This run never said that it ended. The server most likely stopped in the middle of it.</p> : null}
       <DefinitionList items={rows} />

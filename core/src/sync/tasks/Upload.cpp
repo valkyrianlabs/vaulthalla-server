@@ -56,7 +56,7 @@ void Upload::operator()() {
         // replay holds this upload back; the next pass retries both.
         if (const auto replay = vh::recovery::local::backlog::replayBeforeUpload(*engine, *file, over ? &*over : nullptr);
             replay.blocked)
-            throw std::runtime_error("earlier versions could not be replayed upstream: " + replay.error.value_or("unknown"));
+            throw vh::diag::Error(replay.why, "earlier versions could not be replayed upstream: " + replay.error.value_or("unknown"));
         const bool there = previousETag && engine->matchesPublishedUpload(remote, file, *previousETag);
         if (there) op->size_bytes = 0;
         else {
@@ -79,7 +79,7 @@ void Upload::operator()() {
         waits = std::current_exception();   // no failure: the pass says what it waits for (Local::processFutures)
         shown.notDone();
     } catch (const std::exception& e) {
-        if (op) op->error = e.what();
+        if (op) op->failed(e, vh::diag::Stage::Upload);
         log::Registry::sync()->error("[UploadTask] Failed to upload file: {} - {}", log::file(file->id, file->path), e.what());
         shown.failed(e.what());
     }

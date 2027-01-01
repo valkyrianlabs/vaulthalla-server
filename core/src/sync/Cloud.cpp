@@ -222,7 +222,7 @@ void Cloud::operator()() {
         if (const auto access = bucket->access(); access.mode != rac::Mode::Full)
             throw SyncStalled(fmt::format("skipped: remote {}{}",
                                           access.mode == rac::Mode::ReadOnly ? "read-only" : "unavailable",
-                                          access.reason ? " (" + *access.reason + ")" : std::string{}));
+                                          access.reason ? " (" + *access.reason + ")" : std::string{}), {.code = vh::diag::Code::BucketRestricted, .stage = vh::diag::Stage::Preparing});
         const ScopedS3RequestBudget s3Budget(*bucket, cloudEngine()->remote_policy()->s3_request_budget);
 
         // Before anything else, the trash included: a server restored from an older backup must not change a bucket that has
@@ -236,16 +236,16 @@ void Cloud::operator()() {
         // afterwards. The bins are cleared below however the stages end.
         const Stage maintainingStages[] = {
             {"shared",   [this]{ processSharedOps(); }},
-            {"initBins", [this, &lease]{ lease.share(); initBins(); }},
-            {"sync",     [this]{ sync(); }},
+            {"initBins", [this, &lease]{ lease.share(); initBins(); }, vh::diag::Stage::Listing},
+            {"sync",     [this]{ sync(); }, vh::diag::Stage::Planning},
         };
         const Stage regularStages[] = {
-            {"initBins", [this]{ initBins(); }},
-            {"sync",     [this]{ sync(); }},
+            {"initBins", [this]{ initBins(); }, vh::diag::Stage::Listing},
+            {"sync",     [this]{ sync(); }, vh::diag::Stage::Planning},
         };
         const Stage scopedStages[] = {
-            {"initBins", [this]{ initScopedBins(); }},
-            {"sync",     [this]{ sync(); }},
+            {"initBins", [this]{ initScopedBins(); }, vh::diag::Stage::Listing},
+            {"sync",     [this]{ sync(); }, vh::diag::Stage::Planning},
         };
 
         if (scope) runStages(scopedStages);
@@ -264,18 +264,17 @@ void Cloud::operator()() {
             vh::storage::bucket_ahead::merged(bucket->ref());
         // Files that stay unsent, or aren't what the bucket has, because of a rule: no pass calls that a success.
         if (!scope && tally.held && event->status == Event::Status::RUNNING) {
-            event->status = Event::Status::STALLED;
-            event->stall_reason = tally.conflicts == tally.held
-                ? fmt::format("{} file(s) changed on both sides and wait for your decision", tally.held)
-                : fmt::format("{} file(s) differ from the bucket and stay as they are; {} of them wait for your decision",
-                              tally.held, tally.conflicts);
+            event->stall(tally.conflicts == tally.held
+                             ? fmt::format("{} file(s) changed on both sides and wait for your decision", tally.held)
+                             : fmt::format("{} file(s) differ from the bucket and stay as they are; {} of them wait for your decision",
+                                           tally.held, tally.conflicts),
+                         {.code = vh::diag::Code::FilesNeedDecision}, vh::diag::Stage::Planning);
         }
 
         const auto s3Metrics = s3Budget.metrics();
         event->applyS3RequestMetrics(s3Metrics);
         if (s3Metrics.budget_exceeded) {
-            event->status = Event::Status::STALLED;
-            event->stall_reason = s3Metrics.budget_exceeded_reason;
+            event->stall(s3Metrics.budget_exceeded_reason, {.code = vh::diag::Code::BudgetRequests}, vh::diag::Stage::Unknown);
         }
         log::Registry::sync()->info(
             "[CloudSync] S3 counters for vault {}: LIST={} HEAD={} GET={} PUT={} COPY={} DELETE={} downloaded_bytes={}",
@@ -289,12 +288,10 @@ void Cloud::operator()() {
             event->s3_downloaded_bytes);
     } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
-        event->status = Event::Status::STALLED;
-        event->stall_reason = e.what();
+        event->stall(e.what(), e.reason(), vh::diag::Stage::Preparing);
     } catch (const SyncStalled& e) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
-        event->status = Event::Status::STALLED;
-        event->stall_reason = e.what();
+        event->stall(e.what(), e.reason(), vh::diag::Stage::Preparing);
         event->error_code.clear();
         event->error_message.clear();
     } catch (const SyncCancelled& e) {
@@ -303,7 +300,7 @@ void Cloud::operator()() {
     } catch (const std::exception& e) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         log::Registry::sync()->error("[CloudSync] Sync pass for vault {} stopped by an exception: {}", vaultId(), e.what());
-        handleError(fmt::format("[CloudSync] {}", e.what()));
+        handleError(fmt::format("[CloudSync] {}", e.what()), vh::diag::reasonOf(e), vh::diag::Stage::Preparing);
     } catch (...) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         log::Registry::sync()->error("[CloudSync] Sync pass for vault {} stopped by an unknown exception", vaultId());
@@ -367,7 +364,7 @@ std::vector<Action> Cloud::planPass(S3CostEstimate* planningNotes) {
             // The plan's downloads don't fit. While it is the disk that is short, and not the quota, the pass waits, which is no failure.
             if (const auto d = vh::trash::disk(); event && event->error_code == "Insufficient Disk Space" && d && d->low() &&
                                                           cloudEngine()->diskLeft() < cloudEngine()->quotaLeft())
-                throw SyncStalled("waiting for disk space: " + event->error_message);
+                throw SyncStalled("waiting for disk space: " + event->error_message, {.code = vh::diag::Code::DiskFull, .stage = vh::diag::Stage::Planning});
             throw;
         }
     }();
@@ -493,7 +490,7 @@ void Cloud::sync() {
             "[CloudSync] S3 price budget stalled vault {} before remote operations: {}",
             engine->vault->id,
             event->stall_reason);
-        throw SyncStalled(event->stall_reason);
+        throw SyncStalled(event->stall_reason, {.code = vh::diag::Code::BudgetPrice, .stage = vh::diag::Stage::Planning});
     }
 
     log::Registry::sync()->info(
@@ -578,7 +575,7 @@ void Cloud::requireNotStopped() const {
     if (!Rule::bucket(remote().ref()).stopped_at) return;
     throw SyncStalled(fmt::format("bucket_stopped: {} isn't the bucket this vault knew: Vaulthalla's own index is gone from it, "
                                   "together with files that were there. Nothing was removed here, and nothing is sent. Upload "
-                                  "everything again, or disconnect the bucket", remote().row().bucket));
+                                  "everything again, or disconnect the bucket", remote().row().bucket), {.code = vh::diag::Code::BucketReplaced, .stage = vh::diag::Stage::Listing});
 }
 
 void Cloud::requireSameBucket(std::vector<Action>& plan) {
@@ -636,7 +633,7 @@ vh::storage::Remote::OpaqueListing Cloud::lookAtEncryptedBucket(const bool start
     if (const auto& limit = cloudEngine()->remote_policy()->s3_request_budget.max_list_requests; limit && objects / 1000 + 1 > *limit)
         throw SyncStalled(fmt::format("bucket_unknown: Vaulthalla's own index is gone from {}. Listing the bucket would tell whether it "
                                       "is still the vault's, which takes about {} requests; a pass may use {}", name,
-                                      objects / 1000 + 1, *limit));
+                                      objects / 1000 + 1, *limit), {.code = vh::diag::Code::BucketUnverified, .stage = vh::diag::Stage::Listing});
     auto listing = remote().listOpaqueBucket();
     std::unordered_set<std::u8string> there, indexed;
     for (const auto& o : listing.objects) there.insert(vh::fs::model::makeAbsolute(o->path).u8string());
@@ -662,7 +659,7 @@ vh::storage::Remote::OpaqueListing Cloud::lookAtEncryptedBucket(const bool start
     }
     if (known == gone && remote().manifestIsAnothers())   // nothing else says that it is this vault's
         throw SyncStalled(fmt::format("bucket_unknown: {} has an index of Vaulthalla's that this vault's keys don't open. It seems to be "
-                                      "another vault's bucket, and nothing is sent", name));
+                                      "another vault's bucket, and nothing is sent", name), {.code = vh::diag::Code::BucketUnverified, .stage = vh::diag::Stage::Listing});
     log::Registry::sync()->warn("[CloudSync] Vault {}: Vaulthalla's own index is gone from bucket {}, which has {} of the {} file(s) "
                                 "it had: it is written again{}", vaultId(), name, known - gone, known,
                                 startsOver ? ", and the files that are missing are sent" : "");
@@ -692,7 +689,7 @@ void Cloud::initBins() {
     const auto cloud = cloudEngine();
     opaque = cloud->opaqueLayout();
     if (cloud->remotes().size() > 1 && !opaque)
-        throw SyncStalled("several_remotes_unsupported: only a vault with opaque object names can have several remotes");
+        throw SyncStalled("several_remotes_unsupported: only a vault with opaque object names can have several remotes", {.code = vh::diag::Code::ConfigUnsupported, .stage = vh::diag::Stage::Preparing});
     // Files changed both here and in the bucket: also asked about while the state of a bucket that was ahead of this server
     // is merged (storage/BucketAhead.hpp).
     mergingAhead = opaque && vh::storage::bucket_ahead::merging(remote().ref());
@@ -727,7 +724,7 @@ void Cloud::initBins() {
                 : std::string("missing indexed_at");
             throw SyncStalled(
                 "remote index is stale and manifest refresh failed; index is " + age +
-                ". Run vault sync reconcile, import S3 Inventory, or ingest S3 events before retrying.");
+                ". Run vault sync reconcile, import S3 Inventory, or ingest S3 events before retrying.", {.code = vh::diag::Code::IndexStale, .stage = vh::diag::Stage::Listing});
         }
         s3Map = groupEntriesByPath(db::query::sync::RemoteObjectIndex::listFiles(remote().ref()));
     } else {

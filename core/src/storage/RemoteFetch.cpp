@@ -128,7 +128,7 @@ std::unique_ptr<RemoteFetchReservation> priceBudgetRemoteFetchGate(const CloudEn
     if (!decision.allowed)
         throw FetchRefused("fetch_budget", fmt::format(
             "S3 price budget refused {} of {}: {}", request.operation, request.path.string(),
-            decision.reason.empty() ? "budget would be exceeded" : decision.reason));
+            decision.reason.empty() ? "budget would be exceeded" : decision.reason), {.code = diag::Code::BudgetPrice});
 
     return std::make_unique<remote_fetch_detail::PriceBudgetFetchReservation>(remote, decision.reservations,
                                                                              request.path.string());

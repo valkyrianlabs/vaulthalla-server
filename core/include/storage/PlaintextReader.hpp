@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "fs/Fwd.hpp"
 
 #include <cstddef>
@@ -41,16 +42,25 @@ struct Generation {
 
 // Thrown when the bytes of a generation fail authentication (GCM tag mismatch), including mid-stream: an
 // optimistic reader may already have released some bytes before verification completed.
-class IntegrityError final : public std::runtime_error {
+class IntegrityError final : public std::runtime_error, public diag::Reasoned {
 public:
-    using std::runtime_error::runtime_error;
+    explicit IntegrityError(const std::string& message)
+        : std::runtime_error(message), Reasoned(diag::Code::IntegrityMismatch) {}
 };
 
 // The bytes are not available locally and policy forbids fetching them (remote policy "off", or the remote
 // request/price budget refused the fetch, or the provider gives this server no credentials: aws::SessionError).
-class ContentUnavailable : public std::runtime_error {
+class ContentUnavailable : public std::runtime_error, public diag::Reasoned {
 public:
-    using std::runtime_error::runtime_error;
+    // `why`: of what stood in the way, where that is known.
+    explicit ContentUnavailable(const std::string& message, diag::Reason why = {})
+        : std::runtime_error(message), Reasoned(known(std::move(why))) {}
+
+private:
+    [[nodiscard]] static diag::Reason known(diag::Reason why) {
+        if (why.code == diag::Code::Unknown) why.code = diag::Code::ContentUnavailable;
+        return why;
+    }
 };
 
 // The object is in an archive storage class and can't be read until the provider has restored it (vh fs restore).
@@ -59,7 +69,7 @@ public:
 class ContentArchived final : public ContentUnavailable {
 public:
     ContentArchived(std::string storageClass, const bool restoring, const std::string& message)
-        : ContentUnavailable(message), storageClass_(std::move(storageClass)), restoring_(restoring) {}
+        : ContentUnavailable(message, {.code = diag::Code::S3Archived}), storageClass_(std::move(storageClass)), restoring_(restoring) {}
 
     [[nodiscard]] const std::string& storageClass() const noexcept { return storageClass_; }   // "" = not named
     [[nodiscard]] bool restoring() const noexcept { return restoring_; }   // a restore is known to be under way
@@ -73,7 +83,8 @@ private:
 // ("fetch_no_space") or a limit on requests or cost ("fetch_budget").
 class FetchRefused final : public ContentUnavailable {
 public:
-    FetchRefused(std::string code, const std::string& message) : ContentUnavailable(message), code_(std::move(code)) {}
+    FetchRefused(std::string code, const std::string& message, diag::Reason why = {.code = diag::Code::BudgetPrice})
+        : ContentUnavailable(message, std::move(why)), code_(std::move(code)) {}
 
     [[nodiscard]] const std::string& code() const noexcept { return code_; }
 

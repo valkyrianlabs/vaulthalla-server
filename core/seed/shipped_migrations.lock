@@ -180,3 +180,4 @@ current    4a5dc76939081f006be3222e78fbe2b1418f893b5bfdd22fbd9ba678c8e017e6  225
 current    5db184342d95406654fb7a897ae1eb1fa40e4abbb5b32f52dd4f50c2f521d18a  226_file_activity_by_file.sql  unreleased
 current    b4e86d059ce74f8b947e269f23d0edf57668e02c5b9ce4bafa4a2b0c70422622  227_sync_run_bucket.sql  unreleased
 current    e199f8393faafa9a59915bbeee2defe5ca992297dffb87893483f47a05221f91  228_sync_run_plan.sql  unreleased
+current    bdd92c191f1db0d1d50d0085cff1284c6a8e48a4dcb74264b434bc41a55005c2  229_typed_failures.sql  unreleased

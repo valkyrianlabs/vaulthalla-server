@@ -8,6 +8,7 @@
 #include "storage/s3/curl/helpers.hpp"
 #include "storage/s3/curl/Http.hpp"
 #include "log/Registry.hpp"
+#include "storage/s3/Reasons.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -284,7 +285,8 @@ namespace vh::storage::s3 {
                 key.string(),
                 resp.http,
                 resp.body);
-            throw ObjectNotFound(fmt::format("Object not found in upstream S3 during delete: {}", key.string()));
+            throw ObjectNotFound(fmt::format("Object not found in upstream S3 during delete: {}", key.string()),
+                                 reasons::ofAnswer(resp.http, resp.body, resp.hdr));
         }
 
         if (!resp.ok()) log::Registry::cloud()->error(
@@ -292,7 +294,8 @@ namespace vh::storage::s3 {
             resp.curl, resp.http, resp.body
         );
 
-        if (!resp.ok()) throw std::runtime_error(
+        if (!resp.ok()) throw diag::Error(
+            reasons::of(resp.curl, resp.http, resp.body, resp.hdr),
             fmt::format("Failed to delete object from S3 (HTTP {}): {}", resp.http, resp.body));
     }
 
@@ -333,14 +336,15 @@ namespace vh::storage::s3 {
         long http = 0;
         curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &http);
         if (res != CURLE_OK || http != 200)
-            throw std::runtime_error(fmt::format("ListObjectsV2 failed (CURL {}, HTTP {}): {}", static_cast<int>(res), http,
-                                                 aws::redactSignedEcho(response).substr(0, 512)));
+            throw diag::Error(reasons::of(res, http, response),
+                              fmt::format("ListObjectsV2 failed (CURL {}, HTTP {}): {}", static_cast<int>(res), http,
+                                          aws::redactSignedEcho(response).substr(0, 512)));
 
         pugi::xml_document doc;
         if (!doc.load_string(response.c_str()))
-            throw std::runtime_error("ListObjectsV2 returned a response that is not XML");
+            throw diag::Error(diag::Code::S3BadAnswer, "ListObjectsV2 returned a response that is not XML");
         const auto result = doc.child("ListBucketResult");
-        if (!result) throw std::runtime_error("ListObjectsV2 response has no ListBucketResult");
+        if (!result) throw diag::Error(diag::Code::S3BadAnswer, "ListObjectsV2 response has no ListBucketResult");
 
         ObjectKeyPage page;
         for (const auto contents : result.children("Contents")) {
@@ -394,19 +398,19 @@ namespace vh::storage::s3 {
             request.headers = signedRequest.headers;
             const auto response = curl::http::perform(request);
 
-            const auto fail = [&](const std::string& why) {
-                return std::runtime_error(fmt::format(
+            const auto fail = [&](const std::string& why, diag::Reason reason = {.code = diag::Code::S3BadAnswer}) {
+                return diag::Error(std::move(reason), fmt::format(
                     "ListObjectsV2 failed for {} prefix '{}' on page {} ({}); the listing is incomplete",
                     bucket_, prefixStr, page, why));
             };
-            if (!response.transport_ok) throw fail("transport: " + response.transport_error);
+            if (!response.transport_ok) throw fail("transport: " + response.transport_error, reasons::ofFailed(response));
             if (response.status / 100 != 2) {
                 std::string code;
                 pugi::xml_document error;
                 if (!response.body.empty() && error.load_string(response.body.c_str()))
                     code = error.child("Error").child_value("Code");
                 throw fail(code.empty() ? fmt::format("HTTP {}", response.status)
-                                        : fmt::format("HTTP {} {}", response.status, code));
+                                        : fmt::format("HTTP {} {}", response.status, code), reasons::ofFailed(response));
             }
             if (response.truncated) throw fail("response too large");
 

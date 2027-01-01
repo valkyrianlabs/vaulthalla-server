@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/Reason.hpp"
 #include "vault/model/RemoteRef.hpp"
 #include "vault/model/S3Vault.hpp"
 
@@ -75,7 +76,7 @@ State set(vault::model::RemoteRef remote, Mode mode, const std::optional<std::st
           const std::string& setBy);
 
 // The gate refused a request: the remote's access does not allow it. Not a provider error, never retried.
-class Restricted final : public std::runtime_error {
+class Restricted final : public std::runtime_error, public diag::Reasoned {
 public:
     // `held`: the remote's state is the reason ("paused"), or that its bucket is ahead of this server.
     Restricted(uint32_t vaultId, Mode mode, std::string_view operation, std::string_view held = {});

@@ -11,6 +11,7 @@
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
 #include "CommandUsage.hpp"
+#include "diag/Failure.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -88,6 +89,11 @@ std::string format(const nlohmann::json& health) {
         // Why: the numbers, and what each vault, pool or service has to say that the message doesn't.
         for (const auto& e : f.at("evidence")) out += "    " + e.at("text").get<std::string>() + "\n";
         for (const auto& s : f.at("subjects")) {
+            if (const auto failure = s.find("failure"); failure != s.end() && !failure->is_null() && failure->at("code") != "unknown") {
+                out += "    " + subjectText(s) + ": " + diag::inWords(failure->get<diag::Failure>()) + "\n";
+                if (!s.at("detail").is_null()) out += "      " + s.at("detail").get<std::string>() + "\n";
+                continue;
+            }
             if (s.at("detail").is_null()) continue;
             out += "    " + subjectText(s) + ": " + s.at("detail").get<std::string>() + "\n";
         }

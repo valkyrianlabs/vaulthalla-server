@@ -22,6 +22,7 @@
 //    older key version comes back empty. Until then the old key stays loaded, so every file remains decryptable. With
 //    several buckets, no bucket (whatever its state) may still use an older key in its index or its manifest either.
 
+#include "diag/Reason.hpp"
 #include "fs/Fwd.hpp"
 
 #include <cstddef>
@@ -178,6 +179,7 @@ RecoveryReport recoverSidecars(const std::filesystem::path& root, const BackingL
 struct Failure {
     std::filesystem::path path;
     std::string reason;
+    diag::Reason why{};
 };
 
 struct BatchResult {
@@ -235,6 +237,7 @@ struct PassResult {
     std::size_t remaining{};
     std::vector<Behind> behind;  // asked once no file remains
     std::string reconcileError;
+    diag::Reason reconcileWhy{};
 };
 
 // One rotation pass: recover sidecars, rotate what is still on an older key, reconcile, re-query, and finish only

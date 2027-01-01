@@ -207,6 +207,7 @@ Restricted::Restricted(const uint32_t vaultId, const Mode mode, const std::strin
     : std::runtime_error(fmt::format("{}: vault {}'s remote is {} ({} refused before any request)",
                                      mode == Mode::None ? "remote_unavailable" : "remote_read_only", vaultId,
                                      !held.empty() ? held : mode == Mode::None ? "unavailable" : "read-only", operation)),
+      Reasoned(diag::Code::BucketRestricted),
       vaultId_(vaultId), mode_(mode) {}
 
 std::string_view Restricted::code() const noexcept {
