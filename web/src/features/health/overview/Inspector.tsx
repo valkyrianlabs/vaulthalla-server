@@ -6,6 +6,7 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import Link from 'next/link'
 import { cn } from '@/util/cn'
+import { Leaves } from '@/components/ui/Leaves'
 import { IconButton } from '@/components/ui/IconButton'
 import { StatusChip } from '@/components/ui/StatusChip'
 import { ChevronRightIcon, CircleCheckIcon, XmarkIcon } from '@/components/ui/icons'
@@ -17,10 +18,10 @@ import { limitText, subjectGroups, subjectHref, subjectName, valueText, whyOf, w
 import { momentText, openText } from '@/features/health/findings/when'
 import { stateText, type Finding, type HealthFindings } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
-import { reducedMotion } from '@/features/health/hooks'
+import { ENTER, reducedMotion } from '@/components/ui/arrive'
 import { metricDisplay, metricOf, type Overview } from '@/features/health/model'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
-import { RollingText } from '@/features/health/overview/RollingText'
+import { RollingText } from '@/components/ui/RollingText'
 import { useHealth } from '@/features/health/state'
 import { useVaultLinks } from '@/features/health/vaultLinks'
 import { trendFor } from '@/features/health/trends/find'
@@ -37,13 +38,13 @@ export interface Origin {
 const TITLE_ID = 'health-inspector-title'
 
 // The title that was clicked flies to its place in the panel: a copy above the page, so it isn't clipped by either end. The panel
-// is read and used meanwhile.
+// is read and used meanwhile. When the panel closes it flies back to its card, if that is still there.
 const useTravel = (title: React.RefObject<HTMLElement | null>, panel: React.RefObject<HTMLElement | null>, origin: Origin | null) => {
   useLayoutEffect(() => {
     const to = title.current
     const box = panel.current
     if (!to || !box || !origin || reducedMotion()) return
-    const slide = box.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], { duration: 280, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+    const slide = box.animate([{ transform: 'translateX(100%)' }, { transform: 'none' }], { duration: 280, easing: ENTER })
     // Measured where the panel ends up, not where it starts.
     slide.pause()
     slide.finish()
@@ -51,28 +52,38 @@ const useTravel = (title: React.RefObject<HTMLElement | null>, panel: React.RefO
     const size = Number.parseFloat(getComputedStyle(to).fontSize)
     slide.currentTime = 0
     slide.play()
-    const copy = to.cloneNode(true) as HTMLElement
-    copy.removeAttribute('id')
-    copy.setAttribute('aria-hidden', 'true')
-    Object.assign(copy.style, { position: 'fixed', left: '0', top: '0', margin: '0', width: `${end.width}px`, zIndex: '55', pointerEvents: 'none', transformOrigin: '0 0' })
-    document.body.append(copy)
-    to.classList.add('opacity-0')
-    const fly = copy.animate(
-      [
-        { transform: `translate(${origin.rect.left}px, ${origin.rect.top}px) scale(${origin.fontSize / size})` },
-        { transform: `translate(${end.left}px, ${end.top}px)` },
-      ],
-      { duration: 320, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)', fill: 'forwards' },
-    )
-    const land = () => {
-      copy.remove()
-      to.classList.remove('opacity-0')
+    const at = (box: DOMRect, scale = 1) => ({ transform: `translate(${box.left}px, ${box.top}px) scale(${scale})` })
+    // `width`: the title's own, measured while it stands in the page. Once the panel is gone it has none, and a copy without a
+    // width sets its words one under another.
+    const fly = (way: Keyframe[], duration: number, width: number, ...covers: Element[]) => {
+      const copy = to.cloneNode(true) as HTMLElement
+      copy.removeAttribute('id')
+      copy.setAttribute('aria-hidden', 'true')
+      copy.inert = true
+      Object.assign(copy.style, { position: 'fixed', left: '0', top: '0', margin: '0', width: `${width}px`, zIndex: '55', pointerEvents: 'none', transformOrigin: '0 0' })
+      copy.classList.remove('opacity-0')
+      document.body.append(copy)
+      for (const el of covers) el.classList.add('opacity-0')
+      const land = () => {
+        copy.remove()
+        for (const el of covers) el.classList.remove('opacity-0')
+      }
+      copy.animate(way, { duration, easing: ENTER, fill: 'forwards' }).onfinish = land
+      return land
     }
-    fly.onfinish = land
+    const land = fly([at(origin.rect, origin.fontSize / size), at(end)], 320, to.offsetWidth, to)
     return () => {
-      fly.cancel()
-      slide.cancel()
+      const from = to.getBoundingClientRect()
+      const width = to.offsetWidth
       land()
+      slide.cancel()
+      // Only when the panel is really gone (development runs effects twice): then at most its picture is left, on its way out.
+      queueMicrotask(() => {
+        const card = origin.opener?.querySelector('[data-finding-title]')
+        if (!card?.isConnected || (to.isConnected && !to.closest('[data-leaving]'))) return
+        const home = card.getBoundingClientRect()
+        if (home.bottom > 0 && home.top < window.innerHeight) fly([at(from), at(home, origin.fontSize / size)], 260, width, to, card)
+      })
     }
     // Once, when the panel opens.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -277,7 +288,9 @@ export default function Inspector({
   const name = finding ? finding.class_title || finding.title : (health.catalog?.find(c => c.class === cls)?.title ?? cls)
   return (
     <>
-      <div aria-hidden className="fixed inset-0 top-14 z-30 animate-fade-in cursor-default bg-bg/60" onClick={onClose} data-testid="inspector-backdrop" />
+      <div aria-hidden className="fixed inset-0 top-14 z-30 animate-fade-in cursor-default bg-bg/60 data-leaving:animate-fade-out" onClick={onClose} data-testid="inspector-backdrop">
+        <Leaves here />
+      </div>
       <aside
         ref={panel}
         role="dialog"
@@ -286,14 +299,14 @@ export default function Inspector({
         data-testid="health-inspector"
         data-class={cls}
         className={cn(
-          'fixed right-0 bottom-0 z-[45] flex w-full flex-col border-line bg-bg-raised shadow-pop focus:outline-none max-sm:inset-0 sm:top-14 sm:z-30 sm:w-[27.5rem] sm:border-l',
+          'fixed right-0 bottom-0 z-[45] flex w-full flex-col border-line bg-bg-raised shadow-pop focus:outline-none data-leaving:animate-slide-out max-sm:inset-0 sm:top-14 sm:z-30 sm:w-[27.5rem] sm:border-l',
           !origin && 'animate-fade-in',
         )}>
         <div className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-line pr-3 pl-5 text-sm text-fg-muted">
           {[check, C.inspectorTitle].filter(Boolean).join(' · ')}
           <IconButton label={C.close} icon={XmarkIcon} size="icon-sm" tooltip={false} onClick={onClose} />
         </div>
-        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 scrollbar-thin">
+        <div className="cascade min-h-0 flex-1 space-y-5 overflow-y-auto px-5 py-5 scrollbar-thin">
           <div>
             {finding ? <StatusChip key={finding.severity} state={finding.severity === 'error' ? 'critical' : 'warning'} /> : null}
             <h2 ref={title} id={TITLE_ID} className={cn('text-xl leading-tight font-semibold tracking-tight text-fg', finding && 'mt-3')}>
@@ -323,6 +336,7 @@ export default function Inspector({
             <p className="mt-2 font-mono text-[11px] text-fg-faint select-all">{finding.class}</p>
           </div>
         ) : null}
+        <Leaves here />
       </aside>
     </>
   )

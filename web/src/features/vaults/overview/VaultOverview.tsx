@@ -71,7 +71,7 @@ export const VaultOverview = () => {
           <>
             <MetricGrid>
               <Metric label="State" value={s.current_state ? titleCase(s.current_state) : null} />
-              <Metric label="Last success" value={ago(s.last_success_at)} hint={realTimestamp(s.last_success_at) ? formatDateTime(s.last_success_at) : undefined} />
+              <Metric label="Last success" relative value={ago(s.last_success_at)} hint={realTimestamp(s.last_success_at) ? formatDateTime(s.last_success_at) : undefined} />
               <Metric label="Interval" value={typeof s.sync_interval_seconds === 'number' ? formatDuration(s.sync_interval_seconds) : null} hint={s.sync_enabled === false ? 'Sync disabled' : undefined} />
               <Metric label="Errors 24h" value={count(s.error_count_24h)} hint={s.error_count_7d != null ? `${formatInt(s.error_count_7d)} in 7 d` : undefined} />
               <Metric label="Failed 24h" value={count(s.failed_ops_24h)} hint={s.retry_count_24h != null ? `${formatInt(s.retry_count_24h)} retries` : undefined} />
@@ -110,7 +110,7 @@ export const VaultOverview = () => {
               <Metric label="Backup" value={r.backup_status ? titleCase(r.backup_status) : null} />
               <Metric label="Policy" value={r.backup_policy_present === false ? 'None' : yesNo(r.backup_enabled) === 'Yes' ? 'Enabled' : yesNo(r.backup_enabled) ? 'Disabled' : null} />
               <Metric label="Interval" value={r.backup_interval_seconds ? formatDuration(r.backup_interval_seconds) : null} />
-              <Metric label="Last backup" value={ago(r.last_backup_at)} />
+              <Metric label="Last backup" relative value={ago(r.last_backup_at)} />
               <Metric label="Next due" value={realTimestamp(r.next_expected_backup_at) ? formatDateTime(r.next_expected_backup_at) : null} />
               <Metric label="Missed" value={count(r.missed_backup_count_estimate)} />
             </MetricGrid>
@@ -211,7 +211,7 @@ export const VaultOverview = () => {
                 <Metric label="Free space" value={bytes(b.free_space_bytes)} hint={b.min_free_space_ok === false ? 'below the minimum' : undefined} />
                 <Metric label="Latency" value={b.provider_latency_avg_ms != null ? `${formatInt(b.provider_latency_avg_ms)} ms` : null} hint={b.provider_latency_max_ms != null ? `max ${formatInt(b.provider_latency_max_ms)} ms` : undefined} />
                 <Metric label="Errors" value={count(b.provider_errors_total)} hint={b.provider_ops_total != null ? `of ${formatInt(b.provider_ops_total)} ops` : undefined} />
-                <Metric label="Last success" value={ago(b.last_provider_success_at)} />
+                <Metric label="Last success" relative value={ago(b.last_provider_success_at)} />
               </MetricGrid>
               {b.last_provider_error ? <Note tone="danger">{b.last_provider_error}</Note> : null}
               <VaultTrashFigure vault={vault} />

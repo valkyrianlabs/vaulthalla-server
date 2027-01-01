@@ -36,52 +36,55 @@ const NavSync = dynamic(() => import('@/features/vaults/progress/NavSync').then(
 // Changes made in a bucket without Vaulthalla: loaded once the server says it lists them.
 const OutsideWatch = dynamic(() => import('@/features/outside/OutsideWatch').then(m => m.OutsideWatch), { ssr: false })
 
+// How pages and readings arrive. After the first page: it has nowhere to come from.
+const PageMotion = dynamic(() => import('@/components/shell/PageMotion').then(m => m.PageMotion), { ssr: false })
+
 const isActive = (pathname: string, href: string) => pathname === href || pathname.startsWith(`${href}/`)
 
-const NavLink = ({ item, collapsed, onNavigate }: { item: NavItem; collapsed: boolean; onNavigate?: () => void }) => {
+// Folding the rail leaves every icon where it is: the words fade and the rail closes over them.
+const NavLink = ({ item, place, collapsed, onNavigate }: { item: NavItem; place: number; collapsed: boolean; onNavigate?: () => void }) => {
   const pathname = usePathname() ?? ''
   const active = isActive(pathname, item.href)
-  const link = (
-    <Link
-      href={item.href}
-      onClick={onNavigate}
-      aria-current={active ? 'page' : undefined}
-      className={cn(
-        'group relative flex h-9 w-full items-center gap-3 rounded-control px-2.5 text-sm text-fg-muted transition-colors hover:text-fg',
-        active ? 'text-fg' : 'hover:bg-surface-2',
-        collapsed && 'justify-center px-0',
-      )}>
-      <item.icon aria-hidden className={cn('size-[18px] shrink-0 text-fg-subtle transition-colors group-hover:text-fg-muted', active && 'text-accent-text group-hover:text-accent-text')} />
-      {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
-      {item.sign ? <span className="sr-only">, {item.sign.text}</span> : null}
-      {item.sign?.percent != null && !collapsed ? (
-        <span aria-hidden className="ml-auto text-xs text-fg-subtle tabular">
-          {item.sign.percent}%
-        </span>
-      ) : null}
-      {item.waiting ? (
-        <>
-          <span className="sr-only">, {item.waiting.text}</span>
-          <span
-            aria-hidden
-            data-testid="nav-waiting"
-            className={cn(
-              'rounded-full bg-accent-soft text-center text-[11px] leading-4 font-medium text-accent-text tabular',
-              collapsed ? 'absolute top-0 right-1.5 min-w-4 px-1' : 'min-w-5 px-1.5',
-              !collapsed && item.sign?.percent == null && 'ml-auto',
-            )}>
-            {item.waiting.count}
+  return (
+    <Tooltip
+      content={collapsed ? [item.label, [item.sign?.text, item.waiting?.text].filter(Boolean).join(', ')].filter(Boolean).join(': ') : null}
+      side="right"
+      wrapperClassName="flex">
+      <Link
+        href={item.href}
+        onClick={onNavigate}
+        aria-current={active ? 'page' : undefined}
+        className={cn(
+          'group relative flex h-9 w-full animate-arrive items-center gap-3 rounded-control px-[13px] text-sm text-fg-muted transition-colors hover:text-fg',
+          active ? 'text-fg' : 'hover:bg-surface-2',
+        )}
+        // They follow each other in when the console opens, and one that turns up later comes the same way.
+        style={{ '--arrive': '-10px 0', animationDelay: `${Math.min(place, 8) * 26}ms` } as React.CSSProperties}>
+        <item.icon aria-hidden className={cn('size-[18px] shrink-0 text-fg-subtle transition-colors group-hover:text-fg-muted', active && 'text-accent-text group-hover:text-accent-text')} />
+        <span className={cn('min-w-0 truncate transition-opacity duration-base', collapsed && 'text-clip opacity-0')}>{item.label}</span>
+        {item.sign ? <span className="sr-only">, {item.sign.text}</span> : null}
+        {item.sign?.percent != null && !collapsed ? (
+          <span aria-hidden className="ml-auto text-xs text-fg-subtle tabular">
+            {item.sign.percent}%
           </span>
-        </>
-      ) : null}
-    </Link>
-  )
-  return collapsed ? (
-    <Tooltip content={[item.label, [item.sign?.text, item.waiting?.text].filter(Boolean).join(', ')].filter(Boolean).join(': ')} side="right" wrapperClassName="flex">
-      {link}
+        ) : null}
+        {item.waiting ? (
+          <>
+            <span className="sr-only">, {item.waiting.text}</span>
+            <span
+              aria-hidden
+              data-testid="nav-waiting"
+              className={cn(
+                'rounded-full bg-accent-soft text-center text-[11px] leading-4 font-medium text-accent-text tabular',
+                collapsed ? 'absolute top-0 right-1.5 min-w-4 px-1' : 'min-w-5 px-1.5',
+                !collapsed && item.sign?.percent == null && 'ml-auto',
+              )}>
+              {item.waiting.count}
+            </span>
+          </>
+        ) : null}
+      </Link>
     </Tooltip>
-  ) : (
-    link
   )
 }
 
@@ -125,30 +128,55 @@ const ActiveMarker = () => {
   )
 }
 
-export const NavSections = ({ sections, collapsed, onNavigate }: { sections: NavSection[]; collapsed: boolean; onNavigate?: () => void }) => (
-  <nav aria-label="Main" className="relative flex flex-col gap-5">
-    <ActiveMarker />
-    {sections.map((section, index) => (
-      <div key={section.label ?? index} className="flex flex-col gap-0.5">
-        {section.label ? (
-          collapsed ? (
-            <div aria-hidden className="mx-auto mb-1.5 h-px w-6 bg-line" />
-          ) : (
-            <div className="mb-1 px-2.5 text-[11px] font-medium tracking-wider text-fg-faint uppercase">{section.label}</div>
-          )
-        ) : null}
-        {section.items.map(item => (
-          <NavLink key={item.href} item={item} collapsed={collapsed} onNavigate={onNavigate} />
-        ))}
-      </div>
-    ))}
-  </nav>
-)
+// Folded, a section's name is a line, so what is below moves up a little: it glides, and the marker with it.
+const useGlide = (collapsed: boolean) => {
+  const nav = useRef<HTMLElement>(null)
+  const was = useRef<{ collapsed: boolean; tops: Map<Element, number> } | null>(null)
+  useLayoutEffect(() => {
+    const parts = [...(nav.current?.querySelectorAll<HTMLElement>('[data-part]') ?? [])]
+    const tops = new Map(parts.map(el => [el, el.offsetTop]))
+    const before = was.current
+    was.current = { collapsed, tops }
+    if (!before || before.collapsed === collapsed || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    for (const el of parts) {
+      const by = (before.tops.get(el) ?? el.offsetTop) - el.offsetTop
+      if (!by) continue
+      const marker = el.querySelector('[aria-current="page"]') && nav.current?.querySelector('[data-testid="nav-marker"]')
+      for (const it of [el, marker]) if (it) it.animate([{ translate: `0 ${by}px` }, {}], { duration: 220, easing: 'cubic-bezier(0.2, 0.8, 0.2, 1)' })
+    }
+  })
+  return nav
+}
+
+export const NavSections = ({ sections, collapsed, onNavigate }: { sections: NavSection[]; collapsed: boolean; onNavigate?: () => void }) => {
+  let place = 0
+  return (
+    <nav ref={useGlide(collapsed)} aria-label="Main" className="relative flex flex-col gap-5">
+      <ActiveMarker />
+      {sections.map((section, index) => (
+        <div key={section.label ?? index} className="flex flex-col">
+          {section.label ? (
+            collapsed ? (
+              <div aria-hidden className="mx-auto mb-2 h-px w-6 animate-fade-in bg-line" />
+            ) : (
+              <div className="mb-1.5 animate-fade-in truncate px-[13px] text-[11px] font-medium tracking-wider text-fg-faint uppercase">{section.label}</div>
+            )
+          ) : null}
+          <div data-part className="flex flex-col gap-0.5">
+            {section.items.map(item => (
+              <NavLink key={item.href} item={item} place={place++} collapsed={collapsed} onNavigate={onNavigate} />
+            ))}
+          </div>
+        </div>
+      ))}
+    </nav>
+  )
+}
 
 export const Brand = ({ collapsed }: { collapsed: boolean }) => (
-  <Link href="/files" className={cn('flex items-center gap-2.5 rounded-control px-1.5 py-1', collapsed && 'justify-center px-0')}>
-    <NextImage src={Logo} alt="" width={30} height={30} priority className="size-[30px] drop-shadow-[0_0_10px_rgb(34_211_238/0.25)]" />
-    {collapsed ? <span className="sr-only">Vaulthalla</span> : <span className="wordmark text-base text-fg">Vaulthalla</span>}
+  <Link href="/files" className="flex min-w-0 items-center gap-2.5 rounded-control px-[7px] py-1">
+    <NextImage src={Logo} alt="" width={30} height={30} priority className="size-[30px] shrink-0 drop-shadow-[0_0_10px_rgb(34_211_238/0.25)]" />
+    <span className={cn('wordmark text-base text-fg transition-opacity duration-base', collapsed && 'opacity-0')}>Vaulthalla</span>
   </Link>
 )
 
@@ -159,10 +187,10 @@ const Rail = () => {
   return (
     <aside
       className={cn(
-        'sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-rail transition-[width] duration-base md:flex',
+        'sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-rail transition-[width] duration-base ease-enter md:flex',
         collapsed ? 'w-[68px]' : 'w-60',
       )}>
-      <div className={cn('flex h-14 items-center px-3', collapsed && 'justify-center px-0')}>
+      <div className="flex h-14 items-center overflow-hidden px-3">
         <Brand collapsed={collapsed} />
       </div>
       <div className={cn('min-h-0 flex-1 px-3 py-3 scrollbar-thin', collapsed ? 'overflow-visible' : 'scroll-edges-y scroll-py-10 overflow-y-auto')}>
@@ -176,7 +204,7 @@ const Rail = () => {
           label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           icon={ChevronLeftIcon}
           size="icon-sm"
-          className={cn(collapsed && 'rotate-180')}
+          className={cn('[&_svg]:transition-transform [&_svg]:duration-base', collapsed && '[&_svg]:rotate-180')}
           onClick={() => setCollapsed(!collapsed)}
         />
       </div>
@@ -281,6 +309,7 @@ export const AppShell = ({ children }: { children: React.ReactNode }) => (
         </div>
       </main>
     </div>
+    <PageMotion />
     <PaletteMount />
     <SyncMount />
     <TransfersMount />

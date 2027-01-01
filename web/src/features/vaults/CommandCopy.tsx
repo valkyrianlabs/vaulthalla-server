@@ -24,7 +24,7 @@ export const CommandCopy = ({ command, label = 'Copy command' }: { command: stri
       </code>
       <Button size="sm" variant="secondary" onClick={copy} aria-label={label}>
         {copied ?
-          <CheckIcon aria-hidden />
+          <CheckIcon aria-hidden className="animate-mark-in" />
         : <CopyIcon aria-hidden />}
         {copied ? 'Copied' : 'Copy'}
       </Button>

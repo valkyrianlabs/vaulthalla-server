@@ -14,7 +14,9 @@ import { ContextMenu, DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
 import { EmptyState, ErrorState } from '@/components/ui/State'
 import { Spinner } from '@/components/ui/Spinner'
 import { confirm } from '@/components/ui/Confirm'
-import { Changing } from '@/components/ui/Changing'
+import { arrive } from '@/components/ui/arrive'
+import { Leaves } from '@/components/ui/Leaves'
+import { RollingText } from '@/components/ui/RollingText'
 import { notify } from '@/components/ui/Toast'
 import {
   ArrowsRotateIcon,
@@ -97,6 +99,31 @@ export const listingKey = (source: FsSource, path: string) => ['fs', source.key,
 
 const ROW_HEIGHT = 52
 
+// What was last on screen. Not in the component: a folder has its own address, and with it its own page.
+let lastShown: { source: string; path: string; view: string } | null = null
+
+// More new ones than this are not one thing somebody did.
+const MOST_ADDED = 20
+
+// What was not in this folder a moment ago: an upload, a copy, a new folder. Only for a moment, so that scrolling it out of sight
+// and back doesn't play it again.
+const useAdded = (folder: string, entries: Entry[] | undefined) => {
+  const [seen, setSeen] = useState<{ folder: string; entries: Entry[] | undefined; added: ReadonlySet<string> }>({ folder, entries, added: new Set() })
+  if (entries && (seen.entries !== entries || seen.folder !== folder)) {
+    const before = seen.folder === folder && seen.entries ? new Set(seen.entries.map(e => e.key)) : null
+    const added = before ? entries.filter(e => !before.has(e.key)).map(e => e.key) : []
+    // Several uploads end one after the other: the earlier ones stay lit for their own time.
+    setSeen({ folder, entries, added: new Set(before && added.length <= MOST_ADDED ? [...seen.added, ...added] : []) })
+  }
+  const { added } = seen
+  useEffect(() => {
+    if (!added.size) return
+    const timer = setTimeout(() => setSeen(now => (now.added === added ? { ...now, added: new Set() } : now)), 1900)
+    return () => clearTimeout(timer)
+  }, [added])
+  return added
+}
+
 const countLabel = (n: number, noun: string) => `${formatInt(n)} ${noun}${n === 1 ? '' : 's'}`
 
 export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onPack, onRecoveryHistory, onTrash, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
@@ -144,6 +171,17 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
     const q = filter.trim().toLowerCase()
     return sortEntries(q ? all.filter(e => e.name.toLowerCase().includes(q)) : all, sort.key, sort.dir)
   }, [listing.data, filter, sort])
+
+  // A folder that is opened comes from the right, the one above it from the left, once its files are there.
+  useLayoutEffect(() => {
+    const was = lastShown
+    if (stale || !listing.data) return
+    lastShown = { source: source.key, path: current, view }
+    if (was?.source !== source.key || (was.path === current && was.view === view)) return
+    const steps = pathSegments(current).length - pathSegments(was.path).length
+    if (listRef.current) arrive(listRef.current, steps ? `${steps > 0 ? 18 : -18}px 0` : '0 8px')
+  }, [source.key, current, stale, listing.data, view])
+  const added = useAdded(`${source.key} ${current}`, stale ? undefined : listing.data?.entries)
 
   const selectedEntries = useMemo(() => entries.filter(e => selected.has(e.key)), [entries, selected])
 
@@ -614,9 +652,9 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
         </div>
         {/* selection bar */}
         {selectedEntries.length > 0 ?
-          <div className="animate-pop-in rounded-card border-accent-line bg-bg-raised absolute inset-x-0 top-0 z-20 flex min-h-full flex-wrap items-center gap-1 border px-3 text-sm shadow-[var(--shadow-pop)] max-md:py-1.5 md:gap-2">
+          <div className="animate-pop-in data-leaving:animate-fade-out rounded-card border-accent-line bg-bg-raised absolute inset-x-0 top-0 z-20 flex min-h-full flex-wrap items-center gap-1 border px-3 text-sm shadow-[var(--shadow-pop)] max-md:py-1.5 md:gap-2">
             <span className="text-fg tabular mr-1 font-medium whitespace-nowrap">
-              <Changing>{formatInt(selectedEntries.length)}</Changing> selected
+              <RollingText text={formatInt(selectedEntries.length)} /> selected
             </span>
             {/* On a phone: how many and the way out on the first line, what to do with them on the second. */}
             <div className="flex flex-wrap items-center gap-1 max-md:order-last max-md:w-full max-md:justify-between md:gap-2">
@@ -672,6 +710,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
             <div className="ml-auto">
               <IconButton label="Clear selection" icon={XmarkIcon} size="icon-sm" onClick={() => setSelected(new Set())} />
             </div>
+            <Leaves here />
           </div>
         : null}
       </div>
@@ -711,8 +750,8 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                   key === 'modified' && 'pl-3',
                 )}>
                 {key}
-                <span aria-hidden className={cn('text-[9px]', sort.key !== key && 'opacity-0')}>
-                  {sort.dir === 'asc' ? '▲' : '▼'}
+                <span aria-hidden className={cn('text-[9px] transition-[opacity,rotate] duration-base', sort.key !== key && 'opacity-0', sort.key === key && sort.dir === 'desc' && 'rotate-180')}>
+                  ▲
                 </span>
               </button>
             ))}
@@ -778,6 +817,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                           entry={entry}
                           thumb={thumb(entry)}
                           selected={selected.has(entry.key)}
+                          added={added.has(entry.key)}
                           focused={focus === start + offset}
                           onClick={event => selectIndex(start + offset, event)}
                           onOpen={() => open(entry)}
@@ -800,6 +840,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                     entry={entry}
                     thumb={thumb(entry)}
                     selected={selected.has(entry.key)}
+                    added={added.has(entry.key)}
                     focused={focus === row.index}
                     top={row.start - virtualizer.options.scrollMargin}
                     onClick={event => selectIndex(row.index, event)}
@@ -823,7 +864,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               {countLabel(entries.filter(e => e.kind === 'dir').length, 'folder')} ·{' '}
               {countLabel(entries.filter(e => e.kind === 'file').length, 'file')}
             </span>
-            <Changing>{formatBytes(entries.reduce((sum, e) => sum + (e.kind === 'file' ? (e.size ?? 0) : 0), 0))}</Changing>
+            <RollingText text={formatBytes(entries.reduce((sum, e) => sum + (e.kind === 'file' ? (e.size ?? 0) : 0), 0))} />
           </div>
         : null}
       </div>
@@ -909,6 +950,7 @@ interface ItemProps {
   entry: Entry
   thumb: string | null
   selected: boolean
+  added: boolean
   focused: boolean
   onClick: (event: React.MouseEvent) => void
   onOpen: () => void
@@ -940,6 +982,7 @@ const Row = React.memo(function Row({
   entry,
   thumb,
   selected,
+  added,
   focused,
   top,
   onClick,
@@ -959,6 +1002,7 @@ const Row = React.memo(function Row({
       className={cn(
         'group border-line/50 hover:bg-surface-2 absolute inset-x-0 grid cursor-default select-none grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 text-sm transition-[background-color,box-shadow,transform] max-md:grid-cols-[2rem_minmax(0,1fr)_2.5rem]',
         selected && 'bg-accent-soft hover:bg-accent-soft',
+        added && 'animate-arrived',
         focused && 'shadow-[inset_2px_0_0_var(--accent)]',
       )}
       style={{ height: ROW_HEIGHT, transform: `translateY(${top}px)` }}>
@@ -1021,6 +1065,7 @@ const GridTile = React.memo(function GridTile({
   entry,
   thumb,
   selected,
+  added,
   focused,
   onClick,
   onOpen,
@@ -1037,6 +1082,7 @@ const GridTile = React.memo(function GridTile({
       onContextMenu={onContext}
       className={cn(
         'group rounded-card border-line bg-surface-1 hover:border-line-strong hover:bg-surface-2 relative flex h-[184px] cursor-default select-none flex-col gap-2 border p-2 transition-colors',
+        added && 'animate-arrived',
         selected && 'border-accent-line bg-accent-soft hover:border-accent-line hover:bg-accent-soft',
         focused && 'shadow-[0_0_0_1px_var(--accent)]',
       )}>

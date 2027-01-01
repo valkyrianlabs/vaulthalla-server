@@ -211,11 +211,11 @@ export const TimeSeriesChart = ({
             ))}
           </g>
           <g clipPath={geometry.clip} className={SERIES_COLORS[series]}>
-            {bars ? points.map(p => {
+            {bars ? points.map((p, k) => {
               const [x0, x1] = [geometry.x(p.from ?? p.t), geometry.x(p.to ?? p.t)]
               const top = Math.min(geometry.y(p.v), geometry.y(0) - 2)
               return p.v > 0 ? (
-                <rect key={p.t} data-testid="chart-bar" x={x0 + 0.5} width={Math.max(1.5, x1 - x0 - 1)} y={top} height={geometry.y(0) - top} fill="currentColor" opacity={read && read.t !== p.t ? 0.55 : 1} className={draw ? 'animate-fade-in' : undefined} />
+                <rect key={p.t} data-testid="chart-bar" x={x0 + 0.5} width={Math.max(1.5, x1 - x0 - 1)} y={top} height={geometry.y(0) - top} fill="currentColor" opacity={read && read.t !== p.t ? 0.55 : 1} className={draw ? 'origin-bottom animate-stand-up [transform-box:fill-box]' : undefined} style={draw ? { animationDelay: `${Math.round((points.length - 1 - k) * Math.min(9, 320 / points.length))}ms` } : undefined} />
               ) : null
             }) : sparkRuns(points.map(p => ({ at: p.t, value: p.v }))).map((run, j) => {
               const base = geometry.y(Math.max(0, geometry.vmin))
@@ -286,17 +286,17 @@ export const TimeSeriesChart = ({
           ) : null}
           {over?.(geometry)}
           {hoverT !== null ? (
-            <g className="pointer-events-none">
+            // It snaps from sample to sample, and one sees which way.
+            <g className="pointer-events-none [&>*]:transition-transform [&>*]:duration-instant">
               <line
-                x1={geometry.x(hoverT)}
-                x2={geometry.x(hoverT)}
+                style={{ transform: `translateX(${geometry.x(hoverT)}px)` }}
                 y1={geometry.pad.t}
                 y2={geometry.pad.t + geometry.h}
                 className="text-fg-subtle"
                 stroke="currentColor"
                 strokeWidth={1}
               />
-              {read && !bars ? <circle cx={geometry.x(read.t)} cy={geometry.y(read.v)} r={4} className={cn(SERIES_COLORS[series], 'stroke-bg')} fill="currentColor" strokeWidth={2} /> : null}
+              {read && !bars ? <circle style={{ transform: `translate(${geometry.x(read.t)}px, ${geometry.y(read.v)}px)` }} r={4} className={cn(SERIES_COLORS[series], 'stroke-bg')} fill="currentColor" strokeWidth={2} /> : null}
             </g>
           ) : null}
         </svg>
@@ -309,8 +309,8 @@ export const TimeSeriesChart = ({
         <div
           role="status"
           data-testid="chart-reading"
-          className="pointer-events-none absolute top-1 z-10 min-w-32 rounded-control glass-strong px-2.5 py-2 text-xs shadow-pop"
-          style={right ? { right: width - geometry.x(hoverT) + 10 } : { left: geometry.x(hoverT) + 10 }}>
+          className="pointer-events-none absolute top-1 left-0 z-10 w-max min-w-32 transition-transform duration-instant rounded-control glass-strong px-2.5 py-2 text-xs shadow-pop"
+          style={{ transform: right ? `translateX(calc(${geometry.x(hoverT) - 10}px - 100%))` : `translateX(${geometry.x(hoverT) + 10}px)` }}>
           <div className="text-fg-subtle tabular">{read?.to ? `${formatDateTime(read.from)} to ${TICK.format(read.to * 1000)}` : formatDateTime(read?.t ?? hoverT)}</div>
           <div className="mt-0.5 text-base font-semibold text-fg tabular">{read ? formatExact(read.v, unit) : 'No reading'}</div>
           {reach && read?.min != null && read.max != null ? (
@@ -349,7 +349,7 @@ export const BarList = ({ items, className, emptyLabel = 'Nothing to show' }: { 
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-surface-2">
             {typeof item.value === 'number' && item.value > 0 && max > 0 ? (
               <div
-                className={cn('h-full rounded-full', item.tone ? toneClasses[item.tone].dot : 'bg-accent/70')}
+                className={cn('h-full rounded-full animate-uncover transition-[width] duration-slow', item.tone ? toneClasses[item.tone].dot : 'bg-accent/70')}
                 style={{ width: `${Math.max(1.5, (item.value / max) * 100)}%` }}
               />
             ) : null}

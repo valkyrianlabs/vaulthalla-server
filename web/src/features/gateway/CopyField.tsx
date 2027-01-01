@@ -31,7 +31,7 @@ export const CopyField = ({ label, value, secret = false }: { label: string; val
         </code>
         <Button size="sm" variant="secondary" onClick={copy} aria-label={`Copy ${label}`}>
           {copied ?
-            <CheckIcon aria-hidden />
+            <CheckIcon aria-hidden className="animate-mark-in" />
           : <CopyIcon aria-hidden />}
           {copied ? 'Copied' : 'Copy'}
         </Button>

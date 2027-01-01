@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { cn } from '@/util/cn'
 import { Panel } from '@/components/ui/Panel'
+import { Fold } from '@/components/ui/Fold'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { ArrowUpRightFromSquareIcon, ChevronRightIcon, TriangleExclamationIcon } from '@/components/ui/icons'
@@ -85,11 +86,9 @@ const Advanced = ({ blocks, settings, target, highlighted }: { blocks: Block[]; 
           {changed ? `, ${changed} changed` : ''}
         </span>
       </button>
-      <div id={id} hidden={!open} className="animate-fade-in space-y-5 pt-4">
-        {open ?
-          <Fields blocks={blocks} settings={settings} highlighted={highlighted} />
-        : null}
-      </div>
+      <Fold id={id} open={open} className="space-y-5 pt-4">
+        <Fields blocks={blocks} settings={settings} highlighted={highlighted} />
+      </Fold>
     </div>
   )
 }

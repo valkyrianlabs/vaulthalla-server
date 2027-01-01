@@ -27,7 +27,7 @@ export const Badge = ({
     <span
       title={title}
       className={cn(
-        'inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap [&_svg]:text-inherit',
+        'inline-flex h-6 max-w-full items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium whitespace-nowrap transition-colors duration-slow [&_svg]:text-inherit',
         t.bg,
         t.border,
         t.text,

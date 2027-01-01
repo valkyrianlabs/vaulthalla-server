@@ -6,6 +6,7 @@
 import React, { useEffect, useState } from 'react'
 import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
+import { DrawnCheck } from '@/components/ui/DrawnCheck'
 import { StatusIcon } from '@/components/ui/StatusIcon'
 import { ChevronDownIcon, ChevronRightIcon } from '@/components/ui/icons'
 import { formatDuration } from '@/lib/format'
@@ -26,13 +27,6 @@ export interface ResolvedFinding extends Resolved<Finding> {
 const SHOWN = 3
 const HOLD_MS = 3_400
 const LEAVE_MS = 320
-
-const DrawnCheck = () => (
-  <svg viewBox="0 0 24 24" className="mt-0.5 size-5 shrink-0 text-ok" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-    <circle cx="12" cy="12" r="9" pathLength={1} strokeDasharray={1} className="origin-center -rotate-90 animate-draw" />
-    <path d="M8 12.5l3 3 5-6" pathLength={1} strokeDasharray={1} className="animate-draw [animation-delay:260ms]" />
-  </svg>
-)
 
 const Card = ({
   finding,
@@ -83,7 +77,7 @@ const Card = ({
       )}>
       <div className="min-h-0 overflow-hidden">
         <div className={cn('mb-2.5 flex items-start gap-3.5 rounded-card border px-4 py-3.5 transition-colors duration-long sm:px-5', toneClasses[tone].bg, toneClasses[tone].border)}>
-          {done ? <DrawnCheck /> : <StatusIcon tone={tone} className="mt-0.5 size-5" label={finding.severity === 'error' ? 'Critical' : 'Warning'} />}
+          {done ? <DrawnCheck className="mt-0.5 size-5" /> : <StatusIcon tone={tone} className="mt-0.5 size-5" label={finding.severity === 'error' ? 'Critical' : 'Warning'} />}
           <div className="min-w-0 flex-1">
             {done ? (
               <div role="status">
