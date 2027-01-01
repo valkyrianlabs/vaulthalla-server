@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'a76c19a77e1e793feff42b6af71f1d59039eb61a83685c828a4e4740d1d25f47'
+export const WS_CONTRACT_HASH = 'e68ad689b3ef55f36adb22006e7ea7910876e5ee1c0e3a3df6d8b2b3dad4dee7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'b46fbb8129e2818d58619e6583f438a3386fd2cbb306cfeff2108c6db9462a35'
+export const WS_MODELS_HASH = '67e7ecbdd1e278f7ddd7155932eaf55acc7a3bd327f3edb28d845ba5ef52dab2'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -13391,9 +13391,10 @@ export interface WsContract {
   /**
    * A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how
    * each ended, its counts and its error. At most `limit` of them; for older ones ask again with before_id =
-   * next_before. Runs are kept up to 30 days (sync.event_audit_retention_days), and a busy server keeps fewer
-   * because of sync.event_audit_max_entries. Needs vault ownership or the admin vault View/ViewStats
-   * permission on the vault.
+   * next_before. Runs are kept for sync.event_audit_retention_days (30); of those that succeeded, only the
+   * newest sync.event_audit_max_entries of all vaults. One that the server's stop cut short is cancelled,
+   * with that as its stall_reason. Needs vault ownership or the admin vault View/ViewStats permission on the
+   * vault.
    */
   'stats.vault.sync.runs': {
     payload: {

@@ -291,7 +291,9 @@ std::vector<WsModel> adminSettingsModels() {
          strArray("origins").desc("Exact console origins (https://host[:port], or http://localhost:<port>) under "
                                   "rp_id; required when rp_id is set, at most 16.")}));
     out.push_back(model("SyncConfig", "sync.* (Config.cpp to_json(SyncConfig)).",
-        {uinteger("event_audit_retention_days"), uinteger("event_audit_max_entries"),
+        {uinteger("event_audit_retention_days").desc("Days sync runs are kept."),
+         uinteger("event_audit_max_entries").desc("How many runs that succeeded are kept, the newest of all vaults. Others stay for "
+                                                  "event_audit_retention_days, for each vault its newest this many."),
          uinteger("worker_threads").max(256).opt().desc(
              "Threads that run sync operations (uploads, downloads, deletes); 0: one per CPU core (at least 4, at most "
              "64). Read at startup. Absent from older clients' settings updates: unchanged."),

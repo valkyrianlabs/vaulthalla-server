@@ -91,7 +91,7 @@ export default function RunDetails({ id, vault, known, now, onClose }: { id: num
         ) : asked.isPending ? (
           <Loading rows={4} />
         ) : (
-          <p className="text-sm text-fg-muted">This run is no longer on record. Runs are kept up to 30 days, and fewer on a busy server.</p>
+          <p className="text-sm text-fg-muted">This run is no longer on record. Runs are kept up to 30 days, and a busy server keeps fewer of those that succeeded.</p>
         )}
       </DialogContent>
     </Dialog>
