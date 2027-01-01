@@ -33,13 +33,15 @@ if [[ ! -d "$src" ]]; then
     git -C "$src" apply --index "$patch"
     git -C "$src" -c user.name=vhh -c user.email=vhh@invalid commit -qm "FAULT FIXTURE: $fault (do not merge)"
 fi
-git -C "$src" log -1 --format='%s' | grep -q "FAULT FIXTURE: $fault" || { echo "$src is not the $fault fixture" >&2; exit 1; }
+subject=$(git -C "$src" log -1 --format='%s')
+grep -q "FAULT FIXTURE: $fault" <<<"$subject" || { echo "$src is not the $fault fixture" >&2; exit 1; }
 
 opts=(-Dbuildtype=debug -Dbuild_unit_tests=true -Dintegration_tests=true)
 [[ "$sanitize" != "none" ]] && opts+=(-Db_sanitize="$sanitize")
 [[ "$sanitize" == "thread" ]] && opts+=(-Db_lundef=false)
 [[ -f "$build/build.ninja" ]] || meson setup "$build" "$src" "${opts[@]}" >/dev/null
 targets=(core/vaulthalla-server core/vaulthalla-cli)
-ninja -C "$build" -t targets all 2>/dev/null | grep -q '^core/vh_fs_actor:' && targets+=(core/vh_fs_actor)
+all_targets=$(ninja -C "$build" -t targets all 2>/dev/null) || all_targets=""
+grep -q '^core/vh_fs_actor:' <<<"$all_targets" && targets+=(core/vh_fs_actor)
 ninja -C "$build" "${targets[@]}" >/dev/null
 echo "$build"
