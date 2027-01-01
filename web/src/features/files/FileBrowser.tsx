@@ -99,6 +99,7 @@ export interface FileBrowserProps {
 export const listingKey = (source: FsSource, path: string) => ['fs', source.key, normalizePath(path)] as const
 
 const ROW_HEIGHT = 52
+const TILE_ROW_HEIGHT = 196
 
 // What was last on screen. Not in the component: a folder has its own address, and with it its own page.
 let lastShown: { source: string; path: string; view: string } | null = null
@@ -512,10 +513,25 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
   const rowCount = view === 'grid' ? Math.ceil(entries.length / gridCols) : entries.length
   const virtualizer = useWindowVirtualizer({
     count: rowCount,
-    estimateSize: () => (view === 'grid' ? 196 : ROW_HEIGHT),
+    estimateSize: () => (view === 'grid' ? TILE_ROW_HEIGHT : ROW_HEIGHT),
     overscan: view === 'grid' ? 3 : 12,
     scrollMargin,
   })
+  // What comes or goes above the screen takes nothing on it along: somebody who reads further down stays at their files.
+  const order = [source.key, current, view, gridCols, sort.key, sort.dir, filter].join('\n')
+  const held = useRef<{ order: string; entries: Entry[] } | null>(null)
+  useLayoutEffect(() => {
+    const was = held.current
+    held.current = stale ? null : { order, entries }
+    if (!was || stale || was.order !== order || was.entries === entries) return
+    const [perRow, height] = view === 'grid' ? [gridCols, TILE_ROW_HEIGHT] : [1, ROW_HEIGHT]
+    const top = Math.ceil((window.scrollY - scrollMargin) / height) * perRow
+    if (top <= 0) return
+    const now = new Map(entries.map((e, i) => [e.key, i]))
+    const at = was.entries.findIndex((e, i) => i >= top && now.has(e.key))
+    const rows = at < 0 ? 0 : Math.floor(now.get(was.entries[at].key)! / perRow) - Math.floor(at / perRow)
+    if (rows) window.scrollBy({ top: rows * height, behavior: 'instant' })
+  }, [order, entries, stale, view, gridCols, scrollMargin])
   const items = virtualizer.getVirtualItems()
   const firstRow = items[0]?.index ?? 0
   const lastRow = items.length ? items[items.length - 1].index : -1
@@ -536,7 +552,8 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
 
   const segments = pathSegments(current)
   const serverMenu = serverActions?.(selectedEntries) ?? []
-  const allSelected = entries.length > 0 && selected.size === entries.length
+  // Of what is here: a selected file can be gone since, or be filtered out.
+  const allSelected = entries.length > 0 && selectedEntries.length === entries.length
   const filterBox = (className: string, width: string, autoFocus = false) => (
     <div className={cn('relative', className)}>
       <MagnifyingGlassIcon className="text-fg-faint pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" aria-hidden />
@@ -557,7 +574,8 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
       <div className="relative mb-4">
         <div className="flex flex-wrap items-center gap-2">
           {leading}
-          <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center gap-0.5 text-sm">
+          {/* Below a desktop's width a long path takes a line of its own, and a long name as many as it needs. */}
+          <nav aria-label="Folder path" className="flex min-w-0 flex-1 items-center gap-0.5 text-sm max-lg:flex-auto max-lg:flex-wrap">
             <button
               type="button"
               onClick={() => onNavigate('/')}
@@ -576,10 +594,12 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                   <button
                     type="button"
                     aria-current={last ? 'page' : undefined}
+                    title={segment}
                     onClick={() => onNavigate(`/${segments.slice(0, index + 1).join('/')}`)}
                     className={cn(
-                      'text-fg-muted hover:bg-surface-2 hover:text-fg max-w-[14rem] truncate rounded-md px-2 py-1',
-                      last && 'text-fg font-medium',
+                      'text-fg-muted hover:bg-surface-2 hover:text-fg max-w-[14rem] truncate rounded-md px-2 py-1 max-lg:max-w-full max-lg:text-left max-lg:break-words max-lg:whitespace-normal',
+                      // Beside the one before it while there is room for some words in a row.
+                      last && 'text-fg font-medium max-lg:min-w-0 max-lg:flex-[1_1_60%]',
                     )}>
                     {segment}
                   </button>
@@ -744,7 +764,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               aria-label="Select all"
               checked={
                 allSelected ? true
-                : selected.size ?
+                : selectedEntries.length ?
                   'indeterminate'
                 : false
               }

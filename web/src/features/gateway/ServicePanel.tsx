@@ -9,13 +9,16 @@ import { ErrorState, Skeleton } from '@/components/ui/State'
 import { formatInt } from '@/lib/format'
 import { bindAddress, isWildcardBind, type GatewayStatus } from '@/features/gateway/model'
 
+// Turned off in the settings, its service runs all the same, with nothing to listen for: it isn't starting.
+const isOff = (status: GatewayStatus) => status.configured === false && status.ready === false
+
 // Running/stopped are direct facts from the daemon; an unknown status stays unknown (#144).
 const StateBadge = ({ status }: { status: GatewayStatus | null }) => {
   if (!status || status.running === null) return <Badge tone="unknown">Status unknown</Badge>
-  if (!status.running)
+  if (!status.running || isOff(status))
     return (
       <Badge tone="neutral" dot>
-        Stopped
+        {isOff(status) ? 'Off' : 'Stopped'}
       </Badge>
     )
   if (status.ready === false)
@@ -63,7 +66,7 @@ export const ServicePanel = ({
         </span>
       }
       description={
-        s?.running === false ?
+        s && (s.running === false || isOff(s)) ?
           <>
             The gateway is off. Turn it on with{' '}
             <code className="text-fg-muted font-mono text-xs">s3_gateway.enabled</code> in{' '}

@@ -3,7 +3,9 @@
 import React, { useEffect } from 'react'
 import { ArrowsRotateIcon } from '@/components/ui/icons'
 import { cn } from '@/util/cn'
-import { useSyncSignal } from '@/components/shell/syncSignal'
+import { isAway } from '@/lib/ws/errors'
+import { rememberSync, useSyncSignal } from '@/components/shell/syncSignal'
+import { useSession } from '@/lib/session'
 import { useProgress } from '@/features/vaults/progress/push'
 import { signText, syncSign, type ProgressAnswer } from '@/features/vaults/progress/model'
 
@@ -19,10 +21,12 @@ const signal = (data: ProgressAnswer) => {
 // connection: what is on hand is old then.
 export const NavSync = () => {
   const { query, live } = useProgress(POLL_MS, signal)
-  const any = query.data?.any ?? false
+  const user = useSession(s => s.user?.id)
+  const any = query.data?.any ?? (query.isError && !isAway(query.error) ? false : null)
   const sign = live ? (query.data?.sign ?? null) : null
   useEffect(() => useSyncSignal.setState({ any, sign }), [any, sign])
-  useEffect(() => () => useSyncSignal.setState({ any: false, sign: null }), [])
+  useEffect(() => void (any !== null && rememberSync(user, any)), [any, user])
+  useEffect(() => () => useSyncSignal.setState({ any: null, sign: null }), [])
   return null
 }
 

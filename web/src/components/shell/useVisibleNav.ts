@@ -6,7 +6,7 @@ import { meets } from '@/lib/permissions'
 import { useSyncConflictCount } from '@/features/syncConflicts/summary'
 import { useManagedStorageSignal } from '@/features/managedStorage/signal'
 import { useLockboxSignal } from '@/features/lockboxes/access'
-import { useSyncSignal } from '@/components/shell/syncSignal'
+import { rememberedSync, useSyncSignal } from '@/components/shell/syncSignal'
 import { useUnsavedSettings } from '@/features/settings/draftStore'
 
 export const useVisibleNav = (): NavSection[] => {
@@ -18,7 +18,7 @@ export const useVisibleNav = (): NavSection[] => {
   const sync = useSyncSignal()
   // Settings changed and not saved yet: they stay while the console is open, so the entry says that they wait.
   const unsaved = useUnsavedSettings()
-  const signals: Record<NavSignal, boolean> = { syncConflicts: conflicts > 0, cloudStorage, lockbox, sync: sync.any }
+  const signals: Record<NavSignal, boolean> = { syncConflicts: conflicts > 0, cloudStorage, lockbox, sync: sync.any ?? rememberedSync(user?.id) }
   return NAV.map(section => ({
     ...section,
     items: section.items

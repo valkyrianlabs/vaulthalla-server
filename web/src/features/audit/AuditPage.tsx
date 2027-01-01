@@ -41,7 +41,7 @@ const COLUMNS: Column<AuditEvent>[] = [
   { key: 'action', header: 'Action', cell: e => <code className="text-xs">{e.action}</code>, hideBelow: 'sm' },
   { key: 'outcome', header: 'Outcome', cell: e => <Badge tone={OUTCOME_TONE[e.outcome] ?? 'neutral'}>{titleCase(e.outcome)}</Badge> },
   { key: 'actor', header: 'Actor', cell: e => e.actor || '—', hideBelow: 'sm' },
-  { key: 'message', header: 'Event', cell: e => <span className="break-words text-fg-muted">{e.message}</span>, className: 'max-lg:hidden', headerClassName: 'max-lg:hidden' },
+  { key: 'message', header: 'Event', cell: e => <span className="block min-w-56 text-fg-muted wrap-anywhere">{e.message}</span>, className: 'max-lg:hidden', headerClassName: 'max-lg:hidden' },
 ]
 
 const VerificationPanel = ({ v }: { v: Verification }) => (
