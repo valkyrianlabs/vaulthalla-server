@@ -91,7 +91,7 @@ export const ContentsPanel = ({ selection, packed, onChange, className, footer }
           })}
         </ul>
       ) : (
-        <div className="flex min-h-40 flex-1 flex-col items-center justify-center px-6 text-center">
+        <div className="flex min-h-40 flex-1 flex-col items-center justify-center px-6 text-center max-lg:min-h-0 max-lg:py-3">
           <GiftIcon className="mb-3 size-6 text-fg-faint" aria-hidden />
           <p className="text-sm text-fg-muted">Nothing in it yet</p>
           <p className="mt-1 max-w-56 text-xs text-fg-subtle">Tick files, or whole folders, from anywhere in the vault.</p>

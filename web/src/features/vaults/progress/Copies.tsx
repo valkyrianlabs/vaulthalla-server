@@ -144,7 +144,7 @@ const Copy = ({
   const failure = lastFailure(live)
   return (
     <li className="py-3.5">
-      <div className="grid items-start gap-x-6 gap-y-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_9rem]">
+      <div className="grid items-start gap-x-6 gap-y-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)_9rem]">
         <div className="min-w-0">
           <p className={cn('text-sm font-medium text-fg', !whose && 'truncate')}>
             {whose ? (
@@ -160,7 +160,7 @@ const Copy = ({
           {live && !showsRound(live.running) ? <p className="text-xs text-fg-subtle">{live.running ? 'Comparing with the bucket now' : nextText(live.next, live.state, skew, now)}</p> : null}
           {partial ? <p className="text-xs text-fg-subtle">Counts the files you can see.</p> : null}
         </div>
-        <div className="min-w-0 md:pt-1.5">
+        <div className="min-w-0 lg:pt-1.5">
           <Bar
             label={`${copyTitle(copy)} holds`}
             text={`${formatInt(copy.held.files)} of ${files(copy.all.files)}`}
@@ -176,7 +176,7 @@ const Copy = ({
             {undone(copy) ? <li>{undone(copy)}</li> : null}
           </ul>
         </div>
-        <div className="text-sm tabular md:text-right">
+        <div className="text-sm tabular lg:text-right">
           <p className="font-medium text-fg">{copy.all.files === 0 ? 'No files yet' : missing ? `${formatInt(copy.held.files)} of ${files(copy.all.files)}` : `All ${files(copy.all.files)}`}</p>
           <p className={cn('text-xs', missing ? 'text-fg-muted' : 'text-ok')}>
             {missing ? `${Math.floor(percent)}%, ${formatBytes(copy.all.bytes - copy.held.bytes)} missing` : formatBytes(copy.all.bytes)}

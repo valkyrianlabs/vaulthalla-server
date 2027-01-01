@@ -92,6 +92,13 @@ const ActiveMarker = () => {
   const ref = useRef<HTMLSpanElement>(null)
   const shownAt = useRef<string | null>(null)
   usePathname() // renders this when the page changes
+  // A sidebar that comes into view (a tablet turned on its side) renders nothing and had no place for the marker before.
+  const [, place] = useState(0)
+  useEffect(() => {
+    const seen = new ResizeObserver(() => place(ref.current!.parentElement!.offsetWidth))
+    seen.observe(ref.current!.parentElement!)
+    return () => seen.disconnect()
+  }, [])
   // After every render on purpose: whatever moved an entry rendered the list.
   useLayoutEffect(() => {
     const marker = ref.current

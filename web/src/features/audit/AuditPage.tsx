@@ -27,11 +27,21 @@ const OUTCOME_TONE: Record<string, Tone> = { success: 'ok', failure: 'danger', d
 
 const COLUMNS: Column<AuditEvent>[] = [
   { key: 'seq', header: '#', cell: e => <span className="tabular-nums text-fg-subtle">{e.seq}</span>, hideBelow: 'md' },
-  { key: 'time', header: 'Time', cell: e => <span className="whitespace-nowrap">{formatDateTime(e.occurred_at)}</span> },
-  { key: 'action', header: 'Action', cell: e => <code className="text-xs">{e.action}</code> },
+  {
+    key: 'time',
+    header: 'Time',
+    cell: e => (
+      <>
+        <span className="whitespace-nowrap">{formatDateTime(e.occurred_at)}</span>
+        {/* Where there is no room for a column of its own, what happened stands under when. */}
+        <span className="block text-fg-muted wrap-anywhere lg:hidden">{e.message}</span>
+      </>
+    ),
+  },
+  { key: 'action', header: 'Action', cell: e => <code className="text-xs">{e.action}</code>, hideBelow: 'sm' },
   { key: 'outcome', header: 'Outcome', cell: e => <Badge tone={OUTCOME_TONE[e.outcome] ?? 'neutral'}>{titleCase(e.outcome)}</Badge> },
   { key: 'actor', header: 'Actor', cell: e => e.actor || '—', hideBelow: 'sm' },
-  { key: 'message', header: 'Event', cell: e => <span className="break-words text-fg-muted">{e.message}</span> },
+  { key: 'message', header: 'Event', cell: e => <span className="break-words text-fg-muted">{e.message}</span>, className: 'max-lg:hidden', headerClassName: 'max-lg:hidden' },
 ]
 
 const VerificationPanel = ({ v }: { v: Verification }) => (

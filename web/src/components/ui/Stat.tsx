@@ -40,7 +40,7 @@ export const StatTile = ({
         {!missing && tone && hasStatusIcon(tone) ? <StatusIcon tone={tone} className="size-4" /> : null}
         <span className="truncate">{missing ? 'not available' : settles && (typeof value === 'string' || typeof value === 'number') ? <RollingText text={value} /> : value}</span>
       </div>
-      {hint ? <div className="mt-0.5 truncate text-xs text-fg-subtle">{hint}</div> : null}
+      {hint ? <div className="mt-0.5 text-xs text-fg-subtle">{hint}</div> : null}
     </div>
   )
 }

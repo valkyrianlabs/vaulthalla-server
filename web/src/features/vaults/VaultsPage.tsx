@@ -54,7 +54,7 @@ export const VaultsPage = () => {
               <span className="truncate">{v.name}</span>
               <IdentityLockState check={v.identity_check} lockAction={false} />
             </span>
-            {v.description ? <span className="block max-w-[12rem] truncate text-xs font-normal text-fg-subtle sm:max-w-[28rem]">{v.description}</span> : null}
+            {v.description ? <span className="block max-w-[28rem] truncate text-xs font-normal text-fg-subtle">{v.description}</span> : null}
           </span>
         </span>
       ),

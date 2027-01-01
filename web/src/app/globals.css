@@ -662,3 +662,50 @@
         background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 6h6' stroke='%23031318' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
     }
 }
+
+/* A phone or a tablet in the hand. Here and not in class lists, so that no page pays for it in script. */
+@layer utilities {
+    /* A finger needs about 40 pixels, and a phone zooms into a field whose text is smaller than 16. */
+    @media (pointer: coarse) {
+        .press:not(.h-auto),
+        [role^="menuitem"],
+        [role="radio"],
+        nav > span.h-9,
+        :is(a, button, input, select, summary):is(.h-7, .h-8, .h-9, .size-7, .size-8, .size-9) {
+            min-height: 2.5rem;
+        }
+        .press:is(.size-8, .size-9),
+        :is(a, button):is(.size-7, .size-8, .size-9, .h-8.rounded-full) {
+            min-width: 2.5rem;
+            justify-content: center;
+        }
+        :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {
+            font-size: 1rem;
+        }
+        /* What has to stay small is taken a little beside it, too. */
+        :is([role="switch"], .check-control, th > button, button:is(.p-0\.5, .p-1, .p-1\.5)):not(.absolute) {
+            position: relative;
+        }
+        :is([role="switch"], .check-control, th > button, button:is(.p-0\.5, .p-1, .p-1\.5))::after {
+            content: "";
+            position: absolute;
+            inset: -0.625rem;
+        }
+    }
+    /* There is no pointer to ask a cut-off name for the rest of it: it takes a second line. Not in rows of a fixed height,
+       and not in a badge or on what opens a menu. */
+    @media (width < 64rem) {
+        main .truncate:not(.rounded-full > *, [role="option"] *, [role="tree"] *, [aria-haspopup] *, nav *) {
+            white-space: normal;
+            overflow-wrap: break-word;
+        }
+        /* A label nobody asked for takes no room: beside the edge it made the page wider than the window. */
+        .group\/tip:not(:hover, :focus-within) > [role="tooltip"] {
+            display: none;
+        }
+        /* The end of the page can be scrolled out from under a message that stays. */
+        :root:has([data-sonner-toast]) main {
+            padding-bottom: 12rem;
+        }
+    }
+}
