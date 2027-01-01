@@ -55,19 +55,23 @@ const Tile = ({ label, value, hint, window, onOpen, children }: { label: string;
   </li>
 )
 
+// As high as the tile that takes its place: a name, a value, its time and the line.
+const FigurePlace = () => (
+  <li className="px-3 py-4 sm:px-4" aria-hidden>
+    <Skeleton className="h-5 w-24" />
+    <Skeleton className="mt-1 h-8 w-20" />
+    <Skeleton className="mt-0.5 h-4 w-12" />
+    <Skeleton className="mt-3 h-10 w-full" />
+  </li>
+)
+
 const Figure = ({ def }: { def: FigureDef }) => {
   const { live, overview, trends, trendsPending, explore } = useHealth()
   const found = trends?.series.get(def.series)
   const trend = found && found.points.length > 1 ? found : undefined
   const last = trend?.points[trend.points.length - 1]
   if (!overview.data || (!def.now && trendsPending))
-    return (
-      <li className="px-3 py-4 sm:px-4" aria-hidden>
-        <Skeleton className="h-5 w-24" />
-        <Skeleton className="mt-1 h-8 w-20" />
-        <Skeleton className="mt-6 h-10 w-full" />
-      </li>
-    )
+    return <FigurePlace />
   const reading = figureNow(def, overview.data)
   const limit = def.hint ? figureNow({ ...def, now: { ...def.hint, unit: '', window: '' } }, overview.data) : null
   const [value, window] =
@@ -97,13 +101,43 @@ const Figure = ({ def }: { def: FigureDef }) => {
 
 const COLUMNS: Record<number, string> = { 3: 'lg:grid-cols-3', 4: 'lg:grid-cols-4' }
 
+// What the page will be, until it is known whether something needs somebody and stands above all of it: nothing here can be pressed
+// yet, so nothing moves away from under a pointer.
+const Places = ({ figures }: { figures: number }) => (
+  <div className="space-y-7" aria-hidden data-testid="health-places">
+    <div>
+      <div className="mb-1.5 flex h-[22.5px] items-center px-2 sm:px-3">
+        <Skeleton className="w-20" />
+      </div>
+      <ul className={cn('grid grid-cols-2 border-y border-line', COLUMNS[figures])}>
+        {Array.from({ length: figures }, (_, i) => (
+          <FigurePlace key={i} />
+        ))}
+      </ul>
+    </div>
+    <div>
+      <div className="mb-1.5 flex h-[22.5px] items-center px-2 sm:px-3">
+        <Skeleton className="w-16" />
+      </div>
+      <div className="border-t border-line">
+        {Array.from({ length: 4 }, (_, i) => (
+          <div key={i} className="flex h-14 items-center border-b border-line px-2 sm:px-3">
+            <Skeleton className="w-56 max-w-full" />
+          </div>
+        ))}
+      </div>
+    </div>
+  </div>
+)
+
 // The page around its disclosures: what needs somebody, the figures, the rest. `before`: something to answer first. `first`: a
 // figure that has no trend.
 export const PartPage = ({ href, before, first, children }: { href: string; before?: React.ReactNode; first?: React.ReactNode; children: React.ReactNode }) => {
   const page = pageAt(href)!
-  const { lists, health, actions, unreachable } = useHealth()
+  const { known, lists, health, actions, unreachable } = useHealth()
   const cards = new Map((health?.catalog ?? []).map(c => [c.class, c.card_id]))
   const silenced = (lists?.silenced ?? []).filter(s => onPage(page, { class: s.class, card_id: cards.get(s.class) ?? s.class.split('.').slice(0, 2).join('.') }))
+  if (!known) return <Places figures={page.figures.length + (first ? 1 : 0)} />
   return (
     <div className="space-y-7" data-testid="health-page" data-page={href.split('/').pop()}>
       {before}

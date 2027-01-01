@@ -6,6 +6,7 @@ export const FINDINGS_COPY = {
   attentionTitle: 'Needs attention',
   showMore: (n: number) => `Show ${n} more`,
   showFewer: 'Show fewer',
+  openedAt: (when: string) => `Opened ${when}`,
   resolvedAt: (when: string) => `Resolved at ${when}`,
   silencedDescription:
     'You are not told about these: they are left out of the top bar badge and notifications. They still count in the health status.',

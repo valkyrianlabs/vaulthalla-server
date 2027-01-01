@@ -7,7 +7,7 @@ import { api } from '@/lib/session'
 import { LoadingDetail } from '@/components/ui/LoadingDetail'
 import { BackLink } from '@/components/ui/BackLink'
 import { Button } from '@/components/ui/Button'
-import { Badge, SeverityBadge } from '@/components/ui/Badge'
+import { Badge } from '@/components/ui/Badge'
 import { LinkTabs } from '@/components/ui/Tabs'
 import { ErrorState, Skeleton } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
@@ -25,7 +25,9 @@ import { formatDate } from '@/lib/format'
 import { useCredentials, useUserNames, useVault, useVaultId } from '@/features/vaults/hooks'
 import { providerLabel, type VaultDetail } from '@/features/vaults/model'
 import { bucketState, vaultBuckets } from '@/models/vaultBuckets'
-import { UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
+import { StorageStatus, UsageCell, VaultGlyph, type BackendEntry } from '@/features/vaults/parts'
+import { SyncTrouble, useSyncTroubles } from '@/features/vaults/SyncTrouble'
+import type { SyncTrouble as Trouble } from '@/features/vaults/troubles'
 import { IdentityLockState } from '@/features/vaults/identity/IdentityLock'
 
 const VaultContext = createContext<VaultDetail | null>(null)
@@ -56,6 +58,8 @@ export const VaultShell = ({ children }: { children: React.ReactNode }) => {
 
 const VaultShellLoaded = ({ id, children }: { id: number; children: React.ReactNode }) => {
   const vault = useVault(id)
+  // Asked for beside the vault, so the header is whole as it comes.
+  const trouble = useSyncTroubles().get(id)
 
   return (
     <div className="min-w-0">
@@ -76,7 +80,7 @@ const VaultShellLoaded = ({ id, children }: { id: number; children: React.ReactN
         </div>
       ) : (
         <VaultContext.Provider value={vault.data}>
-          <VaultHeader vault={vault.data} />
+          <VaultHeader vault={vault.data} trouble={trouble} />
           <LinkTabs
             className="mt-5"
             tabs={[
@@ -127,7 +131,7 @@ const SyncNowButton = ({ vault }: { vault: VaultDetail }) => {
   )
 }
 
-const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
+const VaultHeader = ({ vault, trouble }: { vault: VaultDetail; trouble: Trouble | undefined }) => {
   const credentials = useCredentials(vault.type === 's3')
   const { names } = useUserNames()
   const backend = useVaultBackend(vault.id)
@@ -141,13 +145,17 @@ const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
         <div className="min-w-0">
           <h1 className="truncate text-2xl font-semibold tracking-tight text-fg">{vault.name}</h1>
           {vault.description ? <p className="mt-0.5 max-w-2xl truncate text-sm text-fg-subtle">{vault.description}</p> : null}
+          {trouble && vault.is_active ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="vault-sync-trouble">
+              <SyncTrouble vaultId={vault.id} trouble={trouble} />
+              {trouble.why ? <span className="min-w-0 text-sm break-words text-fg-muted">{trouble.why}</span> : null}
+            </div>
+          ) : null}
           <div className="mt-2.5 flex flex-wrap items-center gap-2">
             {!vault.is_active ? (
               <Badge tone="neutral">Inactive</Badge>
             ) : status ? (
-              <span title="Whether the vault’s files can be read and written here. Its syncs have a status of their own.">
-                <SeverityBadge severity={status} label={`Storage ${status.replaceAll('_', ' ')}`} />
-              </span>
+              <StorageStatus status={status} />
             ) : (
               <Badge tone="neutral">Active</Badge>
             )}

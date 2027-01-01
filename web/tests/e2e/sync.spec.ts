@@ -176,6 +176,8 @@ interface World {
   others?: object[]
   capabilities?: string[]
   pushes?: boolean
+  // stats.vault.sync, where a test needs it.
+  status?: object
   // The server is unreachable while this is true.
   down?: boolean
 }
@@ -207,6 +209,8 @@ const script = async (page: Page, world: World) => {
         return { data: {} }
       case 'sync.parity.get':
         return { data: frame.payload?.vault_id === 4 ? DOCUMENTS_PARITY : PARITY }
+      case 'stats.vault.sync':
+        return world.status && { data: { stats: world.status } }
       case 'sync.parity.missing':
         return { data: { vault_id: ID, remote_id: 1, total: MISSING.length, offset: 0, files: MISSING } }
     }
@@ -310,6 +314,77 @@ test('a round that got everything through says so for a moment, then its card cl
   push(progressOf({ running: null, last: { ...ROUND, phase: null, status: 'success', done: ROUND.total, active: [], ended_at: NOW }, next: DUE }))
   await expect(page.getByTestId('sync-progress').getByRole('status')).toHaveText('Success')
   await expect(page.getByTestId('sync-progress')).toHaveCount(0)
+})
+
+test('a round that was cancelled says so, and its card closes as smoothly as it came', async ({ page }) => {
+  const { push } = await script(page, { progress: progressOf({ running: ROUND, next: AFTER }) })
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await page.goto(`/vaults/${ID}/sync`)
+  const round = page.getByTestId('sync-progress')
+  const copies = page.getByTestId('sync-copies')
+  await expect(round).toContainText('65%')
+  await expect(copies).toContainText('808 of 840 files')
+  await page.waitForTimeout(500)
+  const open = (await copies.boundingBox())!.y
+  await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="sync-copies"]')!
+    const seen: number[] = []
+    Object.assign(window, { __steps: seen })
+    const look = () => {
+      const y = Math.round(el.getBoundingClientRect().y)
+      if (seen.at(-1) !== y) seen.push(y)
+      requestAnimationFrame(look)
+    }
+    requestAnimationFrame(look)
+  })
+  push(progressOf({ running: null, last: { ...ROUND, phase: null, status: 'cancelled', active: [], ended_at: NOW }, next: DUE }))
+  await expect(round).toContainText('Cancelled')
+  await expect(round).toContainText('96 of 128 files')
+  if (process.env.VAULTHALLA_E2E_SHOTS) await page.screenshot({ path: `${process.env.VAULTHALLA_E2E_SHOTS}/sync-cancelled.png` })
+  await expect(round).toHaveCount(0)
+  const steps = await page.evaluate(() => (window as unknown as { __steps: number[] }).__steps)
+  const closed = steps.at(-1)!
+  expect(closed).toBeLessThan(open - 200)
+  // No step takes more than a part of the way, and none goes back.
+  expect(Math.max(...steps.slice(1).map((y, i) => steps[i] - y))).toBeLessThan((open - closed) * 0.7)
+  expect(steps.filter(y => y < open - 5 && y > closed + 5).length, 'places between').toBeGreaterThan(4)
+})
+
+test('a card whose server has nothing more to say of it closes, too', async ({ page }) => {
+  const { push } = await script(page, { progress: progressOf({ running: ROUND, next: AFTER }) })
+  await page.goto(`/vaults/${ID}/sync`)
+  const round = page.getByTestId('sync-progress')
+  await expect(round).toContainText('65%')
+  await page.evaluate(() => {
+    const card = document.querySelector<HTMLElement>('[data-testid="sync-progress"]')!
+    const seen = new Set<number>()
+    Object.assign(window, { __heights: seen })
+    const look = () => {
+      seen.add(Math.round(card.getBoundingClientRect().height))
+      requestAnimationFrame(look)
+    }
+    look()
+  })
+  push(progressOf({ running: null, last: null, next: DUE }))
+  await expect(round).toHaveCount(0)
+  expect(await page.evaluate(() => (window as unknown as { __heights: Set<number> }).__heights.size)).toBeGreaterThan(4)
+})
+
+test('a server that goes away: the vault’s status says since when nothing is known', async ({ page }) => {
+  const { stop } = await script(page, { progress: progressOf({ running: ROUND, next: AFTER }), status: { overall_status: 'syncing', current_state: 'syncing', sync_interval_seconds: 3600, last_success_at: NOW - 86_400, error_count_24h: 0 } })
+  await page.goto(`/vaults/${ID}/sync`)
+  const status = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Sync status' }) })
+  await expect(status).toContainText('Syncing')
+  await expect(page.getByTestId('sync-progress')).toContainText('65%')
+  const height = (await status.boundingBox())!.height
+  stop()
+  await expect(page.getByTestId('sync-progress')).toContainText('Can’t reach the server')
+  if (process.env.VAULTHALLA_E2E_SHOTS) await page.screenshot({ path: `${process.env.VAULTHALLA_E2E_SHOTS}/sync-status-away.png` })
+  await expect(status).toContainText(/Unknown since \d/)
+  await expect(status).not.toContainText('Syncing')
+  // What doesn't change by itself stays readable, and the panel keeps its size.
+  await expect(status).toContainText('1 h')
+  expect((await status.boundingBox())!.height).toBeCloseTo(height, 0)
 })
 
 test('the copies are read again when a round ends, and its card leaves no gap', async ({ page }) => {

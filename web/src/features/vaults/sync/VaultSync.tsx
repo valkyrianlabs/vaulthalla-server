@@ -13,6 +13,7 @@ import { notify } from '@/components/ui/Toast'
 import { SaveButton } from '@/components/ui/SaveButton'
 import { HardDriveIcon, SackDollarIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatMoney, formatRelative, titleCase } from '@/lib/format'
+import { useUnreachable } from '@/components/shell/ConnectionIndicator'
 import { isAway, isWsError } from '@/lib/ws/errors'
 import { STATS_POLL_MS, useCurrentVault } from '@/features/vaults/VaultShell'
 import { realTimestamp } from '@/features/vaults/model'
@@ -144,15 +145,16 @@ const SyncStatus = () => {
     retry: false,
     select: d => d.stats as unknown as SyncHealthStats,
   })
+  const away = useUnreachable() || isAway(sync.error)
   return (
-    <Panel title="Sync status" actions={sync.data ? <StatusBadge status={sync.data.overall_status} /> : null}>
+    <Panel title="Sync status" actions={sync.data ? <StatusBadge status={sync.data.overall_status} since={away ? sync.dataUpdatedAt : null} /> : null}>
       {sync.isPending ? (
         <div className="skeleton h-24" />
       ) : !sync.data || (sync.error && !isAway(sync.error)) ? (
         <p className="text-sm text-fg-subtle">{isWsError(sync.error, 'denied') ? 'Your role can’t read sync status for this vault.' : 'Sync status is not available.'}</p>
       ) : (
         <MetricGrid className="sm:grid-cols-2">
-          <Metric label="State" value={sync.data.current_state ? titleCase(sync.data.current_state) : null} />
+          <Metric label="State" value={away ? 'Unknown' : sync.data.current_state ? titleCase(sync.data.current_state) : null} />
           <Metric label="Interval" value={typeof sync.data.sync_interval_seconds === 'number' ? formatDuration(sync.data.sync_interval_seconds) : null} />
           <Metric
             label="Last success"

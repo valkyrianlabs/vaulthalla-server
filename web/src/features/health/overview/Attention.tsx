@@ -3,7 +3,7 @@
 // What needs somebody: up to three findings, worst first, the rest behind a count. One that clears draws its check, says when,
 // and then gives its space back.
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
 import { DrawnCheck } from '@/components/ui/DrawnCheck'
@@ -31,6 +31,8 @@ const LEAVE_MS = 320
 const Card = ({
   finding,
   resolved,
+  fresh,
+  asOf,
   actions,
   detail: Detail,
   onInspect,
@@ -38,6 +40,10 @@ const Card = ({
 }: {
   finding: Finding
   resolved: ResolvedFinding | null
+  // It came while the page was open: it makes its room. What the page opens with just stands there.
+  fresh: boolean
+  // The server is away, and this is what it said at that time.
+  asOf: string | null
   actions: FindingActions
   detail?: React.ComponentType<{ finding: Finding }>
   onInspect: (finding: Finding, title: HTMLElement | null) => void
@@ -60,7 +66,9 @@ const Card = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [done])
 
+  const old = !done && asOf !== null
   const tone = done ? 'ok' : severityTone(finding.severity)
+  const colors = toneClasses[old ? 'neutral' : tone]
   const title = finding.class_title || finding.title
   const openedAt = openedAtOf(finding)
   const inspect = (event: React.MouseEvent<HTMLElement>) =>
@@ -72,12 +80,13 @@ const Card = ({
       data-class={finding.class}
       data-state={done ? 'resolved' : finding.state}
       className={cn(
-        'grid transition-[grid-template-rows,opacity] duration-slow ease-enter starting:grid-rows-[0fr] starting:opacity-0',
+        'grid transition-[grid-template-rows,opacity] duration-slow ease-enter',
+        fresh && 'starting:grid-rows-[0fr] starting:opacity-0',
         leaving ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]',
       )}>
       <div className="min-h-0 overflow-hidden">
-        <div className={cn('mb-2.5 flex items-start gap-3.5 rounded-card border px-4 py-3.5 transition-colors duration-long sm:px-5', toneClasses[tone].bg, toneClasses[tone].border)}>
-          {done ? <DrawnCheck className="mt-0.5 size-5" /> : <StatusIcon tone={tone} className="mt-0.5 size-5" label={finding.severity === 'error' ? 'Critical' : 'Warning'} />}
+        <div className={cn('mb-2.5 flex items-start gap-3.5 rounded-card border px-4 py-3.5 transition-colors duration-long sm:px-5', colors.bg, colors.border)}>
+          {done ? <DrawnCheck className="mt-0.5 size-5" /> : <StatusIcon tone={tone} className={cn('mt-0.5 size-5 transition-opacity', old && 'opacity-60')} label={finding.severity === 'error' ? 'Critical' : 'Warning'} />}
           <div className="min-w-0 flex-1">
             {done ? (
               <div role="status">
@@ -101,10 +110,11 @@ const Card = ({
                   </button>
                   {Detail ? <Detail finding={finding} /> : null}
                   <p className="mt-1 text-xs text-fg-subtle empty:hidden" data-testid="health-finding-state">
-                    {[openedAt ? openText(openedAt) : null, finding.state === 'active' ? null : stateText(finding)].filter(Boolean).join(' · ') || null}
+                    {[old ? `As of ${asOf}` : null, openedAt ? (old ? C.openedAt(momentText(openedAt)) : openText(openedAt)) : null, finding.state === 'active' ? null : stateText(finding)].filter(Boolean).join(' · ') || null}
                   </p>
                 </div>
-                <div className="flex shrink-0 flex-wrap items-center gap-1.5 max-xl:-ml-2.5 max-xl:has-[>a]:ml-0 empty:hidden">
+                {/* Nothing of it can be done while the server is away; it keeps its room. */}
+                <div inert={old} className={cn('flex shrink-0 flex-wrap items-center gap-1.5 max-xl:-ml-2.5 max-xl:has-[>a]:ml-0 empty:hidden transition-opacity', old && 'opacity-40')}>
                   <FindingControls finding={finding} actions={actions} />
                 </div>
               </div>
@@ -118,10 +128,11 @@ const Card = ({
 
 // `page`: only what that page is about. `detail`: what to say of each besides (Why.tsx), which the overview leaves to the inspector.
 export const Attention = ({ page, detail }: { page?: HealthPage; detail?: React.ComponentType<{ finding: Finding }> }) => {
-  const { lists, resolved: gone, dropResolved, unreachable, actions, inspect } = useHealth()
+  const { lists, resolved: gone, dropResolved, asOf, actions, inspect } = useHealth()
   const [all, setAll] = useState(false)
-  // Nothing is told about a server that can't be asked.
-  const attention = unreachable ? [] : (lists?.attention ?? []).filter(f => !page || onPage(page, f))
+  const opened = useRef(false)
+  useEffect(() => void (opened.current = true), [])
+  const attention = (lists?.attention ?? []).filter(f => !page || onPage(page, f))
   const resolved = gone.filter(r => !page || onPage(page, r.finding))
   const items = withResolved(attention, resolved)
   if (!items.length) return null
@@ -133,7 +144,7 @@ export const Attention = ({ page, detail }: { page?: HealthPage; detail?: React.
     <section id="health-attention" aria-label={C.attentionTitle}>
       <ul>
         {shown.map(({ key, finding, resolved: r }) => (
-          <Card key={key} finding={finding} resolved={r} actions={actions} detail={detail} onInspect={inspect} onGone={() => r && dropResolved(r)} />
+          <Card key={key} finding={finding} resolved={r} fresh={opened.current} asOf={asOf} actions={actions} detail={detail} onInspect={inspect} onGone={() => r && dropResolved(r)} />
         ))}
       </ul>
       {more > 0 ? (

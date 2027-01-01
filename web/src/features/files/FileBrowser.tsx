@@ -55,6 +55,7 @@ import {
 } from '@/features/files/entries'
 import type { FsSource, Listing } from '@/features/files/source'
 import { FileIcon } from '@/features/files/FileIcon'
+import { useFollowedVault } from '@/features/files/follow'
 import { thumbnailSizeFor, useThumbnails } from '@/features/files/thumbnails'
 import { startDownload, startUpload, type PickedFile } from '@/features/files/transfers'
 import { collectDropped, collectPicked } from '@/features/files/drop'
@@ -128,10 +129,12 @@ const countLabel = (n: number, noun: string) => `${formatInt(n)} ${noun}${n === 
 
 export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onPack, onRecoveryHistory, onTrash, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
   const current = normalizePath(path)
+  const readEvery = useFollowedVault(source.vaultId, source.key)
   const listing = useQuery<Listing>({
     queryKey: listingKey(source, current),
     queryFn: ({ signal }) => source.list(current, signal),
     staleTime: 10_000,
+    refetchInterval: readEvery,
     // Keep the previous folder on screen while the next loads — but only within the same source, and actions are
     // disabled until the new listing arrives so nothing can target the wrong folder.
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[1] === source.key ? previous : undefined),
@@ -141,12 +144,16 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
 
   const view = useUiPrefs(state => state.fileView)
   const setView = useUiPrefs(state => state.setFileView)
+  // Somebody asked for it. What the page reads by itself turns no spinner.
+  const [asked, setAsked] = useState(0)
+  const waiting = listing.isPending || stale || asked > 0
   const [filter, setFilter] = useState('')
   const [finding, setFinding] = useState(false)
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [focus, setFocus] = useState(0)
-  const anchor = useRef<number | null>(null)
+  // Where a range begins, by the entry's key.
+  const anchor = useRef<string | null>(null)
   const [preview, setPreview] = useState<Entry | null>(null)
   const [naming, setNaming] = useState<{ mode: 'mkdir' } | { mode: 'rename'; entry: Entry } | null>(null)
   const [destination, setDestination] = useState<{ mode: 'move' | 'copy'; entries: Entry[] } | null>(null)
@@ -172,6 +179,16 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
     return sortEntries(q ? all.filter(e => e.name.toLowerCase().includes(q)) : all, sort.key, sort.dir)
   }, [listing.data, filter, sort])
 
+  // The focus stays on its entry when others come and go around it.
+  const [placed, setPlaced] = useState({ entries, folder: `${source.key} ${current}` })
+  if (placed.entries !== entries) {
+    setPlaced({ entries, folder: `${source.key} ${current}` })
+    const key = placed.folder === `${source.key} ${current}` ? placed.entries[focus]?.key : undefined
+    const now = key === undefined ? -1 : entries.findIndex(e => e.key === key)
+    if (now >= 0 && now !== focus) setFocus(now)
+    else if (now < 0 && focus >= entries.length) setFocus(Math.max(0, entries.length - 1))
+  }
+
   // A folder that is opened comes from the right, the one above it from the left, once its files are there.
   useLayoutEffect(() => {
     const was = lastShown
@@ -188,8 +205,10 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
   // ---------- actions ----------
 
   const refresh = useCallback(
-    (...dirs: string[]) =>
-      Promise.all([current, ...dirs].map(dir => queryClient.invalidateQueries({ queryKey: listingKey(source, dir) }))),
+    (...dirs: string[]) => {
+      setAsked(n => n + 1)
+      return Promise.all([current, ...dirs].map(dir => queryClient.invalidateQueries({ queryKey: listingKey(source, dir) }))).finally(() => setAsked(n => n - 1))
+    },
     [source, current],
   )
 
@@ -340,8 +359,9 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
     const entry = entries[index]
     if (!entry) return
     setFocus(index)
-    if (event?.shiftKey && anchor.current !== null) {
-      const [a, b] = [Math.min(anchor.current, index), Math.max(anchor.current, index)]
+    const from = event?.shiftKey ? entries.findIndex(e => e.key === anchor.current) : -1
+    if (from >= 0) {
+      const [a, b] = [Math.min(from, index), Math.max(from, index)]
       setSelected(new Set(entries.slice(a, b + 1).map(e => e.key)))
     } else if (event?.metaKey || event?.ctrlKey) {
       setSelected(prev => {
@@ -350,16 +370,16 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
         else next.add(entry.key)
         return next
       })
-      anchor.current = index
+      anchor.current = entry.key
     } else {
       setSelected(new Set([entry.key]))
-      anchor.current = index
+      anchor.current = entry.key
     }
   }
 
   const toggle = (entry: Entry, index: number) => {
     setFocus(index)
-    anchor.current = index
+    anchor.current = entry.key
     setSelected(prev => {
       const next = new Set(prev)
       if (next.has(entry.key)) next.delete(entry.key)
@@ -566,7 +586,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                 </React.Fragment>
               )
             })}
-            {listing.isFetching ?
+            {waiting ?
               <Spinner className="ml-2 size-3.5" />
             : null}
           </nav>
@@ -765,7 +785,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
             role="listbox"
             aria-label={`Contents of ${current === '/' ? source.rootLabel : baseName(current)}`}
             aria-multiselectable="true"
-            aria-busy={listing.isFetching || undefined}
+            aria-busy={waiting || undefined}
             aria-activedescendant={entries[focus] ? `fs-row-${focus}` : undefined}
             tabIndex={0}
             onKeyDown={onKeyDown}

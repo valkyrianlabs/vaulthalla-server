@@ -76,6 +76,7 @@ test('a download that has no room says all of it instead of a button', async ({ 
   await error.getByRole('button', { name: 'Copy' }).click()
   if (await page.evaluate(() => window.isSecureContext)) {
     await expect(error.getByRole('button', { name: 'Copied' })).toBeVisible()
+    await expect(error.getByRole('button', { name: 'Copied' }).locator('svg')).toHaveCSS('animation-name', 'mark-in')
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('Reference: 7F3K-92QD')
   }
   expect(asked.every(method => method === 'HEAD')).toBe(true)

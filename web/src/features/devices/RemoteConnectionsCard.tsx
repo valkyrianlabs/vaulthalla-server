@@ -4,13 +4,13 @@ import React, { useState } from 'react'
 import { api } from '@/lib/session'
 import { queryClient, useWs, wsKey } from '@/lib/query'
 import { Panel, DefinitionList } from '@/components/ui/Panel'
+import { CopyIconButton } from '@/components/ui/Copy'
 import { Badge } from '@/components/ui/Badge'
 import { SwitchRow } from '@/components/ui/Choice'
 import { QueryState, InlineError } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
-import { CopyIcon, CheckIcon, TriangleExclamationIcon } from '@/components/ui/icons'
-import { IconButton } from '@/components/ui/IconButton'
+import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { groupHex, type ListenerStatus } from '@/features/devices/model'
 
 // Super admins: where the device listener (Vaulthalla Desktop's mutual-TLS endpoint) listens. Off = loopback only;
@@ -34,26 +34,14 @@ const listenerBadge = (s: ListenerStatus) => {
   return <Badge tone="danger" dot>Not listening</Badge>
 }
 
-const Fingerprint = ({ hex }: { hex: string }) => {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(hex)
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      notify.info('Copy it manually', 'Clipboard access isn’t available here.')
-    }
-  }
-  return (
-    <span className="flex items-start gap-1">
-      <code className="font-mono text-xs break-all text-fg-muted" data-testid="remote-fingerprint">
-        {groupHex(hex)}
-      </code>
-      <IconButton label={copied ? 'Copied' : 'Copy fingerprint'} icon={copied ? CheckIcon : CopyIcon} size="icon-sm" className="-mt-1.5 size-7" onClick={copy} />
-    </span>
-  )
-}
+const Fingerprint = ({ hex }: { hex: string }) => (
+  <span className="flex items-start gap-1">
+    <code className="font-mono text-xs break-all text-fg-muted" data-testid="remote-fingerprint">
+      {groupHex(hex)}
+    </code>
+    <CopyIconButton text={hex} label="Copy fingerprint" className="-mt-1.5 size-7" />
+  </span>
+)
 
 const Remote = ({ status }: { status: ListenerStatus }) => {
   const [busy, setBusy] = useState(false)

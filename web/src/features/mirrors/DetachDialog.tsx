@@ -11,7 +11,8 @@ import { InlineError, Skeleton } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { useUserNames } from '@/features/vaults/hooks'
-import { CopyButton, PeerError } from '@/features/peers/parts'
+import { CopyIconButton } from '@/components/ui/Copy'
+import { PeerError } from '@/features/peers/parts'
 import { MIRROR_COPY as C } from '@/features/mirrors/copy'
 import { MIRROR_READS, firstCopyProgress, peerName, type MirroredVault } from '@/features/mirrors/model'
 
@@ -93,7 +94,7 @@ export default function DetachDialog({
                     {C.detachMissingTitle(p.missing_count)}
                   </p>
                   {p.missing.length ?
-                    <CopyButton text={missingList} label={C.detachCopyList} />
+                    <CopyIconButton text={missingList} label={C.detachCopyList} className="size-7" />
                   : null}
                 </div>
                 <p className="mt-1 text-sm text-fg-muted">{C.detachMissingBody}</p>

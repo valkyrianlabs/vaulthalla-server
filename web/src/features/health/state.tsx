@@ -6,8 +6,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useWs } from '@/lib/query'
 import { formatTime } from '@/lib/format'
-import { errorMessage, isWsError } from '@/lib/ws/errors'
-import { useConnectionStatus } from '@/components/shell/ConnectionIndicator'
+import { errorMessage, isAway } from '@/lib/ws/errors'
+import { useConnectionStatus, useUnreachable } from '@/components/shell/ConnectionIndicator'
 import { useSyncSignal } from '@/components/shell/syncSignal'
 import { useOverview, useTrends } from '@/features/health/hooks'
 import { metricNumber } from '@/features/health/model'
@@ -64,7 +64,7 @@ export const useHealthState = (page: HealthPage | undefined) => {
   const lists = useMemo(() => health && splitFindings(health), [health])
   const [resolved, dropResolved] = useResolved(lists?.attention, health?.findings, health?.checked_at ?? 0)
 
-  const unreachable = connection === 'reconnecting' || connection === 'closed' || (overview.isError && isWsError(overview.error, 'disconnected', 'timeout'))
+  const unreachable = useUnreachable() || (overview.isError && isAway(overview.error))
   const known = useMemo(
     () =>
       overview.data && health ?
@@ -103,6 +103,11 @@ export const useHealthState = (page: HealthPage | undefined) => {
     words,
     failed,
     unreachable,
+    // Whether the page knows what there is to show. Until then its parts hold their places, so that what needs somebody doesn't push
+    // down what stands there already.
+    known: health !== undefined || failed || unreachable,
+    // When the readings were last up to date; null while they are.
+    asOf: unreachable ? lastRead : null,
     uptime: unreachable ? null : uptime,
     live: connection === 'open' && !overview.isError && overview.data !== undefined,
     note: overview.isError || unreachable ? lastRead && `Last reading ${lastRead}` : null,

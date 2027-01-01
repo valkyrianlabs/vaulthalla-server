@@ -7,12 +7,11 @@ import { invalidate, useWs } from '@/lib/query'
 import { useCan } from '@/lib/permissions'
 import { errorMessage, isWsError } from '@/lib/ws/errors'
 import { Button } from '@/components/ui/Button'
+import { CopyIconButton } from '@/components/ui/Copy'
 import { Dialog, DialogClose, DialogContent } from '@/components/ui/Dialog'
 import { Spinner } from '@/components/ui/Spinner'
 import { InlineError } from '@/components/ui/State'
-import { IconButton } from '@/components/ui/IconButton'
-import { notify } from '@/components/ui/Toast'
-import { ArrowUpRightFromSquareIcon, CheckIcon, CircleCheckIcon, CircleInfoIcon, ClockIcon, CopyIcon, TriangleExclamationIcon, XmarkIcon } from '@/components/ui/icons'
+import { ArrowUpRightFromSquareIcon, CircleCheckIcon, CircleInfoIcon, ClockIcon, TriangleExclamationIcon, XmarkIcon } from '@/components/ui/icons'
 import { cn } from '@/util/cn'
 import type { Device, DeviceScope } from '@/models/device'
 import { Select } from '@/components/ui/Field'
@@ -370,17 +369,7 @@ const Instructions = ({
 // The addresses the server advertises (transfer-protocol.md §1.2), copyable, and a link that opens Desktop's Add Node
 // sheet with them and the server key filled in.
 const Endpoints = ({ bootstrap }: { bootstrap: PairingBootstrap }) => {
-  const [copied, setCopied] = useState(false)
   const candidates = bootstrap.endpoints?.candidates ?? []
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(candidates.map(hostPort).join('\n'))
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1500)
-    } catch {
-      notify.info('Copy it manually', 'Clipboard access isn’t available here.')
-    }
-  }
   return (
     <div className="mt-2" data-testid="pair-endpoints">
       <p className="mb-1 text-xs text-fg-subtle">Addresses Desktop can try:</p>
@@ -394,7 +383,7 @@ const Endpoints = ({ bootstrap }: { bootstrap: PairingBootstrap }) => {
             </li>
           ))}
         </ul>
-        <IconButton label={copied ? 'Copied' : 'Copy addresses'} icon={copied ? CheckIcon : CopyIcon} size="icon-sm" className="-mt-1 size-7" onClick={copy} />
+        <CopyIconButton text={candidates.map(hostPort).join('\n')} label="Copy addresses" className="-mt-1 size-7" />
       </div>
       <Button asChild size="sm" variant="secondary" className="mt-2">
         <a href={pairLink(bootstrap)} data-testid="pair-open-desktop">

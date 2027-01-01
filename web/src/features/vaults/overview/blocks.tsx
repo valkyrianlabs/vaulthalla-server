@@ -3,15 +3,16 @@
 import React from 'react'
 import Link from 'next/link'
 import { cn } from '@/util/cn'
-import { SeverityBadge } from '@/components/ui/Badge'
+import { Badge, SeverityBadge } from '@/components/ui/Badge'
 import { RollingText } from '@/components/ui/RollingText'
 import { Skeleton } from '@/components/ui/State'
 import { Button } from '@/components/ui/Button'
 import { ArrowsRotateIcon, ChevronRightIcon } from '@/components/ui/icons'
-import { DASH, formatRelative, titleCase } from '@/lib/format'
+import { DASH, formatRelative, formatTime, titleCase } from '@/lib/format'
 import { toneClasses, type Tone } from '@/lib/tone'
 import { StatusIcon, hasStatusIcon } from '@/components/ui/StatusIcon'
-import { errorMessage, isWsError } from '@/lib/ws/errors'
+import { useUnreachable } from '@/components/shell/ConnectionIndicator'
+import { errorMessage, isAway, isWsError } from '@/lib/ws/errors'
 
 // Building blocks for the overview's stat panels: one panel per stats command, each with its own load state so a
 // refused or failing command never blanks the whole page.
@@ -62,8 +63,14 @@ interface QueryLike<T> {
 }
 
 // A backend status as a badge, labelled with the backend's own word.
-export const StatusBadge = ({ status }: { status: string | null | undefined }) =>
-  status ? <SeverityBadge severity={status} label={titleCase(status)} /> : <SeverityBadge severity={null} label="Unknown" />
+// `since`: the server is away, and that is when it was last heard: nobody knows whether it still syncs.
+export const StatusBadge = ({ status, since }: { status: string | null | undefined; since?: number | null }) =>
+  since ?
+    <Badge tone="unknown" dot>
+      Unknown since {formatTime(since)}
+    </Badge>
+  : status ? <SeverityBadge severity={status} label={titleCase(status)} />
+  : <SeverityBadge severity={null} label="Unknown" />
 
 export function StatPanel<T>({
   title,
@@ -81,11 +88,12 @@ export function StatPanel<T>({
   children: (data: T) => React.ReactNode
 }) {
   const data = query.data
+  const away = useUnreachable() || isAway(query.error)
   return (
     <section className={cn('panel flex min-w-0 flex-col', className)}>
       <header className="flex items-center justify-between gap-3 px-5 pt-4">
         <h2 className="truncate text-[15px] font-semibold text-fg">{title}</h2>
-        {status && data !== undefined ? <StatusBadge status={status(data)} /> : null}
+        {status && data !== undefined ? <StatusBadge status={status(data)} since={away ? query.dataUpdatedAt : null} /> : null}
       </header>
       <div className="flex-1 px-5 pt-3.5 pb-5">
         {query.isPending ? (
@@ -97,7 +105,7 @@ export function StatPanel<T>({
               </div>
             ))}
           </div>
-        ) : query.error || data === undefined ? (
+        ) : data === undefined || (query.error && !isAway(query.error)) ? (
           <PanelError error={query.error} onRetry={() => void query.refetch()} />
         ) : (
           children(data)
