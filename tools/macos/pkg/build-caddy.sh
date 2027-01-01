@@ -35,8 +35,12 @@ if [ ! -x "$OUT" ]; then
   mv "$OUT.part" "$OUT"
 fi
 
-"$OUT" list-modules 2>/dev/null | grep -qx 'dns.providers.cloudflare' || die "the built Caddy has no Cloudflare DNS module"
-"$OUT" version | grep -q "^${CADDY_VERSION}" || die "the built Caddy isn't $CADDY_VERSION"
+# Read to the end, then look: under pipefail, `caddy ... | grep -q` fails when grep leaves at its match while caddy is
+# still writing (SIGPIPE), which is how a loaded runner once reported a good build as having no module.
+modules=$("$OUT" list-modules 2>/dev/null) || die "the built Caddy doesn't list its modules"
+grep -qx 'dns.providers.cloudflare' <<<"$modules" || die "the built Caddy has no Cloudflare DNS module"
+version=$("$OUT" version) || die "the built Caddy doesn't say its version"
+grep -q "^${CADDY_VERSION}" <<<"$version" || die "the built Caddy isn't $CADDY_VERSION"
 bad=$(otool -L "$OUT" | awk '/^\t/ {print $1}' | grep -vE '^(/usr/lib/|/System/)' || true)
 [ -z "$bad" ] || die "the built Caddy links outside the OS: $bad"
 

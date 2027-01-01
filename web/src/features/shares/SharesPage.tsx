@@ -32,7 +32,7 @@ export function SharesPage() {
           </div>
         }
       />
-      <ShareLinkList vaultId={vaultId} vaultNames={names} emptyText="No share links yet. Share a file or folder from Files." />
+      <ShareLinkList vaultId={vaultId} vaultNames={names} />
       <SharedThrough only="links" />
     </>
   )

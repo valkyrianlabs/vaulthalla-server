@@ -17,7 +17,7 @@ LIBDIR="$PREFIX/lib/vaulthalla"
 # shellcheck source=bin/lib/platform.sh
 source "$(cd "$(dirname "$0")" && pwd -P)/platform.sh"
 
-is_macho() { file -b "$1" 2>/dev/null | grep -q '^Mach-O'; }
+is_macho() { local kind; kind=$(file -b "$1" 2>/dev/null) && grep -q '^Mach-O' <<<"$kind"; }
 
 home_deps() {  # the load commands of $1 that point under HOME_DIR
   otool -L "$1" | tail -n +2 | awk '{print $1}' | while IFS= read -r dep; do

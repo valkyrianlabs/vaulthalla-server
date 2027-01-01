@@ -62,11 +62,14 @@ sealed_as_reported() {  # the DB password sealed in the reported backend's forma
   local found ext other
   case "$(status_backend)" in secure-enclave) ext=se other=key ;; file) ext=key other=se ;; *) return 1 ;; esac
   found=$(sudo sh -c "ls '$SUPPORT/state'/.sealed_*.blob/") || return 1
-  echo "$found" | grep -qx "psql\.$ext" && ! echo "$found" | grep -q "\.$other\$"
+  grep -qx "psql\.$ext" <<<"$found" && ! grep -q "\.$other\$" <<<"$found"
 }
 same_backend() { [ "$(status_backend)" = "$FIRST_BACKEND" ]; }
 restarted() { local pid; pid=$(pid_of sh.vaulthalla.server); [ -n "$pid" ] && [ "$pid" != "$OLD_PID" ] && ready; }
-app_signed() { codesign --verify --deep --strict "$APP" && codesign -dv "$APP" 2>&1 | grep -q '^TeamIdentifier=ZG2G6V7GLC$'; }
+app_signed() {
+  local said
+  codesign --verify --deep --strict "$APP" && said=$(codesign -dv "$APP" 2>&1) && grep -q '^TeamIdentifier=ZG2G6V7GLC$' <<<"$said"
+}
 
 [ "${CI:-}" = true ] || die "CI only: this installs Vaulthalla and then zaps it, data and account included"
 [ -f "$PKG" ] || die "no package at $PKG"

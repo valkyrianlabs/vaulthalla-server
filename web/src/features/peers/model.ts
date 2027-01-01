@@ -38,31 +38,53 @@ export const hostPort = (e: { host: string; port: number }) => (e.host.includes(
 export interface HealthText {
   label: string
   tone: Tone
-  // Short facts after the label: since when, who dialled, round trip, the peer's version; or why it is down.
-  facts: string[]
+  // How the two are connected, in one line.
+  line: string
+  // The rest, for whoever looks closer: a term and what it is.
+  facts: [string, string][]
 }
 
+const ends = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`)
+
 // A link's health in words (peer.list `health`). Connected only after peer.hello answered (the server's rule), never
-// guessed from last_seen_at.
-export const healthText = (peer: Pick<LinkedPeer, 'revoked' | 'revoked_at' | 'health'>, when: (unix: number) => string): HealthText => {
-  if (peer.revoked) return { label: 'Unlinked', tone: 'neutral', facts: peer.revoked_at ? [when(peer.revoked_at)] : [] }
+// guessed from last_seen_at. `when` says a time ("3 hours ago", "never").
+export const healthText = (
+  peer: Pick<LinkedPeer, 'revoked' | 'revoked_at' | 'health'> & { last_seen_at?: number | null },
+  when: (unix: number) => string,
+): HealthText => {
+  if (peer.revoked) return { label: 'Unlinked', tone: 'neutral', line: peer.revoked_at ? `Unlinked ${when(peer.revoked_at)}.` : 'Unlinked.', facts: [] }
   const h = peer.health
-  if (h.connected) {
-    const facts: string[] = []
-    if (h.since) facts.push(`since ${when(h.since)}`)
-    if (h.dialed_by) facts.push(h.dialed_by === 'this_server' ? 'this server dialled' : 'it dialled')
-    if (h.rtt_ms !== null && h.rtt_ms !== undefined) facts.push(`${h.rtt_ms} ms`)
-    if (h.peer_version) facts.push(`Vaulthalla ${h.peer_version}`)
-    if (h.protocol_compatible === false)
-      return { label: 'Connected, other protocol', tone: 'warn', facts: [...facts, 'upgrade one of them'] }
-    return { label: 'Connected', tone: 'ok', facts }
+  const time = (unix: number | null | undefined) => {
+    const text = unix ? when(unix) : 'never'
+    return text === 'never' ? null : text
   }
-  const facts: string[] = []
-  if (h.last_error) facts.push(h.last_error)
-  if (h.next_attempt_at) facts.push(`next try ${when(h.next_attempt_at)}`)
-  if (!facts.length) return { label: 'Not connected', tone: 'unknown', facts: ['waiting for a connection'] }
-  return { label: 'Not connected', tone: h.last_error ? 'danger' : 'warn', facts }
+  const facts: [string, string][] = []
+  if (h.connected) {
+    const since = time(h.since)
+    if (h.protocol_compatible === false) facts.push(['What to do', 'Update Vaulthalla on the older of the two servers. Until then they may not understand each other.'])
+    if (h.dialed_by) facts.push(['Who called', h.dialed_by === 'this_server' ? 'This server called the other one' : 'The other server called this one'])
+    if (h.address) facts.push(['Address', h.address])
+    if (h.rtt_ms !== null && h.rtt_ms !== undefined) facts.push(['Answers in', `${h.rtt_ms} ms`])
+    if (h.protocol_compatible === false)
+      return { label: 'Needs an update', tone: 'warn', line: 'Connected, but the two run versions that don’t fit together.', facts }
+    return { label: 'Connected', tone: 'ok', line: since ? `Connected ${since} and in touch since.` : 'In touch with each other.', facts }
+  }
+  const next = time(h.next_attempt_at)
+  const seen = time(peer.last_seen_at)
+  const again = next ? ` Tries again ${next}.` : ''
+  if (h.last_error) {
+    facts.push(['Last error', h.last_error])
+    if (time(h.last_error_at)) facts.push(['It happened', time(h.last_error_at)!])
+  }
+  if (seen) facts.push(['Last in touch', seen])
+  if (h.last_error) return { label: 'Not connected', tone: 'danger', line: `Can’t reach it: ${ends(h.last_error)}${again}`, facts }
+  if (next) return { label: 'Not connected', tone: 'warn', line: `Not in touch at the moment.${again}`, facts }
+  return { label: 'Not connected', tone: 'unknown', line: seen ? `Last in touch ${seen}.` : 'Not in touch yet. Waiting for the other server to call.', facts }
 }
+
+// Where a server's prices come from: itself or one further away.
+export const offerText = (offer: { hops: number; paired: boolean }) =>
+  `${offer.hops <= 1 ? 'from this server itself' : `${offer.hops} servers away`}, ${offer.paired ? 'its key is paired' : 'found through others'}`
 
 // How one direction of the Proxy Mirror stands with the other server, once the switch here is at `mine`. Null: nothing to say.
 export const directionText = (name: string, which: 'allow' | 'serve', mine: boolean, now: LinkedPeer['proxy_mirror']): string | null => {

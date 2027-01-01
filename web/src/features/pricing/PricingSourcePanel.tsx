@@ -4,6 +4,7 @@ import React from 'react'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { InlineError, QueryState } from '@/components/ui/State'
+import { StatusLine } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { formatDateTime } from '@/lib/format'
 import { PricingSourceChoice } from '@/features/pricing/PricingSourceChoice'
@@ -85,7 +86,7 @@ export const PricingSourcePanel = () => {
   return (
     <div className="space-y-4" data-testid="pricing-source-panel">
       {current === null && source.data ?
-        <p className="text-warn text-sm">{PRICING_SOURCE_COPY.undecided}</p>
+        <StatusLine className="text-sm">{PRICING_SOURCE_COPY.undecided}</StatusLine>
       : null}
       <PricingSourceChoice value={selected} onChange={setDraft} />
       {selected !== current ?

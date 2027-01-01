@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useCan } from '@/lib/permissions'
 import { PageHeader } from '@/components/ui/Panel'
+import { useCalled } from '@/components/shell/commandPaletteStore'
 import { Button } from '@/components/ui/Button'
 import { LinkTabs, type LinkTab } from '@/components/ui/Tabs'
 import { PlusIcon, UserIcon, UsersIcon } from '@/components/ui/icons'
@@ -26,6 +27,10 @@ export const useOpenPairing = () => useContext(PairContext)
 export const DevicesShell = ({ children }: { children: React.ReactNode }) => {
   const superAdmin = useCan({ superAdmin: true })
   const [pairing, setPairing] = useState(false)
+  useCalled(what => {
+    if (what === 'pair-device') setPairing(true)
+    return what === 'pair-device'
+  })
   return (
     <PairContext.Provider value={() => setPairing(true)}>
       <div className="w-full">

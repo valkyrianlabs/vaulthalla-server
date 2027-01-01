@@ -3,7 +3,7 @@
 import React from 'react'
 import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
-import { Spinner } from '@/components/ui/Spinner'
+import { CircleXmarkIcon, LockIcon, MagnifyingGlassIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { errorMessage, isWsError } from '@/lib/ws/errors'
 
 export const EmptyState = ({
@@ -36,15 +36,17 @@ export const ErrorState = ({ error, onRetry, className }: { error: unknown; onRe
   if (isWsError(error, 'denied'))
     return (
       <EmptyState
+        icon={LockIcon}
         className={className}
         title="You don't have access to this"
         description="Your role doesn't include the permission this page needs. Ask an administrator if you think it should."
       />
     )
   if (isWsError(error, 'not_found'))
-    return <EmptyState className={className} title="Not found" description={errorMessage(error)} />
+    return <EmptyState icon={MagnifyingGlassIcon} className={className} title="Not found" description={errorMessage(error)} />
   return (
     <EmptyState
+      icon={TriangleExclamationIcon}
       className={className}
       title={isWsError(error, 'disconnected', 'timeout') ? 'Cannot reach the server' : 'This failed to load'}
       description={errorMessage(error)}
@@ -76,9 +78,7 @@ export function QueryState<T>({
     return (
       <>
         {pending ?? (
-          <div className={cn('flex justify-center py-14', className)}>
-            <Spinner className="size-6" label="Loading" />
-          </div>
+          <Loading className={className} />
         )}
       </>
     )
@@ -87,11 +87,24 @@ export function QueryState<T>({
   return <>{children(query.data)}</>
 }
 
+// Holds the place of rows that are on their way: in a list's own frame on a bare page, plain inside a panel or a dialog.
+export const Loading = ({ rows = 5, className }: { rows?: number; className?: string }) => (
+  <div
+    role="status"
+    aria-label="Loading"
+    className={cn('not-in-[.panel,[role=dialog]]:panel animate-fade-in space-y-3 not-in-[.panel,[role=dialog]]:p-4', className)}>
+    {Array.from({ length: rows }, (_, i) => (
+      <div key={i} className="skeleton h-9" style={{ opacity: 1 - (i * 0.8) / rows }} />
+    ))}
+  </div>
+)
+
 export const Skeleton = ({ className }: { className?: string }) => <div className={cn('skeleton h-4', className)} aria-hidden />
 
 export const InlineError = ({ error, className }: { error: unknown; className?: string }) =>
   error ? (
-    <p role="alert" className={cn('rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger [&_svg]:text-inherit', className)}>
-      {errorMessage(error)}
+    <p role="alert" className={cn('flex items-start gap-2 rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger', className)}>
+      <CircleXmarkIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words">{errorMessage(error)}</span>
     </p>
   ) : null

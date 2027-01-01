@@ -20,7 +20,7 @@ test.beforeAll(async ({ browser }) => {
 
 const RUN = `e2e-${Date.now().toString(36)}`
 
-const ROUTES = ['/files', '/shares', '/vaults', '/users', '/groups', '/roles', '/credentials', '/cost', '/s3-gateway', '/health', '/health/runtime', '/health/filesystem', '/health/storage', '/health/activity', '/notifications', '/settings', '/account']
+const ROUTES = ['/files', '/shares', '/vaults', '/users', '/groups', '/roles', '/credentials', '/cost', '/s3-gateway', '/health', '/health/runtime', '/health/filesystem', '/health/storage', '/health/database', '/health/activity', '/notifications', '/settings', '/account']
 
 // Collects page errors, console errors and failed requests (ignoring aborted prefetches).
 const watch = (page: Page) => {

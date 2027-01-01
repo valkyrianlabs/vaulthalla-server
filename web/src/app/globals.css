@@ -8,22 +8,27 @@
 :root {
     color-scheme: dark;
 
-    --bg: #05080d;
-    --bg-raised: #0a0f16;
+    /* The canvas, what is raised on it, and the sidebar. */
+    --bg: #060b11;
+    --bg-raised: #0c141e;
+    --rail: #0b121b;
+    /* The selected item of a list of places (the sidebar), with a cyan leading edge. */
+    --selection: #11323e;
 
-    /* Content surfaces: translucent steps over the canvas. */
-    --surface-1: rgb(255 255 255 / 0.028);
-    --surface-2: rgb(255 255 255 / 0.05);
-    --surface-3: rgb(255 255 255 / 0.08);
-    --surface-solid: #0b1119;
+    /* Content surfaces: translucent steps over whatever they lie on. */
+    --surface-1: rgb(180 196 211 / 0.035);
+    --surface-2: rgb(180 196 211 / 0.065);
+    --surface-3: rgb(180 196 211 / 0.11);
+    --surface-solid: #0c141e;
 
-    --line: rgb(255 255 255 / 0.08);
-    --line-strong: rgb(255 255 255 / 0.15);
+    --line: #20303e;
+    --line-strong: #34495c;
 
-    --fg: #e6edf5;
-    --fg-muted: rgb(230 237 245 / 0.72);
-    --fg-subtle: rgb(230 237 245 / 0.52);
-    --fg-faint: rgb(230 237 245 / 0.34);
+    /* Solid tones, so contrast doesn't depend on what is behind them: all at least 4.5:1 up to surface-3. */
+    --fg: #ecf3fa;
+    --fg-muted: #b4c4d3;
+    --fg-subtle: #91a6ba;
+    --fg-faint: #7a8fa3;
 
     /* The one brand cyan. Text uses accent-text (higher contrast); fills use accent with accent-ink on top. */
     --accent: #22d3ee;
@@ -33,31 +38,50 @@
     --accent-line: rgb(34 211 238 / 0.36);
     --accent-glow: rgb(34 211 238 / 0.35);
 
-    /* Status tones. Only the backend decides which one applies; unknown is never green. */
-    --ok: #34d399;
-    --ok-soft: rgb(52 211 153 / 0.12);
-    --ok-line: rgb(52 211 153 / 0.34);
+    /* Status tones. Only the backend decides which one applies; unknown is never green. Warning and error are close in
+       hue, so a status is never colour alone: a word and its icon (components/ui/StatusIcon) go with it. */
+    --ok: #5de2b2;
+    --ok-soft: rgb(93 226 178 / 0.12);
+    --ok-line: rgb(93 226 178 / 0.34);
     --info: #38bdf8;
     --info-soft: rgb(56 189 248 / 0.12);
     --info-line: rgb(56 189 248 / 0.34);
-    --warn: #fbbf24;
-    --warn-soft: rgb(251 191 36 / 0.12);
-    --warn-line: rgb(251 191 36 / 0.36);
-    --danger: #f87171;
+    --warn: #ffc475;
+    --warn-soft: rgb(255 196 117 / 0.12);
+    --warn-line: rgb(255 196 117 / 0.36);
+    --danger: #ff9088;
     --danger-strong: #dc2626;
-    --danger-soft: rgb(248 113 113 / 0.12);
-    --danger-line: rgb(248 113 113 / 0.38);
+    --danger-soft: rgb(255 144 136 / 0.12);
+    --danger-line: rgb(255 144 136 / 0.38);
     --unknown: #94a3b8;
     --unknown-soft: rgb(148 163 184 / 0.12);
     --unknown-line: rgb(148 163 184 / 0.3);
 
-    /* Decorative tints (file types, chart series). Never status. */
+    /* Decorative tints (file types). Never status. */
     --violet: #c4b5fd;
     --pink: #f0abfc;
 
-    /* Sunken controls (inputs, boxes) and content panels. */
+    /* Chart series, in this order. Never status colours; neighbours stay apart for colour-blind readers. */
+    --series-1: #22d3ee;
+    --series-2: #8b7cf6;
+    --series-3: #d857b0;
+
+    /* Sunken controls (inputs, boxes), content panels and what floats above the page. */
     --well: rgb(0 0 0 / 0.3);
-    --panel: linear-gradient(180deg, rgb(255 255 255 / 0.035), rgb(255 255 255 / 0.018));
+    --panel: #0c141e;
+    /* What floats is solid, one step above a panel: nothing shines through what is read. */
+    --overlay: #111c28;
+
+    /* Motion explains a change of place, state or freshness. Enter for what arrives, exit for what leaves, snap (a slight
+       overshoot) for small controls only. */
+    --duration-instant: 80ms;
+    --duration-quick: 140ms;
+    --duration-base: 220ms;
+    --duration-slow: 320ms;
+    --duration-long: 620ms;
+    --curve-enter: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --curve-exit: cubic-bezier(0.4, 0, 1, 1);
+    --curve-snap: cubic-bezier(0.3, 1.3, 0.45, 1);
 
     scrollbar-color: rgb(255 255 255 / 0.16) transparent;
 }
@@ -72,6 +96,8 @@
 
         --bg: #f4f7fa;
         --bg-raised: #ffffff;
+        --rail: #ffffff;
+        --selection: #d8edf3;
         --surface-1: rgb(15 32 51 / 0.028);
         --surface-2: rgb(15 32 51 / 0.05);
         --surface-3: rgb(15 32 51 / 0.09);
@@ -89,10 +115,17 @@
         --accent-line: rgb(14 127 156 / 0.4);
         --accent-glow: rgb(14 127 156 / 0.3);
         --ok: #047857;
+        --ok-soft: rgb(4 120 87 / 0.09);
+        --ok-line: rgb(4 120 87 / 0.34);
         --warn: #92600a;
+        --warn-soft: rgb(146 96 10 / 0.09);
+        --warn-line: rgb(146 96 10 / 0.36);
         --danger: #b91c1c;
+        --danger-soft: rgb(185 28 28 / 0.08);
+        --danger-line: rgb(185 28 28 / 0.36);
         --well: #ffffff;
         --panel: #ffffff;
+        --overlay: #ffffff;
         --violet: #6d4fc4;
         --pink: #a8379b;
 
@@ -103,10 +136,13 @@
 @theme inline {
     --color-bg: var(--bg);
     --color-bg-raised: var(--bg-raised);
+    --color-rail: var(--rail);
+    --color-selection: var(--selection);
     --color-surface-1: var(--surface-1);
     --color-surface-2: var(--surface-2);
     --color-surface-3: var(--surface-3);
     --color-surface-solid: var(--surface-solid);
+    --color-overlay: var(--overlay);
     --color-well: var(--well);
     --color-line: var(--line);
     --color-line-strong: var(--line-strong);
@@ -141,6 +177,9 @@
 
     --color-violet: var(--violet);
     --color-pink: var(--pink);
+    --color-series-1: var(--series-1);
+    --color-series-2: var(--series-2);
+    --color-series-3: var(--series-3);
 
     --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
     --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, monospace;
@@ -152,9 +191,53 @@
     --shadow-glow: 0 0 0 1px var(--accent-line), 0 0 24px -6px var(--accent-glow);
     --shadow-pop: 0 18px 50px -18px rgb(0 0 0 / 0.75), 0 0 0 1px var(--line-strong);
 
-    --animate-fade-in: fade-in 140ms ease-out;
-    --animate-pop-in: pop-in 160ms cubic-bezier(0.2, 0.9, 0.3, 1.2);
+    /* duration-instant … duration-long, ease-enter, ease-exit, ease-snap; a bare transition-* is quick and enters. */
+    --transition-duration-instant: var(--duration-instant);
+    --transition-duration-quick: var(--duration-quick);
+    --transition-duration-base: var(--duration-base);
+    --transition-duration-slow: var(--duration-slow);
+    --transition-duration-long: var(--duration-long);
+    --default-transition-duration: var(--duration-quick);
+    --default-transition-timing-function: var(--curve-enter);
+    --ease-enter: var(--curve-enter);
+    --ease-exit: var(--curve-exit);
+    --ease-snap: var(--curve-snap);
+}
+
+/* Not inline: the utilities read these variables, so reduced motion can replace them below. */
+@theme {
+    --animate-fade-in: fade-in var(--duration-quick) var(--curve-enter);
+    --animate-pop-in: pop-in var(--duration-quick) var(--curve-enter);
+    /* What opens grows out of the control that called it (transform-origin) and goes back there. */
+    --animate-grow-in: grow-in var(--duration-base) var(--curve-enter);
+    --animate-shrink-out: shrink-out var(--duration-quick) var(--curve-exit) both;
+    --animate-fade-out: fade-out var(--duration-quick) var(--curve-exit) both;
+    /* A sheet comes from the edge it is docked to: --from is where it waits. */
+    --animate-slide-in: slide-in var(--duration-slow) var(--curve-enter);
+    --animate-slide-out: slide-out var(--duration-base) var(--curve-exit) both;
+    /* A figure that changed. */
+    --animate-roll-in: roll-in var(--duration-slow) var(--curve-enter), tint 1.4s var(--curve-exit);
+    --animate-draw: draw var(--duration-long) var(--curve-enter) both;
     --animate-shimmer: shimmer 1.6s linear infinite;
+    /* A figure that changed: the old digit leaves, the new one arrives from below (up) or above (down), and the whole
+       figure is cyan for a moment. */
+    --animate-digit-in-up: digit-in-up var(--duration-slow) var(--curve-enter);
+    --animate-digit-in-down: digit-in-down var(--duration-slow) var(--curve-enter);
+    --animate-digit-out-up: digit-out-up var(--duration-slow) var(--curve-enter);
+    --animate-digit-out-down: digit-out-down var(--duration-slow) var(--curve-enter);
+    --animate-changed: changed 1.4s ease-out;
+    /* The one loop a page may have: it is live right now. */
+    --animate-live: live 2.6s var(--curve-enter) infinite;
+
+    @keyframes digit-in-up { from { transform: translateY(100%); opacity: 0; } }
+    @keyframes digit-in-down { from { transform: translateY(-100%); opacity: 0; } }
+    @keyframes digit-out-up { from { opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
+    @keyframes digit-out-down { from { opacity: 1; } to { transform: translateY(100%); opacity: 0; } }
+    @keyframes changed { 0%, 25% { color: var(--accent-text); } }
+    @keyframes live {
+        0% { transform: scale(0.5); opacity: 0.7; }
+        70%, 100% { transform: scale(1.6); opacity: 0; }
+    }
 
     @keyframes fade-in {
         from { opacity: 0; }
@@ -164,6 +247,38 @@
         from { opacity: 0; transform: translateY(4px) scale(0.98); }
         to { opacity: 1; transform: none; }
     }
+    @keyframes grow-in {
+        from { opacity: 0; transform: scale(0.92); }
+        to { opacity: 1; transform: none; }
+    }
+    @keyframes shrink-out {
+        from { opacity: 1; transform: none; }
+        to { opacity: 0; transform: scale(0.96); }
+    }
+    @keyframes fade-out {
+        from { opacity: 1; }
+        to { opacity: 0; }
+    }
+    @keyframes slide-in {
+        from { opacity: 0; transform: translateX(var(--from, 3rem)); }
+        to { opacity: 1; transform: none; }
+    }
+    @keyframes slide-out {
+        from { opacity: 1; transform: none; }
+        to { opacity: 0; transform: translateX(var(--from, 3rem)); }
+    }
+    @keyframes roll-in {
+        from { opacity: 0; transform: translateY(0.5em); }
+        to { opacity: 1; transform: none; }
+    }
+    @keyframes tint {
+        from { color: var(--accent-text); }
+    }
+    /* A line of pathLength 1 with a dash as long as itself. */
+    @keyframes draw {
+        from { stroke-dashoffset: 1; }
+        to { stroke-dashoffset: 0; }
+    }
     @keyframes shimmer {
         from { background-position: -200% 0; }
         to { background-position: 200% 0; }
@@ -171,6 +286,39 @@
 }
 
 @layer base {
+  /* What can be folded open says so the same way everywhere: an arrow that turns, and contents that unroll. */
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:not(:has(svg))::before {
+    content: '';
+    display: inline-block;
+    width: 0.4em;
+    height: 0.4em;
+    margin: 0 0.65em 0.12em 0.15em;
+    border-right: 1.5px solid;
+    border-bottom: 1.5px solid;
+    transform: rotate(-45deg);
+    transition: transform var(--duration-base) var(--curve-enter);
+  }
+  details[open] > summary:not(:has(svg))::before {
+    transform: translateY(-0.12em) rotate(45deg);
+  }
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    interpolate-size: allow-keywords;
+    transition:
+      block-size var(--duration-base) var(--curve-enter),
+      content-visibility var(--duration-base) allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+  }
+
     html {
         background: var(--bg);
     }
@@ -179,6 +327,10 @@
        an ancestor's [&_svg]: rule (filled buttons, danger menu items) wins over it. */
     svg[data-vh-icon] {
         color: var(--accent-text);
+    }
+    /* Beside a status word it is part of the status. */
+    :is(.text-ok, .text-info, .text-warn, .text-danger, .text-unknown) > svg[data-vh-icon] {
+        color: inherit;
     }
 
     body {
@@ -194,6 +346,29 @@
         -moz-osx-font-smoothing: grayscale;
     }
 
+    /* The browser's radio buttons, in our colours. */
+    input[type="radio"] {
+        appearance: none;
+        flex-shrink: 0;
+        width: 1rem;
+        height: 1rem;
+        border: 1px solid var(--line-strong);
+        border-radius: 9999px;
+        background: var(--well);
+        transition: border-color var(--duration-quick) var(--curve-enter), box-shadow var(--duration-quick) var(--curve-snap);
+    }
+    input[type="radio"]:hover:not(:disabled) {
+        border-color: var(--accent-line);
+    }
+    input[type="radio"]:checked {
+        border-color: var(--accent);
+        background: var(--accent-ink);
+        box-shadow: inset 0 0 0 3px var(--accent);
+    }
+    input[type="radio"]:disabled {
+        opacity: 0.5;
+    }
+
     ::selection {
         background: rgb(34 211 238 / 0.3);
     }
@@ -203,17 +378,47 @@
         outline-offset: 2px;
     }
 
+    /* Reduced motion: nothing loops and nothing travels. What pops in only fades, in 80 ms. The first rule names our own
+       animations; the second catches everything else, including what a library brings. */
     @media (prefers-reduced-motion: reduce) {
+        :root {
+            --animate-fade-in: fade-in var(--duration-instant) linear;
+            --animate-pop-in: fade-in var(--duration-instant) linear;
+            --animate-grow-in: fade-in var(--duration-instant) linear;
+            --animate-shrink-out: fade-out var(--duration-instant) linear both;
+            --animate-fade-out: fade-out var(--duration-instant) linear both;
+            --animate-slide-in: fade-in var(--duration-instant) linear;
+            --animate-slide-out: fade-out var(--duration-instant) linear both;
+            --animate-roll-in: none;
+            --animate-draw: none;
+            --animate-shimmer: none;
+            --animate-digit-in-up: none;
+            --animate-digit-in-down: none;
+            --animate-digit-out-up: none;
+            --animate-digit-out-down: none;
+            --animate-changed: none;
+            --animate-live: none;
+            --animate-spin: none;
+            --animate-ping: none;
+            --animate-pulse: none;
+        }
         *, ::before, ::after {
-            animation-duration: 0.01ms !important;
+            animation-duration: 80ms !important;
+            animation-delay: 0s !important;
+            animation-iteration-count: 1 !important;
             transition-duration: 0.01ms !important;
         }
     }
 }
 
-/* Translucent chrome: the shell, overlays, the health hero. Never stacked on itself. */
+/* What is on its way out keeps still inside: put back into the page, its own animations would start over. */
+[data-leaving] * {
+    animation: none !important;
+}
+
+/* Translucent chrome: the shell, the health hero. Never stacked on itself, and never under a menu or a dialog. */
 @utility glass {
-    background: linear-gradient(180deg, rgb(255 255 255 / 0.055), rgb(255 255 255 / 0.022));
+    background: linear-gradient(180deg, rgb(180 196 211 / 0.075), rgb(180 196 211 / 0.035));
     backdrop-filter: blur(18px) saturate(140%);
     -webkit-backdrop-filter: blur(18px) saturate(140%);
     border: 1px solid var(--line);
@@ -221,9 +426,7 @@
 }
 
 @utility glass-strong {
-    background: rgb(10 15 22 / 0.86);
-    backdrop-filter: blur(22px) saturate(150%);
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
+    background: var(--overlay);
     border: 1px solid var(--line-strong);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), var(--shadow-pop);
 }
@@ -236,8 +439,23 @@
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04);
 }
 
+/* The name set as text beside the logo. */
+@utility wordmark {
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-weight: 400;
+    letter-spacing: 0.06em;
+}
+
 @utility tabular {
     font-variant-numeric: tabular-nums;
+}
+
+/* Words inside a chart, readable across its lines. */
+@utility chart-label {
+    paint-order: stroke;
+    stroke: var(--panel);
+    stroke-width: 3px;
+    stroke-linejoin: round;
 }
 
 @utility skeleton {
@@ -245,6 +463,87 @@
     background-size: 400% 100%;
     animation: var(--animate-shimmer);
     border-radius: 0.375rem;
+}
+
+/* A strip that scrolls fades out at the edge where more of it lies. Driven by its own scrolling, so nothing listens;
+   without overflow, or in a browser without scroll timelines, there is no fade. The duration means nothing on a scroll
+   timeline, except that 0 would end it at once. */
+@property --edge-start {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+@property --edge-end {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+@keyframes edge-start {
+    from { --edge-start: 0px; }
+    12%, to { --edge-start: 2rem; }
+}
+@keyframes edge-end {
+    from, 88% { --edge-end: 2rem; }
+    to { --edge-end: 0px; }
+}
+@utility scroll-edges-x {
+    @supports (animation-timeline: scroll()) {
+        mask-image: linear-gradient(to right, transparent, #000 var(--edge-start), #000 calc(100% - var(--edge-end)), transparent);
+        animation: edge-start 1s linear both, edge-end 1s linear both;
+        animation-timeline: scroll(self inline);
+    }
+}
+@utility scroll-edges-y {
+    @supports (animation-timeline: scroll()) {
+        mask-image: linear-gradient(to bottom, transparent, #000 var(--edge-start), #000 calc(100% - var(--edge-end)), transparent);
+        animation: edge-start 1s linear both, edge-end 1s linear both;
+        animation-timeline: scroll(self block);
+    }
+}
+
+/* One mark for the chosen item of a strip (tabs, a segmented control): it slides from the old choice to the new one.
+   The strip is `slide-strip`, its chosen item `slide-chosen`; the mark is the strip's ::after. */
+@utility slide-strip {
+    @supports (anchor-scope: --chosen) {
+        position: relative;
+        anchor-scope: --chosen;
+        &::after {
+            content: "";
+            position: absolute;
+            pointer-events: none;
+            left: anchor(--chosen left, -1rem);
+            width: anchor-size(--chosen width, 0px);
+            transition: left var(--duration-base) var(--curve-enter), width var(--duration-base) var(--curve-enter);
+        }
+    }
+}
+@utility slide-chosen {
+    anchor-name: --chosen;
+}
+
+/* The same for a list that runs down (the command palette): the mark lies under what is picked and follows the keys. */
+@utility slide-list {
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --picked;
+    &::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset-inline: 0;
+        border-radius: 0.375rem;
+        background: var(--selection);
+        top: anchor(--picked top, 0px);
+        height: anchor-size(--picked height, 0px);
+        transition: top var(--duration-instant) var(--curve-enter);
+    }
+}
+@utility slide-picked {
+    background: var(--selection);
+    @supports (anchor-scope: --picked) {
+        anchor-name: --picked;
+        background: none;
+    }
 }
 
 @utility scrollbar-thin {

@@ -12,7 +12,8 @@ export const OFFLINE = process.env.VAULTHALLA_E2E_OFFLINE === '1' || process.env
 
 export type Frame = { command: string; payload: Record<string, unknown> | null; requestId: string }
 // `errorData` joins `code` in the refusal's data (a step-up refusal carries its family and methods there).
-export type Answer = { data?: unknown; error?: string; code?: string; errorData?: Record<string, unknown> }
+// `hold`: no answer comes, as from a slow server.
+export type Answer = { hold?: true; data?: unknown; error?: string; code?: string; errorData?: Record<string, unknown> }
 
 export const NOW = Math.floor(Date.now() / 1000)
 const SUPER_ADMIN_PERMISSIONS = ['admin.identities.admins.delete', 'admin.vaults.admin.remove', 'admin.keys.encryption.rotate']
@@ -27,11 +28,20 @@ export const superAdminRole = (role: Record<string, unknown> | undefined) => ({
   ],
 })
 
-// `role`: a super admin, a plain user, or a user whose admin role holds exactly these permission bits.
-export type ScriptedRole = boolean | string[]
+// What the console asks a role for beside that, as a real super admin holds it.
+const ALL_ADMIN = [
+  ...['self', 'user', 'admin'].flatMap(who => ['view', 'create', 'edit', 'remove'].flatMap(what => [`admin.vaults.${who}.${what}`, `admin.keys.api.${who}.${what}`])),
+  ...['users', 'groups'].flatMap(what => ['view', 'add', 'edit', 'delete'].map(act => `admin.identities.${what}.${act}`)),
+  'admin.roles.admin.view', 'admin.roles.admin.add', 'admin.roles.vault.view', 'admin.roles.vault.add', 'admin.stats.view', 'admin.audits.view', 'admin.s3_gateway.view',
+]
+
+// `role`: a super admin ('all': one with every permission the console asks for), a plain user, or a user whose admin
+// role holds exactly these permission bits.
+export type ScriptedRole = boolean | 'all' | string[]
 
 const adminRole = (role: ScriptedRole) =>
-  role === true ? superAdminRole(undefined)
+  role === 'all' ? superAdminRole({ permissions: ALL_ADMIN.map(qualified => ({ qualified, value: true })) })
+  : role === true ? superAdminRole(undefined)
   : role === false ? { id: 2, name: 'user', permissions: [] }
   : { id: 3, name: 'scripted', permissions: role.map(qualified => ({ qualified, value: true })) }
 
@@ -56,11 +66,17 @@ export const reply = (frame: Frame, a: Answer) =>
 
 // Scripts the commands `owns` claims and records every frame of theirs the console sent; an owned command `answer`
 // returns nothing for is refused `invalid` ("not scripted"). `onSocket` gets each console socket's way to push an event.
+// `down`: while it says so, the server is unreachable: sockets close as soon as they open. `onSocket`'s second argument closes
+// the one that is open.
 export const scriptWs = async (
   page: Page,
   owns: (command: string) => boolean,
   answer: (frame: Frame) => Answer | undefined,
-  { superAdmin, onSocket }: { superAdmin?: ScriptedRole; onSocket?: (push: (command: string, data: unknown) => void) => void } = {},
+  {
+    superAdmin,
+    onSocket,
+    down,
+  }: { superAdmin?: ScriptedRole; onSocket?: (push: (command: string, data: unknown) => void, close: () => void) => void; down?: () => boolean } = {},
 ) => {
   const role: ScriptedRole = superAdmin ?? false
   const sent: Frame[] = []
@@ -71,9 +87,16 @@ export const scriptWs = async (
   await page.routeWebSocket(
     url => url.pathname === '/ws',
     ws => {
+      if (down?.()) {
+        void ws.close({ code: 1011 })
+        return
+      }
       const server = OFFLINE ? null : ws.connectToServer()
       const refreshes = new Set<string>()
-      onSocket?.((command, data) => ws.send(JSON.stringify({ command, data })))
+      onSocket?.(
+        (command, data) => ws.send(JSON.stringify({ command, data })),
+        () => void ws.close({ code: 1011 }),
+      )
       ws.onMessage(message => {
         let frame: Frame | null = null
         if (typeof message === 'string') {
@@ -85,7 +108,8 @@ export const scriptWs = async (
         }
         if (frame && owns(frame.command)) {
           sent.push(frame)
-          ws.send(reply(frame, answer(frame) ?? { error: 'not scripted', code: 'invalid' }))
+          const said = answer(frame) ?? { error: 'not scripted', code: 'invalid' }
+          if (!said.hold) ws.send(reply(frame, said))
           return
         }
         if (!server) {
@@ -103,7 +127,7 @@ export const scriptWs = async (
             const frame = JSON.parse(message)
             if (refreshes.has(frame.requestId) && frame.data?.user) {
               refreshes.delete(frame.requestId)
-              frame.data.user.admin_role = superAdmin === true ? superAdminRole(frame.data.user.admin_role) : adminRole(superAdmin)
+              frame.data.user.admin_role = superAdmin === true || superAdmin === 'all' ? superAdminRole(frame.data.user.admin_role) : adminRole(superAdmin)
               message = JSON.stringify(frame)
             }
           } catch {

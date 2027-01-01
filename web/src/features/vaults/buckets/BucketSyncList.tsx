@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useBuckets } from '@/features/vaults/buckets/hooks'
 import { BucketStateBadge } from '@/features/vaults/buckets/parts'
 import { LastSync } from '@/features/vaults/buckets/BucketCard'
+import { StatusLine } from '@/components/ui/Notice'
 import { bucketError, fillPercent, fillRatio, lackingFiles } from '@/models/bucketRules'
 
 // The buckets of a vault that has several, each with its own last sync: the vault's one status can't say which is behind.
@@ -27,7 +28,7 @@ const BucketSyncList = ({ vaultId }: { vaultId: number }) => {
                 Last sync: <LastSync bucket={bucket} />
                 {bucket.fill && lackingFiles(bucket.fill) ? ` · holds ${fillPercent(fillRatio(bucket.fill))}` : ''}
               </p>
-              {failure ? <p className="mt-0.5 text-xs break-words text-danger">{failure}</p> : null}
+              {failure ? <StatusLine tone="danger" className="mt-0.5 text-xs break-words">{failure}</StatusLine> : null}
             </li>
           )
         })}

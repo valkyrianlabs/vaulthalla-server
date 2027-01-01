@@ -301,7 +301,7 @@ test('the server’s setting says how much goes before it changes', async ({ pag
 
 test('storage shows the trash as a figure of its own, with a button to empty it', async ({ page }) => {
   const s = server(full())
-  const sent = await openServer(page, s, '/health/storage', ['admin.stats.view', ...EDITOR])
+  const sent = await openServer(page, s, '/health/storage#trash', ['admin.stats.view', ...EDITOR])
   const panel = page.getByTestId('server-trash')
   await expect(panel).toContainText('of 4 TB')
   await expect(panel).toContainText('61 GB')

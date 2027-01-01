@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button'
 import { ArrowsRotateIcon, ChevronRightIcon } from '@/components/ui/icons'
 import { DASH, formatRelative, titleCase } from '@/lib/format'
 import { toneClasses, type Tone } from '@/lib/tone'
+import { StatusIcon, hasStatusIcon } from '@/components/ui/StatusIcon'
 import { errorMessage, isWsError } from '@/lib/ws/errors'
 
 // Building blocks for the overview's stat panels: one panel per stats command, each with its own load state so a
@@ -35,16 +36,17 @@ export const Metric = ({
   return (
     <div className={cn('min-w-0', className)}>
       <dt className="truncate text-[11px] font-medium tracking-wide text-fg-subtle uppercase">{label}</dt>
-      <dd className={cn('mt-0.5 truncate text-[15px] font-semibold text-fg tabular', none && 'text-sm font-normal text-fg-faint', !none && tone && toneClasses[tone].text)}>
-        {none ? NA : value}
+      <dd className={cn('mt-0.5 flex items-center gap-1 text-[15px] font-semibold text-fg tabular', none && 'text-sm font-normal text-fg-faint', !none && tone && toneClasses[tone].text)}>
+        {!none && tone && hasStatusIcon(tone) ? <StatusIcon tone={tone} /> : null}
+        <span className="min-w-0 break-words">{none ? NA : value}</span>
       </dd>
-      {hint ? <dd className="truncate text-xs text-fg-subtle tabular">{hint}</dd> : null}
+      {hint ? <dd className="text-xs break-words text-fg-subtle tabular">{hint}</dd> : null}
     </div>
   )
 }
 
 export const MetricGrid = ({ children, className }: { children: React.ReactNode; className?: string }) => (
-  <dl className={cn('grid grid-cols-2 gap-x-5 gap-y-4 sm:grid-cols-3', className)}>{children}</dl>
+  <dl className={cn('grid grid-cols-[repeat(auto-fill,minmax(6.5rem,1fr))] gap-x-5 gap-y-4', className)}>{children}</dl>
 )
 
 interface QueryLike<T> {

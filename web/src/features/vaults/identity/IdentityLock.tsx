@@ -60,8 +60,7 @@ export const IdentityLockState = ({ check, lockAction = true }: { check?: VaultI
   if (!verified || left === 0)
     return (
       <span title={`${by} before it opens.`} data-testid="vault-identity-locked">
-        <Badge tone="neutral">
-          <LockIcon className="size-3" aria-hidden />
+        <Badge tone="neutral" icon={LockIcon}>
           Locked
         </Badge>
       </span>
@@ -75,8 +74,7 @@ export const IdentityLockState = ({ check, lockAction = true }: { check?: VaultI
   return (
     <span className="inline-flex items-center gap-1.5" data-testid="vault-identity-unlocked">
       <span title={`${by}. You confirmed it’s you; it stays open while you use it.`}>
-        <Badge tone="ok">
-          <ShieldCheckIcon className="size-3" aria-hidden />
+        <Badge tone="ok" icon={ShieldCheckIcon}>
           Unlocked{left !== null ? ` · ${leftText(left)}` : ''}
         </Badge>
       </span>

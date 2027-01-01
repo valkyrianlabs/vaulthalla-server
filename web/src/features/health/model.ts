@@ -1,8 +1,9 @@
 // Health data helpers. The backend owns every severity; nothing here invents one. Missing values stay null so
 // the UI renders them as "not available".
 
-import { formatMoney } from '@/lib/format'
-import { severityTone, type Tone } from '@/lib/tone'
+import { formatMoney } from '../../lib/format.ts'
+import { severityTone, type Tone } from '../../lib/tone.ts'
+import type { HealthState } from '../../components/ui/healthState.ts'
 
 export type Severity = 'healthy' | 'info' | 'warning' | 'error' | 'unknown' | 'unavailable'
 
@@ -35,6 +36,7 @@ export interface Issue {
   href: string | null
   cardId: string | null
   title: string | null
+  metricKey: string | null
 }
 
 export interface Card {
@@ -56,23 +58,12 @@ export interface Card {
   checkedAt: number | string | null
 }
 
-export interface Section {
-  id: string
-  title: string
-  href: string
-  severity: Severity
-  warningCount: number | null
-  errorCount: number | null
-  summary: string
-}
-
 export interface Overview {
   overallStatus: Severity
   warningCount: number | null
   errorCount: number | null
   checkedAt: number | string | null
   attention: Issue[]
-  sections: Section[]
   cards: Card[]
 }
 
@@ -96,6 +87,7 @@ const parseIssue = (raw: unknown): Issue => {
     href: strOrNull(d.href),
     cardId: strOrNull(d.card_id),
     title: strOrNull(d.title),
+    metricKey: strOrNull(d.metric_key),
   }
 }
 
@@ -155,84 +147,54 @@ export const parseOverview = (raw: unknown): Overview => {
     errorCount: num(d.error_count),
     checkedAt: stamp(d.checked_at),
     attention: arr(d.attention).map(parseIssue),
-    sections: arr(d.sections).map(raw => {
-      const s = obj(raw)
-      return {
-        id: str(s.id),
-        title: str(s.title),
-        href: str(s.href),
-        severity: asSeverity(s.severity),
-        warningCount: num(s.warning_count),
-        errorCount: num(s.error_count),
-        summary: str(s.summary),
-      }
-    }),
     cards: arr(d.cards).map(parseCard),
   }
 }
 
-export const SEVERITY_RANK: Record<Severity, number> = { error: 5, warning: 4, unknown: 3, info: 2, unavailable: 1, healthy: 0 }
+export const metricOf = (card: Card | undefined, key: string): Metric | undefined => card?.metrics.find(m => m.key === key)
+export const metricNumber = (card: Card | undefined, key: string): number | null => metricOf(card, key)?.numeric ?? null
 
-export const sortIssues = <T extends { severity: Severity }>(issues: T[]) =>
-  [...issues].sort((a, b) => SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity])
+// The count that says whether anything happened there yet. Zero is what the server's "info" means on these cards.
+const TRAFFIC: Record<string, string> = {
+  'system.fuse': 'ops',
+  'system.fs_cache': 'requests',
+  'system.http_cache': 'requests',
+  'system.pricing_budget': 'active_policies',
+  'system.pricing_providers': 'provider_policies',
+  'system.pricing_vaults': 'tracked_vaults',
+}
 
-export const severityText = (severity: Severity | string | null | undefined) => {
-  switch (severity) {
+// A card's state in the words an operator can act on. The severity is the server's; "info" is its way to say that nothing is
+// wrong but there is a note, so it reads Idle where nothing happened yet and Healthy elsewhere, never Unknown.
+export const cardState = (card: Card | undefined): HealthState => {
+  if (!card || !card.available) return 'unknown'
+  switch (card.severity) {
     case 'healthy':
-      return 'Healthy'
+      return 'healthy'
     case 'info':
-      return 'Info'
+      return card.id in TRAFFIC && metricNumber(card, TRAFFIC[card.id]) === 0 ? 'idle' : 'healthy'
     case 'warning':
-      return 'Warning'
+      return 'warning'
     case 'error':
-      return 'Error'
-    case 'unavailable':
-      return 'Not available'
+      return 'critical'
     default:
-      return 'Unknown'
+      return 'unknown'
   }
 }
 
-// Mirrors core's dashboardOverviewSeverityFromStatus so the raw status words on detail payloads (pool `idle`,
-// cleanup `overdue`, ...) get the same tone the backend overview gives them. Anything else is unknown.
-export const statusTone = (status: string | null | undefined): Tone => {
-  switch (status) {
-    case 'healthy':
-    case 'idle':
-    case 'normal':
-    case 'ready':
-      return 'ok'
-    case 'info':
-    case 'syncing':
-    case 'success':
-      return 'info'
-    case 'warning':
-    case 'degraded':
-    case 'pressured':
-    case 'stale':
-      return 'warn'
-    case 'error':
-    case 'critical':
-    case 'saturated':
-    case 'failing':
-    case 'stalled':
-    case 'diverged':
-    case 'overdue':
-      return 'danger'
-    default:
-      return severityTone(status)
-  }
-}
+const HEALTHY_WORDS = new Set(['healthy', 'normal', 'ready'])
+// Something that happens or happened, or was chosen: a fact, neither good nor bad.
+const NEUTRAL_WORDS = new Set(['info', 'syncing', 'success', 'cancelled', 'canceled', 'inactive', 'disabled'])
 
-export const issueCountText = (errors: number | null, warnings: number | null) => {
-  const parts: string[] = []
-  if (errors) parts.push(`${errors} error${errors === 1 ? '' : 's'}`)
-  if (warnings) parts.push(`${warnings} warning${warnings === 1 ? '' : 's'}`)
-  return parts.join(' · ')
+// A raw status word of a detail payload (a pool's `idle`, a backend's `degraded`): one of the five states, or the server's own
+// word with a tone. The tones mirror core's dashboardOverviewSeverityFromStatus.
+export const statusMark = (status: string | null | undefined): { state: HealthState } | { tone: Tone; word: string } => {
+  if (!status || status === 'unknown') return { state: 'unknown' }
+  if (HEALTHY_WORDS.has(status)) return { state: 'healthy' }
+  if (status === 'idle' || status === 'warning' || status === 'critical') return { state: status }
+  if (NEUTRAL_WORDS.has(status)) return { tone: 'neutral', word: status }
+  return { tone: severityTone(status), word: status }
 }
-
-// Drilldown links come from the daemon as console routes (/health/*, /cost).
-export const healthHref = (href: string | null | undefined, fallback = '/health'): string => href || fallback
 
 const UNKNOWN_WORDS = new Set(['', 'unknown', 'n/a', 'not available', 'unavailable'])
 
@@ -246,17 +208,4 @@ export const metricDisplay = (metric: Pick<Metric, 'value' | 'unit' | 'numeric'>
   if (UNKNOWN_WORDS.has(value.toLowerCase())) return null
   if (metric.unit && CURRENCY_UNIT.test(metric.unit) && metric.numeric !== null) return formatMoney(metric.numeric, metric.unit)
   return value
-}
-
-// Numeric reading of a metric: the backend's numeric_value (every count carries one; null means not measured or not
-// a number, e.g. "3/4").
-export const metricNumber = (metric: Metric): number | null => metric.numeric
-
-// Only warnings and errors get color on a value; healthy/info values read in plain ink, and a value the backend
-// couldn't measure never inherits a tone.
-export const metricTone = (metric: Metric): Tone | undefined => {
-  if (metricDisplay(metric) === null) return undefined
-  if (metric.tone === 'warning') return 'warn'
-  if (metric.tone === 'error') return 'danger'
-  return undefined
 }

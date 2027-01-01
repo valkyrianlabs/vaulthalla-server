@@ -35,7 +35,7 @@ Find the page for a task, or the `vh` command that does the same.
 | Manage shares | Shares, and Share link… on a file or folder in Files | Web-first workflow |
 | Manage price budgets | Cost control | `vh pricing budget ...` |
 | Watch syncs, and how complete each copy is | Sync | `vh vault sync info` |
-| Resolve sync conflicts | Sync Conflicts (top bar and System) | `vh sync resolve` |
+| Resolve sync conflicts | Sync conflicts (top bar and System) | `vh sync resolve` |
 | Manage S3 Gateway | S3 gateway | `vh s3-gateway ...` |
 | Configure operator email | Notifications | `vh email ...` |
 
@@ -86,11 +86,11 @@ After creating or editing an S3/R2 vault, confirm the policy from the CLI:
 vh vault sync info <vault>
 ```
 
-## Sync Conflicts
+## Sync conflicts
 
 When an S3/R2 vault's conflict policy is `ask` (the default for new S3/R2 vaults), a file that changed both in the vault and in the bucket since they were last in sync is recorded as a sync conflict. That file stops syncing until someone decides; everything else keeps syncing. See [Vault Sync](/vaults/sync) for how conflicts are detected.
 
-A **Sync Conflicts** button with the number of open conflicts appears in the top bar, and a **Sync Conflicts** page appears under **System** in the sidebar. Both are hidden while there is nothing for you to resolve. You only see conflicts in vaults where you hold `vault.sync.action.resolve_conflicts` (through a vault role, your own role's scope as the owner, or an admin's vault globals); resolving a file also needs Overwrite on that file.
+A **Sync conflicts** button with the number of open conflicts appears in the top bar, and a **Sync conflicts** page appears under **System** in the sidebar. Both are hidden while there is nothing for you to resolve. You only see conflicts in vaults where you hold `vault.sync.action.resolve_conflicts` (through a vault role, your own role's scope as the owner, or an admin's vault globals); resolving a file also needs Overwrite on that file.
 
 On the page you can:
 

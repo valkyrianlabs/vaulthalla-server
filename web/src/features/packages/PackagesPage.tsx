@@ -15,6 +15,7 @@ import { PageHeader } from '@/components/ui/Panel'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { Segmented } from '@/components/ui/Tabs'
 import { confirm } from '@/components/ui/Confirm'
+import { Notice } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import {
   ArrowsRotateIcon, BanIcon, FileZipperIcon, CalendarClockIcon, CopyIcon, EllipsisIcon, EnvelopeIcon, GiftIcon, PauseIcon, PenIcon, PlayIcon, PlusIcon, TrashIcon, TriangleExclamationIcon,
@@ -59,7 +60,7 @@ export const PackagesPage = () => {
           </Button>
         }
       />
-      {notice ? <p className="mb-4 rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-xs text-warn">{notice}</p> : null}
+      {notice ? <Notice className="mb-4">{notice}</Notice> : null}
       <QueryState query={packages}>
         {rows =>
           rows.length ? (

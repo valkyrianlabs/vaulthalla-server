@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { EmptyState, InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
+import { SaveButton } from '@/components/ui/SaveButton'
 import { HardDriveIcon, SackDollarIcon } from '@/components/ui/icons'
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatMoney, formatRelative, titleCase } from '@/lib/format'
 import { isWsError } from '@/lib/ws/errors'
@@ -119,9 +120,9 @@ const SyncPolicyForm = () => {
           <Button variant="ghost" disabled={!formState.isDirty || save.isPending} onClick={() => reset(defaults)}>
             Discard
           </Button>
-          <Button type="submit" variant="primary" disabled={!formState.isDirty} loading={save.isPending}>
+          <SaveButton type="submit" variant="primary" dirty={formState.isDirty} loading={save.isPending}>
             Save sync settings
-          </Button>
+          </SaveButton>
         </div>
       </form>
     </FormProvider>

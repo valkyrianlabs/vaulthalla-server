@@ -3,6 +3,7 @@
 import React from 'react'
 import { cn } from '@/util/cn'
 import { Meter } from '@/components/ui/Stat'
+import { Changing } from '@/components/ui/Changing'
 import { CloudIcon, HardDriveIcon } from '@/components/ui/icons'
 import { formatBytes, formatPercent } from '@/lib/format'
 
@@ -47,10 +48,12 @@ export const VaultGlyph = ({ type, className }: { type: string; className?: stri
 export const UsageCell = ({ used, quota, className }: { used: number | null | undefined; quota: number | null | undefined; className?: string }) => {
   const known = typeof used === 'number' && Number.isFinite(used)
   const limited = typeof quota === 'number' && quota > 0
+  // Nothing is known and nothing limits it: one short remark instead of two scraps with a hole between them.
+  if (!known && !limited) return <div className={cn('text-xs text-fg-faint', className)}>Usage not known yet</div>
   return (
     <div className={cn('w-40 min-w-0', className)}>
       <div className="flex items-baseline justify-between gap-2 text-xs tabular">
-        <span className={known ? 'text-fg-muted' : 'text-fg-faint'}>{known ? formatBytes(used) : 'not available'}</span>
+        <span className={known ? 'text-fg-muted' : 'text-fg-faint'}>{known ? <Changing>{formatBytes(used)}</Changing> : 'not known'}</span>
         <span className="text-fg-subtle">{limited ? `of ${formatBytes(quota)}` : 'no quota'}</span>
       </div>
       {limited ? <Meter className="mt-1.5" ratio={known ? (used as number) / (quota as number) : null} label="Quota used" /> : null}

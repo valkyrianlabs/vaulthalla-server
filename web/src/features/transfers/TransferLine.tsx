@@ -4,6 +4,7 @@ import React, { useState } from 'react'
 import dynamic from 'next/dynamic'
 import { cn } from '@/util/cn'
 import { toneClasses } from '@/lib/tone'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { formatInt } from '@/lib/format'
 import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { TRANSFER_STATE, percentOf, progressText, refusedText, whoOf, type Transfers } from '@/features/transfers/model'
@@ -42,7 +43,7 @@ export const TransferLine = ({ id, name, transfers, className }: { id: string; n
         }}
         className={cn('group block max-w-full text-left text-xs text-fg-subtle', className)}>
         <span className="flex max-w-full items-center gap-1.5">
-          <span className={cn('size-1.5 shrink-0 rounded-full', toneClasses[tone].dot, latest.state === 'running' && 'animate-pulse')} aria-hidden />
+          <StatusIcon tone={tone} pulse={latest.state === 'running'} />
           <span className="min-w-0 truncate tabular group-hover:text-fg group-hover:underline" title={`${label}: ${whoOf(latest)}`}>
             <span className={toneClasses[tone].text}>{label}</span> {progressText(latest)}
             {others > 0 ? `, and ${formatInt(others)} more` : ''}

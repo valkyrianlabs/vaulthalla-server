@@ -21,13 +21,13 @@ export const STRATEGY_OPTIONS: { value: SyncStrategy; label: string; hint: strin
 // where somebody sees what that means (sync/MakeHybrid), not by a choice in a form.
 export const strategiesFor = (hybrid: boolean) => STRATEGY_OPTIONS.filter(o => hybrid || o.value !== 'hybrid')
 
-// When a file changed on both sides since the last sync. Under Ask the file waits for a person (Sync Conflicts page or
+// When a file changed on both sides since the last sync. Under Ask the file waits for a person (Sync conflicts page or
 // `vh sync resolve`) while everything else keeps syncing.
 export const CONFLICT_OPTIONS: { value: ConflictPolicy; label: string; hint: string }[] = [
   { value: 'auto', label: 'Automatic', hint: 'Where a file changed here and in the bucket, the newer one wins.' },
   { value: 'keep_local', label: 'Keep local', hint: 'This server wins. A file that somebody changes or deletes in the bucket is put back. Choose it when only Vaulthalla should write there.' },
   { value: 'keep_remote', label: 'Keep remote', hint: 'The bucket wins. Choose it when another program fills it.' },
-  { value: 'ask', label: 'Ask', hint: 'A file that changed on both sides waits for a decision on the Sync Conflicts page. Everything else keeps syncing.' },
+  { value: 'ask', label: 'Ask', hint: 'A file that changed on both sides waits for a decision on the Sync conflicts page. Everything else keeps syncing.' },
 ]
 
 // How often the bucket is listed, to notice what somebody changed there. '' is null: hourly up to 100,000 files, daily above.

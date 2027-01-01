@@ -134,9 +134,9 @@ One sidebar groups the console. It only shows the areas your role can use:
 | (top) | **Files**, **Shares**, **Vaults**, **Sync** (running syncs and how complete each copy is, once a vault has a bucket) |
 | Access | **Users**, **Groups**, **Roles** (admin and vault roles in one list) |
 | Storage & cost | **Provider credentials** (S3/R2 API keys), **Cost control**, **S3 gateway** |
-| System | **Health** (runtime, filesystem, storage and activity telemetry), **Notifications** (operator email), **Settings** |
+| System | **Health** (runtime, filesystem, storage, database and activity), **Notifications** (operator email), **Settings** |
 
-Press `⌘K` (`Ctrl+K`) anywhere to jump to a page, a vault, a user or an action. Your account menu (top right) opens **Your account**, where you change your own password. Older console addresses such as `/dashboard`, `/api-keys`, `/pricing-budget` and `/operator-email` redirect to their new pages.
+Press `⌘K` (`Ctrl+K`) anywhere to find a page, a setting, a vault, a user, a group or a share link, or to start something: a new vault, a gift, an invitation, a link to another server. A few letters are enough. `Enter` opens the choice, `⌘Enter` (`Ctrl+Enter`) opens it in a new tab. Before you type, the places you opened last come first. Your account menu (top right) opens **Your account**, where you change your own password. Older console addresses such as `/dashboard`, `/api-keys`, `/pricing-budget` and `/operator-email` redirect to their new pages.
 
 ## Files
 
@@ -186,11 +186,15 @@ The form defaults new S3 vaults toward bounded behavior: cache-style sync, upstr
 
 ## Health
 
-**Health** shows the daemon's own view of runtime, filesystem, storage and activity, with a customizable overview of cards. Severity always comes from the daemon: when a value isn't measured, or the daemon can't be reached, the console says "not available" or "unknown" rather than showing it as healthy. The dot next to the search box in the top bar shows the overall status.
+**Health** answers one question first: is anything wrong, and what. The overview lists what needs attention, then one row for each check (Runtime, Filesystem, Storage, Database, Operations, Sync and Cost) with its state and, where there is one, its trend over the last 24 hours. Select a finding for the details. **Pin a trend** keeps up to three charts on the page, for your account. Runtime, Filesystem, Storage, Database and Activity have a page each: what matters in a sentence, a few figures, the findings about it, and every other reading in sections you open.
+
+Select any trend to see it large, for the last hour, 24 hours, 7 days or 30 days, with exact values, the times nothing was recorded, and a second metric below it to compare. The moments findings about it opened and cleared are marked on the line; how far back depends on the server version. The address keeps what you look at, so you can send it as a link.
+
+Severity always comes from the daemon: when a value isn't measured, or the daemon can't be reached, the console says "not available" or "unknown" rather than showing it as healthy. The badge in the top bar shows the overall status.
 
 For what each finding means and what to do about it, see [Server Health](/admin/health).
 
-Health and the top-bar dot need the `admin.stats.view` admin permission. The built-in `admin`, `auditor`, `platform_operator` and `super_admin` roles have it; grant it to another role in **Roles** (Health and stats) or with `vh role admin update <role> --allow-stats-view`. A vault's own statistics on its **Overview** tab don't need it: they are shown to the vault's owner and to admins whose role can view that vault's statistics (`admin.vaults.*.view_stats`).
+Health and the top-bar badge need the `admin.stats.view` admin permission. The built-in `admin`, `auditor`, `platform_operator` and `super_admin` roles have it; grant it to another role in **Roles** (Health and stats) or with `vh role admin update <role> --allow-stats-view`. A vault's own statistics on its **Overview** tab don't need it: they are shown to the vault's owner and to admins whose role can view that vault's statistics (`admin.vaults.*.view_stats`).
 
 ## Cost Control
 

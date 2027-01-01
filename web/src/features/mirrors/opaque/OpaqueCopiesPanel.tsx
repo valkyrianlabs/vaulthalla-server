@@ -8,6 +8,7 @@ import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
 import { Panel } from '@/components/ui/Panel'
+import { StatusLine } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { OPAQUE_MIRROR_COPY as C } from './copy'
 import {
@@ -136,9 +137,9 @@ const OpaqueCopiesPanel = ({ links }: { links: OpaqueLink[] }) => {
                 : null}
               </p>
               {lastError ? <p className="mt-1 break-words text-xs text-fg-muted" data-testid={`opaque-copy-error-${l.id}`}>{lastError}</p> : null}
-              {waitsOnPerson(publish) ? <p className="mt-1 text-xs text-danger">{C.needsPerson}</p> : null}
+              {waitsOnPerson(publish) ? <StatusLine tone="danger" className="mt-1 text-xs">{C.needsPerson}</StatusLine> : null}
               <p className="mt-1 text-xs text-fg-muted">{C.history}</p>
-              {incompleteNote(publish) ? <p className="mt-1 text-xs text-warn" data-testid={`opaque-copy-incomplete-${l.id}`}>{incompleteNote(publish)}</p> : null}
+              {incompleteNote(publish) ? <StatusLine className="mt-1 text-xs" data-testid={`opaque-copy-incomplete-${l.id}`}>{incompleteNote(publish)}</StatusLine> : null}
             </>
           : null}
         </div>

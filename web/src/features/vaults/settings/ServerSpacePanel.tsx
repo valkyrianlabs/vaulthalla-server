@@ -10,9 +10,9 @@ import { Button } from '@/components/ui/Button'
 import { Field, Select } from '@/components/ui/Field'
 import { SizeInput } from '@/components/ui/SizeInput'
 import { Panel } from '@/components/ui/Panel'
-import { Spinner } from '@/components/ui/Spinner'
 import { Meter } from '@/components/ui/Stat'
-import { InlineError } from '@/components/ui/State'
+import { InlineError, Loading } from '@/components/ui/State'
+import { StatusLine } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { JobProgress, Stays, useLocalJob } from '@/features/files/server/JobProgress'
 import { withConfirmation } from '@/features/credentials/upstream/hooks'
@@ -38,9 +38,7 @@ const ServerSpacePanel = ({ vault }: { vault: VaultDetail }) => {
         : 'Files that leave this server’s disk stay in the vault’s buckets. Opening one downloads it again.'
       }>
       {status.isPending ?
-        <div className="flex justify-center py-6">
-          <Spinner className="size-5" label="Loading" />
-        </div>
+        <Loading rows={3} />
       : status.error ? <InlineError error={status.error} />
       : fixed ? <p className="text-fg-muted text-sm">{cannotText(status.data.cannot!.reason)}</p>
       : <Body vault={vault} status={status.data} />}
@@ -97,9 +95,9 @@ const Lost = ({ vaultId, lost }: { vaultId: number; lost: LocalStatus['lost'] })
   if (!lost?.files) return null
   return (
     <div role="alert" className="space-y-1">
-      <p className="text-danger text-sm">
+      <StatusLine tone="danger" className="text-sm">
         {files(lost.files)}, {formatBytes(lost.bytes)}, {lost.files === 1 ? 'is' : 'are'} neither on this server nor in a bucket and can’t be opened.
-      </p>
+      </StatusLine>
       {names.map(name => <p key={name} className="text-fg-subtle text-xs break-all">{name}</p>)}
       {names.length && lost.files > names.length ? <p className="text-fg-subtle text-xs">and {(lost.files - names.length).toLocaleString('en-US')} more</p> : null}
     </div>
@@ -151,7 +149,7 @@ const Hybrid = ({ vault, hybrid, canEdit }: { vault: VaultDetail; hybrid: NonNul
           : null}
         </div>
       : null}
-      {hybrid.unavailable ? <p className="text-warn text-sm">{hybrid.unavailable.charAt(0).toUpperCase() + hybrid.unavailable.slice(1)}</p> : null}
+      {hybrid.unavailable ? <StatusLine className="text-sm">{hybrid.unavailable.charAt(0).toUpperCase() + hybrid.unavailable.slice(1)}</StatusLine> : null}
       <div className="border-line border-t pt-4">
         <Field
           label="New files and folders at the top of the vault"
@@ -243,7 +241,7 @@ const Check = ({ status }: { status: LocalStatus }) => {
     <div className="space-y-2 text-sm">
       {state === 'unmet' ?
         <>
-          <p className="text-warn">The limit can’t be met now: {over} more than that has to stay on this server.</p>
+          <StatusLine>The limit can’t be met now: {over} more than that has to stay on this server.</StatusLine>
           <Stays groups={checked.stays.map(s => ({ key: s.reason, text: reasonText(s), files: s.files, bytes: s.bytes }))} />
         </>
       : state === 'waiting' ?

@@ -26,7 +26,7 @@ import { recipientKind } from '@/features/share/recipient'
 
 // Loaded for a download link only: /share is close to its first-load budget.
 const QuotaDialog = dynamic(() => import('@/features/share/QuotaError').then(m => m.QuotaDialog), { ssr: false })
-const DownloadOnly = dynamic(() => import('@/features/share/DownloadOnly').then(m => m.DownloadOnly))
+const DownloadOnly = dynamic(() => import('@/features/share/DownloadOnly').then(m => m.DownloadOnly), { ssr: false })
 
 const AWAY = 'The files are on another server, and it can’t be reached at the moment. Your link still works: try again in a little while.'
 

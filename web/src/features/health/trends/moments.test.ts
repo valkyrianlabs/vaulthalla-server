@@ -1,0 +1,43 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { historyOf, type Known } from './moments.ts'
+
+const fuse = { source: 'system.fuse' }
+const known = (over: Partial<Known> = {}): Known => ({ class: 'system.fuse.error_rate_high', subject: '', card_id: 'system.fuse', severity: 'error', title: 'Files fail', opened_at: 50, ...over })
+const event = (kind: string, at: number, over = {}) => ({ kind, at, class: 'system.fuse.error_rate_high', subject: '', title: 'Files fail', severity: 'error', opened_at: null, ...over })
+const none = new Map<string, string>()
+
+test('findings about the metric are marked, with the time they were open', () => {
+  const h = historyOf(fuse, [100, 200], { events: [event('finding_cleared', 150), event('finding_opened', 120), event('finding_opened', 130, { class: 'system.db.warning' }), event('sync_failed', 140)] }, [], none)
+  assert.deepEqual(h.moments.map(m => [m.kind, m.at]), [['opened', 120], ['cleared', 150]])
+  assert.deepEqual(h.open, [{ from: 120, to: 150, severity: 'error' }])
+})
+
+test('open before the window and still open at its end', () => {
+  assert.deepEqual(historyOf(fuse, [100, 200], { events: [event('finding_cleared', 150, { opened_at: 20 })] }, [], none).open, [{ from: 100, to: 150, severity: 'error' }])
+  assert.deepEqual(historyOf(fuse, [100, 200], { events: [event('finding_opened', 180)] }, [known({ opened_at: 180 })], none).open, [{ from: 180, to: 200, severity: 'error' }])
+  // Open the whole time: no event says so, the finding does.
+  assert.deepEqual(historyOf(fuse, [100, 200], { events: [] }, [known()], none).open, [{ from: 100, to: 200, severity: 'error' }])
+})
+
+test('worse from a moment on is another shade', () => {
+  const h = historyOf(fuse, [100, 200], { events: [event('finding_opened', 110, { severity: 'warning' }), event('finding_severity_changed', 150)] }, [], none)
+  assert.deepEqual(h.open, [{ from: 110, to: 150, severity: 'warning' }, { from: 150, to: 200, severity: 'error' }])
+})
+
+test('the server starting is told for every metric; what is cut off is said', () => {
+  const h = historyOf({ source: 'system.db' }, [100, 200], { truncated: true, events: [event('version_changed', 160, { class: null, version: '1.46.0' })] }, [], none)
+  assert.deepEqual(h.moments.map(m => m.title), ['The server started with version 1.46.0'])
+  assert.equal(h.truncatedAt, 160)
+})
+
+test('a server without the list still tells what is open now', () => {
+  const h = historyOf(fuse, [100, 200], null, [known({ opened_at: 120 }), known({ class: 'x', card_id: 'system.db' }), known({ class: 'old', opened_at: null })], none)
+  assert.deepEqual(h.moments.map(m => m.at), [120])
+  assert.deepEqual(h.open, [{ from: 120, to: 200, severity: 'error' }])
+})
+
+test('the catalog knows a class’s card better than its name; both caches are the caches', () => {
+  const cards = new Map([['odd.class', 'system.http_cache']])
+  assert.equal(historyOf({ source: 'system.cache' }, [0, 10], { events: [event('finding_opened', 5, { class: 'odd.class' })] }, [], cards).moments.length, 1)
+})
