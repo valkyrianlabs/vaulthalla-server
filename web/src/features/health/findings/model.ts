@@ -1,11 +1,11 @@
 // Health findings in the console (design/health/findings.md §3, §8, §11; ws health.*): what each finding's state
-// reads as, which controls an account gets, the silence lengths, the note limit, the two lists and the top bar badge.
+// reads as, which controls an account gets and the two lists. The silence dialog's rules are in silence.ts, the top bar's in badge.ts.
 // The server owns severity and state; nothing here invents either. Pure: see model.test.ts.
 import type { WsModels } from '@/util/generated/wsContract'
 import { formatDateTime, formatRelative } from '../../../lib/format.ts'
 import type { Overview } from '../model.ts'
 import { movedHref } from '../moved.ts'
-import { FINDINGS_COPY as C, SILENCE_LABELS } from './copy.ts'
+import { FINDINGS_COPY as C } from './copy.ts'
 
 export type HealthFindings = WsModels['HealthFindings']
 export type Finding = WsModels['HealthFinding']
@@ -17,17 +17,6 @@ export type FindingSeverity = Finding['severity']
 export const FINDINGS_PAYLOAD = { include_catalog: true } as const
 // meta.hello capability for health.subscribe / health.changed (§6).
 export const PUSH_CAPABILITY = 'health.push'
-// core ops::health kMaxNoteLength. The server counts the trimmed note's UTF-8 bytes, so that is what is counted here.
-export const NOTE_MAX = 500
-
-export type SilenceChoice = keyof typeof SILENCE_LABELS
-export const SILENCE_CHOICES: { id: SilenceChoice; label: string; seconds: number | null }[] = [
-  { id: 'hour', label: SILENCE_LABELS.hour, seconds: 3_600 },
-  { id: 'day', label: SILENCE_LABELS.day, seconds: 86_400 },
-  { id: 'week', label: SILENCE_LABELS.week, seconds: 7 * 86_400 },
-  { id: 'forever', label: SILENCE_LABELS.forever, seconds: null },
-]
-
 const who = (mark: Pick<Mark, 'set_by_name'>) => mark.set_by_name || C.someone
 
 // A mark in words: who acknowledged it and when, or who silenced it and until when.
@@ -105,24 +94,6 @@ export const controlsFor = (finding: Pick<Finding, 'state' | 'remedies'>, canMan
   }
 }
 
-// The trimmed note as the server stores it, its length as the server counts it, and whether it is too long.
-export const noteOf = (raw: string) => {
-  const text = raw.trim()
-  const length = new TextEncoder().encode(text).length
-  return { text: text || null, length, tooLong: length > NOTE_MAX }
-}
-
-export const silencePayload = (finding: Pick<Finding, 'class' | 'subject'>, choice: SilenceChoice, note: string) => {
-  const seconds = SILENCE_CHOICES.find(c => c.id === choice)?.seconds ?? null
-  const { text } = noteOf(note)
-  return {
-    class: finding.class,
-    ...(finding.subject ? { subject: finding.subject } : {}),
-    ...(seconds === null ? {} : { for_seconds: seconds }),
-    ...(text ? { note: text } : {}),
-  }
-}
-
 const RANK: Record<string, number> = { error: 2, warning: 1 }
 const STATE_RANK: Record<string, number> = { active: 0, acknowledged: 1, silenced: 2 }
 
@@ -174,37 +145,3 @@ export const severityOf = (h: Pick<HealthFindings, 'overall_status' | 'error_cou
   unattended_warning_count: h.unattended_warning_count,
   checked_at: h.checked_at,
 })
-
-export type BadgeTone = 'ok' | 'info' | 'warn' | 'danger' | 'unknown'
-
-const count = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null)
-
-const countText = (errors: number | null, warnings: number | null) => {
-  const parts: string[] = []
-  if (errors) parts.push(`${errors} error${errors === 1 ? '' : 's'}`)
-  if (warnings) parts.push(`${warnings} warning${warnings === 1 ? '' : 's'}`)
-  return parts.join(' · ')
-}
-
-const statusText = (status: unknown) =>
-  status === 'healthy' ? 'Healthy' : status === 'info' ? 'No issues' : status === 'warning' ? 'Warning' : status === 'error' ? 'Error' : C.badgeUnknown
-
-// The top bar badge (§3, §11): what needs a person, from the unattended counts. Findings everyone has acknowledged or
-// silenced leave the badge quiet but never green; a status the server could not determine stays unknown. A server
-// that sends no unattended counts is read by its true counts.
-export const badgeFor = (raw: Record<string, unknown> | undefined, stale: boolean): { tone: BadgeTone; label: string; title: string } => {
-  if (stale || !raw) return { tone: 'unknown', label: C.badgeUnknown, title: C.badgeStale }
-  const status = raw.overall_status
-  const errors = count(raw.error_count)
-  const warnings = count(raw.warning_count)
-  const openErrors = count(raw.unattended_error_count) ?? errors
-  const openWarnings = count(raw.unattended_warning_count) ?? warnings
-  if (openErrors || openWarnings) {
-    const label = countText(openErrors, openWarnings)
-    return { tone: openErrors ? 'danger' : 'warn', label, title: C.badgeTitle(label) }
-  }
-  if (errors || warnings) return { tone: 'info', label: C.badgeAllSeen, title: C.badgeAllSeenTitle(countText(errors, warnings)) }
-  const tone: BadgeTone = status === 'healthy' || status === 'info' ? 'ok' : status === 'warning' ? 'warn' : status === 'error' ? 'danger' : 'unknown'
-  const label = statusText(status)
-  return { tone, label, title: C.badgeTitle(label) }
-}

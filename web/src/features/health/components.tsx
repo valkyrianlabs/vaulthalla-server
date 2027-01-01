@@ -4,6 +4,7 @@
 // else behind disclosures that say what is in them. States come only from the server (see model.ts).
 
 import React, { useEffect, useId, useState } from 'react'
+import dynamic from 'next/dynamic'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { cn } from '@/util/cn'
 import { Badge } from '@/components/ui/Badge'
@@ -14,17 +15,19 @@ import { StatusIcon } from '@/components/ui/StatusIcon'
 import { ChevronRightIcon } from '@/components/ui/icons'
 import { formatTime, titleCase } from '@/lib/format'
 import { formatUnit } from '@/features/health/units'
-import { momentText } from '@/features/health/findings/evidence'
+import { momentText } from '@/features/health/findings/when'
 import { useHash } from '@/features/health/hooks'
 import { statusMark } from '@/features/health/model'
 import { Attention } from '@/features/health/overview/Attention'
 import { trendLabel } from '@/features/health/overview/CheckRows'
+import { Why } from '@/features/health/overview/Why'
 import { RollingText } from '@/features/health/overview/RollingText'
-import { Silenced } from '@/features/health/overview/Silenced'
 import { figureNow, onPage, pageAt, type FigureDef } from '@/features/health/pages'
 import { obj, type Raw } from '@/features/health/read'
 import { useHealth } from '@/features/health/state'
 import { DAY_SECONDS, sparkDomain, sparkPoints } from '@/features/health/trends/series'
+
+const Silenced = dynamic(() => import('@/features/health/overview/Silenced'), { ssr: false })
 
 const MISSING = 'Not measured'
 
@@ -102,7 +105,7 @@ export const PartPage = ({ href, before, first, children }: { href: string; befo
   return (
     <div className="space-y-7" data-testid="health-page" data-page={href.split('/').pop()}>
       {before}
-      <Attention page={page} />
+      <Attention page={page} detail={Why} />
       <section aria-labelledby="health-figures" className={unreachable ? 'opacity-70' : undefined}>
         <div className="mb-1.5 flex items-baseline justify-between px-2 sm:px-3">
           <h2 id="health-figures" className="text-[15px] font-semibold text-fg">
@@ -123,7 +126,7 @@ export const PartPage = ({ href, before, first, children }: { href: string; befo
         </h2>
         <div className="border-t border-line">{children}</div>
       </section>
-      <Silenced rows={silenced} actions={actions} />
+      {silenced.length ? <Silenced rows={silenced} actions={actions} /> : null}
     </div>
   )
 }

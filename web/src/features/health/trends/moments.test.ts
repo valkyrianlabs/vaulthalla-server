@@ -54,3 +54,16 @@ test('a failed sync is told for every metric, with its run; a server that doesnâ
   const apart = historyOf({ source: 'system.db' }, [100, 200], { events: [sync(170, 9), event('server_started', 160, { class: null }), sync(140, 6)] }, [], none)
   assert.deepEqual(grouped(apart.moments).map(m => m.title), ['A sync of Photos failed', 'The server started', 'A sync of Photos failed'])
 })
+
+test('a changed configuration is told for every metric, by whom and without the logâ€™s mark', () => {
+  const change = (at: number, message: string, actor: string | null = null) => event('config_changed', at, { class: null, title: null, severity: null, message, actor })
+  const h = historyOf({ source: 'system.db' }, [100, 200], { omitted: [], events: [change(170, '[trash] cooper set the trash', 'cooper'), change(160, '[peer] Link policy changed', 'ana'), change(150, '[ops::config] sharing -> on'), change(140, '', 'ana'), change(50, 'old')] }, [], none)
+  assert.deepEqual(h.moments.map(m => [m.kind, m.title]), [
+    ['configured', 'ana changed the configuration'],
+    ['configured', 'sharing -> on'],
+    ['configured', 'Link policy changed, by ana'],
+    ['configured', 'cooper set the trash'],
+  ])
+  assert.equal(h.hidesChanges, false)
+  assert.equal(historyOf(fuse, [100, 200], { omitted: ['config_changed'], events: [] }, [], none).hidesChanges, true)
+})

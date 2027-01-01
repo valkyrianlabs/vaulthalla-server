@@ -155,4 +155,4 @@ vaulthalla/desktop#75; server issues #482, #483).
   invalidates the findings, the severity and the overview on each `health.changed`, resubscribes on every socket open, and reports
   "subscribed" so those reads stop polling; `"subscribed": false`, a dropped socket or no capability means polling.
   Words in `copy.ts`, rules in `model.ts` (both unit-tested); `tests/e2e/health.spec.ts` scripts it offline.
-- **Not built yet:** email following findings; the console's and Desktop's view of evidence, events and explanations.
+- **Not built yet:** email following findings; Desktop's view of evidence, events and explanations.

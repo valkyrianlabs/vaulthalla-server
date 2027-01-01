@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { limitText, openText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from './evidence.ts'
+import { limitText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from './evidence.ts'
+import { openText } from './when.ts'
 
 const rate = { rule: 'fuse.error_rate', label: 'Failed operations', metric_key: 'alertable_error_rate', value: 0.031, unit: 'ratio', comparison: 'gt', threshold: 0.02, window_seconds: 3600 }
 

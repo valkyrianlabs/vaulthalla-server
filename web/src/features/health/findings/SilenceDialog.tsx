@@ -7,8 +7,8 @@ import { Field, Select, Textarea } from '@/components/ui/Field'
 import { InlineError } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { errorMessage } from '@/lib/ws/errors'
-import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
-import { NOTE_MAX, SILENCE_CHOICES, noteOf, silencePayload, type SilenceChoice } from '@/features/health/findings/model'
+import { LATER_COPY as C } from '@/features/health/findings/laterCopy'
+import { NOTE_MAX, SILENCE_CHOICES, noteOf, silencePayload, type SilenceChoice } from '@/features/health/findings/silence'
 import { useSilence } from '@/features/health/findings/queries'
 
 export interface SilenceTarget {

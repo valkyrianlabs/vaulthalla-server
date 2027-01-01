@@ -12,11 +12,23 @@ import { hostsOpaqueVaults } from '@/features/vaults/opaque/model'
 import { keepText } from '@/models/trash'
 import { Detail, Fact, Status } from '@/features/health/components'
 import { detailPoll } from '@/features/health/hooks'
+import { useVaultLinks } from '@/features/health/vaultLinks'
 import { bool, bytes, int, list, num, seconds, text, type Raw } from '@/features/health/read'
 
 const right = { className: 'text-right whitespace-nowrap', headerClassName: 'text-right' }
 const muted = (value: React.ReactNode) => <span className="text-fg-faint">{value}</span>
 const place = (v: Raw) => (text(v.type) === 's3' ? 'Bucket' : text(v.type) === 'local' ? 'This server' : (text(v.type) ?? 'Unknown'))
+
+const VaultName = ({ vault }: { vault: Raw }) => {
+  const opens = useVaultLinks(true)
+  const name = text(vault.vault_name) ?? `Vault ${vault.vault_id}`
+  if (!opens(Number(vault.vault_id))) return <span className="font-medium break-words text-fg">{name}</span>
+  return (
+    <Link href={`/vaults/${vault.vault_id}`} className="font-medium break-words text-fg hover:text-accent-text">
+      {name}
+    </Link>
+  )
+}
 
 const vaultColumns: Column<Raw>[] = [
   {
@@ -24,9 +36,7 @@ const vaultColumns: Column<Raw>[] = [
     header: 'Vault',
     cell: v => (
       <>
-        <Link href={`/vaults/${v.vault_id}`} className="font-medium break-words text-fg hover:text-accent-text">
-          {text(v.vault_name) ?? `Vault ${v.vault_id}`}
-        </Link>
+        <VaultName vault={v} />
         <span className="block text-xs text-fg-subtle sm:hidden">{place(v)}</span>
       </>
     ),

@@ -3,15 +3,17 @@
 import React, { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
-import * as RT from '@radix-ui/react-tabs'
 import { cn } from '@/util/cn'
 
-const listClass = 'flex max-w-full gap-1 slide-strip scroll-edges-x overflow-x-auto border-b border-line [scrollbar-width:none] after:bottom-0 after:h-0.5 after:bg-accent'
-const tabClass =
+// Tabs that are links, and the segmented control. The ones with panels of their own are in PanelTabs.tsx: they bring Radix along, which
+// the first load of a page with links has no use for.
+
+export const listClass = 'flex max-w-full gap-1 slide-strip scroll-edges-x overflow-x-auto border-b border-line [scrollbar-width:none] after:bottom-0 after:h-0.5 after:bg-accent'
+export const tabClass =
   '-mb-px inline-flex h-10 shrink-0 items-center gap-2 border-b-2 border-transparent px-3 text-sm text-fg-subtle transition-colors hover:text-fg data-[state=active]:slide-chosen data-[state=active]:text-fg aria-[current=page]:slide-chosen aria-[current=page]:text-fg not-supports-[anchor-scope:--chosen]:data-[state=active]:border-accent not-supports-[anchor-scope:--chosen]:aria-[current=page]:border-accent [&_svg]:size-4'
 
 // On a phone the strip is wider than the window: the open tab is never the one that is cut off.
-const useOpenTabInView = (open: unknown) => {
+export const useOpenTabInView = (open: unknown) => {
   const strip = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const row = strip.current
@@ -29,17 +31,6 @@ const useOpenTabInView = (open: unknown) => {
   }, [open])
   return strip
 }
-
-export const Tabs = RT.Root
-export const TabsContent = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RT.Content>) => (
-  <RT.Content className={cn('pt-5 focus:outline-none', className)} {...props} />
-)
-export const TabsList = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RT.List>) => (
-  <RT.List ref={useOpenTabInView(null)} className={cn(listClass, className)} {...props} />
-)
-export const TabsTrigger = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RT.Trigger>) => (
-  <RT.Trigger className={cn(tabClass, className)} {...props} />
-)
 
 export interface LinkTab {
   href: string

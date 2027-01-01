@@ -1,15 +1,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { badgeFor } from './badge.ts'
+import { NOTE_MAX, SILENCE_CHOICES, noteOf, silencePayload } from './silence.ts'
 import {
-  NOTE_MAX,
-  SILENCE_CHOICES,
-  badgeFor,
   controlsFor,
   mergeAnswer,
-  noteOf,
   openRemedies,
   severityOf,
-  silencePayload,
   splitFindings,
   stateText,
   type Finding,
