@@ -5,6 +5,7 @@ import {
   byName,
   evidence,
   filePercent,
+  finishedRounds,
   heldBar,
   heldPercent,
   lastFailure,
@@ -259,6 +260,19 @@ test('rounds of several vaults: running first, then what a last round left behin
   assert.equal(overviewText(vaults), 'One vault is syncing.')
   assert.equal(overviewText([vaults[0]]), 'Some files could not be sent. They go again in the next round.')
   assert.equal(overviewText([vault(3, 'films', remote())]), 'Nothing is being sent right now.')
+})
+
+test('a round that ran and got everything through is told once, and no other end is called that', () => {
+  const running = pass({ run: 'a', removals: 0 })
+  const ran = vaultRounds([vault(3, 'films', remote({ running }))])
+  const after = (last: Partial<SyncPass> | null, now: SyncPass | null = null) => finishedRounds(ran, [vault(3, 'films', remote({ running: now, last: last && pass({ run: 'a', status: 'success', ended_at: NOW, ...last }) }))])
+  assert.deepEqual(after({}).map(r => r.pass.status), ['success'])
+  assert.equal(after(null).length, 0)
+  assert.equal(after({ run: 'b' }).length, 0)
+  assert.equal(after({ status: 'cancelled' }).length, 0)
+  assert.equal(after({ failed: { files: 1, bytes: 1 } }).length, 0)
+  assert.equal(after({}, pass({ run: 'c' })).length, 0)
+  assert.equal(finishedRounds(ran, []).length, 0)
 })
 
 test('a round that failed as a whole is told, one that left files behind tells them itself', () => {

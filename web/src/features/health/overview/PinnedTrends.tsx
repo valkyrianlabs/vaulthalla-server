@@ -13,7 +13,7 @@ import { PIN_LIMIT } from '@/features/health/overview/pins'
 import { usePins } from '@/features/health/overview/usePins'
 import { readingOf, type DayTrends } from '@/features/health/trends/series'
 import { useHealth } from '@/features/health/state'
-import { RollingText } from '@/features/health/overview/RollingText'
+import { RollingText } from '@/components/ui/RollingText'
 
 const PinDialog = dynamic(() => import('@/features/health/overview/PinDialog'), { ssr: false })
 

@@ -76,7 +76,8 @@ export function DataTable<T>({
   rowLabel?: (row: T) => string
 }) {
   const router = useRouter()
-  const body = useRowMotion()
+  const keys = useMemo(() => rows.map(row => String(rowKey(row))), [rows, rowKey])
+  const body = useRowMotion(keys)
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState(initialSort)
 
@@ -153,8 +154,8 @@ export function DataTable<T>({
                   {column.sortValue ? (
                     <button type="button" onClick={() => toggleSort(column.key)} className="inline-flex items-center gap-1 hover:text-fg">
                       {column.header}
-                      <span aria-hidden className={cn('text-[10px] opacity-0', sort?.key === column.key && 'opacity-100')}>
-                        {sort?.dir === 'desc' ? '▼' : '▲'}
+                      <span aria-hidden className={cn('text-[10px] opacity-0 transition-[opacity,rotate] duration-base', sort?.key === column.key && 'opacity-100', sort?.key === column.key && sort.dir === 'desc' && 'rotate-180')}>
+                        ▲
                       </span>
                     </button>
                   ) : (

@@ -295,6 +295,16 @@ test('a round that failed as a whole is told beside its copy', async ({ page }) 
   await expect(page.getByTestId('sync-copies')).toContainText('The last round failed: S3 GET failed (HTTP 403): Access Denied')
 })
 
+test('a round that got everything through says so for a moment, then its card closes', async ({ page }) => {
+  const world: World = { progress: progressOf({ running: ROUND, next: AFTER }) }
+  const { push } = await script(page, world)
+  await page.goto(`/vaults/${ID}/sync`)
+  await expect(page.getByTestId('sync-progress')).toContainText('65%')
+  push(progressOf({ running: null, last: { ...ROUND, phase: null, status: 'success', done: ROUND.total, active: [], ended_at: NOW }, next: DUE }))
+  await expect(page.getByTestId('sync-progress').getByRole('status')).toHaveText('Success')
+  await expect(page.getByTestId('sync-progress')).toHaveCount(0)
+})
+
 test('without push the page asks every few seconds', async ({ page }) => {
   const world: World = { progress: progressOf({ running: ROUND, next: AFTER }), pushes: false }
   const { sent } = await script(page, world)

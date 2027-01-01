@@ -37,8 +37,6 @@ export const usePageVisible = () => {
   return visible
 }
 
-export const reducedMotion = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches
-
 // The section the address names. A link to a section of the page one is on changes the address without an event, so a click is
 // followed by another look.
 const onHash = (changed: () => void) => {

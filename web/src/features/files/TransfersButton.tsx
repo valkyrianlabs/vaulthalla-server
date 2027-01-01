@@ -1,11 +1,12 @@
 'use client'
 
-import React, { useEffect, useRef } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { Popover } from '@/components/ui/Popover'
 import { cn } from '@/util/cn'
 import { formatBytes } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
+import { DrawnCheck } from '@/components/ui/DrawnCheck'
 import { Meter } from '@/components/ui/Stat'
 import { CircleCheckIcon, CircleXmarkIcon, DownloadIcon, UploadIcon, XmarkIcon, ArrowRightArrowLeftIcon } from '@/components/ui/icons'
 import { cancelTask, isActive, useTransfers, type TransferTask } from '@/features/files/transfers'
@@ -28,8 +29,9 @@ const TaskRow = ({ task }: { task: TransferTask }) => {
     <li className="px-3.5 py-3">
       <div className="flex items-start gap-2.5">
         <Icon
+          key={task.status}
           aria-hidden
-          className={cn('mt-0.5 size-4 shrink-0 text-fg-subtle', task.status === 'failed' && 'text-danger', task.status === 'done' && 'text-ok', active && 'text-accent-text')}
+          className={cn('animate-mark-in mt-0.5 size-4 shrink-0 text-fg-subtle', task.status === 'failed' && 'text-danger', task.status === 'done' && 'text-ok', active && 'text-accent-text')}
         />
         <div className="min-w-0 flex-1">
           <div className="truncate text-sm text-fg" title={task.label}>
@@ -97,6 +99,19 @@ export const TransfersButton = () => {
     }
   }, [active.length])
 
+  // All of them arrived: a check where the ring was, for a moment.
+  const [done, setDone] = useState(false)
+  const [was, setWas] = useState(active.length)
+  if (was !== active.length) {
+    setWas(active.length)
+    setDone(was > 0 && !active.length && tasks.some(t => t.status === 'done') && !failed)
+  }
+  useEffect(() => {
+    if (!done) return
+    const timer = setTimeout(() => setDone(false), 2200)
+    return () => clearTimeout(timer)
+  }, [done])
+
   if (!tasks.length) return null
 
   return (
@@ -110,7 +125,7 @@ export const TransfersButton = () => {
         <button
           type="button"
           aria-label={`${active.length ? `${active.length} transfers in progress` : 'Transfers'}${failed ? ', some failed' : ''}`}
-          className="relative grid size-9 place-items-center rounded-control text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg">
+          className="relative grid size-9 animate-pop-in place-items-center rounded-control text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg">
           {active.length ? (
             <svg viewBox="0 0 36 36" className="absolute inset-0.5 size-8 -rotate-90" aria-hidden>
               <circle cx="18" cy="18" r="15" fill="none" stroke="currentColor" strokeOpacity="0.15" strokeWidth="2.5" />
@@ -127,7 +142,7 @@ export const TransfersButton = () => {
               />
             </svg>
           ) : null}
-          <ArrowRightArrowLeftIcon className="size-4 rotate-90" aria-hidden />
+          {done ? <DrawnCheck className="size-5" /> : <ArrowRightArrowLeftIcon className="size-4 rotate-90" aria-hidden />}
           {failed ? <CircleXmarkIcon className="absolute top-0.5 right-0.5 size-3.5 rounded-full bg-bg text-danger" aria-hidden /> : null}
         </button>
       }>

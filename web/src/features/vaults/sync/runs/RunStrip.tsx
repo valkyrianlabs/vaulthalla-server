@@ -73,7 +73,8 @@ const useOpened = () => {
   }
 }
 
-const Mark = ({ run, now, day, tabbable, onPoint, onOpen }: { run: SyncRun; now: number; day: boolean; tabbable: boolean; onPoint: () => void; onOpen: () => void }) => {
+// `place`: counted from the newest. The marks stand up from there back into the past; one that is new later does so alone.
+const Mark = ({ run, place, now, day, tabbable, onPoint, onOpen }: { run: SyncRun; place: number; now: number; day: boolean; tabbable: boolean; onPoint: () => void; onOpen: () => void }) => {
   const state = runState(run, now)
   const Icon = RUN_ICON[state]
   return (
@@ -90,8 +91,8 @@ const Mark = ({ run, now, day, tabbable, onPoint, onOpen }: { run: SyncRun; now:
         onFocus={onPoint}
         onClick={onOpen}
         className={cn('flex h-14 w-6 flex-col items-center justify-end gap-1 rounded-sm pb-0.5 transition-colors hover:bg-surface-3 focus-visible:bg-surface-3', toneClasses[RUN_TONE[state]].text)}>
-        <span aria-hidden className={cn('w-2 rounded-[2px]', SHAPE[state])} />
-        <Icon aria-hidden className="size-3.5 shrink-0" />
+        <span aria-hidden className={cn('w-2 rounded-[2px]', state !== 'running' && 'origin-bottom animate-stand-up', SHAPE[state])} style={{ animationDelay: `${(place % PAGE) * 9}ms` }} />
+        <Icon key={state} aria-hidden className="size-3.5 shrink-0 animate-mark-in" style={{ animationDelay: `${(place % PAGE) * 9}ms` }} />
       </button>
       {day ? <span className="pointer-events-none absolute bottom-0 left-1 border-l border-line-strong pl-1 text-[11px] leading-4 whitespace-nowrap text-fg-subtle">{DAY.format(run.started_at * 1000)}</span> : null}
     </li>
@@ -150,8 +151,8 @@ const Strip = ({ vault }: { vault: VaultDetail }) => {
           <>
             {/* In reverse, so the newest is in view at once and older ones are added without moving what one looks at. */}
             <ul ref={list} aria-label="Sync runs, the newest first" onKeyDown={onKey} onPointerLeave={() => setPointed(null)} className="-mx-1 flex scroll-edges-x flex-row-reverse justify-start overflow-x-auto px-1 pt-1 scrollbar-thin">
-              {runs.map(run => (
-                <Mark key={run.id} run={run} now={now} day={days.has(run.id)} tabbable={run.id === at.id} onPoint={() => setPointed(run.id)} onOpen={() => open(run.id)} />
+              {runs.map((run, i) => (
+                <Mark key={run.id} run={run} place={i} now={now} day={days.has(run.id)} tabbable={run.id === at.id} onPoint={() => setPointed(run.id)} onOpen={() => open(run.id)} />
               ))}
             </ul>
             <Reading run={at} now={now} />

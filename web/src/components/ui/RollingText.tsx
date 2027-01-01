@@ -2,22 +2,24 @@
 
 import React, { useState } from 'react'
 import { cn } from '@/util/cn'
-import { rollParts } from '@/features/health/overview/roll'
+import { rollParts } from '@/components/ui/roll'
 
 // Text whose figures roll when the server reports another value, once, and are cyan for a moment. The first text just stands
 // there, and so does one that is told again. The digit that leaves is a pseudo-element, so there is only ever one text to read.
-export const RollingText = ({ text, className }: { text: string; className?: string }) => {
-  const [seen, setSeen] = useState<{ text: string; was: string | null; turn: number }>({ text, was: null, turn: 0 })
-  if (seen.text !== text) setSeen({ text, was: seen.text, turn: seen.turn + 1 })
-  const roll = seen.was === null ? null : rollParts(seen.was, text)
+// `quiet`: a figure that changes all the time (progress) rolls without the colour.
+export const RollingText = ({ text, quiet = false, className }: { text: string | number; quiet?: boolean; className?: string }) => {
+  const now = String(text)
+  const [seen, setSeen] = useState<{ text: string; was: string | null; turn: number }>({ text: now, was: null, turn: 0 })
+  if (seen.text !== now) setSeen({ text: now, was: seen.text, turn: seen.turn + 1 })
+  const roll = seen.was === null ? null : rollParts(seen.was, now)
   if (!roll)
     return (
       <span key={seen.turn} className={cn('tabular', seen.turn > 0 && 'animate-fade-in', className)}>
-        {text}
+        {now}
       </span>
     )
   return (
-    <span key={seen.turn} className={cn('animate-changed tabular', className)} data-rolling={roll.up ? 'up' : 'down'}>
+    <span key={seen.turn} className={cn(!quiet && 'animate-changed', 'tabular', className)} data-rolling={roll.up ? 'up' : 'down'}>
       {roll.parts.map((part, i) =>
         part.was === null ?
           part.text

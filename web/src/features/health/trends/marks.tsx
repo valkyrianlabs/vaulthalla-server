@@ -59,6 +59,14 @@ export const MomentMark = ({ moment, x, y }: { moment: Moment; x: number; y: num
     <circle cx={x} cy={y} r={5.5} fill="currentColor" className={cn(TONE(moment), 'stroke-bg')} strokeWidth={2} />
   )
 
+// The marks pop in one after the other, along the time.
+const later = (i: number) => `${Math.min(i * 60, 480)}ms`
+const PoppedMark = ({ x, y, delay, moment }: { x: number; y: number; delay: string; moment: Moment }) => (
+  <g className="animate-mark-in" style={{ animationDelay: delay, transformOrigin: `${x}px ${y}px` }}>
+    <MomentMark moment={moment} x={x} y={y} />
+  </g>
+)
+
 // Failed syncs keep to a lane at the foot of the chart: there can be many, and they aren't about the line. Of those that would
 // lie on each other the newest stays. A click on one opens its run, where this account may; the list below the chart is the way for
 // the keyboard. Configuration changes that would lie on each other are thinned out the same way: one change is often several.
@@ -84,18 +92,18 @@ export const Moments = ({ moments, points, geometry: g, opens }: { moments: Mome
         const on = readingAt(points, m.at)
         const x = g.x(m.at)
         return (
-          <g key={`${m.kind}-${m.at}-${i}`} data-testid="chart-moment" data-kind={m.kind} className="animate-fade-in" style={{ animationDelay: `${Math.min(i * 60, 480)}ms` }}>
+          <g key={`${m.kind}-${m.at}-${i}`} data-testid="chart-moment" data-kind={m.kind} className="animate-fade-in [animation-fill-mode:backwards]" style={{ animationDelay: later(i) }}>
             {m.kind === 'configured' ? <title>{m.title}</title> : null}
             <line x1={x} x2={x} y1={g.pad.t} y2={base} stroke="currentColor" strokeOpacity={0.55} strokeDasharray="2 3" className={TONE(m)} />
-            <MomentMark moment={m} x={x} y={m.kind === 'configured' ? base - 6 : on && m.kind !== 'started' ? g.y(on.v) : base} />
+            <PoppedMark moment={m} x={x} y={m.kind === 'configured' ? base - 6 : on && m.kind !== 'started' ? g.y(on.v) : base} delay={later(i)} />
           </g>
         )
       })}
-      {syncs.map(({ m, x }) => (
+      {syncs.map(({ m, x }, i) => (
         <g key={`sync-${m.run!.id}`} data-testid="chart-moment" data-kind={m.kind} className={cn('animate-fade-in', opens(m.run!) && 'cursor-pointer')} onClick={opens(m.run!) ? () => router.push(runHref(m.run!)) : undefined}>
           <title>{m.title}</title>
           <rect x={x - 10} y={base - 20} width={20} height={22} fill="transparent" />
-          <MomentMark moment={m} x={x} y={base - 9} />
+          <PoppedMark moment={m} x={x} y={base - 9} delay={later(syncs.length - 1 - i)} />
         </g>
       ))}
     </>

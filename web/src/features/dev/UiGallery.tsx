@@ -12,7 +12,7 @@ import { Meter, SegmentBar, StatGrid, StatTile } from '@/components/ui/Stat'
 import { Sparkline } from '@/components/ui/Sparkline'
 import { Notice, StatusLine } from '@/components/ui/Notice'
 import { SaveButton } from '@/components/ui/SaveButton'
-import { Changing } from '@/components/ui/Changing'
+import { RollingText } from '@/components/ui/RollingText'
 import { StatusChip } from '@/components/ui/StatusChip'
 import { HEALTH_STATES } from '@/components/ui/healthState'
 import { DataTable } from '@/components/ui/DataTable'
@@ -56,7 +56,7 @@ const SaveTrial = () => {
     <div className="flex items-center gap-3 text-sm">
       <Button onClick={() => setNow(now + 1)}>Add one</Button>
       <span className="tabular">
-        <Changing>{now}</Changing>
+        <RollingText text={now} />
       </span>
       <SaveButton variant="primary" dirty={now !== stored} loading={saving} onClick={save}>
         Save changes

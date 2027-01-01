@@ -8,6 +8,7 @@ import dynamic from 'next/dynamic'
 import type { UseQueryResult } from '@tanstack/react-query'
 import { cn } from '@/util/cn'
 import { Badge } from '@/components/ui/Badge'
+import { Fold } from '@/components/ui/Fold'
 import { Sparkline } from '@/components/ui/Sparkline'
 import { ErrorState, Skeleton } from '@/components/ui/State'
 import { StatusChip } from '@/components/ui/StatusChip'
@@ -21,7 +22,7 @@ import { statusMark } from '@/features/health/model'
 import { Attention } from '@/features/health/overview/Attention'
 import { trendLabel } from '@/features/health/overview/CheckRows'
 import { Why } from '@/features/health/overview/Why'
-import { RollingText } from '@/features/health/overview/RollingText'
+import { RollingText } from '@/components/ui/RollingText'
 import { figureNow, onPage, pageAt, type FigureDef } from '@/features/health/pages'
 import { obj, type Raw } from '@/features/health/read'
 import { useHealth } from '@/features/health/state'
@@ -55,7 +56,7 @@ const Tile = ({ label, value, hint, window, onOpen, children }: { label: string;
 )
 
 const Figure = ({ def }: { def: FigureDef }) => {
-  const { overview, trends, trendsPending, explore } = useHealth()
+  const { live, overview, trends, trendsPending, explore } = useHealth()
   const found = trends?.series.get(def.series)
   const trend = found && found.points.length > 1 ? found : undefined
   const last = trend?.points[trend.points.length - 1]
@@ -84,6 +85,7 @@ const Figure = ({ def }: { def: FigureDef }) => {
           width={260}
           height={40}
           stretch
+          live={live}
           className="h-10 w-full"
         />
       ) : trendsPending ? (
@@ -165,7 +167,9 @@ export const Disclosure = ({ id, title, summary, open: wanted = false, children 
           </span>
         </button>
       </h3>
-      <div id={own}>{open ? <div className="animate-fade-in px-2 pt-1 pb-6 sm:px-3 sm:pl-[2.375rem]">{children}</div> : null}</div>
+      <Fold id={own} open={open} className="px-2 pt-1 pb-6 sm:px-3 sm:pl-[2.375rem]">
+        {children}
+      </Fold>
     </section>
   )
 }

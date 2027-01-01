@@ -8,6 +8,8 @@ import type { Payload } from '@/lib/ws/client'
 import { invalidate } from '@/lib/query'
 import { Button } from '@/components/ui/Button'
 import { InlineError } from '@/components/ui/State'
+import { Leaves } from '@/components/ui/Leaves'
+import { RollingText } from '@/components/ui/RollingText'
 import { notify } from '@/components/ui/Toast'
 import { patchOf, RESTART_COMMAND, type Change } from '@/features/settings/changes'
 import { useDraft } from '@/features/settings/draft'
@@ -48,10 +50,10 @@ export const SaveBar = ({ settings, changes, here }: { settings: JsonObject; cha
   return (
     <div
       data-testid="settings-save-bar"
-      className="glass-strong rounded-panel animate-fade-in sticky bottom-3 z-30 order-last mt-5 flex flex-wrap items-center gap-3 px-4 py-3">
+      className="glass-strong rounded-panel animate-arrive data-leaving:animate-shrink-out sticky bottom-3 z-30 order-last mt-5 flex flex-wrap items-center gap-3 px-4 py-3">
       <div className="min-w-0 flex-1 basis-52 text-sm">
         <span className="text-fg font-medium">
-          {changes.length} unsaved change{changes.length === 1 ? '' : 's'}
+          <RollingText text={changes.length} /> unsaved change{changes.length === 1 ? '' : 's'}
         </span>
         {restarts ?
           <span className="text-fg-subtle">
@@ -111,6 +113,7 @@ export const SaveBar = ({ settings, changes, here }: { settings: JsonObject; cha
           onClose={() => setReviewing(false)}
         />
       : null}
+      <Leaves here />
     </div>
   )
 }
