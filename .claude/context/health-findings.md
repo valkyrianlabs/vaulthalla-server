@@ -21,7 +21,7 @@ vaulthalla/desktop#75; server issues #482, #483).
   time. `HealthNotifier::onStop` pauses it, or every upgrade would record stopped services. Tests: `HealthHistory.*`, `HealthHistoryDb.*`.
 - **Events** (`ops::health::events`, ws `health.events.list`, `vh health events`): `server_start` (one row per process start,
   written by the notifier's loop), findings' transitions, failed `sync_event`s, and audit events of the actions listed in
-  `ops::audit::configChanges`. A new setting with its own audit action belongs into that list.
+  `ops::audit::configChanges`, which records no `audit.view`: the pages ask by themselves. A new setting with its own audit action belongs into that list.
   Every change of a setting is recorded in `ops::config`'s one commit and worded by `changesInWords` (architecture.md, "Saving settings");
   never log a section as JSON. A vault's settings: `ops::vault_settings` (same place).
 - **Vaults by name:** each `add*Finding` of the storage card takes `VaultNames` (`db::query::vault::Vault::names`) for its message and
@@ -40,8 +40,10 @@ vaulthalla/desktop#75; server issues #482, #483).
   reads when there is no value; a delta belongs to the rollup that holds its window's last second); `min`/`avg`/`max` on
   trend points from `stats_metric_rollup`. Tests: `HealthDrilldownDb.*`.
 - **Sync runs** (`sync_event`): one still open when the server starts is closed as `cancelled` with `Event::kServerStopped` as its
-  stall_reason (`Event::closeInterrupted`, from `main`'s `initDeps`, never on a service restart); a cancelled run is no error and no
-  stall. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
+  stall_reason (`Event::closeInterrupted`, from `main`, at the start and once more when the pools have stopped; never on a service restart).
+  A pass somebody stops ends as `cancelled` itself, with the reason (`sync::StopReason`, `Local::settleStop`): `interrupt(reason)` from the
+  controller, or the access gate's hold on its bucket. What a run did so far is on its row with each heartbeat (every 10 s at most). A
+  cancelled run is no error, no stall and no reason to back off. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
   failed. What a run did is counted however it ended (`Event::countWhatWasDone`); what it put off (`ScopedOp::not_done`) isn't, though
   it counts as failed while the run goes on, as nothing may take the plan for done. `trigger`: `manual` a person, `webhook` only a
   bucket's notifications, `schedule` everything else. `error_message` is for people (`Event::readableError`): the raw text is in the

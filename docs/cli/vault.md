@@ -315,6 +315,7 @@ Lists pending, purging and purged vaults whose key is still kept.
 ::docs-table[vh vault update]{kind="options" from="cli:vault update" complete}
 | Option | Aliases | Type | Default | Group | Summary | fact |
 | --- | --- | --- | --- | --- | --- | --- |
+| `--name` |  | `name` |  |  | New name of the vault. Its slug, its folder under the mount and its ID stay as they are. |  |
 | `--description` | `--desc, -d` | `description` |  |  | Description of the vault. |  |
 | `--quota` | `-q` | `size\|unlimited` |  |  | Storage quota (e.g. 10GB, 500MB). Use 'unlimited' to remove quota. |  |
 | `--interval` | `--sync-interval` | `interval` |  |  | Sync interval in seconds (default 5m). |  |
@@ -873,10 +874,11 @@ vh vault sync reconcile <vault> --allow-list-scan
 Needs what the vault's sync health in the console needs: owning the vault, or the admin vault permissions View and ViewStats on it.
 Runs are kept for 30 days (`sync.event_audit_retention_days`). A busy server keeps fewer of those that succeeded: the newest
 `sync.event_audit_max_entries` of all vaults ([Configuration](/reference/configuration)); of its other runs a vault keeps its newest
-that many. A run that the server's stop cut short is
-closed as `cancelled` at the next start and says so; it ends at its last sign of life, and how long it took is a dash, as nobody
-saw it end. The bucket is the one the run worked with, also when the vault has another one since or none; a dash where that wasn't
-recorded.
+that many. A run that somebody stopped is `cancelled` and not a failure: its bucket was paused or removed, sync was turned off, the
+vault's settings changed, or the server was stopped. It says which, and the next run does the rest. A run that the server couldn't end
+itself, after a crash for example, is closed as `cancelled` at the next start; it ends at its last sign of life, and how long it took is a
+dash, as nobody saw it end. Either way it keeps what it had moved, after a crash up to some ten seconds before. The bucket is the one the
+run worked with, also when the vault has another one since or none; a dash where that wasn't recorded.
 
 ::docs-table[vh vault sync runs]{kind="options" from="cli:vault sync runs" complete}
 | Option | Aliases | Type | Default | Summary |

@@ -48,6 +48,13 @@ struct State {
 // reads, for the files that are fetched from it first. In memory only: vault_remote has the state, and an engine that is
 // built takes it from there.
 void follow(vault::model::RemoteRef remote, vault::model::RemoteState state);
+// Why its state keeps requests back, and since when; none while it is in use. Of follow() and close() only.
+enum class Cause : uint8_t { Paused, Removing, Removed };
+struct HeldBack {
+    Cause cause{};
+    std::time_t since{};
+};
+[[nodiscard]] std::optional<HeldBack> heldBack(vault::model::RemoteRef remote) noexcept;
 // The bucket holds a newer state of the vault than this server remembers (storage/BucketAhead.hpp): it is only read until
 // release(). Beside what is set for it and what its state allows; in memory only.
 void hold(vault::model::RemoteRef remote);

@@ -9,6 +9,7 @@
 #include "auth/stepup/StepUp.hpp"
 #include "config/Registry.hpp"
 #include "crypto/secrets/Manager.hpp"
+#include "db/query/audit/Trail.hpp"
 #include "db/query/health/FindingEvent.hpp"
 #include "db/query/health/FindingState.hpp"
 #include "db/query/sync/Event.hpp"
@@ -255,6 +256,23 @@ TEST_F(HealthHistoryDb, TheTimelineMergesEverySourceNewestFirst) {
     EXPECT_THROW((void)protocols::ws::handler::Health::eventsList(json{{"limit", "x"}}, session), ops::Invalid);
 }
 
+// The Health pages ask by themselves while they are open. Somebody's look at the trail is recorded as before.
+TEST_F(HealthHistoryDb, LookingAtHealthLeavesNoEventInTheTrail) {
+    const auto views = [] {
+        EXPECT_TRUE(vh::audit::Trail::instance()->flushNow());
+        return db::query::audit::Trail::list({.action_prefix = std::string("audit.view")}, 100).size();
+    };
+    const auto before = views();
+    const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+    (void)ops::health::silence(superUser, {.cls = "system.retention.warning"});
+    ASSERT_TRUE(vh::audit::Trail::instance()->flushNow());
+    const auto timeline = ops::health::events(superUser, {.since = now - 5});
+    EXPECT_TRUE(std::ranges::any_of(timeline.at("events"), [](const auto& e) { return e.at("kind") == "config_changed"; }));
+    EXPECT_EQ(views(), before);
+    (void)ops::audit::list(superUser, {}, 5);
+    EXPECT_EQ(views(), before + 1);
+}
+
 TEST_F(HealthHistoryDb, AChangedSettingIsToldInWords) {
     const auto now = static_cast<std::uint64_t>(std::time(nullptr));
     const auto was = config::Registry::get();
@@ -372,7 +390,7 @@ TEST_F(HealthHistoryDb, AnEmailCredentialIsNamedWithoutItsValue) {
         return superUser->name() + " changed the email settings: " + what + " (no security recipient is notified now)";
     };
     EXPECT_EQ(told, (std::vector<std::string>{
-                        line("email.resend.api_key (set, its value is not told)"), line("email.resend.api_key (changed, its value is not told)"),
+                        line("email.resend.api_key (set, its value is not told)"), line("email.resend.api_key (its value is not told)"),
                         line("email.ses.access_key_id (set, its value is not told), email.ses.secret_access_key (set, its value is not told)")}));
     for (const auto& r : ops::audit::list(superUser, {}, 100).events)
         for (const auto* value : {"re_first", "re_second", "AKIAFIRST", "sesfirst"})

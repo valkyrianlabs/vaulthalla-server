@@ -1,0 +1,6 @@
+- Fix: a sync run somebody stopped (bucket paused or removed, sync off, server stopping) ends as cancelled with the reason, not as a failure
+- Fix: sync runs store what they have moved with their heartbeat and keep it through a restart or crash (migration 228)
+- Fix: the health pages no longer record views of the audit trail
+- Fix: audit events tell weeks in days and escape quotes inside texts
+- Fix: vh user info and vh user set show a user's direct vault roles instead of the global policies again
+- Add: vh vault set --name

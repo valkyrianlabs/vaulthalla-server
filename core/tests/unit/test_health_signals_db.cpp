@@ -352,6 +352,17 @@ TEST_F(SyncFindingsDbTest, AVaultWhoseRunsKeepStallingIsToldWithTheReason) {
     EXPECT_FALSE(raised("system.storage.sync_stalling"));
 }
 
+// Whoever stopped them: nothing is wrong with the vault.
+TEST_F(SyncFindingsDbTest, CancelledRunsAreNoFinding) {
+    const auto only = bucket();
+    began(900, "success", only);
+    for (int i = 5; i > 0; --i) began(i * 60, "cancelled", only, {}, "The bucket was paused.");
+    EXPECT_FALSE(raised("system.storage.sync_failing"));
+    EXPECT_FALSE(raised("system.storage.sync_stalling"));
+    EXPECT_EQ(health()->errorCount24h, 0u);
+    EXPECT_EQ(overall(), "healthy");
+}
+
 TEST_F(SyncFindingsDbTest, AStoppedBucketIsToldByItsVaultsName) {
     sql("UPDATE vault_remote SET stopped_at = CURRENT_TIMESTAMP WHERE id = $1", pqxx::params{bucket()});
     const auto stopped = raised("system.storage.bucket_stopped");

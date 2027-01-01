@@ -51,6 +51,8 @@ const open = async (page: Page, { capable = true, vault = VAULT as object, runs 
         return { data: { vault } }
       case 'stats.vault.sync':
         return { data: { stats: { vault_id: ID, overall_status: 'healthy', current_state: 'success', sync_interval_seconds: 3600, last_success_at: NOW - HOUR, error_count_24h: 1, ...stats } } }
+      case 'stats.vault.operations':
+        return { data: { stats: { vault_id: ID, scope: 'vault', overall_status: 'healthy', pending_operations: 0, in_progress_operations: 0, stalled_operations: 0, failed_operations_24h: 0 } } }
       case 'stats.vault.sync.runs': {
         if (denied) return { error: 'Not yours', code: 'denied' }
         const older = runs.filter(r => r.id < Number(p.before_id ?? Infinity))
@@ -185,6 +187,12 @@ test('the vault’s overview says what is wrong now, not what is over', async ({
   await page.goto(`/vaults/${ID}`)
   await expect(sync).toContainText('2 runs failed in 24 hours, the last one succeeded.')
   await expect(sync).not.toContainText(/the bucket this vault knew|It broke last week/)
+  // Runs that failed are one thing, files that failed in a run another: "Failed 24h 0" stood beside "Errors 24h 3".
+  await expect(sync.locator('dl').first().locator('dt')).toHaveText(['State', 'Last success', 'Interval', 'Failed runs', 'Failed files', 'Conflicts'])
+  const queue = page.locator('.panel', { has: page.getByRole('heading', { name: 'Operation queue' }) })
+  await expect(queue.locator('dt').nth(3)).toHaveText('Failed operations')
+  for (const label of await page.locator('.panel dt', { hasText: /^Failed / }).all())
+    expect(await label.evaluate(el => el.scrollWidth - el.clientWidth), (await label.textContent()) ?? '').toBeLessThanOrEqual(0)
 })
 
 test('a local vault has runs, too; one without any says so', async ({ page }) => {

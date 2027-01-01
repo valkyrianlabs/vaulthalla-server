@@ -31,6 +31,9 @@ public:
 
     void interruptTask(unsigned int vaultId);
 
+    // The server stops: every pass ends now, each as cancelled with what it did, and none starts any more. Doesn't wait for them.
+    void stopPasses();
+
     // What an early-sync request actually did, so callers can report it truthfully.
     enum class RunNowResult {
         Started,      // the vault's regular task was made immediately due
@@ -138,6 +141,10 @@ private:
     std::condition_variable scheduleCv_;
     // One task per remote of a cloud vault; id 0 for a local vault's.
     std::map<vault::model::RemoteRef, Scheduled> tasks_;
+    // Every task handed to the pool that may still run, those the schedule no longer knows too (an engine was replaced under them).
+    std::vector<std::weak_ptr<Local>> dispatched_;
+    bool closing_{};   // stopPasses()
+    bool dispatch(const std::shared_ptr<Local>& task);
     // The vault's entries of tasks_. Caller holds scheduleMutex_.
     [[nodiscard]] std::vector<Scheduled*> tasksOf(unsigned int vaultId);
     RunNowResult runNow(unsigned int vaultId, std::optional<unsigned int> remoteId, uint8_t trigger);

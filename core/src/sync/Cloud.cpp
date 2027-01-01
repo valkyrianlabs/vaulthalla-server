@@ -11,6 +11,7 @@
 #include "storage/CloudEngine.hpp"
 #include "storage/ScopedS3RequestBudget.hpp"
 #include "storage/s3/ETagProof.hpp"
+#include "storage/s3/curl/Http.hpp"
 #include "storage/s3/pricing/PriceBudget.hpp"
 #include "storage/s3/pricing/PriceEstimate.hpp"
 #include "sync/tasks/Download.hpp"
@@ -201,14 +202,13 @@ void Cloud::operator()() {
         Finish& operator=(const Finish&) = delete;
         ~Finish() {
             pass.finishRun();
-            pass.showEnd(pass.stopped_);
+            pass.showEnd();
             pass.reportScopedFinish();
         }
     } const finish(*this);
 
     const vh::storage::Remote* bucket = nullptr;
     live = {};
-    stopped_ = false;
     try {
         startTask();
         live = progress::registry()->begin({.remote = remoteRef(), .run_uuid = event->run_uuid,
@@ -297,6 +297,9 @@ void Cloud::operator()() {
         event->stall_reason = e.what();
         event->error_code.clear();
         event->error_message.clear();
+    } catch (const SyncCancelled& e) {
+        if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
+        event->cancel(e.what(), std::time(nullptr));
     } catch (const std::exception& e) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         log::Registry::sync()->error("[CloudSync] Sync pass for vault {} stopped by an exception: {}", vaultId(), e.what());
@@ -307,16 +310,10 @@ void Cloud::operator()() {
         handleError("[CloudSync] unknown error");
     }
 
-    // Paused while it ran: what was left is refused (Remote::requireWrite) and waits, which is no failure.
-    const bool paused = !scope && bucket && !bucket->syncs();
-    stopped_ = paused;
-    if (paused && (event->num_failed_ops > 0 || event->status == Event::Status::ERROR)) {
-        event->status = Event::Status::STALLED;
-        event->stall_reason = bucket->state() == vh::vault::model::RemoteState::Removing
-                                  ? "stopped: the remote is being removed" : "stopped: the remote was paused";
-        event->error_code.clear();
-        event->error_message.clear();
-    }
+    // Paused while it ran, by another engine of the vault too: what was left is refused (Remote::requireWrite) and waits, which
+    // is no failure (settleStop).
+    const bool paused = stopped().has_value();
+    settleStop();
 
     // A full LIST rebuilt the index but the pass stopped before publishing it (failed operations, an error or a stall
     // after initBins): publish it now, as the post-LIST publish did. No-op otherwise.
@@ -546,6 +543,7 @@ void Cloud::sync() {
                 ? std::make_optional(budgetPriceEstimate.estimated_cost)
                 : std::optional<std::string>{});
     } catch (...) {
+        beat(seconds(0));   // first what it did, for the run's record: the requests below may take longer than a stopping server has
         // What completed before the stop is recorded; a failure to record (the budget may refuse the manifest PUT
         // too) is logged and never hides why the pass stopped. Index rows written before it stay.
         try {
@@ -1069,6 +1067,7 @@ void Cloud::relay(const std::shared_ptr<File>& file) {
     const auto task = std::make_shared<tasks::Relay>(cloud, remote(), file, dir, op(Throughput::Metric::UPLOAD),
                                                      std::move(shownFile));
     futures.push_back(task->getFuture().value());
+    const vh::storage::s3::curl::http::ScopedCancellation cancellation(stop_->requested());
     (*task)();
 }
 
@@ -1127,7 +1126,11 @@ void Cloud::showPlan(const std::vector<Action>& plan) {
     }
     for (const auto& a : plan) removals += a.type == ActionType::DeleteLocal || a.type == ActionType::DeleteRemote;
     const auto& pool = concurrency::ThreadPoolManager::instance().syncPool();
+    event->files_planned = files.size();
+    event->bytes_planned = 0;
+    for (const auto& f : files) event->bytes_planned += f.bytes;
     live.plan(std::move(files), removals, pool ? pool->workerCount() : 1);
+    if (event->files_planned) beat(seconds(0));   // a stop a moment later knows what there was to do
 }
 
 vh::sync::progress::Pass::Transfer Cloud::shown(const File& file) const {
@@ -1135,11 +1138,12 @@ vh::sync::progress::Pass::Transfer Cloud::shown(const File& file) const {
     return it == shownFiles_.end() ? progress::Pass::Transfer{} : live.transfer(it->second);
 }
 
-void Cloud::showEnd(const bool stopped) const {
+void Cloud::showEnd() const {
     if (!event) return;
     parity::expire(remoteRef());
     live.finish(std::string(Event::toString(event->status)),
-                    !event->stall_reason.empty() ? event->stall_reason : event->error_message, stopped);
+                    !event->stall_reason.empty() ? event->stall_reason : event->error_message,
+                event->status == Event::Status::CANCELLED);
 }
 
 namespace {
@@ -1147,8 +1151,13 @@ std::optional<milliseconds>& firstRecordingForTesting() {
     static std::optional<milliseconds> after;
     return after;
 }
+milliseconds& beatInterval() {
+    static milliseconds after = Cloud::kBeat;
+    return after;
+}
 }
 
+void Cloud::setBeatForTesting(const std::optional<milliseconds> after) { beatInterval() = after.value_or(kBeat); }
 void Cloud::setFirstRecordingForTesting(const std::optional<milliseconds> after) { firstRecordingForTesting() = after; }
 
 void Cloud::beginRecording(const std::vector<Action>& plan, const S3CostEstimate& planned) {
@@ -1206,11 +1215,18 @@ void Cloud::recordFinished() {
 void Cloud::whileWaiting() {
     recordFinished();
     const auto moved = live.lastMove();
-    const auto now = progress::Clock::now();
-    if (!event || !moved || now - *moved > minutes(1)) return;
+    if (moved && progress::Clock::now() - *moved <= minutes(1)) beat(beatInterval());
+}
+
+void Cloud::betweenOperations() {
+    recordFinished();
+    beat(beatInterval());
+}
+
+void Cloud::beat(const milliseconds after) {
     // Tries, not successes, are spaced out: a relay calls this from inside its transfer, which a database that doesn't
     // answer must not hold up at every report.
-    if (lastBeat_ && now - *lastBeat_ < seconds(30)) return;
+    if (!event || (lastBeat_ && progress::Clock::now() - *lastBeat_ < after)) return;
     try {
         event->heartbeat(0);
     } catch (const std::exception& e) {

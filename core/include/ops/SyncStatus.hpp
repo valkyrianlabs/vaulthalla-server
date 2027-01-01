@@ -144,6 +144,10 @@ private:
     std::map<Plan, Seen> seen_;
 };
 
+// At the start, before anything syncs: a bucket's newest run that was cancelled, as the last pass of it, so that who watched it when the
+// server stopped is told how far it got.
+void restoreCutShort();
+
 // The cloud vaults the person may follow, by id.
 [[nodiscard]] std::vector<uint32_t> followable(const Actor& actor);
 

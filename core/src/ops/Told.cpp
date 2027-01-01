@@ -14,7 +14,7 @@
 namespace vh::ops::told {
 
 std::string secretInWords(const bool wasSet, const bool isSet) {
-    return isSet ? std::string(wasSet ? "(changed" : "(set") + ", its value is not told)" : "(cleared)";
+    return !isSet ? "(cleared)" : wasSet ? "(its value is not told)" : "(set, its value is not told)";
 }
 
 std::string addChannel(nlohmann::json& details) {

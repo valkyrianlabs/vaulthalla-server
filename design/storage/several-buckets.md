@@ -303,8 +303,8 @@ A **paused** remote gets no request at all, not even a HEAD. The access gate enf
 (`remote_access::follow`; every metered request passes the gate), so it holds for whatever asks the bucket. What was
 set as its access stays as it was. The rule for everything else is that nothing is lost and nothing is hidden:
 
-- Its uploads and deletes wait. A pass that is running stops sending and ends as stalled, "the remote was paused", and
-  its manifest is not published. A large file on its way stops at its next part and is sent again from the start later;
+- Its uploads and deletes wait. A pass that is running stops sending and ends as cancelled, "The bucket was paused.", with
+  what it had done, and its manifest is not published. A large file on its way stops at its next part and is sent again from the start later;
   the one request that still goes out takes back the parts already sent, which the provider would bill. The other
   remotes' passes go on; pausing does not swap the engine under them.
 - Emptying the trash, by its time or by hand, ends the files at once here and in the other buckets; the paused bucket

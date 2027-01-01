@@ -116,6 +116,10 @@ struct Event : public std::enable_shared_from_this<Event> {
     std::optional<std::string> s3_budget_free_tier_policy;
     std::optional<bool> s3_budget_free_tiers_applied;
 
+    // What the pass moves, by its plan (sync::Cloud::showPlan): files and bytes, up and down. Stored with each heartbeat.
+    std::uint64_t files_planned{0};
+    std::uint64_t bytes_planned{0};
+
     // Divergence / watermarks
     bool divergence_detected{false};
     std::string local_state_hash;   // optional
@@ -174,6 +178,19 @@ struct Event : public std::enable_shared_from_this<Event> {
     // The run is over, however: what it did is counted, and what it put off isn't (ScopedOp::not_done). While it runs, those count
     // as failed, as nothing may take the plan for done.
     void countWhatWasDone();
+    // What the operations that are through did, while others still run: what a heartbeat stores. Called by the pass's own thread,
+    // which alone adds operations. Nothing of the event changes: computeDashboardStats() counts them all at the end.
+    struct SoFar {
+        struct Metric {
+            std::string name;
+            std::uint64_t ops{}, failed{}, bytes{}, duration_ms{};
+        };
+        std::vector<Metric> metrics{};   // with an operation that ended
+        std::uint64_t ops{}, failed{}, bytes_up{}, bytes_down{};
+    };
+    [[nodiscard]] SoFar soFar() const;
+    // Somebody stopped the run: what had not succeeded by `since` was left, and failed at nothing.
+    void cancel(const std::string& reason, std::time_t since);
     void applyS3RequestMetrics(const vh::storage::s3::S3RequestMetrics& metrics);
     void applyS3CostEstimate(const S3CostEstimate& estimate);
     void applyS3PriceEstimate(const vh::storage::s3::pricing::PriceEstimateReport& estimate);

@@ -304,12 +304,18 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     );
 
     // ---------------------------------------
-    // TOUCH HEARTBEAT
+    // TOUCH HEARTBEAT, with what the run did so far: one the server's stop cuts short keeps it
     // ---------------------------------------
     conn_->prepare("sync_event.touch_heartbeat",
                    R"SQL(
             UPDATE sync_event
-            SET heartbeat_at = COALESCE($3, CURRENT_TIMESTAMP)
+            SET heartbeat_at   = COALESCE($3, CURRENT_TIMESTAMP),
+                num_ops_total  = $4::bigint,
+                num_failed_ops = $5::bigint,
+                bytes_up       = $6::bigint,
+                bytes_down     = $7::bigint,
+                files_planned  = $8::bigint,
+                bytes_planned  = $9::bigint
             WHERE vault_id = $1
               AND run_uuid = $2
             RETURNING id;

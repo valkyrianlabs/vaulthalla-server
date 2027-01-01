@@ -162,7 +162,7 @@ const SyncStatus = () => {
             value={realTimestamp(sync.data.last_success_at) ? formatRelative(sync.data.last_success_at) : null}
             hint={realTimestamp(sync.data.last_success_at) ? formatDateTime(sync.data.last_success_at) : undefined}
           />
-          <Metric label="Errors 24h" value={sync.data.error_count_24h != null ? formatInt(sync.data.error_count_24h) : null} />
+          <Metric label="Failed runs" value={sync.data.error_count_24h != null ? formatInt(sync.data.error_count_24h) : null} hint="24 h" />
         </MetricGrid>
       )}
       {sync.data ? <StatusReasons stats={sync.data} /> : null}

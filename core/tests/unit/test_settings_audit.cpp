@@ -196,7 +196,7 @@ TEST(SettingsAudit, AnUntoldSettingIsNamedWithoutItsValue) {
     EXPECT_EQ(told.front().text, "email.reply_to (set, its value is not told)");
     auto again = now;
     again.email.reply_to = "second@example.com";
-    EXPECT_EQ(ops_config::changesInWords(now, again).front().text, "email.reply_to (changed, its value is not told)");
+    EXPECT_EQ(ops_config::changesInWords(now, again).front().text, "email.reply_to (its value is not told)");
     EXPECT_EQ(ops_config::changesInWords(again, was).front().text, "email.reply_to (cleared)");
 }
 

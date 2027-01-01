@@ -295,6 +295,41 @@ void Event::countWhatWasDone() {
     computeDashboardStats();
 }
 
+Event::SoFar Event::soFar() const {
+    SoFar out;
+    for (const auto& t : throughputs) {
+        if (!t) continue;
+        SoFar::Metric m{.name = t->metricToString()};
+        for (const auto& op : t->scoped_ops) {
+            if (!op || !op->ended.load(std::memory_order_acquire) || op->not_done) continue;
+            ++m.ops;
+            if (op->success) {
+                m.bytes += op->size_bytes;
+                m.duration_ms += op->duration_ms();
+            } else ++m.failed;
+        }
+        if (!m.ops) continue;
+        out.ops += m.ops;
+        out.failed += m.failed;
+        if (t->metric_type == Throughput::UPLOAD) out.bytes_up += m.bytes;
+        if (t->metric_type == Throughput::DOWNLOAD) out.bytes_down += m.bytes;
+        out.metrics.push_back(std::move(m));
+    }
+    return out;
+}
+
+void Event::cancel(const std::string& reason, const std::time_t since) {
+    status = Status::CANCELLED;
+    stall_reason = reason;
+    error_code.clear();
+    error_message.clear();
+    for (const auto& t : throughputs) {
+        if (!t) continue;
+        for (const auto& op : t->scoped_ops)
+            if (op && !op->success && (!op->ended.load(std::memory_order_acquire) || op->timestamp_end >= since)) op->not_done = true;
+    }
+}
+
 void Event::applyS3RequestMetrics(const vh::storage::s3::S3RequestMetrics& metrics) {
     s3_list_requests = metrics.list_requests;
     s3_head_requests = metrics.head_requests;

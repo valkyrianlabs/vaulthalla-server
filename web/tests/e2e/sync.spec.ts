@@ -316,6 +316,28 @@ test('a round that got everything through says so for a moment, then its card cl
   await expect(page.getByTestId('sync-progress')).toHaveCount(0)
 })
 
+test('a round the server’s restart cut short says how far it came, once, when the server is back', async ({ page }) => {
+  const world: World = { progress: progressOf({ running: ROUND, next: AFTER }) }
+  const { stop } = await script(page, world)
+  await page.goto(`/vaults/${ID}/sync`)
+  const round = page.getByTestId('sync-progress')
+  await expect(round).toContainText('65%')
+  stop()
+  // As the server puts it back from the run's record: no files by name.
+  world.progress = progressOf({
+    running: null,
+    last: { ...ROUND, phase: null, status: 'cancelled', reason: 'The server was stopped.', active: [], failed: NONE, failures: [], ended_at: NOW },
+    next: DUE,
+  })
+  world.down = false
+  await expect(round).toContainText('Cancelled', { timeout: 20_000 })
+  await expect(round).toContainText('96 of 128 files')
+  await expect(round).toHaveCount(0)
+  await page.reload()
+  await expect(page.getByTestId('sync-copies')).toContainText('808 of 840 files')
+  await expect(round).toHaveCount(0)
+})
+
 test('a round that was cancelled says so, and its card closes as smoothly as it came', async ({ page }) => {
   const { push } = await script(page, { progress: progressOf({ running: ROUND, next: AFTER }) })
   await page.setViewportSize({ width: 1440, height: 1000 })

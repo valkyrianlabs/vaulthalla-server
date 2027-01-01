@@ -7,6 +7,7 @@
 #include "../helpers/vault_buckets.hpp"
 
 #include "Contract.hpp"
+#include "config/Config.hpp"
 #include "crypto/secrets/Manager.hpp"
 #include "db/query/vault/Settings.hpp"
 #include "ops/Audit.hpp"
@@ -196,6 +197,26 @@ TEST_F(VaultSettingsAudit, AColumnNobodyNamedIsToldWithoutItsValue) {
     now["s3"]["access_token"] = "hunter2";
     EXPECT_EQ(settings::changes(was, now).text, "access_token (set, its value is not told)");
     EXPECT_EQ(settings::changes(now, was).text, "access_token (cleared)");
+    was["s3"]["access_token"] = "hunter1";
+    EXPECT_EQ(settings::changes(was, now).text, "access_token (its value is not told)") << "the event begins with 'changed'";
+}
+
+TEST_F(VaultSettingsAudit, FromAndToCanBeToldApartWhateverIsInThem) {
+    const auto f = fixture();
+    auto was = Stored::all(f.vault), now = was;
+    was["vault"]["description"] = "a' to 'b";
+    now["vault"]["description"] = R"(Bob's C:\)";
+    EXPECT_EQ(settings::changes(was, now).text, R"(description from 'a\' to \'b' to 'Bob\'s C:\\')");
+}
+
+// As the person wrote it, or in days: never "1w" for 7d.
+TEST_F(VaultSettingsAudit, AWeekIsToldInDays) {
+    const auto f = fixture();
+    toldOnce(f, "trash.keep from the server's to 7d", "trash.keep",
+             [&] { (void)ops::trash::setKeep(superUser, f.vault, 7 * 86400, true); }, "trash.keep.set");
+    toldOnce(f, "trash.keep from 7d to 14d", "trash.keep",
+             [&] { (void)ops::trash::setKeep(superUser, f.vault, 14 * 86400, true); }, "trash.keep.set");
+    EXPECT_EQ(config::keepTimeToString(std::chrono::days(7)), "7d") << "the server's own, in its event and in `vh trash`";
 }
 
 TEST_F(VaultSettingsAudit, SomebodysWordsStayOnOneLineAndShort) {
@@ -351,6 +372,8 @@ TEST_F(VaultSettingsAudit, TheCommandLineLeavesTheSameEvents) {
     EXPECT_TRUE(last.message.ends_with("sync.interval from 47m to 48m")) << last.message;
     EXPECT_EQ(json::parse(last.details).at("channel"), "host");
     EXPECT_EQ(json::parse(last.details).at("effect"), "now");
+    toldOnce(f, "name from '" + f.name + "' to '" + f.name + "-vh'", "name",
+             [&] { line("vault set " + f.id() + " --name " + f.name + "-vh"); });
 }
 
 TEST_F(VaultSettingsAudit, TrashRecoveryIdentityAndRemoteSettingsAreToldTheSameWay) {
@@ -466,7 +489,7 @@ TEST_F(VaultSettingsAudit, ASecretThatIsSetIsNamedAndNeverItsValue) {
     const auto& me = superUser->name();
     EXPECT_EQ(told, (std::vector<std::string>{"success: " + me + " changed jwt-secret (set, its value is not told)",
                                               "denied: vsa_nobody could not change jwt-secret: not allowed",
-                                              "success: " + me + " changed jwt-secret (changed, its value is not told)",
+                                              "success: " + me + " changed jwt-secret (its value is not told)",
                                               "failure: " + me + " could not change db-password: it isn't changed this way",
                                               "failure: " + me + " could not change jwt-secret: a value isn't valid"}));
     std::size_t shown = 0;

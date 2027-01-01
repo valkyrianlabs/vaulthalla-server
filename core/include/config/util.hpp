@@ -34,10 +34,9 @@ inline std::chrono::seconds parseDuration(const std::string& str) {
     }
 }
 
-// The largest unit that states the duration exactly ("5m", "90d", "45s").
+// The largest unit that states the duration exactly ("5m", "90d", "45s"). Never weeks: who wrote "7d" reads "7d".
 inline std::string durationToString(const std::chrono::seconds d) {
     const auto s = d.count();
-    if (s != 0 && s % (7 * 86400) == 0) return std::to_string(s / (7 * 86400)) + "w";
     if (s != 0 && s % 86400 == 0) return std::to_string(s / 86400) + "d";
     if (s != 0 && s % 3600 == 0) return std::to_string(s / 3600) + "h";
     if (s != 0 && s % 60 == 0) return std::to_string(s / 60) + "m";

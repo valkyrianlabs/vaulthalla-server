@@ -75,8 +75,8 @@ export const VaultOverview = () => {
               <Metric label="State" value={away ? 'Unknown' : s.current_state ? titleCase(s.current_state) : null} />
               <Metric label="Last success" relative value={ago(s.last_success_at)} hint={realTimestamp(s.last_success_at) ? formatDateTime(s.last_success_at) : undefined} />
               <Metric label="Interval" value={typeof s.sync_interval_seconds === 'number' ? formatDuration(s.sync_interval_seconds) : null} hint={s.sync_enabled === false ? 'Sync disabled' : undefined} />
-              <Metric label="Errors 24h" value={count(s.error_count_24h)} hint={s.error_count_7d != null ? `${formatInt(s.error_count_7d)} in 7 d` : undefined} />
-              <Metric label="Failed 24h" value={count(s.failed_ops_24h)} hint={s.retry_count_24h != null ? `${formatInt(s.retry_count_24h)} retries` : undefined} />
+              <Metric label="Failed runs" value={count(s.error_count_24h)} hint={s.error_count_7d != null ? `24 h, ${formatInt(s.error_count_7d)} in 7 d` : '24 h'} />
+              <Metric label="Failed files" value={count(s.failed_ops_24h)} hint={s.retry_count_24h != null ? `24 h, ${formatInt(s.retry_count_24h)} retries` : '24 h'} />
               <Metric label="Conflicts" value={count(s.conflict_count_open)} />
             </MetricGrid>
             <div className="mt-5">
@@ -145,7 +145,7 @@ export const VaultOverview = () => {
               <Metric label="Pending" value={count(o.pending_operations)} hint={o.oldest_pending_operation_age_seconds != null ? `oldest ${formatDuration(o.oldest_pending_operation_age_seconds)}` : undefined} />
               <Metric label="In progress" value={count(o.in_progress_operations)} />
               <Metric label="Stalled" value={count(o.stalled_operations)} />
-              <Metric label="Failed 24h" value={count(o.failed_operations_24h)} hint={o.cancelled_operations_24h ? `${formatInt(o.cancelled_operations_24h)} cancelled` : undefined} />
+              <Metric label="Failed operations" value={count(o.failed_operations_24h)} hint={o.cancelled_operations_24h ? `24 h, ${formatInt(o.cancelled_operations_24h)} cancelled` : '24 h'} />
               <Metric label="Uploads" value={count(o.active_share_uploads)} hint={o.stalled_share_uploads ? `${formatInt(o.stalled_share_uploads)} stalled` : undefined} />
               <Metric
                 label="Upload bytes"
