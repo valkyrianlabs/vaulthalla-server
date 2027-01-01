@@ -67,5 +67,15 @@ test('the headline answers the question', () => {
   assert.deepEqual(say([{ severity: 'warning', state: 'active' }]), ['warning', '1 thing needs attention'])
   assert.deepEqual(say([{ severity: 'warning', state: 'active' }, { severity: 'error', state: 'active' }]), ['critical', '2 things need attention'])
   assert.deepEqual(say([{ severity: 'warning', state: 'silenced' }]), ['warning', 'Nothing new'])
+  // Silenced is not "already seen".
+  assert.equal(headline(calm, [{ severity: 'warning', state: 'silenced' }]).detail, '1 silenced, still open')
+  assert.equal(headline(calm, [{ severity: 'warning', state: 'active' }, { severity: 'warning', state: 'silenced' }]).detail, null)
+  assert.equal(headline(calm, [{ severity: 'warning', state: 'active' }, { severity: 'warning', state: 'acknowledged' }]).detail, '1 more already seen')
+  assert.equal(headline(calm, [{ severity: 'warning', state: 'acknowledged' }, { severity: 'warning', state: 'silenced' }]).detail, '1 problem still open, already seen')
+  // A check the server marks without a finding: the title follows its chip.
+  const marked = calm.map((r, i) => (i ? r : { ...r, state: 'warning' as const, fact: 'Error rate is above 2%.' }))
+  assert.deepEqual(headline(marked, []), { state: 'warning', title: '1 check needs a look', detail: 'Error rate is above 2%.' })
+  assert.deepEqual(say([], marked.map((r, i) => (i === 1 ? { ...r, state: 'critical' as const } : r))), ['critical', '2 checks need a look'])
+  assert.deepEqual(say([{ severity: 'warning', state: 'active' }], marked), ['warning', '1 thing needs attention'])
   assert.deepEqual(say([], calm.map((r, i) => (i ? r : { ...r, state: 'unknown' as const }))), ['unknown', '1 check can’t report'])
 })

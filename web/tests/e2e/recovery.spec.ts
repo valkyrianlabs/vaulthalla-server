@@ -297,7 +297,7 @@ const removeFolder = async (page: Page, name: string) => {
   await page.keyboard.press('Escape')
   await page.getByRole('option', { name: new RegExp(name) }).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Delete' }).click()
-  await page.getByRole('button', { name: 'Delete' }).last().click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(page.getByRole('option', { name: new RegExp(name) })).toHaveCount(0)
 }
 

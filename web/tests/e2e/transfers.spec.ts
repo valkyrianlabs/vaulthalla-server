@@ -1,8 +1,10 @@
 import { expect, test, type Page } from '@playwright/test'
-import { NOW, reply, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
+import { NOW, OFFLINE, reply, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
 
 // What became of downloads through links and gifts (#673, design/sharing/transfers.md), against scripted answers. Needs no
 // daemon (VAULTHALLA_E2E_OFFLINE=1).
+
+test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1')
 
 const GB = 2 ** 30
 const VAULT = { id: 4, name: 'Family', slug: 'family', type: 'local', is_active: true, owner_id: 7, mount_point: 'family', allow_fs_write: true, quota: 0, created_at: NOW }
