@@ -9,9 +9,7 @@ import { toneClasses, type Tone } from '@/lib/tone'
 import { formatCompact, formatDateTime, formatPercent } from '@/lib/format'
 import { formatExact, formatUnit } from '@/features/health/units'
 import { sparkRuns } from '@/components/ui/sparklineShape'
-import type { SeriesPoint } from '@/features/health/model'
-import type { Moment, OpenSpan } from '@/features/health/trends/moments'
-import { readingAt, timeTicks } from '@/features/health/trends/time'
+import { readingAt, timeTicks, type Sample } from '@/features/health/trends/time'
 
 const SERIES_COLORS = { 1: 'text-series-1', 2: 'text-series-2' } as const
 
@@ -39,8 +37,8 @@ const useWidth = <T extends HTMLElement>() => {
 // Nice-ish y ticks: 0 (or the min when negative), mid, max rounded up.
 const niceMax = (max: number, unit: string) => {
   if (unit === 'ratio') return max <= 0 ? 1 : max > 1 ? niceMaxRaw(max) : Math.min(1, Math.max(max * 1.15, 0.0001))
-  // Counts get integer ticks (0, 1, 2 at least).
-  if (unit === 'count') return Math.max(2, Math.ceil(niceMaxRaw(max)))
+  // Counts get integer ticks (0, 1, 2 at least), the one in the middle too.
+  if (unit === 'count') return Math.max(2, 2 * Math.ceil(niceMaxRaw(max) / 2))
   return niceMaxRaw(max)
 }
 
@@ -62,10 +60,24 @@ const TICK = new Intl.DateTimeFormat(undefined, { timeStyle: 'short' })
 const DAY = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' })
 const tickLabel = ({ at, day }: { at: number; day: boolean }) => (day ? DAY : TICK).format(at * 1000)
 
+// Where a chart draws: its plot, and the place of a time and of a value in it.
+export interface Geometry {
+  pad: { l: number; r: number; t: number; b: number }
+  t0: number
+  t1: number
+  w: number
+  h: number
+  x: (t: number) => number
+  y: (v: number) => number
+  // Keeps what is drawn inside the plot.
+  clip: string
+}
+
 // One series over time, never two scales in one chart. A gap in the samples stays open. Hover, touch or the arrow keys move a
 // crosshair that names the sample under it; `at` and `onAt` share it between charts of the same time. `draw`: the line draws itself
-// once, when the chart appears. `mark`: a moment to point out, such as when a finding opened. `open` and `moments`: when findings
-// about it were open, and what happened (the trend explorer).
+// once, when the chart appears. `mark`: a moment to point out, such as when a finding opened. `bars`: each point is a count of its
+// time. `reach`: values beside the line that must fit in as well. `behind` and `over` draw with the chart's own geometry (the trend
+// explorer's marks.tsx).
 export const TimeSeriesChart = ({
   points,
   unit,
@@ -77,13 +89,15 @@ export const TimeSeriesChart = ({
   span,
   limit,
   mark,
-  open,
-  moments,
+  bars = false,
+  reach,
+  behind,
+  over,
   at,
   onAt,
   draw = false,
 }: {
-  points: SeriesPoint[]
+  points: Sample[]
   unit: string
   // For a screen reader; `name` is what the crosshair calls it.
   label: string
@@ -95,8 +109,10 @@ export const TimeSeriesChart = ({
   span?: [number, number]
   limit?: ChartLimit
   mark?: { t: number; label: string }
-  open?: OpenSpan[]
-  moments?: Moment[]
+  bars?: boolean
+  reach?: [number, number]
+  behind?: (geometry: Geometry) => React.ReactNode
+  over?: (geometry: Geometry) => React.ReactNode
   at?: number | null
   onAt?: (at: number | null) => void
   draw?: boolean
@@ -109,12 +125,13 @@ export const TimeSeriesChart = ({
 
   const limitAt = limit?.value
   const [from, to] = span ?? [undefined, undefined]
-  const geometry = useMemo(() => {
+  const [low, high] = reach ?? [0, 0]
+  const geometry = useMemo((): (Geometry & { vmin: number; vmax: number; ticks: ReturnType<typeof timeTicks> }) | null => {
     if (points.length < 2 || width <= 0) return null
     const pad = { l: 52, r: 10, t: 8, b: 22 }
     const t0 = from ?? points[0].t
     const t1 = to ?? points[points.length - 1].t
-    const values = [...points.map(p => p.v), ...(limitAt === undefined ? [] : [limitAt])]
+    const values = [low, high, ...points.map(p => p.v), ...(limitAt === undefined ? [] : [limitAt])]
     const vmin = Math.min(0, ...values)
     const vmax = niceMax(Math.max(...values), unit)
     const w = Math.max(1, width - pad.l - pad.r)
@@ -122,8 +139,8 @@ export const TimeSeriesChart = ({
     const x = (t: number) => pad.l + (t1 === t0 ? w / 2 : ((t - t0) / (t1 - t0)) * w)
     const y = (v: number) => pad.t + h - ((v - vmin) / (vmax - vmin || 1)) * h
     const ticks = timeTicks(t0, t1, Math.max(2, Math.floor(w / 92))).filter(tick => x(tick.at) > pad.l + 14 && x(tick.at) < pad.l + w - 14)
-    return { pad, t0, t1, vmin, vmax, w, h, x, y, ticks }
-  }, [points, width, height, unit, limitAt, from, to])
+    return { pad, t0, t1, vmin, vmax, w, h, x, y, ticks, clip: `url(#${clipId})` }
+  }, [points, width, height, unit, limitAt, from, to, low, high, clipId])
 
   const nearest = (t: number) => points.reduce((best, p, i) => (Math.abs(p.t - t) < Math.abs(points[best].t - t) ? i : best), 0)
 
@@ -164,19 +181,7 @@ export const TimeSeriesChart = ({
               <rect x={geometry.pad.l} y={0} width={geometry.w} height={geometry.pad.t + geometry.h + 1} />
             </clipPath>
           </defs>
-          {open?.map((o, i) => (
-            <rect
-              key={i}
-              data-testid="chart-open"
-              x={geometry.x(Math.max(o.from, geometry.t0))}
-              width={Math.max(1, geometry.x(Math.min(o.to, geometry.t1)) - geometry.x(Math.max(o.from, geometry.t0)))}
-              y={geometry.pad.t}
-              height={geometry.h}
-              fill="currentColor"
-              opacity={0.1}
-              className={cn('animate-fade-in', o.severity === 'error' ? 'text-danger' : 'text-warn')}
-            />
-          ))}
+          {behind?.(geometry)}
           <g className="text-fg-faint" fontSize={10}>
             {[geometry.vmin, (geometry.vmin + geometry.vmax) / 2, geometry.vmax].map((v, i) => (
               <g key={i}>
@@ -203,8 +208,14 @@ export const TimeSeriesChart = ({
               </g>
             ))}
           </g>
-          <g clipPath={`url(#${clipId})`} className={SERIES_COLORS[series]}>
-            {sparkRuns(points.map(p => ({ at: p.t, value: p.v }))).map((run, j) => {
+          <g clipPath={geometry.clip} className={SERIES_COLORS[series]}>
+            {bars ? points.map(p => {
+              const [x0, x1] = [geometry.x(p.from ?? p.t), geometry.x(p.to ?? p.t)]
+              const top = Math.min(geometry.y(p.v), geometry.y(0) - 2)
+              return p.v > 0 ? (
+                <rect key={p.t} data-testid="chart-bar" x={x0 + 0.5} width={Math.max(1.5, x1 - x0 - 1)} y={top} height={geometry.y(0) - top} fill="currentColor" opacity={read && read.t !== p.t ? 0.55 : 1} className={draw ? 'animate-fade-in' : undefined} />
+              ) : null
+            }) : sparkRuns(points.map(p => ({ at: p.t, value: p.v }))).map((run, j) => {
               const base = geometry.y(Math.max(0, geometry.vmin))
               const pts = run.map(p => [geometry.x(p.at), geometry.y(p.value)] as const)
               if (pts.length < 2) return <circle key={j} cx={pts[0][0]} cy={pts[0][1]} r={2} fill="currentColor" />
@@ -214,7 +225,7 @@ export const TimeSeriesChart = ({
                   <path
                     d={`${line} L${pts[pts.length - 1][0].toFixed(1)},${base} L${pts[0][0].toFixed(1)},${base} Z`}
                     fill="currentColor"
-                    opacity={0.1}
+                    opacity={reach ? 0 : 0.1}
                     className={draw ? 'animate-fade-in' : undefined}
                   />
                   <path
@@ -271,16 +282,7 @@ export const TimeSeriesChart = ({
               </text>
             </g>
           ) : null}
-          {moments?.map((m, i) => {
-            const on = readingAt(points, m.at)
-            const [x, base] = [geometry.x(m.at), geometry.pad.t + geometry.h]
-            return (
-              <g key={`${m.kind}-${m.at}-${i}`} data-testid="chart-moment" data-kind={m.kind} className="animate-fade-in" style={{ animationDelay: `${Math.min(i * 60, 480)}ms` }}>
-                <line x1={x} x2={x} y1={geometry.pad.t} y2={base} stroke="currentColor" strokeOpacity={0.55} strokeDasharray="2 3" className={MOMENT_TONE(m)} />
-                <MomentMark moment={m} x={x} y={on && m.kind !== 'started' ? geometry.y(on.v) : base} />
-              </g>
-            )
-          })}
+          {over?.(geometry)}
           {hoverT !== null ? (
             <g className="pointer-events-none">
               <line
@@ -292,7 +294,7 @@ export const TimeSeriesChart = ({
                 stroke="currentColor"
                 strokeWidth={1}
               />
-              {read ? <circle cx={geometry.x(read.t)} cy={geometry.y(read.v)} r={4} className={cn(SERIES_COLORS[series], 'stroke-bg')} fill="currentColor" strokeWidth={2} /> : null}
+              {read && !bars ? <circle cx={geometry.x(read.t)} cy={geometry.y(read.v)} r={4} className={cn(SERIES_COLORS[series], 'stroke-bg')} fill="currentColor" strokeWidth={2} /> : null}
             </g>
           ) : null}
         </svg>
@@ -307,27 +309,19 @@ export const TimeSeriesChart = ({
           data-testid="chart-reading"
           className="pointer-events-none absolute top-1 z-10 min-w-32 rounded-control glass-strong px-2.5 py-2 text-xs shadow-pop"
           style={right ? { right: width - geometry.x(hoverT) + 10 } : { left: geometry.x(hoverT) + 10 }}>
-          <div className="text-fg-subtle tabular">{formatDateTime(read?.t ?? hoverT)}</div>
+          <div className="text-fg-subtle tabular">{read?.to ? `${formatDateTime(read.from)} to ${TICK.format(read.to * 1000)}` : formatDateTime(read?.t ?? hoverT)}</div>
           <div className="mt-0.5 text-base font-semibold text-fg tabular">{read ? formatExact(read.v, unit) : 'No reading'}</div>
+          {reach && read?.min != null && read.max != null ? (
+            <div className="text-fg-muted tabular">
+              {formatExact(read.min, unit)} to {formatExact(read.max, unit)}
+            </div>
+          ) : null}
           <div className="sr-only">{name}</div>
         </div>
       ) : null}
     </div>
   )
 }
-
-const MOMENT_TONE = (m: Moment) => (m.kind === 'started' ? 'text-fg-subtle' : m.kind === 'cleared' ? 'text-ok' : m.severity === 'error' ? 'text-danger' : 'text-warn')
-
-// One shape per kind, so they are told apart without their colours: a full disc for a finding that opened (or got worse or
-// better), a ring for one that cleared, a small upright triangle for the server that started.
-export const MomentMark = ({ moment, x, y }: { moment: Moment; x: number; y: number }) =>
-  moment.kind === 'started' ? (
-    <path d={`M${x - 5},${y} h10 l-5,-8 z`} fill="currentColor" className={cn(MOMENT_TONE(moment), 'stroke-bg')} strokeWidth={1.5} strokeLinejoin="round" />
-  ) : moment.kind === 'cleared' ? (
-    <circle cx={x} cy={y} r={4.5} className={cn(MOMENT_TONE(moment), 'fill-bg')} stroke="currentColor" strokeWidth={2.5} />
-  ) : (
-    <circle cx={x} cy={y} r={5.5} fill="currentColor" className={cn(MOMENT_TONE(moment), 'stroke-bg')} strokeWidth={2} />
-  )
 
 export interface BarItem {
   key: string

@@ -3,6 +3,7 @@
 // What the disclosures of the Activity page hold. One chunk, loaded when the first of them is opened.
 
 import React from 'react'
+import { cn } from '@/util/cn'
 import { useWs } from '@/lib/query'
 import { Meter } from '@/components/ui/Stat'
 import { ChevronRightIcon } from '@/components/ui/icons'
@@ -10,41 +11,86 @@ import { formatBytes, formatDateTime, formatInt, formatRelative, titleCase } fro
 import { BarList } from '@/features/health/charts'
 import { formatUnit } from '@/features/health/units'
 import { Detail, DetailSkeleton, Readings, Status, SubHeading } from '@/features/health/components'
-import { detailPoll } from '@/features/health/hooks'
+import { failureId, whyOf, type Subject } from '@/features/health/findings/evidence'
+import { detailPoll, useHash } from '@/features/health/hooks'
 import { int, list, num, obj, seconds, text } from '@/features/health/read'
 import { DaySparkline } from '@/features/health/overview/CheckRows'
 import { useHealth } from '@/features/health/state'
-import { groupTrends } from '@/features/health/trends/series'
+import { DAY_SECONDS, groupTrends, readingOf, type Trend } from '@/features/health/trends/series'
 
 const useOperations = () => useWs('stats.system.operations', null, detailPoll)
 const sentence = (word: string) => titleCase(word).replace(/ (\w)/g, (_, c: string) => ` ${c.toLowerCase()}`)
 
-// A list, not a table: a path and an error are as long as they are.
-export const Failures = () => (
-  <Detail query={useOperations()}>
-    {stats => {
-      const errors = list(stats.recent_operation_errors)
-      if (!errors.length) return <p className="text-sm text-fg-subtle">No operation failed or was cancelled lately.</p>
-      return (
-        <ul className="border-y border-line" data-testid="health-failures">
-          {errors.map((e, i) => (
-            <li key={`${e.occurred_at}-${i}`} className="border-b border-line/60 py-3 text-sm last:border-0">
-              <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-medium text-fg">{sentence(text(e.operation) ?? 'Operation')}</span>
-                <Status value={text(e.status)} word={text(e.status) === 'error' ? 'Failed' : undefined} />
-                <span className="ml-auto text-xs text-fg-subtle" title={formatDateTime(e.occurred_at)}>
-                  {formatRelative(e.occurred_at)}
-                </span>
-              </div>
-              {(text(e.path) ?? text(e.target)) ? <p className="mt-1 font-mono text-xs break-all text-fg-muted">{text(e.path) ?? text(e.target)}</p> : null}
-              {text(e.error) ? <p className="mt-1 break-words text-fg-muted">{text(e.error)}</p> : null}
-            </li>
-          ))}
-        </ul>
-      )
-    }}
-  </Detail>
+const Failure = ({ id, here, operation, status, at, path, error }: { id?: string; here: boolean; operation: string | null; status: string | null; at: unknown; path: string | null; error: string | null }) => (
+  <li
+    id={id}
+    aria-current={here || undefined}
+    className={cn('scroll-mt-32 border-b border-line/60 py-3 text-sm last:border-b-0', here && '-mx-3 border-l-2 border-l-accent bg-selection pr-3 pl-2.5')}>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      <span className="font-medium text-fg">{sentence(operation ?? 'Operation')}</span>
+      <Status value={status} word={status === 'error' ? 'Failed' : undefined} />
+      <span className="ml-auto text-xs text-fg-subtle" title={formatDateTime(at)}>
+        {formatRelative(at)}
+      </span>
+    </div>
+    {path ? <p className="mt-1 font-mono text-xs break-all text-fg-muted">{path}</p> : null}
+    {error ? <p className="mt-1 break-words text-fg-muted">{error}</p> : null}
+  </li>
 )
+
+// The failure a link names that the list doesn't have: the finding counts a whole day, the list only holds the latest. What the
+// finding itself knows of it is shown, which is everything but the path.
+const Elsewhere = ({ id, subject }: { id: string; subject: Subject | undefined }) => (
+  <div className="mb-4" data-testid="health-failure-elsewhere">
+    <p className="mb-2 text-sm text-fg-muted">
+      {subject ? 'The failure you opened is older than the list below, so its path isn’t shown.' : 'The failure you opened is no longer among the latest ones.'}
+    </p>
+    {subject ? (
+      <ul className="border-y border-line">
+        <Failure id={id} here operation={subject.name} status="error" at={subject.at} path={null} error={subject.detail} />
+      </ul>
+    ) : null}
+  </div>
+)
+
+// A list, not a table: a path and an error are as long as they are. A link can name one of them (health.drilldown).
+export const Failures = () => {
+  const { health } = useHealth()
+  const hash = useHash()
+  const wanted = hash.startsWith('failure-') ? hash : null
+  return (
+    <Detail query={useOperations()}>
+      {stats => {
+        const errors = list(stats.recent_operation_errors).map(e => ({ ...e, anchor: text(e.id) && text(e.source) ? failureId(text(e.source)!, text(e.id)!) : undefined }) as typeof e & { anchor?: string })
+        const missing = wanted !== null && !errors.some(e => e.anchor === wanted)
+        const subject = missing ? (health?.findings ?? []).flatMap(f => whyOf(f).subjects).find(s => s.kind === 'operation' && s.recordId && failureId(s.id, s.recordId) === wanted) : undefined
+        return (
+          <>
+            {missing ? <Elsewhere id={wanted} subject={subject} /> : null}
+            {errors.length ? (
+              <ul className="border-y border-line" data-testid="health-failures">
+                {errors.map((e, i) => (
+                  <Failure
+                    key={e.anchor ?? `${e.occurred_at}-${i}`}
+                    id={e.anchor}
+                    here={e.anchor !== undefined && e.anchor === wanted}
+                    operation={text(e.operation)}
+                    status={text(e.status)}
+                    at={e.occurred_at}
+                    path={text(e.path) ?? text(e.target)}
+                    error={text(e.error)}
+                  />
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-fg-subtle">No operation failed or was cancelled lately.</p>
+            )}
+          </>
+        )
+      }}
+    </Detail>
+  )
+}
 
 export const Kinds = () => (
   <Detail query={useOperations()}>
@@ -100,6 +146,18 @@ export const Uploads = () => (
   </Detail>
 )
 
+// A count has bars here, too: a line would read as a level.
+const DayBars = ({ trend, until }: { trend: Trend; until: number }) => {
+  const most = Math.max(1, ...trend.points.map(p => p.v))
+  const x = (t: number) => 72 + ((t - until) / DAY_SECONDS) * 72
+  return (
+    <svg role="img" aria-label={`${trend.label}, last 24 hours: ${formatUnit(readingOf(trend), trend.unit)}`} width={72} height={20} className="shrink-0 text-series-1">
+      {trend.points.map(p => (p.v > 0 ? <rect key={p.t} x={x(p.from ?? p.t)} width={2} y={19 - (p.v / most) * 17} height={(p.v / most) * 17} fill="currentColor" /> : null))}
+      <path d="M0,19.5H72" stroke="currentColor" strokeOpacity={0.4} />
+    </svg>
+  )
+}
+
 // Every recorded series, by what it is about. Each opens large.
 export const TrendList = () => {
   const { trends, trendsPending, explore } = useHealth()
@@ -112,7 +170,6 @@ export const TrendList = () => {
           <SubHeading>{group.title}</SubHeading>
           <ul className="border-t border-line/60">
             {group.trends.map(trend => {
-              const last = trend.points[trend.points.length - 1]
               return (
                 <li key={trend.key} className="border-b border-line/60">
                   <button
@@ -121,8 +178,8 @@ export const TrendList = () => {
                     onClick={() => explore(trend.key)}
                     className="group flex min-h-11 w-full cursor-zoom-in items-center gap-3 py-1 text-left text-sm transition-colors hover:bg-surface-1">
                     <span className="min-w-0 flex-1 text-fg-muted group-hover:text-fg">{trend.label}</span>
-                    <span className="font-medium text-fg tabular">{last ? formatUnit(last.v, trend.unit) : null}</span>
-                    {trend.points.length > 1 ? <DaySparkline trend={trend} until={trends.until} width={72} height={20} /> : <span className="w-[72px]" />}
+                    <span className="font-medium text-fg tabular">{trend.points.length ? formatUnit(readingOf(trend), trend.unit) : null}</span>
+                    {trend.counts ? <DayBars trend={trend} until={trends.until} /> : trend.points.length > 1 ? <DaySparkline trend={trend} until={trends.until} width={72} height={20} /> : <span className="w-[72px]" />}
                     <ChevronRightIcon aria-hidden className="size-3 shrink-0 text-fg-subtle" />
                   </button>
                 </li>

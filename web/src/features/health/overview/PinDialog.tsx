@@ -7,7 +7,7 @@ import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Input } from '@/components/ui/Field'
 import { formatUnit } from '@/features/health/units'
 import { DaySparkline } from '@/features/health/overview/CheckRows'
-import type { DayTrends } from '@/features/health/trends/series'
+import { readingOf, type DayTrends } from '@/features/health/trends/series'
 
 // Loaded with next/dynamic and mounted only while open. A choice is saved as it is made.
 export default function PinDialog({
@@ -41,7 +41,6 @@ export default function PinDialog({
           {found.map(trend => {
             const pinned = pins.includes(trend.key)
             const id = `pin-${trend.key}`
-            const last = trend.points[trend.points.length - 1]
             return (
               <li key={trend.key}>
                 <label
@@ -49,7 +48,7 @@ export default function PinDialog({
                   className={cn('flex min-h-11 items-center gap-3 rounded-control px-2 py-1.5 text-sm', full && !pinned ? 'opacity-50' : 'cursor-pointer hover:bg-surface-2')}>
                   <Checkbox id={id} checked={pinned} disabled={full && !pinned} onCheckedChange={() => onToggle(trend.key)} />
                   <span className="min-w-0 flex-1 truncate text-fg">{trend.label}</span>
-                  <span className="text-xs text-fg-subtle tabular">{last ? formatUnit(last.v, trend.unit) : null}</span>
+                  <span className="text-xs text-fg-subtle tabular">{trend.points.length ? formatUnit(readingOf(trend), trend.unit) : null}</span>
                   {trends ? <DaySparkline trend={trend} until={trends.until} width={72} height={20} className="max-sm:hidden" /> : null}
                 </label>
               </li>

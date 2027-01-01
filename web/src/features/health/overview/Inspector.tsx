@@ -138,6 +138,7 @@ const Body = ({
             unit={trend.unit}
             height={180}
             label={`${trend.label}, last 24 hours`}
+            bars={trend.counts}
             draw
             limit={limit && lead?.threshold != null ? { value: lead.threshold, label: limit, tone } : undefined}
             mark={why.openedAt ? { t: why.openedAt, label: `opened ${momentText(why.openedAt)}` } : undefined}
@@ -157,7 +158,7 @@ const Body = ({
                 <li key={`${s.kind}-${s.id}-${i}`} className="py-2">
                   <div className="flex items-baseline justify-between gap-3">
                     {href ? (
-                      <Link href={href} className="min-w-0 truncate font-medium text-accent-text hover:underline">
+                      <Link href={href} aria-label={s.recordId ? C.openFailure(subjectName(s), s.at ? momentText(s.at) : null) : undefined} className="min-w-0 truncate font-medium text-accent-text hover:underline">
                         {subjectName(s)}
                       </Link>
                     ) : (

@@ -1,6 +1,7 @@
 // The recorded series (stats.system.trends): what each is called, which one belongs to a check or a finding's metric, how it is
 // read from the answer and what a chart of it needs. Pure: see series.test.ts.
 import type { SparkPoint } from '../../../components/ui/sparklineShape.ts'
+import { binned, type Sample } from './time.ts'
 
 export const DAY_SECONDS = 86_400
 
@@ -10,7 +11,9 @@ export interface Trend {
   unit: string
   // The card or subsystem it was measured by: "system.fuse".
   source: string
-  points: { t: number; v: number }[]
+  points: Sample[]
+  // Each point says how many there were in its time (bars), not how it stood at a moment (a line).
+  counts: boolean
 }
 
 type Obj = Record<string, unknown>
@@ -54,6 +57,7 @@ const NAMES: Record<string, string> = {
   operations_in_progress: 'Operations in progress',
   operations_pending: 'Operations waiting',
   operations_stalled: 'Operations that don’t move',
+  operations_failed: 'Failed operations over time',
   operations_failed_24h: 'Failed operations in 24 hours',
   operations_oldest_active_age_seconds: 'Oldest running operation',
   operations_oldest_pending_age_seconds: 'Oldest waiting operation',
@@ -106,17 +110,26 @@ export interface DayTrends {
   series: Map<string, Trend>
 }
 
+const COUNTS = new Set(['operations_failed'])
+
+// A trend in one number: its last reading, or how many there were in all. null: nothing was recorded.
+export const readingOf = ({ points, counts }: Trend): number | null =>
+  !points.length ? null : counts ? points.reduce((sum, p) => sum + p.v, 0) : points[points.length - 1].v
+
 export const parseTrends = (stats: unknown, now = Date.now()): DayTrends => {
   const raw = obj(stats)
+  const until = num(raw.checked_at) ?? Math.floor(now / 1000)
+  const hours = num(raw.window_hours) ?? 24
   const series = new Map<string, Trend>()
   for (const s of Array.isArray(raw.series) ? raw.series.map(obj) : []) {
     if (typeof s.key !== 'string' || !s.key) continue
     const points = (Array.isArray(s.points) ? s.points.map(obj) : [])
-      .map(p => ({ t: num(p.created_at), v: num(p.value) }))
-      .filter((p): p is { t: number; v: number } => p.t !== null && p.v !== null)
-    series.set(s.key, { key: s.key, label: NAMES[s.key] ?? (typeof s.label === 'string' && s.label ? s.label : s.key), unit: unitOf(s.key, s.unit), source: typeof s.snapshot_type === 'string' ? s.snapshot_type : '', points })
+      .map(p => ({ t: num(p.created_at), v: num(p.value), min: num(p.min), avg: num(p.avg), max: num(p.max) }))
+      .filter((p): p is typeof p & { t: number; v: number } => p.t !== null && p.v !== null)
+    const counts = COUNTS.has(s.key)
+    series.set(s.key, { key: s.key, label: NAMES[s.key] ?? (typeof s.label === 'string' && s.label ? s.label : s.key), unit: unitOf(s.key, s.unit), source: typeof s.snapshot_type === 'string' ? s.snapshot_type : '', points: counts ? binned(points, until, hours) : points, counts })
   }
-  return { until: num(raw.checked_at) ?? Math.floor(now / 1000), hours: num(raw.window_hours) ?? 24, series }
+  return { until, hours, series }
 }
 
 // A card's metric and the series that recorded the same thing. More than one where a rule may compare another unit of it.

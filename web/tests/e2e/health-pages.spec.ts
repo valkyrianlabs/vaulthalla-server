@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
-import { ADMIN, FUSE, VIEW, fuse, finding, queue, shoot, silenced, start, syncFailing } from './helpers/healthServer'
+import { ADMIN, FUSE, RECENT, VIEW, failures, fuse, finding, queue, shoot, silenced, start, syncFailing } from './helpers/healthServer'
 import { OFFLINE, count } from './helpers/scriptedWs'
 
 // The page of each part of the server's health, the trend explorer and the living header, on a scripted server:
@@ -245,6 +245,88 @@ test('sparklines, pinned trends, the inspector and the list of every trend all l
   await page.goto('/health/activity#trends')
   await page.getByTestId('health-trends').getByRole('button', { name: /Filesystem latency/ }).click()
   await expect(explorer(page)).toHaveAttribute('data-trend', 'fuse_latency_avg_ms')
+})
+
+// --- from a finding to its records (capability health.drilldown)
+
+const drill = { findings: [failures], drilldown: true, details: RECENT }
+
+test('a band behind the line where the server kept the range, and the numbers count it', async ({ page }) => {
+  await start(page, ADMIN, drill, '/health?trend=fuse_latency_avg_ms')
+  const box = explorer(page)
+  const band = box.getByTestId('chart-band').locator('path')
+  await expect(band).not.toHaveCount(0)
+  // The first hours have none: the band begins where the ranges do.
+  const plot = (await box.getByTestId('explorer-chart').boundingBox())!
+  expect((await band.first().boundingBox())!.x).toBeGreaterThan(plot.x + plot.width * 0.3)
+  await expect(box.getByTestId('explorer-notes')).toContainText('from the lowest to the highest')
+  await page.mouse.move(plot.x + plot.width * 0.9, plot.y + 100)
+  await expect(box.getByTestId('chart-reading')).toContainText(/0\.\d\d ms to 0\.\d\d ms/)
+  await shoot(page, '60-explorer-band')
+})
+
+test('failed operations are bars, and their number is how many', async ({ page }) => {
+  await start(page, ADMIN, drill, '/health?trend=operations_failed')
+  const box = explorer(page)
+  await expect(box.getByTestId('explorer-value')).toHaveText('7')
+  await expect(box.getByTestId('chart-bar')).toHaveCount(3)
+  await expect(box.getByTestId('chart-band')).toHaveCount(0)
+  await expect(box.getByTestId('explorer-numbers')).toContainText('Most in one bar')
+  await shoot(page, '61-explorer-bars')
+  await box.getByRole('radio', { name: '30 days' }).click()
+  await expect(box.getByTestId('explorer-value')).toHaveText('7')
+})
+
+test('a pinned count has bars as well, and the list of every trend says how many', async ({ page }) => {
+  await start(page, ADMIN, { ...drill, layout: { cards: [{ id: 'operations_failed', variant: 'trend', order: 0 }] } })
+  const pin = page.getByTestId('health-pin')
+  await expect(pin.getByTestId('chart-bar')).toHaveCount(3)
+  await expect(pin).toContainText('7')
+  await pin.scrollIntoViewIfNeeded()
+  if (process.env.VAULTHALLA_E2E_SHOTS) await pin.screenshot({ path: `${process.env.VAULTHALLA_E2E_SHOTS}/65-pinned-bars.png`, animations: 'disabled' })
+  await page.goto('/health/activity#trends')
+  await expect(page.getByTestId('health-trends').getByRole('button', { name: /^Failed operations over time/ })).toContainText('7')
+})
+
+test('a failed sync in the event lane opens its run; several in a row are one line', async ({ page }) => {
+  await start(page, ADMIN, drill, '/health?trend=operations_failed')
+  const list = explorer(page).getByTestId('explorer-moments')
+  await expect(list.getByRole('link', { name: /A sync of Photos failed/ })).toHaveAttribute('href', '/vaults/4/sync?run=914')
+  await expect(list.getByRole('link', { name: /4 syncs of Family tapes failed/ })).toHaveAttribute('href', '/vaults/5/sync?run=905')
+  await explorer(page).locator('[data-kind="sync_failed"]').first().click()
+  await expect(page).toHaveURL(/\/vaults\/4\/sync\?run=914$/)
+})
+
+test('a failed operation in the inspector leads to its record', async ({ page }) => {
+  await start(page, ADMIN, drill, `/health?finding=${failures.class}`)
+  const subjects = page.getByTestId('inspector-subjects')
+  await expect(subjects.getByRole('link')).toHaveCount(3)
+  await shoot(page, '62-inspector')
+  await subjects.getByRole('link', { name: /^move/ }).click()
+  await expect(page).toHaveURL(/\/health\/activity#failure-operation-412$/)
+  await expect(page.getByTestId('health-inspector')).toHaveCount(0)
+  const row = page.getByTestId('health-failures').locator('[aria-current="true"]')
+  await expect(row).toContainText('/Photos/2026/12/IMG_4410.HEIC')
+  await expect(row).toBeInViewport()
+  await shoot(page, '63-failure')
+  // One the list of the latest no longer has: what the finding knows of it.
+  await page.goto('/health/activity#failure-operation-377')
+  await page.reload()
+  await expect(page.getByTestId('health-failure-elsewhere')).toContainText('No space left on device')
+  await shoot(page, '64-failure-older')
+  await page.goto('/health/activity#failure-operation-1')
+  await page.reload()
+  await expect(page.getByTestId('health-failure-elsewhere')).toContainText('no longer among the latest ones')
+})
+
+test('a server without the drill-down shows what it did', async ({ page }) => {
+  await start(page, ADMIN, { findings: [{ ...failures, subjects: ((failures as Record<string, unknown>).subjects as object[]).map(s => ({ ...s, record_id: undefined })) }] }, `/health?finding=${failures.class}`)
+  await expect(page.getByTestId('inspector-subjects')).toContainText('move')
+  await expect(page.getByTestId('inspector-subjects').getByRole('link')).toHaveCount(0)
+  await page.goto('/health?trend=fuse_latency_avg_ms')
+  await expect(explorer(page).getByTestId('explorer-numbers')).toBeVisible()
+  await expect(explorer(page).getByTestId('chart-band')).toHaveCount(0)
+  await expect(explorer(page).locator('[data-kind="sync_failed"]')).toHaveCount(0)
 })
 
 // --- the living header

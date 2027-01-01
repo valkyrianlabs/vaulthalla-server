@@ -30,6 +30,7 @@ const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr:
 const OutsideChanges = dynamic(() => import('@/features/outside/OutsideChanges').then(m => m.OutsideChanges), { ssr: false })
 const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false })
 const BucketStatus = dynamic(() => import('@/features/vaults/sync/BucketStatus'), { ssr: false })
+const RunStrip = dynamic(() => import('@/features/vaults/sync/runs/RunStrip'), { ssr: false })
 const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
 
 // Whether the bucket holds the files under their own names.
@@ -47,6 +48,7 @@ export const VaultSync = () => {
             {/* Both show nothing on a server without the sync.progress capability. */}
             <SyncProgress vaultId={vault.id} />
             <Copies vaultId={vault.id} />
+            <RunStrip vault={vault} />
             {vault.storage_layout === 'opaque_v1' && vault.sync && vault.sync.strategy !== 'hybrid' ?
               <MakeHybrid vault={vault} />
             : null}
@@ -55,13 +57,17 @@ export const VaultSync = () => {
             {hasSeveralBuckets(vault) ? null : <RecoveryCostPanel vaultId={vault.id} />}
           </>
         ) : (
-          <div className="panel">
-            <EmptyState
-              icon={HardDriveIcon}
-              title="Local vaults don’t sync to a bucket"
-              description="Sync policy and S3 request guardrails apply to S3 vaults. This vault stores its files on this server."
-            />
-          </div>
+          <>
+            <div className="panel">
+              <EmptyState
+                icon={HardDriveIcon}
+                title="Local vaults don’t sync to a bucket"
+                description="Sync policy and S3 request guardrails apply to S3 vaults. This vault stores its files on this server."
+              />
+            </div>
+            {/* It has runs all the same: they look after its files here. */}
+            <RunStrip vault={vault} />
+          </>
         )}
       </div>
       <div className="min-w-0 space-y-4">
