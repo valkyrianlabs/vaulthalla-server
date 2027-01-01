@@ -2585,6 +2585,14 @@ same defaults); gateway remote-cache buckets stay explicit `cache` + `keep_local
   **A secret or an address is marked in its YAML encoder, `node["key"] = untold(...)`** (`config_yaml.hpp`), and nowhere else; then only
   set, changed or cleared is told. `recordRefusal` wraps each write: refusals are `ops.config` with `denied`/`failure` and names only.
   Email's sealed credentials go through `setEmailSecrets`. `SettingsAudit.*` walks every leaf and fails for one that leaves no event.
+  `tools/contracts/test_settings_restart_contract.py` compares `waitsForRestart` with `schema.ts`.
+- **A vault's settings are recorded by `ops::vault_settings::record`** (`ops/VaultSettings.hpp`): every operation that writes one runs its
+  write inside it. It reads the vault's tables before and after (`db::query::vault::Settings`, every column) and tells what differs, one
+  event a save, with `vault_id`. Actions: `vault.settings.change`, `trash.keep.set`, `vault.recovery.set`, `vault.identity.set`,
+  `vault.remote.set`. `refusals` wraps the whole operation. **A new column of those tables goes into `kFields` (name, kind) or
+  `kNoSettings`**; until then it is told without its value and `VaultSettingsAudit.*` fails. Shared with `ops::config`: `ops/Told.hpp`.
+  The trail isn't filtered by vault: `admin.audits.view` shows every event. What is sensitive stays out of the event instead.
+- `vh secrets set` is recorded as `secrets.set` (`ops::master_secrets::setJwtSecret`, `recordSecretRefused`), by name only.
 - `mount`, `secrets` and `cloud` are never written. The settings JSON lacks them, `lockbox` and several `vaults.*`
   groups, so `ops::config` applies it **onto** the current configuration (never `Config(json)`, which resets them).
 - yaml-cpp: `a = b` on two `YAML::Node`s rewrites the node all copies of `a` share. Use `reset`.

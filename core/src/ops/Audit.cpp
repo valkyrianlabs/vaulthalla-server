@@ -89,8 +89,9 @@ std::vector<vh::audit::Record> configChanges(const Actor& actor, const uint64_t 
         "health.finding.", "lifecycle.set", "mirror.accept", "mirror.accept_all.set", "mirror.detach", "mirror.keep_removed.set",
         "mirror.mirror_all.set", "mirror.switch", "mirror.takeover", "mirror.versions.set", "peer.link", "peer.policy.set",
         "peer.proxy.set", "peer.unlink", "recovery.history.off", "recovery.multipart_cleanup.set", "recovery.retention.set",
-        "recovery.versioning.", "s3.upstream_profile.", "setup.guide.change", "trash.server.set", "vault.identity.set",
-        "vault.layout.cutover", "vault.local_limit.set", "vault.remote.", "vault.sync.hybrid.convert"};
+        "recovery.versioning.", "s3.upstream_profile.", "secrets.set", "setup.guide.change", "trash.keep.set", "trash.server.set",
+        "vault.identity.set", "vault.layout.cutover", "vault.local_limit.set", "vault.recovery.set", "vault.remote.",
+        "vault.settings.change", "vault.sync.hybrid.convert"};
     recordAccess(actor, "audit.view", "viewed the configuration changes in the audit trail", nlohmann::json::object());
     return db::query::audit::Trail::ofActions(kActions, sinceUs, untilUs, limit);
 }

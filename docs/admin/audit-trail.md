@@ -42,6 +42,7 @@ In the web console it is **System › Audit trail**. [Review And Verify](#review
 | S3 gateway | Credential creation, revocation, scope, vault, role and override changes |
 | Keys and vaults | Key export, import and rotation, vault deletion and restore, recovery actions |
 | Settings | Every change of a server setting, whether it was made in the console, with `vh` or in Vaulthalla Desktop, and every refused one. [Settings Changes](#settings-changes) has the details |
+| Vault settings | Every change of a vault's settings and every refused one, with the vault. [Vault Settings](#vault-settings) has the details |
 | The trail itself | Viewing, verifying and exporting the trail, retention purges, and gaps |
 
 Files and folders are named by their entry id, never by name or path. A file name can itself be sensitive (see the `logging.file_paths` setting in [Configuration](/reference/configuration)).
@@ -59,6 +60,7 @@ nothing.
 | `auth.mfa.policy.change` | Who needs a second factor, the two passkey rules for administrators and the passkey domain, with what was weakened |
 | `email.settings.change` | The email settings and the credentials email is sent with, with what happened to the security recipients |
 | `trash.server.set` | How long the server's trash keeps files, and its limits |
+| `secrets.set` | `vh secrets set`: the secret by its name, such as `jwt-secret`, and never its value. The two second-factor keys have `secrets.mfa_key.import` |
 | `setup.guide.change` | Answers saved in the setup guide, with the questions. An answer about the second factor has both events |
 
 - `channel` in an event's details says where the change was made: `web` is the console, `host` is `vh` on the server, `device` is
@@ -70,6 +72,24 @@ nothing.
 - A refused change has the outcome `denied` or `failure` and names the settings, not the values. A change that waits for a confirmation or
   a [step-up](/admin/mfa) isn't refused yet: the step-up has an event of its own.
 - `config.yaml` edited by hand is not recorded, except for `trash`, which the server reads again while it runs.
+
+### Vault Settings
+
+A save of a vault's settings is one event that names the vault and each setting that changed:
+`cooper changed vault 'Photos' (4): quota from 10GB to 20GB, sync.interval from 5m to 15m`. Saving without a change records nothing.
+
+::docs-table[Actions of vault settings]{kind="generic"}
+| Action | What it is for |
+| --- | --- |
+| `vault.settings.change` | Name, description, quota, owner, slug, mount name, sync settings and request budget, bucket, API key, storage tier, encryption of the bucket and the local limit |
+| `trash.keep.set` | How long the vault's trash keeps files, and its size limit |
+| `vault.recovery.set` | Recovery mode, local versions and their limits, cost alert, and how long the provider keeps old versions |
+| `vault.identity.set` | The identity check |
+| `vault.remote.set` | One bucket of several: paused or in use, read order and storage tier |
+
+- An API key is named by its number. Its credentials never appear.
+- `channel` and `effect` say the same as above, and so do refused changes.
+- Events from before this had `vault.local_limit.set` for the local limit.
 
 ## How It Is Protected
 

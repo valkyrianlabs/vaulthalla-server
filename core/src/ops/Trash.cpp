@@ -15,6 +15,7 @@
 #include "ops/Error.hpp"
 #include "ops/RecoveryAccess.hpp"
 #include "ops/Stats.hpp"
+#include "ops/VaultSettings.hpp"
 #include "rbac/identities/User.hpp"
 #include "rbac/permission/vault/Filesystem.hpp"
 #include "rbac/permission/vault/sync/Config.hpp"
@@ -41,6 +42,7 @@
 #include <algorithm>
 #include <chrono>
 #include <filesystem>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -301,7 +303,25 @@ Keep keep(const Actor& actor, const uint32_t vaultId) {
     return d::keepOf(*engine);
 }
 
-Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int64_t> seconds, const bool confirm) {
+namespace trash_detail {
+
+vault_settings::Event settingEvent(nlohmann::json details = nlohmann::json::object()) {
+    return {.action = "trash.keep.set", .tag = "trash", .details = std::move(details)};
+}
+
+// A vault's own setting, with the event of a change or of its refusal.
+Keep changeSetting(const Actor& actor, const uint32_t vaultId, const char* name, const std::function<Keep()>& change) {
+    Keep out;
+    vault_settings::refusals(actor, vaultId, [&] { return std::string(name); }, [&] { out = change(); }, settingEvent());
+    return out;
+}
+
+void saveSetting(const Actor& actor, const uint32_t vaultId, const Q::Setting& setting, nlohmann::json details) {
+    vault_settings::record(actor, vaultId, [&](vault_settings::Event&) { Q::setSetting(vaultId, setting, actor->id); },
+                           settingEvent(std::move(details)));
+}
+
+Keep setKeepAllowed(const Actor& actor, const uint32_t vaultId, const std::optional<int64_t> seconds, const bool confirm) {
     namespace d = trash_detail;
     const auto engine = d::engineFor(actor, vaultId);
     if (!d::may(actor, vaultId, d::ConfigPerm::Edit)) throw Denied("you do not have permission to change this vault's settings");
@@ -314,12 +334,15 @@ Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int
     }
     auto setting = d::Q::setting(vaultId);
     setting.keep_seconds = seconds;
-    d::Q::setSetting(vaultId, setting, actor->id);
-    d::record(actor, engine, "trash.keep.set",
-              {{"seconds", d::orNull(seconds)}, {"previous", d::orNull(before.setting)}},
-              fmt::format("set the time in the trash of vault {}: {} -> {} seconds", vaultId, before.time.count(),
-                          after.time.count()));
+    saveSetting(actor, vaultId, setting, {{"seconds", d::orNull(seconds)}, {"previous", d::orNull(before.setting)}});
     return d::viewOf(*engine, after);
+}
+
+}
+
+Keep setKeep(const Actor& actor, const uint32_t vaultId, const std::optional<int64_t> seconds, const bool confirm) {
+    return trash_detail::changeSetting(actor, vaultId, "trash.keep",
+                                       [&] { return trash_detail::setKeepAllowed(actor, vaultId, seconds, confirm); });
 }
 
 Warning keepWarning(const Actor& actor, const uint32_t vaultId, const std::optional<int64_t> seconds) {
@@ -330,7 +353,9 @@ Warning keepWarning(const Actor& actor, const uint32_t vaultId, const std::optio
     return d::keepGoes(vaultId, before, d::keepNext(*engine, before, seconds));
 }
 
-Keep setMaxBytes(const Actor& actor, const uint32_t vaultId, const std::optional<uint64_t> bytes, const bool confirm) {
+namespace trash_detail {
+
+Keep setMaxBytesAllowed(const Actor& actor, const uint32_t vaultId, const std::optional<uint64_t> bytes, const bool confirm) {
     namespace d = trash_detail;
     const auto engine = d::engineFor(actor, vaultId);
     if (!d::may(actor, vaultId, d::ConfigPerm::Edit)) throw Denied("you do not have permission to change this vault's settings");
@@ -344,11 +369,15 @@ Keep setMaxBytes(const Actor& actor, const uint32_t vaultId, const std::optional
         auth::stepup::require(auth::stepup::Family::DataDestroy, "trash.keep.set:" + std::to_string(vaultId));
     }
     const auto before = std::exchange(setting.max_bytes, bytes);
-    d::Q::setSetting(vaultId, setting, actor->id);
-    d::record(actor, engine, "trash.keep.set", {{"max_bytes", d::orNull(bytes)}, {"previous_max_bytes", d::orNull(before)}},
-              fmt::format("set the size limit of the trash of vault {}: {} -> {}", vaultId, before ? d::size(*before) : "none",
-                          bytes ? d::size(*bytes) : "none"));
+    saveSetting(actor, vaultId, setting, {{"max_bytes", d::orNull(bytes)}, {"previous_max_bytes", d::orNull(before)}});
     return d::keepOf(*engine);
+}
+
+}
+
+Keep setMaxBytes(const Actor& actor, const uint32_t vaultId, const std::optional<uint64_t> bytes, const bool confirm) {
+    return trash_detail::changeSetting(actor, vaultId, "trash.max_size",
+                                       [&] { return trash_detail::setMaxBytesAllowed(actor, vaultId, bytes, confirm); });
 }
 
 Check check(const Actor& actor, const uint32_t vaultId, const std::vector<std::string>& paths) {

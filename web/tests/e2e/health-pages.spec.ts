@@ -334,14 +334,14 @@ test('a failed sync in the event lane opens its run; several in a row are one li
 test('a changed configuration is told with who changed what, and marked on every chart', async ({ page }) => {
   const changes = [
     event('config_changed', NOW - 7.2 * 3600, { action: 'trash.server.set', actor: 'cooper', message: '[trash] cooper set the trash of this server: keep 30d, max_size 5% -> keep 24h, max_size 5%' }),
-    event('config_changed', NOW - 12 * 3600, { action: 'vault.local_limit.set', actor: 'ana', vault_id: 4, message: 'Local limit of vault 4: 20 GB' }),
+    event('config_changed', NOW - 12 * 3600, { action: 'vault.settings.change', actor: 'ana', vault_id: 4, message: "[ops::vaults] ana changed vault 'Photos' (4): local_limit from not set to 20GB" }),
     // Saved in several steps within a minute: one mark, three lines.
     ...[0, 20, 40].map(s => event('config_changed', NOW - 20 * 3600 - s, { action: 'ops.config', message: `[ops::config] sharing step ${s}` })),
   ]
   await start(page, ADMIN, { ...drill, findings: [fuse], changes }, '/health?trend=fuse_error_rate')
   const list = explorer(page).getByTestId('explorer-moments')
   await expect(list).toContainText('cooper set the trash of this server: keep 30d, max_size 5% -> keep 24h, max_size 5%')
-  await expect(list).toContainText('Local limit of vault 4: 20 GB, by ana')
+  await expect(list).toContainText("ana changed vault 'Photos' (4): local_limit from not set to 20GB")
   await expect(list).not.toContainText('[')
   await expect(list.getByText(/^sharing step/)).toHaveCount(3)
   await expect(explorer(page).locator('[data-testid="chart-moment"][data-kind="configured"]')).toHaveCount(3)
