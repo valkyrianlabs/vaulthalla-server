@@ -28,8 +28,22 @@ inline void decodeLevel(const YAML::Node& node, const char* key, spdlog::level::
     if (const auto given = node[key]) out = spdlog::level::from_str(given.as<std::string>());
 }
 
+// Marks a setting whose value nobody is told when it changes: a secret, or a person's address. This is the schema's only word on
+// it: an encoder below writes `node["key"] = untold(rhs.key)`, and the audit trail then says that the setting was set, changed or
+// cleared, never to what (ops::config::changesInWords). Every other value is told.
+inline constexpr const char* kUntoldTag = "!untold";
+template <typename T>
+YAML::Node untold(const T& value) {
+    YAML::Node node(value);
+    node.SetTag(kUntoldTag);
+    return node;
+}
+inline bool isUntold(const YAML::Node& node) { return node.Tag() == kUntoldTag; }
+
 // Every section the daemon may write, as config.yaml spells it (Registry::save compares two of these).
 YAML::Node writableSections(const Config& config);
+// The same with the marks of untold(), which never reach the file.
+YAML::Node markedSections(const Config& config);
 // loadConfig for a text that isn't in the file yet: throws like it.
 Config configFromText(const std::string& text);
 
@@ -1099,8 +1113,8 @@ struct convert<EmailConfig> {
         Node node;
         node["enabled"] = rhs.enabled;
         node["provider"] = emailProviderKindToString(rhs.provider);
-        node["from"] = rhs.from;
-        node["reply_to"] = rhs.reply_to ? Node(*rhs.reply_to) : Node(NodeType::Null);
+        node["from"] = untold(rhs.from);
+        node["reply_to"] = untold(rhs.reply_to ? Node(*rhs.reply_to) : Node(NodeType::Null));
         node["base_url"] = rhs.base_url ? Node(*rhs.base_url) : Node(NodeType::Null);
         node["resend"] = rhs.resend;
         node["ses"] = rhs.ses;
@@ -1133,9 +1147,9 @@ template<>
 struct convert<OperatorEmailRecipientsConfig> {
     static Node encode(const OperatorEmailRecipientsConfig& rhs) {
         Node node;
-        node["alerts"] = rhs.alerts;
-        node["weekly"] = rhs.weekly;
-        node["security"] = rhs.security;
+        node["alerts"] = untold(rhs.alerts);
+        node["weekly"] = untold(rhs.weekly);
+        node["security"] = untold(rhs.security);
         return node;
     }
 

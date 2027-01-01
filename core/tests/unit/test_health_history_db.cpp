@@ -6,32 +6,44 @@
 #include "../helpers/db_suite.hpp"
 #include "../helpers/identities.hpp"
 #include "audit/Trail.hpp"
+#include "auth/stepup/StepUp.hpp"
 #include "config/Registry.hpp"
+#include "crypto/secrets/Manager.hpp"
 #include "db/query/health/FindingEvent.hpp"
 #include "db/query/health/FindingState.hpp"
 #include "db/query/sync/Event.hpp"
 #include "health/Findings.hpp"
 #include "health/History.hpp"
 #include "log/Registry.hpp"
+#include "ops/Audit.hpp"
 #include "ops/Config.hpp"
 #include "ops/Error.hpp"
 #include "ops/Health.hpp"
 #include "ops/Stats.hpp"
 #include "ops/Vaults.hpp"
+#include "protocols/shell/Router.hpp"
+#include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
+#include "protocols/ws/handler/Email.hpp"
 #include "protocols/ws/handler/Health.hpp"
 #include "rbac/role/Admin.hpp"
+#include "runtime/Deps.hpp"
 #include "stats/model/DashboardOverview.hpp"
 #include "sync/model/Event.hpp"
+#include "UsageManager.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <nlohmann/json.hpp>
+#include <paths.h>
 #include <pqxx/pqxx>
 
 #include <algorithm>
 #include <ctime>
+#include <filesystem>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace vh::test_health_history_db {
@@ -48,11 +60,21 @@ const health::Key kWarning{"system.db.warning", ""};
 
 class HealthHistoryDb : public vh::test::db::Suite {
 protected:
-    static void SetUpTestSuite() { (void)setUpDbSuite("health_history"); }
+    static void SetUpTestSuite() {
+        if (!setUpDbSuite("health_history")) return;
+        // Settings are saved to a private copy, never the tree's config.yaml.
+        previousConfigPath = paths::configPath;
+        if (std::filesystem::exists(previousConfigPath)) std::filesystem::copy_file(previousConfigPath, root / "config.yaml");
+        paths::configPath = root / "config.yaml";
+    }
     static void TearDownTestSuite() {
+        if (skipTests) return;
+        paths::configPath = previousConfigPath;
         health::setActiveSourceForTesting({});
         tearDownDbSuite();
     }
+
+    inline static std::filesystem::path previousConfigPath;
 
     void SetUp() override {
         Suite::SetUp();
@@ -256,6 +278,105 @@ TEST_F(HealthHistoryDb, AChangedSettingIsToldInWords) {
         "[ops::config] discovery was changed"};
     std::ranges::sort(wanted);
     EXPECT_EQ(told, wanted);
+}
+
+// Whatever section it is in and wherever it was made, in every place that tells it (ops::config, SettingsAudit.*).
+TEST_F(HealthHistoryDb, AChangeInAnySectionReachesTheTimelineTheCommandLineAndTheTrail) {
+    namespace stepup = auth::stepup;
+    const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+    const auto was = config::Registry::get();
+    nlohmann::json settings = was;
+    settings["sync"]["event_audit_max_entries"] = was.sync.event_audit_max_entries + 1;
+    settings["services"]["connection_lifecycle_manager"]["idle_timeout_minutes"] = 45;
+    settings["vaults"]["retention_window"] = "3d";
+    settings["database"]["pool_size"] = was.database.pool_size + 1;
+    settings["email"]["reply_to"] = "secret-address@example.com";
+    {
+        const stepup::Scope host(stepup::Channel::Host);
+        (void)ops::config::saveSettings(superUser, settings);
+    }
+    const auto plain = test::identities::detachedUser(9203, "settings_none", std::make_shared<rbac::role::Admin>(rbac::role::Admin::None()));
+    settings["sync"]["event_audit_max_entries"] = 9;
+    EXPECT_THROW((void)ops::config::saveSettings(plain, settings), ops::Denied);
+    ASSERT_TRUE(vh::audit::Trail::instance()->flushNow());
+
+    const auto who = "[ops::config] " + superUser->name() + " changed ";
+    const auto n = [](const auto value) { return std::to_string(value); };
+    const std::vector<std::string> wanted{
+        who + "sync.event_audit_max_entries from " + n(was.sync.event_audit_max_entries) + " to " + n(was.sync.event_audit_max_entries + 1),
+        who + "services.connection_lifecycle_manager.idle_timeout_minutes from " +
+            n(was.services.connection_lifecycle_manager.idle_timeout_minutes) + " to 45",
+        who + "vaults.retention_window from 1d to 3d",
+        who + "database.pool_size from " + n(was.database.pool_size) + " to " + n(was.database.pool_size + 1) + " (works after a restart)",
+        who + "the email settings: email.reply_to (set, its value is not told) (no security recipient is notified now)"};
+
+    const auto timeline = ops::health::events(superUser, {.since = now - 5});
+    std::vector<std::string> told;
+    for (const auto& e : timeline.at("events"))
+        if (e.at("kind") == "config_changed") told.push_back(e.at("message"));
+    for (const auto& line : wanted) EXPECT_EQ(std::ranges::count(told, line), 1) << line;
+    EXPECT_EQ(timeline.dump().find("settings_none"), std::string::npos) << "what was refused changed nothing";
+
+    if (!runtime::Deps::get().shellUsageManager) runtime::Deps::get().shellUsageManager = std::make_shared<protocols::shell::UsageManager>();
+    const auto shell = std::make_shared<protocols::shell::Router>();
+    protocols::shell::commands::registerHealthCommands(shell);
+    const auto printed = shell->executeLine("vh health events --limit 500", superUser, nullptr);
+    EXPECT_EQ(printed.exit_code, 0) << printed.stderr_text;
+    for (const auto& line : wanted) EXPECT_NE(printed.stdout_text.find("changed: " + line), std::string::npos) << line;
+
+    const auto trail = ops::audit::list(superUser, {}, 100);
+    bool refused = false;
+    for (const auto& r : trail.events) {
+        EXPECT_EQ((r.message + r.details).find("secret-address"), std::string::npos);
+        if (r.action == "ops.config" && r.outcome == "denied") {
+            refused = true;
+            EXPECT_EQ(r.actor, "settings_none");
+            EXPECT_EQ(r.message, "[ops::config] settings_none could not change sync.event_audit_max_entries: not allowed");
+        }
+        if (r.message == wanted[3]) {
+            const auto details = json::parse(r.details);
+            EXPECT_EQ(details.at("changed"), "database.pool_size");
+            EXPECT_EQ(details.at("channel"), "host");
+            EXPECT_EQ(details.at("effect"), "after_restart");
+        }
+        if (r.message == wanted[0]) {
+            EXPECT_EQ(json::parse(r.details).at("effect"), "now");
+        }
+    }
+    EXPECT_TRUE(refused);
+    for (const auto& line : wanted) EXPECT_EQ(std::ranges::count(trail.events, line, &vh::audit::Record::message), 1) << line;
+    (void)ops::config::saveSettings(superUser, nlohmann::json(was));
+}
+
+// They are kept sealed, not in config.yaml, and were changed without a trace.
+TEST_F(HealthHistoryDb, AnEmailCredentialIsNamedWithoutItsValue) {
+    auto& deps = runtime::Deps::get();
+    const auto previous = std::exchange(deps.secretsManager, crypto::secrets::Manager::createForTesting({}));
+    const auto session = std::make_shared<protocols::ws::Session>(std::make_shared<protocols::ws::Router>());
+    session->user = superUser;
+    const auto set = [&](const json& payload) { (void)protocols::ws::handler::Email::setProviderSecret(payload, session); };
+    const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+    set({{"provider", "resend"}, {"api_key", "re_first"}});
+    set({{"provider", "resend"}, {"api_key", "re_first"}});   // the same again: nothing changed
+    set({{"provider", "resend"}, {"api_key", "re_second"}});
+    set({{"provider", "ses"}, {"access_key_id", "AKIAFIRST"}, {"secret_access_key", "sesfirst"}});
+    ASSERT_TRUE(vh::audit::Trail::instance()->flushNow());
+    deps.secretsManager = previous;
+
+    std::vector<std::string> told;
+    const auto timeline = ops::health::events(superUser, {.since = now - 5});
+    for (const auto& e : timeline.at("events"))
+        if (e.at("action") == "email.settings.change" && e.at("message").get<std::string>().contains("_key")) told.push_back(e.at("message"));
+    std::ranges::reverse(told);
+    const auto line = [](const std::string& what) {
+        return "[ops::config] " + superUser->name() + " changed the email settings: " + what + " (no security recipient is notified now)";
+    };
+    EXPECT_EQ(told, (std::vector<std::string>{
+                        line("email.resend.api_key (set, its value is not told)"), line("email.resend.api_key (changed, its value is not told)"),
+                        line("email.ses.access_key_id (set, its value is not told), email.ses.secret_access_key (set, its value is not told)")}));
+    for (const auto& r : ops::audit::list(superUser, {}, 100).events)
+        for (const auto* value : {"re_first", "re_second", "AKIAFIRST", "sesfirst"})
+            EXPECT_EQ((r.message + r.details).find(value), std::string::npos) << r.message;
 }
 
 TEST_F(HealthHistoryDb, TheListCarriesTheHistoryAndTheExplanation) {

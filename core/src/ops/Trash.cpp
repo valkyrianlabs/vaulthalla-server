@@ -458,25 +458,26 @@ Server server(const Actor& actor) {
 
 Server setServer(const Actor& actor, const ServerChange& change) {
     namespace d = trash_detail;
-    requireActor(actor);
-    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
-    const auto before = vh::config::Registry::trash(true);
-    const auto next = d::serverNext(before, change);
-    if (next == before) return server(actor);
-
-    if (const auto goes = d::serverGoes(before, next).text; !goes.empty()) {
-        if (!change.confirm) throw NeedsConfirmation(KEEP_CONFIRM, goes);
-        auth::stepup::require(auth::stepup::Family::DataDestroy, "trash.server.set");
-    } else auth::stepup::require(auth::stepup::Family::Settings);
-
-    vh::ops::config::setTrash(actor, next);
-    const auto text = [](const vh::config::TrashConfig& c) {
-        return fmt::format("keep {}, max_size {}, low_space {}", vh::config::keepTimeToString(c.keep),
-                           vh::config::diskShareToString(c.max_size), vh::config::diskShareToString(c.low_space));
+    const auto asked = [&] {
+        std::string names;
+        for (const auto& [given, name] : {std::pair{change.keep.has_value(), "trash.keep"}, std::pair{change.max_size.has_value(), "trash.max_size"},
+                                          std::pair{change.low_space.has_value(), "trash.low_space"}})
+            if (given) names += (names.empty() ? "" : ",") + std::string(name);
+        return names;
     };
-    vh::audit::record({.action = "trash.server.set", .actor_id = actor->id, .actor = actor->name(), .vault_id = std::nullopt,
-                       .entry_id = std::nullopt, .details = {{"from", text(before)}, {"to", text(next)}}},
-                      "[trash] " + actor->name() + " set the trash of this server: " + text(before) + " -> " + text(next));
+    vh::ops::config::recordRefusal(actor, asked, [&] {
+        requireActor(actor);
+        if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+        const auto before = vh::config::Registry::trash(true);
+        const auto next = d::serverNext(before, change);
+        if (next == before) return;
+
+        if (const auto goes = d::serverGoes(before, next).text; !goes.empty()) {
+            if (!change.confirm) throw NeedsConfirmation(KEEP_CONFIRM, goes);
+            auth::stepup::require(auth::stepup::Family::DataDestroy, "trash.server.set");
+        } else auth::stepup::require(auth::stepup::Family::Settings);
+        vh::ops::config::setTrash(actor, next);   // and records it
+    });
     return server(actor);
 }
 

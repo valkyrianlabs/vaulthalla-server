@@ -289,7 +289,7 @@ Config& Config::operator=(Config&&) noexcept = default;
     Config configFromText(const std::string& text) { return parseConfig(YAML::Load(text), nullptr); }
 
     // `mount`, `cloud` and `secrets` are the operator's alone: config.yaml only, never written by the daemon.
-    YAML::Node writableSections(const Config& c) {
+    YAML::Node markedSections(const Config& c) {
         YAML::Node root(YAML::NodeType::Map);
         const auto put = [&root]<typename T>(const std::string& key, const T& section) {
             root[key] = YAML::convert<T>::encode(section);
@@ -319,6 +319,17 @@ Config& Config::operator=(Config&&) noexcept = default;
         put("logging", c.logging);
         put("dev", c.dev);
         put("transfer", c.transfer);
+        return root;
+    }
+
+    YAML::Node writableSections(const Config& c) {
+        const auto unmark = [](const auto& self, YAML::Node node) -> void {
+            if (isUntold(node)) node.SetTag("");
+            if (node.IsMap()) for (auto entry : node) self(self, entry.second);
+            if (node.IsSequence()) for (auto item : node) self(self, item);
+        };
+        auto root = markedSections(c);
+        unmark(unmark, root);
         return root;
     }
 

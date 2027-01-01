@@ -4,6 +4,7 @@
 #include "config/Config.hpp"
 
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 #include <nlohmann/json.hpp>
@@ -13,6 +14,13 @@
 // settings.update skipped email validation entirely) and one apply step: saving, publishing to the registry, and
 // restarting the S3 gateway when s3_gateway.enabled changes (settings.update used to flip the key and leave the
 // gateway as it was).
+//
+// Every one of them ends in one place (commit in Config.cpp), which also records the change in the audit trail: who, which settings, from
+// what to what, over which channel, and whether it works now or after a restart. Each changed setting is told once. Most are
+// `ops.config`; the sign-in policy (`auth.mfa.policy.change`), email (`email.settings.change`), the trash (`trash.server.set`) and the
+// setup guide's answers (`setup.guide.change`) have actions of their own. A save that changes nothing leaves no event, a refused one an
+// `ops.config` event with the outcome denied or failure and no value. What asks for a step-up or a confirmation isn't a refusal:
+// auth::stepup records the former.
 namespace vh::ops::config {
 
 using Config = vh::config::Config;
@@ -48,14 +56,32 @@ Config setPricingSourcePolicy(const Actor& actor, vh::config::PricingSourcePolic
 // client from before it, changes nothing there.
 void setTrash(const Actor& actor, const vh::config::TrashConfig& trash);
 
+// The credentials email is sent with. They are kept sealed, not in config.yaml, and are settings all the same: super admins only, the
+// secrets step-up, and an event that names them without a value. One that is given can't be empty (Invalid).
+struct EmailSecrets {
+    std::optional<std::string> resend_api_key{}, ses_access_key_id{}, ses_secret_access_key{};
+};
+void setEmailSecrets(const Actor& actor, const EmailSecrets& secrets);
+
 // What a saved change says in the audit trail and in `vh health events`, one per section of config.yaml that differs, by the settings'
-// names there: "sharing.enable_anonymous from on to off", "device_server: port from 36972 to 40000, remote from off to on". The value of
-// a secret is never in it. Only the sections nobody else tells about: email, auth and trash have events of their own.
+// names there: "sharing.enable_anonymous from on to off", "device_server: port from 36972 to 40000, remote from off to on". A setting
+// that config.yaml's encoders mark (config::untold) is "email.from (changed, its value is not told)", and a password inside an address
+// is left out.
 struct ToldChange {
     std::string settings;   // comma separated, for the event's details
     std::string text;
+    std::string after_restart;   // those of `settings` that the server reads only when it starts
 };
 [[nodiscard]] std::vector<ToldChange> changesInWords(const Config& was, const Config& now);
+
+// For checks that come before one of the writes above: refuses everybody but super admins, and records it. `settings` says what was to
+// be changed.
+void requireMayChange(const Actor& actor, const std::string& settings, const std::string& text = "only super admins may change settings");
+// Runs a write and records its refusal before that goes on to the caller. `settings` is asked for only then.
+void recordRefusal(const Actor& actor, const std::function<std::string()>& settings, const std::function<void()>& write);
+
+// The one place, with any change: tests only.
+Config commitForTesting(const Actor& actor, const Config& next);
 
 // Refuses an invalid document (throws ops::Invalid) without touching anything. preview.derive.helper_dir is
 // read-only: a document that changes it is invalid (config.yaml only).

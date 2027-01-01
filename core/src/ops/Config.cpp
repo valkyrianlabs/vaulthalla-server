@@ -8,6 +8,7 @@
 #include "device/Peer.hpp"
 #include "aws/Sessions.hpp"
 #include "crypto/secrets/Manager.hpp"
+#include "email/providers/ResendProvider.hpp"
 #include "email/providers/SesProvider.hpp"
 #include "notifications/AccountSecurity.hpp"
 
@@ -23,17 +24,19 @@
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "protocols/device/Service.hpp"
-#include "protocols/ws/LogRedaction.hpp"
 #include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
+
+#include <fmt/format.h>
 
 #include <paths.h>
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <exception>
 #include <initializer_list>
 #include <optional>
 #include <cctype>
@@ -105,19 +108,6 @@ void requireSesSession(const vh::config::SesEmailConfig& from, const vh::config:
     }
 }
 
-// SES email changed how it signs in: the old session is dropped, and so is an access key Roles Anywhere has replaced.
-void sesSignInChanged(const Actor& actor, const vh::config::SesEmailConfig& from, const vh::config::SesEmailConfig& to) {
-    if (sesUsesRolesAnywhere(from) && (!sesUsesRolesAnywhere(to) || from.roles_anywhere != to.roles_anywhere))
-        aws::sessions().forget(aws::emailRolesAnywhere(*from.roles_anywhere));
-    if (from.auth == to.auth) return;
-    if (const auto& secrets = runtime::Deps::get().secretsManager; secrets && sesUsesRolesAnywhere(to)) {
-        secrets->removeSecret(email::providers::SesProvider::kAccessKeySecret);
-        secrets->removeSecret(email::providers::SesProvider::kSecretKeySecret);
-    }
-    log::Registry::audit()->info("[ops::config] {} changed SES email from {} to {}", actor->name(),
-                                 aws::to_string(from.auth), aws::to_string(to.auth));
-}
-
 void validateEmail(const Config& cfg) {
     validateSes(cfg.email.ses);
     requireAddress(cfg.email.from, "email.from");
@@ -148,12 +138,26 @@ bool guideKeepsLess(const Config& was, const Config& next) {
            next.auditing.trail.retention_days < was.auditing.trail.retention_days;
 }
 
+bool isUnset(const std::optional<YAML::Node>& value) {
+    return !value || value->IsNull() || (value->IsScalar() ? value->Scalar().empty() : value->size() == 0);
+}
+
+// "https://name:password@host": an address is told, what is in it to sign in with isn't.
+std::string withoutUserinfo(std::string text) {
+    const auto scheme = text.find("://");
+    if (scheme == std::string::npos) return text;
+    const auto begin = scheme + 3;
+    const auto at = text.find_last_of('@', text.find_first_of("/?#", begin));
+    return at == std::string::npos || at < begin ? text : text.replace(begin, at - begin, "(not told)");
+}
+
 // A value of config.yaml as a sentence has it.
 std::string valueInWords(const std::optional<YAML::Node>& value) {
     if (!value || value->IsNull()) return "not set";
+    if (vh::config::isUntold(*value)) return "(not told)";
     if (value->IsScalar()) {
         const auto& text = value->Scalar();
-        return text == "true" ? "on" : text == "false" ? "off" : text.empty() ? "not set" : text;
+        return text == "true" ? "on" : text == "false" ? "off" : text.empty() ? "not set" : withoutUserinfo(text);
     }
     if (value->size() == 0) return "none";
     std::string out;
@@ -164,17 +168,269 @@ std::string valueInWords(const std::optional<YAML::Node>& value) {
     return out;
 }
 
-// What was saved, by whom. The sections it is about are told nowhere else.
-void tellChanges(const Actor& actor, const Config& was, const Config& now) {
-    for (const auto& change : changesInWords(was, now))
-        vh::audit::record({.action = "ops.config", .actor_id = actor->id, .actor = actor->name(), .details = {{"changed", change.settings}}},
-                          "[ops::config] " + actor->name() + " changed " + change.text);
+std::string untoldInWords(const bool wasSet, const bool isSet) {
+    return isSet ? std::string(wasSet ? "(changed" : "(set") + ", its value is not told)" : "(cleared)";
 }
 
-// `restartGateway`: restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands).
-// `trash`: the only one that changes trash.*; everybody else keeps what config.yaml has, also after an edit by hand.
-Config commit(const Actor& actor, Config next, const bool restartGateway = false, const vh::config::TrashConfig* trash = nullptr) {
-    next.trash = trash ? *trash : vh::config::Registry::trash(true);
+// What the server reads once when it starts. The console says the same of those it shows (web/src/features/settings/schema.ts).
+bool waitsForRestart(const std::string& name) {
+    static constexpr std::array<std::string_view, 22> kAtStart{
+        "websocket_server.enabled", "websocket_server.host", "websocket_server.port",
+        "http_preview_server.enabled", "http_preview_server.host", "http_preview_server.port",
+        "database.", "logging.", "lockbox.", "auditing.audit_log.",
+        "auditing.trail.syslog", "auditing.trail.syslog_facility", "services.db_sweeper.",
+        "services.connection_lifecycle_manager.unauthenticated_timeout_seconds",
+        "services.connection_lifecycle_manager.sweep_interval_seconds", "sync.worker_threads", "sync.max_concurrent_passes",
+        "transfer.commit_workers", "preview.media.integrity", "preview.media.remote", "preview.derive.failure_ttl_hours",
+        "preview.derive.max_concurrency"};
+    return std::ranges::any_of(kAtStart, [&](const std::string_view key) {
+        return key.ends_with('.') ? name.starts_with(key) : name == key;
+    });
+}
+
+// One setting that differs, by its name in config.yaml and in words: "from on to off", "(set, its value is not told)".
+struct ChangedSetting {
+    std::string name;
+    std::string words;
+    bool atStart{};
+    [[nodiscard]] std::string section() const { return name.substr(0, name.find('.')); }
+};
+
+std::vector<ChangedSetting> changedSettings(const Config& was, const Config& now) {
+    const auto before = vh::config::markedSections(was);
+    // The gateway listens where it did until it is started again, which switching it on does.
+    const bool gatewayStays = was.s3_gateway.enabled && now.s3_gateway.enabled;
+    std::vector<ChangedSetting> out;
+    for (const auto& change : vh::config::file::changes(before, vh::config::markedSections(now))) {
+        const auto old = vh::config::file::at(before, change.path);
+        const bool hidden = (old && vh::config::isUntold(*old)) || (change.value && vh::config::isUntold(*change.value));
+        const auto name = change.name();
+        out.push_back({.name = name,
+                       .words = hidden ? untoldInWords(!isUnset(old), !isUnset(change.value))
+                                       : "from " + valueInWords(old) + " to " + valueInWords(change.value),
+                       .atStart = waitsForRestart(name) ||
+                                  (gatewayStays && (name == "s3_gateway.host" || name == "s3_gateway.port"))});
+    }
+    return out;
+}
+
+// Of one section or, with full names, of any.
+ToldChange told(const std::vector<ChangedSetting>& settings, const std::string& section = {}) {
+    ToldChange out;
+    std::string words;
+    for (const auto& s : settings) {
+        out.settings += (out.settings.empty() ? "" : ",") + s.name;
+        if (s.atStart) out.after_restart += (out.after_restart.empty() ? "" : ",") + s.name;
+        words += (words.empty() ? "" : ", ") + (section.empty() ? s.name : s.name.substr(section.size() + 1)) + " " + s.words;
+    }
+    out.text = (section.empty() ? "" : section + (settings.size() == 1 ? "." : ": ")) + words;
+    return out;
+}
+
+std::vector<ToldChange> toldBySection(const std::vector<ChangedSetting>& settings) {
+    std::vector<std::pair<std::string, std::vector<ChangedSetting>>> sections;
+    for (const auto& s : settings) {
+        if (sections.empty() || sections.back().first != s.section()) sections.push_back({s.section(), {}});
+        sections.back().second.push_back(s);
+    }
+    std::vector<ToldChange> out;
+    for (const auto& [section, changed] : sections) out.push_back(told(changed, section));
+    return out;
+}
+
+// Over which channel (console: web, `vh`: host, Desktop: device, an AI app: agent) and from which paired device. The words for a
+// message, when it was a device.
+std::string addChannel(nlohmann::json& details) {
+    const auto* scope = auth::stepup::Scope::current();
+    if (!scope) return {};
+    details["channel"] = std::string(auth::stepup::to_string(scope->channel()));
+    const auto& peer = scope->session() ? scope->session()->devicePeer() : nullptr;
+    if (!peer || !peer->deviceRowId) return {};
+    details["device"] = *peer->deviceRowId;
+    return " from the paired device " + peer->shortId();
+}
+
+// Whether what was saved works already, for the details and the message.
+std::string addEffect(nlohmann::json& details, const ToldChange& change) {
+    details["effect"] = change.after_restart.empty() ? "now" : "after_restart";
+    if (change.after_restart.empty()) return {};
+    details["after_restart"] = change.after_restart;
+    if (change.after_restart == change.settings) return " (works after a restart)";
+    return " (after a restart: " + change.after_restart + ")";
+}
+
+void recordChange(const Actor& actor, const std::string& action, const std::string& what, const ToldChange& change,
+                  nlohmann::json details = nlohmann::json::object()) {
+    details["changed"] = change.settings;
+    addChannel(details);
+    const auto effect = addEffect(details, change);
+    vh::audit::record({.action = action, .actor_id = actor->id, .actor = actor->name(), .details = std::move(details)},
+                      "[ops::config] " + actor->name() + " " + what + change.text + effect);
+}
+
+std::string mfaPolicyJoined(const std::vector<std::string>& items) {
+    std::string out;
+    for (const auto& i : items) out += (out.empty() ? "" : ",") + i;
+    return out;
+}
+
+// auth.mfa / auth.webauthn changed (#360, design 7.1): the sessions are re-judged at next use (policy epoch), the
+// change is audited as auth.mfa.policy.change, and a weakening is mailed to the security recipients.
+void recordMfaPolicyChange(const Actor& actor, const vh::config::AuthConfig& from, const vh::config::AuthConfig& to,
+                           const ToldChange& change) {
+    auth::session::assurance::policyChanged();
+    const auto weakened = auth::mfa::policy::weakenings(from, to);
+    nlohmann::json details{{"from", from.mfa.policy}, {"to", to.mfa.policy},
+                           {"admin_webauthn_only", to.mfa.admin_webauthn_only},
+                           {"admin_device_bound_only", to.mfa.admin_device_bound_only},
+                           {"rp_id_changed", from.webauthn.rp_id != to.webauthn.rp_id},
+                           {"weakened", mfaPolicyJoined(weakened)}, {"changed", change.settings}};
+    addChannel(details);
+    (void)addEffect(details, change);
+    vh::audit::record({.action = "auth.mfa.policy.change", .actor_id = actor->id, .actor = actor->name(), .details = std::move(details)},
+                      "[ops::config] " + actor->name() + " changed the MFA policy: " + change.text +
+                          (weakened.empty() ? "" : " (weakened: " + mfaPolicyJoined(weakened) + ")"),
+                      weakened.empty() ? spdlog::level::info : spdlog::level::warn);
+    if (weakened.empty()) return;
+    std::vector<std::pair<std::string, std::string>> facts{
+        {"Changed by", actor->name()},
+        {"Policy", from.mfa.policy + " -> " + to.mfa.policy},
+        {"Admins: passkeys only", std::string(from.mfa.admin_webauthn_only ? "on" : "off") + " -> " +
+                                      (to.mfa.admin_webauthn_only ? "on" : "off")},
+        {"Admins: device-bound passkeys only", std::string(from.mfa.admin_device_bound_only ? "on" : "off") + " -> " +
+                                                   (to.mfa.admin_device_bound_only ? "on" : "off")},
+        {"Weakened", mfaPolicyJoined(weakened)}};
+    if (from.webauthn.rp_id != to.webauthn.rp_id)
+        facts.emplace_back("Passkey relying party", from.webauthn.rp_id + " -> " + to.webauthn.rp_id);
+    notifications::account::send({
+        .event = "mfa.policy_weakened",
+        .title = "MFA policy weakened",
+        .summary = "The server's multi-factor sign-in policy was changed so that it protects less than before.",
+        .facts = std::move(facts),
+        .advice = "If nobody meant to do this, restore the setting in Settings > Security and review the audit trail.",
+        .to_user = false,
+    });
+}
+
+// Whether a security notice reaches the security recipients (notifications/AccountSecurity.hpp, OperatorEmailService).
+bool securityNoticesOn(const vh::config::EmailConfig& email, const vh::config::OperatorEmailsConfig& operators) {
+    return email.enabled && email.provider != vh::config::EmailProviderKind::None && operators.enabled &&
+           operators.security_alerts.enabled && !operators.recipients.security.empty();
+}
+
+int64_t missingFrom(const std::vector<std::string>& some, const std::vector<std::string>& all) {
+    return std::ranges::count_if(some, [&](const std::string& s) { return std::ranges::find(all, s) == all.end(); });
+}
+
+// The email settings changed, on whichever surface: who, over which channel and from which paired device, which
+// settings, and what became of the security notices. Never an address or a key.
+void recordEmailChange(const Actor& actor, const Config& was, const Config& now, const ToldChange& change) {
+    const auto& security = now.operator_emails.recipients.security;
+    const auto& securityWas = was.operator_emails.recipients.security;
+    const auto removed = missingFrom(securityWas, security);
+    const bool on = securityNoticesOn(now.email, now.operator_emails);
+    const bool quieter = removed > 0 || (!on && securityNoticesOn(was.email, was.operator_emails));
+
+    nlohmann::json details{{"changed", change.settings}, {"security_notices", on},
+                           {"security_recipients_added", missingFrom(security, securityWas)},
+                           {"security_recipients_removed", removed}};
+    const auto from = addChannel(details);
+    (void)addEffect(details, change);
+    vh::audit::record({.action = "email.settings.change", .actor_id = actor->id, .actor = actor->name(),
+                       .details = std::move(details)},
+                      "[ops::config] " + actor->name() + " changed the email settings" + from + ": " + change.text +
+                          (on ? "" : " (no security recipient is notified now)"),
+                      quieter ? spdlog::level::warn : spdlog::level::info);
+}
+
+void recordTrashChange(const Actor& actor, const vh::config::TrashConfig& was, const vh::config::TrashConfig& now, const ToldChange& change) {
+    const auto text = [](const vh::config::TrashConfig& c) {
+        return fmt::format("keep {}, max_size {}, low_space {}", vh::config::keepTimeToString(c.keep),
+                           vh::config::diskShareToString(c.max_size), vh::config::diskShareToString(c.low_space));
+    };
+    nlohmann::json details{{"from", text(was)}, {"to", text(now)}, {"changed", change.settings}};
+    addChannel(details);
+    (void)addEffect(details, change);
+    vh::audit::record({.action = "trash.server.set", .actor_id = actor->id, .actor = actor->name(), .details = std::move(details)},
+                      "[trash] " + actor->name() + " set the trash of this server: " + text(was) + " -> " + text(now));
+}
+
+// The settings auth::mfa::policy::policyChanged compares.
+bool isSignInPolicy(const std::string& name) {
+    static constexpr std::array<std::string_view, 4> kPolicy{"auth.mfa.policy", "auth.mfa.admin_webauthn_only",
+                                                             "auth.mfa.admin_device_bound_only", "auth.webauthn.rp_id"};
+    return std::ranges::find(kPolicy, name) != kPolicy.end();
+}
+
+std::vector<ChangedSetting> takeOut(std::vector<ChangedSetting>& from, const std::function<bool(const ChangedSetting&)>& which) {
+    std::vector<ChangedSetting> out;
+    std::ranges::copy_if(from, std::back_inserter(out), which);
+    std::erase_if(from, which);
+    return out;
+}
+
+// Everything that was saved, by whom, each setting once. What no event of its own takes is told by section, so a new section is, too.
+// `questions`: the setup guide's, whose one event has all of an answer.
+void recordSave(const Actor& actor, const Config& was, const Config& now, const std::string& questions) {
+    auto changed = changedSettings(was, now);
+    const auto email = takeOut(changed, [](const auto& s) { return s.section() == "email" || s.section() == "operator_emails"; });
+    if (!email.empty()) recordEmailChange(actor, was, now, told(email));
+    const auto trash = takeOut(changed, [](const auto& s) { return s.section() == "trash"; });
+    if (!trash.empty()) recordTrashChange(actor, was.trash, now.trash, told(trash));
+
+    auto rest = changed;
+    const auto policy = takeOut(rest, [](const auto& s) { return isSignInPolicy(s.name); });
+    if (!policy.empty()) recordMfaPolicyChange(actor, was.auth, now.auth, told(policy));
+    if (!questions.empty() && !changed.empty())
+        return recordChange(actor, "setup.guide.change", "changed in the setup guide ", told(changed), {{"questions", questions}});
+    for (const auto& change : toldBySection(rest)) recordChange(actor, "ops.config", "changed ", change);
+}
+
+// The credentials email is sent with, by the names of EmailSecrets: what happened to each.
+void recordEmailSecrets(const Actor& actor, const std::vector<ChangedSetting>& changed) {
+    if (changed.empty()) return;
+    const auto& now = vh::config::Registry::get();
+    recordEmailChange(actor, now, now, told(changed));
+}
+
+// SES email changed how it signs in: the old session is dropped, and so is an access key Roles Anywhere has replaced.
+void sesSignInChanged(const Actor& actor, const vh::config::SesEmailConfig& from, const vh::config::SesEmailConfig& to) {
+    using Ses = email::providers::SesProvider;
+    if (sesUsesRolesAnywhere(from) && (!sesUsesRolesAnywhere(to) || from.roles_anywhere != to.roles_anywhere))
+        aws::sessions().forget(aws::emailRolesAnywhere(*from.roles_anywhere));
+    if (from.auth == to.auth) return;
+    const auto& secrets = runtime::Deps::get().secretsManager;
+    if (!secrets || !sesUsesRolesAnywhere(to)) return;
+    std::vector<ChangedSetting> cleared;
+    for (const auto& [key, name] : {std::pair{Ses::kAccessKeySecret, "email.ses.access_key_id"},
+                                    std::pair{Ses::kSecretKeySecret, "email.ses.secret_access_key"}}) {
+        if (!secrets->hasSecret(key)) continue;
+        secrets->removeSecret(key);
+        cleared.push_back({.name = name, .words = untoldInWords(true, false)});
+    }
+    recordEmailSecrets(actor, cleared);
+}
+
+// Saved, but what it is for could not be put to work.
+void recordNoEffect(const Actor& actor, const std::string& section, const std::string& why) {
+    nlohmann::json details{{"section", section}, {"effect", "failed"}};
+    addChannel(details);
+    vh::audit::record({.action = "ops.config", .outcome = vh::audit::Outcome::Failure, .actor_id = actor->id, .actor = actor->name(),
+                       .details = std::move(details)},
+                      "[ops::config] what " + actor->name() + " changed in " + section + " is saved but doesn't work yet: " + why,
+                      spdlog::level::warn);
+}
+
+struct Save {
+    bool restartGateway = false;   // restart it even if s3_gateway.enabled is unchanged (the explicit enable/disable commands)
+    const vh::config::TrashConfig* trash = nullptr;   // the only one that changes trash.*; everybody else keeps what config.yaml has,
+                                                      // also after an edit by hand
+    std::string questions{};   // the setup guide's
+};
+
+// The one way a setting is saved, and the one place that records it.
+Config commit(const Actor& actor, Config next, const Save& how = {}) {
+    next.trash = how.trash ? *how.trash : vh::config::Registry::trash(true);
     const auto was = vh::config::Registry::get();
     const bool sharingChanged = nlohmann::json(was.sharing) != nlohmann::json(next.sharing);
     try {
@@ -182,14 +438,15 @@ Config commit(const Actor& actor, Config next, const bool restartGateway = false
     } catch (const vh::config::file::SaveError& e) {
         throw Error(e.what());
     }
-    tellChanges(actor, was, next);
+    recordSave(actor, was, next, how.questions);
+    sesSignInChanged(actor, was.email.ses, next.email.ses);
     // Share principals cached under the old switches (HTTP access, 15 s) must not outlive them.
     if (sharingChanged) {
         rbac::bumpPolicyEpoch();
         // The linked servers whose links go out here have to know its addresses.
         if (const auto links = vh::peer::linkService()) links->offerProxyToAll();
     }
-    if (restartGateway || next.s3_gateway.enabled != was.s3_gateway.enabled) {
+    if (how.restartGateway || next.s3_gateway.enabled != was.s3_gateway.enabled) {
         auto& runtime = runtime::Manager::instance();
         // Only a daemon that runs the gateway restarts it; elsewhere the change applies on the next start.
         if (runtime.getS3GatewayService()) runtime.restartService("S3GatewayService");
@@ -201,35 +458,81 @@ Config commit(const Actor& actor, Config next, const bool restartGateway = false
     if (next.pricing != was.pricing || next.discovery != was.discovery) vh::storage::s3::pricing::notifyPricingConfigChanged();
     // The device listener rebinds in place (remote connections on/off); nothing else restarts.
     if (nlohmann::json(next.device_server) != nlohmann::json(was.device_server)) {
-        if (const auto deviceServer = runtime::Manager::instance().getDeviceServer()) (void)deviceServer->applyConfig();
+        if (const auto deviceServer = runtime::Manager::instance().getDeviceServer())
+            if (const auto status = deviceServer->applyConfig(); status.error) recordNoEffect(actor, "device_server", *status.error);
     }
     return next;
 }
 
+// The settings a document asks to change, as the settings JSON names them; only names the server knows.
+void askedSettings(const nlohmann::json& now, const nlohmann::json& asked, const std::string& name, std::string& out) {
+    if (now == asked) return;
+    if (!now.is_object() || !asked.is_object()) {
+        if (!name.empty()) out += (out.empty() ? "" : ",") + name;
+        return;
+    }
+    for (const auto& [key, value] : asked.items())
+        if (now.contains(key)) askedSettings(now.at(key), value, name.empty() ? key : name + "." + key, out);
 }
 
-std::vector<ToldChange> changesInWords(const Config& was, const Config& now) {
-    const auto before = vh::config::writableSections(was);
-    const auto all = vh::config::file::changes(before, vh::config::writableSections(now));
-    std::vector<ToldChange> out;
-    for (const auto* section : {"sharing", "discovery", "pricing", "device_server", "s3_gateway"}) {
-        ToldChange told;
-        std::vector<std::string> parts;
-        for (const auto& change : all) {
-            if (change.path.size() < 2 || change.path.front() != section) continue;
-            told.settings += (told.settings.empty() ? "" : ",") + change.name();
-            const auto name = change.name().substr(change.path.front().size() + 1);
-            parts.push_back(protocols::ws::isSensitiveLogKey(change.path.back())
-                                ? name + " (its value is not told)"
-                                : name + " from " + valueInWords(vh::config::file::at(before, change.path)) + " to " +
-                                      valueInWords(change.value));
+// Names only: what was wrong with a value may quote it, and the caller is told.
+void refused(const Actor& actor, const std::string& settings, const vh::audit::Outcome outcome, const std::string& code,
+             const std::string& why) {
+    nlohmann::json details{{"asked", settings}, {"code", code}};
+    const auto from = addChannel(details);
+    const auto who = actor ? actor->name() : std::string("somebody who isn't signed in");
+    vh::audit::record({.action = "ops.config", .outcome = outcome, .actor_id = actor ? std::optional<uint32_t>(actor->id) : std::nullopt,
+                       .actor = actor ? actor->name() : std::string{}, .details = std::move(details)},
+                      "[ops::config] " + who + " could not change " + (settings.empty() ? "settings" : settings) + from + ": " + why,
+                      spdlog::level::warn);
+}
+
+}
+
+std::vector<ToldChange> changesInWords(const Config& was, const Config& now) { return toldBySection(changedSettings(was, now)); }
+
+Config commitForTesting(const Actor& actor, const Config& next) {
+    const auto trash = next.trash;
+    return commit(actor, next, {.trash = &trash});
+}
+
+void requireMayChange(const Actor& actor, const std::string& settings, const std::string& text) {
+    if (actor && actor->isSuperAdmin()) return;
+    refused(actor, settings, vh::audit::Outcome::Denied, "denied", "not allowed");
+    requireActor(actor);
+    throw Denied(text);
+}
+
+void recordRefusal(const Actor& actor, const std::function<std::string()>& settings, const std::function<void()>& write) {
+    const auto tell = [&](const vh::audit::Outcome outcome, const std::string& code, const std::string& why) {
+        std::string names;
+        try {
+            names = settings();
+        } catch (const std::exception&) {
+            names.clear();   // what was asked can't even be read
         }
-        if (parts.empty()) continue;
-        told.text = section + std::string(parts.size() == 1 ? "." : ": ");
-        for (std::size_t i = 0; i < parts.size(); ++i) told.text += (i == 0 ? "" : ", ") + parts[i];
-        out.push_back(std::move(told));
+        refused(actor, names, outcome, code, why);
+    };
+    using vh::audit::Outcome;
+    try {
+        write();
+    } catch (const Denied&) {
+        tell(Outcome::Denied, "denied", "not allowed");
+        throw;
+    } catch (const Refused&) {
+        throw;   // asks for a step-up or an identity check: recorded where it is asked for
+    } catch (const NeedsConfirmation&) {
+        throw;
+    } catch (const Invalid&) {
+        tell(Outcome::Failure, "invalid", "a value isn't valid");
+        throw;
+    } catch (const Error&) {
+        tell(Outcome::Failure, "not_saved", "it was not saved");
+        throw;
+    } catch (const std::exception&) {
+        tell(Outcome::Failure, "fault", "something went wrong");
+        throw;
     }
-    return out;
 }
 
 void validateSettings(const nlohmann::json& settings) {
@@ -268,225 +571,180 @@ void validateSettings(const nlohmann::json& settings) {
     }
 }
 
-namespace {
-
-std::string mfaPolicyJoined(const std::vector<std::string>& items) {
-    std::string out;
-    for (const auto& i : items) out += (out.empty() ? "" : ",") + i;
-    return out;
-}
-
-// auth.mfa / auth.webauthn changed (#360, design 7.1): the sessions are re-judged at next use (policy epoch), the
-// change is audited as auth.mfa.policy.change, and a weakening is mailed to the security recipients.
-void recordMfaPolicyChange(const Actor& actor, const vh::config::AuthConfig& from, const vh::config::AuthConfig& to) {
-    if (!auth::mfa::policy::policyChanged(from, to)) return;
-    auth::session::assurance::policyChanged();
-    const auto weakened = auth::mfa::policy::weakenings(from, to);
-    vh::audit::record({.action = "auth.mfa.policy.change", .actor_id = actor->id, .actor = actor->name(),
-                       .details = {{"from", from.mfa.policy}, {"to", to.mfa.policy},
-                                   {"admin_webauthn_only", to.mfa.admin_webauthn_only},
-                                   {"admin_device_bound_only", to.mfa.admin_device_bound_only},
-                                   {"rp_id_changed", from.webauthn.rp_id != to.webauthn.rp_id},
-                                   {"weakened", mfaPolicyJoined(weakened)}}},
-                      "[ops::config] " + actor->name() + " changed the MFA policy: " + from.mfa.policy + " -> " +
-                          to.mfa.policy + (weakened.empty() ? "" : " (weakened: " + mfaPolicyJoined(weakened) + ")"),
-                      weakened.empty() ? spdlog::level::info : spdlog::level::warn);
-    if (weakened.empty()) return;
-    std::vector<std::pair<std::string, std::string>> facts{
-        {"Changed by", actor->name()},
-        {"Policy", from.mfa.policy + " -> " + to.mfa.policy},
-        {"Admins: passkeys only", std::string(from.mfa.admin_webauthn_only ? "on" : "off") + " -> " +
-                                      (to.mfa.admin_webauthn_only ? "on" : "off")},
-        {"Admins: device-bound passkeys only", std::string(from.mfa.admin_device_bound_only ? "on" : "off") + " -> " +
-                                                   (to.mfa.admin_device_bound_only ? "on" : "off")},
-        {"Weakened", mfaPolicyJoined(weakened)}};
-    if (from.webauthn.rp_id != to.webauthn.rp_id)
-        facts.emplace_back("Passkey relying party", from.webauthn.rp_id + " -> " + to.webauthn.rp_id);
-    notifications::account::send({
-        .event = "mfa.policy_weakened",
-        .title = "MFA policy weakened",
-        .summary = "The server's multi-factor sign-in policy was changed so that it protects less than before.",
-        .facts = std::move(facts),
-        .advice = "If nobody meant to do this, restore the setting in Settings > Security and review the audit trail.",
-        .to_user = false,
-    });
-}
-
-// The settings that differ, as dotted names; a list counts as one setting.
-void changedSettings(const nlohmann::json& from, const nlohmann::json& to, const std::string& name,
-                     std::vector<std::string>& out) {
-    if (!from.is_object() || !to.is_object()) {
-        if (from != to) out.push_back(name);
-        return;
-    }
-    for (const auto& [key, value] : to.items())
-        changedSettings(from.contains(key) ? from.at(key) : nlohmann::json(), value, name + "." + key, out);
-    for (const auto& [key, value] : from.items())
-        if (!to.contains(key)) changedSettings(value, nlohmann::json(), name + "." + key, out);
-}
-
-// Whether a security notice reaches the security recipients (notifications/AccountSecurity.hpp, OperatorEmailService).
-bool securityNoticesOn(const vh::config::EmailConfig& email, const vh::config::OperatorEmailsConfig& operators) {
-    return email.enabled && email.provider != vh::config::EmailProviderKind::None && operators.enabled &&
-           operators.security_alerts.enabled && !operators.recipients.security.empty();
-}
-
-int64_t missingFrom(const std::vector<std::string>& some, const std::vector<std::string>& all) {
-    return std::ranges::count_if(some, [&](const std::string& s) { return std::ranges::find(all, s) == all.end(); });
-}
-
-// The email settings changed, on whichever surface: who, over which channel and from which paired device, which
-// settings by name, and what became of the security notices. Never an address or a key.
-void recordEmailChange(const Actor& actor, const vh::config::EmailConfig& emailWas,
-                       const vh::config::OperatorEmailsConfig& operatorsWere, const Config& now) {
-    std::vector<std::string> changed;
-    changedSettings(emailWas, now.email, "email", changed);
-    changedSettings(operatorsWere, now.operator_emails, "operator_emails", changed);
-    if (changed.empty()) return;
-
-    std::string names;
-    for (const auto& name : changed) names += (names.empty() ? "" : ",") + name;
-    const auto& security = now.operator_emails.recipients.security;
-    const auto& securityWas = operatorsWere.recipients.security;
-    const auto removed = missingFrom(securityWas, security);
-    const bool on = securityNoticesOn(now.email, now.operator_emails);
-    const bool quieter = removed > 0 || (!on && securityNoticesOn(emailWas, operatorsWere));
-
-    nlohmann::json details{{"changed", names}, {"security_notices", on},
-                           {"security_recipients_added", missingFrom(security, securityWas)},
-                           {"security_recipients_removed", removed}};
-    std::string from;
-    if (const auto* scope = auth::stepup::Scope::current()) {
-        details["channel"] = std::string(auth::stepup::to_string(scope->channel()));
-        if (const auto& peer = scope->session() ? scope->session()->devicePeer() : nullptr; peer && peer->deviceRowId) {
-            details["device"] = *peer->deviceRowId;
-            from = " from the paired device " + peer->shortId();
-        }
-    }
-    vh::audit::record({.action = "email.settings.change", .actor_id = actor->id, .actor = actor->name(),
-                       .details = std::move(details)},
-                      "[ops::config] " + actor->name() + " changed the email settings" + from + ": " + names +
-                          (on ? "" : " (no security recipient is notified now)"),
-                      quieter ? spdlog::level::warn : spdlog::level::info);
-}
-
-}
-
 Config saveSettings(const Actor& actor, const nlohmann::json& settings) {
-    requireActor(actor);
-    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
-    validateSettings(settings);
-    auth::stepup::require(auth::stepup::Family::Settings);
-    const auto before = vh::config::Registry::get().auth;
-    const auto emailBefore = vh::config::Registry::get().email;
-    const auto operatorsBefore = vh::config::Registry::get().operator_emails;
-    auto next = withSettings(settings);
-    // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
-    if (before.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
-        auth::identity::requireVerifiedForChange(std::nullopt);
-    requireSesSession(emailBefore.ses, next.email.ses);
-    auto out = commit(actor, std::move(next));
-    sesSignInChanged(actor, emailBefore.ses, out.email.ses);
-    recordMfaPolicyChange(actor, before, out.auth);
-    recordEmailChange(actor, emailBefore, operatorsBefore, out);
+    Config out;
+    const auto asked = [&] {
+        std::string names;
+        askedSettings(vh::config::Registry::get(), settings, "", names);
+        return names;
+    };
+    recordRefusal(actor, asked, [&] {
+        requireActor(actor);
+        if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+        validateSettings(settings);
+        auth::stepup::require(auth::stepup::Family::Settings);
+        const auto was = vh::config::Registry::get();
+        auto next = withSettings(settings);
+        // design/core/identity-gates.md: switching the node-wide identity check off needs a verified session.
+        if (was.auth.identity_check.all_vaults && !next.auth.identity_check.all_vaults)
+            auth::identity::requireVerifiedForChange(std::nullopt);
+        requireSesSession(was.email.ses, next.email.ses);
+        out = commit(actor, std::move(next));
+    });
     return out;
 }
 
 Config saveEmailSettings(const Actor& actor, const nlohmann::json& patch) {
-    requireActor(actor);
-    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
-    if (!patch.is_object()) throw Invalid("email settings must be an object of sections");
+    Config out;
     nlohmann::json settings = vh::config::Registry::get();
-    for (const auto* section : {"email", "operator_emails"})
-        if (patch.contains(section)) settings[section].merge_patch(patch.at(section));
-    validateSettings(settings);
-    const Config asked(settings);
-    if (asked.email.resend.endpoint != vh::config::Registry::get().email.resend.endpoint)
-        auth::stepup::require(auth::stepup::Family::Settings);
-    else
-        auth::stepup::requireForEmailSettings();
-    requireSesSession(vh::config::Registry::get().email.ses, asked.email.ses);
-    // Only the two sections, on the settings as they are now: asking AWS takes seconds, and what someone else changed
-    // meanwhile stays.
-    auto next = vh::config::Registry::get();
-    const auto emailBefore = std::exchange(next.email, asked.email);
-    const auto operatorsBefore = std::exchange(next.operator_emails, asked.operator_emails);
-    auto out = commit(actor, next);
-    sesSignInChanged(actor, emailBefore.ses, out.email.ses);
-    recordEmailChange(actor, emailBefore, operatorsBefore, out);
+    const auto asked = [&] {
+        std::string names;
+        for (const auto* section : {"email", "operator_emails"})
+            if (patch.is_object() && patch.contains(section)) askedSettings(settings.at(section), patch.at(section), section, names);
+        return names.empty() ? std::string("email") : names;
+    };
+    recordRefusal(actor, asked, [&] {
+        requireActor(actor);
+        if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+        if (!patch.is_object()) throw Invalid("email.config.update payload must be an object");
+        auto merged = settings;
+        for (const auto* section : {"email", "operator_emails"})
+            if (patch.contains(section)) merged[section].merge_patch(patch.at(section));
+        validateSettings(merged);
+        const Config wanted(merged);
+        if (wanted.email.resend.endpoint != vh::config::Registry::get().email.resend.endpoint)
+            auth::stepup::require(auth::stepup::Family::Settings);
+        else
+            auth::stepup::requireForEmailSettings();
+        requireSesSession(vh::config::Registry::get().email.ses, wanted.email.ses);
+        // Only the two sections, on the settings as they are now: asking AWS takes seconds, and what someone else changed
+        // meanwhile stays.
+        auto next = vh::config::Registry::get();
+        next.email = wanted.email;
+        next.operator_emails = wanted.operator_emails;
+        out = commit(actor, next);
+    });
     return out;
+}
+
+void setEmailSecrets(const Actor& actor, const EmailSecrets& secrets) {
+    using email::providers::ResendProvider;
+    using email::providers::SesProvider;
+    struct One {
+        const char* key;
+        std::string name;
+        const std::optional<std::string>& value;
+    };
+    const std::array<One, 3> all{{{ResendProvider::kApiKeySecret, "email.resend.api_key", secrets.resend_api_key},
+                                  {SesProvider::kAccessKeySecret, "email.ses.access_key_id", secrets.ses_access_key_id},
+                                  {SesProvider::kSecretKeySecret, "email.ses.secret_access_key", secrets.ses_secret_access_key}}};
+    const auto asked = [&] {
+        std::string names;
+        for (const auto& s : all)
+            if (s.value) names += (names.empty() ? "" : ",") + s.name;
+        return names;
+    };
+    recordRefusal(actor, asked, [&] {
+        requireActor(actor);
+        if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+        for (const auto& s : all)
+            if (s.value && s.value->empty()) throw Invalid(s.name + " cannot be empty");
+        const auto& manager = runtime::Deps::get().secretsManager;
+        if (!manager) throw std::runtime_error("secrets manager is unavailable");
+        auth::stepup::require(auth::stepup::Family::Secrets);   // #359: a provider credential
+        std::vector<ChangedSetting> changed;
+        for (const auto& s : all) {
+            if (!s.value) continue;
+            const bool had = manager->hasSecret(s.key);
+            try {
+                if (had && manager->getSecret(s.key) == s.value) continue;
+            } catch (const std::exception&) {
+                // What is stored can't be opened any more: the new one replaces it.
+            }
+            manager->setSecret(s.key, *s.value);
+            changed.push_back({.name = s.name, .words = untoldInWords(had, true)});
+        }
+        recordEmailSecrets(actor, changed);
+    });
 }
 
 void setTrash(const Actor& actor, const vh::config::TrashConfig& trash) {
     requireActor(actor);
     if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
     vh::config::validateTrash(trash);
-    (void)commit(actor, vh::config::Registry::get(), false, &trash);
+    (void)commit(actor, vh::config::Registry::get(), {.trash = &trash});
 }
 
 Config saveGuideSettings(const Actor& actor, const std::string& questions, const std::function<void(Config&)>& set) {
-    requireActor(actor);
-    if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
-    const auto was = vh::config::Registry::get();
-    auto next = was;
-    set(next);
+    Config out;
     std::string changed;
-    for (const auto& change : vh::config::file::changes(vh::config::writableSections(was), vh::config::writableSections(next))) {
-        if (!setup_guide::isGuideKey(change.name()))
-            throw std::logic_error("the setup guide may not change " + change.name());
-        changed += (changed.empty() ? "" : ",") + change.name();
-    }
-    if (changed.empty()) return was;
-    validateSettings(nlohmann::json(next));
-    // The address passkeys belong to comes from the client: a device doesn't get to choose it on its session alone.
-    const bool passkeysChange = was.auth.webauthn.rp_id != next.auth.webauthn.rp_id || was.auth.webauthn.origins != next.auth.webauthn.origins;
-    if (!passkeysChange && !guideKeepsLess(was, next) && auth::mfa::policy::weakenings(was.auth, next.auth).empty())
-        auth::stepup::requireForSetupGuide();
-    else
-        auth::stepup::require(auth::stepup::Family::Settings);
-    auto out = commit(actor, next);
-    recordMfaPolicyChange(actor, was.auth, out.auth);
-
-    nlohmann::json details{{"questions", questions}, {"changed", changed}};
-    if (const auto* scope = auth::stepup::Scope::current()) {
-        details["channel"] = std::string(auth::stepup::to_string(scope->channel()));
-        if (const auto& peer = scope->session() ? scope->session()->devicePeer() : nullptr; peer && peer->deviceRowId)
-            details["device"] = *peer->deviceRowId;
-    }
-    vh::audit::record({.action = "setup.guide.change", .actor_id = actor->id, .actor = actor->name(), .details = details},
-                      "[ops::config] " + actor->name() + " changed settings in the setup guide: " + changed);
+    recordRefusal(actor, [&] { return changed; }, [&] {
+        requireActor(actor);
+        if (!actor->isSuperAdmin()) throw Denied("only super admins may change settings");
+        const auto was = vh::config::Registry::get();
+        auto next = was;
+        set(next);
+        for (const auto& change : changedSettings(was, next)) {
+            if (!setup_guide::isGuideKey(change.name)) throw std::logic_error("the setup guide may not change " + change.name);
+            changed += (changed.empty() ? "" : ",") + change.name;
+        }
+        if (changed.empty()) {
+            out = was;
+            return;
+        }
+        validateSettings(nlohmann::json(next));
+        // The address passkeys belong to comes from the client: a device doesn't get to choose it on its session alone.
+        const bool passkeysChange = was.auth.webauthn.rp_id != next.auth.webauthn.rp_id || was.auth.webauthn.origins != next.auth.webauthn.origins;
+        if (!passkeysChange && !guideKeepsLess(was, next) && auth::mfa::policy::weakenings(was.auth, next.auth).empty())
+            auth::stepup::requireForSetupGuide();
+        else
+            auth::stepup::require(auth::stepup::Family::Settings);
+        out = commit(actor, next, {.questions = questions});
+    });
     return out;
 }
 
 Config setDeviceRemote(const Actor& actor, const bool enabled) {
-    requireActor(actor);
-    if (!actor->isSuperAdmin()) throw Denied("only super admins may turn remote device connections on or off");
-    auto next = vh::config::Registry::get();
-    if (enabled && !next.device_server.remote)
-        auth::stepup::require(auth::stepup::Family::DeviceTrust, std::string("device.remote.enable"));
-    next.device_server.remote = enabled;
-    return commit(actor, next);
+    Config out;
+    recordRefusal(actor, [] { return std::string("device_server.remote"); }, [&] {
+        requireActor(actor);
+        if (!actor->isSuperAdmin()) throw Denied("only super admins may turn remote device connections on or off");
+        auto next = vh::config::Registry::get();
+        if (enabled && !next.device_server.remote)
+            auth::stepup::require(auth::stepup::Family::DeviceTrust, std::string("device.remote.enable"));
+        next.device_server.remote = enabled;
+        out = commit(actor, next);
+    });
+    return out;
 }
 
 Config setPricingSourcePolicy(const Actor& actor, const vh::config::PricingSourcePolicy policy) {
-    requireActor(actor);
-    if (!actor->isSuperAdmin()) throw Denied("only super admins may choose the pricing source");
-    if (policy == vh::config::PricingSourcePolicy::Undecided)
-        throw Invalid("choose sovereign or cloud-fallback; a pricing source cannot be un-chosen");
-    auto next = vh::config::Registry::get();
-    if (next.pricing.source_policy == policy) return next;
-    next.pricing.source_policy = policy;
-    return commit(actor, next);
+    Config out;
+    recordRefusal(actor, [] { return std::string("pricing.source_policy"); }, [&] {
+        requireActor(actor);
+        if (!actor->isSuperAdmin()) throw Denied("only super admins may choose the pricing source");
+        if (policy == vh::config::PricingSourcePolicy::Undecided)
+            throw Invalid("choose sovereign or cloud-fallback; a pricing source cannot be un-chosen");
+        out = vh::config::Registry::get();
+        if (out.pricing.source_policy == policy) return;
+        out.pricing.source_policy = policy;
+        out = commit(actor, out);
+    });
+    return out;
 }
 
 Config setGatewayEnabled(const Actor& actor, const bool enabled) {
-    requireActor(actor);
-    using Perm = rbac::permission::admin::S3GatewayPermissions;
-    if (!actor->isSuperAdmin() && !rbac::resolver::Admin::has<Perm>({.user = actor, .permission = Perm::ManageService}))
-        throw Denied("admin.s3_gateway.manage_service is required to enable or disable the S3 gateway");
-    auto next = vh::config::Registry::get();
-    next.s3_gateway.enabled = enabled;
-    return commit(actor, next, true);
+    Config out;
+    recordRefusal(actor, [] { return std::string("s3_gateway.enabled"); }, [&] {
+        requireActor(actor);
+        using Perm = rbac::permission::admin::S3GatewayPermissions;
+        if (!actor->isSuperAdmin() && !rbac::resolver::Admin::has<Perm>({.user = actor, .permission = Perm::ManageService}))
+            throw Denied("admin.s3_gateway.manage_service is required to enable or disable the S3 gateway");
+        auto next = vh::config::Registry::get();
+        next.s3_gateway.enabled = enabled;
+        out = commit(actor, next, {.restartGateway = true});
+    });
+    return out;
 }
 
 }
