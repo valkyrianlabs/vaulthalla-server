@@ -24371,6 +24371,15 @@
           ]
         },
         {
+          "description": "Seconds since the server started, by a clock that setting the time doesn't move: 93784 is a day, 2 hours, 3 minutes and 4 seconds.",
+          "minimum": 0,
+          "name": "uptime_seconds",
+          "required": false,
+          "types": [
+            "integer"
+          ]
+        },
+        {
           "fields": [
             {
               "name": "all_running",
@@ -36753,7 +36762,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "ccc861e51771101efdb2c198ecfab40e17dae10327bf31efe9690052d57431ea",
+  "models_hash": "d46667011c6ed2376f6c6b3de37c58f4f31640fb0f76fe56b08717d8d46874ef",
   "protocol": {
     "min": 1,
     "version": 1
@@ -53050,7 +53059,7 @@
       "client_timeout_ms": 15000,
       "command": "health.subscribe",
       "confirmations": [],
-      "description": "Follow the health findings by push (design/health/findings.md §6): whenever the findings or their state change, the session gets an unsolicited frame {\"command\": \"health.changed\", \"data\": {\"revision\", \"overall_status\", \"error_count\", \"warning_count\", \"unattended_error_count\", \"unattended_warning_count\"}} (no requestId) and calls health.findings.list; the event carries no findings. Findings are evaluated every 15 seconds while anyone is subscribed; an acknowledge, silence or unsilence is pushed at once. Needs admin.stats.view, re-checked every 30 seconds: a session that lost it gets one last event {\"revision\", \"subscribed\": false}. One pending event per session, the newest wins, held while the session is slow to read. Subscribing again is harmless; the subscription ends with the session.",
+      "description": "Follow the health findings by push (design/health/findings.md §6): whenever the findings or their state change, the session gets an unsolicited frame {\"command\": \"health.changed\", \"data\": {\"revision\", \"overall_status\", \"error_count\", \"warning_count\", \"unattended_error_count\", \"unattended_warning_count\", \"uptime_seconds\"}} (no requestId) and calls health.findings.list; the event carries no findings. For example {\"command\": \"health.changed\", \"data\": {\"revision\": 7, \"overall_status\": \"warning\", \"error_count\": 0, \"warning_count\": 1, \"unattended_error_count\": 0, \"unattended_warning_count\": 1, \"uptime_seconds\": 93784}}; uptime_seconds, since the server started, is newer than the event: treat it as optional. Findings are evaluated every 15 seconds while anyone is subscribed; an acknowledge, silence or unsilence is pushed at once. Needs admin.stats.view, re-checked every 30 seconds: a session that lost it gets one last event {\"revision\", \"subscribed\": false}. One pending event per session, the newest wins, held while the session is slow to read. Subscribing again is harmless; the subscription ends with the session.",
       "effect": "read",
       "input": "none",
       "operation": null,
@@ -115705,5 +115714,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "f70c7537e44690016b60c47e47f47efa0c10a9fe1e04e5142b0f3d49fbcb35c7"
+  "ws_hash": "9cc7957210a31e42e5a6050e23c76172dd7c9b37bb3385a2f6adf4d09ce0f34b"
 }

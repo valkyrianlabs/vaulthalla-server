@@ -12,6 +12,7 @@
 #include "protocols/shell/Server.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
+#include "runtime/Uptime.hpp"
 #include "storage/Manager.hpp"
 #include "db/query/vault/BucketCapability.hpp"
 #include "db/query/vault/LayoutMigration.hpp"
@@ -491,6 +492,7 @@ SystemHealth SystemHealth::snapshot() {
         log::Registry::vaulthalla()->warn("[SystemHealth] sealing policy check failed: {}", e.what());
     }
 
+    out.uptimeSeconds = runtime::uptimeSeconds();
     out.overallStatus = computeOverallStatus(out);
     return out;
 }
@@ -684,6 +686,7 @@ void to_json(nlohmann::json& j, const LegacyContentHealth& health) {
 void to_json(nlohmann::json& j, const SystemHealth& health) {
     j = nlohmann::json{
         {"overall_status", to_string(health.overallStatus)},
+        {"uptime_seconds", health.uptimeSeconds},
         {"runtime", health.runtime},
         {"protocols", health.protocols},
         {"s3_gateway", health.s3Gateway},

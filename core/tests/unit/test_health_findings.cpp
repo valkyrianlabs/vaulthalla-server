@@ -600,9 +600,11 @@ TEST_F(HealthPushDb, ADigestChangePushesOnce) {
 
     active.push_back(raised("system.retention.overdue", "error"));
     notifier->tick(at(40));
-    const auto events = take(admin);
+    auto events = take(admin);
     ASSERT_EQ(events.size(), 1u);
     EXPECT_EQ(events[0].at("command"), "health.changed");
+    ASSERT_TRUE(events[0].at("data").at("uptime_seconds").is_number_unsigned());
+    events[0]["data"].erase("uptime_seconds");
     EXPECT_FALSE(events[0].contains("requestId"));
     EXPECT_EQ(events[0].at("data"), (json{{"revision", r0 + 1},
                                           {"overall_status", "error"},

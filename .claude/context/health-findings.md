@@ -125,7 +125,8 @@ vaulthalla/desktop#75; server issues #482, #483).
   `health::stateChanged()` after each acknowledge, silence and unsilence, which reaches the notifier
   (`health::setStateListener`) and makes the next pass (every 250 ms) evaluate at once. Event
   `{"command": "health.changed", "data": {revision, overall_status, error_count, warning_count,
-  unattended_error_count, unattended_warning_count}}`, no findings. Permission re-checked every 30 s; a session that
+  unattended_error_count, unattended_warning_count, uptime_seconds}}`, no findings (`runtime/Uptime.hpp`; `stats.system.health`
+  has it, too). Permission re-checked every 30 s; a session that
   lost it gets `{revision, "subscribed": false}` and nothing else. One pending event per session, built from the
   newest evaluation when it goes out, held while `Session::queuedFrames()` is at 64. The subscription lock is never
   held while the findings are read. Capability `health.push`.

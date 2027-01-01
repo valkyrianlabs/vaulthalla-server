@@ -6,3 +6,4 @@
   marks and adds health_finding_event and server_start
 - Findings are evaluated every minute without a subscriber, so that their history is complete
 - Reading some dashboard cards only no longer drops acknowledgements of findings on the others
+- ws: uptime_seconds in stats.system.health and the health.changed event

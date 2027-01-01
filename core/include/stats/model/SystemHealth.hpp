@@ -202,6 +202,7 @@ struct HealthSummary {
 
 struct SystemHealth {
     SystemHealthStatus overallStatus = SystemHealthStatus::Degraded;
+    std::uint64_t uptimeSeconds = 0;   // since this server started (runtime/Uptime.hpp)
     RuntimeHealth runtime;
     ProtocolHealth protocols;
     S3GatewayHealth s3Gateway;

@@ -320,6 +320,7 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
 
     sm::SystemHealth health;
     health.overallStatus = sm::SystemHealthStatus::Healthy;
+    health.uptimeSeconds = 93784;
     health.runtime.services.push_back({.entryName = "fuse", .serviceName = "FUSE", .running = true});
     health.s3Gateway.host = "0.0.0.0";
     health.s3Gateway.port = 39000;

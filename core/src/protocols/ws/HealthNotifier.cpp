@@ -6,6 +6,7 @@
 #include "ops/Error.hpp"
 #include "ops/Stats.hpp"
 #include "protocols/ws/Session.hpp"
+#include "runtime/Uptime.hpp"
 
 #include <version.h>
 
@@ -187,6 +188,7 @@ nlohmann::json HealthNotifier::healthEvent(const bool subscribedEvent) const {
     nlohmann::json data = {{"revision", revision_}};
     if (!subscribedEvent) data["subscribed"] = false;  // and nothing about the findings: it may no longer see them
     else {
+        data["uptime_seconds"] = runtime::uptimeSeconds();
         data["overall_status"] = summary_.overallStatus;
         data["error_count"] = summary_.errorCount;
         data["warning_count"] = summary_.warningCount;

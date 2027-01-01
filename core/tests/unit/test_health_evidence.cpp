@@ -4,6 +4,7 @@
 #include "aws/Overview.hpp"
 #include "health/Evidence.hpp"
 #include "health/History.hpp"
+#include "runtime/Uptime.hpp"
 #include "stats/model/DashboardOverview.hpp"
 #include "stats/model/DbStats.hpp"
 #include "stats/model/FuseStats.hpp"
@@ -215,10 +216,12 @@ TEST(HealthEvidence, OperationsSayWhatFailedWithoutThePath) {
     stats.stalledOperations = 1;
     stats.oldestInProgressOperationAgeSeconds = 1800;
     stats.recentOperationErrors.resize(3);
-    stats.recentOperationErrors[0] = {.source = "operation", .operation = "copy", .status = "error", .path = "/private/taxes.pdf",
+    stats.recentOperationErrors[0] = {.source = "operation", .operation = "copy", .status = "error", .target = "", .path = "/private/taxes.pdf",
                                       .error = "No space left on device", .occurredAt = kNow - 60};
-    stats.recentOperationErrors[1] = {.source = "operation", .operation = "move", .status = "cancelled", .occurredAt = kNow - 60};
-    stats.recentOperationErrors[2] = {.source = "operation", .operation = "move", .status = "error", .occurredAt = kNow - 2 * 86400};
+    stats.recentOperationErrors[1] = {.source = "operation", .operation = "move", .status = "cancelled", .target = "", .path = "",
+                                      .error = std::nullopt, .occurredAt = kNow - 60};
+    stats.recentOperationErrors[2] = {.source = "operation", .operation = "move", .status = "error", .target = "", .path = "",
+                                      .error = std::nullopt, .occurredAt = kNow - 2 * 86400};
     auto card = cardOf("system.operations");
     sm::fillOperationsCard(card, stats);
     const auto& failed = finding(card, "system.operations.failed_recent");
@@ -231,7 +234,7 @@ TEST(HealthEvidence, OperationsSayWhatFailedWithoutThePath) {
 sm::SystemHealth healthySystem() {
     sm::SystemHealth h;
     h.runtime.allRunning = true;
-    h.runtime.services = {{.entryName = "SyncController", .running = true}};
+    h.runtime.services = {{.entryName = "SyncController", .serviceName = "Sync", .running = true}};
     h.database = sm::DatabaseHealth{.reachable = true};
     auto& d = h.deps;
     d.storageManager = d.apiKeyManager = d.authManager = d.sessionManager = d.secretsManager = d.syncController = d.fsCache =
@@ -255,13 +258,15 @@ TEST(SystemHealthConcerns, EachFailedCheckIsItsOwnAndNamesWhat) {
 
     auto h = healthySystem();
     h.runtime.allRunning = false;
-    h.runtime.services.push_back({.entryName = "TrashJanitor", .running = false});
+    h.runtime.services.push_back({.entryName = "TrashJanitor", .serviceName = "Trash", .running = false});
     h.deps.httpCacheStats = false;
     h.deps.fuseSession = false;
     h.deps.secretsWarning = "No backup of the master secrets.";
     h.s3Gateway.configured = true;
     h.vaultsUnavailable = {{.vaultId = 7, .vaultName = "tapes", .reason = "key_missing", .detail = "no key"}};
-    h.vaultsRemoteUnavailable = {{.vaultId = 8, .paused = true}};
+    h.vaultsRemoteUnavailable.resize(1);
+    h.vaultsRemoteUnavailable[0].vaultId = 8;
+    h.vaultsRemoteUnavailable[0].paused = true;
     EXPECT_EQ(concernCodes(h),
               (std::vector<std::string>{"system.health.services", "system.health.components", "system.health.listeners",
                                         "system.health.fuse_missing", "system.health.vaults_unavailable",
@@ -284,6 +289,17 @@ TEST(SystemHealthConcerns, EachFailedCheckIsItsOwnAndNamesWhat) {
     h.database.reset();
     h.runtime.services.clear();
     EXPECT_EQ(concernCodes(h), (std::vector<std::string>{"system.health.services", "system.health.database"}));
+}
+
+TEST(SystemHealthUptime, IsSecondsSinceTheStart) {
+    using namespace std::chrono_literals;
+    const auto start = std::chrono::steady_clock::time_point(1h);
+    EXPECT_EQ(runtime::uptimeSeconds(start + 93784s + 999ms, start), 93784u);
+    EXPECT_EQ(runtime::uptimeSeconds(start, start), 0u);
+    EXPECT_EQ(runtime::uptimeSeconds(start - 1s, start), 0u);
+    auto h = healthySystem();
+    h.uptimeSeconds = 93784;
+    EXPECT_EQ(nlohmann::json(h).at("uptime_seconds"), 93784);
 }
 
 TEST(HealthEvidence, StorageFindingsKeepTheirVaults) {

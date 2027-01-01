@@ -16,7 +16,8 @@
 
 // ws push for health findings (design/health/findings.md §6): health.subscribe / unsubscribe and the unsolicited
 //   {"command": "health.changed", "data": {"revision": R, "overall_status": …, "error_count": …, "warning_count": …,
-//                                          "unattended_error_count": …, "unattended_warning_count": …}}
+//                                          "unattended_error_count": …, "unattended_warning_count": …,
+//                                          "uptime_seconds": …}}
 // a subscribed session gets whenever the findings or their state change. The event carries no findings: the client
 // calls health.findings.list.
 //  - Who: a signed-in web or paired device session whose user has admin.stats.view, re-checked every

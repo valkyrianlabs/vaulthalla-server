@@ -6,10 +6,10 @@
 export const WS_CONTRACT_VERSION = 3
 
 // What the daemon's meta.contract.get answers as ws_hash when it was built from the same book.
-export const WS_CONTRACT_HASH = 'f70c7537e44690016b60c47e47f47efa0c10a9fe1e04e5142b0f3d49fbcb35c7'
+export const WS_CONTRACT_HASH = '9cc7957210a31e42e5a6050e23c76172dd7c9b37bb3385a2f6adf4d09ce0f34b'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = 'ccc861e51771101efdb2c198ecfab40e17dae10327bf31efe9690052d57431ea'
+export const WS_MODELS_HASH = 'd46667011c6ed2376f6c6b3de37c58f4f31640fb0f76fe56b08717d8d46874ef'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -3606,6 +3606,7 @@ export interface WsModels {
    */
   'SystemHealth': {
     overall_status: 'healthy' | 'degraded' | 'critical'
+    uptime_seconds?: number
     runtime: {
       all_running: boolean
       service_count: number
@@ -7609,12 +7610,15 @@ export interface WsContract {
   /**
    * Follow the health findings by push (design/health/findings.md §6): whenever the findings or their state
    * change, the session gets an unsolicited frame {"command": "health.changed", "data": {"revision",
-   * "overall_status", "error_count", "warning_count", "unattended_error_count", "unattended_warning_count"}}
-   * (no requestId) and calls health.findings.list; the event carries no findings. Findings are evaluated
-   * every 15 seconds while anyone is subscribed; an acknowledge, silence or unsilence is pushed at once.
-   * Needs admin.stats.view, re-checked every 30 seconds: a session that lost it gets one last event
-   * {"revision", "subscribed": false}. One pending event per session, the newest wins, held while the session
-   * is slow to read. Subscribing again is harmless; the subscription ends with the session.
+   * "overall_status", "error_count", "warning_count", "unattended_error_count", "unattended_warning_count",
+   * "uptime_seconds"}} (no requestId) and calls health.findings.list; the event carries no findings. For
+   * example {"command": "health.changed", "data": {"revision": 7, "overall_status": "warning", "error_count":
+   * 0, "warning_count": 1, "unattended_error_count": 0, "unattended_warning_count": 1, "uptime_seconds":
+   * 93784}}; uptime_seconds, since the server started, is newer than the event: treat it as optional.
+   * Findings are evaluated every 15 seconds while anyone is subscribed; an acknowledge, silence or unsilence
+   * is pushed at once. Needs admin.stats.view, re-checked every 30 seconds: a session that lost it gets one
+   * last event {"revision", "subscribed": false}. One pending event per session, the newest wins, held while
+   * the session is slow to read. Subscribing again is harmless; the subscription ends with the session.
    */
   'health.subscribe': {
     payload: null
