@@ -1,5 +1,7 @@
 #include "db/query/sync/Event.hpp"
+#include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
+#include "storage/Manager.hpp"
 #include "sync/Controller.hpp"
 #include "sync/Local.hpp"
 #include "sync/model/Event.hpp"
@@ -10,6 +12,7 @@
 #include <chrono>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace vh::sync {
 
@@ -156,6 +159,11 @@ TEST_F(SyncWriteScheduling, WritesRespectFailureBackoffAndManualRequestsStillRun
 }
 
 TEST_F(SyncWriteScheduling, ARestartEndsThePassThatRunsAndNoOther) {
+    // No engines but these: another suite's would take the place of the tasks.
+    struct NoEngines {
+        std::shared_ptr<storage::Manager> held = std::exchange(runtime::Deps::get().storageManager, nullptr);
+        ~NoEngines() { runtime::Deps::get().storageManager = held; }
+    } const none;
     const auto stuck = addVault(1);
     const auto other = addVault(2);
     EXPECT_EQ(controller.restart({.vault_id = 1}), Controller::RunNowResult::NoTask) << "none runs";

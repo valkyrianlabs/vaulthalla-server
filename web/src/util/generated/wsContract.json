@@ -49751,6 +49751,15 @@
           ]
         },
         {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
           "minimum": 0,
           "name": "vault_id",
           "required": true,
@@ -116890,5 +116899,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "8da889cb408a05fda924aae15eb7e181c7062001a6864acdb2cc3d477b78c702"
+  "ws_hash": "68856fb941b38c9cb103b686661a3203b1acd9b994d1ef01d5f8d15bf54a56a7"
 }
