@@ -1,10 +1,12 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { NOW, reply, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
+import { NOW, OFFLINE, reply, scriptWs, type Answer, type Frame } from './helpers/scriptedWs'
 import { HOME, VPS, atVps, servers, standing, thisServer, vps } from './helpers/through'
 
 // Proxy Mirror (#671, design/sharing/proxy-mirror.md): links and gifts of one server at the address of a linked one, against scripted
 // answers. Needs no daemon (VAULTHALLA_E2E_OFFLINE=1). VAULTHALLA_E2E_SHOTS=<directory> saves the screens there at desktop and phone
 // width.
+
+test.skip(!OFFLINE, 'every answer is scripted: run with VAULTHALLA_E2E_OFFLINE=1')
 
 const show = async (page: Page, name: string, of?: string, see?: Locator) => {
   const dir = process.env.VAULTHALLA_E2E_SHOTS

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { armStepUp, authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
+import { authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
 import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame, type ScriptedRole } from './helpers/scriptedWs'
 
 // Mirrored vaults (/linked-servers/mirrors; design/peers/mirror.md): the area only exists for a super admin; the list's
@@ -16,7 +16,7 @@ import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame, type ScriptedRo
 
 test.skip(explicitSkipRequested(), 'VAULTHALLA_E2E_SKIP set')
 test.use({ ignoreHTTPSErrors: true, ...(OFFLINE ? {} : { storageState: authStatePath }) })
-test.beforeEach(({ page }) => armStepUp(page))
+// No armStepUp: the step-up is scripted too, and the handler would answer the dialog before confirmStepUp reads it.
 test.beforeAll(async ({ browser }) => {
   if (!OFFLINE) await authenticateAndSaveState(browser)
 })
@@ -195,10 +195,8 @@ const scriptMirrors = (page: Page, answer: (frame: Frame) => Answer | undefined,
 const confirmStepUp = async (page: Page, action: string) => {
   const stepUp = page.getByTestId('stepup-dialog')
   await expect(stepUp).toContainText(action)
-  if (OFFLINE) {
-    await stepUp.getByTestId('stepup-password').fill('scripted-password')
-    await stepUp.getByTestId('stepup-submit').click()
-  }
+  await stepUp.getByTestId('stepup-password').fill('scripted-password')
+  await stepUp.getByTestId('stepup-submit').click()
   await expect(stepUp).toHaveCount(0)
 }
 

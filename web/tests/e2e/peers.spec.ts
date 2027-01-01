@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { armStepUp, authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
+import { authenticateAndSaveState, authStatePath, explicitSkipRequested } from './helpers/auth'
 import { NOW, OFFLINE, count, scriptWs, type Answer, type Frame, type ScriptedRole } from './helpers/scriptedWs'
 import { servers, thisServer } from './helpers/through'
 
@@ -15,7 +15,7 @@ import { servers, thisServer } from './helpers/through'
 
 test.skip(explicitSkipRequested(), 'VAULTHALLA_E2E_SKIP set')
 test.use({ ignoreHTTPSErrors: true, ...(OFFLINE ? {} : { storageState: authStatePath }) })
-test.beforeEach(({ page }) => armStepUp(page))
+// No armStepUp: the step-up is scripted too, and the handler would answer the dialog before confirmStepUp reads it.
 test.beforeAll(async ({ browser }) => {
   if (!OFFLINE) await authenticateAndSaveState(browser)
 })
@@ -148,11 +148,8 @@ const scriptPeers = (page: Page, answer: (frame: Frame) => Answer | undefined, {
 const confirmStepUp = async (page: Page, what = 'Link this server with another server') => {
   const stepUp = page.getByTestId('stepup-dialog')
   await expect(stepUp).toContainText(what)
-  // Online, armStepUp answers it with the e2e account; offline it is filled here.
-  if (OFFLINE) {
-    await stepUp.getByTestId('stepup-password').fill('scripted-password')
-    await stepUp.getByTestId('stepup-submit').click()
-  }
+  await stepUp.getByTestId('stepup-password').fill('scripted-password')
+  await stepUp.getByTestId('stepup-submit').click()
   await expect(stepUp).toHaveCount(0)
 }
 
@@ -190,7 +187,7 @@ test.describe.serial('linked servers', () => {
         name: 'office',
         spki_sha256: hex('77aa'),
         compared_by: 'desktop',
-        health: health({ last_error: 'connection refused', next_attempt_at: NOW + 60 }),
+        health: health({ last_error: 'connection refused', next_attempt_at: Math.floor(Date.now() / 1000) + 60 }),
       }),
       peer({ id: 2, node_id: 'node-d-old', name: 'old-box', spki_sha256: hex('5150'), revoked: true, revoked_at: NOW - 86_400 }),
     ]

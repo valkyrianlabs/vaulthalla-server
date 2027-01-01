@@ -49,6 +49,8 @@ const wsTraffic = (page: Page) => {
       }
     })
     ws.on('framereceived', frame => {
+      // meta.hello lists every command the server has (12 KB and growing with each one): a fixed part of the handshake.
+      if (typeof frame.payload === 'string' && frame.payload.includes('"meta.hello.response"')) return
       stats.receivedBytes += typeof frame.payload === 'string' ? frame.payload.length : frame.payload.byteLength
     })
   })
@@ -117,7 +119,7 @@ test.describe.serial('console', () => {
     const traffic = wsTraffic(page)
     await gotoFiles(page)
     await page.waitForTimeout(2000)
-    // Session refresh + vault list + one directory listing: a few KB, never the 85 KB dashboard overview.
+    // Session refresh + vault list + one directory listing, beside meta.hello: a few KB, never the 85 KB dashboard overview.
     // Measure against a production build: React StrictMode doubles every request under `next dev`.
     expect(traffic.sentCommands).not.toContain('stats.dashboard.overview')
     expect(traffic.receivedBytes, 'ws bytes received while opening /files').toBeLessThan(20 * 1024)
@@ -190,7 +192,7 @@ test.describe.serial('console', () => {
     await page.getByRole('listbox').focus()
     for (const option of await page.getByRole('option').filter({ hasText: RUN }).all()) await option.click({ modifiers: ['Control'] })
     await page.keyboard.press('Delete')
-    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(page.getByRole('option').filter({ hasText: RUN })).toHaveCount(0, { timeout: 30_000 })
     expect(problems).toEqual([])
   })
@@ -216,7 +218,7 @@ test.describe.serial('console', () => {
     await page.getByRole('listbox').focus()
     for (const option of await page.getByRole('option').filter({ hasText: `${RUN}-drop-` }).all()) await option.click({ modifiers: ['Control'] })
     await page.keyboard.press('Delete')
-    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(page.getByRole('option').filter({ hasText: `${RUN}-drop-` })).toHaveCount(0, { timeout: 30_000 })
   })
 
@@ -268,7 +270,7 @@ test.describe.serial('console', () => {
     await gotoFiles(page)
     await page.getByRole('option', { name: new RegExp(folder) }).click()
     await page.keyboard.press('Delete')
-    await page.getByRole('button', { name: 'Delete', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(page.getByRole('option', { name: new RegExp(folder) })).toHaveCount(0, { timeout: 30_000 })
   })
 

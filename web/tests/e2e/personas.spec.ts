@@ -66,13 +66,13 @@ const asPersona = async (browser: Browser, persona: { name: string; password: st
 const navLabels = async (page: Page) => (await page.getByRole('navigation', { name: 'Main' }).getByRole('link').allInnerTexts()).map(t => t.trim()).filter(Boolean)
 
 test.describe.serial('personas', () => {
-  test('a user without admin permissions gets Files, Shares and their own Devices, and plain denials elsewhere', async ({ page, browser }) => {
+  test('a user without admin permissions gets Files, Shares, Gifts and their own Devices, and plain denials elsewhere', async ({ page, browser }) => {
     const persona = await createPersona(page, 'unprivileged')
     try {
       const { context, page: p, sent } = await asPersona(browser, persona)
       await expect(p).toHaveURL(/\/files/)
       // Everyone pairs Vaulthalla Desktop to their own account (components/shell/nav.ts).
-      expect(await navLabels(p)).toEqual(['Files', 'Shares', 'Devices'])
+      expect(await navLabels(p)).toEqual(['Files', 'Shares', 'Gifts', 'Devices'])
       for (const route of ['/users', '/groups', '/roles', '/health', '/settings', '/cost', '/notifications']) {
         await p.goto(route)
         await expect(p.getByText(/you don.t have access to this/i), route).toBeVisible({ timeout: 15_000 })
