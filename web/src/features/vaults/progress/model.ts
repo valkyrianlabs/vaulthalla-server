@@ -46,6 +46,15 @@ export const vaultRounds = (vaults: VaultProgress[]): VaultRound[] => {
   return [...running, ...ended]
 }
 
+// Of the rounds that ran a moment ago, those that are over and left nothing behind: their last round is that very one.
+export const finishedRounds = (ran: VaultRound[], vaults: VaultProgress[]): VaultRound[] =>
+  ran.flatMap(({ vault: { vault_id }, remote: { remote_id }, pass: { run } }) => {
+    const vault = vaults.find(v => v.vault_id === vault_id)
+    const remote = vault?.remotes.find(r => r.remote_id === remote_id)
+    const pass = remote?.last
+    return vault && remote && pass && !showsRound(remote.running) && pass.run === run && pass.status === 'success' && !pass.failed.files ? [{ vault, remote, pass }] : []
+  })
+
 export const overviewText = (vaults: VaultProgress[]): string => {
   const rounds = vaultRounds(vaults)
   const running = new Set(rounds.filter(r => r.pass === r.remote.running).map(r => r.vault.vault_id)).size

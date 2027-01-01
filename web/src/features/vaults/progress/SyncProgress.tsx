@@ -1,17 +1,23 @@
 'use client'
 
-import React from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { cn } from '@/util/cn'
 import { Badge } from '@/components/ui/Badge'
+import { DrawnCheck } from '@/components/ui/DrawnCheck'
+import { ENTER, reducedMotion } from '@/components/ui/arrive'
+import { RollingText } from '@/components/ui/RollingText'
 import { StatusLine } from '@/components/ui/Notice'
 import { Panel } from '@/components/ui/Panel'
 import { formatBytes, formatInt, formatTime } from '@/lib/format'
 import { useVaultProgress } from '@/features/vaults/progress/push'
+import { RUN_WORD } from '@/features/vaults/sync/runs/model'
 import { Bar, copyTitle, useNow, VaultLink } from '@/features/vaults/progress/parts'
 import {
   aloneText,
   fileName,
   filePercent,
   files,
+  finishedRounds,
   nextText,
   retryText,
   roundBar,
@@ -23,6 +29,7 @@ import {
   type RemoteProgress,
   type SyncFile,
   type SyncPass,
+  type VaultProgress,
   type VaultRound,
 } from '@/features/vaults/progress/model'
 
@@ -30,22 +37,82 @@ import {
 const SyncProgress = ({ vaultId }: { vaultId: number }) => {
   const { query } = useVaultProgress(vaultId)
   const data = query.data
-  return data?.vault ? <Rounds rounds={vaultRounds([data.vault])} serverNow={data.now} at={query.dataUpdatedAt} /> : null
+  return data?.vault ? <Rounds vaults={[data.vault]} serverNow={data.now} at={query.dataUpdatedAt} /> : null
+}
+
+const keyOf = (round: VaultRound) => `${round.vault.vault_id}-${round.remote.remote_id}`
+
+// A round that got everything through says so for a moment before its card closes.
+const HOLD_MS = 2_600
+const CLOSE_MS = 320
+const useFinished = (vaults: VaultProgress[], running: VaultRound[]) => {
+  const ids = running.map(r => r.pass.run).join()
+  const [seen, setSeen] = useState({ ids, running })
+  const [finished, setFinished] = useState<VaultRound[]>([])
+  if (seen.ids !== ids) {
+    setSeen({ ids, running })
+    const over = finishedRounds(seen.running, vaults)
+    const again = new Set(running.map(keyOf))
+    if (over.length || finished.some(f => again.has(keyOf(f)))) setFinished([...finished.filter(f => !again.has(keyOf(f))), ...over])
+  }
+  return [finished, (gone: VaultRound) => setFinished(now => now.filter(f => f !== gone))] as const
 }
 
 // `named`: rounds of several vaults, so each says whose it is. `serverNow`: the server's clock when the answer came, `at`.
-export const Rounds = ({ rounds, serverNow, at, named = false }: { rounds: VaultRound[]; serverNow: number; at: number; named?: boolean }) => {
+export const Rounds = ({ vaults, serverNow, at, named = false }: { vaults: VaultProgress[]; serverNow: number; at: number; named?: boolean }) => {
+  const rounds = vaultRounds(vaults)
+  const [finished, drop] = useFinished(vaults, rounds.filter(r => r.pass === r.remote.running))
   const now = useNow(rounds.length > 0)
-  if (!rounds.length) return null
+  if (!rounds.length && !finished.length) return null
   // The server's clock against this one: every time in the answer is the server's.
   const skew = serverNow - at / 1000
   return (
-    <div className="space-y-4" data-testid="sync-progress">
-      {rounds.map(({ vault, remote, pass }) => {
+    <div className="-mb-4" data-testid="sync-progress">
+      {[...rounds, ...finished].map(round => {
+        const { vault, remote, pass } = round
         const props = { remote, pass, skew, now, whose: named ? <VaultLink id={vault.vault_id} name={vault.vault_name} /> : undefined }
-        const key = `${vault.vault_id}-${remote.remote_id}`
-        return pass === remote.running ? <RunningRound key={key} {...props} /> : <EndedRound key={key} {...props} />
+        return (
+          <Place key={keyOf(round)} gone={finished.includes(round) ? () => drop(round) : null}>
+            {pass === remote.running ? <RunningRound {...props} /> : finished.includes(round) ? <FinishedRound {...props} /> : <EndedRound {...props} />}
+          </Place>
+        )
       })}
+    </div>
+  )
+}
+
+// A card takes its space as it comes and gives it back as it goes.
+const Place = ({ gone, children }: { gone: (() => void) | null; children: React.ReactNode }) => {
+  const [closing, setClosing] = useState(false)
+  const over = gone !== null
+  const card = useRef<HTMLDivElement>(null)
+  const height = useRef(0)
+  const wasOver = useRef(over)
+  // A finished round is a shorter card: it shrinks to that, and what is below comes along.
+  useLayoutEffect(() => {
+    const el = card.current
+    if (!el) return
+    const before = height.current
+    height.current = el.offsetHeight
+    if (wasOver.current !== over && before && !reducedMotion()) el.animate([{ height: `${before}px`, overflow: 'clip' }, { height: `${el.offsetHeight}px`, overflow: 'clip' }], { duration: CLOSE_MS, easing: ENTER })
+    wasOver.current = over
+  })
+  useEffect(() => {
+    if (!over) return setClosing(false)
+    const close = setTimeout(() => setClosing(true), HOLD_MS)
+    const leave = setTimeout(() => gone?.(), HOLD_MS + CLOSE_MS)
+    return () => {
+      clearTimeout(close)
+      clearTimeout(leave)
+    }
+    // Once per round that finished; `gone` is a new function on every render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [over])
+  return (
+    <div className={cn('grid transition-[grid-template-rows,opacity] duration-slow ease-enter', closing ? 'grid-rows-[0fr] opacity-0' : 'grid-rows-[1fr]')}>
+      <div className={cn('min-h-0 min-w-0', closing && 'overflow-hidden')}>
+        <div ref={card} className="pb-4">{children}</div>
+      </div>
     </div>
   )
 }
@@ -80,7 +147,7 @@ const RunningRound = ({ remote, pass, skew, now, whose }: RoundProps) => {
       <div className="flex flex-wrap items-end justify-between gap-x-7 gap-y-3 tabular">
         <div className="flex items-end gap-5">
           <p className="text-5xl leading-none font-semibold tracking-tight text-fg">
-            {Math.floor(percent)}
+            <RollingText quiet text={Math.floor(percent)} />
             <span className="ml-0.5 text-2xl text-fg-subtle">%</span>
           </p>
           <div className="text-sm">
@@ -148,6 +215,29 @@ const RunningRound = ({ remote, pass, skew, now, whose }: RoundProps) => {
     </Panel>
   )
 }
+
+const FinishedRound = ({ remote, pass, skew, now, whose }: RoundProps) => (
+  <Panel
+    title={
+      <>
+        {whose ?? 'Last round'} <span className="font-normal text-fg-subtle">{whose ? 'to' : 'with'} {copyTitle(remote)}</span>
+      </>
+    }
+    actions={
+      <span role="status" className="inline-flex items-center gap-2 text-sm font-medium text-ok">
+        <DrawnCheck className="size-5" />
+        {RUN_WORD.success}
+      </span>
+    }>
+    <Bar className="h-2.5" label={`Sync with ${copyTitle(remote)}`} text="100%" parts={[{ percent: 100, fill: 'ok' }]} />
+    <Footer>
+      {pass.total.bytes ? <span>{formatBytes(pass.total.bytes)}</span> : null}
+      {pass.total.files ? <span>{files(pass.total.files)}</span> : null}
+      {pass.ended_at ? <span>Ended {formatTime(pass.ended_at)}</span> : null}
+      <span>{nextText(remote.next, remote.state, skew, now)}</span>
+    </Footer>
+  </Panel>
+)
 
 const EndedRound = ({ remote, pass, skew, now, whose }: RoundProps) => (
   <Panel

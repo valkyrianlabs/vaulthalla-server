@@ -215,8 +215,6 @@
     /* A sheet comes from the edge it is docked to: --from is where it waits. */
     --animate-slide-in: slide-in var(--duration-slow) var(--curve-enter);
     --animate-slide-out: slide-out var(--duration-base) var(--curve-exit) both;
-    /* A figure that changed. */
-    --animate-roll-in: roll-in var(--duration-slow) var(--curve-enter), tint 1.4s var(--curve-exit);
     --animate-draw: draw var(--duration-long) var(--curve-enter) both;
     --animate-shimmer: shimmer 1.6s linear infinite;
     /* A figure that changed: the old digit leaves, the new one arrives from below (up) or above (down), and the whole
@@ -228,6 +226,42 @@
     --animate-changed: changed 1.4s ease-out;
     /* The one loop a page may have: it is live right now. */
     --animate-live: live 2.6s var(--curve-enter) infinite;
+    /* The same on a trend's newest sample, as a stroke: a chart that is stretched would squash a circle. */
+    --animate-halo: halo 2.6s var(--curve-enter) infinite;
+    /* A page, a tab or a list that arrives, from where it lies: --arrive is the way it comes. */
+    --animate-arrive: arrive var(--duration-slow) var(--curve-enter) backwards;
+    /* A mark that pops in at its place, and a column that stands up from its foot. */
+    --animate-mark-in: mark-in var(--duration-slow) var(--curve-snap) backwards;
+    --animate-stand-up: stand-up var(--duration-slow) var(--curve-snap) backwards;
+    /* A bar or a line that is uncovered from its start, once. */
+    --animate-uncover: uncover var(--duration-long) var(--curve-enter) backwards;
+    /* A trend with a newer sample moves on by --step, and its last point goes to its new height from --dx, --dy. */
+    --animate-move-on: move-on var(--duration-slow) var(--curve-enter);
+    --animate-settle: settle var(--duration-slow) var(--curve-enter);
+    /* What was not in a list a moment ago. */
+    --animate-arrived: arrived 1.8s var(--curve-exit);
+    /* Light runs once around a ring. */
+    --animate-sweep: sweep 900ms var(--curve-enter);
+
+    @keyframes halo {
+        0% { stroke-width: 4px; stroke-opacity: 0.6; }
+        70%, 100% { stroke-width: 15px; stroke-opacity: 0; }
+    }
+    @keyframes arrive { from { opacity: 0; translate: var(--arrive, 0 8px); } }
+    @keyframes mark-in { from { opacity: 0; scale: 0; } }
+    @keyframes stand-up { from { scale: 1 0; } }
+    @keyframes uncover {
+        from { clip-path: inset(-8px 100% -8px -8px); }
+        to { clip-path: inset(-8px); }
+    }
+    @keyframes move-on { from { transform: translateX(var(--step, 0)); } }
+    @keyframes settle { from { transform: translate(var(--dx, 0), var(--dy, 0)); } }
+    @keyframes arrived { 0%, 30% { background-color: var(--accent-soft); } }
+    @keyframes sweep {
+        0% { opacity: 0; rotate: -80deg; }
+        25% { opacity: 0.95; }
+        100% { opacity: 0; rotate: 300deg; }
+    }
 
     @keyframes digit-in-up { from { transform: translateY(100%); opacity: 0; } }
     @keyframes digit-in-down { from { transform: translateY(-100%); opacity: 0; } }
@@ -239,17 +273,17 @@
         70%, 100% { transform: scale(1.6); opacity: 0; }
     }
 
+    /* No end is given for what fades in: a band that is a tenth opaque must not flash on its way there. */
     @keyframes fade-in {
         from { opacity: 0; }
-        to { opacity: 1; }
     }
     @keyframes pop-in {
         from { opacity: 0; transform: translateY(4px) scale(0.98); }
-        to { opacity: 1; transform: none; }
+        to { transform: none; }
     }
     @keyframes grow-in {
         from { opacity: 0; transform: scale(0.92); }
-        to { opacity: 1; transform: none; }
+        to { transform: none; }
     }
     @keyframes shrink-out {
         from { opacity: 1; transform: none; }
@@ -261,18 +295,11 @@
     }
     @keyframes slide-in {
         from { opacity: 0; transform: translateX(var(--from, 3rem)); }
-        to { opacity: 1; transform: none; }
+        to { transform: none; }
     }
     @keyframes slide-out {
         from { opacity: 1; transform: none; }
         to { opacity: 0; transform: translateX(var(--from, 3rem)); }
-    }
-    @keyframes roll-in {
-        from { opacity: 0; transform: translateY(0.5em); }
-        to { opacity: 1; transform: none; }
-    }
-    @keyframes tint {
-        from { color: var(--accent-text); }
     }
     /* A line of pathLength 1 with a dash as long as itself. */
     @keyframes draw {
@@ -317,6 +344,17 @@
   }
   details[open]::details-content {
     block-size: auto;
+  }
+
+  /* What went wrong comes in, so it is seen where one looks. */
+  [role='alert'] {
+    animation: var(--animate-pop-in);
+  }
+
+  /* Toasts keep the console's pace, not their library's. */
+  [data-sonner-toast] {
+    transition-duration: var(--duration-slow) !important;
+    transition-timing-function: var(--curve-enter) !important;
   }
 
     html {
@@ -389,7 +427,6 @@
             --animate-fade-out: fade-out var(--duration-instant) linear both;
             --animate-slide-in: fade-in var(--duration-instant) linear;
             --animate-slide-out: fade-out var(--duration-instant) linear both;
-            --animate-roll-in: none;
             --animate-draw: none;
             --animate-shimmer: none;
             --animate-digit-in-up: none;
@@ -398,6 +435,15 @@
             --animate-digit-out-down: none;
             --animate-changed: none;
             --animate-live: none;
+            --animate-halo: none;
+            --animate-arrive: fade-in var(--duration-instant) linear;
+            --animate-mark-in: fade-in var(--duration-instant) linear;
+            --animate-stand-up: none;
+            --animate-uncover: none;
+            --animate-move-on: none;
+            --animate-settle: none;
+            --animate-arrived: none;
+            --animate-sweep: none;
             --animate-spin: none;
             --animate-ping: none;
             --animate-pulse: none;
@@ -409,6 +455,14 @@
             transition-duration: 0.01ms !important;
         }
     }
+}
+
+/* Nothing says "right now" while nobody looks or the server doesn't answer (components/shell/PageMotion). */
+[data-still] :is(.animate-live, .animate-halo, .animate-ping, .animate-pulse) {
+    animation: none;
+}
+[data-still] :is(.animate-spin, .skeleton) {
+    animation-play-state: paused;
 }
 
 /* What is on its way out keeps still inside: put back into the page, its own animations would start over. */
@@ -546,6 +600,29 @@
     }
 }
 
+/* A button gives way a little while it is pressed. Here and not in its class list: the sign-in page has no byte to spare. */
+@utility press {
+    transition: 150ms cubic-bezier(0.4, 0, 0.2, 1);
+    transition-property: background-color, border-color, color, box-shadow, opacity, scale;
+    @media (prefers-reduced-motion: no-preference) {
+        &:active { scale: 0.97; }
+    }
+}
+
+/* The parts of a panel that opens follow each other in. The first one is there with the panel. */
+@utility cascade {
+    & > :nth-child(n + 2) {
+        --arrive: 14px 0;
+        animation: var(--animate-arrive);
+        animation-delay: 238ms;
+    }
+    & > :nth-child(2) { animation-delay: 68ms; }
+    & > :nth-child(3) { animation-delay: 102ms; }
+    & > :nth-child(4) { animation-delay: 136ms; }
+    & > :nth-child(5) { animation-delay: 170ms; }
+    & > :nth-child(6) { animation-delay: 204ms; }
+}
+
 @utility scrollbar-thin {
     scrollbar-width: thin;
 }
@@ -553,6 +630,13 @@
 /* Native checkbox styling (components/ui/Choice.tsx): the check glyphs are data URLs, which can't live in class names.
    In the utilities layer: from an earlier one, the unticked box's own bg-well would win. */
 @layer utilities {
+    input.check-control {
+        background-size: 40%;
+        transition: border-color var(--duration-quick) var(--curve-enter), background-color var(--duration-quick) var(--curve-enter), background-size var(--duration-base) var(--curve-snap);
+    }
+    input.check-control:is(:checked, :indeterminate) {
+        background-size: 100%;
+    }
     .check-control:checked,
     .check-control:indeterminate {
         border-color: var(--accent);

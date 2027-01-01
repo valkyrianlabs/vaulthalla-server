@@ -44,8 +44,8 @@ test('the band closes around each run and sets the scale', () => {
 
 test('a flat series, a single sample and none at all', () => {
   assert.deepEqual(sparkShape(every(1, [7, 7]), box).lines, ['M2,12L102,12'])
-  assert.deepEqual(sparkShape([{ at: 5, value: 7 }], box), { lines: [], bands: [], dots: [{ x: 52, y: 12 }] })
-  for (const points of [[], every(1, [null, null])]) assert.deepEqual(sparkShape(points, box), { lines: [], bands: [], dots: [] })
+  assert.deepEqual(sparkShape([{ at: 5, value: 7 }], box), { lines: [], bands: [], dots: [{ x: 52, y: 12 }], last: { x: 52, y: 12 } })
+  for (const points of [[], every(1, [null, null])]) assert.deepEqual(sparkShape(points, box), { lines: [], bands: [], dots: [], last: null })
 })
 
 test('the window and the scale can be fixed', () => {

@@ -7,7 +7,8 @@ import { cn } from '@/util/cn'
 import { StatusIcon } from '@/components/ui/StatusIcon'
 import { HEALTH_TONE } from '@/components/ui/healthState'
 import { CircleDottedIcon } from '@/components/ui/icons'
-import { reducedMotion, usePageVisible } from '@/features/health/hooks'
+import { reducedMotion } from '@/components/ui/arrive'
+import { usePageVisible } from '@/features/health/hooks'
 import type { Headline } from '@/features/health/overview/checks'
 import Gate from '@/public/midnight-gate.webp'
 
@@ -56,6 +57,18 @@ const useSettled = () => {
   return settled
 }
 
+// Light runs around the gate's ring once when the server is well, after it was anything else: not known yet, in trouble, out of
+// reach. So it does when the server answers again, whatever it says then. Returns which time it is; 0: not yet.
+const useSweep = (state: string | null, reachable: boolean) => {
+  const [seen, setSeen] = useState({ state, reachable, turn: 0 })
+  if (seen.state !== state || seen.reachable !== reachable) {
+    const again = reachable && !seen.reachable
+    const well = reachable && state === 'healthy' && seen.state !== null && seen.state !== 'healthy'
+    setSeen({ state, reachable, turn: seen.turn + (again || well ? 1 : 0) })
+  }
+  return seen.turn
+}
+
 // The page's one loop in the text: these readings are being kept up to date right now.
 const LiveMarker = ({ live, note }: { live: boolean; note: string | null }) => {
   const visible = usePageVisible()
@@ -94,6 +107,7 @@ export const Header = ({
 }) => {
   const ref = useCollapse()
   const settled = useSettled()
+  const sweep = useSweep(headline?.state ?? null, !dimmed)
   const facts = [uptime && `Up ${uptime}`, version && `Version ${version}`].filter(Boolean)
   return (
     <header
@@ -110,6 +124,13 @@ export const Header = ({
           className="absolute top-0 right-0 aspect-[3/1] h-full animate-fade-in [mask-composite:intersect] [mask-image:linear-gradient(90deg,transparent_8%,#000_62%),linear-gradient(0deg,transparent,#000_55%)] max-sm:[mask-image:linear-gradient(90deg,transparent,#000_70%),linear-gradient(0deg,transparent_25%,#000_80%)]"
           style={{ transform: 'translateY(calc(var(--p, 0) * 2.25rem)) scale(1.04)', transformOrigin: '78% 47%', opacity: 'calc(1 - var(--p, 0) * 0.65)' }}>
           <NextImage src={Gate} alt="" priority unoptimized className="h-full w-full max-w-none" />
+          {sweep ? (
+            <span
+              key={sweep}
+              data-testid="gate-sweep"
+              className="absolute top-[46.1%] left-[78.05%] aspect-square w-[15.5%] -translate-1/2 animate-sweep rounded-full opacity-0 [background:conic-gradient(transparent_0_290deg,var(--accent-text)_350deg,transparent)] [mask-image:radial-gradient(closest-side,transparent_74%,#000_78%,#000_88%,transparent_92%)]"
+            />
+          ) : null}
           {settled ? <LivingGate src={Gate.src} state={headline?.state ?? null} reachable={!dimmed} /> : null}
         </div>
       </div>

@@ -1,0 +1,6 @@
+- Let pages, tabs and folders in the web console arrive from the side they lie on, and placeholders fade into what was loading.
+- Light new rows and files in a list once, and roll the digits of a figure that changed.
+- Confirm finished uploads and sync rounds with a check before their progress goes away.
+- Sweep a light over the health page's gate once when the server answers again or the last problem is gone.
+- Keep the sidebar's icons in place while it folds.
+- Stop every loop in the web console while its tab is hidden or the server can't be reached.

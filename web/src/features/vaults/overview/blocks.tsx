@@ -4,6 +4,7 @@ import React from 'react'
 import Link from 'next/link'
 import { cn } from '@/util/cn'
 import { SeverityBadge } from '@/components/ui/Badge'
+import { RollingText } from '@/components/ui/RollingText'
 import { Skeleton } from '@/components/ui/State'
 import { Button } from '@/components/ui/Button'
 import { ArrowsRotateIcon, ChevronRightIcon } from '@/components/ui/icons'
@@ -25,12 +26,15 @@ export const Metric = ({
   hint,
   tone,
   className,
+  relative = false,
 }: {
   label: React.ReactNode
   value: React.ReactNode
   hint?: React.ReactNode
   tone?: Tone
   className?: string
+  // "5 minutes ago": another text because time passed, not because something changed.
+  relative?: boolean
 }) => {
   const none = missing(value)
   return (
@@ -38,7 +42,7 @@ export const Metric = ({
       <dt className="truncate text-[11px] font-medium tracking-wide text-fg-subtle uppercase">{label}</dt>
       <dd className={cn('mt-0.5 flex items-center gap-1 text-[15px] font-semibold text-fg tabular', none && 'text-sm font-normal text-fg-faint', !none && tone && toneClasses[tone].text)}>
         {!none && tone && hasStatusIcon(tone) ? <StatusIcon tone={tone} /> : null}
-        <span className="min-w-0 break-words">{none ? NA : value}</span>
+        <span className="min-w-0 break-words">{none ? NA : typeof value === 'string' && !relative ? <RollingText text={value} /> : value}</span>
       </dd>
       {hint ? <dd className="text-xs break-words text-fg-subtle tabular">{hint}</dd> : null}
     </div>

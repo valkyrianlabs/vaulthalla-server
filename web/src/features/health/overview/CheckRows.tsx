@@ -12,7 +12,7 @@ import { ArrowsRotateIcon, ChevronRightIcon, DatabaseIcon, FolderTreeIcon, HardD
 import { formatUnit } from '@/features/health/units'
 import { CHECKS, type CheckId, type CheckRow } from '@/features/health/overview/checks'
 import { useHealth } from '@/features/health/state'
-import { RollingText } from '@/features/health/overview/RollingText'
+import { RollingText } from '@/components/ui/RollingText'
 import { DAY_SECONDS, sparkDomain, sparkPoints, type DayTrends, type Trend } from '@/features/health/trends/series'
 
 const ICON: Record<CheckId, React.ComponentType<React.SVGProps<SVGSVGElement>>> = {
@@ -33,8 +33,8 @@ export const trendLabel = (trend: Trend) => {
   return `${trend.label}, last 24 hours: ${formatUnit(last, trend.unit)}, between ${formatUnit(Math.min(...values), trend.unit)} and ${formatUnit(Math.max(...values), trend.unit)}`
 }
 
-export const DaySparkline = ({ trend, until, className, width = 132, height = 30 }: { trend: Trend; until: number; className?: string; width?: number; height?: number }) => (
-  <Sparkline points={sparkPoints(trend)} label={trendLabel(trend)} span={[until - DAY_SECONDS, until]} domain={sparkDomain(trend)} width={width} height={height} className={className} />
+export const DaySparkline = ({ trend, until, live, className, width = 132, height = 30 }: { trend: Trend; until: number; live?: boolean; className?: string; width?: number; height?: number }) => (
+  <Sparkline points={sparkPoints(trend)} label={trendLabel(trend)} span={[until - DAY_SECONDS, until]} domain={sparkDomain(trend)} width={width} height={height} live={live} className={className} />
 )
 
 // A sparkline that opens its metric large. It lies above the link of the row it stands in.
@@ -64,6 +64,7 @@ const Row = ({
   trendsPending,
   href,
   stale,
+  live,
 }: {
   id: CheckId
   row: CheckRow | undefined
@@ -71,6 +72,7 @@ const Row = ({
   trendsPending: boolean
   href: string | null
   stale: boolean
+  live: boolean
 }) => {
   const def = CHECKS.find(c => c.id === id)!
   const Icon = ICON[id]
@@ -101,7 +103,7 @@ const Row = ({
       <span className="col-start-3 row-span-2 row-start-2 flex h-[30px] items-center justify-self-end @4xl:order-3 @4xl:col-start-auto @4xl:row-span-1 @4xl:row-start-auto @4xl:justify-self-start">
         {trend && trends ? (
           <TrendButton trend={trend}>
-            <DaySparkline trend={trend} until={trends.until} className={cn('w-20 @4xl:w-[132px]', stale && 'text-fg-faint')} />
+            <DaySparkline trend={trend} until={trends.until} live={live} className={cn('w-20 @4xl:w-[132px]', stale && 'text-fg-faint')} />
           </TrendButton>
         ) : def.trend && trendsPending ? (
           <Bone className="h-5 w-20 @4xl:w-[132px]" />
@@ -124,6 +126,7 @@ export const CheckRows = ({
   trends,
   trendsPending,
   stale,
+  live,
 }: {
   // undefined: not known yet.
   rows: CheckRow[] | undefined
@@ -132,6 +135,7 @@ export const CheckRows = ({
   trends: DayTrends | undefined
   trendsPending: boolean
   stale: boolean
+  live: boolean
 }) => (
   <section aria-labelledby="health-checks" aria-busy={rows === undefined}>
     <div className="mb-1.5 flex items-baseline justify-between px-2 sm:px-3">
@@ -150,6 +154,7 @@ export const CheckRows = ({
           trendsPending={trendsPending}
           href={def.id in hrefs ? (hrefs[def.id] ?? null) : def.href}
           stale={stale}
+          live={live}
         />
       ))}
     </ul>

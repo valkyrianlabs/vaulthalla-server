@@ -48,7 +48,7 @@ export const HealthIndicator = ({ className }: { className?: string }) => {
         'inline-flex h-8 items-center gap-2 rounded-full border border-line bg-surface-1 px-2.5 text-xs text-fg-muted transition-colors hover:border-line-strong hover:text-fg',
         className,
       )}>
-      <StatusIcon tone={badge.tone} />
+      <StatusIcon key={badge.tone} tone={badge.tone} className="animate-mark-in" />
       <span className={cn('hidden whitespace-nowrap sm:inline', (badge.tone === 'danger' || badge.tone === 'warn') && tone.text)}>{badge.label}</span>
     </Link>
   )

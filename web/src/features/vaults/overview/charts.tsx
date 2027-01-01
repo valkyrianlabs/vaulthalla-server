@@ -139,15 +139,18 @@ export const TrendChart = ({
           {[0.25, 0.5, 0.75].map(f => (
             <line key={f} x1="0" x2={W} y1={PAD_TOP + f * (H - PAD_TOP - PAD_BOTTOM)} y2={PAD_TOP + f * (H - PAD_TOP - PAD_BOTTOM)} className="stroke-line" strokeWidth="1" vectorEffect="non-scaling-stroke" />
           ))}
+          {/* Drawn from left to right once, when the chart appears. */}
+          <g className="animate-uncover">
           <path d={area} fill={`url(#${gradientId})`} />
           <path d={line} fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          </g>
           {active ? (
             <line x1={x(active.t)} x2={x(active.t)} y1="0" y2={H} className="stroke-line-strong" strokeWidth="1" vectorEffect="non-scaling-stroke" />
           ) : null}
         </svg>
         {active && active.v !== null ? (
           <span
-            className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg ring-2 ring-bg"
+            className="pointer-events-none absolute size-2 -translate-x-1/2 -translate-y-1/2 rounded-full bg-fg ring-2 ring-bg transition-[left,top] duration-instant"
             style={{ left: `${(x(active.t) / W) * 100}%`, top: `${(y(active.v) / H) * 100}%` }}
           />
         ) : null}
@@ -175,7 +178,7 @@ export const ProportionBar = ({
   const sum = parts.reduce((acc, p) => acc + p.value, 0)
   return (
     <div className={className}>
-      <div className="flex h-2 gap-px overflow-hidden rounded-full bg-surface-3">
+      <div className="flex h-2 gap-px overflow-hidden rounded-full bg-surface-3 [&>*]:transition-[width] [&>*]:duration-slow">
         {sum > 0
           ? parts.map((p, i) => (
               <div key={p.label} className={cn('h-full', CATEGORY[Math.min(i, CATEGORY.length - 1)])} style={{ width: `${(p.value / sum) * 100}%` }} />
@@ -209,7 +212,7 @@ export const SplitBar = ({
   const sum = known.reduce((acc, p) => acc + (p.value as number), 0)
   return (
     <div className={className}>
-      <div className="flex h-1.5 overflow-hidden rounded-full bg-surface-3">
+      <div className="flex h-1.5 overflow-hidden rounded-full bg-surface-3 [&>*]:transition-[width] [&>*]:duration-slow">
         {sum > 0
           ? known.map(p => <div key={p.label} className={cn('h-full', toneClasses[p.tone].dot)} style={{ width: `${((p.value as number) / sum) * 100}%` }} />)
           : null}

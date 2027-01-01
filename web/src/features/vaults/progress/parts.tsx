@@ -50,7 +50,7 @@ export const Bar = ({ parts, label, text, className }: { parts: BarPart[]; label
     aria-valuetext={text}
     className={cn('flex h-2 w-full overflow-hidden rounded-full bg-surface-3', className)}>
     {parts.map((part, i) => (
-      <div key={i} className={cn('h-full transition-[width] duration-700 ease-linear motion-reduce:transition-none', FILL[part.fill])} style={{ width: `${part.percent}%` }} />
+      <div key={i} className={cn('h-full transition-[width,background-color] duration-700 ease-linear motion-reduce:transition-none', FILL[part.fill])} style={{ width: `${part.percent}%` }} />
     ))}
   </div>
 )

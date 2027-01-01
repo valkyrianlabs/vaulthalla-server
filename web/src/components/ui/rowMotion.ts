@@ -3,6 +3,9 @@ import { useLayoutEffect, useRef } from 'react'
 // More rows leaving at once than this are a filter or another page, not something done to them.
 const MOST_LEAVING = 3
 
+// More new ones at once than this are another list.
+const MOST_ADDED = 5
+
 // More rows than this move at once: nobody can follow them, and measuring them costs time.
 const MOST = 80
 
@@ -25,16 +28,23 @@ const fade = (row: HTMLElement, top: number, table: HTMLTableElement, timing: Ke
 
 // Rows that change places glide there, rows that are new fade in, and the rest closes the gap a removed row leaves.
 // A row that is taken out fades where it stood. The first rows of a list just stand there. Rows carry `data-row`.
-export const useRowMotion = () => {
+// `all`: the keys of everything there is, shown or not. A row that wasn't among them a moment ago is lit for a moment; one that
+// only comes back from behind a filter isn't.
+export const useRowMotion = (all: string[]) => {
   const body = useRef<HTMLTableSectionElement>(null)
+  const had = useRef<Set<string> | null>(null)
   const last = useRef<Map<string, { row: HTMLElement; top: number }> | null>(null)
   // After every render on purpose: positions are compared, so a render that moved nothing animates nothing.
   useLayoutEffect(() => {
     const rows = [...(body.current?.children ?? [])] as HTMLElement[]
     if (rows.length > MOST) {
       last.current = null
+      had.current = null
       return
     }
+    const known = had.current
+    had.current = new Set(all)
+    const added = known?.size ? all.filter(key => !known.has(key)) : []
     const now = new Map(rows.map(row => [row.dataset.row ?? '', { row, top: row.offsetTop }]))
     const before = last.current
     last.current = now
@@ -45,7 +55,10 @@ export const useRowMotion = () => {
       const key = row.dataset.row ?? ''
       const was = before.get(key)?.top
       const top = row.offsetTop
-      if (was === undefined) row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
+      if (was === undefined) {
+        row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
+        if (added.length <= MOST_ADDED && added.includes(key)) row.animate([{ backgroundColor: 'var(--accent-soft)' }, { backgroundColor: 'var(--accent-soft)', offset: 0.3 }, {}], { duration: 1800, easing: 'ease-out' })
+      }
       else if (was !== top) row.animate([{ transform: `translateY(${was - top}px)` }, { transform: 'none' }], timing)
     }
     const gone = [...before].filter(([key, { row }]) => !now.has(key) && !row.isConnected && !key.endsWith(' more'))
