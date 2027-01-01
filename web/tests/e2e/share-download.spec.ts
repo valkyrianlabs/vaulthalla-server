@@ -14,10 +14,19 @@ const ready = (over?: Record<string, unknown>): Answer => ({ data: { status: 're
 
 // A visitor without any session. `known` is what the server knows of them: the session's /download answers 401 once it is
 // false, and `ended` makes the link's own address answer 404. Only the question before a download (HEAD) is seen here: the
-// browser fetches the download itself past page.route.
+// browser fetches the download itself past page.route, from whatever serves the page. On a server that is the daemon, in front of
+// the console; here it is Next, whose answer depends on the build (404, or a redirect to the login). So the address is taken from
+// the link the page clicks, and not from where the download ended up.
 const visitor = async (page: Page, open: (frame: Frame) => Answer, server = { known: true, ended: false }) => {
   const sent: string[] = [], asked: string[] = [], frames: Frame[] = []
   await page.context().clearCookies()
+  await page.addInitScript(() => {
+    const click = HTMLAnchorElement.prototype.click
+    HTMLAnchorElement.prototype.click = function () {
+      if (this.hasAttribute('download')) (window as unknown as { fetched?: string }).fetched = this.href
+      return click.call(this)
+    }
+  })
   await page.routeWebSocket(url => url.pathname === '/ws/share', ws => {
     ws.onMessage(message => {
       const frame = JSON.parse(String(message)) as Frame
@@ -41,11 +50,12 @@ const visitor = async (page: Page, open: (frame: Frame) => Answer, server = { kn
   return { sent, asked, frames, server }
 }
 const button = (page: Page) => page.locator('main').getByRole('button')
-const press = async (page: Page) => {
-  const [download] = await Promise.all([page.waitForEvent('download'), button(page).click()])
-  const url = new URL(download.url())
+const fetched = async (page: Page, start: () => Promise<void>) => {
+  await Promise.all([page.waitForEvent('download'), start()])
+  const url = new URL((await page.evaluate(() => (window as unknown as { fetched?: string }).fetched))!)
   return url.pathname + url.search
 }
+const press = (page: Page) => fetched(page, () => button(page).click())
 
 test('one name and one button, whatever stands after the token', async ({ page }) => {
   const { sent } = await visitor(page, ready)
@@ -93,8 +103,7 @@ test('named people confirm their address, and the download starts by itself', as
   await page.getByLabel('Email').fill('alex@example.com')
   await page.getByRole('button', { name: 'Send me a code' }).click()
   await page.getByLabel('Code').fill('123456')
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Confirm and download' }).click()])
-  expect(new URL(download.url()).search).toBe(`?t=${SESSION}`)
+  expect(await fetched(page, () => page.getByRole('button', { name: 'Confirm and download' }).click())).toBe(`/download/link?t=${SESSION}`)
   await expect(button(page)).toHaveText('Download again')
   await expect(page.getByText('continue it from your browser’s downloads')).toBeVisible()
 
@@ -125,8 +134,7 @@ test('a link at a linked server confirms an address there and starts the downloa
   await page.getByLabel('Email').fill('alex@example.com')
   await page.getByRole('button', { name: 'Send me a code' }).click()
   await page.getByLabel('Code').fill('123456')
-  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Confirm and download' }).click()])
-  expect(new URL(download.url()).search).toBe(`?t=${SESSION}&via=${HOME}`)
+  expect(await fetched(page, () => page.getByRole('button', { name: 'Confirm and download' }).click())).toBe(`/download/link?t=${SESSION}&via=${HOME}`)
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Oma & Opa: Tapes 100% #1')
   expect(new Set(asked)).toEqual(new Set([`200 /download/link?t=${SESSION}&via=${HOME}`]))
   for (const frame of frames) expect(frame.payload).toMatchObject({ public_token: TOKEN, via: HOME })

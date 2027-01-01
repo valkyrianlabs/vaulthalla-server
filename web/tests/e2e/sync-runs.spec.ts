@@ -51,8 +51,6 @@ const open = async (page: Page, { capable = true, vault = VAULT as object, runs 
         return { data: { vault } }
       case 'stats.vault.sync':
         return { data: { stats: { vault_id: ID, overall_status: 'healthy', current_state: 'success', sync_interval_seconds: 3600, last_success_at: NOW - HOUR, error_count_24h: 1, ...stats } } }
-      case 'stats.vault.operations':
-        return { data: { stats: { vault_id: ID, scope: 'vault', overall_status: 'healthy', pending_operations: 0, in_progress_operations: 0, stalled_operations: 0, failed_operations_24h: 0 } } }
       case 'stats.vault.sync.runs': {
         if (denied) return { error: 'Not yours', code: 'denied' }
         const older = runs.filter(r => r.id < Number(p.before_id ?? Infinity))
@@ -64,7 +62,8 @@ const open = async (page: Page, { capable = true, vault = VAULT as object, runs 
   }
   const sent = await scriptWs(page, c => /^(meta\.hello$|storage\.|stats\.|sync\.|vault\.|pricing\.|recovery\.)/.test(c), answer)
   await page.goto(path)
-  await expect(page.getByRole('heading', { name: 'Sync status' })).toBeVisible()
+  // Behind a run that its link opened, too.
+  await expect(page.getByRole('heading', { name: 'Sync status', includeHidden: true })).toBeVisible()
   return sent
 }
 
@@ -168,6 +167,7 @@ test('the status says why, and a run that a limit stopped says which limit', asy
   const reason = 'S3 request budget exceeded for PUT'
   const stopped = run(LAST, { status: 'stalled', stall_reason: reason, num_ops_total: 0, bytes_up: 0 })
   await open(page, { runs: [stopped], stats: { overall_status: 'stalled', stalled_run_count: 1, last_stall_reason: reason } })
+  await expect(page.locator('dt', { hasText: /^Failed runs$/ })).toBeVisible()   // not "Errors": that could be files
   await expect(page.getByTestId('sync-status-reasons')).toHaveText(/limit of PUT requests in one run.*Request guardrails/)
   await expect(page.getByTestId('sync-runs')).not.toContainText('no operations')
   await mark(page, LAST).click()
@@ -178,7 +178,7 @@ test('the status says why, and a run that a limit stopped says which limit', asy
 test('the vault’s overview says what is wrong now, not what is over', async ({ page }) => {
   const reason = "bucket_stopped: reels isn't the bucket this vault knew"
   const health = (state: string) => ({ overall_status: state, stalled_run_count: state === 'stalled' ? 1 : 0, last_stall_reason: reason, last_error_message: 'It broke last week', error_count_24h: 2 })
-  const sync = page.locator('.panel', { has: page.getByRole('heading', { name: 'Sync health' }) })
+  const sync = page.locator('[data-testid="health-check"][data-check="sync"]')
   await open(page, { stats: health('stalled') })
   await page.goto(`/vaults/${ID}`)
   await expect(sync).toContainText("reels isn't the bucket this vault knew")
@@ -187,12 +187,6 @@ test('the vault’s overview says what is wrong now, not what is over', async ({
   await page.goto(`/vaults/${ID}`)
   await expect(sync).toContainText('2 runs failed in 24 hours, the last one succeeded.')
   await expect(sync).not.toContainText(/the bucket this vault knew|It broke last week/)
-  // Runs that failed are one thing, files that failed in a run another: "Failed 24h 0" stood beside "Errors 24h 3".
-  await expect(sync.locator('dl').first().locator('dt')).toHaveText(['State', 'Last success', 'Interval', 'Failed runs', 'Failed files', 'Conflicts'])
-  const queue = page.locator('.panel', { has: page.getByRole('heading', { name: 'Operation queue' }) })
-  await expect(queue.locator('dt').nth(3)).toHaveText('Failed operations')
-  for (const label of await page.locator('.panel dt', { hasText: /^Failed / }).all())
-    expect(await label.evaluate(el => el.scrollWidth - el.clientWidth), (await label.textContent()) ?? '').toBeLessThanOrEqual(0)
 })
 
 test('a local vault has runs, too; one without any says so', async ({ page }) => {

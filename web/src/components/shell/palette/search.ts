@@ -1,6 +1,6 @@
 // The command palette's search: fuzzy, over anything with a name. Pure: see search.test.ts.
 
-export type Kind = 'recent' | 'page' | 'action' | 'vault' | 'user' | 'group' | 'share' | 'setting'
+export type Kind = 'recent' | 'page' | 'action' | 'vault' | 'user' | 'group' | 'share' | 'setting' | 'finding' | 'trend'
 
 export interface Entry {
   id: string

@@ -1,0 +1,6 @@
+- console: a vault's overview in the quiet form: one answer, six rows, details beside the page, Health's findings about it, trends over 24 h, 7 d or 30 d
+- Fix: console: a vault's overview and Sync tab no longer shift while they load
+- console: the command palette finds Health findings, metrics, vault trends and /health/database
+- console: a finding's details list what happened in the hour before it opened (health.events.list)
+- Fix: console: the living header stops in a window without focus
+- Fix: console: the sidebar's Lockboxes entry is remembered per account and no longer moves the entries below it

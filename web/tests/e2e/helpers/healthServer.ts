@@ -190,6 +190,8 @@ interface State {
   delay: Record<string, number>
   // What it answers besides (or instead), by command, and what it says it can do besides: a console with every page in it.
   also: Record<string, unknown>
+  // What it answers to a command with its payload, before anything else; nothing: as it would.
+  answer?: (command: string, payload: Obj) => { data: unknown } | { error: string; code: string } | undefined
   capabilities: string[]
 }
 
@@ -213,6 +215,8 @@ export const start = async (page: Page, role: ScriptedRole, over: Partial<State>
 
   const answer = (frame: Frame): Answer | undefined => {
     const p = frame.payload ?? {}
+    const said = state.answer?.(frame.command, p)
+    if (said) return said
     if (frame.command in state.also) return { data: state.also[frame.command] }
     switch (frame.command) {
       case 'meta.hello':

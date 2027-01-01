@@ -17,6 +17,8 @@ import { useUnreachable } from '@/components/shell/ConnectionIndicator'
 import { isAway, isWsError } from '@/lib/ws/errors'
 import { STATS_POLL_MS, useCurrentVault } from '@/features/vaults/VaultShell'
 import { realTimestamp } from '@/features/vaults/model'
+import { useHeaderSettled } from '@/features/vaults/overview/settled'
+import { useQuiet } from '@/features/vaults/sync/quiet'
 import { syncFormDefaults, syncPayload, type SyncFormValues } from '@/features/vaults/syncPolicy'
 import { Metric, MetricGrid, StatusBadge } from '@/features/vaults/overview/blocks'
 import type { PricingStats, SyncHealthStats } from '@/features/vaults/overview/types'
@@ -24,25 +26,71 @@ import { hasSeveralBuckets } from '@/models/vaultBuckets'
 
 // What always stands above the form holds its place while it loads: the form isn't pushed down under somebody's pointer.
 // The form's values are syncFormDefaults, so submitting before these load is safe.
-const SyncPolicyFields = dynamic(() => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.SyncPolicyFields), { ssr: false })
-const RequestGuardrailFields = dynamic(() => import('@/features/vaults/sync/SyncPolicyFields').then(m => m.RequestGuardrailFields), { ssr: false })
-const BucketSyncList = dynamic(() => import('@/features/vaults/buckets/BucketSyncList'), { ssr: false })
-const SyncProgress = dynamic(() => import('@/features/vaults/progress/SyncProgress'), { ssr: false })
-const Copies = dynamic(() => import('@/features/vaults/progress/Copies'), { ssr: false, loading: () => <div className="skeleton h-50" /> })
-const OutsideChanges = dynamic(() => import('@/features/outside/OutsideChanges').then(m => m.OutsideChanges), { ssr: false })
-const MakeHybrid = dynamic(() => import('@/features/vaults/sync/MakeHybrid'), { ssr: false, loading: () => <div className="skeleton h-36" /> })
-const BucketStatus = dynamic(() => import('@/features/vaults/sync/BucketStatus'), { ssr: false })
-const RunStrip = dynamic(() => import('@/features/vaults/sync/runs/RunStrip'), { ssr: false, loading: () => <div className="skeleton h-74" /> })
-const StatusReasons = dynamic(() => import('@/features/vaults/sync/StatusReasons'), { ssr: false })
-const RecoveryCostPanel = dynamic(() => import('@/features/recovery/RecoveryCostPanel'), { ssr: false })
+const load = {
+  fields: () => import('@/features/vaults/sync/SyncPolicyFields'),
+  buckets: () => import('@/features/vaults/buckets/BucketSyncList'),
+  progress: () => import('@/features/vaults/progress/SyncProgress'),
+  copies: () => import('@/features/vaults/progress/Copies'),
+  outside: () => import('@/features/outside/OutsideChanges'),
+  hybrid: () => import('@/features/vaults/sync/MakeHybrid'),
+  bucket: () => import('@/features/vaults/sync/BucketStatus'),
+  runs: () => import('@/features/vaults/sync/runs/RunStrip'),
+  reasons: () => import('@/features/vaults/sync/StatusReasons'),
+  cost: () => import('@/features/recovery/RecoveryCostPanel'),
+}
+const SyncPolicyFields = dynamic(() => load.fields().then(m => m.SyncPolicyFields), { ssr: false })
+const RequestGuardrailFields = dynamic(() => load.fields().then(m => m.RequestGuardrailFields), { ssr: false })
+const BucketSyncList = dynamic(load.buckets, { ssr: false })
+const SyncProgress = dynamic(load.progress, { ssr: false })
+const Copies = dynamic(load.copies, { ssr: false, loading: () => <div className="skeleton h-50" /> })
+const OutsideChanges = dynamic(() => load.outside().then(m => m.OutsideChanges), { ssr: false })
+const MakeHybrid = dynamic(load.hybrid, { ssr: false, loading: () => <div className="skeleton h-36" /> })
+const BucketStatus = dynamic(load.bucket, { ssr: false })
+const RunStrip = dynamic(load.runs, { ssr: false, loading: () => <div className="skeleton h-74" /> })
+const StatusReasons = dynamic(load.reasons, { ssr: false })
+const RecoveryCostPanel = dynamic(load.cost, { ssr: false })
 
 // Whether the bucket holds the files under their own names.
 const isReadable = (vault: { storage_layout?: string }) => vault.storage_layout !== undefined && vault.storage_layout !== 'opaque_v1'
 
+const COLUMNS = 'grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'
+
+const Places = () => (
+  <div aria-hidden className={COLUMNS} data-testid="sync-places">
+    <div className="min-w-0 space-y-4">
+      {['h-74', 'h-36', 'h-80'].map(h => (
+        <div key={h} className={`skeleton rounded-card ${h}`} />
+      ))}
+    </div>
+    <div className="min-w-0 space-y-4">
+      {['h-56', 'h-64'].map(h => (
+        <div key={h} className={`skeleton rounded-card ${h}`} />
+      ))}
+    </div>
+  </div>
+)
+
+// Its panels ask for a dozen things, and what each says decides how high it is, or whether it is there at all. They do so out of
+// sight, and stand there together.
 export const VaultSync = () => {
   const vault = useCurrentVault()
+  const settled = useHeaderSettled(vault)
+  const quiet = useQuiet(() => Promise.all(vault.type === 's3' ? Object.values(load).map(get => get()) : [load.runs(), load.reasons()]))
   return (
-    <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]">
+    <>
+      {settled && !quiet ? <Places /> : null}
+      {/* Out of sight, but laid out: what opens and closes in there needs to know how high it is. */}
+      <div className={settled && quiet ? undefined : 'invisible h-0 overflow-hidden'} aria-busy={!quiet}>
+        <Panels />
+      </div>
+    </>
+  )
+}
+
+const Panels = () => {
+  const vault = useCurrentVault()
+  return (
+    <div className={COLUMNS}>
       <div className="min-w-0 space-y-4">
         {vault.type === 's3' ? (
           <>

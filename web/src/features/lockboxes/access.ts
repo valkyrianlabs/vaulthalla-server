@@ -4,9 +4,10 @@
 // admin role holds admin.lockbox.use (send and open your own) or admin.lockbox.manage_all (list, cancel and delete
 // anyone's). Kept small: the nav signal is in every console route's first load.
 
+import { useEffect } from 'react'
 import { useSession } from '@/lib/session'
 import { meets } from '@/lib/permissions'
-import { useHelloCapability } from '@/lib/hello'
+import { useHello } from '@/lib/hello'
 
 export const LOCKBOX_CAPABILITY = 'lockbox.v1'
 export const LOCKBOX_USE = 'admin.lockbox.use'
@@ -22,8 +23,31 @@ export const useLockboxAccess = () => {
   }
 }
 
+// What the server said last, for this account (as syncSignal.ts does): the sidebar's entry stands there as the page is drawn, and what is
+// below it doesn't move.
+const MEMORY = 'vaulthalla-ui-lockbox-entry'
+const remembered = (user: number | null) => {
+  try {
+    return user !== null && localStorage.getItem(MEMORY) === String(user)
+  } catch {
+    return false
+  }
+}
+const remember = (user: number | null, known: boolean) => {
+  try {
+    if (known && user !== null) localStorage.setItem(MEMORY, String(user))
+    else localStorage.removeItem(MEMORY)
+  } catch {
+    // Then the entry comes with the server's answer.
+  }
+}
+
 export const useLockboxSignal = () => {
-  const { use, manageAll } = useLockboxAccess()
+  const { userId, use, manageAll } = useLockboxAccess()
   const allowed = use || manageAll
-  return useHelloCapability(LOCKBOX_CAPABILITY, allowed) && allowed
+  const known = useHello(allowed).data?.capabilities.includes(LOCKBOX_CAPABILITY)
+  useEffect(() => {
+    if (known !== undefined) remember(userId, known)
+  }, [userId, known])
+  return allowed && (known ?? remembered(userId))
 }
