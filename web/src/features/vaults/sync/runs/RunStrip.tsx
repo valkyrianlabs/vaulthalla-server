@@ -16,26 +16,16 @@ import { isWsError } from '@/lib/ws/errors'
 import { Button } from '@/components/ui/Button'
 import { Panel } from '@/components/ui/Panel'
 import { InlineError, Skeleton } from '@/components/ui/State'
-import { BanIcon, CircleCheckIcon, CircleXmarkIcon, ClockAlertIcon, ClockIcon, ArrowsRotateIcon, PauseCircleIcon } from '@/components/ui/icons'
 import { STATS_POLL_MS } from '@/features/vaults/VaultShell'
 import { useNow } from '@/features/vaults/progress/parts'
 import { amountText, dayMarks, lengthText, reasonOf, RUNS_CAPABILITY, RUN_TONE, RUN_WORD, runIn, runLabel, runState, tallies, type RunState, type SyncRun } from '@/features/vaults/sync/runs/model'
+import { RUN_ICON } from '@/features/vaults/sync/runs/icons'
 import type { VaultDetail } from '@/features/vaults/model'
 
 const RunDetails = dynamic(() => import('@/features/vaults/sync/runs/RunDetails'), { ssr: false })
 
 const COMMAND = 'stats.vault.sync.runs'
 const PAGE = 50
-
-export const RUN_ICON: Record<RunState, React.ComponentType<React.SVGProps<SVGSVGElement>>> = {
-  success: CircleCheckIcon,
-  error: CircleXmarkIcon,
-  stalled: PauseCircleIcon,
-  cancelled: BanIcon,
-  running: ArrowsRotateIcon,
-  pending: ClockIcon,
-  silent: ClockAlertIcon,
-}
 
 // What went wrong stands taller than what went well, and what has no end is dashed.
 const SHAPE: Record<RunState, string> = {

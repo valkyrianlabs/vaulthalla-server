@@ -13,7 +13,7 @@ import { InlineError, Loading } from '@/components/ui/State'
 import { formatBytes, formatDateTime, formatInt } from '@/lib/format'
 import type { VaultDetail } from '@/features/vaults/model'
 import { lastSign, lengthText, reasonOf, RUN_TONE, RUN_WORD, runState, triggerText, type SyncRun } from '@/features/vaults/sync/runs/model'
-import { RUN_ICON } from '@/features/vaults/sync/runs/RunStrip'
+import { RUN_ICON } from '@/features/vaults/sync/runs/icons'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 
 const Body = ({ run, vault, now }: { run: SyncRun; vault: VaultDetail; now: number }) => {
