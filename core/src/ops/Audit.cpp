@@ -80,9 +80,9 @@ Page list(const Actor& actor, const Filter& filter, const std::size_t limit) {
 
 std::vector<vh::audit::Record> configChanges(const Actor& actor, const uint64_t sinceUs, const uint64_t untilUs, const std::size_t limit) {
     requireView(actor);
-    // What decides how the server works: settings, buckets and links. Not who did what with files, accounts or keys.
+    // What decides how the server works: settings, buckets and links. Not who did what with files or accounts.
     static const std::vector<std::string> kActions{
-        "config", "ops.config",
+        "config", "ops.config", "api_key.update",
         "auth.mfa.policy.change", "aws.authority.", "bucket.adopt", "bucket.create", "cloud.link", "cloud.recovery.enroll",
         "cloud.recovery.unenroll", "cloud.relay.disable", "cloud.relay.enable", "cloud.storage.rotate", "cloud.storage.switch",
         "cloud.unlink", "connector.disable", "connector.enable", "connector.policy.change", "email.settings.change", "fs.store.set",

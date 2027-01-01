@@ -31,6 +31,17 @@ vaulthalla/desktop#75; server issues #482, #483).
   times, and the newest version wins), a stale index (relisting spends what the vault's settings ruled out), the database pool
   (reconnects itself) and the mount (the watchdog remounts). New rule: table, switch in all config places, docs, `FixRules.*`. Tests:
   `test_fix_rules.cpp`, `test_fix_rules_db.cpp`.
+- **Likely causes** (`diag/guess/`, capability `diag.likely`, `docs/troubleshooting/finding-out-what-is-wrong.md`): a compiled table of hints,
+  pure (`causesOf(Facts)`), at most three, only "likely" or "possible". Of one `topic` the first hint that fits is told. **A hint's words are
+  constants; whatever comes from outside is a `Fact::value`** (agents read both). A new hint needs a case with and one without its evidence in
+  `DiagGuess.EachHintNeedsItsEvidence`, and a place to look that only looks. Facts are gathered per account in `ops::diagnose::addLikely`, for
+  `health.findings.list` and `vh diag`, never in `health::snapshot()` (the notifier runs it every 15 s). `api_key.update` in the trail is
+  what lets a changed key count.
+- **`vh diag`** (`ops/Diagnose`, `shell/commands/diag.cpp`): every leaf but `fix` (destructive, so an agent needs a person's yes) is `CommandEffect::Read`,
+  asks for the permission its data has elsewhere, and records nothing. The log and the settings are for super admins.
+- **Redaction** (`diag/redact/Redactor`): anything that lets log text leave the server goes through it, with `ops::diagnose`'s names; it fails
+  closed when they can't be read. No raw switch. A rule changes only with a planted value in `test_diag_redact.cpp`. Known limit: a name the
+  server doesn't know, in an ordinary sentence. New kinds of names (a table with a `name`) belong in `db/query/health/Diagnosis.cpp names()`.
 - **System health** (`system.health.*`): one class per check from `stats::model::systemHealthConcerns`, the one rule behind
   `SystemHealth::overallStatus`, too. `SystemHealth::unchecked` / `DashboardCardSummary::unchecked` name classes whose check could
   not run: a `catch` around a check adds its class there. `system.health.unhealthy` is gone (224 deletes its marks).

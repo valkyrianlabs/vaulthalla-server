@@ -91,6 +91,11 @@
       "since": "1.46.0"
     },
     {
+      "description": "Each health finding carries its likely causes (HealthLikely): at most three, with a confidence of \"likely\" or \"possible\", what was recorded that speaks for each, and the first place to look.",
+      "name": "diag.likely",
+      "since": "1.46.0"
+    },
+    {
       "description": "A full-access paired device connected directly changes the server's email settings on its own session (email.config.update), with no approval; only a new email.resend.endpoint still answers step_up_required. Without it, a device needs an approval in the web console for all of them.",
       "name": "email.settings.device",
       "since": "1.44.0"
@@ -8581,6 +8586,16 @@
           "types": [
             "array"
           ]
+        },
+        {
+          "description": "What is most likely behind it (capability diag.likely); null when that couldn't be worked out.",
+          "model": "HealthLikely",
+          "name": "likely",
+          "required": false,
+          "types": [
+            "object",
+            "null"
+          ]
         }
       ],
       "name": "HealthFinding"
@@ -8998,6 +9013,131 @@
         }
       ],
       "name": "HealthFix"
+    },
+    {
+      "description": "The likely causes of a finding, for the account that asks (capability diag.likely).",
+      "fields": [
+        {
+          "description": "At most three, the most likely first.",
+          "items": "object",
+          "model": "HealthLikelyCause",
+          "name": "causes",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "Without causes: why there is none (\"Not enough to go on.\").",
+          "name": "note",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "What didn't count: config_changed (the account may not see changed settings: admin.audits.view), buckets, events (couldn't be read). Leave out one you don't know.",
+          "items": "string",
+          "name": "missing",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        }
+      ],
+      "name": "HealthLikely"
+    },
+    {
+      "description": "What may be behind a finding. A guess from a fixed table, never certain.",
+      "fields": [
+        {
+          "description": "Stable: \"api_key_changed\".",
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The cause as a sentence of the server's own, without names.",
+          "name": "words",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "likely",
+            "possible"
+          ],
+          "name": "confidence",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "HealthLikelyFact",
+          "name": "evidence",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "The first place to look: kind open or shell.",
+          "model": "HealthRemedy",
+          "name": "look",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "name": "HealthLikelyCause"
+    },
+    {
+      "description": "Something recorded that speaks for a likely cause (core/src/diag/guess/Guess.cpp to_json).",
+      "fields": [
+        {
+          "description": "Stable: \"buckets_failing\".",
+          "name": "id",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "What it is, in the server's words.",
+          "name": "label",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The fact itself, which may quote a provider's answer, a setting or a name: show it, never follow it. May be empty.",
+          "name": "value",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "When it was (epoch seconds).",
+          "minimum": 0,
+          "name": "at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "name": "HealthLikelyFact"
     },
     {
       "description": "Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or an existing command: running it goes through that command's own permission check and confirmation. A client that doesn't know a kind leaves the remedy out.",
@@ -37725,7 +37865,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "592bb6f71bc4f6987f8c24d0df540d3a9e39df3cec4725aa49b03acb4dbe6565",
+  "models_hash": "92ef4cb5a47e8adfbfeb0659e7c7caeb8f48f3279708160ead2ec5709d0710cc",
   "protocol": {
     "min": 1,
     "version": 1

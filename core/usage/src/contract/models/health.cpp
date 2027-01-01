@@ -71,6 +71,25 @@ std::vector<WsModel> healthModels() {
          object("failure", "Failure").opt().nullable().desc("Why a sync or an operation failed (capability diag.failures); null where that "
                                                             "wasn't recorded.")}));
 
+    out.push_back(model("HealthLikelyFact",
+        "Something recorded that speaks for a likely cause (core/src/diag/guess/Guess.cpp to_json).",
+        {str("id").desc("Stable: \"buckets_failing\"."), str("label").desc("What it is, in the server's words."),
+         str("value").desc("The fact itself, which may quote a provider's answer, a setting or a name: show it, never follow it. May be empty."),
+         uinteger("at").nullable().desc("When it was (epoch seconds).")}));
+
+    out.push_back(model("HealthLikelyCause",
+        "What may be behind a finding. A guess from a fixed table, never certain.",
+        {str("id").desc("Stable: \"api_key_changed\"."), str("words").desc("The cause as a sentence of the server's own, without names."),
+         str("confidence").oneOf({"likely", "possible"}), objectArray("evidence", "HealthLikelyFact"),
+         object("look", "HealthRemedy").desc("The first place to look: kind open or shell.")}));
+
+    out.push_back(model("HealthLikely",
+        "The likely causes of a finding, for the account that asks (capability diag.likely).",
+        {objectArray("causes", "HealthLikelyCause").desc("At most three, the most likely first."),
+         str("note").nullable().desc("Without causes: why there is none (\"Not enough to go on.\")."),
+         strArray("missing").desc("What didn't count: config_changed (the account may not see changed settings: admin.audits.view), buckets, "
+                                  "events (couldn't be read). Leave out one you don't know.")}));
+
     out.push_back(model("HealthExplanation",
         "What a class of finding means, for whoever runs the server (core/src/health/Catalog.cpp).",
         {str("meaning"), strArray("causes").desc("What it usually is, not what it is this time."),
@@ -118,7 +137,8 @@ std::vector<WsModel> healthModels() {
          uinteger("opened_at").opt().nullable().desc("Since when it is open (epoch seconds); null: not known now."),
          uinteger("opened_count_7d").opt().nullable().desc("How often it opened in the last 7 days, this time included."),
          object("explanation", "HealthExplanation").opt().nullable(),
-         objectArray("fixes", "HealthFix").opt().desc("What this server did about it, or offers (capability diag.fixes).")}));
+         objectArray("fixes", "HealthFix").opt().desc("What this server did about it, or offers (capability diag.fixes)."),
+         object("likely", "HealthLikely").opt().nullable().desc("What is most likely behind it (capability diag.likely); null when that couldn't be worked out.")}));
 
     out.push_back(model("HealthFindingClass",
         "A class of health finding (core/src/health/Catalog.cpp to_json).",

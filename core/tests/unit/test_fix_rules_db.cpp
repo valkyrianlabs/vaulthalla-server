@@ -247,6 +247,11 @@ TEST_F(FixDb, TheFindingTheTimelineAndTheTrailTellIt) {
     run(100, "error", Code::NetTimeout);
     for (const auto& fix : Store::settle()) diag::rules::tell(fix);
     EXPECT_EQ(finding().at("fixes")[0].at("said"), "Tried to sync at once, as the provider answered again. It did not help.");
+    const auto router = test::parity::shellRouter();
+    protocols::shell::commands::registerDiagCommands(router);
+    protocols::shell::commands::registerHealthCommands(router);
+    for (const auto* command : {"diag", "diag explain system.storage.sync_failing", "health"})
+        EXPECT_TRUE(test::parity::cli(*router, command, superUser).second.contains("as the provider answered again. It did not help.")) << command;
     EXPECT_EQ(finding().at("severity"), "error") << "a try changes nothing about what is wrong";
 
     run(50, "success");

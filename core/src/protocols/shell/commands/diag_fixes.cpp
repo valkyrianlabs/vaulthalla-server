@@ -12,6 +12,8 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cstdint>
+#include <ctime>
 
 namespace vh::protocols::shell::commands::diag_fixes {
 
@@ -43,6 +45,16 @@ std::string fixPlace(const known::Fix& fix) {
     return "vault \"" + fix.vault_name + "\" (" + std::to_string(fix.remote.vault_id) + ")" + (fix.remote_name.empty() ? "" : ", bucket " + fix.remote_name);
 }
 
+// "2027-01-01 14:03 UTC"
+std::string fixTime(const nlohmann::json& epoch) {
+    const auto t = static_cast<std::time_t>(epoch.get<std::uint64_t>());
+    std::tm tm{};
+    gmtime_r(&t, &tm);
+    char buf[32];
+    std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M UTC", &tm);
+    return buf;
+}
+
 // The one that is meant, or why none is.
 known::Fix fixChosen(const CommandCall& call, const std::string& about) {
     auto offers = ops::fixes::offeredFor(call.user, about);
@@ -56,6 +68,27 @@ known::Fix fixChosen(const CommandCall& call, const std::string& about) {
     throw ops::Invalid(several);
 }
 
+}
+
+std::string lines(const nlohmann::json& fixes, const std::string& cls, const std::string& indent) {
+    std::string out;
+    for (const auto& x : fixes) {
+        out += indent + x.at("vault_name").get<std::string>() + ": " + x.at("said").get<std::string>();
+        if (!x.at("at").is_null()) out += " (" + fixTime(x.at("at")) + ")";
+        out += "\n";
+        if (x.at("state") != "offered" || !x.at("can_apply").get<bool>()) continue;
+        out += indent + "$ vh diag fix " + cls;
+        if (fixes.size() > 1) out += " --vault " + std::to_string(x.at("vault_id").get<std::uint64_t>()) + " --rule " + x.at("rule").get<std::string>();
+        out += "\n";
+    }
+    return out;
+}
+
+std::string recentText(const nlohmann::json& fixed) {
+    if (fixed.empty()) return "";
+    std::string out = "Fixed in the last day:\n";
+    for (const auto& x : fixed) out += "  " + fixTime(x.at("at")) + "  " + x.at("vault_name").get<std::string>() + ": " + x.at("said").get<std::string>() + "\n";
+    return out;
 }
 
 CommandResult rules(const CommandCall& call) {

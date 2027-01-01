@@ -217,4 +217,5 @@ longer see the findings is told nothing more about them. The evidence, the expla
 go from a finding to the failed operation it is about, and read a vault's sync runs and trends with their lowest and highest values. See [WebSocket Protocol](/reference/ws-protocol).
 
 Why a sync, an operation or an upload failed has a code of its own in the finding: [Failure Codes](/admin/failure-codes).
-Command reference: [vh health](/cli/health).
+What is most likely behind a finding, and how to go on from there: [Finding Out What Is Wrong](/troubleshooting/finding-out-what-is-wrong).
+Command reference: [vh health](/cli/health) and [vh diag](/cli/diag).

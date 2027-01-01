@@ -1,5 +1,6 @@
 #pragma once
 
+#include "diag/guess/Guess.hpp"
 #include "diag/rules/Fix.hpp"
 #include "health/Catalog.hpp"
 #include "health/Evidence.hpp"
@@ -55,6 +56,7 @@ struct Finding {
     std::optional<std::uint64_t> openedAt{};     // when this server first saw it, epoch seconds
     std::optional<std::uint64_t> opened7d{};     // how often it opened in the last 7 days, this time included
     std::vector<diag::rules::Fix> fixes{};       // what this server did or offers about it (diag/rules/Service.hpp)
+    std::optional<diag::guess::Answer> likely{};   // added for whoever asks (ops::diagnose::addLikely); unset: nobody asked
 };
 
 using Key = std::pair<std::string, std::string>;  // class, subject

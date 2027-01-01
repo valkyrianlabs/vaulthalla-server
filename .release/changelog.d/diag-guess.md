@@ -1,0 +1,5 @@
+- Health findings: likely (at most three likely causes with confidence, evidence and a place to look), from a fixed table in the server (capability diag.likely); "Most likely" in the console's finding details
+- vh diag: summary, explain, run, operation, around, logs, config; all read-only for agents, each with the permission its data has elsewhere, none recorded in the audit trail
+- vh diag logs: redacted log; names become stable tokens, secrets are removed, also URL-encoded and in base64
+- Audit: changing an API key's credentials, endpoint, region or provider records api_key.update, without any value
+- docs: finding out what is wrong, for people and agents; vh diag reference

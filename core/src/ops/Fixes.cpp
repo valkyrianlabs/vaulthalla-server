@@ -112,6 +112,12 @@ nlohmann::json apply(const Actor& actor, const Target& target) {
     return {{"fix", fix}};
 }
 
+void markApplicable(const Actor& actor, ::vh::health::Snapshot& snapshot) {
+    for (auto& finding : snapshot.findings)
+        for (auto& fix : finding.fixes)
+            if (fix.state == known::Fix::State::Offered) fix.can_apply = mayApply(actor, fix);
+}
+
 std::vector<known::Fix> offeredFor(const Actor& actor, const std::string& findingOrRun) {
     requireActor(actor);
     std::optional<vault::model::RemoteRef> bucket;

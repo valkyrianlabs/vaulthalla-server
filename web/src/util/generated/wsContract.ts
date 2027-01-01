@@ -9,7 +9,7 @@ export const WS_CONTRACT_VERSION = 3
 export const WS_CONTRACT_HASH = '68856fb941b38c9cb103b686661a3203b1acd9b994d1ef01d5f8d15bf54a56a7'
 
 // What meta.contract.get answers as models_hash when the daemon's model shapes are these.
-export const WS_MODELS_HASH = '592bb6f71bc4f6987f8c24d0df540d3a9e39df3cec4725aa49b03acb4dbe6565'
+export const WS_MODELS_HASH = '92ef4cb5a47e8adfbfeb0659e7c7caeb8f48f3279708160ead2ec5709d0710cc'
 
 // The ws protocol range this book is (core/usage WsProtocol.hpp): send it in meta.hello.
 export const WS_PROTOCOL_VERSION = 1
@@ -35,6 +35,7 @@ export const WS_CAPABILITIES: readonly string[] = [
   'device.server.identity',
   'diag.failures',
   'diag.fixes',
+  'diag.likely',
   'email.settings.device',
   'errors.unknown_command_code',
   'fs.entry.content_version',
@@ -1238,6 +1239,7 @@ export interface WsModels {
     opened_count_7d?: number | null
     explanation?: WsModels['HealthExplanation'] | null
     fixes?: WsModels['HealthFix'][]
+    likely?: WsModels['HealthLikely'] | null
   }
   /**
    * A class of health finding (core/src/health/Catalog.cpp to_json).
@@ -1307,6 +1309,24 @@ export interface WsModels {
     button: string | null
     can_apply: boolean
   }
+  /**
+   * The likely causes of a finding, for the account that asks (capability diag.likely).
+   */
+  'HealthLikely': { causes: WsModels['HealthLikelyCause'][]; note: string | null; missing: string[] }
+  /**
+   * What may be behind a finding. A guess from a fixed table, never certain.
+   */
+  'HealthLikelyCause': {
+    id: string
+    words: string
+    confidence: 'likely' | 'possible'
+    evidence: WsModels['HealthLikelyFact'][]
+    look: WsModels['HealthRemedy']
+  }
+  /**
+   * Something recorded that speaks for a likely cause (core/src/diag/guess/Guess.cpp to_json).
+   */
+  'HealthLikelyFact': { id: string; label: string; value: string; at: number | null }
   /**
    * Something a person can do about a finding (core/src/health/Catalog.cpp to_json). It only names a place or
    * an existing command: running it goes through that command's own permission check and confirmation. A

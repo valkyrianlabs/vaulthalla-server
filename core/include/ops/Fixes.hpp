@@ -1,6 +1,7 @@
 #pragma once
 
 #include "diag/rules/Fix.hpp"
+#include "health/Findings.hpp"
 #include "ops/Actor.hpp"
 
 #include <nlohmann/json.hpp>
@@ -22,6 +23,8 @@ namespace vh::ops::fixes {
 
 // What its action needs: to start a sync of the vault, and for a changed region to edit the API key, too.
 [[nodiscard]] bool mayApply(const Actor& actor, const ::vh::diag::rules::Fix& offer);
+// Says on each offer of the findings whether the actor may apply it.
+void markApplicable(const Actor& actor, vh::health::Snapshot& snapshot);
 
 struct Target {
     std::string rule{};

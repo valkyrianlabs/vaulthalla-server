@@ -68,6 +68,17 @@ void checkHealthModels(Checker& c) {
     unknown.metricKey = std::nullopt;
     c.check(json(active), "HealthFinding", "an active finding");
     c.check(json(marked), "HealthFinding", "an acknowledged finding");
+    diag::guess::Answer likely{.causes = {{.id = "api_key_changed", .words = "The API key was changed.", .confidence = diag::guess::Confidence::Likely,
+                                           .evidence = {{.id = "first_failure", .label = "First failure", .at = 1795600000},
+                                                        {.id = "failure", .label = "Failed with", .value = "s3.access_denied"}},
+                                           .look = open}},
+                               .missing = {"config_changed"}};
+    c.check(json(health::Finding{.raised = raised, .likely = likely}), "HealthFinding", "a finding with a likely cause");
+    c.check(json(health::Finding{.raised = raised, .likely = diag::guess::Answer{.note = std::string(diag::guess::kTooLittle)}}), "HealthFinding",
+            "a finding with too little to go on");
+    c.check(json(likely), "HealthLikely", "likely causes");
+    c.check(json(likely.causes[0]), "HealthLikelyCause", "one");
+    c.check(json(likely.causes[0].evidence[0]), "HealthLikelyFact", "a time");
     c.check(json(health::Finding{.raised = unknown}), "HealthFinding", "a finding of a class the catalog lacks");
 
     diag::rules::Fix fix{.rule = diag::rules::find("use_region"), .id = 4, .remote = {.vault_id = 3, .id = 2}, .vault_name = "photos",

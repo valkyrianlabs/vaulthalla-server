@@ -6,6 +6,7 @@
 #include "db/query/health/FindingState.hpp"
 #include "db/query/sync/Event.hpp"
 #include "ops/Audit.hpp"
+#include "ops/Diagnose.hpp"
 #include "ops/Fixes.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Stats.hpp"
@@ -71,9 +72,8 @@ void record(const Actor& actor, const std::string& action, const std::string& wh
 
 nlohmann::json answer(const Actor& actor, const bool includeCatalog) {
     auto snapshot = vh::health::snapshot();
-    for (auto& finding : snapshot.findings)
-        for (auto& fix : finding.fixes)
-            if (fix.state == ::vh::diag::rules::Fix::State::Offered) fix.can_apply = fixes::mayApply(actor, fix);
+    fixes::markApplicable(actor, snapshot);
+    diagnose::addLikely(actor, snapshot);
     nlohmann::json j = snapshot;
     j["can_manage"] = canManage(actor);
     if (includeCatalog) j["catalog"] = vh::health::catalog();
@@ -89,15 +89,19 @@ nlohmann::json timelineValue(const std::optional<T>& value) {
     return value ? nlohmann::json(*value) : nlohmann::json(nullptr);
 }
 
+}
+
 // Older servers told a changed section as its whole JSON ("device_server -> {...}"). Such events stay in the trail for as long as it is
 // kept: which section it was is all they say about the change.
-std::string timelineChange(const std::string& message) {
+std::string changeText(const std::string& message) {
     const auto json = message.find(" -> {");
     const auto told = message.starts_with("[ops::config] ") && json != std::string::npos ? message.substr(0, json) + " was changed" : message;
     // The tag names the code that wrote the log line, which tells a reader nothing. The audit trail keeps it.
     const auto tag = told.starts_with('[') ? told.find("] ") : std::string::npos;
     return tag == std::string::npos ? told : told.substr(tag + 2);
 }
+
+namespace {
 
 TimelineEvent timelineFinding(const vh::health::history::Event& e) {
     const auto* cls = vh::health::findClass(e.cls);
@@ -181,7 +185,7 @@ nlohmann::json events(const Actor& actor, const EventsRequest& request) {
     auto omitted = nlohmann::json::array();
     if (audit::canView(actor)) {
         for (const auto& r : audit::configChanges(actor, since * 1'000'000, until * 1'000'000, wanted))
-            found.push_back({.kind = "config_changed", .at = r.occurred_us / 1'000'000, .message = timelineChange(r.message),
+            found.push_back({.kind = "config_changed", .at = r.occurred_us / 1'000'000, .message = changeText(r.message),
                              .vaultId = r.vault_id ? std::optional<std::uint64_t>(*r.vault_id) : std::nullopt, .action = r.action,
                              .actor = r.actor.empty() ? std::nullopt : std::optional(r.actor)});
     } else {

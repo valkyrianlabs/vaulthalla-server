@@ -2,6 +2,7 @@
 // health.* (admin.stats.view to read, admin.stats.manage to change).
 
 #include "protocols/shell/commands/all.hpp"
+#include "protocols/shell/commands/diag_fixes.hpp"
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -78,21 +79,6 @@ std::string subjectText(const nlohmann::json& s) {
     return id.empty() ? label : label + " " + id;
 }
 
-// What this server did about it, and what it offers.
-std::string fixLines(const nlohmann::json& fixes, const std::string& cls) {
-    std::string out;
-    for (const auto& x : fixes) {
-        out += "    " + x.at("vault_name").get<std::string>() + ": " + x.at("said").get<std::string>();
-        if (!x.at("at").is_null()) out += " (" + when(x.at("at")) + ")";
-        out += "\n";
-        if (x.at("state") == "offered" && x.at("can_apply").get<bool>())
-            out += "    $ vh diag fix " + cls + (fixes.size() > 1 ? " --vault " + std::to_string(x.at("vault_id").get<std::uint64_t>()) + " --rule " +
-                                                                        x.at("rule").get<std::string>()
-                                                                  : std::string{}) + "\n";
-    }
-    return out;
-}
-
 std::string format(const nlohmann::json& health) {
     std::string out;
     const auto& findings = health.at("findings");
@@ -118,8 +104,13 @@ std::string format(const nlohmann::json& health) {
                 out += ", " + timesText(f.at("opened_count_7d").get<std::uint64_t>()) + " in 7 days";
             out += "\n";
         }
-        out += fixLines(f.at("fixes"), f.at("class").get<std::string>());
+        out += diag_fixes::lines(f.at("fixes"), f.at("class").get<std::string>(), "    ");
         if (f.at("state") != "active") continue;
+        if (const auto& likely = f.at("likely"); !likely.is_null() && !likely.at("causes").empty()) {
+            const auto& cause = likely.at("causes").front();
+            out += std::string(cause.at("confidence") == "likely" ? "    most likely: " : "    possible: ") + cause.at("words").get<std::string>() +
+                   "\n      what speaks for it: vh diag explain " + f.at("class").get<std::string>() + "\n";
+        }
         if (const auto& explained = f.at("explanation"); !explained.is_null())
             for (const auto& step : explained.at("try")) out += "    - " + step.get<std::string>() + "\n";
         for (const auto& r : f.at("remedies"))
@@ -129,10 +120,7 @@ std::string format(const nlohmann::json& health) {
         out += "Silenced, not active now:\n";
         for (const auto& s : silences) out += "  " + s.at("class").get<std::string>() + "  " + markLine(s) + "\n";
     }
-    if (const auto& fixed = health.at("fixed_recently"); !fixed.empty()) {
-        out += "Fixed in the last day:\n";
-        for (const auto& x : fixed) out += "  " + when(x.at("at")) + "  " + x.at("vault_name").get<std::string>() + ": " + x.at("said").get<std::string>() + "\n";
-    }
+    out += diag_fixes::recentText(health.at("fixed_recently"));
     const auto errors = health.at("unattended_error_count").get<std::uint64_t>();
     const auto warnings = health.at("unattended_warning_count").get<std::uint64_t>();
     if (!findings.empty())
