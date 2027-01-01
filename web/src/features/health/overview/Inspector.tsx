@@ -53,12 +53,14 @@ const useTravel = (title: React.RefObject<HTMLElement | null>, panel: React.RefO
     slide.currentTime = 0
     slide.play()
     const at = (box: DOMRect, scale = 1) => ({ transform: `translate(${box.left}px, ${box.top}px) scale(${scale})` })
-    const fly = (way: Keyframe[], duration: number, ...covers: Element[]) => {
+    // `width`: the title's own, measured while it stands in the page. Once the panel is gone it has none, and a copy without a
+    // width sets its words one under another.
+    const fly = (way: Keyframe[], duration: number, width: number, ...covers: Element[]) => {
       const copy = to.cloneNode(true) as HTMLElement
       copy.removeAttribute('id')
       copy.setAttribute('aria-hidden', 'true')
       copy.inert = true
-      Object.assign(copy.style, { position: 'fixed', left: '0', top: '0', margin: '0', width: `${to.offsetWidth}px`, zIndex: '55', pointerEvents: 'none', transformOrigin: '0 0' })
+      Object.assign(copy.style, { position: 'fixed', left: '0', top: '0', margin: '0', width: `${width}px`, zIndex: '55', pointerEvents: 'none', transformOrigin: '0 0' })
       copy.classList.remove('opacity-0')
       document.body.append(copy)
       for (const el of covers) el.classList.add('opacity-0')
@@ -69,9 +71,10 @@ const useTravel = (title: React.RefObject<HTMLElement | null>, panel: React.RefO
       copy.animate(way, { duration, easing: ENTER, fill: 'forwards' }).onfinish = land
       return land
     }
-    const land = fly([at(origin.rect, origin.fontSize / size), at(end)], 320, to)
+    const land = fly([at(origin.rect, origin.fontSize / size), at(end)], 320, to.offsetWidth, to)
     return () => {
       const from = to.getBoundingClientRect()
+      const width = to.offsetWidth
       land()
       slide.cancel()
       // Only when the panel is really gone (development runs effects twice): then at most its picture is left, on its way out.
@@ -79,7 +82,7 @@ const useTravel = (title: React.RefObject<HTMLElement | null>, panel: React.RefO
         const card = origin.opener?.querySelector('[data-finding-title]')
         if (!card?.isConnected || (to.isConnected && !to.closest('[data-leaving]'))) return
         const home = card.getBoundingClientRect()
-        if (home.bottom > 0 && home.top < window.innerHeight) fly([at(from), at(home, origin.fontSize / size)], 260, to, card)
+        if (home.bottom > 0 && home.top < window.innerHeight) fly([at(from), at(home, origin.fontSize / size)], 260, width, to, card)
       })
     }
     // Once, when the panel opens.

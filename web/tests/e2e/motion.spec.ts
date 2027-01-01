@@ -68,6 +68,25 @@ test('the same answer again plays nothing, a real change plays once', async ({ p
   expect(await played(page)).toEqual([])
 })
 
+test('a finding’s title keeps its width on the way to the panel and back', async ({ page }) => {
+  await start(page, MANAGE, { findings: [fuse] })
+  // The copies that fly (health/overview/Inspector.tsx): each is put above the page with a width of its own.
+  await page.evaluate(() => {
+    const widths: number[] = []
+    Object.assign(window, { widths })
+    new MutationObserver(all => {
+      for (const change of all) for (const node of change.addedNodes) if (node instanceof HTMLElement && node.inert && node.style.position === 'fixed') widths.push(Number.parseFloat(node.style.width))
+    }).observe(document.body, { childList: true })
+  })
+  await page.locator('[data-finding-title]').first().click()
+  await expect(page.getByTestId('health-inspector')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('health-inspector')).toHaveCount(0)
+  // Out and back (the dev server mounts twice, so there may be one more). Without a width the words stood one under another.
+  await expect.poll(() => page.evaluate(() => (window as unknown as { widths: number[] }).widths.length)).toBeGreaterThan(1)
+  for (const width of await page.evaluate(() => (window as unknown as { widths: number[] }).widths)) expect(width).toBeGreaterThan(100)
+})
+
 test('offline and hidden nothing loops; the way back is lit once', async ({ page }) => {
   await record(page)
   const { state, stop, change } = await start(page, ADMIN)
