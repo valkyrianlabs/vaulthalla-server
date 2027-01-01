@@ -104,7 +104,8 @@ cmd_stage() {
   mkdir -p "$next$PREFIX/lib/vaulthalla" && cp "$DIR/deps/lib/libpdfium.dylib" "$next$PREFIX/lib/vaulthalla/"
   # libmagic's database, which Homebrew keeps in its own share/ (the daemon looks for this copy: VH_MAGIC_DB_PATH).
   cp "$(brew --prefix libmagic)/share/misc/magic.mgc" "$next$PREFIX/share/vaulthalla/magic.mgc"
-  otool -L "$next$PREFIX/bin/vaulthalla-server" | grep -q "$PREFIX/lib/vaulthalla/libpdfium.dylib" \
+  local links; links=$(otool -L "$next$PREFIX/bin/vaulthalla-server") || die "can't read what vaulthalla-server links"
+  grep -q "$PREFIX/lib/vaulthalla/libpdfium.dylib" <<<"$links" \
     || die "vaulthalla-server doesn't link pdfium from $PREFIX/lib/vaulthalla"
   rm -rf "$stage" && mv "$next" "$stage"
   git -C "$REPO" rev-parse --short HEAD > "$DIR/stage.commit"
