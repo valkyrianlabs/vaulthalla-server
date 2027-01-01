@@ -4,3 +4,5 @@
 - Fix: lists of vaults and provider credentials no longer stop at 100 entries; --limit and --page count visible vaults only
 - Fix: console: the vault page's tabs keep their place on narrow screens while the storage status loads
 - Fix: console: the protection row is not "Healthy" for a role that may not read a vault's protection
+- Fix: Files and /vaults show a vault's sync state to an account that has only a role on it; /vaults lists the vaults it reaches
+- Fix: the axis of a chart of zero bytes repeats no label
