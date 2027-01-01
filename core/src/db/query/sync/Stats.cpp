@@ -110,7 +110,9 @@ void applyLatest(Health& health, const pqxx::result& res) {
     health.remoteStateHash = health.latestEvent->remote_state_hash.empty()
         ? std::nullopt
         : std::optional<std::string>(health.latestEvent->remote_state_hash);
-    health.lastStallReason = health.latestEvent->stall_reason.empty()
+    // A cancelled run's says who ended it, not why it stalled.
+    health.lastStallReason = health.latestEvent->stall_reason.empty() ||
+            health.latestEvent->status == vh::sync::model::Event::Status::CANCELLED
         ? std::nullopt
         : std::optional<std::string>(health.latestEvent->stall_reason);
 }

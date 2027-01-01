@@ -9,6 +9,7 @@
 #include <ctime>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace vh::db::query::sync {
@@ -62,6 +63,11 @@ public:
     };
     static std::vector<Run> runs(unsigned int vaultId, const RunsWanted& wanted);
     static void heartbeat(const EventPtr& event);
+    // Closes every run still open, each at its last heartbeat (or its start), and returns how many. For the start of the server, before
+    // anything syncs: one server per database, so whoever ran them is gone. They end as `cancelled` with kServerStopped as stall_reason:
+    // that is no error, neither in the counts nor as the last one.
+    static constexpr std::string_view kServerStopped = "The server stopped during this run.";
+    static std::size_t closeInterrupted();
 
     // Vaults (sync on) whose last kFailingRuns finished passes all ended in error, by id, each with its last error. A pass that is running, or
     // one a budget stopped (stalled, a finding of its own), changes nothing.

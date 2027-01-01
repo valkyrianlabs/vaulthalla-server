@@ -10,6 +10,7 @@
 #include "db/Transactions.hpp"
 #include "auth/Bootstrap.hpp"
 #include "db/query/identities/User.hpp"
+#include "db/query/sync/Event.hpp"
 
 // Storage
 #include "storage/Manager.hpp"
@@ -201,6 +202,14 @@ void initDeps() {
             vh::log::Registry::vaulthalla()->info("[*] {} sealed lockbox(es) lost their envelope with the restart", lost);
     } catch (const std::exception& e) {
         vh::log::Registry::vaulthalla()->warn("[!] Marking sealed lockboxes lost failed: {}", e.what());
+    }
+    // One server per database: a sync run still open belongs to a process that is gone. Before anything can sync. A failure is not
+    // fatal: such a run then reads as stalled, as it did.
+    try {
+        if (const auto closed = vh::db::query::sync::Event::closeInterrupted(); closed > 0)
+            vh::log::Registry::vaulthalla()->info("[*] {} sync run(s) were cut short when the server last stopped", closed);
+    } catch (const std::exception& e) {
+        vh::log::Registry::vaulthalla()->warn("[!] Closing interrupted sync runs failed: {}", e.what());
     }
     // One publication hook per process: key-backup grants (#362) and connector grants end with their user's rights.
     vh::identities::Manager::setPublishedHook([](const std::vector<uint32_t>& userIds, const bool everyone) {

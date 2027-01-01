@@ -174,7 +174,7 @@ const Strip = ({ vault }: { vault: VaultDetail }) => {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <p className="text-xs text-fg-subtle">
             {runs.length && !query.hasNextPage && !query.error ? `These are all on record, since ${formatDate(runs[runs.length - 1].started_at)}. ` : ''}
-            Runs are kept up to 30 days, and fewer on a busy server.
+            Runs are kept up to 30 days. A busy server keeps fewer of those that succeeded.
           </p>
           {query.hasNextPage ? (
             <Button size="sm" loading={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>

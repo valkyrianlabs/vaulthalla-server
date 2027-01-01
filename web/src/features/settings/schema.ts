@@ -455,7 +455,13 @@ export const SECTIONS: SectionDef[] = [
     description: 'How much sync event detail is kept for troubleshooting.',
     fields: [
       { key: 'event_audit_retention_days', label: 'Keep events for', type: int('days', 7) },
-      { key: 'event_audit_max_entries', advanced: true, label: 'Keep at most', type: int('events', 1000) },
+      {
+        key: 'event_audit_max_entries',
+        advanced: true,
+        label: 'Keep at most',
+        hint: 'Counts sync runs that succeeded, of all vaults. Runs that failed or stalled stay for the days above, for each vault its newest this many.',
+        type: int('events', 1000),
+      },
     ],
   },
   {

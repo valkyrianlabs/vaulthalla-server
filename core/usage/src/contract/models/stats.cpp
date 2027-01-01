@@ -122,12 +122,12 @@ std::vector<WsModel> statsVaultModels() {
          str("status").oneOf({"pending", "running", "success", "stalled", "error", "cancelled"}),
          str("trigger").oneOf({"schedule", "manual", "startup", "webhook", "retry"}), statsUint("retry_attempt"),
          statsUint("started_at").desc("Epoch seconds."),
-         statsNullable(statsUint("ended_at")).desc("null: it hasn't ended, or the server stopped before it did (see heartbeat_at)."),
+         statsNullable(statsUint("ended_at")).desc("null: it hasn't ended. One that the server's stop cut short ends at its last heartbeat."),
          statsNullable(statsUint("heartbeat_at")).desc("When it last gave a sign of life."),
          statsNullable(statsUint("duration_seconds")).desc("null without ended_at."), statsUint("num_ops_total"),
          statsUint("num_failed_ops"), statsUint("num_conflicts"), statsUint("bytes_up"), statsUint("bytes_down"),
          statsNullable(str("error_code")), statsNullable(str("error_message")),
-         statsNullable(str("stall_reason")).desc("Why a budget or a silence stopped it.")}));
+         statsNullable(str("stall_reason")).desc("Why it stalled; of a cancelled run, what ended it.")}));
 
     out.push_back(model("VaultSyncRuns", "A page of a vault's recorded sync runs, the newest first (ops::stats::syncRuns).",
         {statsUint("vault_id"), objectArray("runs", "SyncRun"), statsUint("limit").desc("As applied."),
@@ -153,10 +153,12 @@ std::vector<WsModel> statsVaultModels() {
     sync.push_back(statsNullable(str("latest_run_uuid")));
     for (const auto* n : {"last_sync_at", "last_success_at", "last_success_age_seconds"})
         sync.push_back(statsNullable(statsUint(n)));
-    for (const auto* n : {"active_run_count", "pending_run_count", "running_run_count", "stalled_run_count"})
-        sync.push_back(statsUint(n));
-    sync.push_back(statsNullable(statsUint("oldest_active_age_seconds")));
-    sync.push_back(statsNullable(statsUint("latest_heartbeat_age_seconds")));
+    sync.push_back(statsUint("active_run_count").desc("Pending and running ones."));
+    for (const auto* n : {"pending_run_count", "running_run_count"}) sync.push_back(statsUint(n));
+    sync.push_back(statsUint("stalled_run_count").desc("Runs that stalled since their bucket last had one that succeeded or failed; "
+                                                       "0 once a later one did."));
+    sync.push_back(statsNullable(statsUint("oldest_active_age_seconds")).desc("null without an active run."));
+    sync.push_back(statsNullable(statsUint("latest_heartbeat_age_seconds")).desc("Of the active runs; null without one."));
     for (const auto* n : {"error_count_24h", "error_count_7d", "failed_ops_24h", "failed_ops_7d", "retry_count_24h",
                           "retry_count_7d", "conflict_count_open", "conflict_count_24h", "conflict_count_7d",
                           "bytes_up_24h", "bytes_down_24h", "bytes_total_24h", "bytes_up_7d", "bytes_down_7d",

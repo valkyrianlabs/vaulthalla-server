@@ -1,10 +1,12 @@
 // vh-test-tier: db-only
 // Every test here needs VH_TEST_DB_*, so -Ddb_tests=false builds (CI) leave this file out.
-// What a sync run without an error stores and counts as (#698), and the database's counters measured from the stored
+// What a sync run without an error stores and counts as (#698), what a run that the server's stop or a stall ended makes of its vault's
+// state, how long runs are kept, and the database's counters measured from the stored
 // snapshots after a restart.
 
 #include "../helpers/db_suite.hpp"
 
+#include "config/Registry.hpp"
 #include "db/query/stats/DbStats.hpp"
 #include "db/query/sync/Event.hpp"
 #include "db/query/sync/Stats.hpp"
@@ -16,6 +18,9 @@
 #include "vault/model/Vault.hpp"
 
 #include <ctime>
+#include <optional>
+#include <string>
+#include <vector>
 
 namespace vh::test_health_signals_db {
 
@@ -87,6 +92,198 @@ TEST_F(HealthSignalsDbTest, AStallKeepsItsReason) {
     run(Event::Status::STALLED, "", "waiting for the budget");
     EXPECT_EQ(count("stall_reason = 'waiting for the budget' AND error_message IS NULL"), 1u);
     EXPECT_EQ(db::query::sync::Stats::getVaultSyncHealth(vaultId)->lastStallReason, "waiting for the budget");
+}
+
+// A run that began `ago` seconds ago; `heartbeat` is its last sign of life, also in seconds ago.
+class SyncRunTruthDbTest : public HealthSignalsDbTest {
+protected:
+    unsigned int buckets = 0;
+
+    void SetUp() override {
+        HealthSignalsDbTest::SetUp();
+        if (!IsSkipped()) sql("DELETE FROM sync_event");
+    }
+
+    static pqxx::result sql(const std::string& statement, const pqxx::params& params = {}) {
+        return db::Transactions::exec("test sql", [&](pqxx::work& txn) { return txn.exec(statement, params); });
+    }
+
+    unsigned int bucket() {
+        const auto name = "b" + std::to_string(vaultId) + "-" + std::to_string(++buckets);
+        return sql("WITH k AS (INSERT INTO api_keys (user_id, name, provider, region, endpoint, access_key, "
+                   "encrypted_secret_access_key, iv) VALUES ($1, $3::text, 'AWS', 'us-east-1', '', $3::text, '\\x00', '\\x00') RETURNING id) "
+                   "INSERT INTO vault_remote (vault_id, api_key_id, bucket, name) SELECT $2, id, $3::text, $3::text FROM k RETURNING id",
+                   pqxx::params{superUser->id, vaultId, name}).one_field_ref().as<unsigned int>();
+    }
+
+    unsigned int began(const int ago, const std::string& status, const std::optional<unsigned int> remote = {},
+                       const std::optional<int> heartbeat = {}, const std::string& stall = "") const {
+        return sql("INSERT INTO sync_event (vault_id, remote_id, status, timestamp_begin, timestamp_end, heartbeat_at, stall_reason) "
+                   "VALUES ($1, $2, $3::text, CURRENT_TIMESTAMP - make_interval(secs => $4), "
+                   "CASE WHEN $3::text IN ('pending', 'running') THEN NULL ELSE CURRENT_TIMESTAMP - make_interval(secs => $4) END, "
+                   "CURRENT_TIMESTAMP - make_interval(secs => $5), NULLIF($6, '')) RETURNING id",
+                   pqxx::params{vaultId, remote, status, ago, heartbeat, stall}).one_field_ref().as<unsigned int>();
+    }
+
+    void succeededLast(const int ago) const {
+        sql("UPDATE sync SET last_success_at = CURRENT_TIMESTAMP - make_interval(secs => $2) WHERE vault_id = $1",
+            pqxx::params{vaultId, ago});
+    }
+
+    std::shared_ptr<stats::model::VaultSyncHealth> health() const { return db::query::sync::Stats::getVaultSyncHealth(vaultId); }
+    std::string state() const { return to_string(health()->currentState); }
+    std::string overall() const { return to_string(health()->overallStatus); }
+};
+
+TEST_F(SyncRunTruthDbTest, ARunTheServersStopLeftOpenIsClosedAtTheStart) {
+    const auto before = began(7200, "error");
+    sql("UPDATE sync_event SET error_message = 'the bucket said no' WHERE id = $1", pqxx::params{before});
+    const auto beaten = began(3600, "running", {}, 3000);
+    const auto silent = began(1800, "pending");
+    const auto finished = [&] {
+        return sql("SELECT s::text FROM sync_event s WHERE id = $1", pqxx::params{before}).one_field_ref().as<std::string>();
+    };
+    const auto untouched = finished();
+    EXPECT_EQ(state(), "stalled") << "its heartbeat is old";
+
+    EXPECT_EQ(db::query::sync::Event::closeInterrupted(), 2u);
+    EXPECT_EQ(db::query::sync::Event::closeInterrupted(), 0u);
+
+    EXPECT_EQ(finished(), untouched);
+    const auto runs = db::query::sync::Event::runs(vaultId, {});
+    ASSERT_EQ(runs.size(), 3u);
+    EXPECT_EQ(runs[0].id, silent);
+    EXPECT_EQ(runs[0].ended_at, runs[0].started_at) << "no sign of life after its start";
+    EXPECT_EQ(runs[1].id, beaten);
+    EXPECT_EQ(runs[1].ended_at, runs[1].heartbeat_at);
+    for (const auto i : {0u, 1u}) {
+        EXPECT_EQ(runs[i].status, "cancelled");
+        EXPECT_EQ(runs[i].stall_reason, db::query::sync::Event::kServerStopped);
+        EXPECT_FALSE(runs[i].error_code || runs[i].error_message);
+    }
+}
+
+TEST_F(SyncRunTruthDbTest, ARunTheServersStopEndedIsNoErrorAndNoStall) {
+    succeededLast(7200);
+    began(7200, "success");
+    began(3600, "running", {}, 3000);
+    db::query::sync::Event::closeInterrupted();
+
+    auto now = health();
+    EXPECT_EQ(now->errorCount24h, 0u);
+    EXPECT_EQ(now->errorCount7d, 0u);
+    EXPECT_EQ(now->activeRunCount, 0u);
+    EXPECT_FALSE(now->lastErrorAfterLastSuccess);
+    EXPECT_FALSE(now->lastStallReason) << "nothing stalled";
+    EXPECT_EQ(to_string(now->currentState), "cancelled");
+    EXPECT_EQ(to_string(now->overallStatus), "healthy");
+
+    began(60, "success");
+    succeededLast(60);
+    now = health();
+    EXPECT_EQ(to_string(now->currentState), "idle");
+    EXPECT_EQ(to_string(now->overallStatus), "healthy");
+}
+
+TEST_F(SyncRunTruthDbTest, ASuccessClearsAStall) {
+    began(7 * 3600, "stalled", {}, 7 * 3600, "over budget");
+    began(6 * 3600, "stalled", {}, 6 * 3600, "over budget");
+    auto now = health();
+    EXPECT_EQ(now->stalledRunCount, 2u);
+    EXPECT_EQ(now->activeRunCount, 0u) << "it has ended";
+    EXPECT_FALSE(now->oldestActiveAgeSeconds || now->latestHeartbeatAgeSeconds);
+    EXPECT_EQ(to_string(now->currentState), "stalled");
+
+    const auto open = began(3600, "running", {}, 1);
+    EXPECT_EQ(state(), "stalled") << "the run under way hasn't finished";
+    EXPECT_EQ(health()->activeRunCount, 1u);
+    sql("DELETE FROM sync_event WHERE id = $1", pqxx::params{open});
+
+    began(60, "success");
+    succeededLast(60);
+    now = health();
+    EXPECT_EQ(now->stalledRunCount, 0u);
+    EXPECT_EQ(to_string(now->currentState), "idle");
+    EXPECT_EQ(to_string(now->overallStatus), "healthy");
+
+    began(30, "stalled");
+    EXPECT_EQ(state(), "stalled");
+    began(20, "error");
+    EXPECT_EQ(state(), "error");
+}
+
+// Each bucket of a vault has runs of its own: one that works says nothing about one that doesn't.
+TEST_F(SyncRunTruthDbTest, AStallIsClearedByItsOwnBucket) {
+    const auto first = bucket(), second = bucket();
+    began(300, "stalled", first);
+    began(200, "success", second);
+    EXPECT_EQ(state(), "stalled");
+    began(100, "success", first);
+    EXPECT_EQ(state(), "idle");
+
+    // A bucket that is gone leaves its runs to the vault; nothing syncs with a paused one.
+    began(90, "stalled");
+    began(80, "success", second);
+    EXPECT_EQ(state(), "idle");
+    began(70, "stalled", first);
+    began(60, "success", second);
+    EXPECT_EQ(state(), "stalled");
+    sql("UPDATE vault_remote SET state = 'paused' WHERE id = $1", pqxx::params{first});
+    EXPECT_EQ(state(), "idle");
+}
+
+TEST_F(SyncRunTruthDbTest, TheEntryCapTakesOnlySuccessfulRuns) {
+    const auto keepDays = config::Registry::get().sync.event_audit_retention_days;
+    ASSERT_GT(keepDays, 9u);
+    constexpr int day = 86400;
+    std::vector<unsigned int> kept;
+    for (const auto* status : {"error", "stalled", "cancelled", "running"}) {
+        kept.push_back(began(9 * day, status));
+        began(static_cast<int>(keepDays + 1) * day, status);
+    }
+    const auto oldSuccess = began(9 * day, "success");
+    const auto other = ops::vaults::create(superUser, {.name = "signals_" + std::to_string(++vaults),
+                                                       .type = vault::model::VaultType::Local})->id;
+    const auto lastOfOther = sql("INSERT INTO sync_event (vault_id, status, timestamp_begin) VALUES ($1, 'success', "
+                                 "CURRENT_TIMESTAMP - INTERVAL '8 days') RETURNING id", pqxx::params{other}).one_field_ref().as<unsigned int>();
+    const auto cap = config::Registry::get().sync.event_audit_max_entries;
+    sql("INSERT INTO sync_event (vault_id, status, timestamp_begin) SELECT $1, 'success', "
+        "CURRENT_TIMESTAMP - make_interval(secs => n) FROM generate_series(1, $2::int + 10) n",
+        pqxx::params{vaultId, cap});
+
+    db::query::sync::Event::purgeOld();
+
+    const auto there = [&](const unsigned int id) { return count("id = " + std::to_string(id)) == 1; };
+    for (const auto id : kept) EXPECT_TRUE(there(id)) << "run " << id << " didn't succeed";
+    EXPECT_EQ(count("status <> 'success'"), kept.size()) << "the others are past their days";
+    EXPECT_FALSE(there(oldSuccess));
+    EXPECT_EQ(count("status = 'success'"), cap);
+    // Else the older failures that stay would be all there is to say about a vault that has long recovered.
+    EXPECT_EQ(sql("SELECT count(*) FROM sync_event WHERE id = $1", pqxx::params{lastOfOther}).one_field_ref().as<int>(), 1)
+        << "the newest success of a vault";
+}
+
+TEST_F(SyncRunTruthDbTest, AVaultKeepsItsNewestRunsThatDidNotSucceed) {
+    const auto cap = config::Registry::get().sync.event_audit_max_entries;
+    // A vault whose every pass stalls: a row a minute, all of them inside their days.
+    sql("INSERT INTO sync_event (vault_id, status, timestamp_begin, timestamp_end) SELECT $1, 'stalled', "
+        "CURRENT_TIMESTAMP - make_interval(secs => n * 60), CURRENT_TIMESTAMP - make_interval(secs => n * 60) "
+        "FROM generate_series(1, $2::int + 25) n", pqxx::params{vaultId, cap});
+    const auto open = began(3 * 86400, "running");
+    const auto other = ops::vaults::create(superUser, {.name = "signals_" + std::to_string(++vaults),
+                                                       .type = vault::model::VaultType::Local})->id;
+    sql("INSERT INTO sync_event (vault_id, status, timestamp_begin) SELECT $1, 'error', CURRENT_TIMESTAMP - make_interval(days => n) "
+        "FROM generate_series(5, 7) n", pqxx::params{other});
+    const auto of = [&](const unsigned int vault, const std::string& where) {
+        return sql("SELECT count(*) FROM sync_event WHERE vault_id = $1 AND " + where, pqxx::params{vault}).one_field_ref().as<unsigned int>();
+    };
+
+    db::query::sync::Event::purgeOld();
+
+    EXPECT_EQ(of(vaultId, "status = 'stalled'"), cap) << "its newest, no more";
+    EXPECT_EQ(of(vaultId, "status = 'stalled' AND timestamp_begin > CURRENT_TIMESTAMP - INTERVAL '2 minutes'"), 1u) << "the newest stay";
+    EXPECT_EQ(of(vaultId, "id = " + std::to_string(open)), 1u) << "an open run is never taken";
+    EXPECT_EQ(of(other, "status = 'error'"), 3u) << "one vault's runs don't push out another's";
 }
 
 TEST_F(HealthSignalsDbTest, DatabaseWindowsStartFromTheStoredSnapshots) {

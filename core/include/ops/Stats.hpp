@@ -35,8 +35,8 @@ struct SyncRunsRequest {
     std::optional<std::uint64_t> beforeId{};         // the next_before of the page before
 };
 
-// A vault's recorded sync runs, the newest first (contract model VaultSyncRuns), for whoever sees its sync health. Kept as long
-// as sync.event_audit_retention_days and sync.event_audit_max_entries say.
+// A vault's recorded sync runs, the newest first (contract model VaultSyncRuns), for whoever sees its sync health. Kept for
+// sync.event_audit_retention_days; of those that succeeded, only the newest sync.event_audit_max_entries of all vaults.
 [[nodiscard]] nlohmann::json syncRuns(const Actor& actor, std::uint32_t vaultId, const SyncRunsRequest& request);
 // Contract model SyncRun.
 [[nodiscard]] nlohmann::json syncRunJson(const db::query::sync::Event::Run& run);
