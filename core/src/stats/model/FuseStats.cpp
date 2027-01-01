@@ -70,7 +70,14 @@ std::string errnoName(const int errnum) {
 
 }
 
-FuseStats::FuseStats() noexcept {
+std::string fuseErrorSeverity(const FuseStatsSnapshot& stats) {
+    if (!stats.alertableErrorRate60m) return "healthy";
+    if (*stats.alertableErrorRate60m > kFuseErrorRateError) return "error";
+    if (*stats.alertableErrorRate60m > kFuseErrorRateWarning) return "warning";
+    return "healthy";
+}
+
+FuseStats::FuseStats(const Clock clock) noexcept : clock_(clock) {
     for (auto& counter : errnoCounts_) {
         counter.store(0, std::memory_order_relaxed);
     }
@@ -95,6 +102,23 @@ bool FuseStats::isExpectedError(const FuseOperation op, const int errnum) noexce
            (op == FuseOperation::StatFs && errnum == EACCES);
 }
 
+std::int64_t FuseStats::currentMinute() const noexcept {
+    return std::chrono::duration_cast<std::chrono::minutes>(clock_().time_since_epoch()).count();
+}
+
+void FuseStats::recordMinute(const bool alertable) noexcept {
+    const auto now = currentMinute();
+    auto& slot = minutes_[static_cast<std::size_t>(now) % minutes_.size()];
+    auto held = slot.minute.load(std::memory_order_relaxed);
+    // An operation recorded between the exchange and the two stores can be lost to them: a rate doesn't need it.
+    if (held < now && slot.minute.compare_exchange_strong(held, now, std::memory_order_relaxed)) {
+        slot.ops.store(0, std::memory_order_relaxed);
+        slot.alertableErrors.store(0, std::memory_order_relaxed);
+    }
+    slot.ops.fetch_add(1, std::memory_order_relaxed);
+    if (alertable) slot.alertableErrors.fetch_add(1, std::memory_order_relaxed);
+}
+
 void FuseStats::record_success(
     const FuseOperation op,
     const std::uint64_t elapsedUs,
@@ -108,6 +132,7 @@ void FuseStats::record_success(
     if (bytesWritten > 0) counters.bytesWritten.v.fetch_add(bytesWritten, std::memory_order_relaxed);
     counters.totalUs.v.fetch_add(elapsedUs, std::memory_order_relaxed);
     observeMax(counters.maxUs, elapsedUs);
+    recordMinute(false);
 }
 
 void FuseStats::record_error(
@@ -127,6 +152,7 @@ void FuseStats::record_error(
     }
     counters.totalUs.v.fetch_add(elapsedUs, std::memory_order_relaxed);
     observeMax(counters.maxUs, elapsedUs);
+    recordMinute(!expected);
 
     if (errnum >= 0 && errnum < kErrnoBucketCount) {
         errnoCounts_[static_cast<std::size_t>(errnum)].fetch_add(1, std::memory_order_relaxed);
@@ -227,6 +253,14 @@ FuseStatsSnapshot FuseStats::snapshot() const {
     out.errorRate = ratio(out.totalErrors, out.totalOps);
     out.expectedErrorRate = ratio(out.expectedErrors, out.totalOps);
     out.alertableErrorRate = ratio(out.alertableErrors, out.totalOps);
+    const auto minute = currentMinute();
+    for (const auto& slot : minutes_) {
+        const auto held = slot.minute.load(std::memory_order_relaxed);
+        if (held < 0 || held > minute || minute - held > kWindowMinutes) continue;
+        out.ops60m += slot.ops.load(std::memory_order_relaxed);
+        out.alertableErrors60m += slot.alertableErrors.load(std::memory_order_relaxed);
+    }
+    if (out.ops60m >= kFuseErrorRateMinOps) out.alertableErrorRate60m = ratio(out.alertableErrors60m, out.ops60m);
     out.openHandlesCurrent = openHandlesCurrent_.v.load(std::memory_order_relaxed);
     out.openHandlesPeak = openHandlesPeak_.v.load(std::memory_order_relaxed);
     out.checkedAt = fuseStatsUnixTimestamp();
@@ -369,6 +403,10 @@ void to_json(nlohmann::json& j, const FuseStatsSnapshot& stats) {
         {"error_rate", stats.errorRate},
         {"expected_error_rate", stats.expectedErrorRate},
         {"alertable_error_rate", stats.alertableErrorRate},
+        {"ops_60m", stats.ops60m},
+        {"alertable_errors_60m", stats.alertableErrors60m},
+        {"alertable_error_rate_60m",
+         stats.alertableErrorRate60m ? nlohmann::json(*stats.alertableErrorRate60m) : nlohmann::json(nullptr)},
         {"read_bytes", stats.readBytes},
         {"write_bytes", stats.writeBytes},
         {"open_handles_current", stats.openHandlesCurrent},

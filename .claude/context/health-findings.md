@@ -7,9 +7,20 @@ vaulthalla/desktop#75; server issues #482, #483).
   (`core/src/stats/model/DashboardOverview.cpp`). Its code is its **class** and is a contract: never reuse one for
   another meaning.
 - **`health::Catalog`** (`core/src/health/Catalog.cpp`) lists every class: card, title, worst severity, whether it is
-  worth interrupting someone (`notifies`: every error; a warning only when it is not normal work, so not
-  `system.operations.active_work`), and remedies. A new code without a catalog entry fails
+  worth interrupting someone (`notifies`: every error; a warning only when something is wrong or waits on a person), and
+  remedies. Normal work is no finding: queued or running operations only show as counts (`fillOperationsCard`; `OperationFindings.*`).
+  Removing a class takes a migration that deletes its marks (223): `unsilence` refuses a class the catalog lacks, so a
+  silence without an expiry would be listed for good. A new code without a catalog entry fails
   `HealthCatalog.CoversEveryCodeTheCardsRaise`.
+- **A card that isn't healthy or info has a finding** (`addUnexplainedFinding`, last step of every card): one without its own
+  gets `<card id>.unavailable` (warning, doesn't notify: usually the database is away, which `system.db.disconnected` tells).
+  Budget problems are one finding on one card (`dashboardOverviewBudgetSeverity`'s comment); a card's severity is that of its own.
+- **Measured over a window, never a lifetime counter:** `system.fuse.error_rate_*` from `FuseStatsSnapshot::alertableErrorRate60m`
+  (minute slots in `FuseStats`, unset under 100 operations); the database's from `DbCounterHistory` (in memory, one sample a
+  minute, seeded once per process from the `system.db` rows of `stats_snapshot`). `dbConcerns` is the one rule behind the
+  database's status, findings and metric tones: connections, oldest transaction, deadlocks in 24 h. The cache hit ratio (60 min) is
+  shown and never judged (Cooper's decision: PostgreSQL's performance isn't Vaulthalla's to answer for). Tests:
+  `DbCounterHistory.*`, `DatabaseCard.*`, `OperationFindings.*`, `FuseStatsTest.*`, `HealthSignalsDbTest.*`.
 - **`system.pricing.source_undecided`** (#547, card `system.pricing_catalog`, warning, notifies, remedy
   `/settings#pricing`): one per node while `pricing.source_policy` is unset, `pricing.enabled` is true and the node has a
   priced S3 upstream (`pricingSourceDecisionNeeded`); raised by `stats::model::addPricingSourceFinding` (the literal

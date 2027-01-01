@@ -4,6 +4,7 @@
 #include "stats/model/FuseStats.hpp"
 
 #include <cerrno>
+#include <chrono>
 #include <gtest/gtest.h>
 
 #include <memory>
@@ -188,8 +189,7 @@ TEST(FuseStatsTest, DashboardIgnoresPermissionDenialsForFuseSeverity) {
     ASSERT_NE(card, nullptr);
     EXPECT_EQ(card->severity, "info");
     EXPECT_TRUE(card->errors.empty());
-    ASSERT_TRUE(metricValue(*card, "alertable_error_rate"));
-    EXPECT_DOUBLE_EQ(*metricValue(*card, "alertable_error_rate"), 0.0);
+    EXPECT_FALSE(metricValue(*card, "alertable_error_rate")) << "three operations are no rate";
 }
 
 TEST(FuseStatsTest, UnlinkEnoentRemainsAlertable) {
@@ -340,16 +340,25 @@ TEST(DashboardToneTest, UnmeasuredCountsAreUnknownNotHealthy) {
 }
 
 TEST(DashboardToneTest, OldestTransactionUsesThresholdsAndIsUnknownWhenUnmeasured) {
-    namespace tone = vh::stats::model::dashboard_tone;
     using vh::stats::model::kDbOldestTransactionCriticalSeconds;
     using vh::stats::model::kDbOldestTransactionWarningSeconds;
-    EXPECT_EQ(tone::dbOldestTransaction(false, std::nullopt), "unknown");
-    EXPECT_EQ(tone::dbOldestTransaction(false, 0u), "unknown");
-    EXPECT_EQ(tone::dbOldestTransaction(true, std::nullopt), "healthy");
-    EXPECT_EQ(tone::dbOldestTransaction(true, 0u), "healthy");
-    EXPECT_EQ(tone::dbOldestTransaction(true, kDbOldestTransactionWarningSeconds - 1), "healthy");
-    EXPECT_EQ(tone::dbOldestTransaction(true, kDbOldestTransactionWarningSeconds), "warning");
-    EXPECT_EQ(tone::dbOldestTransaction(true, kDbOldestTransactionCriticalSeconds), "error");
+    using vh::stats::model::fillDatabaseCard;
+    const auto tone = [](const bool connected, const std::optional<std::uint64_t> age) {
+        vh::stats::model::DbStats stats;
+        stats.connected = connected;
+        stats.oldestTransactionAgeSeconds = age;
+        stats.status = dbStatus(stats);
+        DashboardCardSummary card;
+        fillDatabaseCard(card, stats);
+        return metricTone(card, "oldest_tx");
+    };
+    EXPECT_EQ(tone(false, std::nullopt), "unknown");
+    EXPECT_EQ(tone(false, 0u), "unknown");
+    EXPECT_EQ(tone(true, std::nullopt), "healthy");
+    EXPECT_EQ(tone(true, 0u), "healthy");
+    EXPECT_EQ(tone(true, kDbOldestTransactionWarningSeconds - 1), "healthy");
+    EXPECT_EQ(tone(true, kDbOldestTransactionWarningSeconds), "warning");
+    EXPECT_EQ(tone(true, kDbOldestTransactionCriticalSeconds), "error");
 }
 
 TEST(DashboardToneTest, ErrnoTypesToneOnlyEscalatesOnAlertableErrnos) {
@@ -358,4 +367,63 @@ TEST(DashboardToneTest, ErrnoTypesToneOnlyEscalatesOnAlertableErrnos) {
     EXPECT_EQ(tone::fuseErrnoTypes(2, 0, "info"), "info");
     EXPECT_EQ(tone::fuseErrnoTypes(2, 1, "warning"), "warning");
     EXPECT_EQ(tone::fuseErrnoTypes(2, 1, "error"), "error");
+}
+
+namespace {
+
+std::chrono::steady_clock::time_point fuseTestNow{std::chrono::hours(1000)};
+std::chrono::steady_clock::time_point fuseTestClock() { return fuseTestNow; }
+
+}
+
+// The rate health goes by is the last hour's: errors of a bad hour stop counting once it is over, and good operations of
+// last week don't hide a failing disk.
+TEST(FuseStatsTest, TheErrorRateIsTheLastHours) {
+    using vh::stats::model::fuseErrorSeverity;
+    FuseStats stats(&fuseTestClock);
+    for (int i = 0; i < 100; ++i) stats.record_error(FuseOperation::Read, EIO, 10);
+    EXPECT_EQ(fuseErrorSeverity(stats.snapshot()), "error");
+
+    fuseTestNow += std::chrono::minutes(59);
+    EXPECT_EQ(stats.snapshot().alertableErrors60m, 100u);
+    fuseTestNow += std::chrono::minutes(2);
+    auto snapshot = stats.snapshot();
+    EXPECT_EQ(snapshot.ops60m, 0u);
+    EXPECT_FALSE(snapshot.alertableErrorRate60m);
+    EXPECT_EQ(snapshot.alertableErrors, 100u);
+    EXPECT_EQ(fuseErrorSeverity(snapshot), "healthy");
+
+    for (int i = 0; i < 100000; ++i) stats.record_success(FuseOperation::Read, 10);
+    fuseTestNow += std::chrono::minutes(61);   // the same slot, an hour on
+    for (int i = 0; i < 95; ++i) stats.record_success(FuseOperation::Read, 10);
+    for (int i = 0; i < 5; ++i) stats.record_error(FuseOperation::Read, EIO, 10);
+    snapshot = stats.snapshot();
+    EXPECT_EQ(snapshot.ops60m, 100u);
+    ASSERT_TRUE(snapshot.alertableErrorRate60m);
+    EXPECT_DOUBLE_EQ(*snapshot.alertableErrorRate60m, 0.05);
+    EXPECT_EQ(fuseErrorSeverity(snapshot), "warning");
+}
+
+TEST(FuseStatsTest, AFewFailuresOfFewOperationsAreNoRate) {
+    FuseStats stats;
+    for (int i = 0; i < 99; ++i) stats.record_error(FuseOperation::Read, EIO, 10);
+    EXPECT_FALSE(stats.snapshot().alertableErrorRate60m);
+    EXPECT_EQ(vh::stats::model::fuseErrorSeverity(stats.snapshot()), "healthy");
+}
+
+// A card that could not be built is a finding, and counts; a card nobody has is the caller's mistake.
+TEST(FuseStatsTest, ACardThatCannotBeBuiltSaysSo) {
+    FuseStatsDepsGuard guard(nullptr);
+    auto request = fuseCardRequest();
+    request.cards.push_back({.id = "system.nothing", .variant = "tiles", .size = "2x1"});
+    const auto overview = DashboardOverview::snapshot(request);
+    const auto* card = findCard(overview, "system.fuse");
+    ASSERT_NE(card, nullptr);
+    EXPECT_FALSE(card->available);
+    ASSERT_EQ(card->warnings.size(), 1u);
+    EXPECT_EQ(card->warnings.front().code, "system.fuse.unavailable");
+    EXPECT_TRUE(findCard(overview, "system.nothing")->warnings.empty());
+    EXPECT_EQ(overview.warningCount, 1u);
+    EXPECT_EQ(overview.overallStatus, "warning");
+    ASSERT_EQ(overview.attention.size(), 1u);
 }

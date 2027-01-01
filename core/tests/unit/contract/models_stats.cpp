@@ -278,6 +278,8 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
     db.connectionsMax = 100;
     db.cacheHitRatio = 0.99;
     db.slowQueryCount = 0;
+    db.deadlocks24h = 1;
+    db.tempBytes24h = 4096;
     db.oldestTransactionAgeSeconds = 5;
     db.largestTables.push_back({.tableName = "files", .totalBytes = 3, .tableBytes = 2, .indexBytes = 1,
                                 .rowEstimate = 9});
@@ -293,6 +295,8 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
 
     sm::FuseStatsSnapshot fuse;
     fuse.errorRate = 0.1;
+    fuse.ops60m = 200;
+    fuse.alertableErrorRate60m = 0.01;
     fuse.ops.push_back({.op = "read", .count = 2, .successes = 1, .errors = 1, .avgMs = 0.5, .maxMs = 1.0,
                         .errorRate = 0.5});
     fuse.topErrors.push_back({.errnoValue = 2, .name = "ENOENT", .count = 1, .alertableCount = 0});

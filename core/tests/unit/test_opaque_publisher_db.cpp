@@ -54,6 +54,7 @@
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/ChangeNotifier.hpp"
+#include "protocols/ws/SyncNotifier.hpp"
 #include "protocols/ws/handler/OpaqueMirrors.hpp"
 #include "runtime/Deps.hpp"
 #include "stats/model/DashboardOverview.hpp"
@@ -1379,6 +1380,8 @@ TEST_F(OpaquePublisherDbTest, TheJournalIsSequencedForTheServiceOnlyWhileThereAr
     s.service->linksChanged();
     s.at(20'060);
     EXPECT_FALSE(db::query::fs::ChangeLog::hasObserver()) << "the last copy went";
+    ASSERT_FALSE(protocols::ws::SyncNotifier::instance()->followed())
+        << "a suite before this one left a session following sync progress: the journal is sequenced for it too";
     write(vaultId, "/op-watch-two.txt", "OP-PLAINTEXT-MARKER-WATCH another");
     const auto revision = db::query::fs::ChangeLog::revision();
     notifier.tick();

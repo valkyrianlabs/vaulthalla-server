@@ -86,8 +86,8 @@ to.
 | `system.threadpools.degraded` | A worker pool is degraded | error | Health › Runtime |
 | `system.connections.unauthenticated_critical` | Unauthenticated connections are piling up | error | Health › Runtime |
 | `system.connections.unknown` | Connection state is unavailable | warning | Health › Runtime |
-| `system.fuse.error_rate_high` | Filesystem errors are high | error | Health › Filesystem |
-| `system.fuse.error_rate_elevated` | Filesystem errors are elevated | warning | Health › Filesystem |
+| `system.fuse.error_rate_high` | Filesystem errors are high: more than 10% of the operations of the last hour failed for no expected reason (100 operations at least) | error | Health › Filesystem |
+| `system.fuse.error_rate_elevated` | Filesystem errors are elevated: more than 2% of them | warning | Health › Filesystem |
 | `system.storage.error_vaults` | A vault's storage is in error | error | Health › Storage |
 | `system.storage.degraded_vaults` | A vault's storage is degraded | warning | Health › Storage |
 | `system.storage.sync_failing` | A vault keeps failing to sync: its last three finished passes all failed | error | Health › Storage |
@@ -106,14 +106,13 @@ to.
 | `system.storage.aws_access_keys` | Long-lived AWS access keys are in use; the message names the command that converts each one | warning | Provider credentials |
 | `system.storage.no_vaults` | No vault storage is available | warning | Health › Storage |
 | `system.db.disconnected` | The database is unreachable | error | Health › Storage |
-| `system.db.critical` | The database is in a critical state | error | Health › Storage |
-| `system.db.warning` | The database needs attention | warning | Health › Storage |
+| `system.db.critical` | The database is in a critical state: 95% of its connections are in use, or a transaction has been open for a day | error | Health › Storage |
+| `system.db.warning` | The database needs attention: 80% of its connections are in use, a transaction has been open for an hour, or there was a deadlock in the last 24 hours. How well PostgreSQL caches is shown, but never a finding | warning | Health › Storage |
 | `system.retention.overdue` | Cleanup is overdue | error | Health › Storage |
 | `system.retention.warning` | Records are past their cleanup time | warning | Health › Storage |
 | `system.retention.unknown` | Retention state is unavailable | warning | Health › Storage |
 | `system.operations.stalled` | An operation or upload has stalled | error | Health › Activity |
 | `system.operations.failed_recent` | Operations failed in the last day | warning | Health › Activity |
-| `system.operations.active_work` | Work is queued or running | warning | Health › Activity |
 | `system.pricing.blocked` | A budget blocked syncs | error | Cost control |
 | `system.pricing.warnings` | Budget warnings are waiting | warning | Cost control |
 | `system.pricing.vault_overage` | A vault is heading over budget | warning | Cost control |
@@ -124,6 +123,7 @@ to.
 | `system.pricing.price_bot_crashing` | This server's own price bot keeps crashing | warning | Settings › Price catalog |
 | `system.pricing.price_bot_config_refused` | This server's own price bot refused its configuration | warning | Settings › Price catalog |
 | `system.pricing.pending_overrides` | Budget override requests are waiting | warning | Cost control |
+| `<card>.unavailable`, such as `system.storage.unavailable` | A part of the server's health could not be checked; the message says why. Most often the database is unreachable, which has a finding of its own | warning | The card's page |
 
 `system.pricing.source_undecided` appears once per server while it has S3 storage and no
 [pricing source](/reference/configuration#pricing-source) is chosen; it clears when you choose one or turn pricing off.
@@ -137,7 +137,7 @@ or the server's price signing key cannot be read; `price_bot_crashing` after thr
 restarted after a growing delay); `price_bot_config_refused` when it exited with a configuration error and waits for
 the executable or its configuration to change. `vh pricing status` gives the reason.
 
-`system.operations.active_work` is normal work, not a fault. For what to do next, see
+Queued or running work is normal and never a finding: the Operations card only counts it. For what to do next, see
 [Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting),
 [General Troubleshooting](/troubleshooting/general-troubleshooting) and [Cost Control](/cost-control).
 

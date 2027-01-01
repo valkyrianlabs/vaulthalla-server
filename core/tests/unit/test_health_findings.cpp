@@ -6,6 +6,7 @@
 #include "../helpers/identities.hpp"
 #include "Mcp.hpp"
 #include "audit/Trail.hpp"
+#include "db/Transactions.hpp"
 #include "db/query/health/FindingState.hpp"
 #include "health/Catalog.hpp"
 #include "health/Findings.hpp"
@@ -19,9 +20,11 @@
 #include "protocols/ws/handler/Health.hpp"
 #include "protocols/ws/handler/Stats.hpp"
 #include "rbac/role/Admin.hpp"
+#include "seed/include/SqlDeployer.hpp"
 
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
+#include <pqxx/pqxx>
 
 #include <algorithm>
 #include <chrono>
@@ -82,6 +85,12 @@ TEST(HealthCatalog, CoversEveryCodeTheCardsRaise) {
     for (auto it = std::sregex_iterator(body.begin(), body.end(), call); it != std::sregex_iterator(); ++it)
         raisedCodes.insert((*it)[1].str());
     ASSERT_GE(raisedCodes.size(), 27u);
+    // Every card can fail to be built (addUnexplainedFinding), whatever else it raises.
+    const std::regex descriptor(R"re(\{"(system\.[a-z_]+)", ")re");
+    std::size_t cards = 0;
+    for (auto it = std::sregex_iterator(body.begin(), body.end(), descriptor); it != std::sregex_iterator(); ++it, ++cards)
+        raisedCodes.insert((*it)[1].str() + ".unavailable");
+    ASSERT_GE(cards, 17u);
 
     std::set<std::string> known;
     for (const auto& cls : health::catalog()) {
@@ -106,7 +115,7 @@ TEST(HealthCatalog, CoversEveryCodeTheCardsRaise) {
     for (const auto& code : raisedCodes) EXPECT_TRUE(known.contains(code)) << code << " is raised but not in the catalog";
     for (const auto& code : known) EXPECT_TRUE(raisedCodes.contains(code)) << code << " is in the catalog but never raised";
 
-    EXPECT_FALSE(health::findClass("system.operations.active_work")->notifies) << "raised by every upload";
+    EXPECT_EQ(health::findClass("system.operations.active_work"), nullptr) << "normal work, raised by every upload";
     EXPECT_EQ(health::findClass("system.nothing"), nullptr);
 }
 
@@ -323,6 +332,22 @@ TEST_F(HealthFindingsDb, RefusesWhatMakesNoSense) {
             EXPECT_TRUE(s.at("expires_at").is_null());
         }
     EXPECT_TRUE(found);
+}
+
+// A silence of a class that left the catalog can't be turned back on, so the migration that goes with it removes it.
+TEST_F(HealthFindingsDb, MarksOfTheRemovedActiveWorkClassGoWithTheUpgrade) {
+    using db::query::health::FindingState;
+    FindingState::put(mark("system.operations.active_work", "silenced", "warning"));
+    FindingState::put(mark("system.retention.warning", "silenced", "warning"));
+    ASSERT_EQ(ops::health::list(superUser).at("silences").size(), 2u);
+    EXPECT_THROW(ops::health::unsilence(superUser, "system.operations.active_work", ""), ops::NotFound);
+
+    const auto sql = db::seed::readFileToString(std::filesystem::path(VH_PSQL_TEST_SCHEMAS_PATH) / "223_health_active_work.sql");
+    for (int run = 0; run < 2; ++run) db::Transactions::exec("test::migration223", [&](pqxx::work& txn) { txn.exec(sql); });
+
+    const auto silences = ops::health::list(superUser).at("silences");
+    ASSERT_EQ(silences.size(), 1u);
+    EXPECT_EQ(silences[0].at("class"), "system.retention.warning");
 }
 
 // Seeing the dashboard is not enough to change what every operator is told.
