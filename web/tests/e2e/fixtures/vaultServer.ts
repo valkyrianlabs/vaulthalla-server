@@ -81,7 +81,7 @@ export const WELL: Record<string, Obj | null> = {
 // The finding that names it, as the server raises it for two vaults at once, and what the vault's own readings say then.
 const subject = (id: number, name: string, detail: string) => ({ kind: 'vault', id: String(id), name, reason: 'sync_failed', detail, at: NOW - 600, record_id: null })
 export const SYNC_FAILING = {
-  class: 'system.storage.sync_failing', subject: '', card_id: 'system.storage', severity: 'error', title: 'Storage', class_title: 'Vaults are not syncing', message: '2 vaults fail to sync.', href: '/vaults', metric_key: null, notifies: true, state: 'active', mark: null,
+  class: 'system.storage.sync_failing', subject: '', card_id: 'system.storage', severity: 'error', title: 'Storage', class_title: 'A vault keeps failing to sync', message: '2 vaults fail to sync.', href: '/vaults', metric_key: null, notifies: true, state: 'active', mark: null,
   remedies: [{ id: 'open', label: 'Open the vault', kind: 'open', href: '/vaults/4', command: null, payload: null, effect: null }], opened_at: NOW - 4 * HOUR, evidence: [],
   subjects: [subject(4, 'Photos', '[FSTask:initBins] S3 GET failed (HTTP 403): <Error><Message>Access Denied</Message></Error>'), subject(5, 'Family tapes', 'The bucket is gone')],
   explanation: { meaning: 'Files of these vaults stay on this server and don’t reach their bucket.', causes: ['The credential may not write there any more.'], try: ['Check the credential of the bucket.'] },

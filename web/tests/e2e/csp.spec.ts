@@ -146,7 +146,7 @@ test('a script added to the page without the nonce does not run', async ({ brows
       const injected =
         '<script>window.__injected = "inline"</script>' +
         '<script nonce="AAAAAAAAAAAAAAAAAAAAAAAA">window.__injected = "guessed nonce"</script>' +
-        '<img src="data:," onerror="window.__injected = \'attribute\'" onload="window.__injected = \'attribute\'">' +
+        '<img src="data:," onerror="window.__injected = \'attribute\'">' +
         '<a id="injected-link" href="javascript:window.__injected=\'link\'">x</a>'
       const body = (await response.text()).replace('<head>', `<head>${injected}`)
       await route.fulfill({ response, body })
@@ -159,7 +159,7 @@ test('a script added to the page without the nonce does not run', async ({ brows
   expect(await hydrated(page)).toBe(true)
   await expect(page.locator('input').first()).toBeVisible()
   expect(await page.evaluate(() => (window as unknown as { __injected?: string }).__injected)).toBeUndefined()
-  // Two script elements and the javascript: link (script-src-elem), the event attribute (script-src-attr).
+  // Two script elements and the javascript: link (script-src-elem), the event attribute (script-src-attr; the browser counts each one).
   const blocked = (await watch.violations()).map(v => v.directive).sort()
   expect(blocked).toEqual(['script-src-attr', 'script-src-elem', 'script-src-elem', 'script-src-elem'])
   // No 'unsafe-eval': code compiled from a string is refused too. (A string timer, because the test's own evaluate

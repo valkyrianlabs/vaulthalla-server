@@ -45,7 +45,10 @@ test('a vault whose syncs fail says so in the list and on its page, and storage 
   await expect(header).toContainText('Storage healthy')
   await shot(page, 'vault-header')
   await expect(header.getByRole('link', { name: 'Sync failing' })).toHaveAttribute('href', '/vaults/4/sync')
-  // And why, in plain words.
+  // And why, in plain words, except over the Overview, whose own rows say it.
+  await expect(header).toContainText('Since ')
+  await expect(header).not.toContainText('Access Denied')
+  await page.getByRole('link', { name: 'Access', exact: true }).click()
   await expect(header).toContainText('S3 GET failed (HTTP 403): Access Denied')
   // It is read again by itself.
   state.vaults = [{ ...FAILS, sync_state: sync_state('ok') }, STALLS, SYNCS]
@@ -64,8 +67,9 @@ test('an account that may not read Health is told of a vault that doesn’t sync
 
   await row(page, 'Photos').getByRole('link', { name: 'Photos' }).click()
   const header = page.locator('main header').first()
-  await expect(header.getByTestId('vault-sync-trouble')).toContainText('S3 GET failed (HTTP 403): Access Denied')
-  await expect(header.getByTestId('vault-sync-trouble')).toContainText('Since ')
+  await expect(header.getByTestId('vault-sync-trouble')).toHaveText(/^Sync failingSince /)
+  await page.getByRole('link', { name: 'Access', exact: true }).click()
+  await expect(header.getByTestId('vault-sync-trouble')).toContainText(/Access Denied.*Since /)
   await page.goto('/vaults/9')
   await expect(header.getByTestId('vault-sync-trouble')).toHaveText(/^Sync failingSince /)
   await shot(page, 'vault-header-without-health')

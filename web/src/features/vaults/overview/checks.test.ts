@@ -107,6 +107,12 @@ test('a finding is about the vaults it names, and says of each what it knows', (
   const both = finding({ subjects: [{ kind: 'vault', id: '4', name: 'Photos', detail: 'access denied' }, { kind: 'vault', id: '5', name: 'Tapes', detail: 'gone' }] })
   assert.deepEqual(aboutVault([both, finding()], 4).map(f => f.message), ['Access denied'])
   assert.deepEqual(aboutVault([both], 44), [])
+  const titles = ['A vault keeps failing to sync', "A vault's syncs keep stopping early", 'A bucket is read only']
+  assert.deepEqual(aboutVault(titles.map(class_title => ({ ...both, class_title })), 4).map(f => [f.title_here, f.class_title]), [
+    ['This vault keeps failing to sync', titles[0]],
+    ["This vault's syncs keep stopping early", titles[1]],
+    [titles[2], titles[2]],
+  ])
 })
 
 test('each thing counts once: a finding speaks for its row', () => {

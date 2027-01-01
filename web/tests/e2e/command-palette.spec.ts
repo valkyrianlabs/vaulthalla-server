@@ -188,6 +188,7 @@ test('an account with only a role on a vault of somebody else finds it in Files,
   await page.goto('/shares')
   await expect(page.getByLabel('Filter by vault').locator('option')).toHaveText(['All vaults', 'Family', 'Studio', 'Closed'])
   await page.goto('/gifts/new')
+  // Only those it can open, and a list's options are never "visible".
+  await expect(page.locator('main option')).toHaveText(['Family', 'Studio'])
   await expect(page.getByText('There is no vault you can open')).toHaveCount(0)
-  await expect(page.getByText('Family').first()).toBeVisible()
 })
