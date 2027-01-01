@@ -12,6 +12,7 @@
 #include "sync/vault_manifest/Replicas.hpp"
 #include "db/query/sync/ManifestApply.hpp"
 #include "ops/VaultRemote.hpp"
+#include "ops/VaultSettings.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "mirror/opaque/Teardown.hpp"
 #include "vault/opaque/Gate.hpp"
@@ -296,14 +297,16 @@ void pushSyncToEngine(const unsigned int vaultId, const PolicyPtr& policy) {
 }
 
 // A deleted vault has no engine: RBAC takes the owner the deletion recorded (#162).
-bool canRemoveDeleted(const Actor& actor, const vault::model::Deletion& d) {
+bool canOnDeleted(const Actor& actor, const VaultPerm permission, const vault::model::Deletion& d) {
     auto v = std::make_shared<vault::model::Vault>();
     v->id = d.vault_id;
     v->name = d.vault_name;
     v->owner_id = d.owner_id.value_or(0);
     v->type = d.vault_type;
-    return rbac::resolver::Admin::has<VaultPerm>({.user = actor, .permission = VaultPerm::Remove, .vault = v});
+    return rbac::resolver::Admin::has<VaultPerm>({.user = actor, .permission = permission, .vault = v});
 }
+
+bool canRemoveDeleted(const Actor& actor, const vault::model::Deletion& d) { return canOnDeleted(actor, VaultPerm::Remove, d); }
 
 std::string when(const std::time_t t) { return db::encoding::timestampToString(t); }
 
@@ -509,7 +512,70 @@ void requireLimitable(const vault::model::Vault& vault, const PolicyPtr& policy)
 }
 }
 
-VaultPtr update(const Actor& actor, const Update& req) {
+namespace {
+
+// What a request asks to change, by the names of vault_settings::fields(), for the event of one that is refused. What is as asked
+// already is left out.
+class AskedSettings {
+public:
+    template <class T, class U>
+    void add(const char* name, const std::optional<T>& wanted, const U& is) {
+        if (wanted && !(*wanted == is)) names_ += (names_.empty() ? "" : ",") + std::string(name);
+    }
+    void add(const char* name, const bool asked) { add(name, asked ? std::optional(true) : std::nullopt, false); }
+    [[nodiscard]] const std::string& names() const { return names_; }
+
+private:
+    std::string names_;
+};
+
+void addAskedSync(AskedSettings& asked, const unsigned int vaultId, const SyncPatch& patch) {
+    if (patch.empty()) return;
+    const auto policy = currentPolicy(vaultId);
+    asked.add("sync.interval", patch.interval, policy->interval);
+    asked.add("sync.enabled", patch.enabled, policy->enabled);
+    const auto* local = dynamic_cast<const sync::model::LocalPolicy*>(policy.get());
+    const auto* remote = dynamic_cast<const sync::model::RemotePolicy*>(policy.get());
+    asked.add("sync.conflict_policy", patch.conflict_policy,
+              local ? to_string(local->conflict_policy) : remote ? to_string(remote->conflict_policy) : std::string());
+    asked.add("sync.strategy", patch.strategy, remote ? to_string(remote->strategy) : std::string());
+    asked.add("sync.list_every", patch.list_every, remote ? remote->list_every : std::nullopt);
+    asked.add("sync.max_remote_index_age", patch.max_remote_index_age, remote ? remote->max_remote_index_age : std::nullopt);
+    asked.add("sync.s3_request_budget", patch.s3_budget_preset.has_value());
+    const auto b = remote ? remote->s3_request_budget : storage::s3::S3RequestBudget{};
+    const auto& p = patch.s3_budget;
+    asked.add("sync.s3_request_budget.list_requests", p.list, b.max_list_requests);
+    asked.add("sync.s3_request_budget.head_requests", p.head, b.max_head_requests);
+    asked.add("sync.s3_request_budget.get_requests", p.get, b.max_get_requests);
+    asked.add("sync.s3_request_budget.put_requests", p.put, b.max_put_requests);
+    asked.add("sync.s3_request_budget.copy_requests", p.copy, b.max_copy_requests);
+    asked.add("sync.s3_request_budget.delete_requests", p.del, b.max_delete_requests);
+    asked.add("sync.s3_request_budget.downloaded_bytes", p.downloaded_bytes, b.max_downloaded_bytes);
+}
+
+std::string askedSettings(const Update& req) {
+    AskedSettings asked;
+    const auto vault = storedVault(req.id);
+    asked.add("name", req.name, vault->name);
+    asked.add("description", req.description, vault->description);
+    asked.add("quota", req.quota, vault->quota);
+    asked.add("owner", req.owner_id, vault->owner_id);
+    asked.add("slug", req.slug, vault->slug);
+    asked.add("fuse_name", req.fuse_name, vault->fuse_name);
+    asked.add("is_active", req.is_active, vault->is_active);
+    const auto s3 = std::dynamic_pointer_cast<S3Vault>(vault);
+    const auto remote = s3 ? s3->firstRemote() : vault::model::VaultRemote{};
+    asked.add("api_key", req.api_key_id, remote.api_key_id);
+    asked.add("bucket", req.bucket, remote.bucket);
+    asked.add("storage_tier", req.storage_tier, remote.storage_tier_id);
+    asked.add("encrypt_upstream", s3 ? req.encrypt_upstream : std::nullopt, s3 && s3->encrypt_upstream);
+    asked.add("encrypt_upstream", !s3 && req.encrypt_upstream);
+    asked.add("local_limit", req.local_limit, db::query::fs::LocalSpace::limit(req.id));
+    addAskedSync(asked, req.id, req.sync);
+    return asked.names();
+}
+
+VaultPtr updateAllowed(const Actor& actor, const Update& req) {
     requireActor(actor);
     const auto existing = requireVault(req.id);
     // A copy's settings are its core's: said to whoever may see the vault (a copy's admin rights here are View only, so
@@ -633,22 +699,54 @@ VaultPtr update(const Actor& actor, const Update& req) {
                                                    before->storage_layout == vault::model::StorageLayout::OpaqueV1);
     }
 
-    if (newPolicy) hybrid::writePolicy(existing->id, existing->type, *policyBefore, newPolicy);
-    runtime::Deps::get().storageManager->updateVault(staged);
-    if (rebound) vault_capability::record(existing->id, probe);
-    if (encryptionChanged) recordWaiver(actor, std::static_pointer_cast<S3Vault>(staged));
-    if (newPolicy) pushSyncToEngine(existing->id, currentPolicy(existing->id));
-    if (req.local_limit && *req.local_limit != limitNow) {
-        db::query::fs::LocalSpace::setLimit(existing->id, *req.local_limit);
-        const auto text = [](const std::optional<uint64_t>& v) { return v ? std::to_string(*v) : std::string("off"); };
-        vh::audit::record({.action = "vault.local_limit.set", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
-                           .actor = actor->name(), .vault_id = existing->id,
-                           .details = {{"limit", text(*req.local_limit)}, {"previous", text(limitNow)}}},
-                          "[ops::vaults] " + actor->name() + " changed the local limit of vault " +
-                              std::to_string(existing->id) + ": " + text(limitNow) + " -> " + text(*req.local_limit));
-        return storedVault(existing->id);
-    }
-    return requireVault(existing->id);
+    const bool limits = req.local_limit && *req.local_limit != limitNow;
+    vault_settings::record(actor, existing->id, [&](vault_settings::Event&) {
+        if (newPolicy) hybrid::writePolicy(existing->id, existing->type, *policyBefore, newPolicy);
+        runtime::Deps::get().storageManager->updateVault(staged);
+        if (rebound) vault_capability::record(existing->id, probe);
+        if (encryptionChanged) recordWaiver(actor, std::static_pointer_cast<S3Vault>(staged));
+        if (newPolicy) pushSyncToEngine(existing->id, currentPolicy(existing->id));
+        if (limits) db::query::fs::LocalSpace::setLimit(existing->id, *req.local_limit);
+    });
+    return limits ? storedVault(existing->id) : requireVault(existing->id);
+}
+
+PolicyPtr updateSyncAllowed(const Actor& actor, const unsigned int vaultId, const SyncPatch& patch) {
+    requireActor(actor);
+    const auto vault = requireVault(vaultId);
+    if (!rbac::resolver::Vault::has<SyncConfigPerm>({.user = actor, .permission = SyncConfigPerm::Edit, .vault_id = vaultId}))
+        throw Denied("you do not have permission to change this vault's sync settings");
+    if (patch.empty()) throw Invalid("no sync settings to change");
+    vh::mirror::access::refuseIfHeld(vaultId, "vault.sync.update");   // a copy's settings are its core's
+
+    const auto before = currentPolicy(vaultId);
+    auto policy = copyPolicy(before, vault->type);
+    refuseSoleWriterOnReplica(vaultId, patch);
+    applySync(*policy, vault->type, patch);
+    requireConflictSetting(*policy, patch);
+    vault_settings::record(actor, vaultId, [&](vault_settings::Event&) {
+        hybrid::writePolicy(vaultId, vault->type, *before, policy);
+        pushSyncToEngine(vaultId, policy);
+    });
+    return policy;
+}
+
+}
+
+VaultPtr update(const Actor& actor, const Update& req) {
+    VaultPtr out;
+    vault_settings::refusals(actor, req.id, [&] { return askedSettings(req); }, [&] { out = updateAllowed(actor, req); });
+    return out;
+}
+
+PolicyPtr updateSync(const Actor& actor, const unsigned int vaultId, const SyncPatch& patch) {
+    PolicyPtr out;
+    vault_settings::refusals(actor, vaultId, [&] {
+        AskedSettings asked;
+        addAskedSync(asked, vaultId, patch);
+        return asked.names();
+    }, [&] { out = updateSyncAllowed(actor, vaultId, patch); });
+    return out;
 }
 
 void requireTransferable(const Actor& actor, const unsigned int vaultId, const unsigned int newOwnerId) {
@@ -938,6 +1036,16 @@ Details get(const Actor& actor, const unsigned int vaultId) {
     return out;
 }
 
+std::vector<unsigned int> seenBy(const Actor& actor) {
+    requireActor(actor);
+    std::vector<unsigned int> out;
+    for (const auto& v : db::query::vault::Vault::listLiveVaults())
+        if (v && canOnVault(actor, VaultPerm::View, v->id)) out.push_back(v->id);
+    for (const auto& d : db::query::vault::Deletion::list())
+        if (d && canOnDeleted(actor, VaultPerm::View, *d)) out.push_back(d->vault_id);
+    return out;
+}
+
 std::vector<VaultPtr> list(const Actor& actor, db::model::ListQueryParams params,
                            const std::optional<vault::model::VaultType> type) {
     requireActor(actor);
@@ -1060,24 +1168,6 @@ bool stopSyncing(const unsigned int vaultId) {
     db::query::vault::Vault::updateVaultSync(policy, vault->type);
     pushSyncToEngine(vaultId, policy);
     return true;
-}
-
-PolicyPtr updateSync(const Actor& actor, const unsigned int vaultId, const SyncPatch& patch) {
-    requireActor(actor);
-    const auto vault = requireVault(vaultId);
-    if (!rbac::resolver::Vault::has<SyncConfigPerm>({.user = actor, .permission = SyncConfigPerm::Edit, .vault_id = vaultId}))
-        throw Denied("you do not have permission to change this vault's sync settings");
-    if (patch.empty()) throw Invalid("no sync settings to change");
-    vh::mirror::access::refuseIfHeld(vaultId, "vault.sync.update");   // a copy's settings are its core's
-
-    const auto before = currentPolicy(vaultId);
-    auto policy = copyPolicy(before, vault->type);
-    refuseSoleWriterOnReplica(vaultId, patch);
-    applySync(*policy, vault->type, patch);
-    requireConflictSetting(*policy, patch);
-    hybrid::writePolicy(vaultId, vault->type, *before, policy);
-    pushSyncToEngine(vaultId, policy);
-    return policy;
 }
 
 SyncStart triggerSync(const Actor& actor, const unsigned int vaultId, const vault::remotes::Selector& remote) {

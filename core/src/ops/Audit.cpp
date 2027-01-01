@@ -4,6 +4,8 @@
 #include "db/query/device/Device.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
+#include "ops/VaultSettings.hpp"
+#include "ops/Vaults.hpp"
 #include "rbac/permission/admin/Audits.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "vault/KeyAttestation.hpp"
@@ -40,6 +42,15 @@ void recordAccess(const Actor& actor, const std::string& action, const std::stri
                       "[audit] " + actor->name() + " " + what);
 }
 
+// A vault's settings are told only to whoever may see that vault.
+Filter withoutUnseenVaults(const Actor& actor, Filter filter) {
+    if (actor->isSuperAdmin()) return filter;
+    filter.vault_bound_actions = vault_settings::actions();
+    const auto seen = vaults::seenBy(actor);
+    filter.seen_vaults.assign(seen.begin(), seen.end());
+    return filter;
+}
+
 }
 
 bool canView(const Actor& actor) {
@@ -71,7 +82,7 @@ Page list(const Actor& actor, const Filter& filter, const std::size_t limit) {
     requireView(actor);
     if (limit < 1 || limit > 1000) throw Invalid("limit must be 1..1000");
     Page page;
-    page.events = db::query::audit::Trail::list(filter, limit);
+    page.events = db::query::audit::Trail::list(withoutUnseenVaults(actor, filter), limit);
     if (page.events.size() == limit && page.events.back().seq > 1) page.next_before = page.events.back().seq;
     // Paging through the viewer records one event per first page, not one per page.
     if (!filter.before_seq) recordAccess(actor, "audit.view", "viewed the audit trail", nlohmann::json::object());
@@ -89,10 +100,11 @@ std::vector<vh::audit::Record> configChanges(const Actor& actor, const uint64_t 
         "health.finding.", "lifecycle.set", "mirror.accept", "mirror.accept_all.set", "mirror.detach", "mirror.keep_removed.set",
         "mirror.mirror_all.set", "mirror.switch", "mirror.takeover", "mirror.versions.set", "peer.link", "peer.policy.set",
         "peer.proxy.set", "peer.unlink", "recovery.history.off", "recovery.multipart_cleanup.set", "recovery.retention.set",
-        "recovery.versioning.", "s3.upstream_profile.", "setup.guide.change", "trash.server.set", "vault.identity.set",
-        "vault.layout.cutover", "vault.local_limit.set", "vault.remote.", "vault.sync.hybrid.convert"};
+        "recovery.versioning.", "s3.upstream_profile.", "secrets.set", "setup.guide.change", "trash.keep.set", "trash.server.set",
+        "vault.identity.set", "vault.layout.cutover", "vault.local_limit.set", "vault.recovery.set", "vault.remote.",
+        "vault.settings.change", "vault.sync.hybrid.convert"};
     recordAccess(actor, "audit.view", "viewed the configuration changes in the audit trail", nlohmann::json::object());
-    return db::query::audit::Trail::ofActions(kActions, sinceUs, untilUs, limit);
+    return db::query::audit::Trail::ofActions(kActions, sinceUs, untilUs, limit, withoutUnseenVaults(actor, {}));
 }
 
 Verification verify(const Actor& actor) {

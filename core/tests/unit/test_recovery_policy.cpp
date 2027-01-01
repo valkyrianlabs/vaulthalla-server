@@ -749,7 +749,7 @@ TEST_F(RecoveryPolicyTest, LocalVersioningCutsNeedAcceptanceAndEveryChangeIsAudi
 
     // No versions yet: turning it on has no history to cut.
     (void)rec::update(superUser, vault->id, patch(true, std::nullopt, std::nullopt, std::nullopt));
-    EXPECT_TRUE(audit.has({"changed the recovery settings of vault", "local_versioning off -> on"}));
+    EXPECT_TRUE(audit.has({"changed vault", "recovery.local_versioning from off to on"}));
     for (int i = 0; i < 5; ++i)
         (void)fs::Filesystem::createFile({.path = "/doc.txt", .fuse_path = engine->vaultPathToFusePath("/doc.txt"),
                                           .buffer = bytes("content " + std::to_string(i)), .engine = engine,
@@ -765,12 +765,12 @@ TEST_F(RecoveryPolicyTest, LocalVersioningCutsNeedAcceptanceAndEveryChangeIsAudi
     auto accepted = patch(std::nullopt, 1, std::nullopt, std::nullopt);
     accepted.accept_retention_shortening = true;
     EXPECT_EQ(rec::update(superUser, vault->id, accepted).local_versioning.keep_last.value_or(0), 1u);
-    EXPECT_TRUE(audit.has({"[warning]", "keep_last none -> 1", "accepted: local versions are deleted sooner"}));
+    EXPECT_TRUE(audit.has({"[warning]", "recovery.keep_last from not set to 1", "accepted: local versions are deleted sooner"}));
 
     // Looser is free; tighter again (a new max age, a quota, a lower keep_last) asks, even when nothing goes at once.
     EXPECT_EQ(rec::update(superUser, vault->id, patch(std::nullopt, 10, std::nullopt, std::nullopt)).local_versioning.keep_last,
               10u);
-    EXPECT_TRUE(audit.has({"keep_last 1 -> 10"}));
+    EXPECT_TRUE(audit.has({"recovery.keep_last from 1 to 10"}));
     const auto age = refusal(patch(std::nullopt, std::nullopt, 1, std::nullopt));
     EXPECT_NE(age.find("Nothing that exists now is deleted at once"), std::string::npos) << age;
     EXPECT_FALSE(refusal(patch(std::nullopt, std::nullopt, std::nullopt, 1)).empty()) << "a quota";
@@ -780,7 +780,7 @@ TEST_F(RecoveryPolicyTest, LocalVersioningCutsNeedAcceptanceAndEveryChangeIsAudi
     // Off keeps every version (retention only runs while it is on): no question. On again applies the limits to
     // everything kept meanwhile: asked again.
     EXPECT_FALSE(rec::update(superUser, vault->id, patch(false, 2, std::nullopt, std::nullopt)).local_versioning.enabled);
-    EXPECT_TRUE(audit.has({"local_versioning on -> off", "keep_last none -> 2"}));
+    EXPECT_TRUE(audit.has({"recovery.local_versioning from on to off", "recovery.keep_last from not set to 2"}));
     EXPECT_EQ(versions(), 4u);
     const auto reenable = refusal(patch(true, std::nullopt, std::nullopt, std::nullopt));
     EXPECT_NE(reenable.find("keep_last off -> 2"), std::string::npos) << reenable;
@@ -794,7 +794,8 @@ TEST_F(RecoveryPolicyTest, LocalVersioningCutsNeedAcceptanceAndEveryChangeIsAudi
     other.snapshot_quota_bytes = 123456;
     other.cost_alert_monthly = "5.00";
     (void)rec::update(superUser, vault->id, other);
-    EXPECT_TRUE(audit.has({"mode off -> local_snapshots", "snapshot_quota_bytes none -> 123456", "cost_alert_monthly none -> 5.00"}));
+    EXPECT_TRUE(audit.has({"recovery.mode from off to local_snapshots", "recovery.snapshot_quota from not set to ",
+                           "recovery.cost_alert_monthly from not set to 5"}));
 }
 
 TEST_F(RecoveryPolicyTest, PolicyChangesFollowSyncConfigUpstreamConfigureAndTheKey) {

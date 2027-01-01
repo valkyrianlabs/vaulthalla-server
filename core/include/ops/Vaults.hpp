@@ -193,6 +193,8 @@ void requireRemovable(const Actor& actor, unsigned int vaultId);
 [[nodiscard]] Details get(const Actor& actor, unsigned int vaultId);
 [[nodiscard]] std::vector<VaultPtr> list(const Actor& actor, db::model::ListQueryParams params = {},
                                          std::optional<vault::model::VaultType> type = std::nullopt);
+// The vaults whose settings the actor may see (get()), deleted ones included: for what is told about a vault elsewhere.
+[[nodiscard]] std::vector<unsigned int> seenBy(const Actor& actor);
 [[nodiscard]] PolicyPtr updateSync(const Actor& actor, unsigned int vaultId, const SyncPatch& patch);
 // Without a remote every bucket's pass; Conflict for one that is paused.
 SyncStart triggerSync(const Actor& actor, unsigned int vaultId, const vault::remotes::Selector& remote = {});

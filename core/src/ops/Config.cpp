@@ -1,11 +1,11 @@
 #include "ops/Config.hpp"
 #include "ops/SetupGuide.hpp"
+#include "ops/Told.hpp"
 #include "audit/Trail.hpp"
 #include "auth/mfa/Policy.hpp"
 #include "auth/session/Assurance.hpp"
 #include "auth/stepup/StepUp.hpp"
 #include "auth/identity/Gate.hpp"
-#include "device/Peer.hpp"
 #include "aws/Sessions.hpp"
 #include "crypto/secrets/Manager.hpp"
 #include "email/providers/ResendProvider.hpp"
@@ -24,7 +24,6 @@
 #include "rbac/permission/admin/S3Gateway.hpp"
 #include "rbac/resolver/admin/all.hpp"
 #include "protocols/device/Service.hpp"
-#include "protocols/ws/Session.hpp"
 #include "runtime/Deps.hpp"
 #include "runtime/Manager.hpp"
 #include "storage/s3/pricing/PriceCatalogService.hpp"
@@ -168,11 +167,8 @@ std::string valueInWords(const std::optional<YAML::Node>& value) {
     return out;
 }
 
-std::string untoldInWords(const bool wasSet, const bool isSet) {
-    return isSet ? std::string(wasSet ? "(changed" : "(set") + ", its value is not told)" : "(cleared)";
-}
-
-// What the server reads once when it starts. The console says the same of those it shows (web/src/features/settings/schema.ts).
+// What the server reads once when it starts. The console says the same of those it shows (web/src/features/settings/schema.ts):
+// tools/contracts/test_settings_restart_contract.py compares the two.
 bool waitsForRestart(const std::string& name) {
     static constexpr std::array<std::string_view, 22> kAtStart{
         "websocket_server.enabled", "websocket_server.host", "websocket_server.port",
@@ -206,7 +202,7 @@ std::vector<ChangedSetting> changedSettings(const Config& was, const Config& now
         const bool hidden = (old && vh::config::isUntold(*old)) || (change.value && vh::config::isUntold(*change.value));
         const auto name = change.name();
         out.push_back({.name = name,
-                       .words = hidden ? untoldInWords(!isUnset(old), !isUnset(change.value))
+                       .words = hidden ? told::secretInWords(!isUnset(old), !isUnset(change.value))
                                        : "from " + valueInWords(old) + " to " + valueInWords(change.value),
                        .atStart = waitsForRestart(name) ||
                                   (gatewayStays && (name == "s3_gateway.host" || name == "s3_gateway.port"))});
@@ -238,18 +234,6 @@ std::vector<ToldChange> toldBySection(const std::vector<ChangedSetting>& setting
     return out;
 }
 
-// Over which channel (console: web, `vh`: host, Desktop: device, an AI app: agent) and from which paired device. The words for a
-// message, when it was a device.
-std::string addChannel(nlohmann::json& details) {
-    const auto* scope = auth::stepup::Scope::current();
-    if (!scope) return {};
-    details["channel"] = std::string(auth::stepup::to_string(scope->channel()));
-    const auto& peer = scope->session() ? scope->session()->devicePeer() : nullptr;
-    if (!peer || !peer->deviceRowId) return {};
-    details["device"] = *peer->deviceRowId;
-    return " from the paired device " + peer->shortId();
-}
-
 // Whether what was saved works already, for the details and the message.
 std::string addEffect(nlohmann::json& details, const ToldChange& change) {
     details["effect"] = change.after_restart.empty() ? "now" : "after_restart";
@@ -262,7 +246,7 @@ std::string addEffect(nlohmann::json& details, const ToldChange& change) {
 void recordChange(const Actor& actor, const std::string& action, const std::string& what, const ToldChange& change,
                   nlohmann::json details = nlohmann::json::object()) {
     details["changed"] = change.settings;
-    addChannel(details);
+    told::addChannel(details);
     const auto effect = addEffect(details, change);
     vh::audit::record({.action = action, .actor_id = actor->id, .actor = actor->name(), .details = std::move(details)},
                       "[ops::config] " + actor->name() + " " + what + change.text + effect);
@@ -285,7 +269,7 @@ void recordMfaPolicyChange(const Actor& actor, const vh::config::AuthConfig& fro
                            {"admin_device_bound_only", to.mfa.admin_device_bound_only},
                            {"rp_id_changed", from.webauthn.rp_id != to.webauthn.rp_id},
                            {"weakened", mfaPolicyJoined(weakened)}, {"changed", change.settings}};
-    addChannel(details);
+    told::addChannel(details);
     (void)addEffect(details, change);
     vh::audit::record({.action = "auth.mfa.policy.change", .actor_id = actor->id, .actor = actor->name(), .details = std::move(details)},
                       "[ops::config] " + actor->name() + " changed the MFA policy: " + change.text +
@@ -334,7 +318,7 @@ void recordEmailChange(const Actor& actor, const Config& was, const Config& now,
     nlohmann::json details{{"changed", change.settings}, {"security_notices", on},
                            {"security_recipients_added", missingFrom(security, securityWas)},
                            {"security_recipients_removed", removed}};
-    const auto from = addChannel(details);
+    const auto from = told::addChannel(details);
     (void)addEffect(details, change);
     vh::audit::record({.action = "email.settings.change", .actor_id = actor->id, .actor = actor->name(),
                        .details = std::move(details)},
@@ -349,7 +333,7 @@ void recordTrashChange(const Actor& actor, const vh::config::TrashConfig& was, c
                            vh::config::diskShareToString(c.max_size), vh::config::diskShareToString(c.low_space));
     };
     nlohmann::json details{{"from", text(was)}, {"to", text(now)}, {"changed", change.settings}};
-    addChannel(details);
+    told::addChannel(details);
     (void)addEffect(details, change);
     vh::audit::record({.action = "trash.server.set", .actor_id = actor->id, .actor = actor->name(), .details = std::move(details)},
                       "[trash] " + actor->name() + " set the trash of this server: " + text(was) + " -> " + text(now));
@@ -406,7 +390,7 @@ void sesSignInChanged(const Actor& actor, const vh::config::SesEmailConfig& from
                                     std::pair{Ses::kSecretKeySecret, "email.ses.secret_access_key"}}) {
         if (!secrets->hasSecret(key)) continue;
         secrets->removeSecret(key);
-        cleared.push_back({.name = name, .words = untoldInWords(true, false)});
+        cleared.push_back({.name = name, .words = told::secretInWords(true, false)});
     }
     recordEmailSecrets(actor, cleared);
 }
@@ -414,7 +398,7 @@ void sesSignInChanged(const Actor& actor, const vh::config::SesEmailConfig& from
 // Saved, but what it is for could not be put to work.
 void recordNoEffect(const Actor& actor, const std::string& section, const std::string& why) {
     nlohmann::json details{{"section", section}, {"effect", "failed"}};
-    addChannel(details);
+    told::addChannel(details);
     vh::audit::record({.action = "ops.config", .outcome = vh::audit::Outcome::Failure, .actor_id = actor->id, .actor = actor->name(),
                        .details = std::move(details)},
                       "[ops::config] what " + actor->name() + " changed in " + section + " is saved but doesn't work yet: " + why,
@@ -479,7 +463,7 @@ void askedSettings(const nlohmann::json& now, const nlohmann::json& asked, const
 void refused(const Actor& actor, const std::string& settings, const vh::audit::Outcome outcome, const std::string& code,
              const std::string& why) {
     nlohmann::json details{{"asked", settings}, {"code", code}};
-    const auto from = addChannel(details);
+    const auto from = told::addChannel(details);
     const auto who = actor ? actor->name() : std::string("somebody who isn't signed in");
     vh::audit::record({.action = "ops.config", .outcome = outcome, .actor_id = actor ? std::optional<uint32_t>(actor->id) : std::nullopt,
                        .actor = actor ? actor->name() : std::string{}, .details = std::move(details)},
@@ -504,35 +488,15 @@ void requireMayChange(const Actor& actor, const std::string& settings, const std
 }
 
 void recordRefusal(const Actor& actor, const std::function<std::string()>& settings, const std::function<void()>& write) {
-    const auto tell = [&](const vh::audit::Outcome outcome, const std::string& code, const std::string& why) {
+    told::onRefusal(write, [&](const told::Refusal& refusal) {
         std::string names;
         try {
             names = settings();
         } catch (const std::exception&) {
             names.clear();   // what was asked can't even be read
         }
-        refused(actor, names, outcome, code, why);
-    };
-    using vh::audit::Outcome;
-    try {
-        write();
-    } catch (const Denied&) {
-        tell(Outcome::Denied, "denied", "not allowed");
-        throw;
-    } catch (const Refused&) {
-        throw;   // asks for a step-up or an identity check: recorded where it is asked for
-    } catch (const NeedsConfirmation&) {
-        throw;
-    } catch (const Invalid&) {
-        tell(Outcome::Failure, "invalid", "a value isn't valid");
-        throw;
-    } catch (const Error&) {
-        tell(Outcome::Failure, "not_saved", "it was not saved");
-        throw;
-    } catch (const std::exception&) {
-        tell(Outcome::Failure, "fault", "something went wrong");
-        throw;
-    }
+        refused(actor, names, refusal.outcome, refusal.code, refusal.why);
+    });
 }
 
 void validateSettings(const nlohmann::json& settings) {
@@ -662,7 +626,7 @@ void setEmailSecrets(const Actor& actor, const EmailSecrets& secrets) {
                 // What is stored can't be opened any more: the new one replaces it.
             }
             manager->setSecret(s.key, *s.value);
-            changed.push_back({.name = s.name, .words = untoldInWords(had, true)});
+            changed.push_back({.name = s.name, .words = told::secretInWords(had, true)});
         }
         recordEmailSecrets(actor, changed);
     });

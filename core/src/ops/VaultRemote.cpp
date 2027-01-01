@@ -20,6 +20,7 @@
 #include "rbac/identities/User.hpp"
 #include "ops/Error.hpp"
 #include "ops/Pricing.hpp"
+#include "ops/VaultSettings.hpp"
 #include "log/Registry.hpp"
 #include "rbac/permission/admin/Keys.hpp"
 #include "rbac/resolver/admin/all.hpp"
@@ -726,7 +727,11 @@ nlohmann::json toJson(const AddResult& r) {
             {"remote", r.added ? toJson(*r.added) : nlohmann::json(nullptr)}};
 }
 
-RemoteInfo set(const Actor& actor, const SetRequest& request) {
+namespace vault_remote_detail {
+
+vault_settings::Event setEvent() { return {.action = "vault.remote.set", .tag = "ops::vault_remote"}; }
+
+RemoteInfo setAllowed(const Actor& actor, const SetRequest& request) {
     namespace d = vault_remote_detail;
     using vault::model::RemoteState;
     requireActor(actor);
@@ -754,41 +759,50 @@ RemoteInfo set(const Actor& actor, const SetRequest& request) {
         if (!tier.ok) throw Invalid(tier.error);
     }
 
-    if (request.paused) {
-        const auto wanted = *request.paused       ? RemoteState::Paused
-                            : remote.active_at    ? RemoteState::Active
-                                                  : RemoteState::Filling;
-        const bool changes = *request.paused != (remote.state == RemoteState::Paused);
-        // On the running engine first: a pass under way stops asking the bucket.
-        const auto engine = d::engineOf(vault->id);
-        if (changes && engine) vault::remotes::resolve(*engine, ref.id).setState(wanted);
-        else if (changes) d::RemoteQ::setState(ref, wanted);
-    }
-    if (request.read_rank) d::RemoteQ::setReadRank(ref, *request.read_rank);
-    if (request.storage_tier)
-        db::Transactions::exec("ops::vault_remote::set", [&](pqxx::work& txn) {
-            d::RemoteQ::update(txn, ref, remote.api_key_id, remote.bucket, tier.normalized_id);
-        });
-    if (request.read_rank || request.storage_tier) runtime::Deps::get().storageManager->swapEngine(vault->id);
+    vault_settings::record(actor, vault->id, [&](vault_settings::Event& event) {
+        event.details["remote_id"] = static_cast<int64_t>(ref.id);
+        if (request.paused) {
+            const auto wanted = *request.paused       ? RemoteState::Paused
+                                : remote.active_at    ? RemoteState::Active
+                                                      : RemoteState::Filling;
+            const bool changes = *request.paused != (remote.state == RemoteState::Paused);
+            // On the running engine first: a pass under way stops asking the bucket.
+            const auto engine = d::engineOf(vault->id);
+            if (changes && engine) vault::remotes::resolve(*engine, ref.id).setState(wanted);
+            else if (changes) d::RemoteQ::setState(ref, wanted);
+        }
+        if (request.read_rank) d::RemoteQ::setReadRank(ref, *request.read_rank);
+        if (request.storage_tier)
+            db::Transactions::exec("ops::vault_remote::set", [&](pqxx::work& txn) {
+                d::RemoteQ::update(txn, ref, remote.api_key_id, remote.bucket, tier.normalized_id);
+            });
+        if (request.read_rank || request.storage_tier) runtime::Deps::get().storageManager->swapEngine(vault->id);
+    }, setEvent());
     if (request.paused && !*request.paused)
         if (const auto& sync = runtime::Deps::get().syncController) (void)sync->runNow(ref);
 
     const auto now = std::static_pointer_cast<vault::model::S3Vault>(d::liveVault(vault->id));
     const vault::remotes::Selector which{ref.id};
     const auto& after = vault::remotes::resolve(*now, which);
-    const auto rankOf = [](const vault::model::VaultRemote& r) {
-        return r.read_rank ? std::to_string(*r.read_rank) : std::string("by price");
-    };
-    vh::audit::record({.action = "vault.remote.set", .outcome = vh::audit::Outcome::Success, .actor_id = actor->id,
-                       .actor = actor->name(), .vault_id = vault->id,
-                       .details = {{"remote_id", static_cast<int64_t>(ref.id)},
-                                   {"state", std::string(vault::model::to_string(after.state))},
-                                   {"read_rank", rankOf(after)},
-                                   {"storage_tier", after.storage_tier_id.value_or("default")}}},
-                      fmt::format("[ops::vault_remote] {} changed remote {} of vault {}: state {}, read rank {}, storage "
-                                  "tier {}", actor->name(), ref.id, vault->id, vault::model::to_string(after.state),
-                                  rankOf(after), after.storage_tier_id.value_or("default")));
     return d::infoOf(*now, after, d::engineOf(vault->id).get());
+}
+
+}
+
+RemoteInfo set(const Actor& actor, const SetRequest& request) {
+    namespace d = vault_remote_detail;
+    RemoteInfo out;
+    vault_settings::refusals(actor, request.vault_id, [&] {
+        std::string names;
+        const auto add = [&](const char* name, const bool asked) {
+            if (asked) names += (names.empty() ? "" : ",") + std::string(name);
+        };
+        add("state", request.paused.has_value());
+        add("read_rank", request.read_rank.has_value());
+        add("storage_tier", request.storage_tier.has_value());
+        return names;
+    }, [&] { out = d::setAllowed(actor, request); }, d::setEvent());
+    return out;
 }
 
 namespace vault_remote_detail {

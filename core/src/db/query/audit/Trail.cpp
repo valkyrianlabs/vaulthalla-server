@@ -48,6 +48,11 @@ vh::audit::Record recordFrom(const pqxx::row_ref row) {
     return r;
 }
 
+// Filter::vault_bound_actions and seen_vaults as a condition over two parameters, both JSON arrays.
+std::string onlySeenVaults(const std::string& actions, const std::string& vaults) {
+    return "AND (vault_id IS NULL OR NOT " + actions + "::jsonb ? action OR " + vaults + "::jsonb @> to_jsonb(vault_id)) ";
+}
+
 vh::audit::SignedHead headFrom(const pqxx::row_ref row) {
     vh::audit::SignedHead h;
     h.seq = row["seq"].as<uint64_t>();
@@ -152,13 +157,13 @@ std::vector<vh::audit::Record> Trail::list(const Filter& f, const std::size_t li
                 "AND ($6::int IS NULL OR vault_id = $6) AND ($7::text IS NULL OR outcome = $7) "
                 "AND (($9::jsonb IS NULL AND $10::text IS NULL) "
                 "     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text($9::jsonb) p WHERE starts_with(origin, p)) "
-                "     OR ($10::text IS NOT NULL AND details::jsonb ->> $10 = $11)) "
+                "     OR ($10::text IS NOT NULL AND details::jsonb ->> $10 = $11)) " + onlySeenVaults("$12", "$13") +
                 "ORDER BY seq DESC LIMIT $8",
             pqxx::params{f.before_seq, f.since_us, f.until_us, f.action_prefix, f.actor_id, f.vault_id, f.outcome,
                          static_cast<int64_t>(limit),
                          f.origin_prefixes.empty() ? std::optional<std::string>()
                                                    : std::optional<std::string>(nlohmann::json(f.origin_prefixes).dump()),
-                         f.details_key, f.details_value});
+                         f.details_key, f.details_value, nlohmann::json(f.vault_bound_actions).dump(), nlohmann::json(f.seen_vaults).dump()});
         out.reserve(res.size());
         for (const auto row : res) out.push_back(recordFrom(row));
         return out;
@@ -166,16 +171,17 @@ std::vector<vh::audit::Record> Trail::list(const Filter& f, const std::size_t li
 }
 
 std::vector<vh::audit::Record> Trail::ofActions(const std::vector<std::string>& actions, const uint64_t sinceUs,
-                                                const uint64_t untilUs, const std::size_t limit) {
+                                                const uint64_t untilUs, const std::size_t limit, const Filter& seen) {
     return Transactions::exec("audit::Trail::ofActions", [&](pqxx::work& txn) {
         std::vector<vh::audit::Record> out;
         for (const auto row : txn.exec(
                  std::string("SELECT ") + kRecordColumns +
                      " FROM audit_event WHERE occurred_us >= $1 AND occurred_us < $2 AND outcome IN ('success', 'info') "
                      "AND EXISTS (SELECT 1 FROM jsonb_array_elements_text($3::jsonb) a "
-                     "            WHERE action = a OR (right(a, 1) = '.' AND starts_with(action, a))) "
+                     "            WHERE action = a OR (right(a, 1) = '.' AND starts_with(action, a))) " + onlySeenVaults("$5", "$6") +
                      "ORDER BY seq DESC LIMIT $4",
-                 pqxx::params{sinceUs, untilUs, nlohmann::json(actions).dump(), static_cast<int64_t>(limit)}))
+                 pqxx::params{sinceUs, untilUs, nlohmann::json(actions).dump(), static_cast<int64_t>(limit),
+                              nlohmann::json(seen.vault_bound_actions).dump(), nlohmann::json(seen.seen_vaults).dump()}))
             out.push_back(recordFrom(row));
         return out;
     });

@@ -688,7 +688,9 @@ TEST_F(LocalSpaceTest, ALimitIsForVaultsThatCanFree) {
     const auto update = [&](const std::string& limit) { return cli("vault update " + f.id() + " --local-limit " + limit); };
     ASSERT_EQ(update("700G").first, 0);
     EXPECT_EQ(Settings::limit(f.vault), 700'000'000'000ull);
-    EXPECT_EQ(audited("vault.local_limit.set", f), 1u);
+    ASSERT_TRUE(audit::Trail::instance()->flushNow());
+    EXPECT_EQ(count("SELECT count(*) FROM audit_event WHERE action = 'vault.settings.change' AND vault_id = $1 "
+                    "AND details::jsonb ->> 'changed' = 'local_limit'", pqxx::params{f.vault}), 1u);
     const auto shown = WsVaults::get({{"id", f.vault}}, test::parity::ws(superUser)).at("vault");
     EXPECT_EQ(shown.at("local_limit_bytes"), 700'000'000'000ull);
     EXPECT_NE(cli("vault info " + f.id()).second.find("Local Limit"), std::string::npos);

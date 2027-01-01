@@ -84,6 +84,8 @@ vh health events --since "2026-12-30 14:00" --until "2026-12-30 16:00"
 
 A changed setting is told by its name in `config.yaml` with its old and its new value, such as
 `cooper changed device_server.remote from off to on`. The value of a secret is left out.
+A vault's setting is told with the vault, such as `cooper changed vault 'Photos' (4): quota from 10GB to 20GB`, to accounts that may see
+that vault.
 
 `vh vault sync runs <vault>` lists the runs of one vault, with what each did and the error it ended with.
 
