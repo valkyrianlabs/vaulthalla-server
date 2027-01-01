@@ -110,24 +110,14 @@ TEST(HealthWording, AChangedSettingSaysFromWhatToWhat) {
     now.s3_gateway.port = 39001;
     told = ops::config::changesInWords(was, now);
     ASSERT_EQ(told.size(), 3u) << "one for each section";
-    EXPECT_EQ(told[0].text, "sharing.enable_anonymous from on to off");
+    EXPECT_EQ(told[0].text, "s3_gateway.port from 39000 to 39001");
+    EXPECT_EQ(told[2].text, "sharing.enable_anonymous from on to off");
     EXPECT_TRUE(told[1].text.starts_with("device_server: ")) << told[1].text;
     for (const auto* part : {"port from 36972 to 40000", "remote from off to on", "advertise.hostnames from none to nas.home + nas.lan",
                              "host example.org", "port 443"})
         EXPECT_NE(told[1].text.find(part), std::string::npos) << part << "\n" << told[1].text;
     for (const auto& t : told) EXPECT_EQ(t.text.find_first_of("{}[]"), std::string::npos) << t.text;
-    EXPECT_EQ(told[2].text, "s3_gateway.port from 39000 to 39001");
     EXPECT_TRUE(ops::config::changesInWords(was, was).empty());
-}
-
-// What the log hides by its name, such as anything of a signature, is hidden here.
-TEST(HealthWording, AChangedSecretIsNamedWithoutItsValue) {
-    const config::Config was;
-    auto now = was;
-    now.pricing.storage_rates_api.signature_public_key_path = "/etc/vaulthalla/very-private";
-    const auto told = ops::config::changesInWords(was, now);
-    ASSERT_EQ(told.size(), 1u);
-    EXPECT_EQ(told.front().text, "pricing.storage_rates_api.signature_public_key_path (its value is not told)");
 }
 
 // The cache is cleaned every quarter of an hour: between two rounds it is above its limit as a matter of course.

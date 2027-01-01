@@ -607,7 +607,7 @@ names or paths (#327).
 | `auth.mfa.factor.enroll` / `.remove` / `.rename` / `.suspend` | success | `{factor_id, kind, during_recovery}` |
 | `auth.mfa.recovery.generate` / `.acknowledge` / `.use` | success, failure | `{batch_id, remaining}` |
 | `auth.mfa.admin.reset` / `.require` | success, denied | `{target_id, reason, channel}` (actor = the admin or CLI user) |
-| `auth.mfa.policy.change` | success | `{from, to}` |
+| `auth.mfa.policy.change` | success | `{from, to, changed, weakened, channel}` |
 | `auth.stepup.grant` / `.fail` | success, failure, denied (session revoked) | `{family, target, method}` |
 | `auth.stepup.required` (a command answered `step_up_required`) | info, denied (agent or device) | `{family, target, methods}` |
 | `device.approval.submit` / `auth.approval.approve` / `.deny` | success, failure, denied | `{family, target, approval_id, device}` |

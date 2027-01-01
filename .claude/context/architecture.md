@@ -2578,6 +2578,13 @@ same defaults); gateway remote-cache buckets stay explicit `cache` + `keep_local
   rename. `file::replace` puts the old and the new text into `<state>/.config-save` first and then writes in place;
   `Registry::init` calls `file::recover`, which puts the old text back after a crash in between.
 - On macOS `config.yaml` is `root:_vaulthalla 0640`: the daemon can't write it, and saving a setting is refused.
+- **Every change is recorded in `ops::config::commit`** (`recordSave`), the only caller of `save`: each differing leaf of
+  `config::markedSections` once, by section (`ops.config`), or by the recorder whose action it has (`email.settings.change`,
+  `auth.mfa.policy.change`, `trash.server.set`, `setup.guide.change`). Details: `changed`, `channel`, `device`, `effect`
+  (`waitsForRestart` in `ops/Config.cpp` knows what is read at start; the console's `schema.ts` has the same for what it shows).
+  **A secret or an address is marked in its YAML encoder, `node["key"] = untold(...)`** (`config_yaml.hpp`), and nowhere else; then only
+  set, changed or cleared is told. `recordRefusal` wraps each write: refusals are `ops.config` with `denied`/`failure` and names only.
+  Email's sealed credentials go through `setEmailSecrets`. `SettingsAudit.*` walks every leaf and fails for one that leaves no event.
 - `mount`, `secrets` and `cloud` are never written. The settings JSON lacks them, `lockbox` and several `vaults.*`
   groups, so `ops::config` applies it **onto** the current configuration (never `Config(json)`, which resets them).
 - yaml-cpp: `a = b` on two `YAML::Node`s rewrites the node all copies of `a` share. Use `reset`.

@@ -73,7 +73,8 @@ version with an **Email** page.
 
 - That includes who receives security notices, and whether they are sent at all. Every change to the email settings, from a
   Mac, the web console or `vh`, is in the [audit trail](/admin/audit-trail) as `email.settings.change`: who, from which
-  device, which settings, and how many security recipients were added or removed. Addresses and keys are not in it.
+  device, which settings, and how many security recipients were added or removed. A new API key or SES access key is recorded
+  too. Addresses and keys are never in it.
 - Vaulthalla doesn't email the recipients you remove.
 - The address Resend is reached at (`email.resend.endpoint`) can't be changed from a Mac without an approval, because the
   stored API key is sent there.

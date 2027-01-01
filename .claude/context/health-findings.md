@@ -22,7 +22,7 @@ vaulthalla/desktop#75; server issues #482, #483).
 - **Events** (`ops::health::events`, ws `health.events.list`, `vh health events`): `server_start` (one row per process start,
   written by the notifier's loop), findings' transitions, failed `sync_event`s, and audit events of the actions listed in
   `ops::audit::configChanges`. A new setting with its own audit action belongs into that list.
-  Changes of sharing, discovery, pricing, device_server and s3_gateway are worded by `ops::config::changesInWords` (action `ops.config`);
+  Every change of a setting is recorded in `ops::config`'s one commit and worded by `changesInWords` (architecture.md, "Saving settings");
   never log a section as JSON.
 - **Vaults by name:** each `add*Finding` of the storage card takes `VaultNames` (`db::query::vault::Vault::names`) for its message and
   subjects; without a name the number stands. `HealthWording.*`.

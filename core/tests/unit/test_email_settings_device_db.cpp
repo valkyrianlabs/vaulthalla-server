@@ -118,7 +118,7 @@ TEST_F(EmailSettingsDeviceDb, AFullAccessMacChangesThemOnItsOwnSessionAndLeavesA
     ASSERT_TRUE(change.is_object());
     EXPECT_EQ(change.at("device"), mac.row.id);
     EXPECT_EQ(change.at("channel"), "device");
-    EXPECT_EQ(change.at("changed"), "email.enabled,email.from,email.provider,operator_emails.recipients.alerts,"
+    EXPECT_EQ(change.at("changed"), "email.enabled,email.provider,email.from,operator_emails.recipients.alerts,"
                                     "operator_emails.recipients.security");
     EXPECT_EQ(change.at("security_notices"), true);
     EXPECT_EQ(change.at("security_recipients_added"), 2);

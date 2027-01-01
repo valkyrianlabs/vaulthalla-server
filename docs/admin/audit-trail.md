@@ -41,10 +41,35 @@ In the web console it is **System › Audit trail**. [Review And Verify](#review
 | Files | Folder creation, deletes, renames, moves and copies from the console; downloads, previews and uploads over HTTP; `vh fs get` and `vh fs put` |
 | S3 gateway | Credential creation, revocation, scope, vault, role and override changes |
 | Keys and vaults | Key export, import and rotation, vault deletion and restore, recovery actions |
-| Settings | Changes to sharing, the S3 gateway, device connections and the email settings (`email.settings.change`, with the paired device it came from and what happened to the security recipients, never an address), and answers saved in the setup guide (`setup.guide.change`, with the settings by name and the paired device) |
+| Settings | Every change of a server setting, whether it was made in the console, with `vh` or in Vaulthalla Desktop, and every refused one. [Settings Changes](#settings-changes) has the details |
 | The trail itself | Viewing, verifying and exporting the trail, retention purges, and gaps |
 
 Files and folders are named by their entry id, never by name or path. A file name can itself be sensitive (see the `logging.file_paths` setting in [Configuration](/reference/configuration)).
+
+### Settings Changes
+
+Each changed setting of `config.yaml` is recorded once, by its name there and in words:
+`cooper changed device_server.remote from off to on`. Several changes in one section are one event. Saving without a change records
+nothing.
+
+::docs-table[Actions of settings changes]{kind="generic"}
+| Action | What it is for |
+| --- | --- |
+| `ops.config` | Every section and setting without an action below |
+| `auth.mfa.policy.change` | Who needs a second factor, the two passkey rules for administrators and the passkey domain, with what was weakened |
+| `email.settings.change` | The email settings and the credentials email is sent with, with what happened to the security recipients |
+| `trash.server.set` | How long the server's trash keeps files, and its limits |
+| `setup.guide.change` | Answers saved in the setup guide, with the questions. An answer about the second factor has both events |
+
+- `channel` in an event's details says where the change was made: `web` is the console, `host` is `vh` on the server, `device` is
+  Vaulthalla Desktop (with the paired device) and `agent` is an AI app.
+- `effect` is `now`, or `after_restart` for a setting the server reads only when it starts. The message says so too. `failed` marks an
+  extra event: the setting is saved, but what it is for could not be started, such as a port that is taken.
+- A credential or an email address never appears. The event says that it was set, changed or cleared. A password inside an address such as
+  `https://name:password@host` is left out as well.
+- A refused change has the outcome `denied` or `failure` and names the settings, not the values. A change that waits for a confirmation or
+  a [step-up](/admin/mfa) isn't refused yet: the step-up has an event of its own.
+- `config.yaml` edited by hand is not recorded, except for `trash`, which the server reads again while it runs.
 
 ## How It Is Protected
 

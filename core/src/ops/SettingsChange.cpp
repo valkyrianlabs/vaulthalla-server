@@ -392,7 +392,7 @@ json review(const Actor& actor, const Change& change) {
 }
 
 json save(const Actor& actor, const Change& change) {
-    requireChangeAdmin(actor);
+    config::requireMayChange(actor, "");
     const auto plan = changePlan(actor, change);
     auto out = changeResult(plan);
     if (plan.same) return toJson(out);
@@ -421,7 +421,7 @@ json save(const Actor& actor, const Change& change) {
 }
 
 json undo(const Actor& actor, const std::string& id, const bool confirm) {
-    requireChangeAdmin(actor);
+    config::requireMayChange(actor, "");
     const auto entry = [&] {
         std::scoped_lock lock(changeUndoMutex);
         const auto it = std::ranges::find_if(changeUndos, [&](const auto& u) { return u.id == id && u.user == actor->id; });

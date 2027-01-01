@@ -1,0 +1,4 @@
+- Fix: a change of any setting leaves an audit event (ops.config unless it has an action of its own), with channel, effect and, for what is read at start, after_restart
+- Fix: refused settings changes are audited as ops.config with the outcome denied or failure, by name only
+- Fix: email provider credentials set by email.provider.secret.set or vh email provider are audited as email.settings.change, without a value
+- Fix: config.yaml's encoders mark the settings whose value is never told (config::untold), instead of a guess from their names

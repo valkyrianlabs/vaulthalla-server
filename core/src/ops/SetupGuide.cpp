@@ -169,7 +169,7 @@ json state(const Actor& actor) {
 }
 
 json answer(const Actor& actor, const Answer& a) {
-    requireGuideAdmin(actor);
+    config::requireMayChange(actor, "", "only super admins may use the setup guide");
     const auto& q = question(a.question);
     if (std::ranges::find(q.choices, a.choice, &Choice::id) == q.choices.end())
         throw Invalid("'" + a.choice + "' is not a choice of the question '" + q.id + "'");
@@ -212,7 +212,7 @@ json answer(const Actor& actor, const Answer& a) {
 }
 
 json useRecommended(const Actor& actor, const std::optional<std::string>& origin) {
-    requireGuideAdmin(actor);
+    config::requireMayChange(actor, "", "only super admins may use the setup guide");
     const auto now = situation(actor, origin);
     const auto progress = guideProgress();
     json answers = json::object();

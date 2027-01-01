@@ -171,8 +171,16 @@ std::optional<std::string> recordSuppressed(
     return std::nullopt;
 }
 
-CommandResult requireSuperAdmin(const CommandCall& call) {
+// `changes`: what the command is about to change, for the audit trail; empty for one that only shows something.
+CommandResult requireSuperAdmin(const CommandCall& call, const std::string& changes = {}) {
     if (call.user && call.user->isSuperAdmin()) return {};
+    if (!changes.empty()) {
+        try {
+            ops::config::requireMayChange(call.user, changes);
+        } catch (const ops::Denied&) {
+            // Recorded; the answer is the one below.
+        }
+    }
     return invalid("email: insufficient permissions; requires super-admin");
 }
 
@@ -190,7 +198,7 @@ std::optional<CommandResult> confirmOverwrite(const CommandCall& call, const std
 }
 
 CommandResult handleProviderResendSet(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    if (auto denied = requireSuperAdmin(call, "email.resend.api_key"); denied.exit_code != 0) return denied;
     const auto usage = resolveUsage({"email", "provider", "resend", "set"});
     validatePositionals(call, usage);
 
@@ -201,18 +209,16 @@ CommandResult handleProviderResendSet(const CommandCall& call) {
     if (auto err = confirmOverwrite(call, secretKey, "A Resend API key"))
         return *err;
 
-    auto& deps = runtime::Deps::get();
-
     const auto apiKey = call.io->promptSecret("Resend API key:");
     if (apiKey.empty())
         return invalid("email provider resend set: API key cannot be empty");
 
-    deps.secretsManager->setSecret(secretKey, apiKey);
+    ops::config::setEmailSecrets(call.user, {.resend_api_key = apiKey});
     return ok("Stored Resend API key secret for operator email delivery.");
 }
 
 CommandResult handleProviderSesSet(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    if (auto denied = requireSuperAdmin(call, "email.ses"); denied.exit_code != 0) return denied;
     const auto usage = resolveUsage({"email", "provider", "ses", "set"});
     validatePositionals(call, usage);
 
@@ -277,10 +283,7 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
         if (secretKey->empty()) return invalid("email provider ses set: secret access key cannot be empty");
     }
 
-    if (accessKey)
-        deps.secretsManager->setSecret(::vh::email::providers::SesProvider::kAccessKeySecret, *accessKey);
-    if (secretKey)
-        deps.secretsManager->setSecret(::vh::email::providers::SesProvider::kSecretKeySecret, *secretKey);
+    ops::config::setEmailSecrets(call.user, {.ses_access_key_id = accessKey, .ses_secret_access_key = secretKey});
     if (cfg.email.ses.auth != aws::AuthMode::AccessKey || region) {
         cfg.email.ses.auth = aws::AuthMode::AccessKey;
         cfg.email.ses.roles_anywhere.reset();
@@ -293,7 +296,7 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
 }
 
 CommandResult handleProviderUse(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    if (auto denied = requireSuperAdmin(call, "email.provider"); denied.exit_code != 0) return denied;
 
     if (call.positionals.size() != 1)
         return invalid(call.constructFullArgs(), "email provider use: expected provider: none, resend, or ses");
@@ -349,7 +352,7 @@ CommandResult handleProvider(const CommandCall& call) {
 }
 
 CommandResult handleSet(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    if (auto denied = requireSuperAdmin(call, "email"); denied.exit_code != 0) return denied;
 
     if (call.positionals.size() != 2)
         return invalid(call.constructFullArgs(), "email set: expected <field> <value>");
@@ -396,7 +399,8 @@ CommandResult handleSet(const CommandCall& call) {
 }
 
 CommandResult handleRecipients(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    const bool lists = call.positionals.size() < 3;
+    if (auto denied = requireSuperAdmin(call, lists ? "" : "operator_emails.recipients"); denied.exit_code != 0) return denied;
 
     if (call.positionals.size() < 2)
         return invalid(call.constructFullArgs(), "email recipients: expected <alerts|weekly|security> <list|add|remove> [email]");
@@ -440,7 +444,7 @@ CommandResult handleRecipients(const CommandCall& call) {
 }
 
 CommandResult handleWeekly(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    if (auto denied = requireSuperAdmin(call, call.positionals.size() < 3 ? "" : "operator_emails.weekly_digest"); denied.exit_code != 0) return denied;
     if (call.positionals.empty())
         return invalid(call.constructFullArgs(), "email weekly: expected show or set");
 
@@ -486,7 +490,7 @@ CommandResult handleWeekly(const CommandCall& call) {
 }
 
 CommandResult handleSecurity(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    if (auto denied = requireSuperAdmin(call, call.positionals.size() < 3 ? "" : "operator_emails.security_alerts"); denied.exit_code != 0) return denied;
     if (call.positionals.empty())
         return invalid(call.constructFullArgs(), "email security: expected show or set");
 
@@ -518,7 +522,7 @@ CommandResult handleSecurity(const CommandCall& call) {
 }
 
 CommandResult handleAlerting(const CommandCall& call) {
-    if (auto denied = requireSuperAdmin(call); denied.exit_code != 0) return denied;
+    if (auto denied = requireSuperAdmin(call, call.positionals.size() < 3 ? "" : "operator_emails.alerting"); denied.exit_code != 0) return denied;
     if (call.positionals.empty())
         return invalid(call.constructFullArgs(), "email alerting: expected show or set");
 

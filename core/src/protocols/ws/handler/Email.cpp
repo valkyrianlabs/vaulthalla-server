@@ -1,5 +1,4 @@
 #include "protocols/ws/handler/Email.hpp"
-#include "auth/stepup/StepUp.hpp"
 #include "ops/Error.hpp"
 
 #include "config/Registry.hpp"
@@ -160,11 +159,8 @@ json Email::config(const std::shared_ptr<Session>& session) {
 }
 
 json Email::updateConfig(const json& payload, const std::shared_ptr<Session>& session) {
-    requireSuperAdmin(session);
-    if (!payload.is_object()) throw vh::ops::Invalid("email.config.update payload must be an object");
-
-    // Only the email sections, through the same validation the CLI and settings.update get.
-    const auto cfg = ops::config::saveEmailSettings(session->user, payload);
+    // Only the email sections, through the same checks the CLI and settings.update get, which also record a refusal.
+    const auto cfg = ops::config::saveEmailSettings(session ? session->user : nullptr, payload);
 
     return {
         {"email", cfg.email},
@@ -174,40 +170,30 @@ json Email::updateConfig(const json& payload, const std::shared_ptr<Session>& se
 }
 
 json Email::setProviderSecret(const json& payload, const std::shared_ptr<Session>& session) {
-    requireSuperAdmin(session);
+    vh::ops::config::requireMayChange(session ? session->user : nullptr, "email",
+                                      "Permission denied: operator email administration requires super-admin");
     if (!payload.is_object()) throw vh::ops::Invalid("email.provider.secret.set payload must be an object");
-
-    auto& deps = runtime::Deps::get();
-    if (!deps.secretsManager) throw std::runtime_error("secrets manager is unavailable");
 
     const auto provider = invalidOnBadInput([&] {
         return ::vh::config::emailProviderKindFromString(payload.at("provider").get<std::string>());
     });
-    vh::auth::stepup::require(vh::auth::stepup::Family::Secrets);  // #359: a provider credential
+    vh::ops::config::EmailSecrets secrets;
     if (provider == ::vh::config::EmailProviderKind::Resend) {
-        const auto apiKey = payload.at("api_key").get<std::string>();
-        if (apiKey.empty()) throw vh::ops::Invalid("Resend API key cannot be empty");
-        deps.secretsManager->setSecret(::vh::email::providers::ResendProvider::kApiKeySecret, apiKey);
+        secrets.resend_api_key = payload.at("api_key").get<std::string>();
     } else if (provider == ::vh::config::EmailProviderKind::Ses) {
-        bool wrote = false;
-        if (payload.contains("access_key_id") && !payload.at("access_key_id").get<std::string>().empty()) {
-            deps.secretsManager->setSecret(
-                ::vh::email::providers::SesProvider::kAccessKeySecret,
-                payload.at("access_key_id").get<std::string>()
-            );
-            wrote = true;
-        }
-        if (payload.contains("secret_access_key") && !payload.at("secret_access_key").get<std::string>().empty()) {
-            deps.secretsManager->setSecret(
-                ::vh::email::providers::SesProvider::kSecretKeySecret,
-                payload.at("secret_access_key").get<std::string>()
-            );
-            wrote = true;
-        }
-        if (!wrote) throw vh::ops::Invalid("SES secret update requires access_key_id or secret_access_key");
+        // An empty one is one that isn't changed.
+        const auto given = [&](const char* name) -> std::optional<std::string> {
+            auto value = payload.contains(name) ? payload.at(name).get<std::string>() : std::string{};
+            return value.empty() ? std::nullopt : std::make_optional(std::move(value));
+        };
+        secrets.ses_access_key_id = given("access_key_id");
+        secrets.ses_secret_access_key = given("secret_access_key");
+        if (!secrets.ses_access_key_id && !secrets.ses_secret_access_key)
+            throw vh::ops::Invalid("SES secret update requires access_key_id or secret_access_key");
     } else {
         throw vh::ops::Invalid("provider secrets are only supported for resend and ses");
     }
+    vh::ops::config::setEmailSecrets(session->user, secrets);
 
     return {{"secrets", secretStatus()}};
 }
