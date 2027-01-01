@@ -165,8 +165,7 @@ public:
     void phase(Phase phase) const noexcept;
     void plan(std::vector<Planned> files, uint64_t removals, std::size_t streams) const noexcept;
     void removed() const noexcept;
-    // `stopped`: somebody paused the remote meanwhile, so what was refused then is left over, not failed.
-    void finish(std::string status, std::string reason, bool stopped = false) const noexcept;
+    void finish(std::string status, std::string reason) const noexcept;
 
     // When a byte last moved or a file last ended; none before the first.
     [[nodiscard]] std::optional<Clock::time_point> lastMove() const noexcept;

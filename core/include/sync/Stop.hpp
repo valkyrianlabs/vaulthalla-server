@@ -4,7 +4,7 @@
 
 #include <atomic>
 #include <cstdint>
-#include <ctime>
+#include <exception>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -32,12 +32,15 @@ public:
     explicit SyncCancelled(const StopReason reason) : std::runtime_error(toString(reason)) {}
 };
 
+// An operation of the pass to `remote` that ended with `e` was cut off: its request was broken off, or refused because the bucket
+// was paused or is going away. It is left for a later pass, and no failure (ScopedOp::cutOff).
+[[nodiscard]] bool isCutOff(const std::exception& e, vault::model::RemoteRef remote) noexcept;
+
 // Shared by a pass and its operations. The first reason found in a run stays, also when the bucket is resumed meanwhile.
 class StopSignal {
 public:
     struct Stopped {
         StopReason reason{};
-        std::time_t since{};
     };
 
     // The pass must not go on. Not for Replaced (Local::interrupt). Ends the operations' running requests too.

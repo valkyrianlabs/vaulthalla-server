@@ -344,7 +344,7 @@ TEST_F(FailureOfARun, AStallHasOneACancelledRunHasNone) {
     EXPECT_EQ(event().failure->code, Code::DiskFull);
     EXPECT_EQ(event().failure->detail, "too little room");
 
-    event().cancel("The server stopped during this run.", 0);
+    event().cancel("The server stopped during this run.");
     event().countWhatWasDone();
     EXPECT_FALSE(event().failure);
 }

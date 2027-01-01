@@ -6,6 +6,7 @@
 #include "vault/model/S3Vault.hpp"
 #include "db/query/sync/ManifestApply.hpp"
 #include "storage/BucketAhead.hpp"
+#include "storage/OpenUploads.hpp"
 #include "storage/RemoteAccess.hpp"
 
 #include "storage/CloudEngine.hpp"
@@ -229,6 +230,7 @@ void Cloud::operator()() {
         // moved on (storage/BucketAhead.hpp). One that isn't the vault's any more is asked nothing.
         if (!Rule::bucket(bucket->ref()).stopped_at) bucket->requireKnownState(/*apply=*/!scope);
 
+        clearUnfinishedUploads();
         loadRemovedKeys();
 
         // A scoped pass reconciles the named keys only: the vault-wide maintenance (at-rest repair, trash purge,
@@ -296,7 +298,7 @@ void Cloud::operator()() {
         event->error_message.clear();
     } catch (const SyncCancelled& e) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
-        event->cancel(e.what(), std::time(nullptr));
+        event->cancel(e.what());
     } catch (const std::exception& e) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         log::Registry::sync()->error("[CloudSync] Sync pass for vault {} stopped by an exception: {}", vaultId(), e.what());
@@ -333,6 +335,24 @@ void Cloud::operator()() {
         (void)vh::vault::local_space::enforceLimit(cloudEngine());
     } catch (const std::exception& e) {
         log::Registry::sync()->error("[CloudSync] Vault {}: the local limit was not checked: {}", vaultId(), e.what());
+    }
+}
+
+void Cloud::clearUnfinishedUploads() {
+    if (Rule::bucket(remote().ref()).stopped_at) return;   // it isn't the vault's any more
+    // Half of the pass's deletions at most, and one where there is only one: they must not be what its own work runs out with.
+    auto limit = cloudEngine()->remote_policy()->s3_request_budget.max_delete_requests;
+    if (limit) limit = *limit / 2 + *limit % 2;
+    try {
+        const auto cleared = open_uploads::clearLeftBehind(remote(), limit, [this] { return stopped().has_value() || isInterrupted(); });
+        if (cleared.aborted)
+            log::Registry::sync()->info("[CloudSync] Vault {}: {} unfinished upload(s) of a stopped run were cleared from the bucket",
+                                        vaultId(), cleared.aborted);
+        if (cleared.kept)
+            log::Registry::sync()->warn("[CloudSync] Vault {}: {} unfinished upload(s) of a stopped run could not be cleared from the "
+                                        "bucket, and the next run tries again: {}", vaultId(), cleared.kept, vh::diag::inWords(*cleared.why));
+    } catch (const std::exception& e) {
+        log::Registry::sync()->warn("[CloudSync] Vault {}: unfinished uploads were not looked for: {}", vaultId(), e.what());
     }
 }
 
@@ -1164,8 +1184,7 @@ void Cloud::showEnd() const {
     if (!event) return;
     parity::expire(remoteRef());
     live.finish(std::string(Event::toString(event->status)),
-                    !event->stall_reason.empty() ? event->stall_reason : event->error_message,
-                event->status == Event::Status::CANCELLED);
+                !event->stall_reason.empty() ? event->stall_reason : event->error_message);
 }
 
 namespace {

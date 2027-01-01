@@ -162,6 +162,7 @@ GetObjectResult Controller::streamObject(const fs::path& key, const GetObjectOpt
     // GET ?versionId= of a delete marker: 405 MethodNotAllowed (x-amz-delete-marker: true). There are no bytes.
     if (options.version_id && response.http_status == 405)
         throw ObjectNotFound(fmt::format("S3 version {} of {} is a delete marker", *options.version_id, key.string()));
+    if (response.curl == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (!response.transport_ok && response.http_status != 412 && response.http_status != 404)
         throw diag::Error(response.curl == CURLE_OK ? diag::Reason{.code = diag::Code::NetFailed} : reasons::ofTransport(response.curl),
                           fmt::format("S3 GET failed for {}: {}", key.string(), response.transport_error));

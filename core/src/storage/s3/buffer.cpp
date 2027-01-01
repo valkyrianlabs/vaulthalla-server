@@ -141,6 +141,7 @@ void Controller::uploadBufferWithMetadataConditional(
             });
     });
 
+    if (resp.curl == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (resp.http == 409 || resp.http == 412) {
         throw ConditionalRequestFailed(
             fmt::format("Conditional S3 PUT failed for {} (HTTP {}): {}", key.string(), resp.http, resp.body),
@@ -212,6 +213,7 @@ void Controller::downloadToBuffer(const std::filesystem::path& key, std::vector<
 
     if (!writeCtx.budgetError.empty()) throw RequestBudgetExceeded(writeCtx.budgetError, writeCtx.budgetKind);
 
+    if (res == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
     if (res != CURLE_OK)
         log::Registry::cloud()->error("[S3Provider] downloadToBuffer failed for {}: CURL={} Response:\n{}",
                                         key.string(), res, curl_easy_strerror(res));

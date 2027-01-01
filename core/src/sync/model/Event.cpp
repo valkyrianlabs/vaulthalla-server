@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <fmt/format.h>
 #include <pugixml.hpp>
 #include <pqxx/row>
 #include <pqxx/result>
@@ -344,7 +345,17 @@ Event::SoFar Event::soFar() const {
     return out;
 }
 
-void Event::cancel(const std::string& reason, const std::time_t since) {
+std::string Event::cutOffSoFar() const {
+    std::string out;
+    for (const auto& t : throughputs) {
+        if (!t) continue;
+        const auto n = std::ranges::count_if(t->scoped_ops, [](const auto& op) { return op && op->ended.load(std::memory_order_acquire) && op->cut_off; });
+        if (n) out += fmt::format("{}{} {}(s)", out.empty() ? "" : ", ", n, t->metricToString());
+    }
+    return out;
+}
+
+void Event::cancel(const std::string& reason) {
     status = Status::CANCELLED;
     stall_reason = reason;
     error_code.clear();
@@ -353,7 +364,7 @@ void Event::cancel(const std::string& reason, const std::time_t since) {
     for (const auto& t : throughputs) {
         if (!t) continue;
         for (const auto& op : t->scoped_ops)
-            if (op && !op->success && (!op->ended.load(std::memory_order_acquire) || op->timestamp_end >= since)) op->not_done = true;
+            if (op && !op->ended.load(std::memory_order_acquire)) op->not_done = true;
     }
 }
 

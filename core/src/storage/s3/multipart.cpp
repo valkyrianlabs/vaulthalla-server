@@ -3,11 +3,14 @@
 #include "concurrency/Backoff.hpp"
 #include "recovery/usage/Ledger.hpp"
 #include "log/Registry.hpp"
+#include "storage/OpenUploads.hpp"
+#include "storage/RemoteAccess.hpp"
 #include "storage/s3/Reasons.hpp"
 #include "storage/s3/TransferObserver.hpp"
 
 #include <pugixml.hpp>
 #include <algorithm>
+#include <optional>
 #include <regex>
 #include <thread>
 
@@ -51,7 +54,9 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
     if (uploadId.empty()) throw vh::diag::Error(vh::diag::Code::S3BadAnswer, "Failed to initiate multipart upload for: " + key.string());
 
     auto retriesLeft = multipartRetryAllowance(parts);
+    std::optional<open_uploads::Recorded> open;
     try {
+        open.emplace(usageRemote(), bucket_, key.string(), uploadId);   // one that can't be recorded isn't used
         for (uint64_t offset = 0; offset < size;) {
             const auto number = static_cast<int>(etags.size() + 1);
             const auto length = std::min<uint64_t>(partSize, size - offset);
@@ -86,6 +91,10 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
                 etags.push_back(std::move(etag));
             } catch (const RequestBudgetExceeded&) {
                 throw;
+            } catch (const curl::http::Cancelled&) {   // stopped, which is no failure of the upload
+                throw;
+            } catch (const remote_access::Restricted&) {
+                throw;
             } catch (const std::exception& e) {
                 throw vh::diag::Error(vh::diag::reasonOf(e), fmt::format("Multipart upload of {} failed at part {}: {}",
                                                                  key.string(), number, e.what()));
@@ -94,10 +103,12 @@ void Controller::uploadMultipart(const std::filesystem::path& key, const uint64_
             if (auto* watching = ScopedTransferObserver::current()) watching->confirmed(offset);
         }
         completeMultipartUpload(key, uploadId, etags);
+        open->ended();
     } catch (...) {
         // Abort this attempt only. An already completed upload is no longer open and is unaffected.
         try {
             abortMultipartUpload(key, uploadId);
+            if (open) open->ended();
         } catch (const std::exception& e) {
             log::Registry::cloud()->warn("[S3Provider] Failed to abort multipart upload for {}: {}",
                                          key.string(), e.what());
@@ -330,13 +341,29 @@ void Controller::abortMultipartUpload(const std::filesystem::path& key, const st
     headers.add("Authorization: " + authHeader);
     for (const auto& [k, v] : hdrMap) headers.add(k + ": " + v);
 
+    std::string response;
+    std::string responseHeaders;
     curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
     curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, "DELETE");
     curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers.list);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 30L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 60L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, writeToString);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, writeToString);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, &responseHeaders);
 
     const CURLcode res = curl_easy_perform(curl);
+    long httpCode = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
     curl_easy_cleanup(curl);
 
-    if (res != CURLE_OK)
-        throw vh::diag::Error(reasons::ofTransport(res), "Failed to abort multipart upload to S3: CURL error " + std::to_string(res));
+    if (res == CURLE_OK && httpCode / 100 == 2) return;
+    auto why = reasons::of(res, httpCode, response, responseHeaders);
+    if (res == CURLE_OK && why.upstream && why.upstream->code == "NoSuchUpload") return;   // complete or aborted already
+    throw vh::diag::Error(std::move(why), res == CURLE_OK
+                                              ? fmt::format("Failed to abort multipart upload to S3 (HTTP {}): {}", httpCode,
+                                                            aws::redactSignedEcho(std::move(response)))
+                                              : fmt::format("Failed to abort multipart upload to S3: {}", curl_easy_strerror(res)));
 }

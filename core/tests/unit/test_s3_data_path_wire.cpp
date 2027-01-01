@@ -49,6 +49,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -464,6 +465,32 @@ TEST_F(S3DataPathWire, EveryDataPathRequestOfARolesAnywhereKeyCarriesItsSignedSe
     }
     EXPECT_EQ(requests, 22u);
     EXPECT_EQ(aws.issued.load(), 1) << "one session serves them all";
+}
+
+// An abort is done when the provider says so, or knows no such upload. Anything else is a failure with its reason: the parts are still
+// there and billed.
+TEST_F(S3DataPathWire, AnAbortCountsOnlyWhenTheUploadIsGone) {
+    using namespace s3wire;
+    std::string answer;
+    CaptureServer refusing([&](const Captured&) { return answer; });
+    const auto at = std::make_shared<vh::vault::model::APIKey>(*key);
+    at->endpoint = "http://127.0.0.1:" + std::to_string(refusing.port());
+    const s3::Controller bucket{at, "vh-wire-bucket"};
+
+    answer = httpResponse(404, "Not Found", "<Error><Code>NoSuchUpload</Code></Error>");
+    EXPECT_NO_THROW(bucket.abortMultipartUpload("tape.mov", "gone"));
+    for (const auto& [status, name, code] : {std::tuple{403, "AccessDenied", vh::diag::Code::S3AccessDenied},
+                                             std::tuple{404, "NoSuchBucket", vh::diag::Code::S3NoSuchBucket},
+                                             std::tuple{503, "SlowDown", vh::diag::Code::S3SlowDown}}) {
+        SCOPED_TRACE(name);
+        answer = httpResponse(status, "Refused", std::string("<Error><Code>") + name + "</Code></Error>");
+        try {
+            bucket.abortMultipartUpload("tape.mov", "open");
+            ADD_FAILURE() << "taken for done";
+        } catch (const std::exception& e) {
+            EXPECT_EQ(vh::diag::reasonOf(e).code, code) << e.what();
+        }
+    }
 }
 
 // A multipart upload that outlives a session: the parts after the renewal, and the completion, are signed with the new

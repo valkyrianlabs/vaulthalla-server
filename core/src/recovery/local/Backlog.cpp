@@ -20,6 +20,7 @@
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/PlaintextReader.hpp"
 #include "storage/s3/Controller.hpp"
+#include "storage/s3/curl/Http.hpp"
 #include "storage/s3/ETagProof.hpp"
 #include "sync/Controller.hpp"
 #include "sync/model/Action.hpp"
@@ -235,6 +236,8 @@ ReplayReport replay(const storage::CloudEngine& engine, const std::string& key, 
         } catch (const storage::IntegrityError& e) {
             skipOne(g, e.what(), report);
             continue;
+        } catch (const storage::s3::curl::http::Cancelled&) {
+            throw;
         } catch (const std::exception& e) {
             // The provider didn't take it: keep it pending, in order, and hold the key's next write back.
             rq::Generation::recordFailure(g.id, e.what());
@@ -269,6 +272,8 @@ ReplayReport guarded(const char* what, const std::function<ReplayReport()>& fn) 
     try {
         return fn();
     } catch (const sync::model::SyncStalled&) {
+        throw;
+    } catch (const storage::s3::curl::http::Cancelled&) {   // the pass was stopped: nothing of the backlog failed
         throw;
     } catch (const std::exception& e) {
         log::Registry::storage()->warn("[LocalVersions] Backlog {} failed: {}", what, e.what());

@@ -234,6 +234,8 @@ namespace vh::sync {
         [[nodiscard]] storage::Remote::OpaqueListing lookAtEncryptedBucket(bool startsOver);
         // A bucket that was stopped stays so until somebody decides: throws SyncStalled.
         void requireNotStopped() const;
+        // Takes back what a killed server was still uploading to the bucket (storage/OpenUploads.hpp). Never ends the pass.
+        void clearUnfinishedUploads();
         // It isn't the vault's any more, with `gone` files that were there. Those it had alone are recorded as lost, for whoever
         // decides what to do about it, and the vault stops syncing with it (SyncStalled).
         [[noreturn]] void stopSyncing(uint64_t gone, const std::vector<std::shared_ptr<fs::model::File>> &files,

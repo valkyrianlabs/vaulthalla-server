@@ -7,6 +7,7 @@
 #include "vault/model/S3Vault.hpp"
 #include "storage/Remote.hpp"
 #include "storage/s3/Controller.hpp"
+#include "sync/Stop.hpp"
 #include "sync/model/Baseline.hpp"
 #include "sync/model/ScopedOp.hpp"
 #include "sync/tasks/Baseline.hpp"
@@ -40,10 +41,15 @@ void Relay::operator()() {
                                      e.what());
         shown.notDone();
     } catch (const std::exception& e) {
-        if (op) op->failed(e, diag::Stage::Upload);
-        log::Registry::sync()->error("[RelayTask] Not sent to remote {}: {} - {}", remote.row().name,
-                                     log::file(file->id, file->path), e.what());
-        shown.failed(e.what());
+        if (isCutOff(e, remote.ref())) {
+            if (op) op->cutOff();   // counted for the run (Local::processFutures)
+            shown.notDone();
+        } else {
+            if (op) op->failed(e, diag::Stage::Upload);
+            log::Registry::sync()->error("[RelayTask] Not sent to remote {}: {} - {}", remote.row().name,
+                                         log::file(file->id, file->path), e.what());
+            shown.failed(e.what());
+        }
     }
     op->stop();
     promise.set_value(op->success);

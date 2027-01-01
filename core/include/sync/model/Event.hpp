@@ -199,8 +199,11 @@ struct Event : public std::enable_shared_from_this<Event> {
         std::uint64_t ops{}, failed{}, bytes_up{}, bytes_down{};
     };
     [[nodiscard]] SoFar soFar() const;
-    // Somebody stopped the run: what had not succeeded by `since` was left, and failed at nothing.
-    void cancel(const std::string& reason, std::time_t since);
+    // Somebody stopped the run: what it never got to was left, and failed at nothing. What was cut off says so (ScopedOp::cutOff), and
+    // what failed of something else counts as ever.
+    void cancel(const std::string& reason);
+    // "3 upload(s), 1 download(s)" that were cut off; "" for none. For the log.
+    [[nodiscard]] std::string cutOffSoFar() const;
     void applyS3RequestMetrics(const vh::storage::s3::S3RequestMetrics& metrics);
     void applyS3CostEstimate(const S3CostEstimate& estimate);
     void applyS3PriceEstimate(const vh::storage::s3::pricing::PriceEstimateReport& estimate);

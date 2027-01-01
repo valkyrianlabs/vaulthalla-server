@@ -142,7 +142,7 @@ void Local::runStages(const std::span<const Stage> stages) const {
             if (markBudgetExceededIfAny()) break;
             if (event) event->heartbeat();
         } catch (const SyncCancelled& e) {
-            event->cancel(e.what(), std::time(nullptr));
+            event->cancel(e.what());
             break;
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
             event->stall(e.what(), e.reason(), step);
@@ -205,7 +205,7 @@ void Local::processSharedOps() {
             if (markBudgetExceededIfAny()) break;
             event->heartbeat();
         } catch (const SyncCancelled& e) {
-            event->cancel(e.what(), std::time(nullptr));
+            event->cancel(e.what());
             break;
         } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
             event->stall(e.what(), e.reason(), step);
@@ -291,7 +291,7 @@ void Local::settleStop() const {
     if (!stop) return;
     event->computeDashboardStats();
     if (event->status == Event::Status::RUNNING && event->num_failed_ops == 0) return;   // it was through by then
-    event->cancel(toString(stop->reason), stop->since);
+    event->cancel(toString(stop->reason));
 }
 
 void Local::finishRun() noexcept {
@@ -411,10 +411,12 @@ void Local::processFutures() {
     }
     if (failed == 0) return;
 
-    // Somebody stopped the pass: what it left isn't done, which is no failure (settleStop).
-    if (stopped()) {
+    // Somebody stopped the pass: what it left isn't done, which is no failure. What failed of something else has said so itself, and
+    // counts (Event::cancel).
+    if (const auto stop = stopped()) {
         leftUndone_ = true;
-        log::Registry::sync()->info("[FSTask] Vault '{}': {} operation(s) left, as the pass was stopped", vaultId(), failed);
+        if (const auto cut = event ? event->cutOffSoFar() : std::string{}; !cut.empty())
+            log::Registry::sync()->info("[FSTask] Vault '{}': {} stopped: {}", vaultId(), cut, toString(stop->reason));
         return;
     }
 
@@ -499,6 +501,7 @@ struct StoppableTask final : Task {
         if (stop->observe(remote)) return;
         const vh::storage::s3::curl::http::ScopedCancellation cancellation(stop->requested());
         (*task)();
+        (void)stop->observe(remote);   // what refused it may be over when the pass looks
     }
 };
 
@@ -698,6 +701,7 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
     const auto name = [](const auto& file) { return file ? log::file(file->id, file->path) : std::string{"<null>"}; };
     std::vector<std::shared_ptr<ScopedOp>> purged;
     std::size_t failed = 0;
+    bool cutOff = false;         // the pass was stopped: the rest waits for a later one
     vh::diag::Reason firstWhy;   // of the first that failed
     for (const auto& file : todo) {
         std::shared_ptr<ScopedOp> scoped;
@@ -736,6 +740,14 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
             error = e.what();
             if (!failed) firstWhy = e.reason();
         } catch (const std::exception& e) {
+            if (own && vh::sync::isCutOff(e, remote.ref())) {
+                if (scoped) {
+                    scoped->cutOff();
+                    scoped->stop();
+                }
+                cutOff = true;
+                break;
+            }
             error = e.what();
             if (scoped) scoped->failed(e, vh::diag::Stage::Delete);
             if (!failed) firstWhy = vh::diag::reasonOf(e);
@@ -762,13 +774,14 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
             Purge::notePublished(remote.ref());
             published = true;
         } catch (const std::exception& e) {
+            cutOff = own && vh::sync::isCutOff(e, remote.ref());
             error = e.what();
             unsent = vh::diag::failureOf(e, vh::diag::Stage::Manifest);
             if (!failed) firstWhy = vh::diag::reasonOf(e);
         } catch (...) {
             error = "unknown error";
         }
-        if (!published) {
+        if (!published && !cutOff) {
             ++failed;
             if (own) log::Registry::sync()->error("[FSTask] Failed to publish remote index manifest after trash purge: {}",
                                                   error);
@@ -778,7 +791,8 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
     }
     for (const auto& scoped : purged) {
         scoped->success = published;
-        scoped->failure = unsent;
+        if (cutOff && !published) scoped->cutOff();   // a later pass publishes it
+        else scoped->failure = unsent;
         scoped->stop();
     }
     if (failed > 0 && own) handleError(health::counted(failed, "file") + " in the trash could not be removed from the bucket", firstWhy, vh::diag::Stage::Trash);

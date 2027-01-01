@@ -279,6 +279,7 @@ namespace vh::storage::s3 {
             curl_easy_setopt(h, CURLOPT_HTTPHEADER, hdrs.get());
         });
 
+        if (resp.curl == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
         if (isNoSuchKeyDeleteResponse(resp)) {
             log::Registry::cloud()->warn(
                 "[S3Provider] deleteObject confirmed object is already absent: key={} HTTP={} Response:\n{}",

@@ -10,6 +10,7 @@
 #include "storage/s3/ETagProof.hpp"
 #include "fs/model/File.hpp"
 #include "fs/model/file/Trashed.hpp"
+#include "sync/Stop.hpp"
 #include "sync/model/Event.hpp"
 #include "sync/model/ScopedOp.hpp"
 
@@ -148,12 +149,16 @@ void Delete::operator()() {
         if (op) op->not_done = true;
         waits = std::current_exception();   // no failure: the pass says what it waits for (Local::processFutures)
     } catch (const std::exception& e) {
-        if (op) op->failed(e, vh::diag::Stage::Delete);
-        log::Registry::sync()->error(
-            "[DeleteTask] Failed to delete file: {} - {}",
-            getPathString(target),
-            e.what()
-        );
+        if (remote && vh::sync::isCutOff(e, remote->ref())) {
+            if (op) op->cutOff();   // counted for the run (Local::processFutures)
+        } else {
+            if (op) op->failed(e, vh::diag::Stage::Delete);
+            log::Registry::sync()->error(
+                "[DeleteTask] Failed to delete file: {} - {}",
+                getPathString(target),
+                e.what()
+            );
+        }
     }
 
     if (op) op->stop();

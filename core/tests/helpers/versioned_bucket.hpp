@@ -219,6 +219,7 @@ public:
     mutable std::atomic<bool> headEntered{false};
     std::atomic<bool> blockBodies{false};  // a GET stops after its first 16 KiB until released or cancelled the same way
     std::atomic<bool> failPuts{false};     // uploads throw before metering
+    std::function<void(const std::string& key, int part)> beforePart{};   // the same, before a part of a multipart upload
     std::function<void(const std::string& key)> beforePut{};   // on the uploading thread, before a file or buffer is stored; set it first
     std::function<void(const std::string& key)> beforeGet{};   // on the downloading thread; the same
     std::atomic<bool> md5Etags{false};     // S3 MD5 ETags (see the header comment)
@@ -526,6 +527,8 @@ public:
     void uploadPart(const std::filesystem::path& key, const std::string& uploadId, const int partNumber,
                     const std::string& partData, std::string& etagOut) const override {
         audit(Op::Put, storage::s3::RequestOp::Put, key.string(), nullptr, "part " + std::to_string(partNumber));
+        if (beforePart) beforePart(key.string(), partNumber);
+        storage::s3::curl::http::throwIfCancelled();   // as the real one is broken off
         recordRequest(RequestKind::MultipartPut);
         recordUploadBytes(partData.size());
         std::scoped_lock lock(mutex_);
@@ -564,7 +567,7 @@ public:
 
     void abortMultipartUpload(const std::filesystem::path& key, const std::string& uploadId) const override {
         audit(Op::Delete, storage::s3::RequestOp::Delete, key.string(), nullptr, "abort");
-        recordRequest(RequestKind::Delete);
+        recordRequest(RequestKind::Delete, 1, false);
         std::scoped_lock lock(mutex_);
         failIfInjectedLocked(Op::Delete);
         ++counters_.del;

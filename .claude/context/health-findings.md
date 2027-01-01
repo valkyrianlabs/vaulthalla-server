@@ -63,7 +63,9 @@ vaulthalla/desktop#75; server issues #482, #483).
   stall_reason (`Event::closeInterrupted`, from `main`, at the start and once more when the pools have stopped; never on a service restart).
   A pass somebody stops ends as `cancelled` itself, with the reason (`sync::StopReason`, `Local::settleStop`): `interrupt(reason)` from the
   controller, or the access gate's hold on its bucket. What a run did so far is on its row with each heartbeat (every 10 s at most). A
-  cancelled run is no error, no stall and no reason to back off. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
+  cancelled run is no error, no stall and no reason to back off. An operation the stop cut off (`sync::isCutOff`: its request
+  broken off, or refused by the hold) is `ScopedOp::cutOff`: one info line for the run, never a failure. What fails of something else
+  in the same run counts. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
   failed. What a run did is counted however it ended (`Event::countWhatWasDone`); what it put off (`ScopedOp::not_done`) isn't, though
   it counts as failed while the run goes on, as nothing may take the plan for done. `trigger`: `manual` a person, `webhook` only a
   bucket's notifications, `schedule` everything else. `error_message` is for people (`Event::readableError`): the raw text is in the

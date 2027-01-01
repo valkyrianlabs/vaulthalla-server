@@ -84,7 +84,7 @@ vh vault sync set archive --s3-budget-get unlimited
 | `--s3-budget-delete` | Remote delete operations. |
 | `--s3-budget-download-bytes` | What a sync pass may download: a size such as `10GB`, or a number of bytes. |
 
-Each multipart sync upload gets a limit based on its size. The limit covers starting the upload, writing each part, completing the object, and the retries: six, and one more for every 100 parts. Sync includes those requests in its usage totals, failed ones too, and accounts for the retries when checking a monetary budget.
+Each multipart sync upload gets a limit based on its size. The limit covers starting the upload, writing each part, completing the object, and the retries: six, and one more for every 100 parts. Sync includes those requests in its usage totals, failed ones too, and accounts for the retries when checking a monetary budget. Removing an upload that was stopped or cut off counts as one delete; a sync run spends at most half of its delete budget on those a stopped server left behind, and the next run goes on with the rest.
 
 A part that fails because the connection dropped or the provider was busy is sent again up to six times, with growing pauses that add up to 45 to 90 seconds. A refused request or an untrusted certificate ends the upload at once.
 

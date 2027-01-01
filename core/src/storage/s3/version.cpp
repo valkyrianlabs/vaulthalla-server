@@ -110,7 +110,9 @@ curl::http::Response send(const Request& request, const std::chrono::seconds tim
     http.url = request.url;
     http.headers = request.headers;
     http.timeout = timeout;
-    return curl::http::perform(http);
+    auto response = curl::http::perform(http);
+    if (response.curl_code == CURLE_ABORTED_BY_CALLBACK) curl::http::throwIfCancelled();
+    return response;
 }
 
 void requireVersionId(const std::string& versionId, const std::string& key) {
