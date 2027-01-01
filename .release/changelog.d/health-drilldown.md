@@ -1,0 +1,3 @@
+- New ws command stats.vault.sync.runs and `vh vault sync runs`: a vault's recorded sync runs, paged; capability health.drilldown
+- ws: recent_operation_errors carry id, health subjects record_id, and trend points min, avg and max
+- New trend operations_failed, per vault and for the server: the operations and share uploads that failed in each point's time

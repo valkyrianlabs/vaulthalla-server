@@ -853,6 +853,11 @@ void SnapshotService::collectRuntimeSnapshots(detail::RuntimeWindowAccumulator& 
         if (stats) addOperationMetrics(batch, *stats, windowStart, windowEnd, windowSeconds);
     });
 
+    // Until a second ago: a row has its time shortly before others can see it.
+    snapshotServiceTry("system.operations failed", [&batch, windowEnd, windowSeconds] {
+        addFailedOperations(batch, std::nullopt, windowEnd - 1, windowSeconds);
+    });
+
     snapshotServiceTry("system.connections typed", [&batch, windowStart, windowEnd, windowSeconds] {
         addConnectionMetrics(batch, model::ConnectionStats::snapshot(), windowStart, windowEnd, windowSeconds);
     });
@@ -920,10 +925,44 @@ void SnapshotService::collectVaultSnapshots() {
         snapshotServiceTry("vault.storage typed", [vaultId, &batch, windowStart, windowEnd, windowSeconds] {
             addStorageMetrics(batch, model::StorageBackendStats::snapshotForVault(vaultId), windowStart, windowEnd, windowSeconds);
         });
+
+        snapshotServiceTry("vault.operations failed", [vaultId, &batch, windowEnd, windowSeconds] {
+            addFailedOperations(batch, vaultId, windowEnd - 1, windowSeconds);
+        });
     }
 
     snapshotServiceTry("vault typed stats batch", [&batch] {
         db::query::stats::MetricSamples::insertBatch(batch);
+    });
+}
+
+void SnapshotService::addFailedOperations(db::query::stats::SampleBatch& batch, const std::optional<std::uint32_t> vaultId,
+                                          const std::uint64_t until, const std::uint32_t intervalSeconds) {
+    static const std::string key = "operations_failed";
+    const std::uint64_t furthest = intervalSeconds + 3600ull;
+    const auto since = std::max(db::query::stats::MetricSamples::lastWindowEnd(key, vaultId).value_or(until - intervalSeconds),
+                                until - std::min(until, furthest));
+    if (since >= until) return;
+    // Only a delta: the rollups add them up, where a last value would be that of the last minute. A total has no band.
+    batch.metrics.push_back({
+        .scope = vaultId ? "vault" : "system",
+        .vaultId = vaultId,
+        .metricKey = key,
+        .seriesKey = "",
+        .seriesLabel = "Failed operations",
+        .unit = "count",
+        .snapshotType = vaultId ? "vault.operations" : "system.operations",
+        .windowStart = since,
+        .windowEnd = until,
+        .windowSeconds = static_cast<std::uint32_t>(until - since),
+        .sampleCount = 1,
+        .valueMin = std::nullopt,
+        .valueAvg = std::nullopt,
+        .valueMax = std::nullopt,
+        .valueLast = std::nullopt,
+        .deltaValue = static_cast<double>(db::query::stats::OperationStats::failedBetween(vaultId, since, until)),
+        .ratePerSecond = std::nullopt,
+        .tags = nlohmann::json::object(),
     });
 }
 

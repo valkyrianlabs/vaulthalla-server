@@ -217,6 +217,7 @@ protected:
         const json p{{"vault_id", vaultId}};
         return {
             {"stats.vault.sync", [p](const auto& s) { (void)H::vaultSync(p, s); }},
+            {"stats.vault.sync.runs", [p](const auto& s) { (void)H::vaultSyncRuns(p, s); }},
             {"stats.vault.activity", [p](const auto& s) { (void)H::vaultActivity(p, s); }},
             {"stats.vault.shares", [p](const auto& s) { (void)H::vaultShares(p, s); }},
             {"stats.vault.recovery", [p](const auto& s) { (void)H::vaultRecovery(p, s); }},

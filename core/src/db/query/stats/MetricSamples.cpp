@@ -557,6 +557,18 @@ void MetricSamples::insertBatch(const SampleBatch& batch) {
     });
 }
 
+std::optional<std::uint64_t> MetricSamples::lastWindowEnd(const std::string& metricKey, const std::optional<std::uint32_t> vaultId) {
+    return Transactions::exec("MetricSamples::lastWindowEnd", [&](pqxx::work& txn) -> std::optional<std::uint64_t> {
+        const auto at = vaultId
+            ? txn.exec("SELECT EXTRACT(EPOCH FROM MAX(window_end))::bigint FROM stats_metric_sample "
+                       "WHERE vault_id = $1 AND metric_key = $2", pqxx::params{*vaultId, metricKey})
+            : txn.exec("SELECT EXTRACT(EPOCH FROM MAX(window_end))::bigint FROM stats_metric_sample "
+                       "WHERE scope = 'system' AND metric_key = $1", pqxx::params{metricKey});
+        const auto value = at.one_field_ref().as<std::optional<long long>>();
+        return value && *value > 0 ? std::optional(static_cast<std::uint64_t>(*value)) : std::nullopt;
+    });
+}
+
 void MetricSamples::purgeRawOlderThan(const std::uint32_t retentionDays) {
     Transactions::exec("MetricSamples::purgeRawOlderThan", [&](pqxx::work& txn) {
         const auto days = std::max<std::uint32_t>(1, retentionDays);

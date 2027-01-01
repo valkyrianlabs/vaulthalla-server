@@ -654,6 +654,7 @@ void Handler::registerSyncConflictHandlers(const std::shared_ptr<Router>& r) {
 void Handler::registerStatHandlers(const std::shared_ptr<Router>& r) {
     r->registerPayload("stats.vault", &handler::Stats::vault);
     r->registerPayload("stats.vault.sync", &handler::Stats::vaultSync);
+    r->registerPayload("stats.vault.sync.runs", &handler::Stats::vaultSyncRuns);
     r->registerPayload("stats.vault.activity", &handler::Stats::vaultActivity);
     r->registerPayload("stats.vault.shares", &handler::Stats::vaultShares);
     r->registerPayload("stats.vault.recovery", &handler::Stats::vaultRecovery);

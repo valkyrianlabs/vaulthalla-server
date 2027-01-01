@@ -88,6 +88,7 @@ void applyRecentErrors(Model& stats, const pqxx::result& res) {
     for (const auto& row : res) {
         stats.recentOperationErrors.push_back(RecentError{
             .source = operationStatsString(row, "source"),
+            .id = operationStatsString(row, "id"),
             .operation = operationStatsString(row, "operation"),
             .status = operationStatsString(row, "status"),
             .target = operationStatsString(row, "target"),
@@ -147,6 +148,16 @@ std::shared_ptr<::vh::stats::model::OperationStats> OperationStats::snapshotForV
             "operation_stats.vault_uploads",
             "operation_stats.vault_recent_errors"
         );
+    });
+}
+
+std::uint64_t OperationStats::failedBetween(const std::optional<std::uint32_t> vaultId, const std::uint64_t since,
+                                            const std::uint64_t until) {
+    return Transactions::exec("OperationStats::failedBetween", [&](pqxx::work& txn) {
+        pqxx::params p{static_cast<long long>(since), static_cast<long long>(until)};
+        if (vaultId) p.append(*vaultId);
+        return txn.exec(pqxx::prepped{vaultId ? "operation_stats.vault_failed_between" : "operation_stats.system_failed_between"}, p)
+            .one_field_ref().as<std::uint64_t>();
     });
 }
 

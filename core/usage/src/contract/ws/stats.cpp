@@ -55,6 +55,20 @@ std::vector<WsCommandUsage> statsCommands() {
     out.push_back(statsVaultCommand("stats.vault",
         "A vault's capacity and usage figures (computed on the stats thread pool).", "VaultStat", false));
     out.push_back(statsVaultCommand("stats.vault.sync", "A vault's sync health.", "VaultSyncHealth", true));
+    {
+        auto runs = statsVaultCommand(
+            "stats.vault.sync.runs",
+            "A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how each ended, its "
+            "counts and its error. At most `limit` of them; for older ones ask again with before_id = next_before. Runs are kept as "
+            "long as sync.event_audit_retention_days says (30 days unless changed).",
+            "VaultSyncRuns", false,
+            {uinteger("since").opt().nullable().desc("Started at or after this (epoch seconds)."),
+             uinteger("until").opt().nullable().desc("Started before this (epoch seconds)."),
+             uinteger("limit").opt().nullable().min(1).max(500).desc("How many runs. Default: 100."),
+             uinteger("before_id").opt().nullable().min(1).desc("Paging: runs older than the one with this id (next_before).")});
+        runs.refusal_codes.emplace_back("invalid");
+        out.push_back(std::move(runs));
+    }
     out.push_back(statsVaultCommand("stats.vault.activity", "A vault's recent activity: counts, top users and paths, "
                                     "recent events.", "VaultActivity", true));
     out.push_back(statsVaultCommand("stats.vault.shares", "A vault's share-link statistics.", "VaultShareStats", true));
@@ -66,7 +80,8 @@ std::vector<WsCommandUsage> statsCommands() {
                                     false));
     out.push_back(statsVaultCommand("stats.vault.retention", "A vault's retention (trash, versions, cleanup) figures.",
                                     "RetentionStats", true));
-    out.push_back(statsVaultCommand("stats.vault.trends", "A vault's metric trend series from the stats rollups.",
+    out.push_back(statsVaultCommand("stats.vault.trends", "A vault's metric trend series from the stats rollups (operations_failed: what "
+                                    "failed since the point before).",
                                     "StatsTrends", true, {statsWindowHours()}));
     out.push_back(statsVaultCommand("stats.vault.security", "A vault's security posture.", "VaultSecurity", true));
     out.push_back(statsVaultCommand("stats.vault.pricing", "A vault's S3 price budget dashboard figures.",
@@ -124,7 +139,8 @@ std::vector<WsCommandUsage> statsCommands() {
 
     out.push_back({
         .command = "stats.system.trends",
-        .description = "System metric trend series from the stats rollups. Needs admin.stats.view.",
+        .description = "System metric trend series from the stats rollups (operations_failed: what failed in each point's "
+                       "time; operations_failed_24h: a rolling day). Needs admin.stats.view.",
         .payload = {statsWindowHours()},
         .response = {object("stats", "StatsTrends").nullable().desc("null while there is no data yet.")},
         .refusal_codes = statsRefusals(),

@@ -80,6 +80,18 @@ happened near a time and never claims a cause.
 Each class says what it means, its usual causes and what to try, and may have remedies of kind `shell`: a line that only reads,
 for a terminal on the server. A client shows it with a copy button and never runs it.
 
+### 2e. Drill-down
+
+From a finding to its records (capability `health.drilldown`):
+
+- `stats.vault.sync.runs {vault_id, since?, until?, limit?, before_id?}` pages through a vault's `sync_event` rows, newest first, for
+  whoever may read `stats.vault.sync`: the errors name the bucket, so browsing the vault isn't enough.
+- `recent_operation_errors[]` carry `id`, the row's id in the table `source` names. A subject of `system.operations.failed_recent` keeps that
+  table in `id` and has the row in `record_id`. Still no path.
+- The trend `operations_failed` (system and vault) is what failed in each point's time: the line that shows when, which the rolling
+  `operations_failed_24h` can't.
+- Trend points have `min`, `avg` and `max` beside `value` where the rollups keep them; a total has none.
+
 ## 3. State: acknowledged and silenced
 
 Stored in the database so it is the server's and survives a restart (migration 172, `health_finding_state`):

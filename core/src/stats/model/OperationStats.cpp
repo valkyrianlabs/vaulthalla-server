@@ -29,6 +29,7 @@ void OperationStats::finalize() {
 void to_json(nlohmann::json& j, const RecentOperationError& error) {
     j = nlohmann::json{
         {"source", error.source},
+        {"id", error.id},
         {"operation", error.operation},
         {"status", error.status},
         {"target", error.target},

@@ -111,6 +111,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
             FROM (
                 SELECT
                     'operation' AS source,
+                    id::text AS id,
                     operation,
                     status,
                     target,
@@ -122,6 +123,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                 UNION ALL
                 SELECT
                     'share_upload' AS source,
+                    id::text AS id,
                     'upload' AS operation,
                     status,
                     'file' AS target,
@@ -142,6 +144,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
             FROM (
                 SELECT
                     'operation' AS source,
+                    o.id::text AS id,
                     o.operation,
                     o.status,
                     o.target,
@@ -155,6 +158,7 @@ void vh::db::Connection::initPreparedOperationStats() const {
                 UNION ALL
                 SELECT
                     'share_upload' AS source,
+                    su.id::text AS id,
                     'upload' AS operation,
                     su.status,
                     'file' AS target,
@@ -168,6 +172,41 @@ void vh::db::Connection::initPreparedOperationStats() const {
             ) recent
             ORDER BY occurred_at DESC
             LIMIT 8;
+        )SQL"
+    );
+
+    // What failed from $1 until $2 (epoch seconds), as failed_operations_24h counts it.
+    conn_->prepare("operation_stats.system_failed_between",
+        R"SQL(
+            SELECT
+                (SELECT COUNT(*) FROM operations
+                 WHERE status = 'error'
+                   AND COALESCE(completed_at, created_at)::timestamptz >= to_timestamp($1::bigint)
+                   AND COALESCE(completed_at, created_at)::timestamptz < to_timestamp($2::bigint))
+                +
+                (SELECT COUNT(*) FROM share_upload
+                 WHERE status = 'failed'
+                   AND COALESCE(completed_at, started_at) >= to_timestamp($1::bigint)
+                   AND COALESCE(completed_at, started_at) < to_timestamp($2::bigint));
+        )SQL"
+    );
+
+    conn_->prepare("operation_stats.vault_failed_between",
+        R"SQL(
+            SELECT
+                (SELECT COUNT(*) FROM operations o
+                 JOIN fs_entry fs ON fs.id = o.fs_entry_id
+                 WHERE fs.vault_id = $3
+                   AND o.status = 'error'
+                   AND COALESCE(o.completed_at, o.created_at)::timestamptz >= to_timestamp($1::bigint)
+                   AND COALESCE(o.completed_at, o.created_at)::timestamptz < to_timestamp($2::bigint))
+                +
+                (SELECT COUNT(*) FROM share_upload su
+                 JOIN share_link sl ON sl.id = su.share_id
+                 WHERE sl.vault_id = $3
+                   AND su.status = 'failed'
+                   AND COALESCE(su.completed_at, su.started_at) >= to_timestamp($1::bigint)
+                   AND COALESCE(su.completed_at, su.started_at) < to_timestamp($2::bigint));
         )SQL"
     );
 }

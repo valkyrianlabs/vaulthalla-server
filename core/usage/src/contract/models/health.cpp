@@ -39,7 +39,9 @@ std::vector<WsModel> healthModels() {
                           "aws_credentials and others: treat one you don't know as text."),
          str("id").desc("Of its kind: a vault's id, a pool's name, \"EIO\". May be empty."), str("name").nullable(),
          str("reason").nullable().desc("A stable word: \"low_space\"."), str("detail").nullable().desc("For people."),
-         uinteger("at").nullable().desc("When it happened (epoch seconds).")}));
+         uinteger("at").nullable().desc("When it happened (epoch seconds)."),
+         str("record_id").opt().nullable().desc("The one record it is about (capability health.drilldown). kind operation: the "
+                                                "id of the recent_operation_errors entry whose source is this subject's id.")}));
 
     out.push_back(model("HealthExplanation",
         "What a class of finding means, for whoever runs the server (core/src/health/Catalog.cpp).",

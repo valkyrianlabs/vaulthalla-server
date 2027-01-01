@@ -114,6 +114,25 @@ std::vector<WsModel> statsVaultModels() {
     event.push_back(str("config_hash"));
     out.push_back(model("SyncEvent", "One sync run (core/src/sync/model/Event.cpp to_json).", std::move(event)));
 
+    out.push_back(model("SyncRun",
+        "One recorded sync run, in short (core/src/ops/Stats.cpp syncRunJson).",
+        {statsUint("id"), str("run_uuid"),
+         statsNullable(statsUint("remote_id")).desc("The bucket it synced with (the vault's remote); null for a local vault, or "
+                                                    "when the remote is gone."),
+         str("status").oneOf({"pending", "running", "success", "stalled", "error", "cancelled"}),
+         str("trigger").oneOf({"schedule", "manual", "startup", "webhook", "retry"}), statsUint("retry_attempt"),
+         statsUint("started_at").desc("Epoch seconds."),
+         statsNullable(statsUint("ended_at")).desc("null: it hasn't ended, or the server stopped before it did (see heartbeat_at)."),
+         statsNullable(statsUint("heartbeat_at")).desc("When it last gave a sign of life."),
+         statsNullable(statsUint("duration_seconds")).desc("null without ended_at."), statsUint("num_ops_total"),
+         statsUint("num_failed_ops"), statsUint("num_conflicts"), statsUint("bytes_up"), statsUint("bytes_down"),
+         statsNullable(str("error_code")), statsNullable(str("error_message")),
+         statsNullable(str("stall_reason")).desc("Why a budget or a silence stopped it.")}));
+
+    out.push_back(model("VaultSyncRuns", "A page of a vault's recorded sync runs, the newest first (ops::stats::syncRuns).",
+        {statsUint("vault_id"), objectArray("runs", "SyncRun"), statsUint("limit").desc("As applied."),
+         statsNullable(statsUint("next_before")).desc("Pass as before_id for the older ones; null: there are none.")}));
+
     std::vector<WsField> sync{
         statsUint("vault_id"),
         str("overall_status").oneOf({"healthy", "syncing", "warning", "stalled", "error", "diverged", "unknown"}),
@@ -241,7 +260,10 @@ std::vector<WsModel> statsSystemModels() {
          statsUint("upload_bytes_expected_active"), statsUint("upload_bytes_received_active"),
          statsNullable(statsUint("oldest_active_upload_age_seconds")),
          objectArray("recent_operation_errors", "",
-                     {str("source"), str("operation"), str("status"), str("target"), str("path"),
+                     {str("source").desc("operation or share_upload."),
+                      str("id").opt().desc("The row's id, unique within its source (capability health.drilldown). The record_id "
+                                           "of a health finding's subject is one of these."),
+                      str("operation"), str("status"), str("target"), str("path"),
                       statsNullable(str("error")), statsNullable(statsUint("occurred_at"))}),
          statsCheckedAt()}));
 
@@ -293,7 +315,13 @@ std::vector<WsModel> statsSystemModels() {
          statsUint("window_hours"),
          objectArray("series", "",
                      {str("key"), str("label"), str("unit"), str("snapshot_type"),
-                      objectArray("points", "", {statsUint("created_at"), number("value")})}),
+                      objectArray("points", "",
+                                  {statsUint("created_at").desc("The end of the point's time (5 minutes; an hour in windows over 168 "
+                                                                "hours), in epoch seconds."),
+                                   number("value").desc("The last one measured; of operations_failed, how many failed."),
+                                   number("min").opt().nullable().desc("The lowest in the point's time (capability "
+                                                                       "health.drilldown). null, as avg and max: a total, or not kept."),
+                                   number("avg").opt().nullable(), number("max").opt().nullable()})}),
          statsCheckedAt()}));
 
     out.push_back(model("DbStats", "Database figures (core/src/stats/model/DbStats.cpp to_json).",

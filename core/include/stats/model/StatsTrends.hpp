@@ -11,7 +11,10 @@ namespace vh::stats::model {
 
 struct StatsTrendPoint {
     std::uint64_t createdAt = 0;
-    double value = 0.0;
+    double value = 0.0;             // the last one of the point's time; of a count per period, its total
+    std::optional<double> min{};    // over the point's time; none of the three for a total or an old snapshot
+    std::optional<double> avg{};
+    std::optional<double> max{};
 };
 
 struct StatsTrendSeries {

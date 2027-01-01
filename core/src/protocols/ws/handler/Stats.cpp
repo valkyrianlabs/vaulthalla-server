@@ -84,6 +84,17 @@ json Stats::vaultSync(const json& payload, const std::shared_ptr<Session>& sessi
     return {{"stats", stats ? json(*stats) : json(nullptr)}};
 }
 
+json Stats::vaultSyncRuns(const json& payload, const std::shared_ptr<Session>& session) {
+    const auto number = [&](const char* key) -> std::optional<std::uint64_t> {
+        if (!payload.contains(key) || payload.at(key).is_null()) return std::nullopt;
+        if (!payload.at(key).is_number_unsigned()) throw vh::ops::Invalid(std::string(key) + " must be a whole number, 0 or more");
+        return payload.at(key).get<std::uint64_t>();
+    };
+    return {{"stats", vh::ops::stats::syncRuns(session->user, payload.at("vault_id").get<std::uint32_t>(),
+                                               {.since = number("since"), .until = number("until"), .limit = number("limit"),
+                                                .beforeId = number("before_id")})}};
+}
+
 json Stats::vaultActivity(const json& payload, const std::shared_ptr<Session>& session) {
     const auto& vaultId = payload.at("vault_id").get<uint32_t>();
 

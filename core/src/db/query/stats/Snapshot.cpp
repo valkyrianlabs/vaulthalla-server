@@ -65,6 +65,9 @@ std::shared_ptr<StatsTrends> trendsFromResult(
         series.points.push_back({
             .createdAt = statsSnapshotUInt64(row, "created_at"),
             .value = statsSnapshotDouble(row, "value"),
+            .min = row["value_min"].as<std::optional<double>>(),
+            .avg = row["value_avg"].as<std::optional<double>>(),
+            .max = row["value_max"].as<std::optional<double>>(),
         });
     }
 

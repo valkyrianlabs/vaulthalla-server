@@ -105,6 +105,11 @@ std::vector<Capability> capabilities() {
          .since = "1.17.0",
          .description = "An entry keeps its id across rename and move (ws, FUSE), children of a moved folder "
                         "included."},
+        {.name = "health.drilldown",
+         .since = "1.46.0",
+         .description = "From a finding to its records: stats.vault.sync.runs pages through a vault's recorded sync runs; "
+                        "recent_operation_errors carry id, and a health subject about one of them record_id; the trends have the "
+                        "series operations_failed, and min, avg and max on each point (design/health/findings.md §2e)."},
         {.name = "health.evidence",
          .since = "1.46.0",
          .description = "Each health finding says why: evidence (the numbers and limits that raised it), subjects (which "

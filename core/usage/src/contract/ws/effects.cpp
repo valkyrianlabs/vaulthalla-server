@@ -464,6 +464,7 @@ std::vector<WsEffect> effectTable() {
         {"stats.vault.shares", "read"},
         {"stats.vault.storage", "read"},
         {"stats.vault.sync", "read"},
+        {"stats.vault.sync.runs", "read"},
         {"stats.vault.trends", "read"},
         {"storage.apiKey.add", "write"},
         {"storage.apiKey.get", "read"},

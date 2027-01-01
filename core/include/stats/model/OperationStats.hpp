@@ -11,7 +11,8 @@
 namespace vh::stats::model {
 
 struct RecentOperationError {
-    std::string source;
+    std::string source;              // operation | share_upload: the table of the row
+    std::string id{};                // the row's id there
     std::string operation;
     std::string status;
     std::string target;
