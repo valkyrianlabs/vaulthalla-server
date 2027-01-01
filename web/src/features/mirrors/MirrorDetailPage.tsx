@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { useWs, useWsMutation } from '@/lib/query'
 import { formatDateTime, formatInt, formatRelative } from '@/lib/format'
+import { LoadingDetail } from '@/components/ui/LoadingDetail'
+import { BackLink } from '@/components/ui/BackLink'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
@@ -17,7 +19,6 @@ import {
   ArrowRightArrowLeftIcon,
   ArrowsRotateIcon,
   BanIcon,
-  ChevronLeftIcon,
   CircleInfoIcon,
   ClockIcon,
   CopyIcon,
@@ -75,13 +76,6 @@ export const MirrorDetailPage = () => {
 
 const running = (row: MirroredVault | undefined) => row && (row.role === 'starting' || row.state === 'starting' || row.state === 'switching')
 
-const BackLink = () => (
-  <Link href="/linked-servers/mirrors" className="mb-3 inline-flex items-center gap-1.5 text-xs text-fg-subtle transition-colors hover:text-fg">
-    <ChevronLeftIcon className="size-3" aria-hidden />
-    {C.back}
-  </Link>
-)
-
 const MirrorDetail = ({ vaultId }: { vaultId: number }) => {
   const get = useWs('mirror.get', { vault_id: vaultId }, {
     select: d => d.vault,
@@ -89,8 +83,8 @@ const MirrorDetail = ({ vaultId }: { vaultId: number }) => {
   })
   return (
     <div className="min-w-0">
-      <BackLink />
-      <QueryState query={get}>{row => (row.role === 'none' ? <NotMirrored /> : <Loaded row={row} />)}</QueryState>
+      <BackLink href="/linked-servers/mirrors">{C.back}</BackLink>
+      <QueryState query={get} pending={<LoadingDetail />}>{row => (row.role === 'none' ? <NotMirrored /> : <Loaded row={row} />)}</QueryState>
     </div>
   )
 }

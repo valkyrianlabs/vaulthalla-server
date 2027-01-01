@@ -27,11 +27,20 @@ export const superAdminRole = (role: Record<string, unknown> | undefined) => ({
   ],
 })
 
-// `role`: a super admin, a plain user, or a user whose admin role holds exactly these permission bits.
-export type ScriptedRole = boolean | string[]
+// What the console asks a role for beside that, as a real super admin holds it.
+const ALL_ADMIN = [
+  ...['self', 'user', 'admin'].flatMap(who => ['view', 'create', 'edit', 'remove'].flatMap(what => [`admin.vaults.${who}.${what}`, `admin.keys.api.${who}.${what}`])),
+  ...['users', 'groups'].flatMap(what => ['view', 'add', 'edit', 'delete'].map(act => `admin.identities.${what}.${act}`)),
+  'admin.roles.admin.view', 'admin.roles.admin.add', 'admin.roles.vault.view', 'admin.roles.vault.add', 'admin.stats.view', 'admin.audits.view', 'admin.s3_gateway.view',
+]
+
+// `role`: a super admin ('all': one with every permission the console asks for), a plain user, or a user whose admin
+// role holds exactly these permission bits.
+export type ScriptedRole = boolean | 'all' | string[]
 
 const adminRole = (role: ScriptedRole) =>
-  role === true ? superAdminRole(undefined)
+  role === 'all' ? superAdminRole({ permissions: ALL_ADMIN.map(qualified => ({ qualified, value: true })) })
+  : role === true ? superAdminRole(undefined)
   : role === false ? { id: 2, name: 'user', permissions: [] }
   : { id: 3, name: 'scripted', permissions: role.map(qualified => ({ qualified, value: true })) }
 
@@ -103,7 +112,7 @@ export const scriptWs = async (
             const frame = JSON.parse(message)
             if (refreshes.has(frame.requestId) && frame.data?.user) {
               refreshes.delete(frame.requestId)
-              frame.data.user.admin_role = superAdmin === true ? superAdminRole(frame.data.user.admin_role) : adminRole(superAdmin)
+              frame.data.user.admin_role = superAdmin === true || superAdmin === 'all' ? superAdminRole(frame.data.user.admin_role) : adminRole(superAdmin)
               message = JSON.stringify(frame)
             }
           } catch {

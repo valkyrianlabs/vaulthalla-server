@@ -313,8 +313,8 @@ const AccessEditor = ({ credential }: { credential: GatewayCredential }) => {
       <CheckRow
         id="gw-scope-local"
         testId="s3-gateway-scope-enforce-local-budget"
-        label="Count cache and local hits against this key’s budget"
-        hint="When on, requests served without an upstream S3 call still use up this key’s budget."
+        label="Count files served from this server against the budget, too"
+        hint="Usually only requests that reach your storage provider count, because only they cost money."
         checked={localBudget}
         onCheckedChange={setLocalBudget}
       />
@@ -341,19 +341,19 @@ const AccessEditor = ({ credential }: { credential: GatewayCredential }) => {
         <p
           className="rounded-control border-line bg-surface-1 text-fg-subtle border px-3 py-2.5 text-sm"
           data-testid="s3-gateway-user-access-policy-note">
-          This key uses {credential.principal_user?.name ?? 'its principal'}’s own vault roles and overrides. There is
-          no extra gateway policy to configure.
+          This key uses {credential.principal_user?.name ?? 'its user'}’s own access to each vault. There is nothing
+          else to set here.
         </p>
       : <>
           {savedScope !== scope ?
-            <p className="text-fg-subtle text-xs">Save the access change before editing the policy below.</p>
+            <p className="text-fg-subtle text-xs">Save this change first, then set the rest below.</p>
           : null}
           <Block
-            title="Default vault role"
+            title="Role in these vaults"
             hint={
               scope === 'global' ?
-                'Applies to every bound bucket unless a per-vault exception overrides it.'
-              : 'Applies to every selected vault unless a per-vault exception overrides it.'
+                'For every bucket, unless a vault has an exception below.'
+              : 'For every vault you selected, unless it has an exception below.'
             }>
             <div className="flex flex-wrap items-end gap-2">
               <Field label="Vault role" htmlFor="gw-default-role" className="min-w-48 flex-1">

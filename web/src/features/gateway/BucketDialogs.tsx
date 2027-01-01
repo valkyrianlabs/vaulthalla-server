@@ -74,9 +74,9 @@ const BindDialog = ({ onClose }: { onClose: () => void }) => {
   const nameProblem = bucketNameProblem(name.trim())
   return (
     <DialogContent
-      title="Bind a vault as a bucket"
-      description="Expose an existing vault under an S3 bucket name. Binding doesn’t grant access; keys still need it."
-      footer={<Footer busy={busy} label="Bind" form="gw-bind" onCancel={onClose} />}>
+      title="Open a vault as a bucket"
+      description="Programs reach the vault under the bucket’s name. That alone lets nobody in: a key also needs access to the vault."
+      footer={<Footer busy={busy} label="Open it" form="gw-bind" onCancel={onClose} />}>
       <form
         id="gw-bind"
         className="space-y-4"
@@ -107,7 +107,7 @@ const BindDialog = ({ onClose }: { onClose: () => void }) => {
         <Field
           label="Bucket name"
           htmlFor="gw-bind-name"
-          hint="Empty: the vault’s slug."
+          hint="Empty: the vault’s short name."
           error={nameProblem ?? undefined}>
           <Input
             id="gw-bind-name"
@@ -133,8 +133,8 @@ const BindDialog = ({ onClose }: { onClose: () => void }) => {
         {vault?.protected ? <IdentityWarnings warnings={[S3_IDENTITY_WARNING]} /> : null}
         <CheckRow
           id="gw-bind-exclusive"
-          label="Gateway only"
-          hint="Reserve the vault for S3 access (API-exclusive)."
+          label="Only over S3"
+          hint="The vault is used through this bucket alone, and not through the console or a folder on the server."
           checked={exclusive}
           onCheckedChange={setExclusive}
         />
@@ -152,7 +152,7 @@ const LocalDialog = ({ onClose }: { onClose: () => void }) => {
   return (
     <DialogContent
       title="New local bucket"
-      description="Creates a new vault on this server and binds it as a bucket."
+      description="Makes a new vault on this server and opens it as a bucket."
       footer={
         <Footer
           busy={busy}
@@ -206,8 +206,8 @@ const RemoteDialog = ({ onClose }: { onClose: () => void }) => {
   const problem = bucketNameProblem(name.trim())
   return (
     <DialogContent
-      title="New remote-cache bucket"
-      description="Creates an S3 vault on an upstream bucket and serves it through the gateway with a local cache."
+      title="New bucket at a provider"
+      description="Makes a vault that keeps its files in a bucket at your storage provider, with the ones in use held on this server."
       footer={<Footer busy={busy} label="Create bucket" form="gw-remote" onCancel={onClose} />}>
       <form
         id="gw-remote"
@@ -239,7 +239,7 @@ const RemoteDialog = ({ onClose }: { onClose: () => void }) => {
           label="Provider credential"
           htmlFor="gw-remote-key"
           required
-          hint="The upstream S3/R2 account (Provider credentials).">
+          hint="The account at the storage provider, from Provider credentials.">
           <Select id="gw-remote-key" value={keyId} onChange={e => setKeyId(e.target.value)}>
             <option value="">{keys.isPending ? 'Loading…' : 'Choose a credential…'}</option>
             {(keys.data ?? []).map(k => (
@@ -249,7 +249,7 @@ const RemoteDialog = ({ onClose }: { onClose: () => void }) => {
             ))}
           </Select>
         </Field>
-        <Field label="Upstream bucket" htmlFor="gw-remote-upstream" required>
+        <Field label="Bucket at the provider" htmlFor="gw-remote-upstream" required>
           <Input
             id="gw-remote-upstream"
             value={upstream}
@@ -260,8 +260,8 @@ const RemoteDialog = ({ onClose }: { onClose: () => void }) => {
         </Field>
         <CheckRow
           id="gw-remote-encrypt"
-          label="Encrypt objects before they leave this server"
-          hint={`Recommended. ${UPSTREAM_ENCRYPTION_NEW} Turning it off stores plain objects at the provider.`}
+          label="Encrypt files before they leave this server"
+          hint={`Recommended. ${UPSTREAM_ENCRYPTION_NEW} Without it, the provider stores the files as they are.`}
           checked={encrypt}
           onCheckedChange={setEncrypt}
         />

@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import { formatDateTime } from '@/lib/format'
 import { api } from '@/lib/session'
 import { useCan } from '@/lib/permissions'
 import { queryClient, useWs, wsKey } from '@/lib/query'
@@ -17,7 +18,7 @@ import { RELAY_COPY, relayStateText, relaySwitchable, relaySwitchedBy } from '@/
 
 type RelayStatus = Response<'cloud.relay.status'>
 
-const when = (seconds: number) => new Date(seconds * 1000).toLocaleString()
+const when = (seconds: number) => formatDateTime(new Date(seconds * 1000).toISOString())
 
 // The cloud relay's local switch (design/cloud/relay.md, "The switch"), shown on the cloud page when the server announces
 // the cloud.relay capability, to super admins and the admin cloud View permission (the server's status rule). Only super

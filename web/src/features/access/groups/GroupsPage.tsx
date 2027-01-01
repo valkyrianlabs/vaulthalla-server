@@ -10,6 +10,7 @@ import { formatDate } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
+import { useCalled } from '@/components/shell/commandPaletteStore'
 import { PageHeader } from '@/components/ui/Panel'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { EllipsisIcon, PenIcon, PeopleGroupIcon, PlusIcon, TrashIcon, UsersIcon } from '@/components/ui/icons'
@@ -18,8 +19,8 @@ import type { GroupRecord } from '@/features/access/types'
 import { DeniedState } from '@/features/access/shared'
 import { GROUP_COMMANDS, deleteGroup } from '@/features/access/groups/groupActions'
 
-const GroupFormDialog = dynamic(() => import('@/features/access/groups/GroupDialogs').then(m => m.GroupFormDialog))
-const MembersSheet = dynamic(() => import('@/features/access/groups/GroupDialogs').then(m => m.MembersSheet))
+const GroupFormDialog = dynamic(() => import('@/features/access/groups/GroupDialogs').then(m => m.GroupFormDialog), { ssr: false })
+const MembersSheet = dynamic(() => import('@/features/access/groups/GroupDialogs').then(m => m.MembersSheet), { ssr: false })
 
 const MemberStack = ({ group }: { group: GroupRecord }) => {
   const shown = group.members.slice(0, 4)
@@ -57,6 +58,11 @@ export function GroupsPage() {
     setEditing(group)
     setFormOpen(true)
   }
+  useCalled(what => {
+    if (what !== 'new-group' || !canAdd) return false
+    openForm(null)
+    return true
+  })
 
   const groups = useMemo(() => query.data?.groups ?? [], [query.data])
   const openGroup = groups.find(g => g.id === openId) ?? null
@@ -111,7 +117,6 @@ export function GroupsPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Access"
         title="Groups"
         description="Collections of accounts. A vault role granted to a group applies to every member."
         actions={

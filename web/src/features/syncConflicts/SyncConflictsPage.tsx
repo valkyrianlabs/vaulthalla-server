@@ -233,11 +233,11 @@ export const SyncConflictsPage = () => {
           ))}
         </Select>
       ) : null}
-      <span className="text-xs text-fg-subtle tabular">{selected.size ? `${selected.size} selected` : null}</span>
-      <Button size="sm" variant="secondary" disabled={!selected.size || bulkBusy !== null} loading={bulkBusy === 'keep_local'} onClick={() => void resolveSelected('keep_local')}>
+      {selected.size ? <span className="text-xs text-fg-subtle tabular">{selected.size} selected</span> : null}
+      <Button size="sm" variant="secondary" className={selected.size ? undefined : 'max-sm:hidden'} disabled={!selected.size || bulkBusy !== null} loading={bulkBusy === 'keep_local'} onClick={() => void resolveSelected('keep_local')}>
         Keep local
       </Button>
-      <Button size="sm" variant="secondary" disabled={!selected.size || bulkBusy !== null} loading={bulkBusy === 'keep_remote'} onClick={() => void resolveSelected('keep_remote')}>
+      <Button size="sm" variant="secondary" className={selected.size ? undefined : 'max-sm:hidden'} disabled={!selected.size || bulkBusy !== null} loading={bulkBusy === 'keep_remote'} onClick={() => void resolveSelected('keep_remote')}>
         Keep remote
       </Button>
     </>
@@ -248,7 +248,6 @@ export const SyncConflictsPage = () => {
   return (
     <>
       <PageHeader
-        eyebrow="System"
         title="Sync conflicts"
         description="Files that changed both in the vault and in its S3 bucket since they were last in sync, in vaults where the conflict policy is Ask. Each one waits for a decision; everything else keeps syncing."
       />

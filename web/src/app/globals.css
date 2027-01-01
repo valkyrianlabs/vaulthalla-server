@@ -69,7 +69,8 @@
     /* Sunken controls (inputs, boxes), content panels and what floats above the page. */
     --well: rgb(0 0 0 / 0.3);
     --panel: #0c141e;
-    --overlay: rgb(12 20 30 / 0.96);
+    /* What floats is solid, one step above a panel: nothing shines through what is read. */
+    --overlay: #111c28;
 
     /* Motion explains a change of place, state or freshness. Enter for what arrives, exit for what leaves, snap (a slight
        overshoot) for small controls only. */
@@ -266,6 +267,39 @@
 }
 
 @layer base {
+  /* What can be folded open says so the same way everywhere: an arrow that turns, and contents that unroll. */
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::before {
+    content: '';
+    display: inline-block;
+    width: 0.4em;
+    height: 0.4em;
+    margin: 0 0.65em 0.12em 0.15em;
+    border-right: 1.5px solid;
+    border-bottom: 1.5px solid;
+    transform: rotate(-45deg);
+    transition: transform var(--duration-base) var(--curve-enter);
+  }
+  details[open] > summary::before {
+    transform: translateY(-0.12em) rotate(45deg);
+  }
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    interpolate-size: allow-keywords;
+    transition:
+      block-size var(--duration-base) var(--curve-enter),
+      content-visibility var(--duration-base) allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+  }
+
     html {
         background: var(--bg);
     }
@@ -352,7 +386,12 @@
     }
 }
 
-/* Translucent chrome: the shell, overlays, the health hero. Never stacked on itself. */
+/* What is on its way out keeps still inside: put back into the page, its own animations would start over. */
+[data-leaving] * {
+    animation: none !important;
+}
+
+/* Translucent chrome: the shell, the health hero. Never stacked on itself, and never under a menu or a dialog. */
 @utility glass {
     background: linear-gradient(180deg, rgb(180 196 211 / 0.075), rgb(180 196 211 / 0.035));
     backdrop-filter: blur(18px) saturate(140%);
@@ -363,8 +402,6 @@
 
 @utility glass-strong {
     background: var(--overlay);
-    backdrop-filter: blur(22px) saturate(150%);
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
     border: 1px solid var(--line-strong);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), var(--shadow-pop);
 }
@@ -449,6 +486,31 @@
 }
 @utility slide-chosen {
     anchor-name: --chosen;
+}
+
+/* The same for a list that runs down (the command palette): the mark lies under what is picked and follows the keys. */
+@utility slide-list {
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --picked;
+    &::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset-inline: 0;
+        border-radius: 0.375rem;
+        background: var(--selection);
+        top: anchor(--picked top, 0px);
+        height: anchor-size(--picked height, 0px);
+        transition: top var(--duration-instant) var(--curve-enter);
+    }
+}
+@utility slide-picked {
+    background: var(--selection);
+    @supports (anchor-scope: --picked) {
+        anchor-name: --picked;
+        background: none;
+    }
 }
 
 @utility scrollbar-thin {

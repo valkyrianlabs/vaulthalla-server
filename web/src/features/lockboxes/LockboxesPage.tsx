@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import dynamic from 'next/dynamic'
 import { api } from '@/lib/session'
+import { useCalled } from '@/components/shell/commandPaletteStore'
 import { invalidate, useWs } from '@/lib/query'
 import { useHello } from '@/lib/hello'
 import { formatDateTime, formatRelative } from '@/lib/format'
@@ -90,6 +91,11 @@ const Lockboxes = () => {
   const [creating, setCreating] = useState<{ initial?: Draft } | null>(null)
   const [opening, setOpening] = useState<{ id: string; title: string } | null>(null)
   useLockboxPush()
+  useCalled(what => {
+    if (what !== 'new-lockbox' || !access.use) return false
+    setCreating({})
+    return true
+  })
 
   // Others' lockboxes don't push to this session: poll the all view.
   const list = useWs('lockbox.list', scope === 'all' ? { scope: 'all' } : {}, {

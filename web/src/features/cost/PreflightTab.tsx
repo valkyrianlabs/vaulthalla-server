@@ -250,7 +250,7 @@ export const PreflightTab = ({ s3Vaults, vaultsPending }: { s3Vaults: VaultLite[
           : null}
           <Button variant="primary" onClick={run} loading={busy} disabled={!selected}>
             <FlaskIcon aria-hidden />
-            Run dry run
+            Estimate the next sync
           </Button>
         </div>
         {error ?

@@ -22,11 +22,13 @@ import {
   byStatus,
   groupHex,
   healthText,
+  offerText,
   peerLabel,
   proxyLabel,
   peerVersion,
   shortKey,
   shortNodeId,
+  trustLabel,
   type LinkedPeer,
 } from '@/features/peers/model'
 import { CopyButton, PeerError } from '@/features/peers/parts'
@@ -39,26 +41,90 @@ const RenamePeerDialog = dynamic(() => import('@/features/peers/RenamePeerDialog
 
 const when = (unix: number) => formatRelative(unix)
 
-const Health = ({ peer }: { peer: LinkedPeer }) => {
+// One peer, closed: its name, how far it is trusted, its state, and one line on how the two are connected.
+const Summary = ({ peer }: { peer: LinkedPeer }) => {
   const h = healthText(peer, when)
   return (
-    <span className="flex min-w-0 flex-col gap-0.5" data-testid="peer-health">
-      <span>
-        <Badge tone={h.tone} dot className="h-5 px-2 text-[11px]">
+    <span className="block min-w-0 py-1">
+      <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+        <span className="max-w-full truncate font-medium text-fg" data-testid="peer-name">
+          {peerLabel(peer)}
+        </span>
+        <Badge tone={h.tone} dot className="h-5 px-2 text-[11px]" title={peer.revoked && peer.revoked_at ? `Unlinked ${formatDateTime(peer.revoked_at)}` : undefined}>
           <span data-testid="peer-health-label">{h.label}</span>
         </Badge>
+        {peer.revoked ? null : (
+          <span className="text-xs text-fg-subtle" title={peer.api_only ? trustLabel('api') : undefined}>
+            {peer.api_only ? 'API only' : 'Full trust'}
+          </span>
+        )}
       </span>
-      {peer.health.price_offers?.slice(0, 3).map(offer => (
-        <span key={offer.publisher_id} className="text-xs text-fg-subtle" title={offer.publisher_id}>
-          Prices · {offer.publisher_id.slice(0, 12)} · {offer.hops} {offer.hops === 1 ? 'hop' : 'hops'} · {offer.paired ? 'Price key paired' : 'Discovered'}
-        </span>
-      ))}
-      {h.facts.length ? (
-        <span className="text-xs break-words text-fg-subtle" data-testid="peer-health-facts">
-          {h.facts.join(' · ')}
-        </span>
-      ) : null}
+      <span className="mt-0.5 block text-xs text-fg-subtle sm:truncate" title={h.line} data-testid="peer-health-line">
+        {h.line}
+      </span>
     </span>
+  )
+}
+
+const Fact = ({ term, children }: { term: string; children: React.ReactNode }) => (
+  <>
+    <dt className="text-fg-subtle">{term}</dt>
+    <dd className="min-w-0 break-words text-fg-muted">{children}</dd>
+  </>
+)
+
+// The same peer, open: everything else there is to know, and what can be agreed with it.
+const Detail = ({ peer, children }: { peer: LinkedPeer; children: React.ReactNode }) => {
+  const h = healthText(peer, when)
+  const offers = peer.health.price_offers ?? []
+  return (
+    <div className="space-y-4" data-testid="peer-detail">
+      <div className="grid gap-x-10 gap-y-4 text-sm lg:grid-cols-2">
+        <dl className="grid grid-cols-[8.5rem_1fr] content-start gap-x-4 gap-y-2" data-testid="peer-health-facts">
+          {h.facts.map(([term, text]) => (
+            <Fact key={term} term={term}>
+              {text}
+            </Fact>
+          ))}
+          {offers.length ? (
+            <Fact term="Prices from">
+              <ul className="space-y-1" data-testid="peer-prices">
+                {offers.map(offer => (
+                  <li key={offer.publisher_id} title={offer.publisher_id}>
+                    <code className="font-mono text-xs">{shortNodeId(offer.publisher_id)}</code> <span className="text-fg-subtle">{offerText(offer)}</span>
+                  </li>
+                ))}
+              </ul>
+            </Fact>
+          ) : null}
+        </dl>
+        <dl className="grid grid-cols-[8.5rem_1fr] content-start gap-x-4 gap-y-2">
+          <Fact term="Runs">{peerVersion(peer) ? `Vaulthalla ${peerVersion(peer)}` : 'It hasn’t said yet'}</Fact>
+          <Fact term="Linked">
+            <span title={formatDateTime(peer.linked_at)} data-testid="peer-linked-at">
+              {formatRelative(peer.linked_at)}
+            </span>
+          </Fact>
+          <Fact term="Code compared by">
+            <span data-testid="peer-compared-by">{COMPARED_BY[peer.compared_by] ?? peer.compared_by}</span>
+          </Fact>
+          <Fact term="Server ID">
+            <code className="font-mono text-xs" title={peer.node_id} data-testid="peer-node">
+              {shortNodeId(peer.node_id)}
+            </code>
+          </Fact>
+          <Fact term="Key">
+            <span className="inline-flex max-w-full items-center gap-1">
+              <code className="truncate font-mono text-xs" title={groupHex(peer.spki_sha256)} data-testid="peer-key">
+                {groupHex(shortKey(peer.spki_sha256))}
+              </code>
+              <CopyButton text={peer.spki_sha256} label={`Copy ${peerLabel(peer)}’s key`} className="-my-1.5" />
+            </span>
+          </Fact>
+        </dl>
+      </div>
+      {peer.revoked ? null : <div className="flex flex-wrap gap-2">{children}</div>}
+    </div>
   )
 }
 
@@ -96,97 +162,13 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
   }
 
   const columns: Column<LinkedPeer>[] = [
-    {
-      key: 'name',
-      header: 'Name',
-      sortValue: p => p.name.toLowerCase(),
-      cell: p => (
-        <span className="flex max-w-24 min-w-0 flex-col items-start gap-1 py-2 sm:max-w-52">
-          <span className="max-w-full truncate font-medium text-fg" data-testid="peer-name">
-            {peerLabel(p)}
-          </span>
-          {!p.revoked && (
-            <>
-              <Badge tone={p.api_only ? 'info' : 'neutral'} className="h-5 px-2 text-[11px]">
-                {p.api_only ? <>API only<span className="hidden sm:inline"> – low trust</span></> : 'Full trust'}
-              </Badge>
-              <span className="flex max-w-full flex-col items-start gap-0.5 sm:gap-0">
-                {p.api_only && (
-                  <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setInitial({ upgrade: p, address: p.endpoints[0] ? hostPort(p.endpoints[0]) : '' })}>
-                    Upgrade
-                  </Button>
-                )}
-                <Button size="sm" variant="ghost" className="h-7 px-0 text-xs" onClick={() => setIntroducing(p)}>
-                  {p.introduction_address || p.price_pair_permissions ? 'Introductions on' : 'Introductions'}
-                </Button>
-                {p.api_only ? null : (
-                  <Button size="sm" variant="ghost" className="h-auto min-h-7 px-0 text-left text-xs whitespace-normal" onClick={() => setProxying(p)}>
-                    {proxyLabel(p.proxy_mirror)}
-                  </Button>
-                )}
-              </span>
-            </>
-          )}
-          {p.revoked ? (
-            <Badge tone="neutral" className="h-5 px-2 text-[11px]" title={p.revoked_at ? `Unlinked ${formatDateTime(p.revoked_at)}` : undefined}>
-              Unlinked
-            </Badge>
-          ) : null}
-        </span>
-      ),
-    },
-    {
-      key: 'health',
-      className: 'px-1 py-2 sm:px-4',
-      headerClassName: 'px-1 sm:px-4',
-      header: 'Link',
-      sortValue: p => (p.revoked ? 2 : p.health.connected ? 0 : 1),
-      cell: p => <Health peer={p} />,
-    },
-    {
-      key: 'node',
-      header: 'Node',
-      sortValue: p => p.node_id,
-      cell: p => (
-        <code className="font-mono text-xs whitespace-nowrap text-fg-muted" title={p.node_id} data-testid="peer-node">
-          {shortNodeId(p.node_id)}
-        </code>
-      ),
-      hideBelow: 'md',
-    },
-    {
-      key: 'key',
-      header: 'Key',
-      cell: p => (
-        <span className="inline-flex items-center gap-1">
-          <code className="font-mono text-xs whitespace-nowrap text-fg-muted" title={groupHex(p.spki_sha256)} data-testid="peer-key">
-            {groupHex(shortKey(p.spki_sha256))}
-          </code>
-          <CopyButton text={p.spki_sha256} label={`Copy ${peerLabel(p)}’s key`} />
-        </span>
-      ),
-      hideBelow: 'lg',
-    },
-    {
-      key: 'compared',
-      header: 'Pairing method',
-      sortValue: p => p.compared_by,
-      cell: p => <span data-testid="peer-compared-by">{COMPARED_BY[p.compared_by] ?? p.compared_by}</span>,
-      hideBelow: 'xl',
-    },
-    {
-      key: 'version',
-      header: 'Version',
-      sortValue: p => peerVersion(p) ?? '',
-      cell: p => <span className="tabular">{peerVersion(p) ?? '—'}</span>,
-      hideBelow: 'lg',
-    },
+    { key: 'name', header: 'Server', className: 'w-full', sortValue: p => p.name.toLowerCase(), cell: p => <Summary peer={p} /> },
     {
       key: 'linked',
       header: 'Linked',
       sortValue: p => p.linked_at,
       cell: p => (
-        <span className="whitespace-nowrap tabular text-fg-muted" title={formatDateTime(p.linked_at)} data-testid="peer-linked-at">
+        <span className="whitespace-nowrap tabular text-fg-muted" title={formatDateTime(p.linked_at)}>
           {formatRelative(p.linked_at)}
         </span>
       ),
@@ -215,6 +197,23 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
         rows={rows}
         columns={columns}
         rowKey={p => p.id}
+        rowLabel={peerLabel}
+        detail={p => (
+          <Detail peer={p}>
+            {p.api_only ? (
+              <Button size="sm" onClick={() => setInitial({ upgrade: p, address: p.endpoints[0] ? hostPort(p.endpoints[0]) : '' })}>
+                Upgrade to full trust
+              </Button>
+            ) : (
+              <Button size="sm" onClick={() => setProxying(p)}>
+                {proxyLabel(p.proxy_mirror)}
+              </Button>
+            )}
+            <Button size="sm" onClick={() => setIntroducing(p)}>
+              {p.introduction_address || p.price_pair_permissions ? 'Price introductions on' : 'Price introductions'}
+            </Button>
+          </Detail>
+        )}
         empty={empty}
         filter={(p, q) => [p.name, p.node_id, p.spki_sha256, peerVersion(p) ?? ''].some(v => v.toLowerCase().includes(q))}
         filterPlaceholder={PEERS_COPY.filter}

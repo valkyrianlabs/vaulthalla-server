@@ -48,7 +48,7 @@ export const GatewayPage = () => {
   const header = (
     <PageHeader
       title="S3 gateway"
-      description="Let S3 clients (aws, rclone, mc, backup tools) use Vaulthalla vaults as buckets, with scoped keys and per-key budgets."
+      description="Let backup tools and other programs that speak S3 (aws, rclone, mc) use your vaults as if they were buckets. Each gets its own key, which says what it may reach and spend."
       actions={
         can.any ?
           <>

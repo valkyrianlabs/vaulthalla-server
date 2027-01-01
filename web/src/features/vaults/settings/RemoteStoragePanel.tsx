@@ -401,7 +401,7 @@ const AttachForm = ({
     const ok = await confirm({
       title: `Attach “${bucket}” to ${vault.name}?`,
       description:
-        'Every file is uploaded to the bucket as an encrypted object under an opaque name, verified, and then the vault switches to the bucket in one step. The bucket must be empty. Until then the vault stays local and in use; you can abort at any time before the switch.',
+        'Every file is uploaded to the bucket encrypted and under a name that says nothing, checked, and then the vault switches to the bucket in one step. The bucket must be empty. Until then the vault stays local and in use; you can abort at any time before the switch.',
       confirmLabel: 'Attach',
       tone: 'primary',
     })
@@ -427,8 +427,8 @@ const AttachForm = ({
   return (
     <form onSubmit={submit} noValidate className="space-y-4" data-testid="remote-attach-form">
       <p className="text-sm text-fg-subtle">
-        Needs recovery material that doesn’t depend on this server (a recovery recipient, or an export of the vault’s key)
-        and no content in a legacy format. The cost is estimated first.
+        First you need a way back that doesn’t depend on this server: a recovery recipient, or an export of the vault’s key.
+        Files in an old storage format have to be converted before. You see what it will cost before anything starts.
       </p>
       <fieldset disabled={busy} className="space-y-4">
         <BucketPicker vaultId={vault.id} value={choice} onChange={setChoice} />

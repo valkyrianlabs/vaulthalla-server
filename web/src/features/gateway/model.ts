@@ -7,17 +7,17 @@ export const SCOPE_MODES: { value: ScopeMode; label: string; hint: string }[] = 
   {
     value: 'user_access',
     label: 'Same as the user',
-    hint: 'The key acts with its principal’s own vault roles and overrides. No extra gateway policy.',
+    hint: 'The key may do in each vault what its user may do there.',
   },
   {
     value: 'vault_allowlist',
     label: 'Selected vaults',
-    hint: 'Only the vaults you select, with a default vault role (and optional per-vault exceptions).',
+    hint: 'Only the vaults you select, with the role you give it. A vault can have an exception.',
   },
   {
     value: 'global',
-    label: 'All bound buckets',
-    hint: 'Every bucket binding, with a default vault role. Needs an admin principal and manage_credentials.',
+    label: 'All buckets',
+    hint: 'Every bucket there is and will be. Only for a key that acts as an administrator who may manage keys.',
   },
 ]
 
@@ -299,9 +299,9 @@ export const toBucket = (input: unknown): BucketBinding => {
 }
 
 export const BUCKET_MODES: Record<string, { label: string; hint: string }> = {
-  local: { label: 'Local', hint: 'Objects live in the vault on this server.' },
-  remote_cache: { label: 'Remote cache', hint: 'Served from local cache, synced to the vault’s S3 bucket.' },
-  remote_proxy: { label: 'Remote proxy', hint: 'Requests pass through to the vault’s S3 bucket.' },
+  local: { label: 'On this server', hint: 'The files are in the vault on this server.' },
+  remote_cache: { label: 'At a provider', hint: 'The files are in the vault’s bucket at the provider. The ones in use are also held on this server, which answers faster.' },
+  remote_proxy: { label: 'Passed on', hint: 'Every request goes on to the vault’s bucket at the provider. Nothing is held here.' },
 }
 
 // S3 bucket naming (the gateway enforces the full rules; this catches the common mistakes early).

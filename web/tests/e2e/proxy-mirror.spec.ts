@@ -67,6 +67,7 @@ test('the switches of a pair, and the question at the other end', async ({ page 
     if (frame.command === 'share.through.options') return servers(thisServer({ addresses: [HOME_ADDRESS] }))
   }, { superAdmin: true })
   await page.goto('/linked-servers')
+  await page.getByRole('button', { name: /^Show more about/ }).click()
   await page.getByRole('button', { name: 'Proxy Mirror on' }).click()
   await expect(page.getByText('It hands them out at files.example.com and files.example.org.')).toBeVisible()
   await page.getByLabel('Speed limit').fill('5')

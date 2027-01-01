@@ -2,6 +2,7 @@ import React from 'react'
 import { cn } from '@/util/cn'
 import { toneClasses, type Tone } from '@/lib/tone'
 import { DASH } from '@/lib/format'
+import { Changing } from '@/components/ui/Changing'
 import { StatusIcon, hasStatusIcon } from '@/components/ui/StatusIcon'
 
 // A labelled value. `value` null/undefined renders "not available" — never 0, never a healthy tone.
@@ -12,6 +13,7 @@ export const StatTile = ({
   tone,
   className,
   icon: Icon,
+  settles = false,
 }: {
   label: React.ReactNode
   value: React.ReactNode | null | undefined
@@ -19,6 +21,8 @@ export const StatTile = ({
   tone?: Tone
   className?: string
   icon?: React.ComponentType<React.SVGProps<SVGSVGElement>>
+  // A figure that changes now and then, not with every reading: a new one rolls in.
+  settles?: boolean
 }) => {
   const missing = value === null || value === undefined || value === DASH
   return (
@@ -34,7 +38,7 @@ export const StatTile = ({
           !missing && tone && toneClasses[tone].text,
         )}>
         {!missing && tone && hasStatusIcon(tone) ? <StatusIcon tone={tone} className="size-4" /> : null}
-        <span className="truncate">{missing ? 'not available' : value}</span>
+        <span className="truncate">{missing ? 'not available' : settles && (typeof value === 'string' || typeof value === 'number') ? <Changing>{value}</Changing> : value}</span>
       </div>
       {hint ? <div className="mt-0.5 truncate text-xs text-fg-subtle">{hint}</div> : null}
     </div>

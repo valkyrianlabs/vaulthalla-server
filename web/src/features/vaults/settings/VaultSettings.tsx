@@ -157,17 +157,17 @@ const GeneralForm = ({ vault }: { vault: VaultDetail }) => {
                 <Input id={`${ids}-owner`} readOnly disabled value={vault.owner || names.get(vault.owner_id) || (vault.owner_id ? `User #${vault.owner_id}` : 'No owner')} />
               )}
             </Field>
-            <Field label="Slug" htmlFor={`${ids}-slug`} hint="Used for S3 gateway and default folder names." error={errors.slug?.message}>
+            <Field label="Short name" htmlFor={`${ids}-slug`} hint="The vault’s name where spaces aren’t allowed: as a bucket, and as its folder on the server." error={errors.slug?.message}>
               <Input id={`${ids}-slug`} className="font-mono" spellCheck={false} {...register('slug', { validate: v => SLUG_PATTERN.test(v.trim()) || 'Use 3–63 lowercase letters, digits or hyphens' })} />
             </Field>
-            <Field label="FUSE folder name" htmlFor={`${ids}-fuse`} hint={`The folder under the FUSE mount, now “${vault.effective_fuse_name || vault.slug}”. Empty = the slug.`} error={errors.fuse_name?.message}>
+            <Field label="Folder on the server" htmlFor={`${ids}-fuse`} hint={`What the vault’s folder is called for people who work on the server itself, now “${vault.effective_fuse_name || vault.slug}”. Empty: the short name.`} error={errors.fuse_name?.message}>
               <Input id={`${ids}-fuse`} className="font-mono" placeholder={vault.slug} spellCheck={false} {...register('fuse_name', { validate: validateFuseName })} />
             </Field>
             <div className="sm:col-span-2">
               <SwitchRow
                 id={`${ids}-active`}
                 label="Active"
-                hint={active ? 'The vault is mounted and usable.' : 'An inactive vault is not mounted and refuses file access.'}
+                hint={active ? 'People can use the vault.' : 'Nobody can open files in it until it is active again.'}
                 checked={active}
                 disabled={!canEdit}
                 onCheckedChange={value => setValue('is_active', value, { shouldDirty: true })}
@@ -257,7 +257,7 @@ const BucketForm = ({ vault }: { vault: VaultDetail }) => {
 
   return (
     <form onSubmit={handleSubmit(onSubmit)} noValidate>
-      <Panel title="Bucket settings" description="Which bucket this vault uses. Changing these points the vault at different storage; existing objects don’t move.">
+      <Panel title="Bucket settings" description="Which bucket this vault uses. Changing these points the vault at different storage; files that are in the old one don’t move.">
         <fieldset disabled={!canEdit || formState.isSubmitting} className="grid gap-4 sm:grid-cols-2">
           <Field label="Provider credential" htmlFor={`${ids}-key`} required error={errors.api_key_id?.message}>
             <Select id={`${ids}-key`} {...register('api_key_id', { validate: v => Boolean(v) || 'Choose a credential' })}>
@@ -289,8 +289,8 @@ const BucketForm = ({ vault }: { vault: VaultDetail }) => {
           <div className="sm:col-span-2">
             <SwitchRow
               id={`${ids}-encrypt`}
-              label="Encrypt objects before upload"
-              hint={`${encrypt ? UPSTREAM_ENCRYPTION_ON : UPSTREAM_ENCRYPTION_OFF} Turning this on or off over a bucket that already holds objects asks you to accept a waiver first.`}
+              label="Encrypt files before they leave this server"
+              hint={`${encrypt ? UPSTREAM_ENCRYPTION_ON : UPSTREAM_ENCRYPTION_OFF} If the bucket already holds files, you are asked to confirm what that means for them.`}
               checked={encrypt}
               disabled={!canEdit}
               onCheckedChange={value => setValue('encrypt_upstream', value, { shouldDirty: true })}

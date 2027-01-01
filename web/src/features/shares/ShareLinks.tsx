@@ -6,6 +6,7 @@ import dynamic from 'next/dynamic'
 import { useWs, invalidate } from '@/lib/query'
 import { api } from '@/lib/session'
 import type { ShareLink } from '@/models/linkShare'
+import { useCalled } from '@/components/shell/commandPaletteStore'
 import { Badge } from '@/components/ui/Badge'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { DropdownMenu } from '@/components/ui/Menu'
@@ -84,7 +85,7 @@ export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: Sha
   const state = shareState(share)
   const { rotate, revoke } = useShareActions(onUrl)
   return (
-    <div className="flex items-start gap-3 border-b border-line/60 px-4 py-3 last:border-0">
+    <div id={`share-${share.id}`} className="flex items-start gap-3 border-b border-line/60 px-4 py-3 last:border-0">
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 truncate font-medium text-fg">{share.public_label || share.name || share.root_path}</span>
@@ -156,6 +157,13 @@ export const ShareLinkList = ({
   })
   const [made, setMade] = useState<NewUrl | null>(null)
   const [changing, setChanging] = useState<ShareLink | null>(null)
+  // The palette leads to one link of the list: it comes into view and lights up for a moment.
+  useCalled(what => {
+    const row = what.startsWith('share-') ? document.getElementById(what) : null
+    row?.scrollIntoView({ block: 'center' })
+    row?.animate([{ background: 'var(--accent-soft)' }, { background: 'transparent' }], { duration: 1800, easing: 'ease-in' })
+    return Boolean(row)
+  })
   return (
     <div className="space-y-3">
       <SharingNotice />

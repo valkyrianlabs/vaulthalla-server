@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useWs } from '@/lib/query'
 import { DASH, formatRelative, titleCase } from '@/lib/format'
+import { BackLink } from '@/components/ui/BackLink'
 import { Badge } from '@/components/ui/Badge'
 import { providerLabel } from '@/features/cost/model'
 import { Button } from '@/components/ui/Button'
@@ -16,7 +17,6 @@ import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Segmented } from '@/components/ui/Tabs'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import {
-  ArrowLeftIcon,
   BucketIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -120,7 +120,7 @@ export const BucketsPage = ({ apiKeyId }: { apiKeyId: number }) => {
       header: 'Bucket',
       sortValue: row => row.name,
       cell: row => (
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-x-2 gap-y-1 max-sm:flex-wrap">
           {row.is_protected ?
             <LockIcon className="text-warn size-3.5 shrink-0" aria-label="Protected" />
           : null}
@@ -191,12 +191,7 @@ export const BucketsPage = ({ apiKeyId }: { apiKeyId: number }) => {
 
   return (
     <>
-      <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2">
-        <Link href={`/credentials/${apiKeyId}`}>
-          <ArrowLeftIcon aria-hidden />
-          {name}
-        </Link>
-      </Button>
+      <BackLink href={`/credentials/${apiKeyId}`}>{name}</BackLink>
       <PageHeader
         title="Upstream buckets"
         description={

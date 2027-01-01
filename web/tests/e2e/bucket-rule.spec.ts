@@ -99,7 +99,7 @@ test('a bucket that agrees shows no panel, and its one setting is under the furt
 test('an encrypted bucket has neither the setting nor the panel', async ({ page }) => {
   await open(page, server({ vault: { encrypt_upstream: true, storage_layout: 'opaque_v1' }, status: { conflicts: 3 } }))
   await page.getByText('Further settings').click()
-  await expect(page.getByLabel('Max remote index age (seconds)')).toBeVisible()
+  await expect(page.getByLabel('Oldest picture of the bucket (seconds)')).toBeVisible()
   await expect(page.getByLabel('On conflict')).toHaveCount(0)
   await expect(page.getByLabel('Look for changes in the bucket')).toHaveCount(0)
   await expect(page.getByTestId('bucket-status')).toHaveCount(0)

@@ -11,6 +11,7 @@ import { useCan } from '@/lib/permissions'
 import { useSession } from '@/lib/session'
 import type { IUser } from '@/models/user'
 import { formatDateTime } from '@/lib/format'
+import { LoadingDetail } from '@/components/ui/LoadingDetail'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 import { DefinitionList, PageHeader, Panel } from '@/components/ui/Panel'
@@ -43,7 +44,7 @@ export function AccountPage() {
   return (
     <>
       <PageHeader title="Your account" description="Your profile, sign-in factors, password, sessions and what you have access to." />
-      <QueryState query={query}>{data => <Account user={data.user} />}</QueryState>
+      <QueryState query={query} pending={<LoadingDetail title={false} />}>{data => <Account user={data.user} />}</QueryState>
     </>
   )
 }

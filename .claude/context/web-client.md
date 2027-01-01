@@ -105,16 +105,28 @@
   custom properties in `globals.css`; a bare `transition-*` is quick and enters. Reduced motion stops every loop and all travel there and
   leaves 80 ms fades; a new looping animation needs its `--animate-*: none` in that block. `tests/e2e/shell-motion.spec.ts`.
   What opens grows out of the control that called it (`animate-grow-in`), and a dialog goes back there (`shrink-out`; it reads the
-  focused element while it mounts). Menus and popovers use Radix's origin and close at once: while one fades out, Radix takes the
-  next press on its trigger as a press outside. Sheets slide from their edge (`animate-slide-in|out`,
-  `--from`). An exit only plays where the root stays mounted: `<Dialog open={x}>`, not `{x ? <Dialog open/> : null}`.
-  `DataTable` rows glide to a new place and fade in (`rowMotion.ts`, up to 80 rows). `Changing` rolls a figure in when it changed,
+  focused element while it mounts). Menus and popovers use Radix's origin. Sheets slide from their edge (`animate-slide-in|out`,
+  `--from`). Exits are `<Leaves/>`, the last child of every surface and overlay (`components/ui/Leaves.tsx`): React and Radix let go at
+  once, so the focus is back and the same button opens again right away; only the DOM node stays for the exit (`data-leaving:animate-*`,
+  inert, without ids, roles or test ids), and a reopen turns it round. It also plays when a page drops the whole dialog.
+  A dialog gives the focus back to what opened it (`focusCaller`). `tests/e2e/surface-exit.spec.ts`.
+  **A dialog loaded with `dynamic()` needs `{ ssr: false }`:** without it, it has no Suspense boundary and the whole page blinks out
+  (and loses the focus) the first time the dialog loads.
+  `DataTable` rows glide to a new place, fade in, and fade out where they stood (`rowMotion.ts`, up to 80 rows, 3 leaving). `Changing` rolls a figure in when it changed,
   never when a poll brings the same one. `SaveButton` (`dirty`, `loading`) says "Saved" once a save leaves nothing unsaved.
 - **Strips and edges, without listeners:** `slide-strip` + `slide-chosen` move one mark by CSS anchors (tabs, `Segmented`; without
-  anchors each item has its own), `scroll-edges-x|y` fade the edge with more behind it by a scroll timeline. `DataTable` pins its
-  row actions at the right edge. `QueryState` holds the layout with `Loading` rows (framed outside a panel), not a spinner.
+  anchors each item has its own), `scroll-edges-x|y` fade the edge with more behind it by a scroll timeline. `QueryState` holds the layout with `Loading` rows (framed outside a panel), not a spinner; a
+  detail page passes `pending={<LoadingDetail/>}`. `<summary>` gets its arrow and `<details>` its unrolling from the base layer: no typed arrows.
+- **Tables:** `DataTable` doesn't scroll sideways while that can be helped (`useFold.ts`): columns that don't fit leave the row, widest
+  `hideBelow` first, then from the right, and stand behind the row's arrow. `detail` replaces that list with everything about the row
+  (`PeerTable`), `rowLabel` names the arrow. Row actions have a cell of their own; only a table that still doesn't fit pins them.
+- **The way up** from a detail page is `BackLink` (names the place, never "Back"); list pages have no eyebrow. A form's save button ends
+  its panel (`Panel footer`).
+- **Command palette** (`components/shell/CommandPalette.tsx`, `shell/palette/`): `search.ts` (fuzzy, pure), `entries.ts` (what there is, by
+  permission; the settings index loads with it), `places.ts` (names of the last places, from `localStorage`). It loads on the first hover of the
+  search box or ⌘ press. An action that opens a dialog navigates with a call the page takes with `useCalled(what => …)`.
   `tests/e2e/console-polish.spec.ts`.
-- **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible; one `nav-marker` slides to the current entry), top bar (⌘K command palette, health
+- **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible; one `nav-marker` slides to the current entry), top bar (⌘K, health
   dot from `stats.dashboard.severity` for `admin.stats.view`, Sync conflicts button, transfers, cost-alerts bell, user
   menu), session gate (reconnecting state, never
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).

@@ -27,6 +27,7 @@ import {
   EyeIcon,
   FileArrowUpIcon,
   FolderOpenIcon,
+  FilterIcon,
   FolderPlusIcon,
   GiftIcon,
   Grid2Icon,
@@ -114,6 +115,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
   const view = useUiPrefs(state => state.fileView)
   const setView = useUiPrefs(state => state.setFileView)
   const [filter, setFilter] = useState('')
+  const [finding, setFinding] = useState(false)
   const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'name', dir: 'asc' })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [focus, setFocus] = useState(0)
@@ -133,6 +135,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
     setSelected(new Set())
     setFocus(0)
     setFilter('')
+    setFinding(false)
     anchor.current = null
   }, [source.key, current])
 
@@ -476,6 +479,19 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
   const segments = pathSegments(current)
   const serverMenu = serverActions?.(selectedEntries) ?? []
   const allSelected = entries.length > 0 && selected.size === entries.length
+  const filterBox = (className: string, width: string, autoFocus = false) => (
+    <div className={cn('relative', className)}>
+      <MagnifyingGlassIcon className="text-fg-faint pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2" aria-hidden />
+      <Input
+        value={filter}
+        onChange={e => setFilter(e.target.value)}
+        placeholder="Filter this folder"
+        aria-label="Filter this folder"
+        autoFocus={autoFocus}
+        className={cn('h-8 pl-8', width)}
+      />
+    </div>
+  )
 
   return (
     <div className={cn('relative', className)} {...dropProps}>
@@ -518,19 +534,19 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
           </nav>
           {status}
           <div className="ml-auto flex items-center gap-1.5">
-            <div className="relative hidden sm:block">
-              <MagnifyingGlassIcon
-                className="text-fg-faint pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
-                aria-hidden
-              />
-              <Input
-                value={filter}
-                onChange={e => setFilter(e.target.value)}
-                placeholder="Filter"
-                aria-label="Filter this folder"
-                className="h-8 w-40 pl-8"
-              />
-            </div>
+            {filterBox('hidden sm:block', 'w-40')}
+            {/* On a phone the filter takes a row of its own once asked for. */}
+            <IconButton
+              label={finding ? 'Close the filter' : 'Filter'}
+              icon={finding ? XmarkIcon : FilterIcon}
+              size="icon-sm"
+              className={cn('sm:hidden', finding && 'text-accent-text')}
+              aria-expanded={finding}
+              onClick={() => {
+                setFinding(!finding)
+                setFilter('')
+              }}
+            />
             <IconButton label="Refresh" icon={ArrowsRotateIcon} size="icon-sm" onClick={() => void refresh()} />
             {onTrash ?
               <IconButton label="Trash" icon={TrashIcon} size="icon-sm" onClick={onTrash} />
@@ -574,6 +590,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               />
             : null}
           </div>
+          {finding ? filterBox('order-last w-full animate-pop-in sm:hidden', 'w-full', true) : null}
           <input
             ref={fileInput}
             type="file"

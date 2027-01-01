@@ -68,7 +68,7 @@ test('admin can navigate to S3 Gateway page', async ({ page }) => {
   await expect(page.getByTestId('s3-gateway-section-credentials')).toBeVisible()
   await openTab(page, 'Buckets')
   await expect(page.getByTestId('s3-gateway-section-bucket-bindings-routing')).toBeVisible()
-  await expect(page.getByTestId('s3-gateway-bucket-routing-note')).toContainText(/do not grant access/i)
+  await expect(page.getByTestId('s3-gateway-bucket-routing-note')).toContainText(/lets nobody in/i)
   await openTab(page, 'Budgets')
   await expect(page.getByTestId('s3-gateway-section-budget-overview')).toBeVisible()
   await openTab(page, 'Client setup')

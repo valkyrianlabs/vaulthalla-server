@@ -141,7 +141,7 @@ export const CredentialsTab = ({
             className="panel"
             icon={KeyIcon}
             title="No gateway keys yet"
-            description="A gateway key lets an S3 client (aws, rclone, mc, backup tools) read and write bound buckets as a Vaulthalla user."
+            description="A key lets a program that speaks S3 (aws, rclone, mc, a backup tool) read and write your buckets in the name of a Vaulthalla user."
             action={
               <Button variant="secondary" onClick={onCreate}>
                 <PlusIcon aria-hidden />

@@ -144,7 +144,6 @@ export function RolesPage() {
   return (
     <>
       <PageHeader
-        eyebrow="Access"
         title="Roles"
         description={
           type === 'admin'

@@ -51,6 +51,18 @@ test('files on a phone: every action of a selection, and the way out of it, can 
   await expect(page.getByText('1 selected')).toBeHidden()
 })
 
+test('files on a phone: the folder can be filtered', async ({ page }) => {
+  await page.setViewportSize(PHONE)
+  await start(page)
+  await page.goto('/files/5')
+  await expect(page.getByRole('option')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Filter', exact: true }).click()
+  await page.keyboard.type('har')
+  await expect(page.getByRole('option')).toHaveCount(1)
+  await page.getByRole('button', { name: 'Close the filter' }).click()
+  await expect(page.getByRole('option')).toHaveCount(2)
+})
+
 test('a thumbnail that can’t be fetched leaves the file’s own icon', async ({ page }) => {
   await page.route(/\/preview/, route => route.fulfill({ status: 404 }))
   await start(page)
@@ -104,4 +116,29 @@ test('reduced motion: rows are in their new places at once', async ({ page }) =>
   await page.goto('/sync-conflicts')
   await expect(page.getByRole('row')).toHaveCount(4)
   expect(await moved(page, () => sort(page).then(() => sort(page)))).toEqual([])
+})
+
+test('a provider credential that is saved stays open and says so on its button', async ({ page }) => {
+  const credential = {
+    api_key_id: 9, user_id: 7, name: 'Archive', provider: 'Wasabi', access_key: 'AK', region: 'auto', endpoint: 'https://s3.example.com', created_at: iso(900),
+  }
+  await scriptWs(
+    page,
+    command => /^(storage\.(vault\.list|api[kK]ey\.)|meta\.hello)/.test(command),
+    frame => {
+      if (frame.command === 'storage.vault.list') return { data: { vaults: [vault] } }
+      if (frame.command === 'storage.apiKey.list') return { data: { keys: [credential] } }
+      if (frame.command === 'storage.apiKey.update') Object.assign(credential, frame.payload)
+      return /^storage\.apiKey\.(get|update)$/.test(frame.command) ? { data: { api_key: credential } } : undefined
+    },
+    { superAdmin: 'all' },
+  )
+  await page.goto('/credentials/9')
+  const save = page.getByRole('button', { name: 'Save changes' })
+  await expect(save).toBeDisabled()
+  await page.getByLabel('Name').fill('Archive 2')
+  await save.click()
+  await expect(page.getByText('Saved', { exact: true })).toBeVisible()
+  await expect(page).toHaveURL(/\/credentials\/9$/)
+  await expect(page.getByRole('link', { name: 'Provider credentials' }).first()).toBeVisible()
 })

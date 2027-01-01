@@ -1,4 +1,10 @@
+- Search or jump to (⌘K) finds settings, share links and recent places by a few letters, starts actions and opens results in a new tab.
 - Make every file action, row action and filter in the web console reachable on a phone.
+- Fit every table to its page: columns without room move behind an arrow on the row.
+- Shorten the Linked servers row to two lines, with the rest behind its arrow.
 - Give every warning and error message in the web console an icon.
 - Add motion to the web console that shows where dialogs, menus, lists and changed values come from and go to.
+- Return the keyboard focus to the button that opened a dialog, and stop pages from blinking out the first time a dialog loads.
+- Explain the S3 gateway and vault settings in plain words.
 - Keep page layouts in place while data loads, and replace broken thumbnails with file icons.
+- Show "never" for a time that isn't set instead of "57 years ago".

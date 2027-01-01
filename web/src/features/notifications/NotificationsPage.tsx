@@ -188,11 +188,14 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
       id="provider"
       title="Delivery"
       description="How operator email leaves this server."
-      actions={
-        <SaveButton variant="primary" onClick={() => void save()} loading={busy} dirty={dirty} disabled={invalid}>
-          <FloppyDiskIcon aria-hidden />
-          Save delivery
-        </SaveButton>
+      footer={
+        <>
+          {dirty ? <span className="text-fg-subtle text-xs">Unsaved changes</span> : null}
+          <SaveButton variant="primary" onClick={() => void save()} loading={busy} dirty={dirty} disabled={invalid}>
+            <FloppyDiskIcon aria-hidden />
+            Save delivery
+          </SaveButton>
+        </>
       }>
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-3">
@@ -415,11 +418,14 @@ const RecipientsPanel = ({ settings }: { settings: EmailSettings }) => {
       id="recipients"
       title="Recipients"
       description="Who receives each kind of operator email."
-      actions={
-        <SaveButton variant="secondary" onClick={() => void save()} loading={busy} dirty={dirty}>
-          <FloppyDiskIcon aria-hidden />
-          Save recipients
-        </SaveButton>
+      footer={
+        <>
+          {dirty ? <span className="text-fg-subtle text-xs">Unsaved changes</span> : null}
+          <SaveButton variant="secondary" onClick={() => void save()} loading={busy} dirty={dirty}>
+            <FloppyDiskIcon aria-hidden />
+            Save recipients
+          </SaveButton>
+        </>
       }>
       <div className="space-y-4">
         {rows.length === 0 ?
@@ -553,11 +559,14 @@ const RulesPanel = ({ settings }: { settings: EmailSettings }) => {
     <Panel
       id="rules"
       title="What gets sent"
-      actions={
-        <SaveButton variant="secondary" onClick={() => void save()} loading={busy} dirty={dirty} disabled={invalid}>
-          <FloppyDiskIcon aria-hidden />
-          Save rules
-        </SaveButton>
+      footer={
+        <>
+          {dirty ? <span className="text-fg-subtle text-xs">Unsaved changes</span> : null}
+          <SaveButton variant="secondary" onClick={() => void save()} loading={busy} dirty={dirty} disabled={invalid}>
+            <FloppyDiskIcon aria-hidden />
+            Save rules
+          </SaveButton>
+        </>
       }>
       <div className="grid gap-6 lg:grid-cols-3">
         <fieldset className="space-y-3">

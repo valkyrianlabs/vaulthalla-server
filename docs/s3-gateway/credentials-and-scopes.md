@@ -197,7 +197,7 @@ In the console's **S3 gateway** page:
 
 Upstream profiles are created and edited on the page's **Upstream** tab.
 
-The web console exposes **Count local/cache hits against gateway request budgets** for the same `enforce_budget_for_local_requests` setting.
+The web console exposes **Count files served from this server against the budget, too** for the same `enforce_budget_for_local_requests` setting.
 
 :::related
 - [Buckets](/s3-gateway/buckets) Bind vaults to bucket names and set up upstream profiles.

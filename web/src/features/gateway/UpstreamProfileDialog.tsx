@@ -83,7 +83,7 @@ export default function UpstreamProfileDialog({
     <Dialog open onOpenChange={open => !open && onClose()}>
       <DialogContent
         title={profile ? `Upstream profile “${profile.name}”` : 'New upstream profile'}
-        description="What a CreateBucket through the gateway creates: an S3 vault over a bucket in this provider account, with these settings."
+        description="When a program with this profile makes a bucket, it is created in this account at the provider, with these settings."
         footer={
           <>
             <Button variant="ghost" onClick={onClose}>
@@ -131,7 +131,7 @@ export default function UpstreamProfileDialog({
             label="Provider credential"
             htmlFor="gw-profile-key"
             required
-            hint="The upstream account buckets are created in. It must be enabled for provider administration (Provider credentials).">
+            hint="The account the buckets are made in. Under Provider credentials, it has to be allowed to manage buckets.">
             <Select
               id="gw-profile-key"
               data-testid="s3-gateway-upstream-profile-key"
@@ -153,8 +153,8 @@ export default function UpstreamProfileDialog({
           </Field>
           <CheckRow
             id="gw-profile-encrypt"
-            label="Encrypt objects before they leave this server"
-            hint={`Recommended. ${UPSTREAM_ENCRYPTION_NEW} Turning it off stores plain objects at the provider.`}
+            label="Encrypt files before they leave this server"
+            hint={`Recommended. ${UPSTREAM_ENCRYPTION_NEW} Without it, the provider stores the files as they are.`}
             checked={encrypt}
             onCheckedChange={on => {
               setEncrypt(on)
@@ -198,10 +198,10 @@ export default function UpstreamProfileDialog({
             : null}
           </div>
           <Field
-            label="Upstream bucket prefix"
+            label="Names at the provider start with"
             htmlFor="gw-profile-prefix"
             error={prefixProblem ?? undefined}
-            hint={`The upstream bucket is named ${prefix.trim()}<bucket>. Bucket names are shared by every account of a provider, so a prefix of your own avoids names someone else holds.`}>
+            hint={`The bucket is called ${prefix.trim()}<bucket> there. All customers of a provider share one list of names, so a beginning of your own keeps you clear of names that are taken.`}>
             <Input
               id="gw-profile-prefix"
               value={prefix}

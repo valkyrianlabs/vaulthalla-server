@@ -10,9 +10,9 @@ import { EmptyState, QueryState, Skeleton } from '@/components/ui/State'
 import { StatGrid, StatTile } from '@/components/ui/Stat'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/Tabs'
 import { ArrowsRotateIcon } from '@/components/ui/icons'
-import { formatInt } from '@/lib/format'
+import { formatInt, formatMoney } from '@/lib/format'
 import { useIsFetching } from '@tanstack/react-query'
-import { Money, Section } from '@/features/cost/bits'
+import { Section } from '@/features/cost/bits'
 import { AlertsSection, OverridesSection } from '@/features/cost/alerts'
 import { LedgerTable, TrendTable } from '@/features/cost/tables'
 import { ProviderVersioningCard } from '@/features/cost/ProviderVersioningCard'
@@ -89,19 +89,21 @@ export const CostPage = () => {
           ))}
         </StatGrid>
       : <StatGrid className="mb-6 xl:grid-cols-6">
-          <StatTile label="Active budgets" value={s ? formatInt(s.active_policies, '') || null : undefined} />
-          <StatTile label="Blocked syncs" hint="Last 24 hours" value={s ? formatInt(s.blocked_syncs_24h, '') || null : undefined} />
-          <StatTile label="Open alerts" value={s ? formatInt(s.unacknowledged_notifications, '') || null : undefined} />
-          <StatTile label="Pending overrides" value={s ? formatInt(s.pending_overrides, '') || null : undefined} />
+          <StatTile settles label="Active budgets" value={s ? formatInt(s.active_policies, '') || null : undefined} />
+          <StatTile settles label="Blocked syncs" hint="Last 24 hours" value={s ? formatInt(s.blocked_syncs_24h, '') || null : undefined} />
+          <StatTile settles label="Open alerts" value={s ? formatInt(s.unacknowledged_notifications, '') || null : undefined} />
+          <StatTile settles label="Pending overrides" value={s ? formatInt(s.pending_overrides, '') || null : undefined} />
           <StatTile
+            settles
             label="Spend this month"
-            value={s?.current_monthly_spend ? <Money value={s.current_monthly_spend} currency={s.currency} /> : null}
+            value={s?.current_monthly_spend ? formatMoney(s.current_monthly_spend, s.currency) : null}
             hint={s && !s.current_monthly_spend ? 'Needs a monthly budget' : 'Within monthly budgets'}
           />
           <StatTile
+            settles
             label="Projected month"
             value={
-              s?.projected_monthly_spend ? <Money value={s.projected_monthly_spend} currency={s.currency} /> : null
+              s?.projected_monthly_spend ? formatMoney(s.projected_monthly_spend, s.currency) : null
             }
             hint={s && !s.projected_monthly_spend ? 'Not enough data yet' : undefined}
           />

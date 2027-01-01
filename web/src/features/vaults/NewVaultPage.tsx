@@ -5,6 +5,7 @@ import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { FormProvider, useForm, useWatch } from 'react-hook-form'
+import { BackLink } from '@/components/ui/BackLink'
 import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Select, Textarea } from '@/components/ui/Field'
@@ -238,7 +239,8 @@ const NewVaultForm = () => {
 
   return (
     <FormProvider {...form}>
-      <PageHeader eyebrow={<Link href="/vaults" className="hover:text-accent-text">Vaults</Link>} title="New vault" description="Pick where the files live, then name it. Everything except the storage type can be changed later." />
+      <BackLink href="/vaults">Vaults</BackLink>
+      <PageHeader title="New vault" description="Pick where the files live, then name it. Everything except the storage type can be changed later." />
       <form onSubmit={handleSubmit(onSubmit)} className="max-w-3xl space-y-4" noValidate>
         <Panel title="Storage">
           <div role="radiogroup" aria-label="Vault type" className="grid gap-3 sm:grid-cols-2">
@@ -327,7 +329,7 @@ const NewVaultForm = () => {
               ) : null}
               <SwitchRow
                 id={`${ids}-encrypt`}
-                label="Encrypt objects before upload"
+                label="Encrypt files before they leave this server"
                 hint={encrypt ? `${UPSTREAM_ENCRYPTION_NEW} Recommended.` : UPSTREAM_ENCRYPTION_OFF}
                 checked={encrypt}
                 onCheckedChange={value => setValue('encrypt_upstream', value)}
@@ -369,15 +371,14 @@ const NewVaultForm = () => {
           </div>
           <details className="group mt-5 rounded-card border border-line">
             <summary className="cursor-pointer list-none px-4 py-2.5 text-sm text-fg-muted select-none hover:text-fg">
-              <span className="mr-1.5 inline-block transition-transform group-open:rotate-90">›</span>
               Names on disk and over S3
             </summary>
             <div className="grid gap-4 border-t border-line px-4 py-4 sm:grid-cols-2">
-              <Field label="Slug" htmlFor={`${ids}-slug`} hint="3–63 lowercase letters, digits or hyphens. Derived from the name when empty." error={errors.slug?.message}>
+              <Field label="Short name" htmlFor={`${ids}-slug`} hint="The vault’s name where spaces aren’t allowed: 3–63 lowercase letters, digits or hyphens. Empty: made from the name." error={errors.slug?.message}>
                 <Input id={`${ids}-slug`} className="font-mono" placeholder="my-photos" spellCheck={false} {...register('slug', { validate: v => !v.trim() || SLUG_PATTERN.test(v.trim()) || 'Use 3–63 lowercase letters, digits or hyphens' })} />
               </Field>
-              <Field label="FUSE folder name" htmlFor={`${ids}-fuse`} hint="The folder under the FUSE mount. Defaults to the slug." error={errors.fuse_name?.message}>
-                <Input id={`${ids}-fuse`} className="font-mono" placeholder="(slug)" spellCheck={false} {...register('fuse_name', { validate: validateFuseName })} />
+              <Field label="Folder on the server" htmlFor={`${ids}-fuse`} hint="What the vault’s folder is called for people who work on the server itself. Empty: the short name." error={errors.fuse_name?.message}>
+                <Input id={`${ids}-fuse`} className="font-mono" placeholder="my-photos" spellCheck={false} {...register('fuse_name', { validate: validateFuseName })} />
               </Field>
             </div>
           </details>

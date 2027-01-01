@@ -57,6 +57,14 @@ export const formatMoney = (value: unknown, currency = 'USD', fallback = DASH) =
   }
 }
 
+// A time of zero is a thing that hasn't happened: the daemon writes the first moment of 1970 for some of them.
+const isZero = (d: Date) => d.getTime() < 86_400_000 && d.getTime() > -86_400_000
+export const neverHappened = (value: unknown) => {
+  if (finite(value) === 0) return true
+  const d = parseDate(value)
+  return d !== null && isZero(d)
+}
+
 // Accepts unix seconds, unix milliseconds, numeric strings and ISO strings.
 export const parseDate = (value: unknown): Date | null => {
   if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value
@@ -96,7 +104,9 @@ const STEPS: [Intl.RelativeTimeFormatUnit, number][] = [
   ['minute', 60],
 ]
 
+// "3 hours ago", "in 2 days"; "never" for a time of zero.
 export const formatRelative = (value: unknown, fallback = DASH, now = Date.now()) => {
+  if (neverHappened(value)) return 'never'
   const d = parseDate(value)
   if (!d) return fallback
   const seconds = Math.round((d.getTime() - now) / 1000)

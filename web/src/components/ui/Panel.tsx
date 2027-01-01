@@ -10,6 +10,7 @@ export const Panel = ({
   bodyClassName,
   id,
   padded = true,
+  footer,
 }: {
   title?: React.ReactNode
   description?: React.ReactNode
@@ -19,6 +20,8 @@ export const Panel = ({
   bodyClassName?: string
   id?: string
   padded?: boolean
+  // What ends the panel's form: its save button, after the fields it saves.
+  footer?: React.ReactNode
 }) => (
   <section id={id} className={cn('panel min-w-0', className)} aria-labelledby={id && title ? `${id}-title` : undefined}>
     {title || actions ? (
@@ -36,6 +39,7 @@ export const Panel = ({
       </header>
     ) : null}
     <div className={cn(padded && 'px-5 pt-3 pb-5', !title && !actions && padded && 'pt-5', bodyClassName)}>{children}</div>
+    {footer ? <footer className="flex flex-wrap items-center justify-end gap-3 px-5 pb-5">{footer}</footer> : null}
   </section>
 )
 

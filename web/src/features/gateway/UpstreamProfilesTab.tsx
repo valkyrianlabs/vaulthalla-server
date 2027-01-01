@@ -18,7 +18,7 @@ import { refreshProfiles, useGatewayPerms, useUpstreamProfiles } from '@/feature
 
 const remove = async (p: UpstreamProfile) => {
   const ok = await confirm({
-    title: `Delete upstream profile “${p.name}”?`,
+    title: `Delete the profile “${p.name}”?`,
     description: 'Buckets already created from it stay as they are. Keys that use it must be pointed elsewhere first.',
     confirmLabel: 'Delete profile',
   })
@@ -72,7 +72,7 @@ export const UpstreamProfilesTab = ({ onEdit }: { onEdit: (profile: UpstreamProf
     },
     {
       key: 'encryption',
-      header: 'Upstream encryption',
+      header: 'Encryption',
       hideBelow: 'md',
       cell: p => (
         <span className="text-fg-subtle">
@@ -87,7 +87,7 @@ export const UpstreamProfilesTab = ({ onEdit }: { onEdit: (profile: UpstreamProf
     { key: 'sync', header: 'Sync', hideBelow: 'md', cell: p => <span className="text-fg-subtle">{syncSummary(p)}</span> },
     {
       key: 'bucket',
-      header: 'Upstream bucket',
+      header: 'Name at the provider',
       hideBelow: 'lg',
       cell: p => <span className="text-fg-subtle font-mono text-xs">{p.bucket_prefix}&lt;bucket&gt;</span>,
     },
@@ -95,12 +95,12 @@ export const UpstreamProfilesTab = ({ onEdit }: { onEdit: (profile: UpstreamProf
   return (
     <Section
       id="upstream-profiles"
-      title="Upstream profiles"
+      title="Where new buckets go"
       description={
         <span>
-          What a CreateBucket through the gateway creates. A key with a profile gets an S3 vault over a new bucket in
-          that provider account instead of a local vault; clients can also pick a profile per request by sending its
-          name as their region.
+          When a program makes a new bucket, it lands on this server. Give a key a profile, and its new buckets are
+          made at a storage provider instead. A program can also choose a profile itself: it sends the profile’s name
+          as the region.
           {query.data?.default_profile ? ` Server default: ${query.data.default_profile}.` : ''}
         </span>
       }
@@ -119,8 +119,8 @@ export const UpstreamProfilesTab = ({ onEdit }: { onEdit: (profile: UpstreamProf
               <EmptyState
                 className="panel"
                 icon={CloudIcon}
-                title="No upstream profiles"
-                description="Without one, every bucket an S3 client creates is a local vault. Add a profile to create buckets in a provider account instead."
+                title="New buckets stay on this server"
+                description="Add a profile to have buckets that programs make created at a storage provider instead."
               />
             : <DataTable
                 rows={data.profiles}
