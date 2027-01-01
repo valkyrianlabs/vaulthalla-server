@@ -107,9 +107,11 @@ export const scriptWs = async (
             frame = null
           }
         }
-        if (frame && owns(frame.command)) {
+        const REACH = 'storage.vault.accessible.list'
+        if (frame && (owns(frame.command) || (frame.command === REACH && owns('storage.vault.list')))) {
           sent.push(frame)
-          const said = answer(frame) ?? { error: 'not scripted', code: 'invalid' }
+          const own = answer(frame)
+          const said = (frame.command === REACH && !(own?.data as { vaults?: unknown } | undefined)?.vaults ? reached(frame, answer) : own) ?? { error: 'not scripted', code: 'invalid' }
           const answered = frame
           if (said.after) setTimeout(() => ws.send(reply(answered, said)), said.after)
           else if (!said.hold) ws.send(reply(frame, said))
@@ -142,6 +144,15 @@ export const scriptWs = async (
     },
   )
   return sent
+}
+
+// storage.vault.accessible.list of a spec that scripts only storage.vault.list: the same vaults, which this account may open.
+const reached = (frame: Frame, answer: (frame: Frame) => Answer | undefined): Answer | undefined => {
+  const said = answer({ ...frame, command: 'storage.vault.list' })
+  const rows = (said?.data as { vaults?: Record<string, unknown>[] } | undefined)?.vaults
+  if (!rows) return said
+  const unlocked = { required: false, by: null, allow_s3: false, allow_shares: false, verified: false, expires_in: null }
+  return { ...said, data: { vaults: rows.map(v => ({ browse: true, manage: true, via: ['admin_policy'], identity_check: unlocked, ...v })) } }
 }
 
 export const count = (sent: Frame[], command: string) => sent.filter(f => f.command === command).length

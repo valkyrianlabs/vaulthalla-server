@@ -34,6 +34,7 @@ struct PeerStanding {
 
 struct AccountGrant {
     bool linked{false};     // an approval or revocation was recorded for this account number
+    std::time_t account_created{};   // of the account it was recorded for; a later one of this number has no role
     std::shared_ptr<vh::rbac::role::Vault> role{};
 };
 

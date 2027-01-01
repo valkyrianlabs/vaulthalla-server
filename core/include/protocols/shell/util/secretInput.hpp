@@ -13,6 +13,9 @@ struct CommandCall;
 
 namespace secret_input {
 
+// Throws ops::Invalid, a sentence, when `option`, which asks for `what`, was given a value (`--secret <value>`): the shell keeps it in
+// its history, and everybody on the host sees it in the process list. The value isn't repeated, and nothing uses it.
+void refuseValue(const CommandCall& call, const std::string& option, const std::string& what, const std::string& command);
 // Before a command asks or changes anything. Throws ops::Invalid, a sentence, when there is nowhere to read a secret from.
 // `what` is the secret in words ("the Resend API key"), `command` what follows `vh`, for the example.
 void require(const CommandCall& call, const std::string& what, const std::string& command);

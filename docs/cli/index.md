@@ -133,14 +133,15 @@ or lifecycle options such as `--non-interactive` or `--yes` where available.
 
 ### Secrets
 
-An API key or a password is never an option's value where a command asks for it, and never shown. `--yes` answers confirmations only, so:
+A secret key, token, password or recovery code is never an argument, as it would stay in the shell history and the process list, and it is never shown. An option that asks for one, such as `--secret`, refuses a value. `--yes` answers confirmations only, so:
 
 - at a terminal the command asks for the secret, without an echo, also with `--yes`;
 - without a terminal it reads the secret from standard input, one line each: `vh email provider resend set --yes < resend.key`;
 - with `--non-interactive` or `VAULTHALLA_NONINTERACTIVE=1` at a terminal it asks nothing and says how to give the secret.
 
-This holds for `vh email provider resend set`, `vh email provider ses set --access --secret`, `vh setup set-super-admin-password` and
-`vh upstream admin enable --provider-token`.
+This holds for `vh api-key create`, `vh api-key update --secret`, `vh email provider resend set`, `vh email provider ses set --access --secret`,
+`vh setup set-super-admin-password`, `vh secret set mfa-pepper` and `vh upstream admin enable --provider-token`. A few commands take the path of a
+file that holds a secret instead, such as `vh secret set jwt-secret <file>`.
 
 ## Command Conventions
 
@@ -182,7 +183,6 @@ vh permissions --type vault
 ```bash
 vh api-key create r2-main \
   --access <access-key> \
-  --secret <secret-key> \
   --provider cloudflare-r2 \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```

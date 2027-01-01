@@ -88,8 +88,8 @@ def run(build: Path, *, out: Path | None = None) -> tuple[bool, dict]:
         inst = Instance(build, run_id=f"hybriddrill_{run_id}", own_tpm=True)
         inst.start()
         node = Node(inst, admin, private)
-        code, said = node.frame(["api-key", "create", "drill", "--access", bucket.access, "--secret", bucket.secret,
-                                 "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region])
+        code, said = node.frame(["api-key", "create", "drill", "--access", bucket.access,
+                                 "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region], (bucket.secret,))
         if code != 0:
             raise DrillError(f"api-key create failed ({code}): {said[-300:]}")
         vid = vault_id_of(node.vh("vault", "create", VAULT, "--s3", "--api-key", "drill", "--bucket", bucket.name,

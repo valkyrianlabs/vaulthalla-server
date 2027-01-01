@@ -3,6 +3,7 @@
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
+#include "protocols/shell/util/secretInput.hpp"
 #include "rbac/identities/User.hpp"
 #include "crypto/secrets/KeyProvider.hpp"
 #include "crypto/secrets/Manager.hpp"
@@ -289,6 +290,9 @@ static CommandResult runConfirmable(const CommandCall& call, const std::string& 
 
 // ---- vh secret set mfa-seal|mfa-pepper (#398) -------------------------------------------------------------------
 
+constexpr auto* kRecoveryCode = "the recovery code";
+constexpr auto* kImportPepper = "secret set mfa-pepper <file> --yes";
+
 // The file is what `vh secret export` wrote: an array of {name, encoding: "base64", secret} (or one such object).
 // The key never leaves this function except to the operation, and is wiped on every path.
 static CommandResult handle_mfa_key_import(const CommandCall& call, const std::string& secretArg,
@@ -318,7 +322,17 @@ static CommandResult handle_mfa_key_import(const CommandCall& call, const std::s
         return invalid(err + ": the file is not a `vh secret export` file (JSON with a base64 secret)");
     }
 
-    const auto code = optVal(call, "code").value_or("");
+    std::string code;
+    // The operation refuses and records everybody else.
+    if (which == vh::ops::mfa_keys::Key::Pepper && call.user->isSuperAdmin()) {
+        try {
+            secret_input::refuseValue(call, "code", kRecoveryCode, kImportPepper);
+            code = secret_input::ask(call, kRecoveryCode, "One of your own recovery codes:", kImportPepper);
+        } catch (const ops::Error& e) {
+            vl::keykit::wipe(key);
+            return secretNotSet(call, secretArg, "invalid", err + ": " + e.what());
+        }
+    }
     auto result = runConfirmable(call, err, [&](const bool yes) {
         const auto r = vh::ops::mfa_keys::import(call.user, which, key, code, yes);
         const bool seal = which == vh::ops::mfa_keys::Key::Seal;
@@ -328,6 +342,7 @@ static CommandResult handle_mfa_key_import(const CommandCall& call, const std::s
                               seal ? "TOTP factors" : "Recovery codes"));
     });
     vl::keykit::wipe(key);
+    vl::keykit::wipe(code);
     return result;
 }
 

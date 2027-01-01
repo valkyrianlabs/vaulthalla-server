@@ -128,11 +128,13 @@ bucket as **Endpoint**).
 
 ```bash
 vh api-key create b2-admin --provider backblaze-b2 \
-  --access <keyID> --secret <applicationKey> \
+  --access <keyID> \
   --endpoint https://s3.us-west-004.backblazeb2.com --region us-west-004
 vh upstream admin enable b2-admin
 vh upstream buckets b2-admin
 ```
+
+The first command asks for the application key itself.
 
 The application key:
 

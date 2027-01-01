@@ -32,7 +32,6 @@ You need a bucket in AWS S3, Cloudflare R2 or another S3-compatible provider. To
 ```bash
 vh api-key create r2-main \
   --access <access-key> \
-  --secret <secret-key> \
   --provider cloudflare-r2 \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```
@@ -78,7 +77,6 @@ Create an upstream provider credential before creating the vault. Cloudflare R2:
 ```bash
 vh api-key create r2-main \
   --access <access-key> \
-  --secret <secret-key> \
   --provider cloudflare-r2 \
   --endpoint https://<account-id>.r2.cloudflarestorage.com
 ```
@@ -92,7 +90,7 @@ vh api-key create aws-main --provider aws
 ```
 
 See [AWS With IAM Roles Anywhere](/vaults/aws-roles-anywhere) for the whole procedure and for converting an existing
-access key. An IAM user's access key still works (`--access`, `--secret`, `--endpoint https://s3.us-east-1.amazonaws.com
+access key. An IAM user's access key still works (`--access`, `--endpoint https://s3.us-east-1.amazonaws.com
 --region us-east-1`), but it never expires and is not recommended.
 
 With an access key, the endpoint is required. The default region is `auto`, which is suitable for Cloudflare R2 and some compatible providers.

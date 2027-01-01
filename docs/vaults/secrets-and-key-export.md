@@ -334,7 +334,7 @@ Import the MFA keys on a host restored from a database backup, from the files `v
 
 ```bash
 vh secret set mfa-seal /root/mfa-seal.json
-vh secret set mfa-pepper /root/mfa-pepper.json --code <one of your recovery codes>
+vh secret set mfa-pepper /root/mfa-pepper.json
 ```
 
 The CLI reads and trims the file contents. Protect the source file and remove temporary copies after use.
@@ -367,10 +367,10 @@ Start Vaulthalla. It creates a new host master and a new JWT secret (everyone si
 
 ```bash
 vh secret set mfa-seal /root/mfa-seal.json
-vh secret set mfa-pepper /root/mfa-pepper.json --code ABCDE-FGHJK
+vh secret set mfa-pepper /root/mfa-pepper.json
 ```
 
-Each command reads the file `vh secret export` wrote (not a GPG-encrypted copy: decrypt it first), checks the key against what is stored, asks you to confirm, and seals it under the new host master. `mfa-seal` is checked by opening the stored TOTP seeds; `mfa-pepper` is checked against one of your own recovery codes (`--code`, used or unused; it is not spent), which has to reproduce its stored hash. A key that does not match is refused and nothing changes, and so is a host that already has a working key: a readable key is never replaced. Neither key is ever printed, and every attempt, refusals included, is recorded in the audit trail as `secrets.mfa_key.import` without the key or the code. Agents can't run it.
+Each command reads the file `vh secret export` wrote (not a GPG-encrypted copy: decrypt it first), checks the key against what is stored, asks you to confirm, and seals it under the new host master. `mfa-seal` is checked by opening the stored TOTP seeds; `mfa-pepper` is checked against one of your own recovery codes (the command asks for it; used or unused, it is not spent), which has to reproduce its stored hash. A key that does not match is refused and nothing changes, and so is a host that already has a working key: a readable key is never replaced. Neither key is ever printed, and every attempt, refusals included, is recorded in the audit trail as `secrets.mfa_key.import` without the key or the code. Agents can't run it.
 
 The share-link pepper and email provider credentials were sealed by the same lost master and can't be imported: share links are reissued and email credentials entered again, as in the third way.
 

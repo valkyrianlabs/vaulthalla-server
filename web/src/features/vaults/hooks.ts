@@ -15,11 +15,14 @@ export const useVaultId = () => {
   return Number.isInteger(id) && id > 0 ? id : null
 }
 
-export const useVaultList = () =>
-  useWs('storage.vault.list', null, { select: data => (data.vaults ?? []) as unknown as VaultRow[] })
+// How often a page that shows whether a vault's syncs work reads it again.
+export const VAULT_POLL_MS = 30_000
 
-export const useVault = (id: number) =>
-  useWs('storage.vault.get', { id }, { select: data => data.vault as unknown as VaultDetail })
+export const useVaultList = (refetchInterval?: number) =>
+  useWs('storage.vault.list', null, { refetchInterval, select: data => (data.vaults ?? []) as unknown as VaultRow[] })
+
+export const useVault = (id: number, refetchInterval?: number) =>
+  useWs('storage.vault.get', { id }, { refetchInterval, select: data => data.vault as unknown as VaultDetail })
 
 // Provider credentials (S3 API keys) visible to this account. Accounts without a key permission get none, quietly.
 export const useCredentials = (enabled = true) => {

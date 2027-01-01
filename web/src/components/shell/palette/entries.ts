@@ -10,6 +10,7 @@ import { useLockboxSignal, LOCKBOX_USE } from '@/features/lockboxes/access'
 import { NAME } from '@/features/packages/name'
 import { sharingPolicyFrom } from '@/features/shares/policy'
 import type { Found } from '@/features/settings/search'
+import { opens } from '@/features/vaults/reach'
 import { useServerPolicy } from '@/lib/serverPolicy'
 import { meets, STATS_VIEW, type Requirement } from '@/lib/permissions'
 import { useWs } from '@/lib/query'
@@ -51,7 +52,6 @@ interface Known extends Item {
 }
 
 const SUPER: Requirement = { superAdmin: true }
-const VAULT_VIEW = ['admin.vaults.self.view', 'admin.vaults.user.view', 'admin.vaults.admin.view']
 
 // Pages that have no entry of their own in the sidebar.
 const page = (href: string, label: string, hint: string, icon: Icon, words: string, requires?: Requirement): Known => ({
@@ -95,7 +95,7 @@ export const useEntries = () => {
   const sharing = sharingPolicyFrom(useServerPolicy().data?.policy)
   const superAdmin = meets(user, SUPER)
   const held = { staleTime: 60_000, retry: false }
-  const vaults = useWs('storage.vault.list', null, held).data?.vaults ?? NONE
+  const vaults = useWs('storage.vault.accessible.list', null, held).data?.vaults ?? NONE
   const users = useWs('auth.users.list', null, { ...held, enabled: meets(user, { permission: 'admin.identities.users.view' }) }).data?.users ?? NONE
   const groups = useWs('groups.list', null, { ...held, enabled: meets(user, { permission: 'admin.identities.groups.view' }) }).data?.groups ?? NONE
   const shares = useWs('share.link.list', { limit: 500 }, held).data?.shares ?? NONE
@@ -138,12 +138,11 @@ export const useEntries = () => {
   )
 
   const things = useMemo<Item[]>(() => {
-    const manages = meets(user, { anyOf: VAULT_VIEW })
     const names = new Map(vaults.map(v => [v.id, v.name]))
     return [
       ...vaults.flatMap((v): Item[] => [
-        { id: `files:${v.id}`, kind: 'vault', label: v.name, hint: 'Files', words: 'browse open vault', icon: FolderIcon, href: `/files/${v.id}`, weight: 7 },
-        ...(manages ?
+        ...(opens(v) ? [{ id: `files:${v.id}`, kind: 'vault' as const, label: v.name, hint: 'Files', words: 'browse open vault', icon: FolderIcon, href: `/files/${v.id}`, weight: 7 }] : []),
+        ...(v.manage ?
           ([
             ['', 'overview', 'usage vault', VaultIcon, 3],
             ['/access', 'access', 'roles people permissions', VaultIcon, -25],
@@ -162,7 +161,7 @@ export const useEntries = () => {
       })),
       ...found.map((s): Item => ({ id: `setting:${s.id}`, kind: 'setting', label: s.label, hint: s.where.join(' › '), words: s.words, icon: SlidersIcon, href: s.href, weight: -10 })),
     ]
-  }, [user, vaults, users, groups, shares, found])
+  }, [vaults, users, groups, shares, found])
 
   const recent = useMemo<Item[]>(() => {
     const byHref = new Map(pages.map(p => [p.href, p]))

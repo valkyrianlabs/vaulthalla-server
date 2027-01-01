@@ -104,8 +104,8 @@ def run(build: Path, *, files: int = 300, keep: bool = False, out: Path | None =
                         extra_env={"VH_TEST_NEW_ENCRYPTING_LAYOUT": "path_v0"})
         inst.start()
         node = Node(inst, admin, private)
-        code, _ = node.frame(["api-key", "create", "migrate", "--access", bucket.access, "--secret", bucket.secret,
-                              "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region])
+        code, _ = node.frame(["api-key", "create", "migrate", "--access", bucket.access,
+                              "--provider", bucket.provider, "--endpoint", bucket.endpoint, "--region", bucket.region], (bucket.secret,))
         if code != 0:
             raise DrillError("api-key create failed")
         cp = node.vh("vault", "create", "migrate", "--s3", "--api-key", "migrate", "--bucket", bucket.name)

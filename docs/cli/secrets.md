@@ -49,14 +49,14 @@ terminal), and none of these commands is available to agents. Treat exports as s
 
 ## `vh secrets update`
 
-::usage[vh secrets update <secret> <file> [--code <recovery-code>] [--yes]]
+::usage[vh secrets update <secret> <file> [--code] [--yes]]
 
 `secret set` (an alias of `secrets update`) reads the secret value from the file path you pass.
 
 ::docs-table[vh secrets update]{kind="options" from="cli:secrets update" complete}
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
-| `--code` |  | `recovery-code` |  | mfa-pepper only: one of your own recovery codes (used or unused, it is not spent); the imported key must reproduce its stored hash. |
+| `--code` |  | `flag` |  | mfa-pepper only, which asks with or without it: ask for one of your own recovery codes (used or unused, it is not spent); the imported key must reproduce its stored hash. |
 | `--yes` |  | `flag` |  | Don't ask for confirmation. |
 
 ## `vh secrets export`

@@ -5,11 +5,13 @@
 // in-memory provider account. Verdicts are compared with the oracle from the role's admin.upstream bits and the key's
 // keys.api bits, and outcomes by database and provider state, never by text.
 
+#include "../helpers/parity.hpp"
 #include "../helpers/sync_conflict_harness.hpp"
 #include "../helpers/upstream_admin_fakes.hpp"
 
 #include "db/query/upstream/Audit.hpp"
 #include "db/query/upstream/Bucket.hpp"
+#include "db/query/vault/APIKey.hpp"
 #include "db/query/vault/Vault.hpp"
 #include "ops/Upstream.hpp"
 #include "ops/UpstreamJson.hpp"
@@ -138,6 +140,18 @@ protected:
 
     static std::string bucketName() { return "vh-par-" + tag(); }
 };
+
+// The token is asked for; given as an argument it is refused, and not silently left out.
+TEST_F(UpstreamParityTest, TheProviderTokenIsNeverAnArgument) {
+    const auto keyId = awsKey();
+    (void)up::disableAdmin(superUser, keyId);
+    const auto said = vh::test::parity::cliWithSecrets(*router, "upstream admin enable " + std::to_string(keyId) + " --provider-token hunter2",
+                                                       superUser, {"piped"});
+    EXPECT_NE(said.first, 0);
+    EXPECT_NE(said.second.find("--provider-token takes no value"), std::string::npos) << said.second;
+    EXPECT_EQ(said.second.find("hunter2"), std::string::npos) << said.second;
+    EXPECT_FALSE(db::query::vault::APIKey::getAPIKey(keyId)->admin_enabled);
+}
 
 // Every read, lock and admin-enable operation, for every seeded admin role: the CLI and the ws handler agree with each
 // other and with the oracle from the role's admin.upstream bits and the key's keys.api permission.
