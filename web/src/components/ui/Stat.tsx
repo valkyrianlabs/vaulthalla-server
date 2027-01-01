@@ -2,7 +2,7 @@ import React from 'react'
 import { cn } from '@/util/cn'
 import { toneClasses, type Tone } from '@/lib/tone'
 import { DASH } from '@/lib/format'
-import { Changing } from '@/components/ui/Changing'
+import { RollingText } from '@/components/ui/RollingText'
 import { StatusIcon, hasStatusIcon } from '@/components/ui/StatusIcon'
 
 // A labelled value. `value` null/undefined renders "not available" — never 0, never a healthy tone.
@@ -38,7 +38,7 @@ export const StatTile = ({
           !missing && tone && toneClasses[tone].text,
         )}>
         {!missing && tone && hasStatusIcon(tone) ? <StatusIcon tone={tone} className="size-4" /> : null}
-        <span className="truncate">{missing ? 'not available' : settles && (typeof value === 'string' || typeof value === 'number') ? <Changing>{value}</Changing> : value}</span>
+        <span className="truncate">{missing ? 'not available' : settles && (typeof value === 'string' || typeof value === 'number') ? <RollingText text={value} /> : value}</span>
       </div>
       {hint ? <div className="mt-0.5 truncate text-xs text-fg-subtle">{hint}</div> : null}
     </div>
@@ -72,7 +72,7 @@ export const Meter = ({
       aria-valuenow={known ? Math.round(pct) : undefined}
       aria-valuetext={known ? `${pct.toFixed(0)}%` : 'unknown'}
       className={cn('h-1.5 w-full overflow-hidden rounded-full bg-surface-3', !known && 'bg-[repeating-linear-gradient(45deg,transparent_0_4px,rgb(255_255_255/0.05)_4px_8px)]', className)}>
-      {known ? <div className={cn('h-full rounded-full transition-[width] duration-slow', toneClasses[tone].dot)} style={{ width: `${pct}%` }} /> : null}
+      {known ? <div className={cn('h-full rounded-full animate-uncover transition-[width] duration-slow ease-enter', toneClasses[tone].dot)} style={{ width: `${pct}%` }} /> : null}
     </div>
   )
 }
@@ -89,13 +89,13 @@ export const SegmentBar = ({ data, className, total }: { data: BarDatum[]; class
   const sum = total ?? known.reduce((acc, d) => acc + (d.value as number), 0)
   return (
     <div className={className}>
-      <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-3">
+      <div className="flex h-2 w-full overflow-hidden rounded-full bg-surface-3 [&>*]:animate-uncover">
         {sum > 0
           ? known.map(d => (
               <div
                 key={d.label}
                 title={d.label}
-                className={cn('h-full first:rounded-l-full last:rounded-r-full', toneClasses[d.tone ?? 'accent'].dot)}
+                className={cn('h-full transition-[width] duration-slow first:rounded-l-full last:rounded-r-full', toneClasses[d.tone ?? 'accent'].dot)}
                 style={{ width: `${((d.value as number) / sum) * 100}%` }}
               />
             ))

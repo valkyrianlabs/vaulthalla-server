@@ -9,7 +9,7 @@ import { CopiesKey, VaultCopies } from '@/features/vaults/progress/Copies'
 import { Rounds } from '@/features/vaults/progress/SyncProgress'
 import { OutsideChanges } from '@/features/outside/OutsideChanges'
 import { useSyncProgress } from '@/features/vaults/progress/push'
-import { byName, overviewText, vaultRounds } from '@/features/vaults/progress/model'
+import { byName, overviewText } from '@/features/vaults/progress/model'
 
 // Every running sync and every copy this account may see, over all vaults: what Desktop's Sync page shows of a server.
 // A vault's own Sync & cost tab shows the same of that vault, with its policy.
@@ -38,7 +38,7 @@ export const SyncPage = () => {
         </div>
       : <div className="space-y-4">
           <OutsideChanges />
-          <Rounds rounds={vaultRounds(vaults)} serverNow={query.data.now} at={query.dataUpdatedAt} named />
+          <Rounds vaults={vaults} serverNow={query.data.now} at={query.dataUpdatedAt} named />
           <Panel title="Copies" description="How complete each vault is at every provider. Looking costs no request to one.">
             <div className="divide-y divide-line/60" data-testid="sync-copies">
               {vaults.map(vault => (

@@ -3,7 +3,7 @@
 import React from 'react'
 import { cn } from '@/util/cn'
 import { Meter } from '@/components/ui/Stat'
-import { Changing } from '@/components/ui/Changing'
+import { RollingText } from '@/components/ui/RollingText'
 import { CloudIcon, HardDriveIcon } from '@/components/ui/icons'
 import { formatBytes, formatPercent } from '@/lib/format'
 
@@ -53,7 +53,7 @@ export const UsageCell = ({ used, quota, className }: { used: number | null | un
   return (
     <div className={cn('w-40 min-w-0', className)}>
       <div className="flex items-baseline justify-between gap-2 text-xs tabular">
-        <span className={known ? 'text-fg-muted' : 'text-fg-faint'}>{known ? <Changing>{formatBytes(used)}</Changing> : 'not known'}</span>
+        <span className={known ? 'text-fg-muted' : 'text-fg-faint'}>{known ? <RollingText text={formatBytes(used)} /> : 'not known'}</span>
         <span className="text-fg-subtle">{limited ? `of ${formatBytes(quota)}` : 'no quota'}</span>
       </div>
       {limited ? <Meter className="mt-1.5" ratio={known ? (used as number) / (quota as number) : null} label="Quota used" /> : null}

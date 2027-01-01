@@ -17,7 +17,7 @@ const Silenced = dynamic(() => import('@/features/health/overview/Silenced'), { 
 const NOTHING = checkRows({ overallStatus: 'unknown', errorCount: null, warningCount: null, checkedAt: null, attention: [], cards: [] }, { findings: [] })
 
 export function OverviewPage() {
-  const { rows, failed, unreachable, trends, trendsPending, lists, actions } = useHealth()
+  const { live, rows, failed, unreachable, trends, trendsPending, lists, actions } = useHealth()
   const hasSync = useSyncSignal(state => state.any)
   const canCost = useCan({ superAdmin: true })
   return (
@@ -29,6 +29,7 @@ export function OverviewPage() {
         trends={trends}
         trendsPending={trendsPending}
         stale={unreachable}
+        live={live}
       />
       <Suspense fallback={<PinsBones />}>
         <PinnedTrends trends={trends} pending={trendsPending} />

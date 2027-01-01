@@ -38,6 +38,8 @@ test('the marker slides to the page that opens, and folding the rail moves it at
   await start(page)
   expect(await off(page, 'Shares')).toBe(0)
   await slides(page)
+  // The entries come in from the side when the console opens.
+  await expect.poll(async () => (await entry(page, 'Settings').boundingBox())?.x).toBe(12)
   const before = await entry(page, 'Settings').boundingBox()
   await entry(page, 'Settings').click()
   await expect(page).toHaveURL(/\/settings$/)

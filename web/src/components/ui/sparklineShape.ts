@@ -17,6 +17,8 @@ export interface SparkShape {
   bands: string[]
   // Samples with a gap on both sides: a path of one point would be invisible.
   dots: { x: number; y: number }[]
+  // The newest sample.
+  last: { x: number; y: number } | null
 }
 
 type Known = { at: number; value: number; min: number; max: number }
@@ -57,7 +59,7 @@ export const sparkShape = (
 ): SparkShape => {
   const runs = sparkRuns(points, gapAfter)
   const known = runs.flat()
-  if (!known.length) return { lines: [], bands: [], dots: [] }
+  if (!known.length) return { lines: [], bands: [], dots: [], last: null }
   const times = points.map(p => p.at).filter(Number.isFinite)
   const [from, to] = span ?? [Math.min(...times), Math.max(...times)]
   const [low, high] = domain ?? [Math.min(...known.map(p => p.min)), Math.max(...known.map(p => p.max))]
@@ -67,11 +69,13 @@ export const sparkShape = (
   const y = (value: number) => round(high > low ? height - inset - ((value - low) / (high - low)) * (height - 2 * inset) : height / 2)
   const path = (corners: [number, number][]) => corners.map(([px, py], i) => `${i ? 'L' : 'M'}${px},${py}`).join('')
   const drawn = runs.filter(run => run.length > 1)
+  const newest = known[known.length - 1]
   return {
     lines: drawn.map(run => path(run.map(p => [x(p.at), y(p.value)]))),
     bands: drawn
       .filter(run => run.some(p => p.max > p.min))
       .map(run => `${path([...run.map((p): [number, number] => [x(p.at), y(p.max)]), ...[...run].reverse().map((p): [number, number] => [x(p.at), y(p.min)])])}Z`),
     dots: runs.filter(run => run.length === 1).map(([p]) => ({ x: x(p.at), y: y(p.value) })),
+    last: { x: x(newest.at), y: y(newest.value) },
   }
 }
