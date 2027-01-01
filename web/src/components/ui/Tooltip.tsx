@@ -32,7 +32,7 @@ export const Tooltip = ({
       <span
         role="tooltip"
         className={cn(
-          'glass-strong pointer-events-none absolute z-[70] w-max max-w-xs rounded-md px-2 py-1 text-xs leading-snug whitespace-nowrap text-fg opacity-0 transition-opacity duration-150 group-hover/tip:opacity-100 group-hover/tip:delay-300 group-has-[:focus-visible]/tip:opacity-100',
+          'glass-strong pointer-events-none absolute z-[70] w-max max-w-xs rounded-md px-2 py-1 text-xs leading-snug whitespace-nowrap text-fg opacity-0 transition-opacity group-hover/tip:opacity-100 group-hover/tip:delay-300 group-has-[:focus-visible]/tip:opacity-100',
           sides[side],
           className,
         )}>

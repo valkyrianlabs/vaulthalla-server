@@ -24,8 +24,11 @@ vh health silence <class> --for 24h
 vh health unsilence <class>
 ```
 
-In the web console: **System › Health**. The **Overview** lists findings under **Needs attention**, with
-**Acknowledge**, **Silence** and a link to the page that helps; **Silenced** lists every silence with **Turn back on**.
+In the web console: **System › Health**. The **Overview** says in one line whether something needs attention and lists the
+findings, worst first, with **Acknowledge**, **Silence…** and a link to the page that helps. Select a finding to see what it
+is about, since when, and a chart of the last 24 hours. Silences are folded away at the end of the page, with **Turn back on**.
+Below the findings, one row each shows how Runtime, Filesystem, Storage, Database, Operations, Sync and Cost are doing.
+The page of each part repeats its findings with the values behind them. Select any trend to see it over up to 30 days.
 
 :::toc[On this page]{depth="2" theme="compact"}
 :::
@@ -49,7 +52,7 @@ in the [audit trail](/admin/audit-trail) (`health.finding.acknowledge`, `.silenc
 
 - The Health pages, `overall_status` and the error and warning counts keep the true status: a silenced error is still
   an error there, listed as silenced with who did it and until when.
-- The health dot in the console's top bar counts only what nobody has acknowledged or silenced, and says "Nothing new"
+- The health badge in the console's top bar counts only what nobody has acknowledged or silenced, and says "Nothing new"
   when everything has been seen.
 - `vh health` exits by what is still **unattended**, so it can drive a monitoring check:
 
@@ -105,9 +108,9 @@ to.
 | `system.storage.aws_certificate_expiring` | A certificate file expires within 14 days, or this server's AWS certificate authority within 90; an error once expired | error | Health › Storage |
 | `system.storage.aws_access_keys` | Long-lived AWS access keys are in use; the message names the command that converts each one | warning | Provider credentials |
 | `system.storage.no_vaults` | No vault storage is available | warning | Health › Storage |
-| `system.db.disconnected` | The database is unreachable | error | Health › Storage |
-| `system.db.critical` | The database is in a critical state: 95% of its connections are in use, or a transaction has been open for a day | error | Health › Storage |
-| `system.db.warning` | The database needs attention: 80% of its connections are in use, a transaction has been open for an hour, or there was a deadlock in the last 24 hours. How well PostgreSQL caches is shown, but never a finding | warning | Health › Storage |
+| `system.db.disconnected` | The database is unreachable | error | Health › Database |
+| `system.db.critical` | The database is in a critical state: 95% of its connections are in use, or a transaction has been open for a day | error | Health › Database |
+| `system.db.warning` | The database needs attention: 80% of its connections are in use, a transaction has been open for an hour, or there was a deadlock in the last 24 hours. How well PostgreSQL caches is shown, but never a finding | warning | Health › Database |
 | `system.retention.overdue` | Cleanup is overdue | error | Health › Storage |
 | `system.retention.warning` | Records are past their cleanup time | warning | Health › Storage |
 | `system.retention.unknown` | Retention state is unavailable | warning | Health › Storage |

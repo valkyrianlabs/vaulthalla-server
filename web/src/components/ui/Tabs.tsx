@@ -1,6 +1,6 @@
 'use client'
 
-import React from 'react'
+import React, { useEffect, useRef } from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import * as RT from '@radix-ui/react-tabs'
@@ -31,8 +31,24 @@ export interface LinkTab {
 // Route-backed tabs: each tab is a real URL (back/refresh/deep links work).
 export const LinkTabs = ({ tabs, className }: { tabs: LinkTab[]; className?: string }) => {
   const pathname = usePathname() ?? ''
+  const nav = useRef<HTMLElement>(null)
+  // On a phone the row is wider than the window: the page one is on is never the tab that is cut off.
+  useEffect(() => {
+    const row = nav.current
+    if (!row) return
+    const show = () => {
+      const tab = row.querySelector<HTMLElement>('[aria-current=page]')
+      if (!tab) return
+      const [r, t] = [row.getBoundingClientRect(), tab.getBoundingClientRect()]
+      if (t.left < r.left || t.right > r.right) row.scrollLeft += t.left - r.left - (r.width - t.width) / 2
+    }
+    // Its first report comes at once, later ones when the window turns or shrinks.
+    const resized = new ResizeObserver(show)
+    resized.observe(row)
+    return () => resized.disconnect()
+  }, [pathname])
   return (
-    <nav className={cn(listClass, className)} aria-label="Sections">
+    <nav ref={nav} className={cn(listClass, className)} aria-label="Sections">
       {tabs.map(tab => {
         const active = tab.exact ? pathname === tab.href : pathname === tab.href || pathname.startsWith(`${tab.href}/`)
         return (

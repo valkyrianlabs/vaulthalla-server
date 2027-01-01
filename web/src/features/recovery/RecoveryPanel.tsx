@@ -12,6 +12,7 @@ import { SizeInput } from '@/components/ui/SizeInput'
 import { InlineError } from '@/components/ui/State'
 import { Meter } from '@/components/ui/Stat'
 import { Spinner } from '@/components/ui/Spinner'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { notify } from '@/components/ui/Toast'
 import { ArrowsRotateIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { api } from '@/lib/session'
@@ -691,6 +692,7 @@ const BacklogSection = ({ status }: { status: RecoveryStatus }) => {
           [
             'Failing',
             <span key="f" className={b.failing ? 'text-danger' : undefined}>
+              {b.failing ? <StatusIcon tone="danger" className="mr-1 inline align-[-2px]" /> : null}
               {formatInt(b.failing)}
             </span>,
           ],

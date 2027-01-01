@@ -12,7 +12,7 @@ export const metadata: Metadata = {
   description: 'The Final Cloud',
 }
 
-export const viewport: Viewport = { themeColor: '#05080d', colorScheme: 'dark' }
+export const viewport: Viewport = { themeColor: '#060b11', colorScheme: 'dark' }
 
 // Every page renders per request, never prerendered: the content security policy (middleware.ts, src/lib/csp.ts) gives
 // each response a fresh script nonce, and Next.js can stamp it only on scripts it renders for that request. A static

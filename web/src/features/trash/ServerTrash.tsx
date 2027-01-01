@@ -7,8 +7,8 @@ import { formatBytes, formatInt } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { QueryState } from '@/components/ui/State'
-import { StatGrid, StatTile } from '@/components/ui/Stat'
 import { TriangleExclamationIcon } from '@/components/ui/icons'
+import { Readings } from '@/features/health/components'
 import { Notice } from '@/features/recovery/shared'
 import { emptyTrash, filesText } from '@/features/trash/emptyTrash'
 import { keepText, type TrashServer } from '@/models/trash'
@@ -21,9 +21,12 @@ const columns: Column<VaultTrash>[] = [
     key: 'name',
     header: 'Vault',
     cell: v => (
-      <Link href={`/vaults/${v.vault_id}`} className="text-fg hover:text-accent-text font-medium">
-        {v.name}
-      </Link>
+      <>
+        <Link href={`/vaults/${v.vault_id}`} className="text-fg hover:text-accent-text font-medium">
+          {v.name}
+        </Link>
+        {v.bucket_bytes ? <span className="block text-xs text-fg-subtle sm:hidden">and {formatBytes(v.bucket_bytes)} in its bucket</span> : null}
+      </>
     ),
     sortValue: v => v.name,
   },
@@ -34,6 +37,7 @@ const columns: Column<VaultTrash>[] = [
     header: 'In buckets',
     cell: v => <span className="tabular">{v.bucket_bytes ? formatBytes(v.bucket_bytes) : <span className="text-fg-faint">—</span>}</span>,
     sortValue: v => v.bucket_bytes,
+    hideBelow: 'sm',
     ...right,
   },
   {
@@ -71,24 +75,16 @@ export default function ServerTrash() {
                 {s.disk.low ? ` The oldest files leave the trash early until ${formatBytes(s.disk.low_below_bytes)} are free again.` : null}
               </Notice>
             : null}
-            <StatGrid className="xl:grid-cols-5">
-              <StatTile
-                label="Used without trash"
-                value={s.disk ? formatBytes(Math.max(0, s.disk.used_bytes - s.here_bytes)) : null}
-                hint={s.disk ? `of ${formatBytes(s.disk.size_bytes)}` : undefined}
-              />
-              <StatTile
-                label="Trash here"
-                value={formatBytes(s.here_bytes - (s.undecided_bytes ?? 0))}
-                hint={s.limit_bytes ? `of at most ${formatBytes(s.limit_bytes)}` : 'no size limit'}
-              />
-              {s.undecided_bytes ?
-                <StatTile label="Waits for a decision" value={formatBytes(s.undecided_bytes)} hint="freed when the room is needed" />
-              : null}
-              <StatTile label="Disk free" value={s.disk ? formatBytes(s.disk.free_bytes) : null} />
-              <StatTile label="Trash in buckets" value={formatBytes(s.bucket_bytes)} hint={s.bucket_bytes ? 'your provider bills it' : undefined} />
-              <StatTile label="Files in the trash" value={formatInt(s.files)} hint={`kept for ${keepText(s.keep_seconds)}`} />
-            </StatGrid>
+            <Readings
+              items={[
+                { label: 'Used without the trash', value: s.disk ? formatBytes(Math.max(0, s.disk.used_bytes - s.here_bytes)) : null, note: s.disk ? `now, of ${formatBytes(s.disk.size_bytes)}` : null },
+                { label: 'Trash on this server', value: formatBytes(s.here_bytes - (s.undecided_bytes ?? 0)), note: s.limit_bytes ? `now, of at most ${formatBytes(s.limit_bytes)}` : 'now, no size limit' },
+                ...(s.undecided_bytes ? [{ label: 'Waits for a decision', value: formatBytes(s.undecided_bytes), note: 'freed when the room is needed' }] : []),
+                { label: 'Trash in buckets', value: formatBytes(s.bucket_bytes), note: s.bucket_bytes ? 'now, your provider bills it' : 'now' },
+                { label: 'Files in the trash', value: formatInt(s.files), note: `each kept for ${keepText(s.keep_seconds)}` },
+                { label: 'Free on the disk', value: s.disk ? formatBytes(s.disk.free_bytes) : null, note: 'now' },
+              ]}
+            />
             <DataTable rows={s.vaults} columns={columns} rowKey={v => String(v.vault_id)} empty="The trash of every vault is empty." />
             <div className="flex flex-wrap items-center gap-3">
               {own.length > 1 ?

@@ -322,7 +322,7 @@ const Walk = ({ guide, onSaved }: { guide: Guide; onSaved: (guide: Guide) => voi
       <aside className="glass flex shrink-0 flex-col gap-5 border-y-0 border-l-0 p-5 md:sticky md:top-0 md:h-dvh md:w-[272px] md:overflow-y-auto">
         <div className="flex items-center gap-2.5">
           <NextImage src={Logo} alt="" width={30} height={30} priority className="size-[30px]" />
-          <span className="text-[15px] font-semibold tracking-tight text-fg">Vaulthalla</span>
+          <span className="wordmark text-base text-fg">Vaulthalla</span>
           <span className="ml-auto text-[13px] text-fg-subtle tabular md:hidden">{guide.answered} of {guide.total} answered</span>
         </div>
         <div className="hidden md:block">

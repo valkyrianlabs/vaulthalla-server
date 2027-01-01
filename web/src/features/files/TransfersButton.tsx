@@ -7,7 +7,7 @@ import { cn } from '@/util/cn'
 import { formatBytes } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { Meter } from '@/components/ui/Stat'
-import { CircleCheckIcon, CircleExclamationIcon, DownloadIcon, UploadIcon, XmarkIcon, ArrowsUpDownLeftRightIcon } from '@/components/ui/icons'
+import { CircleCheckIcon, CircleXmarkIcon, DownloadIcon, UploadIcon, XmarkIcon, ArrowsUpDownLeftRightIcon } from '@/components/ui/icons'
 import { cancelTask, isActive, useTransfers, type TransferTask } from '@/features/files/transfers'
 
 const ReplaceDialog = dynamic(() => import('@/features/files/upload/ReplaceDialog'), { ssr: false })
@@ -23,7 +23,7 @@ const TaskRow = ({ task }: { task: TransferTask }) => {
   const ratio = task.bytesTotal ? task.bytesDone / task.bytesTotal : null
   const speed = rate(task)
   const eta = speed > 0 && task.bytesTotal ? (task.bytesTotal - task.bytesDone) / speed : null
-  const Icon = task.status === 'failed' ? CircleExclamationIcon : task.status === 'done' ? CircleCheckIcon : task.kind === 'upload' ? UploadIcon : DownloadIcon
+  const Icon = task.status === 'failed' ? CircleXmarkIcon : task.status === 'done' ? CircleCheckIcon : task.kind === 'upload' ? UploadIcon : DownloadIcon
   return (
     <li className="px-3.5 py-3">
       <div className="flex items-start gap-2.5">
@@ -109,7 +109,7 @@ export const TransfersButton = () => {
       trigger={
         <button
           type="button"
-          aria-label={active.length ? `${active.length} transfers in progress` : 'Transfers'}
+          aria-label={`${active.length ? `${active.length} transfers in progress` : 'Transfers'}${failed ? ', some failed' : ''}`}
           className="relative grid size-9 place-items-center rounded-control text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg">
           {active.length ? (
             <svg viewBox="0 0 36 36" className="absolute inset-0.5 size-8 -rotate-90" aria-hidden>
@@ -128,7 +128,7 @@ export const TransfersButton = () => {
             </svg>
           ) : null}
           <ArrowsUpDownLeftRightIcon className="size-4 rotate-45" aria-hidden />
-          {failed ? <span className="absolute top-1.5 right-1.5 size-2 rounded-full bg-danger" aria-hidden /> : null}
+          {failed ? <CircleXmarkIcon className="absolute top-0.5 right-0.5 size-3.5 rounded-full bg-bg text-danger" aria-hidden /> : null}
         </button>
       }>
 

@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import Link from 'next/link'
 import NextImage from 'next/image'
 import { usePathname } from 'next/navigation'
@@ -46,11 +46,10 @@ const NavLink = ({ item, collapsed, onNavigate }: { item: NavItem; collapsed: bo
       onClick={onNavigate}
       aria-current={active ? 'page' : undefined}
       className={cn(
-        'group relative flex h-9 w-full items-center gap-3 rounded-control px-2.5 text-sm text-fg-muted transition-colors hover:bg-surface-2 hover:text-fg',
-        active && 'bg-accent-soft text-fg shadow-[inset_0_0_0_1px_var(--accent-line)]',
+        'group relative flex h-9 w-full items-center gap-3 rounded-control px-2.5 text-sm text-fg-muted transition-colors hover:text-fg',
+        active ? 'text-fg' : 'hover:bg-surface-2',
         collapsed && 'justify-center px-0',
       )}>
-      {active ? <span aria-hidden className="absolute top-2 bottom-2 -left-2 w-[3px] rounded-full bg-accent shadow-[0_0_10px_var(--accent-glow)]" /> : null}
       <item.icon aria-hidden className={cn('size-[18px] shrink-0 text-fg-subtle transition-colors group-hover:text-fg-muted', active && 'text-accent-text group-hover:text-accent-text')} />
       {collapsed ? <span className="sr-only">{item.label}</span> : <span className="truncate">{item.label}</span>}
       {item.sign ? <span className="sr-only">, {item.sign.text}</span> : null}
@@ -85,8 +84,47 @@ const NavLink = ({ item, collapsed, onNavigate }: { item: NavItem; collapsed: bo
   )
 }
 
+// The one mark of the current page. It slides when the page changes, and only then: entries that come and go or the rail
+// folding move it at once with the entry it belongs to. Measured by offsets, which an entry animation's scale leaves alone.
+const ActiveMarker = () => {
+  const ref = useRef<HTMLSpanElement>(null)
+  const shownAt = useRef<string | null>(null)
+  usePathname() // renders this when the page changes
+  // After every render on purpose: whatever moved an entry rendered the list.
+  useLayoutEffect(() => {
+    const marker = ref.current
+    const nav = marker?.parentElement
+    if (!marker || !nav) return
+    const link = nav.querySelector<HTMLElement>('[aria-current="page"]')
+    marker.hidden = !link
+    if (!link) {
+      shownAt.current = null
+      return
+    }
+    let top = 0
+    for (let el: HTMLElement | null = link; el && el !== nav; el = el.offsetParent as HTMLElement | null) top += el.offsetTop
+    const href = link.getAttribute('href')
+    const transform = `translateY(${top}px)`
+    if (marker.style.transform !== transform) {
+      marker.style.transitionProperty = shownAt.current !== null && shownAt.current !== href ? 'transform' : 'none'
+      marker.style.transform = transform
+    }
+    shownAt.current = href
+  })
+  return (
+    <span
+      ref={ref}
+      hidden
+      aria-hidden
+      data-testid="nav-marker"
+      className="pointer-events-none absolute inset-x-0 top-0 h-9 rounded-control bg-selection duration-base ease-snap before:absolute before:top-2 before:bottom-2 before:-left-2 before:w-[3px] before:rounded-full before:bg-accent before:shadow-[0_0_10px_var(--accent-glow)]"
+    />
+  )
+}
+
 export const NavSections = ({ sections, collapsed, onNavigate }: { sections: NavSection[]; collapsed: boolean; onNavigate?: () => void }) => (
-  <nav aria-label="Main" className="flex flex-col gap-5">
+  <nav aria-label="Main" className="relative flex flex-col gap-5">
+    <ActiveMarker />
     {sections.map((section, index) => (
       <div key={section.label ?? index} className="flex flex-col gap-0.5">
         {section.label ? (
@@ -107,7 +145,7 @@ export const NavSections = ({ sections, collapsed, onNavigate }: { sections: Nav
 export const Brand = ({ collapsed }: { collapsed: boolean }) => (
   <Link href="/files" className={cn('flex items-center gap-2.5 rounded-control px-1.5 py-1', collapsed && 'justify-center px-0')}>
     <NextImage src={Logo} alt="" width={30} height={30} priority className="size-[30px] drop-shadow-[0_0_10px_rgb(34_211_238/0.25)]" />
-    {collapsed ? <span className="sr-only">Vaulthalla</span> : <span className="text-[15px] font-semibold tracking-tight text-fg">Vaulthalla</span>}
+    {collapsed ? <span className="sr-only">Vaulthalla</span> : <span className="wordmark text-base text-fg">Vaulthalla</span>}
   </Link>
 )
 
@@ -118,7 +156,7 @@ const Rail = () => {
   return (
     <aside
       className={cn(
-        'glass sticky top-0 hidden h-dvh shrink-0 flex-col border-y-0 border-l-0 transition-[width] duration-200 md:flex',
+        'sticky top-0 hidden h-dvh shrink-0 flex-col border-r border-line bg-rail transition-[width] duration-base md:flex',
         collapsed ? 'w-[68px]' : 'w-60',
       )}>
       <div className={cn('flex h-14 items-center px-3', collapsed && 'justify-center px-0')}>

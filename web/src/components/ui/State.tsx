@@ -4,6 +4,7 @@ import React from 'react'
 import { cn } from '@/util/cn'
 import { Button } from '@/components/ui/Button'
 import { Spinner } from '@/components/ui/Spinner'
+import { CircleXmarkIcon } from '@/components/ui/icons'
 import { errorMessage, isWsError } from '@/lib/ws/errors'
 
 export const EmptyState = ({
@@ -91,7 +92,8 @@ export const Skeleton = ({ className }: { className?: string }) => <div classNam
 
 export const InlineError = ({ error, className }: { error: unknown; className?: string }) =>
   error ? (
-    <p role="alert" className={cn('rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger [&_svg]:text-inherit', className)}>
-      {errorMessage(error)}
+    <p role="alert" className={cn('flex items-start gap-2 rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger', className)}>
+      <CircleXmarkIcon className="mt-0.5 size-4 shrink-0" aria-hidden />
+      <span className="min-w-0 break-words">{errorMessage(error)}</span>
     </p>
   ) : null

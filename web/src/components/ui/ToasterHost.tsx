@@ -9,7 +9,7 @@ export const Toaster = () => (
     gap={8}
     toastOptions={{
       classNames: {
-        toast: 'glass-strong !rounded-card !border-line-strong !bg-[rgb(10_15_22/0.92)] !text-fg !shadow-[var(--shadow-pop)]',
+        toast: 'glass-strong !rounded-card !border-line-strong !bg-overlay !text-fg !shadow-[var(--shadow-pop)]',
         description: '!text-fg-subtle',
         actionButton: '!bg-accent !text-accent-ink',
         error: '!border-danger-line',
