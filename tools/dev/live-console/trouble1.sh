@@ -20,9 +20,7 @@ for _ in 1 2 3 4; do
     sleep 4
 done
 
-for i in 1 2 3; do refused vh fs mv "$photos" "/2026/IMG $i.bin" "/2026/IMG $((i + 10)).bin"; done
-refused vh fs cp "$photos" "/2026/IMG 5.bin" "/2026/IMG 6.bin"
-refused vh fs rename "$photos" "/2026/IMG 7.bin" "IMG 8.bin"
+for i in 1 2 3 4 5; do refused vh fs mv "$photos" "/2026/IMG $i.bin" "/2026/IMG $((i + 10)).bin"; done
 
 for id in "$archive" "$broken" "$budgeted"; do vh vault sync runs "$id"; done
 # These exit with the state of the server, which is the point here.

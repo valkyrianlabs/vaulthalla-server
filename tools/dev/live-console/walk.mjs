@@ -1,11 +1,12 @@
 #!/usr/bin/env node
-// Signs in to the console of a live instance and takes a picture of each page at 1280 and 390 pixels, printing what the
-// browser complains about.
+// Signs in to the console of a live instance and takes a picture of each whole page, with its text beside it, printing how
+// long it took to settle and what the browser complains about.
 //
-//   node walk.mjs <tree> <scratch> [path ...]      BASE: the console (default http://localhost:3391)
+//   node walk.mjs <tree> <scratch> [path ...]
+//     BASE: the console (default http://localhost:3391)      SIZES: windows, "1280x900,390x844" by default
+//     SHOTS: where the pictures go (default <scratch>/shots)
 //
-// The account comes from <scratch>/cred.env (README.md). The session is kept in <scratch>/state.json, the pictures in
-// <scratch>/shots.
+// The account comes from <scratch>/cred.env (README.md). The session is kept in <scratch>/state.json.
 import { createHmac } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -17,7 +18,12 @@ if (!tree || !scratch) {
   process.exit(64)
 }
 const BASE = process.env.BASE ?? 'http://localhost:3391'
-const OUT = path.join(scratch, 'shots')
+const OUT = process.env.SHOTS ?? path.join(scratch, 'shots')
+const SIZES = (process.env.SIZES ?? '1280x900,390x844').split(',').map(size => size.split('x').map(Number))
+if (SIZES.some(size => size.length !== 2 || size.some(n => !(n > 0)))) {
+  console.error('walk.mjs: SIZES is a list such as 1440x900,1024x768')
+  process.exit(64)
+}
 const STATE = path.join(scratch, 'state.json')
 const PATHS = ['/health', '/health/runtime', '/health/filesystem', '/health/storage', '/health/database', '/health/activity', '/health?trend=operations_failed&range=1h', '/sync', '/vaults']
 const paths = asked.length ? asked : PATHS
@@ -86,18 +92,25 @@ const login = async page => {
 
 const browser = await chromium.launch()
 try {
-  for (const [width, height] of [[1280, 900], [390, 844]]) {
+  for (const [width, height] of SIZES) {
     const context = await browser.newContext({ baseURL: BASE, viewport: { width, height }, deviceScaleFactor: width < 500 ? 2 : 1, storageState: fs.existsSync(STATE) ? STATE : undefined })
     const page = await context.newPage()
     page.on('console', message => message.type() === 'error' && console.log('CONSOLE', message.text().slice(0, 300)))
     page.on('pageerror', error => console.log('PAGEERROR', String(error).slice(0, 400)))
     await login(page)
     for (const at of paths) {
+      const began = Date.now()
       await page.goto(at)
-      await page.waitForTimeout(2_500)
-      const file = path.join(OUT, `${at.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'home'}-${width}.png`)
-      await page.screenshot({ path: file })
-      console.log(at, file)
+      // Settled: nothing stands in for what still loads. A page that never gets there is worth a picture, too.
+      const settled = await page
+        .waitForFunction(() => document.querySelector('main') && !document.querySelector('main .skeleton, main [aria-busy=true]'), null, { timeout: 15_000 })
+        .then(() => `${Date.now() - began} ms`, () => 'still loading after 15 s')
+      await page.waitForTimeout(1_500)
+      const file = path.join(OUT, `${at.replace(/[^a-z0-9]+/gi, '-').replace(/^-|-$/g, '') || 'home'}-${width}`)
+      await page.screenshot({ path: `${file}.png`, fullPage: true })
+      // A dialog lies outside of main.
+      fs.writeFileSync(`${file}.txt`, (await page.locator('main, [role=dialog]').allInnerTexts()).join('\n\n'))
+      console.log(at, `${file}.png`, settled)
     }
     // The refresh cookie may have been replaced on the way.
     fs.writeFileSync(STATE, JSON.stringify(await context.storageState()), { mode: 0o600 })
