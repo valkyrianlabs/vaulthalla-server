@@ -11,6 +11,7 @@
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -206,6 +207,29 @@ TEST(FuseStatsTest, UnlinkEnoentRemainsAlertable) {
     EXPECT_EQ(unlink->errors, 1u);
     EXPECT_EQ(unlink->expectedErrors, 0u);
     EXPECT_EQ(unlink->alertableErrors, 1u);
+}
+
+// What a program asks to find out, or to be refused: rmdir of a full folder, mkdir -p of one that is there, mv between vaults.
+TEST(FuseStatsTest, OrdinaryAnswersAreNoFilesystemErrors) {
+    using Op = FuseOperation;
+    FuseStats stats;
+    const std::vector<std::pair<Op, int>> ordinary{
+        {Op::RmDir, ENOTEMPTY}, {Op::RmDir, ENOTDIR}, {Op::Rename, ENOTEMPTY}, {Op::Rename, EEXIST}, {Op::Rename, EXDEV},
+        {Op::MkDir, EEXIST}, {Op::Create, EEXIST}, {Op::Symlink, EEXIST}, {Op::Unlink, EISDIR}, {Op::Open, EISDIR},
+        {Op::Open, ELOOP}, {Op::SetAttr, EISDIR}, {Op::SetAttr, EOPNOTSUPP}, {Op::SetAttr, EPERM}, {Op::ReadLink, EINVAL},
+        {Op::Open, ENODATA}, {Op::Read, ENODATA}, {Op::Write, EROFS}, {Op::MkDir, EROFS}};
+    for (const auto& [op, err] : ordinary) {
+        const auto before = stats.snapshot().alertableErrors;
+        stats.record_error(op, err, 10);
+        EXPECT_EQ(stats.snapshot().alertableErrors, before) << to_string(op) << " " << err;
+    }
+    EXPECT_EQ(stats.snapshot().totalErrors, ordinary.size()) << "counted all the same";
+
+    const auto before = stats.snapshot().alertableErrors;
+    const std::vector<std::pair<Op, int>> trouble{{Op::RmDir, EIO}, {Op::Read, ENOTEMPTY}, {Op::Write, ENOSPC}, {Op::Open, EIO},
+                                                  {Op::GetAttr, ENOENT}, {Op::Flush, EIO}, {Op::MkDir, ENOENT}, {Op::Read, EEXIST}};
+    for (const auto& [op, err] : trouble) stats.record_error(op, err, 10);
+    EXPECT_EQ(stats.snapshot().alertableErrors - before, trouble.size());
 }
 
 TEST(FuseStatsTest, DashboardIgnoresExpectedLookupMissesForFuseSeverity) {

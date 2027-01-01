@@ -95,6 +95,31 @@ TEST_F(SyncWriteScheduling, ContinuousUnbatchedWritesReachTheMaximumDelay) {
     EXPECT_EQ(take(), task);
 }
 
+// A person's request is `manual`, a bucket's notification `webhook`, and what the server starts by itself `schedule`.
+TEST_F(SyncWriteScheduling, ARunIsRecordedWithWhatStartedIt) {
+    using Trigger = model::Event::Trigger;
+    const auto task = addVault(1);
+    const auto started = [&]() -> std::string {
+        EXPECT_EQ(take(), task);
+        auto trigger = static_cast<uint8_t>(Trigger::SCHEDULE);
+        (void)task->consumePendingRunNow(trigger);
+        controller.requeue(task);
+        return std::string(model::Event::toString(static_cast<Trigger>(trigger)));
+    };
+    (void)controller.runNow(1);
+    EXPECT_EQ(started(), "manual");
+    (void)controller.runNow(1, static_cast<uint8_t>(Trigger::WEBHOOK));
+    EXPECT_EQ(started(), "webhook");
+    controller.requestSync(1);
+    now += Controller::kWriteQuiet;
+    EXPECT_EQ(started(), "schedule") << "files were written here: nobody asked, and no bucket told";
+    (void)controller.runNow(1);
+    (void)controller.runNow(1, static_cast<uint8_t>(Trigger::WEBHOOK));
+    EXPECT_EQ(started(), "manual") << "somebody waits for this one";
+    now += 2h;
+    EXPECT_EQ(started(), "schedule");
+}
+
 TEST_F(SyncWriteScheduling, ADispatchedPassKeepsOnlyOneWriteFollowUp) {
     const auto task = addVault(1);
     ASSERT_EQ(controller.runNow(1), Controller::RunNowResult::Started);

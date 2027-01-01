@@ -534,6 +534,8 @@ TEST_F(RecoveryRequirement, ByosWithoutRecipientOrCurrentExportIsReportedMissing
     EXPECT_TRUE(s.recovery.required);
     EXPECT_EQ(s.recovery.state, "recovery_material_missing");
     ASSERT_TRUE(s.recovery.detail);
+    EXPECT_NE(s.recovery.detail->find("its keys were never exported"), std::string::npos) << *s.recovery.detail;
+    EXPECT_EQ(s.recovery.detail->find("last key export"), std::string::npos) << "there was none: " << *s.recovery.detail;
     EXPECT_EQ(keys::toJson(s).at("recovery").at("state"), "recovery_material_missing");
 
     const auto health = stats::model::SystemHealth::snapshot();
@@ -558,6 +560,7 @@ TEST_F(RecoveryRequirement, ACurrentExportCoversTheVaultUntilARotation) {
     rotate(engine);
     s = statusOf(engine->vault->id);
     EXPECT_EQ(s.recovery.state, "recovery_material_missing") << "a rotation makes the export stale";
+    EXPECT_NE(s.recovery.detail.value_or("").find("the last key export is not of the current key version"), std::string::npos);
     EXPECT_FALSE(s.recovery.export_current);
 }
 

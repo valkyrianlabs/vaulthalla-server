@@ -232,6 +232,39 @@ TEST(HealthEvidence, OperationsSayWhatFailedWithoutThePath) {
     EXPECT_EQ(finding(card, "system.operations.stalled").why.evidence.size(), 2u) << "how many, and the oldest";
 }
 
+// The reason of a failure, in words that name no file. What is stored quotes paths.
+TEST(HealthEvidence, AFailedOperationSaysWhyWithoutAPath) {
+    sm::OperationStats stats;
+    stats.checkedAt = kNow;
+    const auto failed = [](const std::string& id, const std::string& error) {
+        return sm::RecentOperationError{.source = "operation", .id = id, .operation = "copy", .status = "error", .target = "file",
+                                        .path = "/private/taxes.pdf", .error = error, .occurredAt = kNow - 60};
+    };
+    stats.recentFailures = {failed("1", "[Filesystem] Cannot copy to path, it already exists: /private/taxes.pdf"),
+                            failed("2", "Permission denied: User cannot create /private/taxes.pdf in the vault"),
+                            failed("3", "source does not exist: /private/taxes.pdf"),
+                            failed("4", "filesystem error: cannot copy: No space left on device [/private/taxes.pdf]"),
+                            failed("5", "strange things happened to /private/taxes.pdf"),
+                            failed("6", "strange things happened to taxes.pdf"), failed("7", "strange things happened")};
+    stats.failedOperations24h = stats.recentFailures.size();
+    auto card = cardOf("system.operations");
+    sm::addOperationFindings(card, stats);
+    const auto& issue = finding(card, "system.operations.failed_recent");
+    EXPECT_EQ(issue.message, "7 operations or uploads failed in the last 24 hours.");
+    EXPECT_EQ(nlohmann::json(issue.why.subjects).dump().find("taxes"), std::string::npos);
+    std::vector<std::string> said;
+    for (const auto& s : issue.why.subjects) said.push_back(s.detail.value_or("-"));
+    const std::string unnamed = "its error names a file; the operation queue shows it";
+    EXPECT_EQ(said, (std::vector<std::string>{"the target exists already", "permission denied", "the source or the target folder is gone",
+                                              "no space left", unnamed, unnamed, "strange things happened"}));
+
+    stats.recentFailures.resize(1);
+    stats.failedOperations24h = 1;
+    card = cardOf("system.operations");
+    sm::addOperationFindings(card, stats);
+    EXPECT_EQ(finding(card, "system.operations.failed_recent").message, "1 operation or upload failed in the last 24 hours.");
+}
+
 sm::SystemHealth healthySystem() {
     sm::SystemHealth h;
     h.runtime.allRunning = true;

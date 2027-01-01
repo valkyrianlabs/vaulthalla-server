@@ -4,6 +4,7 @@
 
 #include "../helpers/db_suite.hpp"
 #include "../helpers/identities.hpp"
+#include "../helpers/parity.hpp"
 #include "Mcp.hpp"
 #include "audit/Trail.hpp"
 #include "db/Transactions.hpp"
@@ -11,10 +12,13 @@
 #include "db/query/health/FindingState.hpp"
 #include "health/Catalog.hpp"
 #include "health/Findings.hpp"
+#include "health/History.hpp"
 #include "rbac/identities/User.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Error.hpp"
 #include "ops/Health.hpp"
+#include "protocols/shell/Router.hpp"
+#include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/HealthNotifier.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -465,6 +469,34 @@ TEST_F(HealthFindingsDb, TheWsCommandsAnswerTheWholeStateAndTheDashboardCarriesI
     EXPECT_THROW(Health::findingSilence(json{{"for_seconds", 600}}, admin), ops::Invalid);
     EXPECT_THROW(Health::findingSilence(json{{"class", 3}}, admin), ops::Invalid);
     EXPECT_THROW(Health::findingAcknowledge(json{{"class", "system.db.disconnected"}}, sessionFor(viewer)), ops::Denied);
+}
+
+TEST_F(HealthFindingsDb, TheCommandLineReadsLikeASentence) {
+    const auto router = test::parity::shellRouter();
+    protocols::shell::commands::registerHealthCommands(router);
+    auto& warning = active.front();
+    warning.why.subjects = {{.kind = "operation", .id = "operation", .name = "copy", .detail = "the target exists already", .recordId = "812"},
+                            {.kind = "operation", .id = "share_upload", .name = "upload", .detail = "it broke off"},
+                            {.kind = "vault", .id = "6", .name = "photos", .detail = "AccessDenied"},
+                            {.kind = "pool", .id = "fuse", .detail = "9 jobs waiting"}};
+    const auto said = test::parity::cli(*router, "health", superUser).second;
+    EXPECT_NE(said.find("    copy 812: the target exists already\n"), std::string::npos) << said;
+    EXPECT_NE(said.find("    upload: it broke off\n"), std::string::npos) << said;
+    EXPECT_NE(said.find("    vault \"photos\" (6): AccessDenied\n"), std::string::npos) << said;
+    EXPECT_NE(said.find("    pool fuse: 9 jobs waiting\n"), std::string::npos) << said;
+    EXPECT_NE(said.find("\n1 error and 1 warning still ask for a person.\n"), std::string::npos) << said;
+
+    // Began, ended and began again.
+    db::Transactions::exec("test history", [](pqxx::work& txn) { txn.exec("DELETE FROM health_finding_event"); });
+    std::string again;
+    for (int i = 0; i < 2; ++i) {
+        health::history::resetForTesting();
+        active.resize(1);
+        (void)ops::health::list(superUser);
+        active.push_back(raised("system.db.disconnected", "error"));
+        again = test::parity::cli(*router, "health", superUser).second;
+    }
+    EXPECT_NE(again.find(", the second time in 7 days\n"), std::string::npos) << again;
 }
 
 TEST_F(HealthFindingsDb, EachChangeIsInTheAuditTrailWithoutTheNote) {

@@ -243,6 +243,41 @@ TEST_F(HealthDrilldownDb, TheFindingNamesFailuresOnlyNewestFirst) {
     EXPECT_EQ(named, newestFirst);
 }
 
+// "1 upload stalled" helps nobody: which one, since when, and how far it came.
+TEST_F(HealthDrilldownDb, TheStalledFindingSaysWhichUploadItIs) {
+    const auto upload = db::Transactions::exec("test stalled upload", [&](pqxx::work& txn) {
+        const auto link = txn.exec("INSERT INTO share_link (token_lookup_id, token_hash, created_by, vault_id, root_entry_id, root_path, "
+                                   "  target_type, link_type, access_mode, allowed_ops) SELECT gen_random_uuid(), '\\x00', $1, $2, MIN(id), '/', "
+                                   "  'directory', 'upload', 'public', 2 FROM fs_entry WHERE vault_id = $2 RETURNING id",
+                                   pqxx::params{superUser->id, vaultId}).one_field_ref().as<std::string>();
+        const auto session = txn.exec("INSERT INTO share_session (share_id, session_token_lookup_id, session_token_hash, expires_at) "
+                                      "VALUES ($1, gen_random_uuid(), '\\x00', CURRENT_TIMESTAMP + INTERVAL '1 day') RETURNING id",
+                                      link).one_field_ref().as<std::string>();
+        return txn.exec("INSERT INTO share_upload (share_id, share_session_id, target_parent_entry_id, target_path, original_filename, "
+                        "  resolved_filename, expected_size_bytes, received_size_bytes, status, started_at) SELECT $1, $2, MIN(id), "
+                        "  '/private/taxes.pdf', 'taxes.pdf', 'taxes.pdf', 4000, 1000, 'receiving', CURRENT_TIMESTAMP - INTERVAL '20 minutes' "
+                        "FROM fs_entry WHERE vault_id = $3 RETURNING id",
+                        pqxx::params{link, session, vaultId}).one_field_ref().as<std::string>();
+    });
+    const auto stats = db::query::stats::OperationStats::snapshot();
+    ASSERT_EQ(stats->stalledShareUploads, 1u);
+    stats::model::DashboardCardSummary card;
+    stats::model::addOperationFindings(card, *stats);
+    ASSERT_EQ(card.errors.size(), 1u);
+    EXPECT_EQ(card.errors.front().message, "1 operation or upload has not moved for more than 15m.");
+    ASSERT_EQ(card.errors.front().why.subjects.size(), 1u);
+    const auto& subject = card.errors.front().why.subjects.front();
+    EXPECT_EQ(subject.id, "share_upload");
+    EXPECT_EQ(subject.recordId, upload);
+    EXPECT_EQ(subject.name, "upload");
+    EXPECT_EQ(subject.reason, "stalled");
+    EXPECT_EQ(subject.detail, "in vault \"hd_one\", 1 kB of 4 kB arrived");
+    ASSERT_TRUE(subject.at);
+    EXPECT_NEAR(static_cast<double>(*subject.at), static_cast<double>(std::time(nullptr)) - 1200, 5);
+    EXPECT_EQ(json(card.errors.front().why.subjects).dump().find("taxes"), std::string::npos);
+    exec("DELETE FROM share_link");
+}
+
 // Every failure is in exactly one sample, whatever the distance of the samples, and a point has the sum of its time.
 TEST_F(HealthDrilldownDb, FailedOperationsAreCountedOnce) {
     const auto hour = static_cast<std::uint64_t>(std::time(nullptr)) / 3600 * 3600;
@@ -304,6 +339,29 @@ TEST_F(HealthDrilldownDb, ATrendPointHasItsLowestAverageAndHighest) {
             EXPECT_DOUBLE_EQ(found.front().min.value_or(-1), 1.0);
             EXPECT_DOUBLE_EQ(found.front().avg.value_or(-1), 5.0);
             EXPECT_DOUBLE_EQ(found.front().max.value_or(-1), 10.0);
+        }
+    }
+}
+
+// The step that is under way ends later than now; its point doesn't.
+TEST_F(HealthDrilldownDb, NoTrendPointIsInTheFuture) {
+    const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+    for (const std::optional<std::uint32_t> vault : {std::optional<std::uint32_t>{}, std::optional(vaultId)}) {
+        // As the rollups of 5 minutes and of an hour are while they run.
+        db::Transactions::exec("test rollups", [&](pqxx::work& txn) {
+            for (const long long step : {300, 3600})
+                for (const long long end : {static_cast<long long>(now) - 4000, static_cast<long long>(now) + step / 2})
+                    txn.exec("INSERT INTO stats_metric_rollup (scope, vault_id, metric_key, series_key, series_label, unit, snapshot_type, "
+                             "resolution_seconds, window_start, window_end, value_last, source_sample_count) VALUES ($1, $2, 'hd_now', '', 'Now', 'count', "
+                             "'system.test', $3, to_timestamp($4::bigint), to_timestamp($5::bigint), 1, 1)",
+                             pqxx::params{vault ? "vault" : "system", vault, step, end - step, end});
+        });
+        for (const std::uint32_t hours : {24u, 720u}) {
+            const auto found = points("hd_now", vault, hours);
+            ASSERT_EQ(found.size(), 2u);
+            EXPECT_EQ(found.front().createdAt, now - 4000) << "a finished step keeps its end";
+            EXPECT_GE(found.back().createdAt, now);
+            EXPECT_LE(found.back().createdAt, static_cast<std::uint64_t>(std::time(nullptr)));
         }
     }
 }
