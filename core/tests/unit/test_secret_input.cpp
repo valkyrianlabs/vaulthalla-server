@@ -61,6 +61,23 @@ TEST(SecretInput, ItIsAskedForWhereverItCanBeGiven) {
     EXPECT_EQ(nothing.result->stderr_text, "standard input had no line with the key; nothing was changed");
 }
 
+TEST(SecretInput, AsAnArgumentItIsRefusedAndNotRepeated) {
+    const auto refusal = [](std::vector<shell::FlagKV> options) -> std::string {
+        try {
+            secret_input::refuseValue({.name = "thing", .options = std::move(options)}, "secret", "the key", "thing set --secret");
+        } catch (const ops::Invalid& e) {
+            return e.what();
+        }
+        return "";
+    };
+    EXPECT_EQ(refusal({}), "");
+    EXPECT_EQ(refusal({{"secret", std::nullopt}, {"access", "AKIA"}}), "");
+    const std::string says = "--secret takes no value, since the shell history and the process list would show it: type the key when it is "
+                             "asked for, or give it on standard input: vh thing set --secret < file";
+    EXPECT_EQ(refusal({{"secret", "hunter2"}}), says);
+    EXPECT_EQ(refusal({{"secret", ""}}), says) << "--secret=";
+}
+
 TEST(SecretInput, WhereItCantBeGivenTheCommandSaysHow) {
     EXPECT_EQ(store({.name = "thing"}).stderr_text, "type the key in a terminal, or give it on standard input: vh thing set < file");
     const auto agent = run([](const auto& call) { const shell::AgentCallScope scope; return store(call); }, {.name = "thing"}, {"hunter2"});

@@ -4,7 +4,6 @@ import {
   QueryClient,
   useMutation,
   useQuery,
-  useQueryClient,
   type QueryKey,
   type UseQueryOptions,
 } from '@tanstack/react-query'
@@ -51,9 +50,11 @@ export function useWs<C extends Command, T = Response<C>>(command: C, payload: P
 export const fetchWs = <C extends Command>(command: C, payload: Payload<C>) =>
   queryClient.fetchQuery({ queryKey: wsKey(command, payload), queryFn: ({ signal }) => api.send(command, payload, { signal }) })
 
-// Drop every cached read of these commands (any payload) so mounted views refetch.
+// Drop every cached read of these commands (any payload) so mounted views refetch. What changes the vaults changes both lists.
 export const invalidate = (...commands: Command[]) =>
-  Promise.all(commands.map(command => queryClient.invalidateQueries({ queryKey: [command] })))
+  Promise.all(
+    commands.flatMap(c => (c === 'storage.vault.list' ? [c, 'storage.vault.accessible.list'] : [c])).map(c => queryClient.invalidateQueries({ queryKey: [c] })),
+  )
 
 interface WsMutationOptions<C extends Command, V> {
   // Builds the ws payload from the mutation input; defaults to passing the input through.
@@ -63,12 +64,11 @@ interface WsMutationOptions<C extends Command, V> {
 }
 
 export function useWsMutation<C extends Command, V = Payload<C>>(command: C, options: WsMutationOptions<C, V> = {}) {
-  const client = useQueryClient()
   return useMutation<Response<C>, Error, V>({
     mutationKey: [command],
     mutationFn: input => api.send(command, options.toPayload ? options.toPayload(input) : (input as unknown as Payload<C>)),
     onSuccess: async (data, input) => {
-      await Promise.all((options.invalidates ?? []).map(c => client.invalidateQueries({ queryKey: [c] })))
+      await invalidate(...(options.invalidates ?? []))
       await options.onSuccess?.(data, input)
     },
   })

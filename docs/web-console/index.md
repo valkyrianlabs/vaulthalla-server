@@ -68,6 +68,12 @@ Related pages: [File Previews](/web-console/previews), [File Recovery](/web-cons
 
 ## Vault Management
 
+A vault whose last three syncs all failed, or all stopped before the end, says so beside its storage status ("Sync failing", "Sync stops
+early") in the list and on its own page, to everybody who may see the vault. Why is shown to those who may read the vault's sync runs or Health.
+
+The Vaults page lists the vaults your admin role lets you view. Files, Shares and Gifts have every vault you can reach, including one where you
+only hold a vault role.
+
 The Vaults page supports local and S3/R2 vault creation. For S3/R2 vaults, the form includes:
 
 - API key.

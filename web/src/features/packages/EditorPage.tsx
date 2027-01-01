@@ -2,21 +2,22 @@
 
 import React, { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
-import { useWs } from '@/lib/query'
+import type { UseQueryResult } from '@tanstack/react-query'
 import { VaultIcon } from '@/components/ui/icons'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { PackageEditor } from '@/features/packages/PackageEditor'
 import { usePackage } from '@/features/packages/api'
 import { toPackage, toSelection, type PackageInfo } from '@/features/packages/model'
+import { useOpenVaults, type ReachableVault } from '@/features/vaults/reach'
 import { NAME } from '@/features/packages/name'
 import { clearStart, startOf } from '@/features/packages/start'
 
 export const EditorPage = ({ id }: { id?: string }) => {
-  const vaults = useWs('storage.vault.list', null, { staleTime: 60_000 })
+  const vaults = useOpenVaults()
   const params = useSearchParams()
   const startStep = params.get('step') === 'wrap' ? 'wrap' : 'pick'
   if (id) return <Existing id={id} vaults={vaults} startStep={startStep} />
-  return <QueryState query={vaults}>{data => <Fresh vaults={data.vaults} startVault={Number(params.get('vault')) || undefined} />}</QueryState>
+  return <QueryState query={vaults}>{data => <Fresh vaults={data} startVault={Number(params.get('vault')) || undefined} />}</QueryState>
 }
 
 const Fresh = ({ vaults, startVault }: { vaults: { id: number; name: string }[]; startVault?: number }) => {
@@ -26,15 +27,15 @@ const Fresh = ({ vaults, startVault }: { vaults: { id: number; name: string }[];
   return <PackageEditor vaults={vaults} startVault={startVault} start={start} startPath={start?.[0]?.path} />
 }
 
-const Existing = ({ id, vaults, startStep }: { id: string; vaults: ReturnType<typeof useWs<'storage.vault.list'>>; startStep: 'pick' | 'wrap' }) => {
+const Existing = ({ id, vaults, startStep }: { id: string; vaults: UseQueryResult<ReachableVault[], Error>; startStep: 'pick' | 'wrap' }) => {
   const saved = usePackage(id)
   return (
     <QueryState query={vaults}>
       {data => (
         <QueryState query={saved}>
           {({ package: pack, picks, added }) =>
-            data.vaults.some(v => v.id === pack.vault_id) ?
-              <Loaded vaults={data.vaults} pack={toPackage(pack)} picks={picks} added={added} startStep={startStep} />
+            data.some(v => v.id === pack.vault_id) ?
+              <Loaded vaults={data} pack={toPackage(pack)} picks={picks} added={added} startStep={startStep} />
             : <NoVault title="You can’t open its vault any more" description={`Whoever manages the vault can give you access again. You can still end the ${NAME.one} from the list.`} />
           }
         </QueryState>

@@ -1,4 +1,5 @@
 #include "stats/model/DashboardOverview.hpp"
+#include "stats/model/SyncTroubles.hpp"
 
 #include "db/query/stats/DbStats.hpp"
 #include "db/query/stats/OperationStats.hpp"
@@ -601,13 +602,9 @@ DashboardCardSummary dashboardOverviewBuildStorage(const DashboardOverviewCardDe
     const auto names = vh::db::query::vault::Vault::names();
     addVaultBackendFindings(card, stats, names);
     addOpaqueVaultFigures(card, stats);
-    const auto failing = vh::db::query::sync::Event::vaultsFailing();
-    addSyncFailingFinding(card, failing, names);
-    auto stalling = vh::db::query::sync::Event::bucketsStalling();
-    std::erase_if(stalling, [&](const auto& b) {   // told as failing already
-        return std::ranges::contains(failing, b.vault_id, &vh::db::query::sync::Event::Failing::vault_id);
-    });
-    addSyncStallingFinding(card, stalling, names);
+    const auto syncs = SyncTroubles::now();
+    addSyncFailingFinding(card, syncs.failing, names);
+    addSyncStallingFinding(card, syncs.stalling, names);
     addBucketAheadFinding(card, vh::db::query::vault::RemoteAhead::waiting(), names);
     addOpaqueCopyBehindFinding(card, vh::db::query::mirror::OpaqueLinkPublish::behindSince(
                                          static_cast<std::time_t>(dashboardOverviewUnixTimestamp()) -
@@ -1666,18 +1663,6 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<vh::db:
     card.severity = "error";
 }
 
-bool stallHasItsOwnFinding(const std::string_view reason) {
-    for (const std::string_view prefix : {std::string_view("bucket_stopped:"),              // system.storage.bucket_stopped
-                                          std::string_view(vh::storage::bucket_ahead::kStop),   // system.storage.bucket_ahead
-                                          std::string_view("waiting for disk space"),       // system.storage.low_disk
-                                          std::string_view("skipped: remote "),             // system.health.remote_read_only, remote_unavailable
-                                          std::string_view("manifest_publish_unsupported:"),    // system.health.manifest_unpublishable
-                                          std::string_view("bucket_capability_changed:")})      // the same
-        if (reason.starts_with(prefix)) return true;
-    return reason.ends_with("wait for your decision") ||    // system.storage.files_unsent
-           reason.contains("price budget");                 // system.pricing.blocked, which counts them by these words
-}
-
 void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<vh::db::query::sync::Event::Stalling>& buckets,
                             const VaultNames& names) {
     using Runs = vh::db::query::sync::Event;
@@ -1685,12 +1670,11 @@ void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<vh::db
     health::Why why;
     unsigned int most = 0;
     for (const auto& b : buckets) {
-        if (stallHasItsOwnFinding(b.reason)) continue;
         most = std::max(most, b.runs);
         const auto name = dashboardOverviewNameOf(b.vault_id, names, b.vault_name);
         if (const auto told = dashboardOverviewVaultName(b.vault_id, name); list.empty() || list.back() != told) list.push_back(told);
         why.subjects.push_back(health::vaultSubject(
-            b.vault_id, "sync_stalled", dashboardOverviewText(b.remote_name.empty() ? b.reason : b.remote_name + ": " + b.reason), name));
+            b.vault_id, "sync_stalled", dashboardOverviewText(stallReason(b)), name));
         if (b.last_at) why.subjects.back().at = static_cast<std::uint64_t>(*b.last_at);
     }
     if (list.empty()) return;

@@ -60,6 +60,8 @@ export interface VaultRow {
   encrypt_upstream?: boolean
   storage_layout?: 'transparent' | 'path_v0' | 'opaque_v1'
   identity_check?: VaultIdentityCheck
+  // Whether its syncs work, in storage.vault.list and storage.vault.get: see troubles.ts.
+  sync_state?: WsModels['VaultSyncState']
 }
 
 // storage.vault.get adds the owner's name and, for S3 vaults, the sync policy.

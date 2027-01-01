@@ -5,6 +5,7 @@
 // only a super admin may import, and every attempt is audited without the key or the code. The host here is simulated
 // by a secrets manager with no rows (Manager::createForTesting), so no real sealing is involved.
 #include "../helpers/db_suite.hpp"
+#include "../helpers/terminal.hpp"
 #include "../helpers/web_session.hpp"
 #include "audit/Trail.hpp"
 #include "auth/mfa/Factors.hpp"
@@ -93,6 +94,15 @@ protected:
         return router->executeLine(line, user, nullptr);
     }
 
+    // The super admin's command with `code` on its standard input.
+    static protocols::shell::CommandResult giving(const std::string& code, const std::string& line) {
+        const auto seen = vh::test::terminal::run([&](const protocols::shell::CommandCall& call) {
+            return router->executeLine(line, superUser, call.io, std::nullopt, std::nullopt, call.secrets);
+        }, {}, {code}, vh::test::terminal::At::Pipe);
+        EXPECT_TRUE(seen.result);
+        return seen.result.value_or(protocols::shell::CommandResult{.exit_code = 1});
+    }
+
     static UserPtr createUser(const std::string& role) {
         const auto created = ops::users::create(
             superUser, {.name = "mfakey_" + std::to_string(::getpid()) + "_" + std::to_string(++counter), .role = role,
@@ -167,8 +177,13 @@ TEST_F(MfaKeyImportDb, ARestoreOnAFreshHostPlusBothImportsKeepsTotpAndRecoveryCo
     EXPECT_NE(verifyTotp(uid, totp::code(seed, totp::stepAt(later)), later), std::nullopt) << "TOTP works again";
 
     // The pepper needs a recovery code of the actor's own.
-    EXPECT_NE(cli("secret set mfa-pepper " + pepperFile + " --yes", superUser).exit_code, 0) << "--code is required";
-    const auto sealedPepper = cli("secret set mfa-pepper " + pepperFile + " --code " + code + " --yes", superUser);
+    EXPECT_NE(cli("secret set mfa-pepper " + pepperFile + " --yes", superUser).exit_code, 0) << "nobody to ask for the code";
+    const auto argument = giving(code, "secret set mfa-pepper " + pepperFile + " --code " + code + " --yes");
+    EXPECT_NE(argument.exit_code, 0);
+    EXPECT_NE(argument.stderr_text.find("--code takes no value"), std::string::npos) << argument.stderr_text;
+    EXPECT_EQ(argument.stderr_text.find(code), std::string::npos);
+    EXPECT_FALSE(hasRow(keys::kPepperName));
+    const auto sealedPepper = giving(code, "secret set mfa-pepper " + pepperFile + " --yes");
     ASSERT_EQ(sealedPepper.exit_code, 0) << sealedPepper.stderr_text << sealedPepper.stdout_text;
     EXPECT_EQ(rowBytes(keys::kPepperName), std::string(pepper.begin(), pepper.end()));
     EXPECT_EQ(sealedPepper.stdout_text.find(crypto::util::b64_encode(pepper)), std::string::npos);
@@ -183,7 +198,7 @@ TEST_F(MfaKeyImportDb, ARestoreOnAFreshHostPlusBothImportsKeepsTotpAndRecoveryCo
     // A working key is never replaced: importing again (even the right key) is refused and changes nothing.
     const auto failuresBefore = auditCount("failure");
     EXPECT_NE(cli("secret set mfa-seal " + sealFile + " --yes", superUser).exit_code, 0);
-    EXPECT_NE(cli("secret set mfa-pepper " + pepperFile + " --code " + code + " --yes", superUser).exit_code, 0);
+    EXPECT_NE(giving(code, "secret set mfa-pepper " + pepperFile + " --yes").exit_code, 0);
     EXPECT_EQ(rowBytes(keys::kSealName), std::string(seal.begin(), seal.end()));
     EXPECT_EQ(rowBytes(keys::kPepperName), std::string(pepper.begin(), pepper.end()));
     EXPECT_EQ(auditCount("failure"), failuresBefore + 2);
@@ -207,10 +222,10 @@ TEST_F(MfaKeyImportDb, AMismatchedKeyIsRefusedAndNothingChanges) {
     const auto wrongPepper = writeExport("mfa-pepper", randomKey());
     const auto rightPepper = writeExport("mfa-pepper", pepper);
     EXPECT_NE(cli("secret set mfa-seal " + wrongSeal + " --yes", superUser).exit_code, 0);
-    EXPECT_NE(cli("secret set mfa-pepper " + wrongPepper + " --code " + batch.codes[0] + " --yes", superUser).exit_code, 0);
-    EXPECT_NE(cli("secret set mfa-pepper " + rightPepper + " --code AAAAA-AAAAA --yes", superUser).exit_code, 0)
+    EXPECT_NE(giving(batch.codes[0], "secret set mfa-pepper " + wrongPepper + " --yes").exit_code, 0);
+    EXPECT_NE(giving("AAAAA-AAAAA", "secret set mfa-pepper " + rightPepper + " --yes").exit_code, 0)
         << "a code that is not stored";
-    EXPECT_NE(cli("secret set mfa-pepper " + rightPepper + " --code nonsense --yes", superUser).exit_code, 0);
+    EXPECT_NE(giving("nonsense", "secret set mfa-pepper " + rightPepper + " --yes").exit_code, 0);
     // Not an export file at all, or the wrong entry.
     const auto junk = (root / "junk.json").string();
     std::ofstream(junk) << "not json";
@@ -242,7 +257,7 @@ TEST_F(MfaKeyImportDb, OnlyASuperAdminMayImportAndNothingStoredMeansNothingToImp
 
     // The pepper: no recovery code is stored anywhere, so there is nothing for it to protect.
     const auto pepperFile = writeExport("mfa-pepper", randomKey());
-    EXPECT_NE(cli("secret set mfa-pepper " + pepperFile + " --code AAAAA-AAAAA --yes", superUser).exit_code, 0);
+    EXPECT_NE(giving("AAAAA-AAAAA", "secret set mfa-pepper " + pepperFile + " --yes").exit_code, 0);
     EXPECT_FALSE(hasRow(keys::kPepperName));
 
     // The super admin succeeds with the same file.

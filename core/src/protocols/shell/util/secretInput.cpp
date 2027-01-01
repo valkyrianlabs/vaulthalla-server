@@ -4,6 +4,7 @@
 #include "protocols/shell/SocketIO.hpp"
 #include "protocols/shell/types.hpp"
 
+#include <algorithm>
 #include <string>
 
 namespace vh::protocols::shell::secret_input {
@@ -11,6 +12,12 @@ namespace vh::protocols::shell::secret_input {
 static SocketIO* secretSource(const CommandCall& call) noexcept {
     if (AgentCallScope::active()) return nullptr;
     return call.secrets.io ? call.secrets.io : call.io;
+}
+
+void refuseValue(const CommandCall& call, const std::string& option, const std::string& what, const std::string& command) {
+    if (std::ranges::any_of(call.options, [&](const FlagKV& o) { return o.key == option && o.value; }))
+        throw ops::Invalid("--" + option + " takes no value, since the shell history and the process list would show it: type " + what +
+                           " when it is asked for, or give it on standard input: vh " + command + " < file");
 }
 
 void require(const CommandCall& call, const std::string& what, const std::string& command) {

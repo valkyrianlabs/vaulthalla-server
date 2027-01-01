@@ -209,7 +209,7 @@ const status = (mode = 'off') => ({
 
 // Scripts recovery answers on the console socket and records what the console sent. `storage.vault.get` answers are
 // patched to an S3 vault so the provider-versioning controls render whatever the test vault is. `vaultType` patches the
-// `storage.vault.list` answers Files reads, so the history sheet sees that kind of vault whatever the test vault is:
+// `storage.vault.accessible.list` answers Files reads, so the history sheet sees that kind of vault whatever the test vault is:
 // point-in-time restore is offered for S3 folders only (the daemon refuses it for local vaults, ops/RecoveryPoints.cpp).
 const scriptRecovery = async (
   page: Page,
@@ -232,7 +232,7 @@ const scriptRecovery = async (
             frame = null
           }
           if (frame?.command === 'storage.vault.get') vaultReads.add(frame.requestId)
-          if (vaultType && frame?.command === 'storage.vault.list') vaultLists.add(frame.requestId)
+          if (vaultType && frame?.command === 'storage.vault.accessible.list') vaultLists.add(frame.requestId)
           if (frame && /^(recovery\.|vault\.recovery\.)/.test(frame.command)) {
             sent.push(frame)
             const a = answer(frame) ?? { error: 'not scripted', code: 'invalid' }

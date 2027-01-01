@@ -11,21 +11,21 @@ import { api } from '@/lib/session'
 import { fetchWs, queryClient, wsKey } from '@/lib/query'
 import { requestStepUp } from '@/lib/stepUp'
 import { WsError } from '@/lib/ws/errors'
-import type { VaultRow } from '@/features/vaults/model'
+import type { ReachableVault } from '@/features/vaults/reach'
 
 type VaultList = { vaults?: unknown[] }
 
-const cachedRow = (vaultId: number): VaultRow | null => {
-  const list = queryClient.getQueryData<VaultList>(wsKey('storage.vault.list', null))
-  return ((list?.vaults ?? []) as VaultRow[]).find(v => v.id === vaultId) ?? null
+const cachedRow = (vaultId: number): ReachableVault | null => {
+  const list = queryClient.getQueryData<VaultList>(wsKey('storage.vault.accessible.list', null))
+  return ((list?.vaults ?? []) as ReachableVault[]).find(v => v.id === vaultId) ?? null
 }
 
 // Whether the vault is protected, from the cached vault list (read once when nothing is cached).
 const isProtected = async (vaultId: number): Promise<boolean> => {
   let row = cachedRow(vaultId)
   if (!row) {
-    const list = await fetchWs('storage.vault.list', null).catch(() => null)
-    row = ((list?.vaults ?? []) as unknown as VaultRow[]).find(v => v.id === vaultId) ?? null
+    const list = await fetchWs('storage.vault.accessible.list', null).catch(() => null)
+    row = (list?.vaults ?? []).find(v => v.id === vaultId) ?? null
   }
   return Boolean(row?.identity_check?.required)
 }

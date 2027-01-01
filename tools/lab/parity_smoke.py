@@ -56,10 +56,10 @@ class Cli:
     def __init__(self, host: str) -> None:
         self.host = host
 
-    def run(self, *args: str, timeout: int = 30) -> tuple[int, str]:
+    def run(self, *args: str, timeout: int = 30, stdin: str | None = None) -> tuple[int, str]:
         remote = "sudo timeout {} vh {}".format(timeout, " ".join(shlex.quote(a) for a in args))
         proc = subprocess.run(["ssh", "-o", "BatchMode=yes", self.host, remote],
-                              capture_output=True, text=True, timeout=timeout + 20)
+                              input=stdin, capture_output=True, text=True, timeout=timeout + 20)
         return proc.returncode, (proc.stdout + proc.stderr)
 
 
@@ -288,8 +288,8 @@ async def phase2_scenarios(cli: Cli, ws: Ws, r: Report, ws_user: str, ws_url: st
                                                "secret_access_key": "not-a-secret", "region": "us-east-1",
                                                "endpoint": "https://s3.invalid.example"})
     r.add(s, "ws refuses credentials the provider rejects", not ok_status(bad), json.dumps(bad)[:200])
-    rc, out = cli.run("api-key", "create", f"parity-key-cli-{tag}", "--access", "AKIAPARITY", "--secret", "not-a-secret",
-                      "--provider", "aws", "--endpoint", "https://s3.invalid.example")
+    rc, out = cli.run("api-key", "create", f"parity-key-cli-{tag}", "--access", "AKIAPARITY",
+                      "--provider", "aws", "--endpoint", "https://s3.invalid.example", stdin="not-a-secret\n")
     r.add(s, "CLI refuses credentials the provider rejects", rc != 0, "exit %d" % rc)
     lst = await ws.send("storage.apiKey.list")
     r.add(s, "no key was stored", f"parity-key-{tag}" not in json.dumps(lst), "")

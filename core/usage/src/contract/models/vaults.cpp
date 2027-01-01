@@ -20,7 +20,7 @@ std::vector<WsModel> vaultModels() {
     out.push_back(model("Vault",
         "A vault (vault::model::to_json(Vault), core/src/vault/model/Vault.cpp). S3 vaults add their upstream members "
         "(to_json(S3Vault)) where the vault is serialized as its dynamic type: storage.vault.list rows and "
-        "storage.vault.get. storage.vault.list and storage.vault.get add `owner`; storage.vault.get adds an S3 vault's "
+        "storage.vault.get. storage.vault.list and storage.vault.get add `owner` and `sync_state`; storage.vault.get adds an S3 vault's "
         "`sync` (handler::Vaults::detailsJson). storage.vault.add/update/restore send the base members only.",
         {uinteger("id"),
          str("name"),
@@ -54,12 +54,23 @@ std::vector<WsModel> vaultModels() {
                    "readable names, unencrypted objects; path_v0: encrypted objects under their file paths; "
                    "opaque_v1: opaque object ids. It follows encrypt_upstream; no request sets it."),
          str("owner").opt().desc("The owner's name (\"\" when it no longer resolves): list and get."),
+         object("sync_state", "VaultSyncState").opt().desc("storage.vault.list and storage.vault.get."),
          str("remote").opt().desc("storage.vault.get: none (a local vault), attaching:<state> (a remote is being "
                                   "attached: vault.remote.status), attached (an S3 vault) or detaching:<state> (an "
                                   "S3 vault becoming local)."),
          object("sync", "RemoteSyncPolicy").opt().desc("storage.vault.get of an S3 vault."),
          object("manifest", "VaultManifestStatus").opt().desc("storage.vault.get of an opaque_v1 S3 vault: its "
                                                               "encrypted manifest (with several buckets, the first one's).")}));
+
+    out.push_back(model("VaultSyncState",
+        "Whether the vault's syncs work, for whoever may see the vault (ops::vaults::SyncStates, core/src/ops/VaultSyncState.cpp). "
+        "failing and stalling are what the findings system.storage.sync_failing and system.storage.sync_stalling name the vault for.",
+        {str("state").oneOf({"ok", "failing", "stalling", "unknown"}).desc(
+             "failing: every recent sync failed; stalling: every recent sync of a bucket stopped before its end; ok: neither; "
+             "unknown: no sync has succeeded yet, sync is off, or the syncs stop for what another finding reports."),
+         integer("since").nullable().desc("Unix seconds: when the first failed or stopped sync in a row began. null for ok and unknown."),
+         str("reason").nullable().desc("The server's reason in one line. null when there is none, or when the caller may read neither the "
+                                       "vault's sync runs nor the health findings.")}));
 
     out.push_back(model("VaultManifestStatus",
         "The encrypted manifest of an opaque_v1 vault (db::query::sync::ManifestApply::status): the recorded root, an "
@@ -155,7 +166,8 @@ std::vector<WsModel> vaultModels() {
          str("vault_uid").nullable().desc("The vault's uid (26 base32 symbols): an identifier, not a secret."),
          object("identity_check", "VaultIdentityCheck").desc(
              "A protected vault is listed whatever its lock state; browse is false until the session passed the "
-             "identity check (and for agents always).")}));
+             "identity check (and for agents always)."),
+         object("sync_state", "VaultSyncState").opt().desc("storage.vault.accessible.list.")}));
 
     out.push_back(model("VaultIdentityCheck",
         "Whether the vault's contents need an identity check (design/core/identity-gates.md; auth::identity::describe, "

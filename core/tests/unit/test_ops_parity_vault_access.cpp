@@ -128,7 +128,9 @@ protected:
     static json bothSurfaces(const UserPtr& user) {
         const auto [code, out] = cli("vault list --accessible --json", user);
         EXPECT_EQ(code, 0) << out;
-        const auto viaWs = protocols::ws::handler::Vaults::listAccessible(ws(user));
+        auto viaWs = protocols::ws::handler::Vaults::listAccessible(ws(user));
+        for (auto& r : viaWs.at("vaults")) EXPECT_EQ(r.at("sync_state").at("state"), "unknown") << "nothing ran; ws alone says it";
+        for (auto& r : viaWs.at("vaults")) r.erase("sync_state");
         json viaCli;
         try {
             viaCli = json::parse(out);

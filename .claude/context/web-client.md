@@ -186,6 +186,9 @@
   a file of its own.
 - **Links to vaults** on Health go through `vaultLinks.ts` (`storage.vault.list`, asked when there is one to show): a vault the account
   may not open is plain text, and its Sync tab needs the owner or `admin.vaults.*.view_stats`.
+- **Two vault lists:** where a person picks a vault to work in (Files, Gifts, Shares, the command palette, the identity check of HTTP lanes)
+  the console reads `storage.vault.accessible.list` (`features/vaults/reach.ts`); `storage.vault.list` is for administering vaults only.
+  `invalidate('storage.vault.list')` drops both. Offline specs that script only the plain list get the other one from it (`scriptedWs.ts`).
 - **Drill-down** (capability `health.drilldown`): a point with `min`/`max` gets a band (`trends/band.ts`; only between points that have
   one); `operations_failed` is a count (`Trend.counts`, `COUNTS` in `series.ts`): `parseTrends` adds it up in steps (`binned`), every chart
   draws bars and its number is the sum (`readingOf`). What only the explorer draws is in

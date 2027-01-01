@@ -427,9 +427,9 @@ TEST_F(AwsRolesAnywhereDb, TheCliLeadsWithRolesAnywhereAndNamesTheConversionOfAn
     EXPECT_NE(again.second.find(arns().role_arn), std::string::npos) << again.second;
     EXPECT_NE(cli("api-key update " + std::to_string(old->id), alice).first, 0) << "nothing to change";
 
-    const auto warned = cli("api-key create ra_ak_" + tag() +
-                                " --access AKIATESTACCESSKEY009 --secret s3cr3ts3cr3ts3cr3ts3cr3t --provider aws "
-                                "--endpoint https://s3.us-east-2.amazonaws.com", alice);
+    const auto warned = vh::test::parity::cliWithSecrets(*router, "api-key create ra_ak_" + tag() +
+                                " --access AKIATESTACCESSKEY009 --provider aws --endpoint https://s3.us-east-2.amazonaws.com",
+                            alice, {"s3cr3ts3cr3ts3cr3ts3cr3t"});
     EXPECT_EQ(warned.first, 0) << warned.second;
     EXPECT_NE(warned.second.find("Roles Anywhere"), std::string::npos) << warned.second;
     EXPECT_EQ(warned.second.find("s3cr3t"), std::string::npos) << warned.second;

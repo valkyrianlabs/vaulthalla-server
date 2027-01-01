@@ -101,8 +101,8 @@ vaults use more than one bucket, first add the others to the role's `vaulthalla`
 credentials work and can list every bucket the key's vaults use. Then it switches and deletes the stored secret. If a
 check fails, the access key stays in use.
 
-Afterwards, delete the access key in AWS IAM. To go back, give the key a new access key and secret:
-`vh api-key update 42 --access <access-key> --secret <secret-key>`.
+Afterwards, delete the access key in AWS IAM. To go back, give the key a new access key:
+`vh api-key update 42 --access <access-key> --secret`, which asks for the secret key.
 
 ## SES email
 

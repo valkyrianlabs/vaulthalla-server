@@ -186,8 +186,7 @@ redact_secret_output() {
     -e 's/(Access Key: ).*/\1<redacted>/I' \
     -e 's/(Secret Access Key: ).*/\1<redacted>/I' \
     -e 's/(Secret Key: ).*/\1<redacted>/I' \
-    -e 's/(--access[= ]+)[^ ]+/\1<redacted>/gI' \
-    -e 's/(--secret[= ]+)[^ ]+/\1<redacted>/gI'
+    -e 's/(--access[= ]+)[^ ]+/\1<redacted>/gI'
 }
 
 run_with_timeout() {
@@ -352,9 +351,8 @@ if [[ "$LOCAL_ONLY" != "1" ]]; then
     fi
     echo "3b. Create the upstream API key"
     api_key_output=""
-    if api_key_output="$(run_vh api-key create "$UPSTREAM_API_KEY_NAME" \
+    if api_key_output="$(printf '%s\n' "$UPSTREAM_SECRET_KEY" | run_vh api-key create "$UPSTREAM_API_KEY_NAME" \
       --access "$UPSTREAM_ACCESS_KEY" \
-      --secret "$UPSTREAM_SECRET_KEY" \
       --provider "$UPSTREAM_PROVIDER" \
       --endpoint "$UPSTREAM_ENDPOINT" \
       --region "$UPSTREAM_REGION" 2>&1)"; then
