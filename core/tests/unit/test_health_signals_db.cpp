@@ -400,15 +400,26 @@ TEST_F(SyncFindingsDbTest, AVaultWhoseRunsKeepStallingIsToldWithTheReason) {
     EXPECT_FALSE(raised("system.storage.sync_stalling"));
 }
 
-// Whoever stopped them: nothing is wrong with the vault.
+// Whoever stopped them: nothing is wrong with the vault, in the findings as in its state. Nor do they hide what is wrong.
 TEST_F(SyncFindingsDbTest, CancelledRunsAreNoFinding) {
+    using Kind = ops::vaults::SyncState::Kind;
     const auto only = bucket();
-    began(900, "success", only);
-    for (int i = 5; i > 0; --i) began(i * 60, "cancelled", only, {}, "The bucket was paused.");
-    EXPECT_FALSE(raised("system.storage.sync_failing"));
-    EXPECT_FALSE(raised("system.storage.sync_stalling"));
+    const auto cancelled = [&](const int from) {
+        for (int i = 5; i > 0; --i) began(from + i * 10, "cancelled", only, {}, "The bucket was paused.");
+    };
+    began(9000, "success", only);
+    cancelled(8000);
+    EXPECT_EQ(state().kind, Kind::Ok);   // which compares it with both findings
     EXPECT_EQ(health()->errorCount24h, 0u);
     EXPECT_EQ(overall(), "healthy");
+    for (const int at : {7000, 6000, 5000}) began(at, "error", only);
+    cancelled(4000);
+    EXPECT_EQ(state().kind, Kind::Failing);
+    EXPECT_EQ(health()->errorCount24h, 3u);
+    began(3500, "success", only);
+    for (const int at : {3000, 2000, 1000}) began(at, "stalled", only, {}, "S3 request budget exceeded for PUT");
+    cancelled(100);
+    EXPECT_EQ(state().kind, Kind::Stalling);
 }
 
 TEST_F(SyncFindingsDbTest, AStoppedBucketIsToldByItsVaultsName) {
