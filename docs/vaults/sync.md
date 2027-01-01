@@ -28,7 +28,7 @@ vh vault sync dry-run <vault>      # plan the work first
 ::docs-table[Sync commands]{kind="generic"}
 | Task | Command | Notes |
 | --- | --- | --- |
-| Sync now | `vh vault sync <vault>` | |
+| Sync now | `vh vault sync <vault>` | Refused while Scheduled sync is off for the vault. |
 | Show policy and remote-index state | `vh vault sync info <vault>` | Source, indexed time, manifest ETag, generated time, object count, fresh or stale. |
 | See past runs and their errors | `vh vault sync runs <vault>` | The newest first; `--since 24h`, `--json`. |
 | Change the policy | `vh vault sync set <vault> --interval 15m` | Also `--on-sync-conflict`, `--list-every`, `--sync-strategy` and `--max-remote-index-age` for S3/R2 vaults. |

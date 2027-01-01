@@ -109,10 +109,11 @@ export const RECOVERY = {
   backlog: { pending: 0, failing: 0 }, retained_key_versions: [], warnings: [],
 }
 
-// `stats`: what stats.vault.* says; a command that is null there is refused, as for a role that may not read it.
-export const openVault = (page: Page, { stats = WELL, trouble = stats === FAILING ? TROUBLE : undefined, recovery = RECOVERY, role = 'all', path = '/vaults/4', ...over }: { stats?: typeof WELL; trouble?: Obj; recovery?: Obj | null; role?: ScriptedRole; path?: string } & NonNullable<Parameters<typeof start>[2]> = {}) => {
+// `stats`: what stats.vault.* says; a command that is null there is refused, as for a role that may not read it. `record`: what the
+// vault's own record says otherwise.
+export const openVault = (page: Page, { stats = WELL, trouble = stats === FAILING ? TROUBLE : undefined, recovery = RECOVERY, record = {}, role = 'all', path = '/vaults/4', ...over }: { stats?: typeof WELL; trouble?: Obj; recovery?: Obj | null; record?: Obj; role?: ScriptedRole; path?: string } & NonNullable<Parameters<typeof start>[2]> = {}) => {
   const said: Record<string, (p: Obj) => unknown> = {
-    'storage.vault.get': p => ({ vault: p.id === 6 ? LOCAL : { ...PHOTOS, sync_state: trouble ?? { state: 'ok', since: null, reason: null } } }),
+    'storage.vault.get': p => ({ vault: p.id === 6 ? LOCAL : { ...PHOTOS, ...record, sync_state: trouble ?? { state: 'ok', since: null, reason: null } } }),
     'stats.vault.trends': p => ({ stats: trends(Number(p.window_hours)) }),
     'stats.vault.sync.runs': () => ({ stats: { vault_id: 4, runs: [] } }),
     'vault.recovery.status': () => ({ status: recovery }),

@@ -569,6 +569,40 @@ TEST_F(BucketRuleTest, AnOwnUploadWithoutAFileIsNoNewFile) {
     EXPECT_EQ(v.there("/b.txt"), "sent");
 }
 
+// Each upload is recorded at once, the index only with the pass's end: a kill in between is nobody's change in the bucket.
+TEST_F(BucketRuleTest, WhatWasSentBeforeAKillWasDeletedByNobody) {
+    auto v = vault({{"/a.txt", "a"}, {"/b.txt", "b"}});
+    v.write("/c.txt", "sent, and then the server went away");
+    v.write("/d.txt", "sent, and deleted there since");
+    v.sync();
+    v.drop("/d.txt");
+    v.sql("DELETE FROM remote_object_index WHERE vault_id = $1 AND object_key IN ('c.txt', 'd.txt')");
+    v.sql("UPDATE remote_object_index SET indexed_at = indexed_at - INTERVAL '1 minute' WHERE vault_id = $1");
+    const auto before = v.transfers();
+    EXPECT_EQ(v.pass(/*lists=*/false)->status, Status::SUCCESS) << v.last->error_message << v.last->stall_reason;
+    EXPECT_EQ(v.last->bucket_followed, 1u) << "only the one that is gone";
+    EXPECT_EQ(v.transfers(), before) << "nothing is sent again";
+    EXPECT_EQ(v.here("/c.txt"), "sent, and then the server went away");
+    EXPECT_EQ(v.here("/d.txt"), "-");
+    EXPECT_EQ(v.count("SELECT count(*) FROM remote_object_index WHERE vault_id = $1 AND object_key = 'c.txt'"), 1u);
+}
+
+// Finished uploads of a pass that was stopped are in the index here; the bucket's own is written by a later pass, after a restart too.
+TEST_F(BucketRuleTest, TheBucketsIndexCatchesUpWithTheOneHere) {
+    auto v = vault({{"/a.txt", "a"}, {"/b.txt", "b"}});
+    v.sql("UPDATE remote_manifest_state SET object_count = 1 WHERE vault_id = $1");
+    const auto written = [&] {
+        return std::ranges::count_if(v.bucket->requests(), [](const auto& r) {
+            return r.op == VersionedBucket::Op::Put && r.key == ".vaulthalla/index-v1.json";
+        });
+    };
+    const auto before = written();
+    (void)v.pass(/*lists=*/false);
+    EXPECT_EQ(written(), before + 1);
+    (void)v.pass(/*lists=*/false);
+    EXPECT_EQ(written(), before + 1) << "once";
+}
+
 TEST_F(BucketRuleTest, ARenameLeavesAFormerNameThatSomebodyChanged) {
     auto v = vault({{"/a.txt", "old"}});
     v.engine->rename("/a.txt", "/b.txt", superUser);

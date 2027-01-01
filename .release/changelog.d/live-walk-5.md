@@ -1,0 +1,6 @@
+- Fix: sync: files uploaded just before a crash are looked up in the bucket instead of being sent again and reported as changed there
+- Fix: sync: the bucket's index is published again when it lacks files that were uploaded before a pause and a restart
+- Fix: sync: "Sync now" with scheduled sync off names that as the reason
+- Fix: lists of vaults and provider credentials no longer stop at 100 entries; --limit and --page count visible vaults only
+- Fix: console: the vault page's tabs keep their place on narrow screens while the storage status loads
+- Fix: console: the protection row is not "Healthy" for a role that may not read a vault's protection

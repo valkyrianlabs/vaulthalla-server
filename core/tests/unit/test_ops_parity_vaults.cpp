@@ -27,6 +27,7 @@
 #include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
 #include "storage/Manager.hpp"
+#include "sync/Controller.hpp"
 #include "sync/model/LocalPolicy.hpp"
 #include "sync/model/Policy.hpp"
 #include "sync/model/RemotePolicy.hpp"
@@ -243,6 +244,18 @@ TEST_F(VaultParityTest, SyncSettingsUseOnePermissionOnBothSurfaces) {
     EXPECT_NE(cli("vault sync update " + std::to_string(vault->id) + " --sync-strategy mirror", superUser).first, 0);
 }
 
+TEST_F(VaultParityTest, AVaultWhoseSyncIsOffSaysSoWhenASyncIsAskedFor) {
+    const auto vault = ops::vaults::create(superUser, {.name = "vp_off_" + tag(), .type = vault::model::VaultType::Local});
+    (void)protocols::ws::handler::Vaults::update(json{{"id", vault->id}, {"sync", {{"enabled", false}}}}, ws(superUser));
+    // Not running: it only has to know of no task.
+    const auto before = runtime::Deps::get().syncController;
+    runtime::Deps::setSyncController(std::make_shared<sync::Controller>());
+    const auto [code, out] = cli("vault sync " + std::to_string(vault->id), superUser);
+    runtime::Deps::setSyncController(before);
+    EXPECT_NE(code, 0);
+    EXPECT_NE(out.find("sync is turned off for vault '" + vault->name + "'"), std::string::npos) << out;
+}
+
 TEST_F(VaultParityTest, DeleteAndListAgree) {
     const auto a = ops::vaults::create(superUser, {.name = "vp_del_a_" + tag(), .type = vault::model::VaultType::Local});
     const auto b = ops::vaults::create(superUser, {.name = "vp_del_b_" + tag(), .type = vault::model::VaultType::Local});
@@ -257,6 +270,20 @@ TEST_F(VaultParityTest, DeleteAndListAgree) {
 
     const auto listed = protocols::ws::handler::Vaults::list(ws(bob)).at("vaults");
     for (const auto& v : listed) EXPECT_EQ(v.at("owner_id").get<unsigned int>(), bob->id);
+}
+
+TEST_F(VaultParityTest, APageHoldsOnlyVaultsThatAreListed) {
+    const auto local = ops::vaults::create(superUser, {.name = "vp_page_a_" + tag(), .type = vault::model::VaultType::Local});
+    (void)ops::vaults::create(superUser, {.name = "vp_page_b_" + tag(), .type = vault::model::VaultType::S3, .owner_id = superUser->id,
+                                          .s3 = ops::vaults::S3Spec{.api_key_id = seedKey(superUser), .bucket = "vp-page"}});
+    const auto newest = [&](const std::uint64_t page) {
+        return ops::vaults::list(superUser, {.sort = "v.id", .direction = db::model::SortDirection::DESC, .limit = 1, .page = page},
+                                 vault::model::VaultType::Local);
+    };
+    ASSERT_EQ(newest(1).size(), 1u) << "the S3 vault, which isn't asked for, took the only place";
+    EXPECT_EQ(newest(1).front()->id, local->id);
+    ASSERT_EQ(newest(2).size(), 1u);
+    EXPECT_LT(newest(2).front()->id, local->id);
 }
 
 // Safe deletion (#162): delete, delete now, the deleted list and restore agree on both surfaces, and need vault

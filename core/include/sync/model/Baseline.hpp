@@ -29,6 +29,9 @@ struct Baseline {
     // Where the object is, as the vault names it ("/folder/file"), under names that can be read; unset otherwise, and for a
     // baseline older than migration 211 whose object nobody has seen since.
     std::optional<std::string> object_key{};
+    // Written after the index of the bucket last was (Conflict::baselines): an upload from just before the server went away, so that
+    // the index doesn't have the object yet says nothing.
+    bool after_index{};
 
     // Both sides as they are now (they agree).
     [[nodiscard]] static Baseline agreed(const fs::model::File& local, const fs::model::File& remote);

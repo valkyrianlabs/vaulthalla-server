@@ -1041,8 +1041,16 @@ std::vector<VaultPtr> list(const Actor& actor, db::model::ListQueryParams params
     if (perms.self.canView() && !(perms.admin.canView() || perms.user.canView()))
         return db::query::vault::Vault::listUserVaults(actor->id, type, std::move(params));
 
+    // The page is cut from what is shown: cut by the query, it would lose places to vaults of the other type or of other people.
+    const auto limit = std::exchange(params.limit, std::nullopt);
+    const auto page = std::exchange(params.page, std::nullopt);
     auto vaults = db::query::vault::Vault::listVaults(type, std::move(params));
     std::erase_if(vaults, [&](const VaultPtr& v) { return !v || !canOnVault(actor, VaultPerm::View, v->id); });
+    if (!limit && !page) return vaults;
+    const auto size = limit.value_or(100);
+    const auto before = std::min<std::uint64_t>(vaults.size(), (std::max<std::uint64_t>(page.value_or(1), 1) - 1) * size);
+    vaults.erase(vaults.begin(), vaults.begin() + static_cast<std::ptrdiff_t>(before));
+    if (vaults.size() > size) vaults.resize(size);
     return vaults;
 }
 
@@ -1179,6 +1187,12 @@ SyncStart triggerSync(const Actor& actor, const unsigned int vaultId, const vaul
         case RunNowResult::Rerun: return SyncStart::RerunQueued;
         case RunNowResult::NoTask:
         default:
+            if (const auto engine = runtime::Deps::get().storageManager->getEngine(vaultId)) {
+                std::shared_lock lock(engine->mutex);
+                if (engine->sync && !engine->sync->enabled)
+                    throw Conflict("sync is turned off for vault '" + vault->name +
+                                   "', so nothing was started. Turn Scheduled sync on first, on the vault's page in the web console");
+            }
             throw NotFound("no sync task is loaded for vault " + std::to_string(vaultId) +
                            "; nothing was started (is its storage engine initialized?)");
     }

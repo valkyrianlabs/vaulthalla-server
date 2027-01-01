@@ -177,7 +177,9 @@ void writeArtifact(pqxx::work& txn, const uint32_t conflictId, const vh::sync::m
 namespace {
 
 constexpr const char* kSelectBaseline =
-    "SELECT file_id, content_hash, size_bytes, remote_etag, remote_size_bytes, remote_content_hash, object_key "
+    "SELECT file_id, content_hash, size_bytes, remote_etag, remote_size_bytes, remote_content_hash, object_key, "
+    // An index that has nothing is filled from a listing (Cloud::initBins).
+    "COALESCE(synced_at > (SELECT MAX(indexed_at) FROM remote_object_index WHERE remote_id = $1), FALSE) AS after_index "
     "FROM sync_file_baseline WHERE remote_id = $1";
 
 Baseline baselineFrom(const pqxx::row_ref row) {
@@ -188,6 +190,7 @@ Baseline baselineFrom(const pqxx::row_ref row) {
     b.remote_etag = opt<std::string>(row["remote_etag"]);
     b.remote_content_hash = opt<std::string>(row["remote_content_hash"]);
     b.object_key = opt<std::string>(row["object_key"]);
+    b.after_index = row["after_index"].as<bool>();
     if (const auto size = opt<int64_t>(row["remote_size_bytes"])) b.remote_size_bytes = static_cast<uint64_t>(*size);
     return b;
 }
