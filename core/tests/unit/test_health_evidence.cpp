@@ -215,19 +215,20 @@ TEST(HealthEvidence, OperationsSayWhatFailedWithoutThePath) {
     stats.failedOperations24h = 1;
     stats.stalledOperations = 1;
     stats.oldestInProgressOperationAgeSeconds = 1800;
-    stats.recentOperationErrors.resize(3);
-    stats.recentOperationErrors[0] = {.source = "operation", .operation = "copy", .status = "error", .target = "", .path = "/private/taxes.pdf",
-                                      .error = "No space left on device", .occurredAt = kNow - 60};
-    stats.recentOperationErrors[1] = {.source = "operation", .operation = "move", .status = "cancelled", .target = "", .path = "",
-                                      .error = std::nullopt, .occurredAt = kNow - 60};
-    stats.recentOperationErrors[2] = {.source = "operation", .operation = "move", .status = "error", .target = "", .path = "",
-                                      .error = std::nullopt, .occurredAt = kNow - 2 * 86400};
+    stats.recentFailures = {{.source = "operation", .id = "812", .operation = "copy", .status = "error", .target = "",
+                             .path = "/private/taxes.pdf", .error = "No space left on device", .occurredAt = kNow - 60}};
+    stats.recentOperationErrors = {{.source = "operation", .id = "813", .operation = "move", .status = "cancelled", .target = "", .path = "",
+                                    .error = std::nullopt, .occurredAt = kNow - 30}};
     auto card = cardOf("system.operations");
     sm::fillOperationsCard(card, stats);
     const auto& failed = finding(card, "system.operations.failed_recent");
-    ASSERT_EQ(failed.why.subjects.size(), 1u) << "neither a cancelled one nor one of last week";
+    ASSERT_EQ(failed.why.subjects.size(), 1u) << "not the cancelled one";
     EXPECT_EQ(failed.why.subjects.front().detail, "No space left on device");
     EXPECT_EQ(nlohmann::json(failed.why.subjects).dump().find("taxes"), std::string::npos);
+    const nlohmann::json subject = failed.why.subjects.front();
+    EXPECT_EQ(subject.at("id"), "operation") << "which table, as before";
+    EXPECT_EQ(subject.at("record_id"), "812");
+    EXPECT_EQ(subject.get<health::Subject>().recordId, "812") << "the history keeps it";
     EXPECT_EQ(finding(card, "system.operations.stalled").why.evidence.size(), 2u) << "how many, and the oldest";
 }
 

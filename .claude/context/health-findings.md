@@ -25,6 +25,12 @@ vaulthalla/desktop#75; server issues #482, #483).
 - **Explanations** (design §2d): `FindingClass::explanation` and `shell` remedies (read-only lines; `<vault>` is filled in when
   the finding is about one vault). `HealthCatalog.EveryClassSaysWhatItMeansAndWhatToTry` fails without one and for a `vh` line
   that is no command. Capability `health.evidence`.
+- **Drill-down** (design §2e, capability `health.drilldown`): ws `stats.vault.sync.runs` and `vh vault sync runs` (`ops::stats::syncRuns`,
+  `requireVault` like `stats.vault.sync`, keyset paging by id); `RecentOperationError::id` and `health::Subject::recordId` (in the digest, so
+  a new failure is pushed; from `OperationStats::recentFailures`, the newest eight of what the finding counts); `run_id` on a `sync_failed`
+  event; trend `operations_failed` (`SnapshotService::addFailedOperations`: each sample counts from the end of the
+  last stored one, stored as `delta_value` only, which the rollups add up and the trend reads when there is no value); `min`/`avg`/`max` on
+  trend points from `stats_metric_rollup`. Tests: `HealthDrilldownDb.*`.
 - **`health::Catalog`** (`core/src/health/Catalog.cpp`) lists every class: card, title, worst severity, whether it is
   worth interrupting someone (`notifies`: every error; a warning only when something is wrong or waits on a person), and
   remedies. Normal work is no finding: queued or running operations only show as counts (`fillOperationsCard`; `OperationFindings.*`).

@@ -1513,6 +1513,32 @@ static std::shared_ptr<CommandUsage> sync_info(const std::weak_ptr<CommandUsage>
     return cmd;
 }
 
+static std::shared_ptr<CommandUsage> sync_runs(const std::weak_ptr<CommandUsage>& parent) {
+    auto cmd = buildBaseUsage(parent);
+    cmd->aliases = {"runs", "history"};
+    cmd->effect = CommandEffect::Read;
+    cmd->description = "The sync runs recorded for a vault, the newest first: when each started, how long it took, how it ended, what "
+                       "it did, and what went wrong. Needs vault ownership or the admin vault View/ViewStats permission on the vault.";
+    cmd->positionals = {vaultPos};
+    cmd->optional = {owner,
+                     Optional::Single("since", "Started from this time on: a time ago (30m, 24h, 7d), YYYY-MM-DD or \"YYYY-MM-DD "
+                                      "HH:MM\" (UTC), or Unix seconds", "since", "time")
+                         .withGen("time", contract::gen::pattern("24h")),
+                     Optional::Single("until", "Started before this time, written the same way", "until", "time")
+                         .withGen("time", contract::gen::pattern("1h")),
+                     Optional::Single("limit", "How many runs (1..500)", "limit", "n", "100")
+                         .withGen("n", contract::gen::pattern("20")),
+                     Optional::Single("before", "Only runs older than the one with this ID, for the next page", "before", "id")
+                         .withGen("id", contract::gen::pattern("1000000"))};
+    cmd->optional_flags = {jsonFlag};
+    cmd->examples = {
+        {"vh vault sync runs 42", "The last 100 runs of vault 42."},
+        {"vh vault sync runs 42 --since 24h --json", "Those of the last day, as JSON."},
+        {"vh vault sync runs 42 --limit 500 --before 81234", "The 500 before run 81234."}
+    };
+    return cmd;
+}
+
 static std::shared_ptr<CommandUsage> sync_set(const std::weak_ptr<CommandUsage>& parent) {
     auto cmd = buildBaseUsage(parent);
     cmd->aliases = {"set", "update", "modify", "edit"};
@@ -1772,6 +1798,7 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
         {"vh vault sync 42", "Manually trigger a sync for the vault with ID 42."},
         {"vh vault sync myvault --owner alice", "Manually trigger a sync for the vault named 'myvault' owned by 'alice'."},
         {"vh vault sync info 42", "Show sync configuration for the vault with ID 42."},
+        {"vh vault sync runs 42", "Show the last runs, how they ended and what went wrong."},
         {"vh vault sync dry-run 42", "Estimate the S3 request and byte pressure of the next sync using the local remote index."},
         {"vh vault sync reconcile 42", "Rebuild the S3 remote object index with an explicit LIST pass."},
         {"vh vault sync inventory 42 --file inventory.csv", "Import a local S3 Inventory CSV into the remote index."},
@@ -1784,6 +1811,7 @@ static std::shared_ptr<CommandUsage> sync(const std::weak_ptr<CommandUsage>& par
     };
     cmd->subcommands = {
         sync_info(cmd->weak_from_this()),
+        sync_runs(cmd->weak_from_this()),
         sync_dry_run(cmd->weak_from_this()),
         sync_reconcile(cmd->weak_from_this()),
         sync_hybrid(cmd->weak_from_this()),

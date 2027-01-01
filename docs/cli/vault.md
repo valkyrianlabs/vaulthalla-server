@@ -836,6 +836,7 @@ maximum remote-index age. On a vault with several buckets a pass runs for each o
 ```bash
 vh vault sync <vault>
 vh vault sync set <vault> --interval 15m
+vh vault sync runs <vault> --since 24h
 vh vault sync dry-run <vault>
 vh vault sync inventory <vault> --file inventory.csv
 vh vault sync events <vault> --file s3-events.json
@@ -846,6 +847,7 @@ vh vault sync reconcile <vault> --allow-list-scan
 | Command | Arguments | Aliases | Effect | Summary |
 | --- | --- | --- | --- | --- |
 | `info` | `<vault>` | `show, get` | read | Display the current synchronization settings for a specific vault, and what is recorded of its bucket (of each, with several). |
+| `runs` | `<vault>` | `history` | read | The sync runs recorded for a vault, the newest first: when each started, how long it took, how it ended, what it did, and what went wrong. |
 | `dry-run` | `<vault>` | `dryrun, plan` | read | Estimate S3 request and byte pressure for the next sync plan without executing file changes using the local remote index. |
 | `reconcile` | `<vault>` |  | write | Refresh the remote S3 object index using an explicit ListObjectsV2 reconciliation pass. |
 | `hybrid` | `<vault>` |  | destructive | Make an S3 vault hybrid: each file and folder at its top is then stored on disk or in the cloud as a whole (vh fs store). |
@@ -863,6 +865,24 @@ vh vault sync reconcile <vault> --allow-list-scan
 | Option | Aliases | Type | Default | Summary |
 | --- | --- | --- | --- | --- |
 | `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+
+### `vh vault sync runs`
+
+::usage[vh vault sync runs <vault> [--owner id|name] [--since <time>] [--until <time>] [--limit <n>] [--before <id>] [--json]]
+
+Needs what the vault's sync health in the console needs: owning the vault, or the admin vault permissions View and ViewStats on it.
+Runs are kept up to 30 days (`sync.event_audit_retention_days`), and a busy server keeps fewer because of
+`sync.event_audit_max_entries`, which counts the runs of all vaults ([Configuration](/reference/configuration)). A run without an end goes on, or the server stopped before it ended.
+
+::docs-table[vh vault sync runs]{kind="options" from="cli:vault sync runs" complete}
+| Option | Aliases | Type | Default | Summary |
+| --- | --- | --- | --- | --- |
+| `--owner` | `-o` | `id\|name` |  | User ID or username of the vault owner (required if using name). |
+| `--since` |  | `time` |  | Started from this time on: a time ago (30m, 24h, 7d), YYYY-MM-DD or "YYYY-MM-DD HH:MM" (UTC), or Unix seconds. |
+| `--until` |  | `time` |  | Started before this time, written the same way. |
+| `--limit` |  | `n` | `100` | How many runs (1..500). |
+| `--before` |  | `id` |  | Only runs older than the one with this ID, for the next page. |
+| `--json` | `-j` | `flag` |  | Print the result as JSON (the ws shapes). |
 
 ### `vh vault sync dry-run`
 

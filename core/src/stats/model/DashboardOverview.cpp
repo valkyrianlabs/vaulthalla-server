@@ -1411,11 +1411,10 @@ void addOperationFindings(DashboardCardSummary& card, const OperationStats& stat
     }
     if (failed > 0) {
         health::Why why{.evidence = {health::anyOf("operations.failed", "Failed operations and uploads", failed, "failed_24h", 86400)}};
-        for (const auto& e : stats.recentOperationErrors) {
-            // The latest eight of any time, cancelled ones too. The path stays out: whoever sees the health need not see the vault.
-            if (e.status == "cancelled" || (e.occurredAt && *e.occurredAt + 86400 < stats.checkedAt)) continue;
+        for (const auto& e : stats.recentFailures) {
+            // The path stays out: whoever sees the health need not see the vault.
             why.subjects.push_back({.kind = "operation", .id = e.source, .name = e.operation, .reason = "failed", .detail = e.error,
-                                    .at = e.occurredAt});
+                                    .at = e.occurredAt, .recordId = e.id.empty() ? std::nullopt : std::optional(e.id)});
         }
         dashboardOverviewAddIssue(card, "system.operations.failed_recent", "warning",
                                   std::to_string(failed) + " operation(s) or upload(s) failed in the last 24 hours.", std::move(why),

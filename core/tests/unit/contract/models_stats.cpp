@@ -13,6 +13,7 @@
 #include "stats/model/FuseStats.hpp"
 #include "stats/model/OperationStats.hpp"
 #include "stats/model/RetentionStats.hpp"
+#include "ops/Stats.hpp"
 #include "stats/model/StatsTrends.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "stats/model/SystemHealth.hpp"
@@ -219,7 +220,7 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
     ops.oldestPendingOperationAgeSeconds = 1;
     ops.oldestInProgressOperationAgeSeconds = 2;
     ops.oldestActiveUploadAgeSeconds = 3;
-    ops.recentOperationErrors.push_back({.source = "fs", .operation = "move", .status = "error", .target = "t",
+    ops.recentOperationErrors.push_back({.source = "operation", .id = "812", .operation = "move", .status = "error", .target = "t",
                                          .path = "/a", .error = "boom", .occurredAt = 1700000000});
     ops.recentOperationErrors.push_back({});
     ops.finalize();
@@ -262,11 +263,22 @@ void checkSystemStats(vh::test::contract_models::Checker& c) {
     c.check(json(retention), "RetentionStats", "vault retention");
     c.check(json(sm::RetentionStats{}), "RetentionStats", "system retention");
 
+    const json run = ops::stats::syncRunJson({.id = 9, .run_uuid = "u", .remote_id = 4, .status = "error", .trigger = "manual",
+                                              .started_at = 1700000000, .ended_at = 1700000060, .heartbeat_at = 1700000050,
+                                              .error_code = "AccessDenied", .error_message = "no", .stall_reason = "budget"});
+    c.check(run, "SyncRun", "a failed run");
+    const json running = ops::stats::syncRunJson({.id = 10, .run_uuid = "v", .status = "running", .trigger = "schedule",
+                                                  .started_at = 1700000000});
+    c.check(running, "SyncRun", "a run of a local vault that goes on");
+    c.check(json{{"vault_id", 3}, {"runs", {run, running}}, {"limit", 2}, {"next_before", 9}}, "VaultSyncRuns", "a page");
+    c.check(json{{"vault_id", 3}, {"runs", json::array()}, {"limit", 100}, {"next_before", nullptr}}, "VaultSyncRuns", "nothing yet");
+
     sm::StatsTrends trends;
     trends.scope = "vault";
     trends.vaultId = 3;
     trends.series.push_back({.key = "k", .label = "L", .unit = "bytes", .snapshotType = "vault.storage",
-                             .points = {{.createdAt = 1700000000, .value = 2.5}}});
+                             .points = {{.createdAt = 1700000000, .value = 2.5, .min = 1.0, .avg = 2.0, .max = 3.0},
+                                         {.createdAt = 1700000300, .value = 4.0}}});
     c.check(json(trends), "StatsTrends", "vault trends");
     c.check(json(sm::StatsTrends{}), "StatsTrends", "system trends without series");
 

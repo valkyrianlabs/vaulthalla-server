@@ -358,7 +358,8 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                     r.unit,
                     r.snapshot_type,
                     r.window_end AS created_at,
-                    COALESCE(r.value_last, r.value_avg, r.value_max, r.value_min, r.rate_per_second, r.delta_value) AS value
+                    COALESCE(r.value_last, r.value_avg, r.value_max, r.value_min, r.rate_per_second, r.delta_value) AS value,
+                    r.value_min, r.value_avg, r.value_max
                 FROM stats_metric_rollup r
                 CROSS JOIN params p
                 WHERE r.scope = 'system'
@@ -523,7 +524,10 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                 unit,
                 snapshot_type,
                 EXTRACT(EPOCH FROM created_at)::bigint AS created_at,
-                value
+                value,
+                value_min,
+                value_avg,
+                value_max
             FROM typed
             WHERE value IS NOT NULL
               AND EXISTS (SELECT 1 FROM typed WHERE value IS NOT NULL)
@@ -536,7 +540,10 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                 unit,
                 snapshot_type,
                 EXTRACT(EPOCH FROM created_at)::bigint AS created_at,
-                value
+                value,
+                NULL::double precision AS value_min,
+                NULL::double precision AS value_avg,
+                NULL::double precision AS value_max
             FROM fallback
             WHERE value IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM typed WHERE value IS NOT NULL)
@@ -565,7 +572,8 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                     r.unit,
                     r.snapshot_type,
                     r.window_end AS created_at,
-                    COALESCE(r.value_last, r.value_avg, r.value_max, r.value_min, r.rate_per_second, r.delta_value) AS value
+                    COALESCE(r.value_last, r.value_avg, r.value_max, r.value_min, r.rate_per_second, r.delta_value) AS value,
+                    r.value_min, r.value_avg, r.value_max
                 FROM stats_metric_rollup r
                 CROSS JOIN params p
                 WHERE r.scope = 'vault'
@@ -706,7 +714,10 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                 unit,
                 snapshot_type,
                 EXTRACT(EPOCH FROM created_at)::bigint AS created_at,
-                value
+                value,
+                value_min,
+                value_avg,
+                value_max
             FROM typed
             WHERE value IS NOT NULL
               AND EXISTS (SELECT 1 FROM typed WHERE value IS NOT NULL)
@@ -719,7 +730,10 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                 unit,
                 snapshot_type,
                 EXTRACT(EPOCH FROM created_at)::bigint AS created_at,
-                value
+                value,
+                NULL::double precision AS value_min,
+                NULL::double precision AS value_avg,
+                NULL::double precision AS value_max
             FROM fallback
             WHERE value IS NOT NULL
               AND NOT EXISTS (SELECT 1 FROM typed WHERE value IS NOT NULL)

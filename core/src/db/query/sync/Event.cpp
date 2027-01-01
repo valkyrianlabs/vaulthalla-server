@@ -140,20 +140,38 @@ void Event::upsert(const EventPtr& event) {
     });
 }
 
-std::vector<Event::EventPtr> Event::getEvents(unsigned int vaultId, unsigned int limit, unsigned int offset) {
-    return Transactions::exec("SyncQueries::getSyncEvents", [&](pqxx::work& txn) {
-        const pqxx::params p { vaultId, limit, offset };
-        const auto res = txn.exec(pqxx::prepped{"sync_event.list_for_vault"}, p);
-        const auto events = vh::sync::model::sync_events_from_pqxx_res(res);
-        for (const auto& event : events) build_event(txn, event);
-        return events;
+std::vector<Event::Run> Event::runs(const unsigned int vaultId, const RunsWanted& wanted) {
+    const auto number = [](const std::optional<std::uint64_t>& n) {
+        return n ? std::optional(static_cast<long long>(*n)) : std::nullopt;
+    };
+    return Transactions::exec("SyncEvent::runs", [&](pqxx::work& txn) {
+        std::vector<Run> out;
+        // '' is what older servers stored where there was no error (#698).
+        for (const auto& row : txn.exec("SELECT id, run_uuid, remote_id, status, trigger, retry_attempt, "
+                                        "       EXTRACT(EPOCH FROM timestamp_begin::timestamptz)::bigint, "
+                                        "       EXTRACT(EPOCH FROM timestamp_end::timestamptz)::bigint, "
+                                        "       EXTRACT(EPOCH FROM heartbeat_at::timestamptz)::bigint, "
+                                        "       num_ops_total, num_failed_ops, num_conflicts, bytes_up, bytes_down, "
+                                        "       NULLIF(error_code, ''), NULLIF(error_message, ''), NULLIF(stall_reason, '') "
+                                        "FROM sync_event WHERE vault_id = $1 "
+                                        "  AND ($2::bigint IS NULL OR timestamp_begin::timestamptz >= to_timestamp($2::bigint)) "
+                                        "  AND ($3::bigint IS NULL OR timestamp_begin::timestamptz < to_timestamp($3::bigint)) "
+                                        "  AND ($4::bigint IS NULL OR id < $4::bigint) "
+                                        "ORDER BY id DESC LIMIT $5",
+                                        pqxx::params{vaultId, number(wanted.since), number(wanted.until), number(wanted.before_id),
+                                                     static_cast<long long>(wanted.limit)}))
+            out.push_back({.id = row[0].as<std::uint64_t>(), .run_uuid = row[1].as<std::string>(),
+                           .remote_id = row[2].as<std::optional<std::uint64_t>>(), .status = row[3].as<std::string>(),
+                           .trigger = row[4].as<std::string>(), .retry_attempt = row[5].as<std::uint64_t>(),
+                           .started_at = row[6].as<std::time_t>(), .ended_at = row[7].as<std::optional<std::time_t>>(),
+                           .heartbeat_at = row[8].as<std::optional<std::time_t>>(), .num_ops_total = row[9].as<std::uint64_t>(),
+                           .num_failed_ops = row[10].as<std::uint64_t>(), .num_conflicts = row[11].as<std::uint64_t>(),
+                           .bytes_up = row[12].as<std::uint64_t>(), .bytes_down = row[13].as<std::uint64_t>(),
+                           .error_code = row[14].as<std::optional<std::string>>(),
+                           .error_message = row[15].as<std::optional<std::string>>(),
+                           .stall_reason = row[16].as<std::optional<std::string>>()});
+        return out;
     });
-}
-
-std::vector<Event::EventPtr> Event::getEvents(const unsigned int vaultId) {
-    constexpr unsigned int limit = 100; // Arbitrary limit to prevent fetching too many events at once
-    constexpr unsigned int offset = 0; // For pagination, can be adjusted as needed
-    return getEvents(vaultId, limit, offset);
 }
 
 Event::EventPtr Event::getLatest(unsigned int vaultId) {
@@ -246,15 +264,15 @@ std::vector<Event::FailedRun> Event::failedBetween(const std::uint64_t since, co
     return Transactions::exec("SyncEvent::failedBetween", [&](pqxx::work& txn) {
         std::vector<FailedRun> out;
         for (const auto& row : txn.exec("SELECT EXTRACT(EPOCH FROM e.timestamp_end)::bigint, e.vault_id, v.name, "
-                                        "       COALESCE(NULLIF(e.error_message, ''), NULLIF(e.error_code, '')) "
+                                        "       COALESCE(NULLIF(e.error_message, ''), NULLIF(e.error_code, '')), e.id "
                                         "FROM sync_event e JOIN vault v ON v.id = e.vault_id "
                                         "WHERE e.status = 'error' AND e.timestamp_end >= to_timestamp($1::bigint) "
                                         "  AND e.timestamp_end < to_timestamp($2::bigint) "
                                         "ORDER BY e.timestamp_end DESC, e.id DESC LIMIT $3",
                                         pqxx::params{static_cast<long long>(since), static_cast<long long>(until),
                                                      static_cast<long long>(limit)}))
-            out.push_back({.at = static_cast<std::uint64_t>(row[0].as<long long>()), .vault_id = row[1].as<unsigned int>(),
-                           .vault_name = row[2].as<std::string>(), .error = row[3].as<std::optional<std::string>>()});
+            out.push_back({.id = row[4].as<std::uint64_t>(), .at = static_cast<std::uint64_t>(row[0].as<long long>()),
+                           .vault_id = row[1].as<unsigned int>(), .vault_name = row[2].as<std::string>(), .error = row[3].as<std::optional<std::string>>()});
         return out;
     });
 }

@@ -110,6 +110,7 @@ void to_json(nlohmann::json& j, const TimelineEvent& event) {
          {"vault_id", timelineValue(event.vaultId)},
          {"vault_name", timelineValue(event.vaultName)},
          {"error", timelineValue(event.error)},
+         {"run_id", timelineValue(event.runId)},
          {"action", timelineValue(event.action)},
          {"actor", timelineValue(event.actor)}};
 }
@@ -150,7 +151,8 @@ nlohmann::json events(const Actor& actor, const EventsRequest& request) {
     for (const auto& run : db::query::sync::Event::failedBetween(since, until, wanted))
         found.push_back({.kind = "sync_failed", .at = run.at,
                          .message = "A sync of vault " + std::to_string(run.vault_id) + " ('" + run.vault_name + "') failed.",
-                         .severity = "error", .vaultId = run.vault_id, .vaultName = run.vault_name, .error = run.error});
+                         .severity = "error", .vaultId = run.vault_id, .vaultName = run.vault_name, .error = run.error,
+                         .runId = run.id});
     auto omitted = nlohmann::json::array();
     if (audit::canView(actor)) {
         for (const auto& r : audit::configChanges(actor, since * 1'000'000, until * 1'000'000, wanted))

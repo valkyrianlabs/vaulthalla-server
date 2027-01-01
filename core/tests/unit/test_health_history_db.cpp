@@ -13,6 +13,7 @@
 #include "health/History.hpp"
 #include "ops/Error.hpp"
 #include "ops/Health.hpp"
+#include "ops/Stats.hpp"
 #include "ops/Vaults.hpp"
 #include "protocols/ws/Router.hpp"
 #include "protocols/ws/Session.hpp"
@@ -198,6 +199,8 @@ TEST_F(HealthHistoryDb, TheTimelineMergesEverySourceNewestFirst) {
     EXPECT_EQ(events[0].at("action"), "health.finding.silence");
     EXPECT_EQ(events[1].at("error"), "AccessDenied");
     EXPECT_EQ(events[1].at("vault_name"), "timeline");
+    EXPECT_EQ(events[1].at("run_id"), ops::stats::syncRuns(superUser, vault->id, {}).at("runs").at(0).at("id"));
+    EXPECT_TRUE(events[0].at("run_id").is_null());
     EXPECT_EQ(events[6].at("previous_version"), "1.45.0");
     EXPECT_TRUE(timeline.at("omitted").empty());
     EXPECT_FALSE(timeline.at("truncated").get<bool>());

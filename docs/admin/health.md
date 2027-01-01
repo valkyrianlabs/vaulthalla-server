@@ -80,7 +80,9 @@ vh health events --since 7d
 vh health events --since "2026-12-30 14:00" --until "2026-12-30 16:00"
 ```
 
-It says what happened near a time, not what caused what. Findings are checked every minute, whether or not anybody looks, so
+`vh vault sync runs <vault>` lists the runs of one vault, with what each did and the error it ended with.
+
+`vh health events` says what happened near a time, not what caused what. Findings are checked every minute, whether or not anybody looks, so
 the times are exact to about a minute. Findings and starts are kept for 90 days from the upgrade that brought this list on
 (less of a finding that comes and goes all the time); syncs and configuration changes as long as the sync history and the
 [audit trail](/admin/audit-trail) keep them. Configuration changes are shown to accounts that may see the audit trail
@@ -203,6 +205,7 @@ Queued or running work is normal and never a finding: the Operations card only c
 A client that subscribes (`health.subscribe`, the `health.push` capability) is told within 15 seconds when a finding
 appears, clears or changes, and at once when someone acknowledges, silences or turns one back on. An account that can no
 longer see the findings is told nothing more about them. The evidence, the explanations and `health.events.list` come with the
-`health.evidence` capability; a client that doesn't know them shows the findings as before. See [WebSocket Protocol](/reference/ws-protocol).
+`health.evidence` capability; a client that doesn't know them shows the findings as before. With `health.drilldown`, a client can
+go from a finding to the failed operation it is about, and read a vault's sync runs and trends with their lowest and highest values. See [WebSocket Protocol](/reference/ws-protocol).
 
 Command reference: [vh health](/cli/health).

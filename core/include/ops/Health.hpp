@@ -50,6 +50,7 @@ struct TimelineEvent {
     std::optional<std::string> version{}, previousVersion{};
     std::optional<std::uint64_t> vaultId{};
     std::optional<std::string> vaultName{}, error{};
+    std::optional<std::uint64_t> runId{};   // SyncRun.id
     std::optional<std::string> action{}, actor{};
 };
 void to_json(nlohmann::json& j, const TimelineEvent& event);

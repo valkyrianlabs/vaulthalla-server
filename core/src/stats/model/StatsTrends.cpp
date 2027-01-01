@@ -17,6 +17,9 @@ void to_json(nlohmann::json& j, const StatsTrendPoint& point) {
     j = nlohmann::json{
         {"created_at", point.createdAt},
         {"value", point.value},
+        {"min", nullableStatsTrendValue(point.min)},
+        {"avg", nullableStatsTrendValue(point.avg)},
+        {"max", nullableStatsTrendValue(point.max)},
     };
 }
 

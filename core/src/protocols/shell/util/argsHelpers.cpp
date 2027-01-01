@@ -19,6 +19,10 @@
 #include <cctype>
 #include <algorithm>
 #include <limits>
+#include <charconv>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
 
 using vh::rbac::identities::User;
 using vh::rbac::identities::Group;
@@ -80,6 +84,34 @@ std::optional<unsigned int> parseUInt(const std::string& sv) {
     }
 
     return static_cast<unsigned int>(v);
+}
+
+std::optional<std::uint64_t> epochArg(const CommandCall& call, const std::string& key) {
+    const auto value = optVal(call, key);
+    if (!value) return std::nullopt;
+    std::uint64_t number = 0;
+    const auto* end = value->data() + value->size();
+    const auto [p, ec] = std::from_chars(value->data(), end, number);
+    if (ec == std::errc{} && p == end) return number;
+    if (ec == std::errc{} && p + 1 == end && (*p == 'm' || *p == 'h' || *p == 'd') && number < 100'000) {
+        const auto ago = number * (*p == 'm' ? 60 : *p == 'h' ? 3600 : 86400);
+        const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+        return ago < now ? now - ago : 0;
+    }
+    std::tm tm{};
+    int y = 0, mo = 0, d = 0, h = 0, mi = 0;
+    const bool day = value->size() == 10 && std::sscanf(value->c_str(), "%4d-%2d-%2d", &y, &mo, &d) == 3;
+    const bool minute = value->size() == 16 && std::sscanf(value->c_str(), "%4d-%2d-%2d%*1[T ]%2d:%2d", &y, &mo, &d, &h, &mi) == 5;
+    if ((day || minute) && y >= 1970 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31 && h >= 0 && h < 24 && mi >= 0 && mi < 60) {
+        tm.tm_year = y - 1900;
+        tm.tm_mon = mo - 1;
+        tm.tm_mday = d;
+        tm.tm_hour = h;
+        tm.tm_min = mi;
+        return static_cast<std::uint64_t>(timegm(&tm));
+    }
+    throw ops::Invalid("--" + key + " takes a time ago (24h), YYYY-MM-DD or \"YYYY-MM-DD HH:MM\" (UTC) or Unix seconds, not '" +
+                       *value + "'");
 }
 
 bool isCommandMatch(const std::vector<std::string>& path, std::string_view subcmd) {

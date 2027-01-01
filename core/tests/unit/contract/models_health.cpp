@@ -54,6 +54,7 @@ void checkHealthModels(Checker& c) {
                                                      health::unmeasured("fuse.checked", "Checked")},
                                         .subjects = {{.kind = "errno", .id = "EIO", .name = "Input/output error", .reason = "disk",
                                                       .detail = "12 in the last hour", .at = 1795700000},
+                                                     {.kind = "operation", .id = "operation", .name = "copy", .recordId = "812"},
                                                      health::vaultSubject(9)}}};
     for (const auto& e : raised.why.evidence) c.check(json(e), "HealthEvidence", e.rule);
     for (const auto& s : raised.why.subjects) c.check(json(s), "HealthSubject", s.kind);
@@ -79,7 +80,7 @@ void checkHealthModels(Checker& c) {
     c.check(json(ops::health::TimelineEvent{.kind = "version_changed", .at = 1795700000, .message = "started", .version = "1.46.0",
                                             .previousVersion = "1.45.0"}), "HealthEvent", "an upgrade");
     c.check(json(ops::health::TimelineEvent{.kind = "sync_failed", .at = 1795700000, .message = "failed", .severity = "error",
-                                            .vaultId = 3, .vaultName = "photos", .error = "AccessDenied"}), "HealthEvent", "a sync");
+                                            .vaultId = 3, .vaultName = "photos", .error = "AccessDenied", .runId = 812}), "HealthEvent", "a sync");
     c.check(json(ops::health::TimelineEvent{.kind = "config_changed", .at = 1795700000, .message = "changed",
                                             .action = "trash.server.set", .actor = "admin"}), "HealthEvent", "a setting");
 

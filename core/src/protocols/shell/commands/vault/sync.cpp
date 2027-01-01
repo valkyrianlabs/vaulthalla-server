@@ -3,6 +3,7 @@
 #include "ops/Hybrid.hpp"
 #include "ops/BucketRule.hpp"
 #include "ops/CloudStorage.hpp"
+#include "ops/Stats.hpp"
 #include "protocols/shell/util/runOp.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "runtime/Deps.hpp"
@@ -909,6 +910,54 @@ static CommandResult handle_vault_sync_dry_run(const CommandCall& call) {
     }
 }
 
+static std::string syncRunsText(const nlohmann::json& page) {
+    const auto& runs = page.at("runs");
+    if (runs.empty()) return "No sync runs recorded in this time.\n";
+    const auto count = [](const nlohmann::json& run, const char* key) { return std::to_string(run.at(key).get<std::uint64_t>()); };
+    Table table({{"ID", Align::Right}, {"STARTED (UTC)"}, {"TOOK", Align::Right}, {"STATUS"}, {"TRIGGER"}, {"BUCKET", Align::Right},
+                 {"OPS", Align::Right}, {"FAILED", Align::Right}, {"CONFLICTS", Align::Right}, {"UP", Align::Right},
+                 {"DOWN", Align::Right}});
+    std::string why;
+    for (const auto& run : runs) {
+        const auto& took = run.at("duration_seconds");
+        table.add_row({count(run, "id"), timestampToString(run.at("started_at").get<std::time_t>()),
+                       took.is_null() ? "-" : std::to_string(took.get<std::uint64_t>()) + "s", run.at("status").get<std::string>(),
+                       run.at("trigger").get<std::string>(), run.at("remote_id").is_null() ? "-" : count(run, "remote_id"),
+                       count(run, "num_ops_total"), count(run, "num_failed_ops"), count(run, "num_conflicts"),
+                       units::sizeText(run.at("bytes_up").get<std::uint64_t>()),
+                       units::sizeText(run.at("bytes_down").get<std::uint64_t>())});
+        std::string said;
+        for (const char* key : {"error_code", "error_message", "stall_reason"})
+            if (!run.at(key).is_null()) said += (said.empty() ? "" : ": ") + run.at(key).get<std::string>();
+        if (!said.empty()) why += "  " + count(run, "id") + "  " + said + "\n";
+    }
+    auto out = table.render();
+    if (!out.ends_with('\n')) out += '\n';
+    if (!why.empty()) out += "\nWhat went wrong:\n" + why;
+    if (!page.at("next_before").is_null()) out += "There are older ones: --before " + count(page, "next_before") + "\n";
+    return out;
+}
+
+static CommandResult handle_vault_sync_runs(const CommandCall& call) {
+    constexpr const auto* ERR = "vault sync runs";
+    const auto usage = resolveUsage({"vault", "sync", "runs"});
+    validatePositionals(call, usage);
+    const auto vLkp = resolveVault(call, call.positionals[0], usage, ERR);
+    if (!vLkp || !vLkp.ptr) return invalid(vLkp.error);
+
+    return runOp(ERR, [&] {
+        const auto number = [&](const std::string& key) -> std::optional<std::uint64_t> {
+            const auto value = optVal(call, key);
+            if (!value) return std::nullopt;
+            const auto parsed = parseUInt(*value);
+            if (!parsed) throw vh::ops::Invalid("--" + key + " must be a number");
+            return *parsed;
+        };
+        return ops::stats::syncRuns(call.user, vLkp.ptr->id, {.since = epochArg(call, "since"), .until = epochArg(call, "until"),
+                                                              .limit = number("limit"), .beforeId = number("before")});
+    }, [&](const nlohmann::json& page) { return hasFlag(call, "json") ? page.dump(2) + "\n" : syncRunsText(page); });
+}
+
 static CommandResult handle_vault_sync_bucket(const CommandCall& call) {
     constexpr const auto* ERR = "vault sync bucket";
     const auto usage = resolveUsage({"vault", "sync", "bucket"});
@@ -1051,6 +1100,7 @@ CommandResult commands::vault::handle_sync(const CommandCall& call) {
     if (isVaultSyncMatch("bucket", arg)) return handle_vault_sync_bucket(subcall);
     if (isVaultSyncMatch("inventory", arg)) return handle_vault_sync_inventory(subcall);
     if (isVaultSyncMatch("events", arg)) return handle_vault_sync_events(subcall);
+    if (isVaultSyncMatch("runs", arg)) return handle_vault_sync_runs(subcall);
     if (isVaultSyncMatch("info", arg)) return handle_vault_sync_info(subcall);
     if (isVaultSyncMatch("dry-run", arg) || isVaultSyncMatch("dryrun", arg) || isVaultSyncMatch("plan", arg))
         return handle_vault_sync_dry_run(subcall);

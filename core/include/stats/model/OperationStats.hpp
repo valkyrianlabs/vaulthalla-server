@@ -11,7 +11,8 @@
 namespace vh::stats::model {
 
 struct RecentOperationError {
-    std::string source;
+    std::string source;              // operation | share_upload: the table of the row
+    std::string id{};                // the row's id there
     std::string operation;
     std::string status;
     std::string target;
@@ -54,7 +55,9 @@ struct OperationStats {
     std::uint64_t uploadBytesReceivedActive = 0;
     std::optional<std::uint64_t> oldestActiveUploadAgeSeconds;
 
-    std::vector<RecentOperationError> recentOperationErrors;
+    std::vector<RecentOperationError> recentOperationErrors;   // the latest eight of any time, cancelled ones too
+    // Whole system only, not in the JSON: the newest eight of those failedOperations24h and failedShareUploads24h count.
+    std::vector<RecentOperationError> recentFailures{};
     std::uint64_t checkedAt = 0;
 
     void finalize();

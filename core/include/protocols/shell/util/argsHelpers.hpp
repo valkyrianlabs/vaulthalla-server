@@ -7,6 +7,7 @@
 #include "rbac/identities/Fwd.hpp"
 #include "rbac/Fwd.hpp"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -63,6 +64,8 @@ namespace vh::protocols::shell {
 
     std::optional<unsigned int> parseUInt(const std::string &sv);
 
+    // The option as epoch seconds: "24h" (that long ago), a day or a minute in UTC, or Unix seconds. Throws ops::Invalid.
+    std::optional<std::uint64_t> epochArg(const CommandCall &call, const std::string &key);
 
     [[nodiscard]] bool hasFlag(const CommandCall &c, const std::string &key);
 

@@ -257,7 +257,7 @@ std::string digest(const Snapshot& snapshot) {
     parts.reserve(snapshot.findings.size() + snapshot.silences.size());
     for (const auto& finding : snapshot.findings) {
         auto part = finding.raised.code + "\x1f" + finding.raised.subject + "\x1f" + finding.raised.severity + "\x1f" + finding.state;
-        for (const auto& s : finding.raised.why.subjects) part += "\x1f" + s.kind + ":" + s.id + ":" + s.reason.value_or("");
+        for (const auto& s : finding.raised.why.subjects) part += "\x1f" + s.kind + ":" + s.id + ":" + s.reason.value_or("") + ":" + s.recordId.value_or("");
         parts.push_back(std::move(part));
     }
     for (const auto& mark : snapshot.silences)

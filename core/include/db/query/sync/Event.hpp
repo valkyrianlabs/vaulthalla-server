@@ -43,8 +43,24 @@ public:
     };
     [[nodiscard]] static BucketChanges bucketChanges(::vh::vault::model::RemoteRef remote,
                                                      std::chrono::days within = std::chrono::days(30));
-    static std::vector<EventPtr> getEvents(unsigned int vaultId, unsigned int limit, unsigned int offset);
-    static std::vector<EventPtr> getEvents(unsigned int vaultId);
+    // A vault's recorded passes, the newest first, without what each one moved or its conflicts.
+    struct Run {
+        std::uint64_t id{};
+        std::string run_uuid{};
+        std::optional<std::uint64_t> remote_id{};        // none: a local vault, or a remote that is gone
+        std::string status{}, trigger{};                 // as sync_event has them
+        std::uint64_t retry_attempt{};
+        std::time_t started_at{};
+        std::optional<std::time_t> ended_at{}, heartbeat_at{};
+        std::uint64_t num_ops_total{}, num_failed_ops{}, num_conflicts{}, bytes_up{}, bytes_down{};
+        std::optional<std::string> error_code{}, error_message{}, stall_reason{};
+    };
+    struct RunsWanted {
+        std::optional<std::uint64_t> since{}, until{};   // since <= its start < until (epoch seconds)
+        std::optional<std::uint64_t> before_id{};        // older than this one
+        std::size_t limit{100};
+    };
+    static std::vector<Run> runs(unsigned int vaultId, const RunsWanted& wanted);
     static void heartbeat(const EventPtr& event);
 
     // Vaults (sync on) whose last kFailingRuns finished passes all ended in error, by id, each with its last error. A pass that is running, or
@@ -59,6 +75,7 @@ public:
 
     // Passes that ended in error, since <= end < until, newest first (health::events).
     struct FailedRun {
+        std::uint64_t id{};
         std::uint64_t at{};
         unsigned int vault_id{};
         std::string vault_name{};

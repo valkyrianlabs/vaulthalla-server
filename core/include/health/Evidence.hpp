@@ -33,6 +33,7 @@ struct Subject {
     std::optional<std::string> reason{};                 // a stable word: "low_space"
     std::optional<std::string> detail{};                 // for people
     std::optional<std::uint64_t> at{};                   // when it happened (epoch seconds)
+    std::optional<std::string> recordId{};               // the one row it is about, where `id` only says of which table
 };
 
 struct Why {

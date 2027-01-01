@@ -1081,6 +1081,7 @@ export interface WebSocketCommandMap {
   'stats.vault': { payload: { vault_id: number }; response: { stats: VaultStats } }
 
   'stats.vault.sync': { payload: { vault_id: number }; response: { stats: VaultSyncHealth } }
+  'stats.vault.sync.runs': WsContract['stats.vault.sync.runs']
 
   'stats.vault.activity': { payload: { vault_id: number }; response: { stats: VaultActivity } }
 

@@ -2,7 +2,12 @@
 
 #include "ops/Actor.hpp"
 
+#include "db/query/sync/Event.hpp"
+
+#include <nlohmann/json_fwd.hpp>
+
 #include <cstdint>
+#include <optional>
 #include <string_view>
 
 // Who may read stats (#166). Every stats.* ws command authorizes here; the stats models and queries beneath never do.
@@ -20,5 +25,20 @@ void requireSystem(const Actor& actor, std::string_view what);
 // security stats cover the whole vault, past any path overrides that hide parts of it from them.
 [[nodiscard]] bool canViewVault(const Actor& actor, std::uint32_t vaultId);
 void requireVault(const Actor& actor, std::uint32_t vaultId, std::string_view what);
+
+inline constexpr std::uint64_t kDefaultSyncRuns = 100;
+inline constexpr std::uint64_t kMaxSyncRuns = 500;
+
+struct SyncRunsRequest {
+    std::optional<std::uint64_t> since{}, until{};   // epoch seconds
+    std::optional<std::uint64_t> limit{};            // 1..kMaxSyncRuns
+    std::optional<std::uint64_t> beforeId{};         // the next_before of the page before
+};
+
+// A vault's recorded sync runs, the newest first (contract model VaultSyncRuns), for whoever sees its sync health. Kept as long
+// as sync.event_audit_retention_days and sync.event_audit_max_entries say.
+[[nodiscard]] nlohmann::json syncRuns(const Actor& actor, std::uint32_t vaultId, const SyncRunsRequest& request);
+// Contract model SyncRun.
+[[nodiscard]] nlohmann::json syncRunJson(const db::query::sync::Event::Run& run);
 
 }

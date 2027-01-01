@@ -126,6 +126,8 @@ struct SampleBatch {
 
 struct MetricSamples {
     static void insertBatch(const SampleBatch& batch);
+    // When the newest sample of a metric (a vault's, or the system's) ended; nullopt: there is none.
+    static std::optional<std::uint64_t> lastWindowEnd(const std::string& metricKey, std::optional<std::uint32_t> vaultId);
     static void purgeRawOlderThan(std::uint32_t retentionDays);
     // Deletes the rollups of one tier (300 or 3600 seconds) that ended more than retentionDays (at least 1) ago, and
     // returns how many. Deleted rows don't shrink the table on disk; see docs/reference/configuration.md.

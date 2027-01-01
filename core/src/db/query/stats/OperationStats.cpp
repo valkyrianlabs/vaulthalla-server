@@ -81,13 +81,14 @@ void applyUploads(Model& stats, const pqxx::result& res) {
     stats.oldestActiveUploadAgeSeconds = optionalOperationStatsUInt64(row, "oldest_active_upload_age_seconds");
 }
 
-void applyRecentErrors(Model& stats, const pqxx::result& res) {
-    stats.recentOperationErrors.clear();
-    stats.recentOperationErrors.reserve(res.size());
+std::vector<RecentError> recentErrors(const pqxx::result& res) {
+    std::vector<RecentError> out;
+    out.reserve(res.size());
 
     for (const auto& row : res) {
-        stats.recentOperationErrors.push_back(RecentError{
+        out.push_back(RecentError{
             .source = operationStatsString(row, "source"),
+            .id = operationStatsString(row, "id"),
             .operation = operationStatsString(row, "operation"),
             .status = operationStatsString(row, "status"),
             .target = operationStatsString(row, "target"),
@@ -96,6 +97,7 @@ void applyRecentErrors(Model& stats, const pqxx::result& res) {
             .occurredAt = optionalOperationStatsTimestamp(row, "occurred_at"),
         });
     }
+    return out;
 }
 
 std::shared_ptr<Model> snapshotWithQueries(
@@ -113,11 +115,12 @@ std::shared_ptr<Model> snapshotWithQueries(
     if (vaultId) {
         applyOperations(*stats, txn.exec(pqxx::prepped{operationsQuery}, *vaultId));
         applyUploads(*stats, txn.exec(pqxx::prepped{uploadsQuery}, *vaultId));
-        applyRecentErrors(*stats, txn.exec(pqxx::prepped{errorsQuery}, *vaultId));
+        stats->recentOperationErrors = recentErrors(txn.exec(pqxx::prepped{errorsQuery}, *vaultId));
     } else {
         applyOperations(*stats, txn.exec(pqxx::prepped{operationsQuery}));
         applyUploads(*stats, txn.exec(pqxx::prepped{uploadsQuery}));
-        applyRecentErrors(*stats, txn.exec(pqxx::prepped{errorsQuery}));
+        stats->recentOperationErrors = recentErrors(txn.exec(pqxx::prepped{errorsQuery}));
+        stats->recentFailures = recentErrors(txn.exec(pqxx::prepped{"operation_stats.system_recent_failures"}));
     }
 
     stats->finalize();
@@ -147,6 +150,16 @@ std::shared_ptr<::vh::stats::model::OperationStats> OperationStats::snapshotForV
             "operation_stats.vault_uploads",
             "operation_stats.vault_recent_errors"
         );
+    });
+}
+
+std::uint64_t OperationStats::failedBetween(const std::optional<std::uint32_t> vaultId, const std::uint64_t since,
+                                            const std::uint64_t until) {
+    return Transactions::exec("OperationStats::failedBetween", [&](pqxx::work& txn) {
+        pqxx::params p{static_cast<long long>(since), static_cast<long long>(until)};
+        if (vaultId) p.append(*vaultId);
+        return txn.exec(pqxx::prepped{vaultId ? "operation_stats.vault_failed_between" : "operation_stats.system_failed_between"}, p)
+            .one_field_ref().as<std::uint64_t>();
     });
 }
 

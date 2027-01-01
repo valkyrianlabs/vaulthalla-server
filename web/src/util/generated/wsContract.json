@@ -106,6 +106,11 @@
       "since": "1.17.0"
     },
     {
+      "description": "From a finding to its records: stats.vault.sync.runs pages through a vault's recorded sync runs; recent_operation_errors carry id, and a health subject about a failed operation record_id; a sync_failed event of health.events.list has its run's id, run_id; the trends have the series operations_failed, and min, avg and max on each point (design/health/findings.md §2e).",
+      "name": "health.drilldown",
+      "since": "1.46.0"
+    },
+    {
       "description": "Each health finding says why: evidence (the numbers and limits that raised it), subjects (which vaults, pools or services), opened_at, opened_count_7d, an explanation and remedies of kind shell; and health.events.list answers what happened in a range of time (design/health/findings.md §2a-2d).",
       "name": "health.evidence",
       "since": "1.46.0"
@@ -7885,6 +7890,16 @@
           ]
         },
         {
+          "description": "sync_failed: the run's id in stats.vault.sync.runs (capability health.drilldown).",
+          "minimum": 0,
+          "name": "run_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
           "description": "config_changed: the audit trail's action.",
           "name": "action",
           "required": true,
@@ -8582,6 +8597,15 @@
           "required": true,
           "types": [
             "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "The one record it is about (capability health.drilldown). kind operation: the row's id, in the table this subject's id names (the source of recent_operation_errors).",
+          "name": "record_id",
+          "required": false,
+          "types": [
+            "string",
             "null"
           ]
         }
@@ -11128,8 +11152,17 @@
         {
           "fields": [
             {
+              "description": "operation or share_upload.",
               "name": "source",
               "required": true,
+              "types": [
+                "string"
+              ]
+            },
+            {
+              "description": "The row's id, unique within its source (capability health.drilldown). A health finding's subject names the same row in record_id.",
+              "name": "id",
+              "required": false,
               "types": [
                 "string"
               ]
@@ -21062,6 +21095,7 @@
             {
               "fields": [
                 {
+                  "description": "The end of the point's time (5 minutes; an hour in windows over 168 hours), in epoch seconds.",
                   "minimum": 0,
                   "name": "created_at",
                   "required": true,
@@ -21070,10 +21104,36 @@
                   ]
                 },
                 {
+                  "description": "The last one measured; of operations_failed, how many failed.",
                   "name": "value",
                   "required": true,
                   "types": [
                     "number"
+                  ]
+                },
+                {
+                  "description": "The lowest in the point's time (capability health.drilldown). null, as avg and max: a total, or not kept.",
+                  "name": "min",
+                  "required": false,
+                  "types": [
+                    "number",
+                    "null"
+                  ]
+                },
+                {
+                  "name": "avg",
+                  "required": false,
+                  "types": [
+                    "number",
+                    "null"
+                  ]
+                },
+                {
+                  "name": "max",
+                  "required": false,
+                  "types": [
+                    "number",
+                    "null"
                   ]
                 }
               ],
@@ -23941,6 +24001,178 @@
         }
       ],
       "name": "SyncRemoteProgress"
+    },
+    {
+      "description": "One recorded sync run, in short (core/src/ops/Stats.cpp syncRunJson).",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "run_uuid",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "description": "The bucket it synced with (the vault's remote); null for a local vault, or when the remote is gone.",
+          "minimum": 0,
+          "name": "remote_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "enum": [
+            "pending",
+            "running",
+            "success",
+            "stalled",
+            "error",
+            "cancelled"
+          ],
+          "name": "status",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "enum": [
+            "schedule",
+            "manual",
+            "startup",
+            "webhook",
+            "retry"
+          ],
+          "name": "trigger",
+          "required": true,
+          "types": [
+            "string"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "retry_attempt",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Epoch seconds.",
+          "minimum": 0,
+          "name": "started_at",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "null: it hasn't ended, or the server stopped before it did (see heartbeat_at).",
+          "minimum": 0,
+          "name": "ended_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "When it last gave a sign of life.",
+          "minimum": 0,
+          "name": "heartbeat_at",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "null without ended_at.",
+          "minimum": 0,
+          "name": "duration_seconds",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "num_ops_total",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "num_failed_ops",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "num_conflicts",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes_up",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "minimum": 0,
+          "name": "bytes_down",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "name": "error_code",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "name": "error_message",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        },
+        {
+          "description": "Why a budget or a silence stopped it.",
+          "name": "stall_reason",
+          "required": true,
+          "types": [
+            "string",
+            "null"
+          ]
+        }
+      ],
+      "name": "SyncRun"
     },
     {
       "description": "A conflict recorded by a sync run (core/src/sync/model/Conflict.cpp to_json).",
@@ -36589,6 +36821,48 @@
       "name": "VaultSyncHealth"
     },
     {
+      "description": "A page of a vault's recorded sync runs, the newest first (ops::stats::syncRuns).",
+      "fields": [
+        {
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "items": "object",
+          "model": "SyncRun",
+          "name": "runs",
+          "required": true,
+          "types": [
+            "array"
+          ]
+        },
+        {
+          "description": "As applied.",
+          "minimum": 0,
+          "name": "limit",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Pass as before_id for the older ones; null: there are none.",
+          "minimum": 0,
+          "name": "next_before",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "name": "VaultSyncRuns"
+    },
+    {
       "description": "vaults.*: deleted-vault retention and S3 vault defaults (Config.cpp to_json(VaultsConfig)). Durations are config duration strings (\"30s\", \"5m\", \"12h\", \"90d\", \"2w\").",
       "fields": [
         {
@@ -36762,7 +37036,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "d46667011c6ed2376f6c6b3de37c58f4f31640fb0f76fe56b08717d8d46874ef",
+  "models_hash": "b46fbb8129e2818d58619e6583f438a3386fd2cbb306cfeff2108c6db9462a35",
   "protocol": {
     "min": 1,
     "version": 1
@@ -102510,7 +102784,7 @@
       "client_timeout_ms": 15000,
       "command": "stats.system.trends",
       "confirmations": [],
-      "description": "System metric trend series from the stats rollups. Needs admin.stats.view.",
+      "description": "System metric trend series from the stats rollups (operations_failed: what failed in each point's time; operations_failed_24h: a rolling day). Needs admin.stats.view.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -103071,9 +103345,102 @@
     {
       "auth": "human",
       "client_timeout_ms": 15000,
+      "command": "stats.vault.sync.runs",
+      "confirmations": [],
+      "description": "A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how each ended, its counts and its error. At most `limit` of them; for older ones ask again with before_id = next_before. Runs are kept up to 30 days (sync.event_audit_retention_days), and a busy server keeps fewer because of sync.event_audit_max_entries. Needs vault ownership or the admin vault View/ViewStats permission on the vault.",
+      "effect": "read",
+      "input": "payload",
+      "operation": null,
+      "payload": [
+        {
+          "description": "Vault id.",
+          "generator": {
+            "attrs": [
+              "id"
+            ],
+            "entity": "vault",
+            "kind": "ref",
+            "scope": "any"
+          },
+          "minimum": 0,
+          "name": "vault_id",
+          "required": true,
+          "types": [
+            "integer"
+          ]
+        },
+        {
+          "description": "Started at or after this (epoch seconds).",
+          "minimum": 0,
+          "name": "since",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Started before this (epoch seconds).",
+          "minimum": 0,
+          "name": "until",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "How many runs. Default: 100.",
+          "maximum": 500,
+          "minimum": 1,
+          "name": "limit",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
+          "description": "Paging: runs older than the one with this id (next_before).",
+          "minimum": 1,
+          "name": "before_id",
+          "required": false,
+          "types": [
+            "integer",
+            "null"
+          ]
+        }
+      ],
+      "refusal_codes": [
+        "unauthorized",
+        "denied",
+        "invalid"
+      ],
+      "refusal_kinds": [
+        "unauthorized",
+        "denied",
+        "invalid"
+      ],
+      "response": [
+        {
+          "model": "VaultSyncRuns",
+          "name": "stats",
+          "required": true,
+          "types": [
+            "object"
+          ]
+        }
+      ],
+      "response_model": null,
+      "untyped_refusals": [],
+      "variants": []
+    },
+    {
+      "auth": "human",
+      "client_timeout_ms": 15000,
       "command": "stats.vault.trends",
       "confirmations": [],
-      "description": "A vault's metric trend series from the stats rollups. Needs vault ownership or the admin vault View/ViewStats permission on the vault.",
+      "description": "A vault's metric trend series from the stats rollups (operations_failed: what failed since the point before). Needs vault ownership or the admin vault View/ViewStats permission on the vault.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -115714,5 +116081,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "9cc7957210a31e42e5a6050e23c76172dd7c9b37bb3385a2f6adf4d09ce0f34b"
+  "ws_hash": "a76c19a77e1e793feff42b6af71f1d59039eb61a83685c828a4e4740d1d25f47"
 }

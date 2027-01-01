@@ -1,0 +1,5 @@
+- New ws command stats.vault.sync.runs and `vh vault sync runs`: a vault's recorded sync runs, paged; capability health.drilldown
+- ws: recent_operation_errors carry id, health subjects record_id, and trend points min, avg and max
+- ws: a sync_failed event of health.events.list carries run_id, the run's id in stats.vault.sync.runs
+- Fix: the health finding about failed operations names failures only; recent cancelled operations no longer crowd them out
+- New trend operations_failed, per vault and for the server: the operations and share uploads that failed in each point's time
