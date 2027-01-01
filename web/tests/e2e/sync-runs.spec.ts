@@ -93,7 +93,7 @@ test('a mark for every run, each state with its own shape and icon', async ({ pa
   const all = await Promise.all([920, 919, 918, 917, 914, 910].map(id => shape(page, id)))
   expect(new Set(all).size).toBe(6)
   await expect(page.getByTestId('sync-runs-legend').getByRole('listitem')).toHaveText(['Success 45', 'Failed 1', 'Stalled 1', 'Cancelled 1', 'No sign of life 1', 'Running 1'])
-  await expect(page.getByTestId('sync-runs')).toContainText('up to 30 days, and fewer on a busy server')
+  await expect(page.getByTestId('sync-runs')).toContainText('up to 30 days. A busy server keeps fewer of those that succeeded')
   // The newest is in view, the page is no wider for it.
   await expect(mark(page, 920)).toBeInViewport()
   await mark(page, 914).hover()

@@ -872,7 +872,8 @@ vh vault sync reconcile <vault> --allow-list-scan
 
 Needs what the vault's sync health in the console needs: owning the vault, or the admin vault permissions View and ViewStats on it.
 Runs are kept for 30 days (`sync.event_audit_retention_days`). A busy server keeps fewer of those that succeeded: the newest
-`sync.event_audit_max_entries` of all vaults ([Configuration](/reference/configuration)). A run that the server's stop cut short is
+`sync.event_audit_max_entries` of all vaults ([Configuration](/reference/configuration)); of its other runs a vault keeps its newest
+that many. A run that the server's stop cut short is
 closed as `cancelled` at the next start and says so; it ends at its last sign of life.
 
 ::docs-table[vh vault sync runs]{kind="options" from="cli:vault sync runs" complete}

@@ -459,7 +459,7 @@ export const SECTIONS: SectionDef[] = [
         key: 'event_audit_max_entries',
         advanced: true,
         label: 'Keep at most',
-        hint: 'Counts sync runs that succeeded, of all vaults. Runs that failed or stalled stay for the days above.',
+        hint: 'Counts sync runs that succeeded, of all vaults. Runs that failed or stalled stay for the days above, for each vault its newest this many.',
         type: int('events', 1000),
       },
     ],

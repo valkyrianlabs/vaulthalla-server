@@ -263,6 +263,29 @@ TEST_F(SyncRunTruthDbTest, TheEntryCapTakesOnlySuccessfulRuns) {
         << "the newest success of a vault";
 }
 
+TEST_F(SyncRunTruthDbTest, AVaultKeepsItsNewestRunsThatDidNotSucceed) {
+    const auto cap = config::Registry::get().sync.event_audit_max_entries;
+    // A vault whose every pass stalls: a row a minute, all of them inside their days.
+    sql("INSERT INTO sync_event (vault_id, status, timestamp_begin, timestamp_end) SELECT $1, 'stalled', "
+        "CURRENT_TIMESTAMP - make_interval(secs => n * 60), CURRENT_TIMESTAMP - make_interval(secs => n * 60) "
+        "FROM generate_series(1, $2::int + 25) n", pqxx::params{vaultId, cap});
+    const auto open = began(3 * 86400, "running");
+    const auto other = ops::vaults::create(superUser, {.name = "signals_" + std::to_string(++vaults),
+                                                       .type = vault::model::VaultType::Local})->id;
+    sql("INSERT INTO sync_event (vault_id, status, timestamp_begin) SELECT $1, 'error', CURRENT_TIMESTAMP - make_interval(days => n) "
+        "FROM generate_series(5, 7) n", pqxx::params{other});
+    const auto of = [&](const unsigned int vault, const std::string& where) {
+        return sql("SELECT count(*) FROM sync_event WHERE vault_id = $1 AND " + where, pqxx::params{vault}).one_field_ref().as<unsigned int>();
+    };
+
+    db::query::sync::Event::purgeOld();
+
+    EXPECT_EQ(of(vaultId, "status = 'stalled'"), cap) << "its newest, no more";
+    EXPECT_EQ(of(vaultId, "status = 'stalled' AND timestamp_begin > CURRENT_TIMESTAMP - INTERVAL '2 minutes'"), 1u) << "the newest stay";
+    EXPECT_EQ(of(vaultId, "id = " + std::to_string(open)), 1u) << "an open run is never taken";
+    EXPECT_EQ(of(other, "status = 'error'"), 3u) << "one vault's runs don't push out another's";
+}
+
 TEST_F(HealthSignalsDbTest, DatabaseWindowsStartFromTheStoredSnapshots) {
     using db::query::stats::DbStats;
     const auto store = [](const long long deadlocks, const long long temp, const int minutesAgo, const std::string& extra) {

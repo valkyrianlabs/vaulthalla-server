@@ -22040,7 +22040,7 @@
           ]
         },
         {
-          "description": "How many runs that succeeded are kept, the newest of all vaults. Others stay for event_audit_retention_days.",
+          "description": "How many runs that succeeded are kept, the newest of all vaults. Others stay for event_audit_retention_days, for each vault its newest this many.",
           "minimum": 0,
           "name": "event_audit_max_entries",
           "required": true,
@@ -37042,7 +37042,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "36e1cff9c420ece16478b33cecd74a82951cd5751fbfff9cb687480db1ba3b11",
+  "models_hash": "67e7ecbdd1e278f7ddd7155932eaf55acc7a3bd327f3edb28d845ba5ef52dab2",
   "protocol": {
     "min": 1,
     "version": 1

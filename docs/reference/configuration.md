@@ -503,7 +503,7 @@ Sync event audit settings control how long a server keeps its sync runs:
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `sync.event_audit_retention_days` | `30` | Days sync runs are kept, at least 7. |
-| `sync.event_audit_max_entries` | `5000` | How many runs that succeeded are kept, the newest of all vaults, at least 1000. Runs that ended any other way, and the last success of each vault and bucket, stay for the days above. |
+| `sync.event_audit_max_entries` | `5000` | How many runs that succeeded are kept, the newest of all vaults, at least 1000. Runs that ended any other way stay for the days above, for each vault its newest this many; so does the last success of each vault and bucket. |
 
 Short retention reduces database growth but can remove useful sync troubleshooting context.
 

@@ -157,7 +157,8 @@ auth:
 sync:
   event_audit_retention_days: 30          # Keep sync runs for this many days, minimum 7
   event_audit_max_entries: 5000           # Of the runs that succeeded keep only this many, the newest of all vaults,
-                                          # minimum 1000. Runs that failed or stalled stay for the days above.
+                                          # minimum 1000. Runs that failed or stalled stay for the days above,
+                                          # for each vault its newest this many.
   worker_threads: 0                       # Threads running sync operations (uploads, downloads, deletes); 0 = one per
                                           # CPU core (at least 4, at most 64). Read at startup.
   max_concurrent_passes: 4                # Sync passes running at once, on threads of their own. Read at startup.
