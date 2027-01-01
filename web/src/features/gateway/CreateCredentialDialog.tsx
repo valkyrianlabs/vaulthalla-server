@@ -119,7 +119,7 @@ const CreateForm = ({
       size="lg"
       data-testid="s3-gateway-create-credential-modal"
       title="Create gateway key"
-      description="The sign-in a program uses to reach your buckets: a key and its secret."
+      description="An access key and secret an S3 client uses to reach bound buckets."
       footer={
         <>
           <Button variant="ghost" onClick={onCancel}>
@@ -195,7 +195,7 @@ const CreateForm = ({
 
         {scope !== 'user_access' ?
           <Field
-            label="Role in these vaults"
+            label="Default vault role"
             htmlFor="gw-role"
             required
             error={show('role')}
@@ -270,8 +270,8 @@ const CreateForm = ({
         <CheckRow
           id="gw-local-budget"
           testId="s3-gateway-create-enforce-local-budget"
-          label="Count files served from this server against the budget, too"
-          hint="Usually only requests that reach your storage provider count, because only they cost money. On: every request of this key counts."
+          label="Count cache and local hits against this key’s budget"
+          hint="Off by default: requests served without an upstream S3 call don’t use up budgets. On: every request is gateway usage for this key."
           checked={localBudget}
           onCheckedChange={setLocalBudget}
         />

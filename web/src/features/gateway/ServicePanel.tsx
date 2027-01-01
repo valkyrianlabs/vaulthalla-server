@@ -76,17 +76,17 @@ export const ServicePanel = ({
       }>
       <StatGrid className="xl:grid-cols-4">
         <StatTile
-          label="Listens on"
+          label="Bind address"
           value={bind ? <span className="font-mono text-sm" title={bind}>{bind}</span> : null}
           hint={
-            isWildcardBind(s) ? 'Every network this server is on'
+            isWildcardBind(s) ? 'Listens on every interface'
             : s?.configured === false ?
               'Not configured'
             : undefined
           }
         />
         <StatTile
-          label="Open connections"
+          label="Active sessions"
           value={s?.active_sessions === null || !s ? null : formatInt(s.active_sessions)}
         />
         <StatTile

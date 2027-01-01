@@ -142,7 +142,7 @@ export const CredentialsPage = () => {
         <EmptyState
           className="panel"
           title="You don't have access to this"
-          description="Your role doesn’t let you see provider credentials. Ask an administrator if you need them."
+          description="Viewing provider credentials needs an admin.keys.api permission."
         />
       : <QueryState query={list}>
           {rows =>

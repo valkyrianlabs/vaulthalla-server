@@ -84,7 +84,7 @@ export const SyncPolicyFields = ({ hybrid, readable, disabled }: { hybrid: boole
                 label="Look for changes in the bucket"
                 htmlFor={`${ids}-list`}
                 hint={
-                  listEvery === '0' ? 'What somebody changes there is noticed only when the provider tells, or when somebody asks for it.'
+                  listEvery === '0' ? 'What somebody changes there is only noticed by events or a reconcile.'
                   : 'Lists the bucket, one request for each 1,000 files. Automatic: every hour up to 100,000 files, every day above. Not needed while event-driven sync works.'
                 }>
                 <Select id={`${ids}-list`} disabled={disabled} {...register('sync.list_every_seconds')}>
@@ -98,7 +98,7 @@ export const SyncPolicyFields = ({ hybrid, readable, disabled }: { hybrid: boole
               </Field>
             </>
           ) : null}
-          <Field label="Oldest picture of the bucket (seconds)" htmlFor={`${ids}-index-age`} hint="A sync stops when what this server knows of the bucket is older than this. Empty = no limit.">
+          <Field label="Max remote index age (seconds)" htmlFor={`${ids}-index-age`} hint="A sync stops when what this server knows of the bucket is older than this. Empty = no limit.">
             <Input id={`${ids}-index-age`} inputMode="numeric" placeholder="No limit" disabled={disabled} className="tabular" {...register('sync.max_remote_index_age_seconds', { pattern: { value: /^\s*\d*\s*$/, message: 'Whole seconds, or empty' } })} />
           </Field>
         </div>

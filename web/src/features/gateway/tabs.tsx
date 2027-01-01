@@ -42,9 +42,9 @@ import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 
 const unbind = async (b: BucketBinding) => {
   const ok = await confirm({
-    title: `Close the bucket “${b.bucket_name}”?`,
-    description: 'Programs can no longer reach the vault under this name. The vault and its files stay as they are.',
-    confirmLabel: 'Close it',
+    title: `Unbind bucket “${b.bucket_name}”?`,
+    description: 'Clients can no longer reach the vault under this bucket name. The vault and its files stay.',
+    confirmLabel: 'Unbind',
   })
   if (!ok) return
   try {
@@ -52,7 +52,7 @@ const unbind = async (b: BucketBinding) => {
     await refreshBuckets()
     notify.success('Bucket unbound', b.bucket_name)
   } catch (error) {
-    notify.error(error, 'Could not close the bucket')
+    notify.error(error, 'Could not unbind the bucket')
   }
 }
 
@@ -86,7 +86,7 @@ export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) =>
     },
     {
       key: 'exclusive',
-      header: 'Only over S3',
+      header: 'Gateway only',
       hideBelow: 'md',
       cell: b => (
         <span className="text-fg-subtle">
@@ -100,7 +100,7 @@ export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) =>
     },
     {
       key: 'created',
-      header: 'Opened',
+      header: 'Bound',
       hideBelow: 'lg',
       sortValue: b => b.created_at,
       cell: b => (
@@ -116,8 +116,8 @@ export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) =>
       title="Buckets"
       description={
         <span data-testid="s3-gateway-bucket-routing-note">
-          Each bucket opens one vault to S3 programs under a name of its own. A bucket alone lets nobody in: a key
-          also needs access to the vault.
+          Each bucket name maps to one vault. Bindings do not grant access: a key still needs its principal’s
+          permissions or a gateway vault role.
         </span>
       }
       actions={
@@ -125,11 +125,11 @@ export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) =>
           <>
             <Button size="sm" variant="secondary" onClick={() => onDialog('bind')}>
               <LinkIcon aria-hidden />
-              Open a vault
+              Bind vault
             </Button>
             <Button size="sm" variant="secondary" onClick={() => onDialog('remote')}>
               <CloudIcon aria-hidden />
-              Bucket at a provider
+              Remote-cache bucket
             </Button>
             <Button
               size="sm"
@@ -151,7 +151,7 @@ export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) =>
                 className="panel"
                 icon={BucketIcon}
                 title="No buckets yet"
-                description="Make a new bucket on this server, or open a vault you have, so programs have somewhere to read and write."
+                description="Create a local bucket, or bind an existing vault, so S3 clients have somewhere to read and write."
               />
             : <DataTable
                 rows={rows}
@@ -165,7 +165,7 @@ export const BucketsTab = ({ onDialog }: { onDialog: (kind: BucketDialogKind) =>
                     <Button
                       size="icon-sm"
                       variant="ghost"
-                      aria-label={`Close ${b.bucket_name}`}
+                      aria-label={`Unbind ${b.bucket_name}`}
                       onClick={() => void unbind(b)}>
                       <TrashIcon aria-hidden />
                     </Button>
@@ -218,7 +218,7 @@ export const BudgetsTab = ({ onOpenCredential }: { onOpenCredential: (c: Gateway
       <Section
         id="gw-budgets"
         title="Key budgets"
-        description="The most that requests of a key may cost. Open a key to change it.">
+        description="Caps on what requests through a gateway key may cost. Open a key to change its caps.">
         <QueryState query={policies}>
           {() =>
             rows.length === 0 ?
@@ -232,7 +232,7 @@ export const BudgetsTab = ({ onOpenCredential }: { onOpenCredential: (c: Gateway
           }
         </QueryState>
       </Section>
-      <Section id="gw-windows" title="Spent so far">
+      <Section id="gw-windows" title="Budget windows">
         <QueryState query={status}>
           {data => (
             <TrendTable
@@ -244,7 +244,7 @@ export const BudgetsTab = ({ onOpenCredential }: { onOpenCredential: (c: Gateway
           )}
         </QueryState>
       </Section>
-      <Section id="gw-ledger" title="Ledger" description="What requests cost, newest first.">
+      <Section id="gw-ledger" title="Ledger" description="Recorded gateway request charges, newest first.">
         <QueryState query={ledger}>
           {rows => (
             <LedgerTable gateway ledger={rows} vaultName={vaults.name} empty="No gateway charges recorded yet." />
@@ -292,7 +292,7 @@ export const ClientSetupTab = ({ status }: { status: GatewayStatus | null }) => 
     <div className="space-y-5" data-testid="s3-gateway-section-client-setup">
       <Panel
         title="Client setup"
-        description="Any program that speaks S3 works. Have the secret at hand that you saved when the key was made, and choose path-style addressing if the program asks.">
+        description="Any S3 client works. Use path-style addressing and the secret you saved when the key was created.">
         <div className="grid gap-4 sm:grid-cols-2">
           <Field
             label="Endpoint URL"

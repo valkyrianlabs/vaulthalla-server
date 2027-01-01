@@ -5,6 +5,5 @@
 - Give every warning and error message in the web console an icon.
 - Add motion to the web console that shows where dialogs, menus, lists and changed values come from and go to.
 - Return the keyboard focus to the button that opened a dialog, and stop pages from blinking out the first time a dialog loads.
-- Explain the S3 gateway and vault settings in plain words.
 - Keep page layouts in place while data loads, and replace broken thumbnails with file icons.
 - Show "never" for a time that isn't set instead of "57 years ago".

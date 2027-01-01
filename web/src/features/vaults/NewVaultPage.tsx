@@ -329,7 +329,7 @@ const NewVaultForm = () => {
               ) : null}
               <SwitchRow
                 id={`${ids}-encrypt`}
-                label="Encrypt files before they leave this server"
+                label="Encrypt objects before upload"
                 hint={encrypt ? `${UPSTREAM_ENCRYPTION_NEW} Recommended.` : UPSTREAM_ENCRYPTION_OFF}
                 checked={encrypt}
                 onCheckedChange={value => setValue('encrypt_upstream', value)}
@@ -374,11 +374,11 @@ const NewVaultForm = () => {
               Names on disk and over S3
             </summary>
             <div className="grid gap-4 border-t border-line px-4 py-4 sm:grid-cols-2">
-              <Field label="Short name" htmlFor={`${ids}-slug`} hint="The vault’s name where spaces aren’t allowed: 3–63 lowercase letters, digits or hyphens. Empty: made from the name." error={errors.slug?.message}>
+              <Field label="Slug" htmlFor={`${ids}-slug`} hint="3–63 lowercase letters, digits or hyphens. Derived from the name when empty." error={errors.slug?.message}>
                 <Input id={`${ids}-slug`} className="font-mono" placeholder="my-photos" spellCheck={false} {...register('slug', { validate: v => !v.trim() || SLUG_PATTERN.test(v.trim()) || 'Use 3–63 lowercase letters, digits or hyphens' })} />
               </Field>
-              <Field label="Folder on the server" htmlFor={`${ids}-fuse`} hint="What the vault’s folder is called for people who work on the server itself. Empty: the short name." error={errors.fuse_name?.message}>
-                <Input id={`${ids}-fuse`} className="font-mono" placeholder="my-photos" spellCheck={false} {...register('fuse_name', { validate: validateFuseName })} />
+              <Field label="FUSE folder name" htmlFor={`${ids}-fuse`} hint="The folder under the FUSE mount. Defaults to the slug." error={errors.fuse_name?.message}>
+                <Input id={`${ids}-fuse`} className="font-mono" placeholder="(slug)" spellCheck={false} {...register('fuse_name', { validate: validateFuseName })} />
               </Field>
             </div>
           </details>

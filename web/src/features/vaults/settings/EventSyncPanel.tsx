@@ -39,15 +39,15 @@ const EventSyncPanel = ({ vault }: { vault: VaultDetail }) => {
     <Panel
       id="event-sync"
       title="Event-driven sync"
-      description="The provider tells this server when somebody changes the bucket, so the change is here within seconds. The regular sync still runs, in case a message is lost."
+      description="Changes made directly in the bucket sync within seconds, without listing it. A scheduled full sync still runs as the safety net."
       actions={status.data ? <StateBadge state={status.data.state} /> : null}>
       {status.isPending ?
         <Loading rows={3} />
       : status.error ?
         <p className="text-fg-subtle text-sm">
           {isWsError(status.error, 'denied') ?
-            'Your role doesn’t let you see this for this vault.'
-          : 'The server can’t say how this stands right now.'}
+            'Your role can’t view event subscriptions for this vault.'
+          : 'Event status is unavailable from this server.'}
         </p>
       : <EventBody vault={vault} status={status.data ?? null} />}
     </Panel>
@@ -87,7 +87,7 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
     return (
       <p className="text-fg-subtle text-sm">
         {status.unsupported_reason
-          || 'Not available for this vault: its provider credential has to be allowed to manage buckets, at AWS S3 or Cloudflare R2.'}
+          || 'Not available for this vault: its credential needs provider administration (AWS S3 or Cloudflare R2).'}
       </p>
     )
 
@@ -106,7 +106,7 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
               ],
               ['Initial listing', <span key="bl">{baselineLabel(status.baseline_state)}</span>],
               [
-                'Files that others put into the bucket',
+                'Objects added directly to the bucket',
                 <span key="f">{status.foreign_objects === 'ignore' ? 'Ignored' : 'Imported into the vault'}</span>,
               ],
               [
@@ -180,7 +180,7 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
 
       {perms.configure && !live ?
         <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Only in this folder of the bucket" htmlFor={`${ids}-prefix`} hint="Empty: the whole bucket.">
+          <Field label="Only keys under this prefix" htmlFor={`${ids}-prefix`} hint="Empty watches the whole bucket.">
             <Input
               id={`${ids}-prefix`}
               className="font-mono"
@@ -189,12 +189,12 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
             />
           </Field>
           <Field
-            label="Files that others put into the bucket"
+            label="Objects added directly to the bucket"
             htmlFor={`${ids}-foreign`}
             hint={
               foreign === 'import' ?
-                'They become files of this vault. What claims to be from Vaulthalla has to prove it.'
-              : 'Only what Vaulthalla wrote is synced. The rest is skipped and counted.'
+                'Imported as vault files (sealed locally); Vaulthalla-encrypted objects must authenticate.'
+              : 'Only objects Vaulthalla wrote are synced; others are skipped and counted.'
             }>
             <Select id={`${ids}-foreign`} value={foreign} onChange={e => setForeign(e.target.value as ForeignObjects)}>
               <option value="import">Import them</option>
@@ -216,7 +216,7 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
                   void run(
                     'repair',
                     () => api.send('upstream.events.repair', { vault_id: vault.id }),
-                    'The connection to the provider is repaired',
+                    'Event subscription repaired',
                   )
                 }
                 loading={busy === 'repair'}
@@ -232,7 +232,7 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
                   const ok = await confirm({
                     title: 'Turn off event-driven sync?',
                     description:
-                      'Vaulthalla takes its own notification rule out of the bucket and nothing else. The vault keeps syncing on its schedule.',
+                      'Vaulthalla removes only its own notification rule from the bucket. The vault keeps syncing on its schedule.',
                     confirmLabel: 'Turn off',
                     tone: 'danger',
                   })
@@ -276,9 +276,9 @@ const baselineLabel = (state: string) => {
     case 'done':
       return 'Done'
     case 'running':
-      return 'Looking through the bucket; what changes meanwhile is not lost'
+      return 'Listing the bucket; events received meanwhile are held and replayed'
     case 'pending':
-      return 'Waiting for the first look through the bucket'
+      return 'Waiting for the first full listing'
     case 'none':
       return 'Not needed'
     default:

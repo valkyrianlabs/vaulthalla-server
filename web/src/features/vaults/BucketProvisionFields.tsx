@@ -161,9 +161,9 @@ export const CreateBucketFields = ({ regionHint, provider }: { regionHint?: stri
           </summary>
           <div className="border-line space-y-4 border-t px-4 py-4">
             <Field
-              label="Clear away broken-off uploads after (days)"
+              label="Abort incomplete uploads after (days)"
               htmlFor={`${ids}-abort`}
-              hint="Uploads that were never finished take up paid space. The provider deletes them after this time. Empty: never."
+              hint="A Vaulthalla-owned lifecycle rule that frees storage held by abandoned multipart uploads. Empty for none."
               error={formState.errors.abort_multipart_days?.message}>
               <Input
                 id={`${ids}-abort`}
@@ -196,7 +196,7 @@ const EventsFields = ({ events, onEvents }: { events: boolean; onEvents: (v: boo
         onCheckedChange={onEvents}
       />
       {events ?
-        <Field label="Only in this folder of the bucket" htmlFor={`${ids}-prefix`} hint="Empty: the whole bucket.">
+        <Field label="Only keys under this prefix" htmlFor={`${ids}-prefix`} hint="Empty watches the whole bucket.">
           <Input
             id={`${ids}-prefix`}
             className="font-mono"

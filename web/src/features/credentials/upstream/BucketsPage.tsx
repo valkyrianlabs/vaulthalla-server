@@ -205,7 +205,7 @@ export const BucketsPage = ({ apiKeyId }: { apiKeyId: number }) => {
           <EmptyState
             icon={BucketIcon}
             title="You can’t view upstream buckets"
-            description="Your role doesn’t let you see this account’s buckets. Ask an administrator if you need them."
+            description="Your role doesn’t include admin.upstream.view. Ask an administrator."
           />
         </Panel>
       : <Panel padded={false}>

@@ -6,7 +6,7 @@
 export const PEERS_COPY = {
   title: 'Linked servers',
   description:
-    'Other Vaulthalla servers this one knows and keeps in touch with. A super admin on each side agrees to a link once.',
+    'Other Vaulthalla servers this one keeps a pinned, mutually authenticated connection with. Linking two servers takes a super admin on each.',
   purpose: 'API-only links carry read-only prices. Full trust also allows mirrored vaults after you grant access.',
   denied: 'Only super admins can see and link servers.',
 

@@ -50,7 +50,7 @@ export const VaultGateway = () => {
   if (!canView)
     return (
       <div className="panel">
-        <EmptyState title="You don’t have access to the S3 gateway" description="Your role doesn’t let you see it. Ask an administrator if you need it." />
+        <EmptyState title="You don’t have access to the S3 gateway" description="Your role doesn’t include admin.s3_gateway.view." />
       </div>
     )
 
@@ -58,7 +58,7 @@ export const VaultGateway = () => {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-2xl text-sm text-fg-subtle">
-          The S3 gateway lets programs such as aws, rclone and backup tools use a vault as if it were a bucket.
+          The S3 gateway serves vaults to S3 clients (aws-cli, rclone, backup tools) as buckets.
           {running === false ? ' The gateway is not running right now.' : ''}
         </p>
         {manage}
@@ -77,17 +77,17 @@ export const VaultGateway = () => {
                   key: 'exclusive',
                   header: 'Access',
                   hideBelow: 'sm',
-                  cell: b => <span className="text-fg-muted">{b.api_exclusive ? 'Only over S3' : 'Also in the console'}</span>,
+                  cell: b => <span className="text-fg-muted">{b.api_exclusive ? 'Gateway only' : 'Shared with files'}</span>,
                 },
-                { key: 'created', header: 'Opened', hideBelow: 'md', cell: b => <span className="text-fg-subtle tabular">{formatDate(b.created_at)}</span> },
+                { key: 'created', header: 'Bound', hideBelow: 'md', cell: b => <span className="text-fg-subtle tabular">{formatDate(b.created_at)}</span> },
               ]}
             />
           ) : (
             <div className="panel">
               <EmptyState
                 icon={BucketIcon}
-                title="No program can reach this vault over S3"
-                description="Open it as a bucket on the S3 gateway page to use it with a backup tool or another program."
+                title="Not exposed through the S3 gateway"
+                description="No gateway bucket is bound to this vault. Bind one on the S3 gateway page to reach it with S3 clients."
               />
             </div>
           )

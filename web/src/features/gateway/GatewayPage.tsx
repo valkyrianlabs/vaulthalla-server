@@ -48,7 +48,7 @@ export const GatewayPage = () => {
   const header = (
     <PageHeader
       title="S3 gateway"
-      description="Let backup tools and other programs that speak S3 (aws, rclone, mc) use your vaults as if they were buckets. Each gets its own key, which says what it may reach and spend."
+      description="Let S3 clients (aws, rclone, mc, backup tools) use Vaulthalla vaults as buckets, with scoped keys and per-key budgets."
       actions={
         can.any ?
           <>
@@ -73,7 +73,7 @@ export const GatewayPage = () => {
         <EmptyState
           className="panel"
           title="You don't have access to this"
-          description="Your role doesn’t let you see the S3 gateway. Ask an administrator if you need it."
+          description="The S3 gateway needs an admin.s3_gateway permission."
         />
       </>
     )
