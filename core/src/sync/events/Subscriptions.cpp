@@ -353,7 +353,7 @@ Status enableImpl(const EnableRequest& request, const bool forceProvision) {
     sub = SubQ::get(sub->id);
     if (sub && sub->baseline_state == smodel::BaselineState::Pending)
         if (const auto& controller = runtime::Deps::get().syncController)
-            (void)controller->runNow(request.vault_id, 3);   // the baseline listing
+            (void)controller->runNow(request.vault_id);   // the baseline listing
     return statusOf(request.vault_id, sub, ctx.vault->onlyRemote().bucket);
 }
 

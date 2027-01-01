@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <nlohmann/json_fwd.hpp>
@@ -213,6 +214,11 @@ void addFilesLostFinding(DashboardCardSummary& card, const std::vector<db::query
 void addCloudStaysFinding(DashboardCardSummary& card, const std::vector<vault::local_space::Stuck>& vaults);
 // system.storage.sync_failing: the vaults whose sync keeps failing (db::query::sync::Event::vaultsFailing).
 void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Failing>& vaults);
+// system.storage.sync_stalling, a warning: the vaults with a bucket whose every recent sync stalled, each with the reason of the last
+// one (db::query::sync::Event::bucketsStalling). Left out are those stallHasItsOwnFinding is true of.
+void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Stalling>& buckets);
+// Whether what made a run stall is a state some other class reports, such as files that wait for a decision (files_unsent).
+[[nodiscard]] bool stallHasItsOwnFinding(std::string_view reason);
 
 // system.storage.bucket_ahead (storage/BucketAhead.hpp): the vaults whose bucket holds a newer state than this server
 // remembers, so that nothing is written to it until a person decides.

@@ -33,7 +33,7 @@ std::vector<DbConcern> dbConcerns(const DbStats& stats) {
         const bool critical = *age >= kDbOldestTransactionCriticalSeconds;
         out.push_back({.metricKey = "oldest_tx",
                        .severity = critical ? "error" : "warning",
-                       .message = "A database transaction has been open for " + std::to_string(*age / 3600) + " hour(s).",
+                       .message = "A database transaction has been open for " + health::counted(*age / 3600, "hour") + ".",
                        .evidence = {.rule = "db.oldest_transaction", .label = "Oldest open transaction", .metricKey = "oldest_tx",
                                     .value = static_cast<double>(*age), .unit = "seconds", .comparison = "gte",
                                     .threshold = static_cast<double>(critical ? kDbOldestTransactionCriticalSeconds
@@ -41,7 +41,7 @@ std::vector<DbConcern> dbConcerns(const DbStats& stats) {
     }
     if (const auto deadlocks = stats.deadlocks24h.value_or(0); deadlocks > 0)
         out.push_back({.metricKey = "deadlocks", .severity = "warning",
-                       .message = std::to_string(deadlocks) + " database deadlock(s) in the last 24 hours.",
+                       .message = health::counted(deadlocks, "database deadlock") + " in the last 24 hours.",
                        .evidence = health::anyOf("db.deadlocks", "Database deadlocks", deadlocks, "deadlocks", kDbDayWindowSeconds)});
     return out;
 }

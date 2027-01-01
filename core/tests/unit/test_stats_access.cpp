@@ -456,7 +456,9 @@ TEST_F(StatsAccessTest, ShortTrendWindowsAreRolledUpLikeTheSevenDayWindow) {
     ASSERT_FALSE(day.empty());
     EXPECT_LE(day.size(), week.size());
     EXPECT_LE(day.size(), 3u * 3600u / 300u + 2u) << "the 24 h window is not rolled up (" << raw << " raw samples)";
-    for (std::size_t i = 1; i < day.size(); ++i) EXPECT_GE(day[i].createdAt - day[i - 1].createdAt, 300u);
+    for (std::size_t i = 1; i + 1 < day.size(); ++i) EXPECT_GE(day[i].createdAt - day[i - 1].createdAt, 300u);
+    // The step under way is dated now, not at its end.
+    if (day.size() > 1) { EXPECT_GE(day.back().createdAt, day[day.size() - 2].createdAt); }
 
     // Same data, shorter window: never the bigger payload (it was 642 KB vs 166 KB on the lab).
     EXPECT_LE(json(*db::query::stats::Snapshot::systemTrends(24)).dump().size(),

@@ -12,7 +12,7 @@ import { DefinitionList } from '@/components/ui/Panel'
 import { InlineError, Loading } from '@/components/ui/State'
 import { formatBytes, formatDateTime, formatInt } from '@/lib/format'
 import type { VaultDetail } from '@/features/vaults/model'
-import { lastSign, lengthText, reasonOf, RUN_TONE, RUN_WORD, runState, triggerText, uncounted, type SyncRun } from '@/features/vaults/sync/runs/model'
+import { cutShort, lastSign, lengthText, reasonOf, RUN_TONE, RUN_WORD, runState, triggerText, uncounted, type SyncRun } from '@/features/vaults/sync/runs/model'
 import { RUN_ICON } from '@/features/vaults/sync/runs/icons'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 
@@ -20,10 +20,11 @@ const Body = ({ run, vault, now }: { run: SyncRun; vault: VaultDetail; now: numb
   const state = runState(run, now)
   const reason = reasonOf(run)
   const remote = hasSeveralBuckets(vault) ? vault.remotes?.find(r => r.id === run.remote_id) : undefined
+  const ended = run.ended_at !== null && !cutShort(run)
   const rows: [React.ReactNode, React.ReactNode][] = [
     ['Started', `${formatDateTime(run.started_at)}, ${triggerText(run)}`],
-    run.ended_at !== null ? ['Ended', formatDateTime(run.ended_at)] : ['Last sign of life', formatDateTime(lastSign(run))],
-    ...(run.ended_at !== null || state === 'running' ? ([['Duration', lengthText(run, now)]] as [string, string | null][]) : []),
+    ended ? ['Ended', formatDateTime(run.ended_at)] : ['Last sign of life', formatDateTime(lastSign(run))],
+    ...(ended || state === 'running' ? ([['Duration', lengthText(run, now)]] as [string, string | null][]) : []),
     ...(remote ? ([['Bucket', remote.bucket]] as [string, string][]) : []),
     ...(uncounted(run) ?
       ([['Operations', state === 'running' || state === 'pending' ? 'counted when it ends' : 'not counted: the run was stopped']] as [string, string][])

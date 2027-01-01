@@ -133,7 +133,7 @@ std::vector<FindingClass> build() {
         cls("system.health.manifest_unpublishable", "system.health", "A vault's index can't be published", "warning", true,
             {open("Open system health", kSystem),
              shell("remote", "See the bucket's access", "vh vault remote access <vault>"),
-             shell("sync", "See its last syncs", "vh vault sync info <vault>")},
+             shell("sync", "See its last syncs", "vh vault sync runs <vault>")},
             {.meaning = "The bucket can't take the vault's encrypted index in the safe way Vaulthalla needs, so "
                         "syncing with it waits.",
              .causes = {"The storage provider lacks conditional writes.",
@@ -276,7 +276,7 @@ std::vector<FindingClass> build() {
              .tries = {"Read the reason named with the vault.",
                        "Free space or raise its quota, or turn the vault on again."}}),
         cls("system.storage.sync_failing", "system.storage", "A vault keeps failing to sync", "error", true,
-            {open("Open storage", kStorage), shell("sync", "See its last syncs", "vh vault sync info <vault>"),
+            {open("Open storage", kStorage), shell("sync", "See its last syncs", "vh vault sync runs <vault>"),
              shell("remote", "See the bucket's access", "vh vault remote access <vault>")},
             {.meaning = "The last syncs of the vault all failed. Files are safe where they are, but changes may not "
                         "reach the bucket.",
@@ -286,6 +286,16 @@ std::vector<FindingClass> build() {
              .tries = {"Read the last error of the vault's sync.",
                        "Check the bucket's access.",
                        "Repair it: the next sync goes on where this one stopped."}}),
+        cls("system.storage.sync_stalling", "system.storage", "A vault's syncs keep stopping early", "warning", true,
+            {open("Open storage", kStorage), shell("sync", "See why each one stopped", "vh vault sync runs <vault>"),
+             shell("limits", "See its request limits", "vh vault sync info <vault>")},
+            {.meaning = "The last syncs of the vault all stopped before they were done. Nothing is lost: what was left "
+                        "waits on this server, but it reaches the bucket late or never.",
+             .causes = {"The vault's request limit is too low for what changes, so each sync ends at it.",
+                        "The bucket changed while it was synced, or refuses what the sync needs."},
+             .tries = {"Read the reason named with the vault.",
+                       "If it is the request limit, raise it, or let several syncs work through what waits.",
+                       "Else repair what the reason names: the next sync goes on where this one stopped."}}),
         // storage/BucketAhead.hpp: a server restored from an older backup, or a second one with a copy of its database.
         cls("system.storage.bucket_ahead", "system.storage", "A bucket is newer than this server", "error", true,
             {open("Open storage", kStorage), shell("ahead", "See the bucket's state", "vh vault sync bucket <vault>")},
@@ -323,7 +333,7 @@ std::vector<FindingClass> build() {
              .tries = {"Nothing: it ends by itself."}}),
         // remote_manifest_state.joined_at (migration 215), for a week.
         cls("system.storage.server_joined", "system.storage", "Another server joined a vault", "warning", false,
-            {open("Open storage", kStorage), shell("sync", "See its last syncs", "vh vault sync info <vault>")},
+            {open("Open storage", kStorage), shell("sync", "See its last syncs", "vh vault sync runs <vault>")},
             {.meaning = "Another server syncs with the same bucket now and can read and change its files. This is "
                         "told for a week.",
              .causes = {"You connected another server to this bucket.",
@@ -365,7 +375,7 @@ std::vector<FindingClass> build() {
                        "Keep less on this server, or raise the limit."}}),
         // file_lost (migration 211): a sync pass found files whose content is on no disk and in no bucket.
         cls("system.storage.files_lost", "system.storage", "Files are missing from their bucket", "error", true,
-            {open("Open storage", kStorage), shell("sync", "See its last syncs", "vh vault sync info <vault>")},
+            {open("Open storage", kStorage), shell("sync", "See its last syncs", "vh vault sync runs <vault>")},
             {.meaning = "The vault lists files whose content is neither on this server nor in the bucket. They can't "
                         "be opened.",
              .causes = {"They were deleted from the bucket without Vaulthalla.",

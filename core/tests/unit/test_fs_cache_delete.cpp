@@ -9,6 +9,7 @@
 #include "db/query/fs/Directory.hpp"
 #include "db/query/fs/File.hpp"
 #include "db/query/identities/User.hpp"
+#include "db/query/vault/Activity.hpp"
 #include "fs/Filesystem.hpp"
 #include "fs/cache/Registry.hpp"
 #include "fs/model/Directory.hpp"
@@ -16,6 +17,7 @@
 #include "fs/model/Path.hpp"
 #include "protocols/s3/ObjectStore.hpp"
 #include "runtime/Deps.hpp"
+#include "stats/model/VaultActivity.hpp"
 #include "storage/Engine.hpp"
 #include "vault/EncryptionManager.hpp"
 #include "vault/model/Vault.hpp"
@@ -420,6 +422,55 @@ TEST_F(FsCacheDeleteTest, CreateFileOverwriteWithEmptyBufferTruncatesExistingBac
     const auto reloaded = vh::db::query::fs::File::getFileByPath(ids.vaultId, "/empty-overwrite.txt");
     ASSERT_TRUE(reloaded);
     EXPECT_EQ(reloaded->size_bytes, 0u);
+}
+
+// A shell's `> file` creates the file, saves it empty when it closes its own descriptor, and then the content: one upload.
+TEST_F(FsCacheDeleteTest, AnUploadThroughTheMountIsOneActivity) {
+    using vh::db::query::fs::File;
+    const auto activity = [] { return vh::db::query::vault::Activity::getVaultActivity(ids.vaultId); };
+    const auto before = activity()->uploads24h;
+    const auto bytesBefore = activity()->bytesAdded24h;
+    const auto save = [](const std::shared_ptr<vh::fs::model::File>& f, const uint64_t size) {
+        f->size_bytes = size;
+        File::updateFile(f);
+    };
+    auto file = makeFile("/cache_vault/upload-once.txt", aliasFor('Y'));
+    file->size_bytes = 0;
+    file->id = File::upsertFile(file);
+    save(file, 0);
+    save(file, 100);
+    const auto seen = activity();
+    EXPECT_EQ(seen->uploads24h - before, 1u);
+    EXPECT_EQ(seen->bytesAdded24h - bytesBefore, 100u);
+
+    save(file, 120);
+    EXPECT_EQ(activity()->uploads24h - before, 2u) << "a later save is another one";
+    save(file, 0);
+    save(file, 80);
+    EXPECT_EQ(activity()->uploads24h - before, 3u) << "emptied and written again: one save";
+    save(file, 0);
+    EXPECT_EQ(activity()->uploads24h - before, 4u) << "emptied is a change, too";
+
+    save(file, 0);
+    vh::db::Transactions::exec("test age activity", [&](pqxx::work& txn) {
+        txn.exec("UPDATE file_activity SET timestamp = CURRENT_TIMESTAMP - INTERVAL '3 days' WHERE file_id = $1", pqxx::params{file->id});
+    });
+    const auto aged = activity()->uploads24h;
+    save(file, 40);
+    EXPECT_EQ(activity()->uploads24h - aged, 1u) << "days later: a change of its own, and the old one keeps its date";
+    EXPECT_EQ(vh::db::Transactions::exec("test old activity", [&](pqxx::work& txn) {
+        return txn.exec("SELECT count(*) FROM file_activity WHERE file_id = $1 AND timestamp < CURRENT_TIMESTAMP - INTERVAL '2 days'",
+                        pqxx::params{file->id}).one_field_ref().as<unsigned>();
+    }), 4u);
+    save(file, 0);
+
+    const auto other = vh::db::Transactions::exec("test other writer", [](pqxx::work& txn) {
+        return vh::test::s3gw::insertUser(txn, "fs_cache_other_writer", "fs-cache-other@vaulthalla.test");
+    });
+    file->last_modified_by = other;
+    const auto mine = activity()->uploads24h;
+    save(file, 10);
+    EXPECT_EQ(activity()->uploads24h - mine, 1u) << "what somebody else did stays theirs";
 }
 
 } // namespace

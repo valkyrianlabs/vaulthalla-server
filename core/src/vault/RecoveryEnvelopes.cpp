@@ -431,12 +431,14 @@ Material material(const uint32_t vaultId, const std::vector<uint32_t>& needed, c
     else m.state = kMaterialNotRequired;
 
     if (m.state == kMaterialMissing) {
+        const std::string exports = exported.version ? "the last key export is not of the current key version"
+                                                     : "its keys were never exported";
         if (m.recipients > 0)
             m.detail = "recovery envelopes are missing for key version(s) " + envelopes_detail::versionList(m.uncovered) +
-                       " (the next sync pass writes them once the bucket is reachable), and the last export is not of "
-                       "the current key version";
+                       " (the next sync pass writes them once the bucket is reachable), and " +
+                       exports;
         else
-            m.detail = "no recovery recipient is enrolled and the last key export is not of the current key version: "
+            m.detail = "no recovery recipient is enrolled and " + exports + ": "
                        "if this host's database or TPM is lost, the vault can't be decrypted. Enroll a recovery "
                        "recipient (vh vault keys recipient add) or export the keys (vh vault keys export)";
     }

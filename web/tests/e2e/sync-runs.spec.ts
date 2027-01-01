@@ -173,6 +173,20 @@ test('the status says why, and a run that a limit stopped says which limit', asy
   await expect(details(page)).toContainText('not counted')
 })
 
+test('the vault’s overview says what is wrong now, not what is over', async ({ page }) => {
+  const reason = "bucket_stopped: reels isn't the bucket this vault knew"
+  const health = (state: string) => ({ overall_status: state, stalled_run_count: state === 'stalled' ? 1 : 0, last_stall_reason: reason, last_error_message: 'It broke last week', error_count_24h: 2 })
+  const sync = page.locator('.panel', { has: page.getByRole('heading', { name: 'Sync health' }) })
+  await open(page, { stats: health('stalled') })
+  await page.goto(`/vaults/${ID}`)
+  await expect(sync).toContainText("reels isn't the bucket this vault knew")
+  await expect(sync).not.toContainText('bucket_stopped')
+  await open(page, { stats: health('warning') })
+  await page.goto(`/vaults/${ID}`)
+  await expect(sync).toContainText('2 runs failed in 24 hours, the last one succeeded.')
+  await expect(sync).not.toContainText(/the bucket this vault knew|It broke last week/)
+})
+
 test('a local vault has runs, too; one without any says so', async ({ page }) => {
   await open(page, { vault: { ...VAULT, type: 'local', remotes: [], bucket: undefined }, runs: [] })
   await expect(page.getByText('Local vaults don’t sync to a bucket')).toBeVisible()

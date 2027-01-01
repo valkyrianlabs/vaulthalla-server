@@ -49,6 +49,9 @@ test('a failing sync is the Sync row’s, and the storage row stays healthy', ()
   assert.equal(r.sync.state, 'warning')
   assert.equal(r.storage.state, 'healthy')
   assert.equal(checkIdOf({ class: 'system.storage.low_disk', card_id: 'system.storage' }), 'storage')
+  // A vault whose runs keep stalling (a request limit, say) is a sync matter too: Sync must not read healthy beside it.
+  const stalling = rows([found('system.storage.sync_stalling', 'warning', 'Budgeted keeps stalling')], cards)
+  assert.deepEqual([stalling.sync.state, stalling.storage.state], ['warning', 'healthy'])
 })
 
 test('a check that could not be made is Unknown, and says why', () => {

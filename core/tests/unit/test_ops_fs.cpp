@@ -210,6 +210,13 @@ TEST_F(OpsFsDbTest, RefusalsAreTypedAndChangeNothing) {
     EXPECT_THROW(ops::fs::move(actor, vaultId, "/src/a.txt", "/open/a.txt"), ops::Conflict);
     EXPECT_THROW(ops::fs::rename(actor, vaultId, "/src/a.txt", "/open/a.txt"), ops::Conflict);
     EXPECT_THROW(ops::fs::copy(actor, vaultId, "/src/a.txt", "/open/a.txt"), ops::Conflict);
+    // Each says why, to who asked and in the record of the operation.
+    const auto records = db::Transactions::exec("test failed transfers", [](pqxx::work& txn) {
+        return txn.exec("SELECT error FROM operations WHERE status = 'error' ORDER BY id DESC LIMIT 3");
+    });
+    ASSERT_EQ(records.size(), 3);
+    for (const auto& row : records)
+        EXPECT_TRUE(row[0].as<std::string>("").ends_with("/open/a.txt: the destination already exists")) << row[0].as<std::string>("");
     EXPECT_EQ(content("/src/a.txt"), "alpha\n");
     EXPECT_EQ(content("/open/a.txt"), "other\n");
 

@@ -7,6 +7,7 @@
 #include <ctime>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -170,6 +171,9 @@ struct Event : public std::enable_shared_from_this<Event> {
     // Recompute summary fields from throughputs.
     // Call at end-of-run (and optionally periodically for live dashboards).
     void computeDashboardStats();
+    // The run is over, however: what it did is counted, and what it put off isn't (ScopedOp::not_done). While it runs, those count
+    // as failed, as nothing may take the plan for done.
+    void countWhatWasDone();
     void applyS3RequestMetrics(const vh::storage::s3::S3RequestMetrics& metrics);
     void applyS3CostEstimate(const S3CostEstimate& estimate);
     void applyS3PriceEstimate(const vh::storage::s3::pricing::PriceEstimateReport& estimate);
@@ -178,6 +182,12 @@ struct Event : public std::enable_shared_from_this<Event> {
     // -------------------------
     // Enum ↔ string
     // -------------------------
+    // An error as thrown, for people: without the log's prefix, and of a provider's XML or HTML only its code and message
+    // ("... (HTTP 403): AccessDenied: Access Denied"). The raw text belongs in the log.
+    [[nodiscard]] static std::string readableError(std::string_view raw);
+    // "HTTP 403, AccessDenied: Access Denied" when the error is a provider's answer. It names no file, as the whole text may.
+    [[nodiscard]] static std::optional<std::string> providerAnswer(std::string_view raw);
+
     static std::string_view toString(Status s) noexcept;
     static std::string_view toString(Trigger t) noexcept;
 

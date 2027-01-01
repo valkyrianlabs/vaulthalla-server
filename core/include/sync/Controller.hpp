@@ -38,11 +38,14 @@ public:
         NoTask        // no sync task exists for the vault (unknown vault, or its engine isn't loaded)
     };
 
-    RunNowResult runNow(unsigned int vaultId, uint8_t trigger = 3); // Event::Trigger::WEBHOOK
+    // `trigger` is what the run is recorded with (Event::Trigger): manual (1), a person asked for it or for what needs it;
+    // webhook (3) only for what a bucket's notifications cause.
+    RunNowResult runNow(unsigned int vaultId, uint8_t trigger = 1);
     // The pass of one of its remotes only.
-    RunNowResult runNow(vault::model::RemoteRef remote, uint8_t trigger = 3);
+    RunNowResult runNow(vault::model::RemoteRef remote, uint8_t trigger = 1);
 
-    // Coalesce writes per vault. An open upload sends progress for a bounded checkpoint, then Change at completion.
+    // Coalesce writes per vault. An open upload sends progress for a bounded checkpoint, then Change at completion. The run is
+    // recorded as the schedule's own (Trigger::SCHEDULE).
     enum class Write { Change, OpenBatch };
     void requestSync(unsigned int vaultId, Write write = Write::Change);
     static constexpr std::chrono::seconds kWriteQuiet{2};

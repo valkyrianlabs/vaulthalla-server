@@ -264,7 +264,19 @@ std::vector<Event::Failing> Event::vaultsFailing() {
         std::vector<Failing> out;
         for (const auto& row : txn.exec(pqxx::prepped{"sync_event.vaults_failing"}, pqxx::params{kFailingRuns}))
             out.push_back({.vault_id = row[0].as<unsigned int>(), .error = row[1].as<std::optional<std::string>>(),
-                           .last_at = row[2].as<std::optional<std::time_t>>()});
+                           .last_at = row[2].as<std::optional<std::time_t>>(), .vault_name = row[3].as<std::string>(),
+                           .runs = row[4].as<unsigned int>()});
+        return out;
+    });
+}
+
+std::vector<Event::Stalling> Event::bucketsStalling() {
+    return Transactions::exec("SyncEvent::bucketsStalling", [&](pqxx::work& txn) {
+        std::vector<Stalling> out;
+        for (const auto& row : txn.exec(pqxx::prepped{"sync_event.buckets_stalling"}, pqxx::params{kFailingRuns}))
+            out.push_back({.vault_id = row[0].as<unsigned int>(), .vault_name = row[1].as<std::string>(),
+                           .remote_name = row[2].as<std::string>(), .reason = row[3].as<std::string>(),
+                           .last_at = row[4].as<std::optional<std::time_t>>(), .runs = row[5].as<unsigned int>()});
         return out;
     });
 }

@@ -40,6 +40,7 @@ void Download::operator()() {
         if (local) recordBaseline(remote.ref(), vh::sync::model::Baseline::afterDownload(*local, *file));
         shown.done();
     } catch (const storage::s3::RequestBudgetExceeded& e) {
+        if (op) op->not_done = true;
         log::Registry::sync()->debug("[DownloadTask] Not downloaded (request budget): {} - {}",
                                      log::file(file->id, file->path), e.what());
         shown.notDone();
@@ -48,9 +49,11 @@ void Download::operator()() {
         log::Registry::sync()->warn("[DownloadTask] Not downloaded: {} - {}", log::file(file->id, file->path), e.what());
         shown.notDone();
     } catch (const model::SyncStalled&) {
+        if (op) op->not_done = true;
         waits = std::current_exception();   // no room in the trash for what is there now: the pass says so (Local::processFutures)
         shown.notDone();
     } catch (const std::exception& e) {
+        if (op) op->error = e.what();
         log::Registry::sync()->error("[DownloadTask] Failed to download file: {} - {}", log::file(file->id, file->path), e.what());
         shown.failed(e.what());
     }

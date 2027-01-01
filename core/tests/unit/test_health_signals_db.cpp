@@ -286,6 +286,85 @@ TEST_F(SyncRunTruthDbTest, AVaultKeepsItsNewestRunsThatDidNotSucceed) {
     EXPECT_EQ(of(other, "status = 'error'"), 3u) << "one vault's runs don't push out another's";
 }
 
+// What the card says now about a vault's syncs: nothing but the finding of that class, or nullptr.
+class SyncFindingsDbTest : public SyncRunTruthDbTest {
+protected:
+    stats::model::DashboardCardSummary card;
+
+    const stats::model::DashboardIssueSummary* raised(const std::string& code) {
+        stats::model::DashboardOverviewRequest request;
+        request.cards.push_back({.id = "system.storage", .variant = "tiles", .size = "2x1"});
+        card = stats::model::DashboardOverview::snapshot(request).cards.at(0);
+        for (const auto* list : {&card.errors, &card.warnings})
+            for (const auto& issue : *list)
+                if (issue.code == code) return &issue;
+        return nullptr;
+    }
+    std::string name() const { return "signals_" + std::to_string(vaults); }
+};
+
+TEST_F(SyncFindingsDbTest, AFailingVaultIsNamedWithHowOftenItFailed) {
+    began(900, "error");
+    began(800, "success");
+    for (int i = 7; i > 0; --i) {
+        began(i * 60, "error");
+        began(i * 60 - 10, "stalled");   // changes nothing
+    }
+    const auto* failing = raised("system.storage.sync_failing");
+    ASSERT_TRUE(failing);
+    EXPECT_EQ(failing->why.evidence.front().value, 7.0) << "since its last success";
+    EXPECT_EQ(failing->why.evidence.front().threshold, 3.0);
+    ASSERT_EQ(failing->why.subjects.size(), 1u);
+    EXPECT_EQ(failing->why.subjects.front().id, std::to_string(vaultId));
+    EXPECT_EQ(failing->why.subjects.front().name, name());
+    EXPECT_TRUE(failing->message.starts_with("Vault \"" + name() + "\" has failed every recent sync.")) << failing->message;
+    EXPECT_FALSE(raised("system.storage.sync_stalling")) << "one state, one finding";
+}
+
+TEST_F(SyncFindingsDbTest, AVaultWhoseRunsKeepStallingIsToldWithTheReason) {
+    const auto first = bucket(), second = bucket();
+    const std::string limit = "S3 request budget exceeded for PUT";
+    began(500, "success", first);
+    began(400, "stalled", first, {}, "the reason before");
+    began(300, "stalled", first, {}, limit);
+    EXPECT_FALSE(raised("system.storage.sync_stalling")) << "twice may happen";
+    began(200, "stalled", first, {}, limit);
+    began(100, "success", second);
+    began(50, "cancelled", first, {}, "The server stopped during this run.");
+    const auto* stalling = raised("system.storage.sync_stalling");
+    ASSERT_TRUE(stalling);
+    EXPECT_EQ(stalling->severity, "warning");
+    EXPECT_NE(card.severity, "healthy");
+    EXPECT_EQ(stalling->why.evidence.front().value, 3.0);
+    ASSERT_EQ(stalling->why.subjects.size(), 1u);
+    EXPECT_EQ(stalling->why.subjects.front().name, name());
+    EXPECT_EQ(stalling->why.subjects.front().detail, "b" + std::to_string(vaultId) + "-1: " + limit) << "which of its buckets";
+    EXPECT_NE(stalling->message.find("\"" + name() + "\""), std::string::npos) << stalling->message;
+    EXPECT_FALSE(raised("system.storage.sync_failing"));
+
+    sql("UPDATE vault_remote SET state = 'paused' WHERE id = $1", pqxx::params{first});
+    EXPECT_FALSE(raised("system.storage.sync_stalling")) << "paused: nobody waits for it";
+    sql("UPDATE vault_remote SET state = 'active' WHERE id = $1", pqxx::params{first});
+    EXPECT_TRUE(raised("system.storage.sync_stalling"));
+    began(10, "success", first);
+    EXPECT_FALSE(raised("system.storage.sync_stalling"));
+}
+
+// Files that wait for a decision, a stopped bucket, a price budget and a restricted bucket have findings of their own.
+TEST_F(SyncFindingsDbTest, AStallWithAFindingOfItsOwnIsNotToldTwice) {
+    for (const auto* reason : {"2 file(s) changed on both sides and wait for your decision",
+                               "5 file(s) differ from the bucket and stay as they are; 2 of them wait for your decision",
+                               "bucket_stopped: b isn't the bucket this vault knew", "bucket_ahead: newer", "S3 price budget would be exceeded",
+                               "skipped: remote read-only (moving)", "manifest_publish_unsupported: no conditional writes",
+                               "waiting for disk space: 1 GB free"}) {
+        sql("DELETE FROM sync_event");
+        for (int i = 3; i > 0; --i) began(i * 60, "stalled", {}, {}, reason);
+        EXPECT_FALSE(raised("system.storage.sync_stalling")) << reason;
+    }
+    began(10, "stalled", {}, {}, "S3 request budget exceeded for PUT");
+    EXPECT_TRUE(raised("system.storage.sync_stalling")) << "what stops it now is the limit";
+}
+
 TEST_F(HealthSignalsDbTest, DatabaseWindowsStartFromTheStoredSnapshots) {
     using db::query::stats::DbStats;
     const auto store = [](const long long deadlocks, const long long temp, const int minutesAgo, const std::string& extra) {

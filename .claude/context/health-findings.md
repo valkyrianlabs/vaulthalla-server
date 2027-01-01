@@ -34,7 +34,10 @@ vaulthalla/desktop#75; server issues #482, #483).
 - **Sync runs** (`sync_event`): one still open when the server starts is closed as `cancelled` with `Event::kServerStopped` as its
   stall_reason (`Event::closeInterrupted`, from `main`'s `initDeps`, never on a service restart); a cancelled run is no error and no
   stall. `stalled` is how a run ended: `sync_stats.active_summary` counts it until a later run of the same bucket succeeded or
-  failed. `vh.cleanup_sync_events` (225) caps successes only and keeps the newest one of each vault and bucket, or an older failure
+  failed. What a run did is counted however it ended (`Event::countWhatWasDone`); what it put off (`ScopedOp::not_done`) isn't, though
+  it counts as failed while the run goes on, as nothing may take the plan for done. `trigger`: `manual` a person, `webhook` only a
+  bucket's notifications, `schedule` everything else. `error_message` is for people (`Event::readableError`): the raw text is in the
+  log. `vh.cleanup_sync_events` (225) caps successes only and keeps the newest one of each vault and bucket, or an older failure
   would be a vault's latest run. Tests: `SyncRunTruthDbTest.*`.
 - **`health::Catalog`** (`core/src/health/Catalog.cpp`) lists every class: card, title, worst severity, whether it is
   worth interrupting someone (`notifies`: every error; a warning only when something is wrong or waits on a person), and
@@ -45,6 +48,11 @@ vaulthalla/desktop#75; server issues #482, #483).
 - **A card that isn't healthy or info has a finding** (`addUnexplainedFinding`, last step of every card): one without its own
   gets `<card id>.unavailable` (warning, doesn't notify: usually the database is away, which `system.db.disconnected` tells).
   Budget problems are one finding on one card (`dashboardOverviewBudgetSeverity`'s comment); a card's severity is that of its own.
+- **Ordinary answers are no filesystem errors:** `FuseStats::isExpectedError` (rmdir of a full folder, mkdir of one that is there, mv
+  between vaults, a read-only vault). ENOENT other than from a lookup stays an error: the kernel has looked it up before.
+- **An operation's error quotes paths:** `operationFailureText` tells known reasons in fixed words, read behind the last path
+  (`storage::transferRefusal` ends the engine's text with one), and any other text only when it
+  names no file. Stalled ones are listed row by row (`OperationStats::stalledNow`).
 - **Measured over a window, never a lifetime counter:** `system.fuse.error_rate_*` from `FuseStatsSnapshot::alertableErrorRate60m`
   (minute slots in `FuseStats`, unset under 100 operations); the database's from `DbCounterHistory` (in memory, one sample a
   minute, seeded once per process from the `system.db` rows of `stats_snapshot`). `dbConcerns` is the one rule behind the
@@ -64,6 +72,13 @@ vaulthalla/desktop#75; server issues #482, #483).
   the vault ids whose last `sync::Event::kFailingRuns` (3) finished passes all ended in error
   with each one's last error (`db::query::sync::Event::vaultsFailing`, `addSyncFailingFinding`). Passes a budget stalled don't count (a finding of
   their own). Tests: `FsColdCacheDbTest.*Sync*`.
+  Its evidence counts the failures since the last success, and message and subjects have the vault's name.
+- **`system.storage.sync_stalling`** (card `system.storage`, warning, notifies, remedy Health › Storage): the buckets in use whose last 3
+  finished passes all stalled, each with the last one's reason as the subject's detail (`Event::bucketsStalling`,
+  `addSyncStallingFinding`). One state, one finding: `stallHasItsOwnFinding` leaves out the reasons other classes report
+  (`files_unsent`, `bucket_stopped`, `bucket_ahead`, `low_disk`, `pricing.blocked`, `remote_read_only`, `remote_unavailable`,
+  `manifest_unpublishable`), and a vault in `sync_failing` isn't told here. A new `SyncStalled` whose state has a finding goes into
+  that list. Tests: `SyncFindingsDbTest.*`.
 - **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
   vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
   watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by

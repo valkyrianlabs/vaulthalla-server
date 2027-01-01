@@ -132,7 +132,7 @@ export const fuse = finding(FUSE, {
 // What failed, each with its record (health.drilldown). The last one is older than the list of the latest failures reaches.
 export const failures = finding('system.operations.failed_recent', {
   class_title: 'Operations failed in the last day',
-  message: '3 operation(s) or upload(s) failed in the last 24 hours.',
+  message: '3 operations or uploads failed in the last 24 hours.',
   metric_key: 'failed_24h',
   opened_at: NOW - 6 * 3600,
   evidence: [{ rule: 'operations.failed', label: 'Failed operations and uploads', metric_key: 'failed_24h', value: 3, unit: 'count', comparison: 'gt', threshold: 0, window_seconds: 86_400, observed_at: NOW, text: '' }],

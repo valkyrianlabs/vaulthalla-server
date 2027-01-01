@@ -25,15 +25,11 @@ std::optional<T> evidenceOptional(const nlohmann::json& j, const char* key) {
     return it->get<T>();
 }
 
-std::string evidencePlural(const std::uint64_t n, const char* unit) {
-    return std::to_string(n) + " " + unit + (n == 1 ? "" : "s");
-}
-
 std::string evidenceDuration(const std::uint64_t seconds) {
-    if (seconds >= 2 * 86400) return evidencePlural(seconds / 86400, "day");
-    if (seconds >= 3600) return evidencePlural(seconds / 3600, "hour");
-    if (seconds >= 60) return evidencePlural(seconds / 60, "minute");
-    return evidencePlural(seconds, "second");
+    if (seconds >= 2 * 86400) return counted(seconds / 86400, "day");
+    if (seconds >= 3600) return counted(seconds / 3600, "hour");
+    if (seconds >= 60) return counted(seconds / 60, "minute");
+    return counted(seconds, "second");
 }
 
 std::string evidenceNumber(const double value, const int digits) {
@@ -48,6 +44,8 @@ std::string evidenceNumber(const double value, const int digits) {
 }
 
 }
+
+std::string counted(const std::uint64_t n, const std::string& one) { return std::to_string(n) + " " + one + (n == 1 ? "" : "s"); }
 
 Evidence anyOf(std::string rule, std::string label, const std::uint64_t n, std::optional<std::string> metricKey,
                const std::optional<std::uint64_t> windowSeconds) {

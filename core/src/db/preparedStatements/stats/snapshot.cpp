@@ -357,7 +357,8 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                     r.series_label AS label,
                     r.unit,
                     r.snapshot_type,
-                    r.window_end AS created_at,
+                    -- The step under way ends later than now: its point is as of now.
+                    LEAST(r.window_end, date_trunc('second', CURRENT_TIMESTAMP)) AS created_at,
                     COALESCE(r.value_last, r.value_avg, r.value_max, r.value_min, r.rate_per_second, r.delta_value) AS value,
                     r.value_min, r.value_avg, r.value_max
                 FROM stats_metric_rollup r
@@ -571,7 +572,8 @@ void vh::db::Connection::initPreparedStatsSnapshots() const {
                     r.series_label AS label,
                     r.unit,
                     r.snapshot_type,
-                    r.window_end AS created_at,
+                    -- The step under way ends later than now: its point is as of now.
+                    LEAST(r.window_end, date_trunc('second', CURRENT_TIMESTAMP)) AS created_at,
                     COALESCE(r.value_last, r.value_avg, r.value_max, r.value_min, r.rate_per_second, r.delta_value) AS value,
                     r.value_min, r.value_avg, r.value_max
                 FROM stats_metric_rollup r

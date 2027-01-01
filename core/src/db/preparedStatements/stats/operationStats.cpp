@@ -174,6 +174,29 @@ void vh::db::Connection::initPreparedOperationStats() const {
         )SQL"
     );
 
+    // The oldest of those stalled_operations and stalled_share_uploads count, by the same rule.
+    conn_->prepare("operation_stats.system_stalled",
+        R"SQL(
+            SELECT *
+            FROM (
+                SELECT 'operation' AS source, o.id::text AS id, o.operation, v.name AS vault_name,
+                       0::bigint AS bytes_expected, 0::bigint AS bytes_received, o.created_at::timestamptz AS started_at
+                FROM operations o
+                LEFT JOIN fs_entry fs ON fs.id = o.fs_entry_id
+                LEFT JOIN vault v ON v.id = fs.vault_id
+                WHERE o.status IN ('pending', 'in_progress') AND o.created_at < CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+                UNION ALL
+                SELECT 'share_upload', su.id::text, 'upload', v.name, su.expected_size_bytes, su.received_size_bytes, su.started_at
+                FROM share_upload su
+                JOIN share_link sl ON sl.id = su.share_id
+                JOIN vault v ON v.id = sl.vault_id
+                WHERE su.status IN ('pending', 'receiving') AND su.started_at < CURRENT_TIMESTAMP - INTERVAL '15 minutes'
+            ) stalled
+            ORDER BY started_at, source, id
+            LIMIT 8;
+        )SQL"
+    );
+
     conn_->prepare("operation_stats.vault_recent_errors",
         R"SQL(
             SELECT *

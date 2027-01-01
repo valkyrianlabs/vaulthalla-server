@@ -1,7 +1,7 @@
 // Health data helpers. The backend owns every severity; nothing here invents one. Missing values stay null so
 // the UI renders them as "not available".
 
-import { formatMoney } from '../../lib/format.ts'
+import { formatDuration, formatMoney } from '../../lib/format.ts'
 import { severityTone, type Tone } from '../../lib/tone.ts'
 import type { HealthState } from '../../components/ui/healthState.ts'
 
@@ -209,3 +209,6 @@ export const metricDisplay = (metric: Pick<Metric, 'value' | 'unit' | 'numeric'>
   if (metric.unit && CURRENCY_UNIT.test(metric.unit) && metric.numeric !== null) return formatMoney(metric.numeric, metric.unit)
   return value
 }
+
+// The header's "Up …": whole minutes, as it stands there for days. The first one has none yet.
+export const uptimeText = (seconds: number | null): string | null => (seconds === null ? null : seconds < 60 ? 'less than a minute' : formatDuration(Math.floor(seconds / 60) * 60))

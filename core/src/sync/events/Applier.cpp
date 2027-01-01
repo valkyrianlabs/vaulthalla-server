@@ -18,6 +18,7 @@
 #include <vl/vaultfmt/ObjectKeys.hpp>
 #include "storage/ScopedS3RequestUsageCapture.hpp"
 #include "storage/upstream/Guard.hpp"
+#include "sync/model/Event.hpp"
 #include "sync/model/RemoteManifest.hpp"
 #include "sync/model/RemotePolicy.hpp"
 #include "vault/model/S3Vault.hpp"
@@ -543,7 +544,7 @@ size_t Applier::checkContinuity() {
             "[UpstreamEvents] Vault {}: event stream may have lost messages ({}); events are held until the bucket is "
             "listed again", *sub.vault_id, channel->continuity_note.value_or("continuity lost"));
         if (const auto& controller = runtime::Deps::get().syncController)
-            (void)controller->runNow(*sub.vault_id, 3);
+            (void)controller->runNow(*sub.vault_id, static_cast<uint8_t>(vh::sync::model::Event::Trigger::SCHEDULE));
     }
     return reset;
 }

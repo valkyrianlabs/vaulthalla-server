@@ -120,13 +120,18 @@ std::vector<WsModel> statsVaultModels() {
          statsNullable(statsUint("remote_id")).desc("The bucket it synced with (the vault's remote); null for a local vault, or "
                                                     "when the remote is gone."),
          str("status").oneOf({"pending", "running", "success", "stalled", "error", "cancelled"}),
-         str("trigger").oneOf({"schedule", "manual", "startup", "webhook", "retry"}), statsUint("retry_attempt"),
+         str("trigger").oneOf({"schedule", "manual", "startup", "webhook", "retry"}).desc(
+             "What started it: manual, a person; webhook, the bucket's own notifications; schedule, the server by itself, "
+             "also soon after files were written here. Older servers recorded webhook for most of what wasn't scheduled."),
+         statsUint("retry_attempt"),
          statsUint("started_at").desc("Epoch seconds."),
          statsNullable(statsUint("ended_at")).desc("null: it hasn't ended. One that the server's stop cut short ends at its last heartbeat."),
          statsNullable(statsUint("heartbeat_at")).desc("When it last gave a sign of life."),
-         statsNullable(statsUint("duration_seconds")).desc("null without ended_at."), statsUint("num_ops_total"),
+         statsNullable(statsUint("duration_seconds")).desc("null without ended_at."),
+         statsUint("num_ops_total").desc("What it did, however it ended; what it put off (a limit, files that wait) isn't counted."),
          statsUint("num_failed_ops"), statsUint("num_conflicts"), statsUint("bytes_up"), statsUint("bytes_down"),
-         statsNullable(str("error_code")), statsNullable(str("error_message")),
+         statsNullable(str("error_code")),
+         statsNullable(str("error_message")).desc("For people: what failed, and the provider's status, code and message."),
          statsNullable(str("stall_reason")).desc("Why it stalled; of a cancelled run, what ended it.")}));
 
     out.push_back(model("VaultSyncRuns", "A page of a vault's recorded sync runs, the newest first (ops::stats::syncRuns).",

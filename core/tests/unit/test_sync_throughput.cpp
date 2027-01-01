@@ -140,7 +140,94 @@ TEST_F(SyncThroughputTest, FailedFuturesMarkEventError) {
 
     EXPECT_TRUE(task.futures.empty());
     EXPECT_EQ(vh::sync::model::Event::Status::ERROR, task.event->status);
-    EXPECT_EQ("1 async sync operation(s) failed", task.event->error_message);
+    EXPECT_EQ("1 operation failed", task.event->error_message);
+}
+
+// A pass stopped by its limit sent files all the same: its record says how many, and how much.
+TEST_F(SyncThroughputTest, ARunThatDidNotSucceedCountsWhatItDid) {
+    using vh::sync::model::Event;
+    using vh::sync::model::Throughput;
+    for (const auto status : {Event::Status::STALLED, Event::Status::ERROR, Event::Status::CANCELLED}) {
+        vh::sync::Local task;
+        task.event = std::make_shared<Event>();
+        task.event->start();
+        for (const bool sent : {true, true, false}) {
+            const auto op = task.op(Throughput::Metric::UPLOAD);
+            op->start(100);
+            op->success = sent;
+            op->stop();
+        }
+        task.event->status = status;
+        task.finishRun();
+        EXPECT_EQ(task.event->status, status);
+        EXPECT_EQ(task.event->num_ops_total, 3u);
+        EXPECT_EQ(task.event->num_failed_ops, 1u);
+        EXPECT_EQ(task.event->bytes_up, 200u);
+    }
+}
+
+// What the limit refused was put off, not failed; while the run goes on it counts as failed, as nothing may take the plan for done.
+TEST_F(SyncThroughputTest, WhatWasPutOffIsNoFailedOperation) {
+    using vh::sync::model::Event;
+    using vh::sync::model::Throughput;
+    vh::sync::Local task;
+    task.event = std::make_shared<Event>();
+    task.event->start();
+    for (int i = 0; i < 5; ++i) {
+        const auto op = task.op(Throughput::Metric::UPLOAD);
+        op->start(100);
+        op->success = i < 2;
+        op->not_done = i >= 2;
+        op->stop();
+    }
+    task.event->computeDashboardStats();
+    EXPECT_EQ(task.event->num_failed_ops, 3u);
+    task.event->status = Event::Status::STALLED;
+    task.event->stall_reason = "S3 request budget exceeded for PUT";
+    task.finishRun();
+    EXPECT_EQ(task.event->num_ops_total, 2u);
+    EXPECT_EQ(task.event->num_failed_ops, 0u);
+    EXPECT_EQ(task.event->bytes_up, 200u);
+}
+
+// Each file's failure is in the log; what the provider said is told with how many there were, and no file's name.
+TEST_F(SyncThroughputTest, FailedOperationsSayWhatTheProviderAnswered) {
+    vh::sync::Local task;
+    task.event = std::make_shared<vh::sync::model::Event>();
+    for (int i = 0; i < 2; ++i) {
+        task.op(vh::sync::model::Throughput::Metric::UPLOAD)->error =
+            "Conditional S3 PUT failed for private/taxes.pdf (HTTP 403): <Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
+        std::promise<ExpectedFuture> failed;
+        task.futures.push_back(failed.get_future());
+        failed.set_value(false);
+    }
+    task.processFutures();
+    EXPECT_EQ(task.event->error_message, "2 operations failed: HTTP 403, AccessDenied: Access Denied");
+}
+
+// What is stored is read by people, as it is (vh vault sync runs); the raw answer is in the log.
+TEST_F(SyncThroughputTest, AnErrorIsStoredForPeople) {
+    using vh::sync::model::Event;
+    vh::sync::Local task;
+    const auto stored = [&](const std::string& raw) {
+        task.event = std::make_shared<Event>();
+        task.handleError(raw);
+        EXPECT_EQ(task.event->status, Event::Status::ERROR);
+        return task.event->error_message;
+    };
+    EXPECT_EQ(stored("[FSTask:initBins] ListObjectsV2 failed (CURL 0, HTTP 403): <?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+                     "<Error><Code>AccessDenied</Code><Message>Access Denied.</Message><RequestId>18A</RequestId></Error>"),
+              "ListObjectsV2 failed (HTTP 403): AccessDenied: Access Denied.");
+    EXPECT_EQ(stored("[CloudSync] [FSTask] Failed to upload file to S3 (HTTP 403): <Error><Code>AccessDenied</Code></Error>"),
+              "Failed to upload file to S3 (HTTP 403): AccessDenied");
+    EXPECT_EQ(stored("Failed to delete object from S3 (HTTP 502): <html><body>Bad gateway</body></html>"),
+              "Failed to delete object from S3 (HTTP 502)");
+    EXPECT_EQ(stored("Failed to delete object from S3 (HTTP 500): <?xml version=\"1.0\"?><Error><Code>InternalErr"),
+              "Failed to delete object from S3 (HTTP 500)") << "cut off: nothing made up";
+    EXPECT_EQ(stored("the engine is gone"), "the engine is gone");
+    EXPECT_EQ(stored("[3 of 4] copies differ"), "[3 of 4] copies differ") << "no log prefix";
+    EXPECT_EQ(stored("size 3 < 4 expected"), "size 3 < 4 expected");
+    EXPECT_FALSE(stored("").empty());
 }
 
 } // namespace vh::sync::test

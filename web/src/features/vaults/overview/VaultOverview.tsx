@@ -17,7 +17,7 @@ import { STATS_POLL_MS, useCurrentVault, useVaultBackend } from '@/features/vaul
 import { realTimestamp } from '@/features/vaults/model'
 import { hasSeveralBuckets } from '@/models/vaultBuckets'
 import { keepText } from '@/models/trash'
-import { stopText } from '@/features/vaults/sync/runs/model'
+import { statusReasons } from '@/features/vaults/sync/status'
 import { Metric, MetricGrid, MiniList, NA, Note, StatPanel, yesNo } from '@/features/vaults/overview/blocks'
 import { ProportionBar, SplitBar, TrendChart } from '@/features/vaults/overview/charts'
 import type {
@@ -87,9 +87,13 @@ export const VaultOverview = () => {
                 ]}
               />
             </div>
-            {s.last_error_message ? <Note tone="danger">{s.last_error_code ? `${s.last_error_code}: ` : ''}{stopText(s.last_error_message)}</Note> : null}
-            {s.last_stall_reason ? <Note tone="danger">Stalled: {stopText(s.last_stall_reason)}</Note> : null}
-            {s.s3_budget_warning ? <Note tone="warn">{s.s3_budget_warning}</Note> : null}
+            {/* Why it is what it is now: the last error and stall on record can be over for long. */}
+            {statusReasons(s).map(reason => (
+              <Note key={reason} tone={s.overall_status === 'warning' ? 'warn' : 'danger'}>
+                {reason}
+              </Note>
+            ))}
+            {s.s3_budget_warning && s.overall_status !== 'warning' ? <Note tone="warn">{s.s3_budget_warning}</Note> : null}
             {hasSeveralBuckets(vault) ? (
               <div className="mt-5">
                 <BucketSyncList vaultId={vault_id} />

@@ -34,11 +34,13 @@ void Relay::operator()() {
         recordBaseline(remote.ref(), model::Baseline::afterUpload(*file));
         shown.done();
     } catch (const storage::s3::RequestBudgetExceeded& e) {
+        if (op) op->not_done = true;
         // As for an upload: the pass stops as STALLED with the budget's reason.
         log::Registry::sync()->debug("[RelayTask] Not sent (request budget): {} - {}", log::file(file->id, file->path),
                                      e.what());
         shown.notDone();
     } catch (const std::exception& e) {
+        if (op) op->error = e.what();
         log::Registry::sync()->error("[RelayTask] Not sent to remote {}: {} - {}", remote.row().name,
                                      log::file(file->id, file->path), e.what());
         shown.failed(e.what());

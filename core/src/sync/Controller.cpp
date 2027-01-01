@@ -99,7 +99,6 @@ std::shared_ptr<Local> Controller::takeDue(const Clock::time_point now, Clock::t
     // No next dispatch of this task until it reports back, including time spent queued on the pool.
     earliest->periodic.reset();
     if (earliest->immediate) earliest->task->runNow(*earliest->immediate);
-    else if (earliest->writes && earliest->writes->due <= now) earliest->task->runNow();
     earliest->immediate.reset();
     earliest->writes.reset();
     return earliest->task;
@@ -144,7 +143,8 @@ Controller::RunNowResult Controller::runNow(const unsigned int vaultId, const st
         auto result = RunNowResult::NoTask;
         for (auto* entry : tasksOf(vaultId)) {
             if (remoteId && entry->task->remoteRef().id != *remoteId) continue;
-            entry->immediate = trigger;
+            // Somebody who asked waits for this run, whatever else would have started it.
+            if (entry->immediate != static_cast<uint8_t>(model::Event::Trigger::MANUAL)) entry->immediate = trigger;
             if (entry->periodic) result = RunNowResult::Started;
             else if (result == RunNowResult::NoTask) result = RunNowResult::Rerun;
         }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# trouble2.sh <tree> <scratch>: the daemon is killed in the middle of a slow upload, so a run stays behind without a sign of
-# life; then a bucket that refuses, one that doesn't answer for 40 seconds, and more operations that fail.
+# trouble2.sh <tree> <scratch>: the daemon is killed in the middle of a slow upload, and closes that run as cancelled when it
+# starts again; then a bucket that refuses, one that doesn't answer for 40 seconds, and more operations that fail.
 set -euo pipefail
 # shellcheck source=tools/dev/live-console/lib.sh
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"

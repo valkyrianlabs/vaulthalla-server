@@ -55,6 +55,8 @@ test('what a subject says is plain: an operation by its name, a disk with nothin
   const xml = '[FSTask:initBins] S3 GET failed (HTTP 403): <?xml version="1.0"?><Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>'
   const { subjects } = whyOf({ subjects: [{ kind: 'vault', id: '5', detail: xml }, { kind: 'disk', id: 'vaults', reason: 'low' }, { kind: 'operation', id: 'operation', name: 'rename' }, { kind: 'operation', id: 'share_upload', detail: '1, the oldest for 20 min' }] })
   assert.deepEqual(subjects.map(s => [subjectName(s), s.detail]), [['Vault 5', 'S3 GET failed (HTTP 403): Access Denied'], ['Rename', null], ['Share upload', '1, the oldest for 20 min']])
+  // The words the vault's own page has for it.
+  assert.match(whyOf({ subjects: [{ kind: 'vault', id: '7', detail: 'S3 request budget exceeded for PUT' }] }).subjects[0].detail!, /^It reached this vault’s limit of PUT requests/)
 })
 
 test('vaults of which the same is said stand together; operations never do', () => {

@@ -20,6 +20,7 @@
 #include "vault/EncryptionManager.hpp"
 #include "fs/Filesystem.hpp"
 #include "runtime/Deps.hpp"
+#include "health/Evidence.hpp"
 #include "log/Registry.hpp"
 #include "log/Redact.hpp"
 #include "sync/model/Event.hpp"
@@ -132,7 +133,7 @@ void Local::runStages(const std::span<const Stage> stages) const {
             handleError(fmt::format("[FSTask:{}] {}", std::string(name), e.what()));
             break;
         } catch (...) {
-            handleError(fmt::format("[FSTask:{}] Unknown exception", std::string(name)));
+            handleError(fmt::format("[FSTask:{}] unknown error", std::string(name)));
             break;
         }
     }
@@ -167,9 +168,9 @@ void Local::processSharedOps() {
     }
 
     const std::vector<NamedOp> ops = {
-        {"repairAtRest", [this]{ repairAtRestOnce(); }},
-        {"removeTrashedFiles", [this]{ removeTrashedFiles(); }},
-        {"handleVaultKeyRotation", [this]{ handleVaultKeyRotation(); }},
+        {"Checking the stored files", [this]{ repairAtRestOnce(); }},
+        {"Emptying the trash", [this]{ removeTrashedFiles(); }},
+        {"The key rotation", [this]{ handleVaultKeyRotation(); }},
       };
 
     for (const auto& [name, op] : ops) {
@@ -189,7 +190,7 @@ void Local::processSharedOps() {
             event->stall_reason = e.what();
             break;
         } catch (const std::exception& e) {
-            handleError(fmt::format("[FSTask] Exception during {}: {}", name, e.what()));
+            handleError(fmt::format("{} failed: {}", name, e.what()));
             break;
         }
     }
@@ -212,7 +213,7 @@ bool Local::markBudgetExceededIfAny() const {
 
 void Local::handleError(const std::string& message) const {
     log::Registry::sync()->error("[FSTask] {}", message);
-    event->error_message = message;
+    event->error_message = Event::readableError(message);   // printed as it is (vh vault sync runs)
     event->status = Event::Status::ERROR;
 }
 
@@ -265,6 +266,7 @@ void Local::finishRun() noexcept {
         if (!event) event = std::make_shared<Event>();
         event->stop();
         event->parseCurrentStatus();
+        event->countWhatWasDone();
         // Only the event this run created is saved (startTask may have failed before it existed).
         if (engine && event->id != 0) engine->saveSyncEvent(event);
     } catch (const std::exception& e) {
@@ -325,8 +327,8 @@ void Local::rescheduleAfterRun() {
 }
 
 void Local::newEvent() {
-    uint8_t runNowTrigger = 3;
-    if (!consumePendingRunNow(runNowTrigger)) runNowTrigger = 0;   // scheduled
+    auto runNowTrigger = static_cast<uint8_t>(Event::Trigger::SCHEDULE);
+    (void)consumePendingRunNow(runNowTrigger);
     event = engine->newSyncEvent(runNowTrigger, remoteRef().id);
 }
 
@@ -382,7 +384,13 @@ void Local::processFutures() {
     if (event && event->status != Event::Status::ERROR &&
         event->status != Event::Status::STALLED &&
         event->status != Event::Status::CANCELLED) {
-        handleError(fmt::format("{} async sync operation(s) failed", failed));
+        std::optional<std::string> answer;
+        for (const auto& t : event->throughputs)
+            for (const auto& op : t->scoped_ops)
+                if (!answer && op && !op->success) answer = Event::providerAnswer(op->error);
+        for (const auto& what : failures)
+            if (!answer) answer = Event::providerAnswer(what);
+        handleError(health::counted(failed, "operation") + " failed" + (answer ? ": " + *answer : ""));
     }
 }
 
@@ -581,10 +589,9 @@ void Local::handleVaultKeyRotation() {
         log::Registry::audit()->warn("[FSTask] {}", message);
         handleError(message);
     } catch (const std::exception& e) {
-        handleError(fmt::format("[FSTask] Exception during vault key rotation for vault '{}': {}", engine->vault->id,
-                                e.what()));
+        handleError(fmt::format("The key rotation failed: {}", e.what()));
     } catch (...) {
-        handleError(fmt::format("[FSTask] Unknown exception during vault key rotation for vault '{}'", engine->vault->id));
+        handleError("The key rotation failed: unknown error");
     }
 }
 
@@ -644,6 +651,9 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
             if (scoped) purged.push_back(scoped);
             unpublished = true;
             continue;
+        } catch (const vh::storage::s3::RequestBudgetExceeded& e) {
+            if (scoped) scoped->not_done = true;
+            error = e.what();
         } catch (const std::exception& e) {
             error = e.what();
         } catch (...) {
@@ -684,7 +694,7 @@ void Local::purgeTrashIn(const vh::storage::Remote& remote,
         scoped->success = published;
         scoped->stop();
     }
-    if (failed > 0 && own) handleError(fmt::format("{} trashed cloud file purge(s) failed", failed));
+    if (failed > 0 && own) handleError(health::counted(failed, "file") + " in the trash could not be removed from the bucket");
 }
 
 void Local::removeTrashedFiles() {

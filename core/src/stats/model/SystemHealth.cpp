@@ -181,7 +181,7 @@ std::vector<SystemHealthConcern> systemHealthConcerns(const SystemHealth& health
               {.evidence = std::move(evidence)});
     } else if (db.brokenIdle > 0) {
         raise("system.health.database", false,
-              std::to_string(db.brokenIdle) + " database connection(s) were lost and are not replaced yet.",
+              health::counted(db.brokenIdle, "database connection") + (db.brokenIdle == 1 ? " was lost and is" : " were lost and are") + " not replaced yet.",
               {.evidence = {health::anyOf("system.database.broken", "Lost database connections", db.brokenIdle)}});
     }
 

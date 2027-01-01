@@ -304,7 +304,7 @@ void Cloud::operator()() {
     } catch (...) {
         if (bucket) event->applyS3RequestMetrics(bucket->s3RequestMetrics());
         log::Registry::sync()->error("[CloudSync] Sync pass for vault {} stopped by an unknown exception", vaultId());
-        handleError("[CloudSync] Unknown exception");
+        handleError("[CloudSync] unknown error");
     }
 
     // Paused while it ran: what was left is refused (Remote::requireWrite) and waits, which is no failure.
