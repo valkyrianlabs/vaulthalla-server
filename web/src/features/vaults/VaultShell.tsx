@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext } from 'react'
 import Link from 'next/link'
+import { usePathname } from 'next/navigation'
 import { useWs, invalidate } from '@/lib/query'
 import { api } from '@/lib/session'
 import { LoadingDetail } from '@/components/ui/LoadingDetail'
@@ -131,6 +132,8 @@ const SyncNowButton = ({ vault }: { vault: VaultDetail }) => {
 
 const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
   const trouble = syncTrouble(vault.sync_state)
+  // The Overview says why in its own rows.
+  const overview = usePathname() === `/vaults/${vault.id}`
   const credentials = useCredentials(vault.type === 's3')
   const { names } = useUserNames()
   const backend = useVaultBackend(vault.id)
@@ -148,7 +151,7 @@ const VaultHeader = ({ vault }: { vault: VaultDetail }) => {
           {trouble && vault.is_active ? (
             <div className="mt-2.5 flex flex-wrap items-center gap-x-2.5 gap-y-1" data-testid="vault-sync-trouble">
               <SyncTrouble vaultId={vault.id} trouble={trouble} />
-              {trouble.why ? <span className="min-w-0 text-sm break-words text-fg-muted">{trouble.why}</span> : null}
+              {trouble.why && !overview ? <span className="min-w-0 text-sm break-words text-fg-muted">{trouble.why}</span> : null}
               {trouble.since ? <span className="text-xs text-fg-subtle">{trouble.since}</span> : null}
             </div>
           ) : null}

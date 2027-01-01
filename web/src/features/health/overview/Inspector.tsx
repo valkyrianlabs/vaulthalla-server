@@ -14,7 +14,7 @@ import { FINDINGS_COPY } from '@/features/health/findings/copy'
 import { LATER_COPY as C } from '@/features/health/findings/laterCopy'
 import { limitText, subjectGroups, subjectHref, subjectName, valueText, whyOf, windowText } from '@/features/health/findings/evidence'
 import { momentText, openText } from '@/features/health/findings/when'
-import { stateText, type Finding, type HealthFindings } from '@/features/health/findings/model'
+import { stateText, titleOf, type Finding, type HealthFindings } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
 import { metricDisplay, metricOf, type Overview } from '@/features/health/model'
 import type { Origin } from '@/features/health/beside'
@@ -223,7 +223,7 @@ export default function Inspector({
 }) {
   const check = finding ? CHECKS.find(c => c.id === checkIdOf(finding))?.name : undefined
   const { openedAt, openedOften } = whyOf(finding ?? {})
-  const name = finding ? finding.class_title || finding.title : (health.catalog?.find(c => c.class === cls)?.title ?? cls)
+  const name = finding ? titleOf(finding) : (health.catalog?.find(c => c.class === cls)?.title ?? cls)
   return (
     <SidePanel
       what={[check, C.inspectorTitle].filter(Boolean).join(' · ')}

@@ -49,7 +49,7 @@ test('what Health found stands on the vault’s page with what it says of this o
   await expect(found).toContainText('S3 GET failed (HTTP 403): Access Denied')
   await expect(row(page, 'sync')).toHaveAttribute('data-state', 'critical')
   await expect(row(page, 'activity')).toContainText('2 operations failed in 24 hours.')
-  await found.getByRole('button', { name: /Vaults are not syncing/ }).click()
+  await found.getByRole('button', { name: /This vault keeps failing to sync/ }).click()
   const inspector = page.getByTestId('health-inspector')
   await expect(inspector).toContainText('The credential may not write there any more.')
   await expect(page).toHaveURL(/\/vaults\/4\?finding=system\.storage\.sync_failing$/)
@@ -251,8 +251,8 @@ const picked = (page: Page) => palette(page).locator('[cmdk-item][data-selected=
 test('⌘K finds a finding, a metric, a vault’s trends and the Database page, and opens each', async ({ page }) => {
   await openVault(page, { findings: [SYNC_FAILING] })
   await standing(page)
-  await look(page, 'not syncing')
-  await expect(picked(page)).toContainText('Vaults are not syncing')
+  await look(page, 'keeps failing')
+  await expect(picked(page)).toContainText('A vault keeps failing to sync')
   await shot(page, 'palette-finding')
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/health\?finding=system\.storage\.sync_failing$/)
@@ -276,9 +276,9 @@ test('⌘K finds a finding, a metric, a vault’s trends and the Database page, 
 
 test('⌘K asks Health nothing for an account that may not see it', async ({ page }) => {
   const { sent } = await start(page, [], { findings: [SYNC_FAILING] }, '/vaults')
-  await look(page, 'not syncing')
+  await look(page, 'keeps failing')
   await page.waitForTimeout(300)
-  await expect(palette(page)).not.toContainText('Vaults are not syncing')
+  await expect(palette(page)).not.toContainText('A vault keeps failing to sync')
   expect(count(sent, 'health.findings.list') + count(sent, 'stats.system.trends')).toBe(0)
 })
 

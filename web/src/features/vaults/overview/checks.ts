@@ -333,15 +333,18 @@ export interface AboutFinding {
   severity: string
   state: string
   message: string
+  class_title?: string
+  title_here?: string
 }
 
-// The findings that name this vault. One about several says "2 vaults fail to sync": here it says what it says of this one.
+// The findings that name this vault. One about several says "2 vaults fail to sync": here it says what it says of this one, and "A vault
+// keeps failing to sync" is "This vault". A silence still has the title of its class, as it covers every vault.
 export const aboutVault = <F extends AboutFinding>(findings: F[], id: number): F[] =>
   findings.flatMap(f => {
     const { subjects } = whyOf(f)
     const mine = subjects.find(s => s.kind === 'vault' && s.id === String(id))
     if (!mine) return []
-    return [subjects.length > 1 && mine.detail ? { ...f, message: upper(mine.detail) } : f]
+    return [{ ...f, title_here: f.class_title?.replace(/^A vault/, 'This vault'), message: subjects.length > 1 && mine.detail ? upper(mine.detail) : f.message }]
   })
 
 const ROW: Partial<Record<string, VaultCheckId>> = { sync: 'sync', storage: 'storage', filesystem: 'storage', operations: 'activity', cost: 'cost' }

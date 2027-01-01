@@ -13,7 +13,7 @@ import { formatDuration } from '@/lib/format'
 import { severityTone, toneClasses } from '@/lib/tone'
 import { FINDINGS_COPY as C } from '@/features/health/findings/copy'
 import { momentText, openText, openedAtOf } from '@/features/health/findings/when'
-import { stateText, type Finding } from '@/features/health/findings/model'
+import { stateText, titleOf, type Finding } from '@/features/health/findings/model'
 import { FindingControls, type FindingActions } from '@/features/health/findings/useFindingActions'
 import { withResolved } from '@/features/health/overview/resolved'
 import type { ResolvedFinding } from '@/features/health/overview/useResolved'
@@ -63,7 +63,7 @@ const Card = ({
   const old = !done && asOf !== null
   const tone = done ? 'ok' : severityTone(finding.severity)
   const colors = toneClasses[old ? 'neutral' : tone]
-  const title = finding.class_title || finding.title
+  const title = titleOf(finding)
   const openedAt = openedAtOf(finding)
   const inspect = (event: React.MouseEvent<HTMLElement>) =>
     onInspect(finding, event.currentTarget.closest('[data-finding]')?.querySelector<HTMLElement>('[data-finding-title]') ?? null)
