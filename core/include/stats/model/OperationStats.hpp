@@ -21,6 +21,16 @@ struct RecentOperationError {
     std::optional<std::uint64_t> occurredAt;
 };
 
+// One that has not moved for OperationStats::staleThresholdSeconds.
+struct StalledOperation {
+    std::string source;              // as RecentOperationError's
+    std::string id;
+    std::string operation;
+    std::string vaultName;
+    std::uint64_t bytesExpected = 0, bytesReceived = 0;   // of an upload
+    std::optional<std::uint64_t> startedAt;
+};
+
 struct OperationStats {
     std::optional<std::uint32_t> vaultId;
     std::string scope = "system";
@@ -58,6 +68,8 @@ struct OperationStats {
     std::vector<RecentOperationError> recentOperationErrors;   // the latest eight of any time, cancelled ones too
     // Whole system only, not in the JSON: the newest eight of those failedOperations24h and failedShareUploads24h count.
     std::vector<RecentOperationError> recentFailures{};
+    // Whole system only, not in the JSON: the oldest eight of those stalledOperations and stalledShareUploads count.
+    std::vector<StalledOperation> stalledNow{};
     std::uint64_t checkedAt = 0;
 
     void finalize();

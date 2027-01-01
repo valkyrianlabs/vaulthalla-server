@@ -142,10 +142,13 @@ void Delete::operator()() {
 
         op->success = true;
     } catch (const storage::s3::RequestBudgetExceeded& e) {
+        if (op) op->not_done = true;
         log::Registry::sync()->debug("[DeleteTask] Not deleted (request budget): {} - {}", getPathString(target), e.what());
     } catch (const model::SyncStalled&) {
+        if (op) op->not_done = true;
         waits = std::current_exception();   // no failure: the pass says what it waits for (Local::processFutures)
     } catch (const std::exception& e) {
+        if (op) op->error = e.what();
         log::Registry::sync()->error(
             "[DeleteTask] Failed to delete file: {} - {}",
             getPathString(target),

@@ -36,7 +36,7 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     bool runNowFlag{false};
     std::atomic<bool> interruptFlag{false};
     std::shared_ptr<model::Event> event;
-    uint8_t trigger{3};
+    uint8_t trigger{1};
     mutable std::mutex runNowMutex_;
     // What processFutures() saw of each future it last waited on, in push order (true: the operation succeeded).
     std::vector<bool> futureOutcomes;
@@ -76,7 +76,7 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
 
     void requeue(bool deferChanges = false);
 
-    void runNow(uint8_t trigger = 3);  // sync::Event::Trigger::WEBHOOK
+    void runNow(uint8_t trigger = 1);  // sync::Event::Trigger::MANUAL
 
     [[nodiscard]] bool consumePendingRunNow(uint8_t& trigger);
 

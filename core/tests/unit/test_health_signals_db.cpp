@@ -338,7 +338,7 @@ TEST_F(SyncFindingsDbTest, AVaultWhoseRunsKeepStallingIsToldWithTheReason) {
     EXPECT_EQ(stalling->why.evidence.front().value, 3.0);
     ASSERT_EQ(stalling->why.subjects.size(), 1u);
     EXPECT_EQ(stalling->why.subjects.front().name, name());
-    EXPECT_EQ(stalling->why.subjects.front().detail, limit);
+    EXPECT_EQ(stalling->why.subjects.front().detail, "b" + std::to_string(vaultId) + "-1: " + limit) << "which of its buckets";
     EXPECT_NE(stalling->message.find("\"" + name() + "\""), std::string::npos) << stalling->message;
     EXPECT_FALSE(raised("system.storage.sync_failing"));
 

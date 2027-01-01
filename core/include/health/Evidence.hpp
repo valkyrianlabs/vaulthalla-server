@@ -51,6 +51,9 @@ struct Why {
 [[nodiscard]] Subject vaultSubject(std::uint64_t id, std::optional<std::string> reason = std::nullopt,
                                    std::optional<std::string> detail = std::nullopt, const std::string& name = {});
 
+// "1 file", "2 files": never "file(s)".
+[[nodiscard]] std::string counted(std::uint64_t n, const std::string& one);
+
 // Whether the comparison is true of the value; nullopt without one of the three.
 [[nodiscard]] std::optional<bool> holds(const Evidence& evidence);
 // "5.3%", "45", "38 GB", "2 hours", "no"; "unknown" without a value.

@@ -150,6 +150,7 @@ private:
 
     [[nodiscard]] static std::size_t opIndex(FuseOperation op) noexcept;
     [[nodiscard]] static double ratio(std::uint64_t numerator, std::uint64_t denominator) noexcept;
+    // An ordinary answer to what a program asked (rmdir of a full folder), nothing wrong with the filesystem.
     [[nodiscard]] static bool isExpectedError(FuseOperation op, int errnum) noexcept;
     [[nodiscard]] std::int64_t currentMinute() const noexcept;
     void recordMinute(std::optional<int> alertableErrno) noexcept;

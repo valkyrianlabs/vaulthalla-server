@@ -63,9 +63,9 @@ in the [audit trail](/admin/audit-trail) (`health.finding.acknowledge`, `.silenc
 - **What to try**, and commands to look closer. They only read. Run them on the server; Vaulthalla never runs one by itself.
 
 ```text
-warning  system.db.warning  2 database deadlock(s) in the last 24 hours.
+warning  system.db.warning  2 database deadlocks in the last 24 hours.
     Database deadlocks: 2 in the last 24 hours
-    since 2026-12-30 14:05 UTC, the 3. time in 7 days
+    since 2026-12-30 14:05 UTC, the third time in 7 days
     - See which connections are open, in PostgreSQL's pg_stat_activity.
 ```
 
@@ -149,6 +149,7 @@ to.
 | `system.storage.error_vaults` | A vault's storage is in error | error | Health › Storage |
 | `system.storage.degraded_vaults` | A vault's storage is degraded | warning | Health › Storage |
 | `system.storage.sync_failing` | A vault keeps failing to sync: its last three finished passes all failed | error | Health › Storage |
+| `system.storage.sync_stalling` | A vault's syncs keep stopping early, such as at its [request limit](/cost-control/request-budgets): the last three of a bucket all stalled. The finding names the vault and the reason. A stall that another finding reports, such as files that wait for your decision, isn't told here again | warning | Health › Storage |
 | `system.storage.bucket_ahead` | An encrypted vault's bucket holds a newer state than this server remembers: the server was restored from an older backup, or another one runs with a copy of its database, and it can't prove which. Nothing is written to that bucket until someone answers, once for all vaults ([Buckets That Have Moved On](/vaults/backup-and-recovery#buckets-that-have-moved-on)) | error | Health › Storage |
 | `system.storage.low_disk` | Less of this server's disk is free than `trash.low_space`, or files left the [trash](/vaults/trash#when-the-disk-is-low) early for it within the last day. The message says how much is free and how much went. An error once so little is left (`disk.keep_free`) that new files are refused | error | Health › Storage |
 | `system.storage.outside_changes` | Much of a vault was [changed in its bucket without Vaulthalla](/vaults/sync#smart-versioning), or the versions this server kept of it end soon or had to go. The message says how many files and until when | warning | Sync |

@@ -6,6 +6,7 @@
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/runOp.hpp"
+#include "health/Evidence.hpp"
 #include "ops/Health.hpp"
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
@@ -14,6 +15,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <ctime>
 #include <string>
@@ -52,6 +54,29 @@ std::string markLine(const nlohmann::json& mark) {
     return out;
 }
 
+// "the second time", "the 12th time"
+std::string timesText(const std::uint64_t n) {
+    constexpr std::array<const char*, 11> words{"", "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth"};
+    if (n > 0 && n < words.size()) return std::string("the ") + words[n] + " time";
+    const auto teens = n % 100 / 10 == 1;
+    const auto* ending = teens ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
+    return "the " + std::to_string(n) + ending + " time";
+}
+
+// `vault "photos" (6)`, "copy 812", "upload 9f31", "pool fuse"
+std::string subjectText(const nlohmann::json& s) {
+    const auto text = [&s](const char* key) { return s.at(key).is_null() ? std::string{} : s.at(key).get<std::string>(); };
+    const auto kind = text("kind"), id = text("id"), name = text("name"), record = text("record_id");
+    if (kind == "operation") {   // its id says which table, record_id which row
+        auto label = !name.empty() ? name : id == "share_upload" ? std::string("upload") : kind;
+        return record.empty() ? label : label + " " + record;
+    }
+    auto label = kind;
+    std::ranges::replace(label, '_', ' ');
+    if (kind == "vault" && !name.empty()) return label + " \"" + name + "\"" + (id.empty() ? "" : " (" + id + ")");
+    return id.empty() ? label : label + " " + id;
+}
+
 std::string format(const nlohmann::json& health) {
     std::string out;
     const auto& findings = health.at("findings");
@@ -64,15 +89,12 @@ std::string format(const nlohmann::json& health) {
         for (const auto& e : f.at("evidence")) out += "    " + e.at("text").get<std::string>() + "\n";
         for (const auto& s : f.at("subjects")) {
             if (s.at("detail").is_null()) continue;
-            auto label = s.at("kind").get<std::string>();
-            std::ranges::replace(label, '_', ' ');
-            if (!s.at("id").get_ref<const std::string&>().empty()) label += " " + s.at("id").get<std::string>();
-            out += "    " + label + ": " + s.at("detail").get<std::string>() + "\n";
+            out += "    " + subjectText(s) + ": " + s.at("detail").get<std::string>() + "\n";
         }
         if (!f.at("opened_at").is_null()) {
             out += "    since " + when(f.at("opened_at"));
             if (!f.at("opened_count_7d").is_null() && f.at("opened_count_7d").get<std::uint64_t>() > 1)
-                out += ", the " + std::to_string(f.at("opened_count_7d").get<std::uint64_t>()) + ". time in 7 days";
+                out += ", " + timesText(f.at("opened_count_7d").get<std::uint64_t>()) + " in 7 days";
             out += "\n";
         }
         if (f.at("state") != "active") continue;
@@ -88,8 +110,8 @@ std::string format(const nlohmann::json& health) {
     const auto errors = health.at("unattended_error_count").get<std::uint64_t>();
     const auto warnings = health.at("unattended_warning_count").get<std::uint64_t>();
     if (!findings.empty())
-        out += std::to_string(errors) + " error(s) and " + std::to_string(warnings) +
-               " warning(s) still ask for a person.\n";
+        out += ::vh::health::counted(errors, "error") + " and " + ::vh::health::counted(warnings, "warning") + " still " +
+               (errors + warnings == 1 ? "asks" : "ask") + " for a person.\n";
     return out;
 }
 

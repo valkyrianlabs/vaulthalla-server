@@ -121,6 +121,12 @@ std::shared_ptr<Model> snapshotWithQueries(
         applyUploads(*stats, txn.exec(pqxx::prepped{uploadsQuery}));
         stats->recentOperationErrors = recentErrors(txn.exec(pqxx::prepped{errorsQuery}));
         stats->recentFailures = recentErrors(txn.exec(pqxx::prepped{"operation_stats.system_recent_failures"}));
+        for (const auto& row : txn.exec(pqxx::prepped{"operation_stats.system_stalled"}))
+            stats->stalledNow.push_back({.source = operationStatsString(row, "source"), .id = operationStatsString(row, "id"),
+                                         .operation = operationStatsString(row, "operation"), .vaultName = operationStatsString(row, "vault_name"),
+                                         .bytesExpected = operationStatsUInt64(row, "bytes_expected"),
+                                         .bytesReceived = operationStatsUInt64(row, "bytes_received"),
+                                         .startedAt = optionalOperationStatsTimestamp(row, "started_at")});
     }
 
     stats->finalize();

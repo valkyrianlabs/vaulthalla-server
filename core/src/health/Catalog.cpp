@@ -286,6 +286,16 @@ std::vector<FindingClass> build() {
              .tries = {"Read the last error of the vault's sync.",
                        "Check the bucket's access.",
                        "Repair it: the next sync goes on where this one stopped."}}),
+        cls("system.storage.sync_stalling", "system.storage", "A vault's syncs keep stopping early", "warning", true,
+            {open("Open storage", kStorage), shell("sync", "See its last syncs", "vh vault sync info <vault>"),
+             shell("runs", "See why each one stopped", "vh vault sync runs <vault>")},
+            {.meaning = "The last syncs of the vault all stopped before they were done. Nothing is lost: what was left "
+                        "waits on this server, but it reaches the bucket late or never.",
+             .causes = {"The vault's request limit is too low for what changes, so each sync ends at it.",
+                        "The bucket changed while it was synced, or refuses what the sync needs."},
+             .tries = {"Read the reason named with the vault.",
+                       "If it is the request limit, raise it, or let several syncs work through what waits.",
+                       "Else repair what the reason names: the next sync goes on where this one stopped."}}),
         // storage/BucketAhead.hpp: a server restored from an older backup, or a second one with a copy of its database.
         cls("system.storage.bucket_ahead", "system.storage", "A bucket is newer than this server", "error", true,
             {open("Open storage", kStorage), shell("ahead", "See the bucket's state", "vh vault sync bucket <vault>")},

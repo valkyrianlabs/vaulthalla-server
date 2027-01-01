@@ -177,3 +177,4 @@ current    4e3aff7f0d1f38b051a8081ca3256ce8ff797f7c8b7ee3ebf753fb95c9078a0d  222
 current    e32a12492d73c09bf68534f17a4741ea15503b1306028690c5d3fe0d2ced402e  223_health_active_work.sql  unreleased
 current    c3b84c0051f9f7206b1979a97c9fc725677b5eb84237a3c89b074d45495c8242  224_health_finding_history.sql  unreleased
 current    4a5dc76939081f006be3222e78fbe2b1418f893b5bfdd22fbd9ba678c8e017e6  225_sync_run_retention.sql  unreleased
+current    5db184342d95406654fb7a897ae1eb1fa40e4abbb5b32f52dd4f50c2f521d18a  226_file_activity_by_file.sql  unreleased

@@ -315,6 +315,12 @@ void vh::db::Connection::initPreparedFiles() const {
     LIMIT $2
 )SQL");
 
+    // The file's last activity goes on, when it was this person's upload.
+    conn_->prepare("continue_file_activity",
+                   "UPDATE file_activity SET timestamp = CURRENT_TIMESTAMP "
+                   "WHERE id = (SELECT max(id) FROM file_activity WHERE file_id = $1) "
+                   "  AND user_id IS NOT DISTINCT FROM $2::integer AND action IN ('created', 'modified')");
+
     conn_->prepare("insert_file_activity",
                    "INSERT INTO file_activity (file_id, user_id, action) "
                    "VALUES ($1, $2, $3)");

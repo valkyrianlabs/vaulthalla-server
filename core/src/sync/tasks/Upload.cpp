@@ -68,15 +68,18 @@ void Upload::operator()() {
         shown.done(!there);
         if (sent) sent(file);
     } catch (const storage::s3::RequestBudgetExceeded& e) {
+        if (op) op->not_done = true;
         // Not done, not an error of its own: the pass stops as STALLED with the budget's reason (Local::processFutures).
         log::Registry::sync()->debug("[UploadTask] Not uploaded (request budget): {} - {}", log::file(file->id, file->path),
                                      e.what());
         shown.notDone();
     } catch (const model::SyncStalled& e) {
+        if (op) op->not_done = true;
         log::Registry::sync()->info("[UploadTask] Not uploaded yet: {} - {}", log::file(file->id, file->path), e.what());
         waits = std::current_exception();   // no failure: the pass says what it waits for (Local::processFutures)
         shown.notDone();
     } catch (const std::exception& e) {
+        if (op) op->error = e.what();
         log::Registry::sync()->error("[UploadTask] Failed to upload file: {} - {}", log::file(file->id, file->path), e.what());
         shown.failed(e.what());
     }

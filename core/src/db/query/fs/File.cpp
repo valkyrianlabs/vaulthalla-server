@@ -112,6 +112,8 @@ void File::updateFile(pqxx::work& txn, const FilePtr& file, const std::optional<
     const auto exists = txn.exec(pqxx::prepped{"fs_entry_exists_by_inode"}, file->inode).one_field_ref().as<bool>();
     const auto sizeRes = txn.exec(pqxx::prepped{"get_file_size_by_inode"}, file->inode);
     const auto existingSize = sizeRes.empty() ? 0 : sizeRes.one_field_ref().as<uintmax_t>();
+    const auto before = txn.exec(pqxx::prepped{"get_file_parent_id_and_size"}, file->id);
+    const bool wasEmpty = !before.empty() && before.one_row_ref()["size_bytes"].as<uintmax_t>(0) == 0;
 
     pqxx::params p;
     p.append(file->id);
@@ -127,10 +129,14 @@ void File::updateFile(pqxx::work& txn, const FilePtr& file, const std::optional<
     if (mtime) txn.exec("SELECT set_config('vh.keep_mtime', 'on', true)");   // migration 149: kept as given
     txn.exec(pqxx::prepped{"update_file_only"}, p);
     ContentFacts::put(txn, *file);
-    txn.exec(
-        pqxx::prepped{"insert_file_activity"},
-        pqxx::params{file->id, file->last_modified_by, "modified"}
-    );
+    // Saving a file through the mount takes up to three steps: it is created, or emptied, then saved empty when a program
+    // closes its first descriptor (a shell's `> file`), then with its content. That is one upload, the one that emptied it.
+    if (!wasEmpty || file->size_bytes > 0) {
+        const bool filled = wasEmpty && txn.exec(pqxx::prepped{"continue_file_activity"},
+                                                 pqxx::params{file->id, file->last_modified_by}).affected_rows() > 0;
+        if (!filled)
+            txn.exec(pqxx::prepped{"insert_file_activity"}, pqxx::params{file->id, file->last_modified_by, "modified"});
+    }
 
     Directory::addToAncestorStats(txn, file->parent_id,
                                   static_cast<int64_t>(file->size_bytes) - static_cast<int64_t>(existingSize),

@@ -76,8 +76,22 @@ public:
         unsigned int vault_id{};
         std::optional<std::string> error{};   // the last failed pass's
         std::optional<std::time_t> last_at{};
+        std::string vault_name{};
+        unsigned int runs = kFailingRuns;     // failed since the last one that succeeded
     };
     static std::vector<Failing> vaultsFailing();
+
+    // Buckets in use (sync on) whose last kFailingRuns finished passes all stalled, such as at their request limit, by vault. What a vault
+    // without a bucket recorded counts as one.
+    struct Stalling {
+        unsigned int vault_id{};
+        std::string vault_name{};
+        std::string remote_name{};            // "" when the vault has only one
+        std::string reason{};                 // the last one's
+        std::optional<std::time_t> last_at{};
+        unsigned int runs = kFailingRuns;     // stalled since the last one that ended otherwise
+    };
+    static std::vector<Stalling> bucketsStalling();
 
     // Passes that ended in error, since <= end < until, newest first (health::events).
     struct FailedRun {

@@ -33,16 +33,19 @@ void Follow::operator()() {
         else shown.notDone();
         if (done) done(result.outcome);
     } catch (const storage::s3::RequestBudgetExceeded& e) {
+        if (op) op->not_done = true;
         // The pass stops as STALLED with the budget's reason (Local::processFutures).
         log::Registry::sync()->debug("[FollowTask] Not done (request budget): {} - {}", log::path(change.key), e.what());
         shown.notDone();
     } catch (const model::SyncStalled&) {
+        if (op) op->not_done = true;
         waits = std::current_exception();   // no failure: the pass says what it waits for
         shown.notDone();
     } catch (const storage::ContentArchived& e) {
         log::Registry::sync()->warn("[FollowTask] Not taken over: {} - {}", log::path(change.key), e.what());
         shown.notDone();
     } catch (const std::exception& e) {
+        if (op) op->error = e.what();
         log::Registry::sync()->error("[FollowTask] The bucket's change of {} was not followed: {}", log::path(change.key), e.what());
         shown.failed(e.what());
     }

@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <chrono>
 #include <exception>
+#include <initializer_list>
 #include <utility>
 #include <nlohmann/json.hpp>
 
@@ -98,8 +99,25 @@ double FuseStats::ratio(const std::uint64_t numerator, const std::uint64_t denom
 }
 
 bool FuseStats::isExpectedError(const FuseOperation op, const int errnum) noexcept {
-    return (op == FuseOperation::Lookup && errnum == ENOENT) ||
-           (op == FuseOperation::StatFs && errnum == EACCES);
+    using Op = FuseOperation;
+    const auto is = [op](const std::initializer_list<Op> ops) { return std::ranges::find(ops, op) != ops.end(); };
+    switch (errnum) {
+        case ENOENT: return op == Op::Lookup;
+        case EACCES: return op == Op::StatFs;
+        case ENOTEMPTY: return is({Op::RmDir, Op::Rename});
+        case EEXIST: return is({Op::MkDir, Op::Create, Op::Symlink, Op::Rename});
+        case ENOTDIR: return op == Op::RmDir;
+        case EISDIR: return is({Op::Open, Op::Unlink, Op::SetAttr});
+        case EXDEV: return op == Op::Rename;               // between two vaults: mv copies instead
+        case ELOOP: return op == Op::Open;                 // a symlink with O_NOFOLLOW
+        case EINVAL: return op == Op::ReadLink;            // no symlink
+        case EOPNOTSUPP: return op == Op::SetAttr;         // a symlink's attributes: cp -a, rsync -a
+        case EPERM: return op == Op::SetAttr;              // chown, which only a super admin may
+        case ENODATA: return is({Op::Open, Op::Read});     // archived in the bucket until it is restored
+        case EROFS: return is({Op::SetAttr, Op::Create, Op::Symlink, Op::Open, Op::Write, Op::MkDir, Op::Rename, Op::Unlink,
+                               Op::RmDir});                // a vault that is read-only here
+        default: return false;
+    }
 }
 
 std::int64_t FuseStats::currentMinute() const noexcept {

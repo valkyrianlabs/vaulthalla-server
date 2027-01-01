@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <pugixml.hpp>
 #include <pqxx/row>
 #include <pqxx/result>
 #include <nlohmann/json.hpp>
@@ -288,6 +289,12 @@ void Event::computeDashboardStats() {
     }
 }
 
+void Event::countWhatWasDone() {
+    for (const auto& p : throughputs)
+        if (p) std::erase_if(p->scoped_ops, [](const auto& op) { return op && op->not_done; });
+    computeDashboardStats();
+}
+
 void Event::applyS3RequestMetrics(const vh::storage::s3::S3RequestMetrics& metrics) {
     s3_list_requests = metrics.list_requests;
     s3_head_requests = metrics.head_requests;
@@ -336,6 +343,67 @@ void Event::applyS3BudgetPriceEstimate(const vh::storage::s3::pricing::PriceEsti
     s3_budget_estimate_mode = estimate.estimate_mode;
     s3_budget_free_tier_policy = estimate.free_tier_policy;
     s3_budget_free_tiers_applied = estimate.free_tiers_applied;
+}
+
+// -------------------------
+// Errors for people
+// -------------------------
+namespace {
+    // Where a provider's answer begins in an error text. Nothing else that looks like a tag is one.
+    std::size_t markupAt(const std::string_view text) {
+        auto at = std::string_view::npos;
+        for (const auto* begin : {"<?xml", "<Error", "<!DOCTYPE", "<!doctype", "<html", "<HTML"}) at = std::min(at, text.find(begin));
+        return at;
+    }
+
+    // "AccessDenied: Access Denied", or "" when it has no code.
+    std::string answerText(const std::string_view markup) {
+        pugi::xml_document doc;
+        if (!doc.load_buffer(markup.data(), markup.size())) return {};
+        const auto error = doc.child("Error");
+        std::string code = error.child_value("Code");
+        const std::string message = error.child_value("Message");
+        return code.empty() || message.empty() ? code : code + ": " + message;
+    }
+
+    // "[FSTask:sync] ", "[CloudSync] "
+    void dropLogPrefixes(std::string_view& text) {
+        while (text.starts_with('[')) {
+            const auto end = text.find(']');
+            if (end == std::string_view::npos || end < 2 || !std::ranges::all_of(text.substr(1, end - 1), [](const unsigned char c) {
+                    return std::isalnum(c) || c == ':' || c == '_' || c == '.';
+                }))
+                return;
+            text.remove_prefix(end + 1);
+            text.remove_prefix(std::min(text.find_first_not_of(' '), text.size()));
+        }
+    }
+}
+
+std::string Event::readableError(std::string_view raw) {
+    dropLogPrefixes(raw);
+    const auto at = markupAt(raw);
+    std::string out(raw.substr(0, at));
+    if (constexpr std::string_view none = "CURL 0, "; out.contains(none)) out.erase(out.find(none), none.size());
+    if (at != std::string_view::npos) {
+        if (const auto answer = answerText(raw.substr(at)); !answer.empty()) out += answer;
+        else out.erase(out.find_last_not_of(" :") + 1);
+    }
+    std::ranges::replace(out, '\n', ' ');
+    return out.empty() ? "unknown error" : out;
+}
+
+std::optional<std::string> Event::providerAnswer(const std::string_view raw) {
+    const auto at = markupAt(raw);
+    if (at == std::string_view::npos) return std::nullopt;
+    const auto answer = answerText(raw.substr(at));
+    if (answer.empty()) return std::nullopt;
+    const auto before = raw.substr(0, at);
+    const auto status = before.rfind("HTTP ");
+    if (status == std::string_view::npos) return answer;
+    const auto digits = before.substr(status + 5, 3);
+    return std::ranges::all_of(digits, [](const unsigned char c) { return std::isdigit(c); })
+        ? "HTTP " + std::string(digits) + ", " + answer : answer;
 }
 
 // -------------------------

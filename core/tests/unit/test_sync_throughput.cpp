@@ -166,6 +166,45 @@ TEST_F(SyncThroughputTest, ARunThatDidNotSucceedCountsWhatItDid) {
     }
 }
 
+// What the limit refused was put off, not failed; while the run goes on it counts as failed, as nothing may take the plan for done.
+TEST_F(SyncThroughputTest, WhatWasPutOffIsNoFailedOperation) {
+    using vh::sync::model::Event;
+    using vh::sync::model::Throughput;
+    vh::sync::Local task;
+    task.event = std::make_shared<Event>();
+    task.event->start();
+    for (int i = 0; i < 5; ++i) {
+        const auto op = task.op(Throughput::Metric::UPLOAD);
+        op->start(100);
+        op->success = i < 2;
+        op->not_done = i >= 2;
+        op->stop();
+    }
+    task.event->computeDashboardStats();
+    EXPECT_EQ(task.event->num_failed_ops, 3u);
+    task.event->status = Event::Status::STALLED;
+    task.event->stall_reason = "S3 request budget exceeded for PUT";
+    task.finishRun();
+    EXPECT_EQ(task.event->num_ops_total, 2u);
+    EXPECT_EQ(task.event->num_failed_ops, 0u);
+    EXPECT_EQ(task.event->bytes_up, 200u);
+}
+
+// Each file's failure is in the log; what the provider said is told with how many there were, and no file's name.
+TEST_F(SyncThroughputTest, FailedOperationsSayWhatTheProviderAnswered) {
+    vh::sync::Local task;
+    task.event = std::make_shared<vh::sync::model::Event>();
+    for (int i = 0; i < 2; ++i) {
+        task.op(vh::sync::model::Throughput::Metric::UPLOAD)->error =
+            "Conditional S3 PUT failed for private/taxes.pdf (HTTP 403): <Error><Code>AccessDenied</Code><Message>Access Denied</Message></Error>";
+        std::promise<ExpectedFuture> failed;
+        task.futures.push_back(failed.get_future());
+        failed.set_value(false);
+    }
+    task.processFutures();
+    EXPECT_EQ(task.event->error_message, "2 operations failed: HTTP 403, AccessDenied: Access Denied");
+}
+
 // What is stored is read by people, as it is (vh vault sync runs); the raw answer is in the log.
 TEST_F(SyncThroughputTest, AnErrorIsStoredForPeople) {
     using vh::sync::model::Event;

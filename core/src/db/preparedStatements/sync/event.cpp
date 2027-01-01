@@ -217,7 +217,11 @@ void vh::db::Connection::initPreparedSyncEvents() const {
     // ---------------------------------------
     conn_->prepare("sync_event.vaults_failing",
         R"SQL(
-            SELECT v.id, r.error, r.last_at
+            SELECT v.id, r.error, r.last_at, v.name,
+                   (SELECT count(*) FROM sync_event e
+                    WHERE e.vault_id = v.id AND e.status = 'error'
+                      AND NOT EXISTS (SELECT 1 FROM sync_event ok WHERE ok.vault_id = v.id AND ok.status = 'success'
+                                        AND (ok.timestamp_begin, ok.id) > (e.timestamp_begin, e.id))) AS runs
             FROM vault v
             JOIN sync s ON s.vault_id = v.id AND s.enabled
             CROSS JOIN LATERAL (
@@ -235,6 +239,40 @@ void vh::db::Connection::initPreparedSyncEvents() const {
             ) r
             WHERE v.is_active AND v.deleted_at IS NULL AND r.runs = $1 AND r.failed = r.runs
             ORDER BY v.id
+        )SQL"
+    );
+
+    // Per bucket: each has its own passes, and one that goes through says nothing about another. A vault without any has runs
+    // without one; beside buckets such runs are those of one that is gone.
+    conn_->prepare("sync_event.buckets_stalling",
+        R"SQL(
+            SELECT v.id, v.name, CASE WHEN b.several THEN b.name ELSE '' END, COALESCE(r.reason, ''), r.last_at,
+                   (SELECT count(*) FROM sync_event e
+                    WHERE e.vault_id = v.id AND e.remote_id IS NOT DISTINCT FROM b.id AND e.status = 'stalled'
+                      AND NOT EXISTS (SELECT 1 FROM sync_event o WHERE o.vault_id = v.id AND o.remote_id IS NOT DISTINCT FROM b.id
+                                        AND o.status IN ('success', 'error')
+                                        AND (o.timestamp_begin, o.id) > (e.timestamp_begin, e.id))) AS runs
+            FROM vault v
+            JOIN sync s ON s.vault_id = v.id AND s.enabled
+            CROSS JOIN LATERAL (
+                SELECT vr.id, vr.name, vr.state, count(*) OVER () > 1 AS several FROM vault_remote vr WHERE vr.vault_id = v.id
+                UNION ALL
+                SELECT NULL, '', 'active', FALSE WHERE NOT EXISTS (SELECT 1 FROM vault_remote vr WHERE vr.vault_id = v.id)
+            ) b
+            CROSS JOIN LATERAL (
+                SELECT count(*) AS runs, count(*) FILTER (WHERE last.status = 'stalled') AS stalled,
+                       (array_agg(last.stall_reason ORDER BY last.begun DESC, last.id DESC))[1] AS reason,
+                       EXTRACT(EPOCH FROM max(last.ended))::bigint AS last_at
+                FROM (
+                    SELECT e.status, e.id, e.timestamp_begin AS begun, e.timestamp_end AS ended, e.stall_reason
+                    FROM sync_event e
+                    WHERE e.vault_id = v.id AND e.remote_id IS NOT DISTINCT FROM b.id AND e.status IN ('success', 'error', 'stalled')
+                    ORDER BY e.timestamp_begin DESC, e.id DESC
+                    LIMIT $1
+                ) last
+            ) r
+            WHERE v.is_active AND v.deleted_at IS NULL AND b.state IN ('active', 'filling') AND r.runs = $1 AND r.stalled = r.runs
+            ORDER BY v.id, b.id
         )SQL"
     );
 

@@ -63,12 +63,13 @@ void VaultSyncHealth::finalize() {
         overallStatus = VaultSyncOverallStatus::Diverged;
     } else if (currentState == VaultSyncCurrentState::Stalled) {
         overallStatus = VaultSyncOverallStatus::Stalled;
-    } else if (status == "error" || lastErrorAfterLastSuccess || failedOps24h > 0) {
+    } else if (status == "error" || lastErrorAfterLastSuccess) {
         overallStatus = VaultSyncOverallStatus::Error;
     } else if (pendingRunCount > 0 || runningRunCount > 0) {
         overallStatus = VaultSyncOverallStatus::Syncing;
     } else if (
         errorCount24h > 0 ||
+        failedOps24h > 0 ||   // of a run that failed or stalled since: a later one may have done it
         errorCount7d > 0 ||
         conflictCountOpen > 0 ||
         retryCount24h > 0 ||
