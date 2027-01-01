@@ -259,11 +259,11 @@ TEST(HealthEvidence, AFailedOperationSaysWhyWithoutAPath) {
                                               "No space left on device", unnamed, unnamed, "strange things happened"}));
 
     // As the engine words them: the reason stands behind both paths, and a name that reads like a reason is none.
-    stats.recentFailures = {failed("8", "Failed to rename: /a.pdf to /private/taxes.pdf: the destination already exists"),
+    stats.recentFailures = {failed("8", "Failed to rename /a.pdf to /private/taxes.pdf: the destination already exists"),
                             failed("9", "Failed to copy /quota.pdf to /private/taxes.pdf: Input/output error"),
                             failed("10", "Failed to copy /a.pdf to /private/taxes.pdf: not enough space left in the vault's quota or on this server's disk"),
                             failed("11", "Failed to move /a to /private/taxes.pdf: a folder cannot be moved into itself"),
-                            failed("12", "Failed to rename: /a.pdf to /private/taxes.pdf: Invalid argument")};
+                            failed("12", "Failed to rename /a.pdf to /private/taxes.pdf: Invalid argument")};
     card = cardOf("system.operations");
     sm::addOperationFindings(card, stats);
     said.clear();
