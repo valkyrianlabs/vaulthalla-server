@@ -1,7 +1,7 @@
 ## Web console
 
-- **A server with more than 100 vaults shows all of them,** on the Vaults page, in `vh vault list` and wherever a vault is picked. Everything past
-  the first 100 was left out without a word. The same goes for provider credentials. `--limit` and `--page` count only the vaults you may
-  see.
-- **A vault's page no longer moves while it loads on a phone or a tablet.**
-- **Protection and recovery no longer says "Healthy" to somebody who may not read how a vault is protected.**
+- **Whoever has only a role on a vault is told when its syncs don't work.** Files shows "Sync failing" or "Sync stops early" beside the
+  vault's name and in the list of vaults to switch to, with since when.
+- **The Vaults page lists the vaults a role gives you,** each with its sync state and a button that opens it in Files. It said "No vaults
+  yet" to an account that may not view vaults as an administrator.
+- **A chart of nothing but zeros counts "0 B, 1 B, 2 B".** It said "1 B" twice.
