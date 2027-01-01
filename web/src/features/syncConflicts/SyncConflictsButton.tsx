@@ -5,10 +5,10 @@ import Link from 'next/link'
 import { cn } from '@/util/cn'
 import { buttonVariants } from '@/components/ui/Button'
 import { ArrowRightArrowLeftIcon } from '@/components/ui/icons'
-import { toneClasses } from '@/lib/tone'
+import { CountMark } from '@/components/ui/CountMark'
 import { useSyncConflictCount } from '@/features/syncConflicts/summary'
 
-// Top-bar "Sync Conflicts" button with the open count (capped "9+"). Renders nothing while the count is 0, on errors
+// Top-bar "Sync conflicts" button with the open count (capped "9+"). Renders nothing while the count is 0, on errors
 // and for accounts that can't resolve anything (core counts only vaults with vault.sync.action.resolve_conflicts).
 export const SyncConflictsButton = () => {
   const count = useSyncConflictCount()
@@ -20,15 +20,9 @@ export const SyncConflictsButton = () => {
       aria-label={label}
       title={label}
       data-testid="sync-conflicts-button"
-      className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'relative')}>
+      className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'h-9 gap-1.5 px-2')}>
       <ArrowRightArrowLeftIcon aria-hidden />
-      <span
-        className={cn(
-          'tabular text-bg absolute top-1 right-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] leading-none font-semibold',
-          toneClasses.warn.dot,
-        )}>
-        {count > 9 ? '9+' : count}
-      </span>
+      <CountMark tone="warn" count={count} />
     </Link>
   )
 }

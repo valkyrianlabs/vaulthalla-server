@@ -5,8 +5,7 @@ import { useParams, useRouter } from 'next/navigation'
 import { useWs } from '@/lib/query'
 import { Button } from '@/components/ui/Button'
 import { DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
-import { EmptyState, ErrorState } from '@/components/ui/State'
-import { PageSpinner } from '@/components/ui/Spinner'
+import { EmptyState, ErrorState, Loading } from '@/components/ui/State'
 import { ChevronDownIcon, CloudIcon, HardDriveIcon, VaultIcon, CheckIcon } from '@/components/ui/icons'
 import { FileBrowser } from '@/features/files/FileBrowser'
 import { authSource } from '@/features/files/source'
@@ -114,7 +113,7 @@ export function FilesPage() {
 
   const source = useMemo(() => (vault ? authSource({ id: vault.id, name: vault.name }) : null), [vault])
 
-  if (vaults.isPending) return <PageSpinner />
+  if (vaults.isPending) return <Loading rows={8} className="mt-13" />
   if (vaults.error) return <ErrorState error={vaults.error} onRetry={() => void vaults.refetch()} />
   if (!list.length)
     return (
@@ -131,7 +130,7 @@ export function FilesPage() {
         }
       />
     )
-  if (!vault || !source) return <PageSpinner />
+  if (!vault || !source) return <Loading rows={8} className="mt-13" />
 
   // The picker's code comes with its first use.
   const openPacking = async (vaultId: number, targets: Entry[]) => {

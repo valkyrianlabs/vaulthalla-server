@@ -2,6 +2,7 @@
 
 import React from 'react'
 import { Badge } from '@/components/ui/Badge'
+import { StatusLine } from '@/components/ui/Notice'
 import { Panel } from '@/components/ui/Panel'
 import { formatBytes, formatInt, formatTime } from '@/lib/format'
 import { useVaultProgress } from '@/features/vaults/progress/push'
@@ -207,7 +208,7 @@ const MovingFile = ({ file, skew, now }: { file: SyncFile; skew: number; now: nu
         </span>
       </div>
       {fetching ? <p className="mt-1 text-xs text-fg-subtle">Fetched from another copy first: it is not on this server.</p> : null}
-      {retry ? <p className="mt-1 text-xs text-warn">{retry}</p> : null}
+      {retry ? <StatusLine className="mt-1 text-xs">{retry}</StatusLine> : null}
     </li>
   )
 }

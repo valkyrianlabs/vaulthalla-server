@@ -4,6 +4,8 @@ import React, { createContext, useContext } from 'react'
 import Link from 'next/link'
 import { useWs, invalidate } from '@/lib/query'
 import { api } from '@/lib/session'
+import { LoadingDetail } from '@/components/ui/LoadingDetail'
+import { BackLink } from '@/components/ui/BackLink'
 import { Button } from '@/components/ui/Button'
 import { Badge, SeverityBadge } from '@/components/ui/Badge'
 import { LinkTabs } from '@/components/ui/Tabs'
@@ -12,7 +14,6 @@ import { notify } from '@/components/ui/Toast'
 import {
   ArrowsRotateIcon,
   ChartLineIcon,
-  ChevronLeftIcon,
   CloudIcon,
   FolderOpenIcon,
   GearIcon,
@@ -58,12 +59,17 @@ const VaultShellLoaded = ({ id, children }: { id: number; children: React.ReactN
 
   return (
     <div className="min-w-0">
-      <Link href="/vaults" className="mb-3 inline-flex items-center gap-1.5 text-xs text-fg-subtle transition-colors hover:text-fg">
-        <ChevronLeftIcon className="size-3" aria-hidden />
-        Vaults
-      </Link>
+      <BackLink href="/vaults">Vaults</BackLink>
       {vault.isPending ? (
-        <HeaderSkeleton />
+        <>
+          <HeaderSkeleton />
+          <div className="mt-5 mb-6 flex h-10 items-center gap-7 border-b border-line px-3">
+            {['w-16', 'w-14', 'w-14', 'w-20', 'w-16'].map((w, i) => (
+              <Skeleton key={i} className={w} />
+            ))}
+          </div>
+          <LoadingDetail title={false} />
+        </>
       ) : vault.error || !vault.data ? (
         <div className="panel">
           <ErrorState error={vault.error} onRetry={() => void vault.refetch()} />

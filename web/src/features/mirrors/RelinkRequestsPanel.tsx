@@ -9,6 +9,7 @@ import { confirm } from '@/components/ui/Confirm'
 import { Dialog, DialogClose, DialogContent } from '@/components/ui/Dialog'
 import { Field, Input } from '@/components/ui/Field'
 import { Panel } from '@/components/ui/Panel'
+import { Notice } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { PeerError } from '@/features/peers/parts'
 import { MIRROR_READS } from '@/features/mirrors/model'
@@ -154,9 +155,9 @@ const ApproveDialog = ({ request: q, onClose }: { request: RelinkRequest; onClos
         }
         data-testid="mirror-relink-approve-dialog">
         <div className="space-y-3">
-          <div className="rounded-control border border-warn-line bg-warn-soft p-3" role="note">
-            <p className="text-sm text-fg">{q.handshake?.outcome}</p>
-          </div>
+          <Notice role="note">
+            <span className="text-fg">{q.handshake?.outcome}</span>
+          </Notice>
           {p ?
             <ul className="space-y-1 text-xs text-fg-subtle">
               <li>This server {gainsText(p.this)}.</li>

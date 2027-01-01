@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
+import { StatusLine } from '@/components/ui/Notice'
 import { ArrowsRotateIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { formatDateTime, formatRelative } from '@/lib/format'
 import { invalidate, useWs } from '@/lib/query'
@@ -74,7 +75,7 @@ const DeletedRow = ({ d }: { d: VaultDeletion }) => {
             {d.state === 'pending' ? ` · purged ${formatRelative(d.purge_after)}` : ''}
             {d.key_retained ? ` · key kept until ${formatDateTime(d.key_retain_until)}` : ''}
           </div>
-          {d.last_error ? <div className="text-danger mt-1 text-xs">{d.last_error}</div> : null}
+          {d.last_error ? <StatusLine tone="danger" className="mt-1 text-xs">{d.last_error}</StatusLine> : null}
         </div>
         {d.state !== 'purged' ?
           <div className="flex shrink-0 gap-2">

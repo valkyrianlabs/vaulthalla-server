@@ -7,7 +7,7 @@ import { cn } from '@/util/cn'
 import { formatBytes } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { Meter } from '@/components/ui/Stat'
-import { CircleCheckIcon, CircleXmarkIcon, DownloadIcon, UploadIcon, XmarkIcon, ArrowsUpDownLeftRightIcon } from '@/components/ui/icons'
+import { CircleCheckIcon, CircleXmarkIcon, DownloadIcon, UploadIcon, XmarkIcon, ArrowRightArrowLeftIcon } from '@/components/ui/icons'
 import { cancelTask, isActive, useTransfers, type TransferTask } from '@/features/files/transfers'
 
 const ReplaceDialog = dynamic(() => import('@/features/files/upload/ReplaceDialog'), { ssr: false })
@@ -127,7 +127,7 @@ export const TransfersButton = () => {
               />
             </svg>
           ) : null}
-          <ArrowsUpDownLeftRightIcon className="size-4 rotate-45" aria-hidden />
+          <ArrowRightArrowLeftIcon className="size-4 rotate-90" aria-hidden />
           {failed ? <CircleXmarkIcon className="absolute top-0.5 right-0.5 size-3.5 rounded-full bg-bg text-danger" aria-hidden /> : null}
         </button>
       }>

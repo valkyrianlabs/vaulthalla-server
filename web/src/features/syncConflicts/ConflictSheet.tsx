@@ -88,9 +88,11 @@ const MetadataTable = ({ conflict }: { conflict: SyncConflict }) => (
 )
 
 const MediaElement = ({ category, src, label }: { category: PreviewCategory; src: string; label: string }) => {
+  const [failed, setFailed] = useState(false)
+  if (failed) return <p className="text-sm text-fg-subtle">This copy can’t be shown here. Its details are above.</p>
   if (category === 'image')
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={src} alt={label} className="mx-auto max-h-[50vh] max-w-full rounded-control object-contain" />
+    return <img src={src} alt={label} onError={() => setFailed(true)} className="mx-auto max-h-[50vh] max-w-full rounded-control object-contain" />
   if (category === 'video') return <video src={src} controls preload="metadata" className="max-h-[50vh] w-full rounded-control" aria-label={label} />
   return <audio src={src} controls preload="metadata" className="w-full" aria-label={label} />
 }
@@ -142,7 +144,7 @@ export const ConflictSheet = ({
   const textTooLarge = category === 'text' && (conflict.local.size_bytes > TEXT_DIFF_LIMIT || remoteSize > TEXT_DIFF_LIMIT)
 
   const loadButton = !remoteAllowed && !tooLarge && (category !== 'none' && !textTooLarge) ? (
-    <Button size="sm" variant="secondary" onClick={() => setRemoteAllowed(true)}>
+    <Button size="sm" variant="secondary" className="h-auto min-h-8 max-w-full py-1 whitespace-normal" onClick={() => setRemoteAllowed(true)}>
       Load the bucket copy ({formatBytes(remoteSize)}, counts against S3 budgets)
     </Button>
   ) : null

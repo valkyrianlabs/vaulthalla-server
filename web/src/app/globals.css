@@ -69,7 +69,8 @@
     /* Sunken controls (inputs, boxes), content panels and what floats above the page. */
     --well: rgb(0 0 0 / 0.3);
     --panel: #0c141e;
-    --overlay: rgb(12 20 30 / 0.96);
+    /* What floats is solid, one step above a panel: nothing shines through what is read. */
+    --overlay: #111c28;
 
     /* Motion explains a change of place, state or freshness. Enter for what arrives, exit for what leaves, snap (a slight
        overshoot) for small controls only. */
@@ -207,6 +208,15 @@
 @theme {
     --animate-fade-in: fade-in var(--duration-quick) var(--curve-enter);
     --animate-pop-in: pop-in var(--duration-quick) var(--curve-enter);
+    /* What opens grows out of the control that called it (transform-origin) and goes back there. */
+    --animate-grow-in: grow-in var(--duration-base) var(--curve-enter);
+    --animate-shrink-out: shrink-out var(--duration-quick) var(--curve-exit) both;
+    --animate-fade-out: fade-out var(--duration-quick) var(--curve-exit) both;
+    /* A sheet comes from the edge it is docked to: --from is where it waits. */
+    --animate-slide-in: slide-in var(--duration-slow) var(--curve-enter);
+    --animate-slide-out: slide-out var(--duration-base) var(--curve-exit) both;
+    /* A figure that changed. */
+    --animate-roll-in: roll-in var(--duration-slow) var(--curve-enter), tint 1.4s var(--curve-exit);
     --animate-draw: draw var(--duration-long) var(--curve-enter) both;
     --animate-shimmer: shimmer 1.6s linear infinite;
     /* A figure that changed: the old digit leaves, the new one arrives from below (up) or above (down), and the whole
@@ -237,6 +247,33 @@
         from { opacity: 0; transform: translateY(4px) scale(0.98); }
         to { opacity: 1; transform: none; }
     }
+    @keyframes grow-in {
+        from { opacity: 0; transform: scale(0.92); }
+        to { opacity: 1; transform: none; }
+    }
+    @keyframes shrink-out {
+        from { opacity: 1; transform: none; }
+        to { opacity: 0; transform: scale(0.96); }
+    }
+    @keyframes fade-out {
+        from { opacity: 1; }
+        to { opacity: 0; }
+    }
+    @keyframes slide-in {
+        from { opacity: 0; transform: translateX(var(--from, 3rem)); }
+        to { opacity: 1; transform: none; }
+    }
+    @keyframes slide-out {
+        from { opacity: 1; transform: none; }
+        to { opacity: 0; transform: translateX(var(--from, 3rem)); }
+    }
+    @keyframes roll-in {
+        from { opacity: 0; transform: translateY(0.5em); }
+        to { opacity: 1; transform: none; }
+    }
+    @keyframes tint {
+        from { color: var(--accent-text); }
+    }
     /* A line of pathLength 1 with a dash as long as itself. */
     @keyframes draw {
         from { stroke-dashoffset: 1; }
@@ -249,6 +286,39 @@
 }
 
 @layer base {
+  /* What can be folded open says so the same way everywhere: an arrow that turns, and contents that unroll. */
+  summary {
+    list-style: none;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary:not(:has(svg))::before {
+    content: '';
+    display: inline-block;
+    width: 0.4em;
+    height: 0.4em;
+    margin: 0 0.65em 0.12em 0.15em;
+    border-right: 1.5px solid;
+    border-bottom: 1.5px solid;
+    transform: rotate(-45deg);
+    transition: transform var(--duration-base) var(--curve-enter);
+  }
+  details[open] > summary:not(:has(svg))::before {
+    transform: translateY(-0.12em) rotate(45deg);
+  }
+  details::details-content {
+    block-size: 0;
+    overflow: clip;
+    interpolate-size: allow-keywords;
+    transition:
+      block-size var(--duration-base) var(--curve-enter),
+      content-visibility var(--duration-base) allow-discrete;
+  }
+  details[open]::details-content {
+    block-size: auto;
+  }
+
     html {
         background: var(--bg);
     }
@@ -276,6 +346,29 @@
         -moz-osx-font-smoothing: grayscale;
     }
 
+    /* The browser's radio buttons, in our colours. */
+    input[type="radio"] {
+        appearance: none;
+        flex-shrink: 0;
+        width: 1rem;
+        height: 1rem;
+        border: 1px solid var(--line-strong);
+        border-radius: 9999px;
+        background: var(--well);
+        transition: border-color var(--duration-quick) var(--curve-enter), box-shadow var(--duration-quick) var(--curve-snap);
+    }
+    input[type="radio"]:hover:not(:disabled) {
+        border-color: var(--accent-line);
+    }
+    input[type="radio"]:checked {
+        border-color: var(--accent);
+        background: var(--accent-ink);
+        box-shadow: inset 0 0 0 3px var(--accent);
+    }
+    input[type="radio"]:disabled {
+        opacity: 0.5;
+    }
+
     ::selection {
         background: rgb(34 211 238 / 0.3);
     }
@@ -291,6 +384,12 @@
         :root {
             --animate-fade-in: fade-in var(--duration-instant) linear;
             --animate-pop-in: fade-in var(--duration-instant) linear;
+            --animate-grow-in: fade-in var(--duration-instant) linear;
+            --animate-shrink-out: fade-out var(--duration-instant) linear both;
+            --animate-fade-out: fade-out var(--duration-instant) linear both;
+            --animate-slide-in: fade-in var(--duration-instant) linear;
+            --animate-slide-out: fade-out var(--duration-instant) linear both;
+            --animate-roll-in: none;
             --animate-draw: none;
             --animate-shimmer: none;
             --animate-digit-in-up: none;
@@ -312,7 +411,12 @@
     }
 }
 
-/* Translucent chrome: the shell, overlays, the health hero. Never stacked on itself. */
+/* What is on its way out keeps still inside: put back into the page, its own animations would start over. */
+[data-leaving] * {
+    animation: none !important;
+}
+
+/* Translucent chrome: the shell, the health hero. Never stacked on itself, and never under a menu or a dialog. */
 @utility glass {
     background: linear-gradient(180deg, rgb(180 196 211 / 0.075), rgb(180 196 211 / 0.035));
     backdrop-filter: blur(18px) saturate(140%);
@@ -323,8 +427,6 @@
 
 @utility glass-strong {
     background: var(--overlay);
-    backdrop-filter: blur(22px) saturate(150%);
-    -webkit-backdrop-filter: blur(22px) saturate(150%);
     border: 1px solid var(--line-strong);
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06), var(--shadow-pop);
 }
@@ -361,6 +463,87 @@
     background-size: 400% 100%;
     animation: var(--animate-shimmer);
     border-radius: 0.375rem;
+}
+
+/* A strip that scrolls fades out at the edge where more of it lies. Driven by its own scrolling, so nothing listens;
+   without overflow, or in a browser without scroll timelines, there is no fade. The duration means nothing on a scroll
+   timeline, except that 0 would end it at once. */
+@property --edge-start {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+@property --edge-end {
+    syntax: "<length>";
+    inherits: false;
+    initial-value: 0px;
+}
+@keyframes edge-start {
+    from { --edge-start: 0px; }
+    12%, to { --edge-start: 2rem; }
+}
+@keyframes edge-end {
+    from, 88% { --edge-end: 2rem; }
+    to { --edge-end: 0px; }
+}
+@utility scroll-edges-x {
+    @supports (animation-timeline: scroll()) {
+        mask-image: linear-gradient(to right, transparent, #000 var(--edge-start), #000 calc(100% - var(--edge-end)), transparent);
+        animation: edge-start 1s linear both, edge-end 1s linear both;
+        animation-timeline: scroll(self inline);
+    }
+}
+@utility scroll-edges-y {
+    @supports (animation-timeline: scroll()) {
+        mask-image: linear-gradient(to bottom, transparent, #000 var(--edge-start), #000 calc(100% - var(--edge-end)), transparent);
+        animation: edge-start 1s linear both, edge-end 1s linear both;
+        animation-timeline: scroll(self block);
+    }
+}
+
+/* One mark for the chosen item of a strip (tabs, a segmented control): it slides from the old choice to the new one.
+   The strip is `slide-strip`, its chosen item `slide-chosen`; the mark is the strip's ::after. */
+@utility slide-strip {
+    @supports (anchor-scope: --chosen) {
+        position: relative;
+        anchor-scope: --chosen;
+        &::after {
+            content: "";
+            position: absolute;
+            pointer-events: none;
+            left: anchor(--chosen left, -1rem);
+            width: anchor-size(--chosen width, 0px);
+            transition: left var(--duration-base) var(--curve-enter), width var(--duration-base) var(--curve-enter);
+        }
+    }
+}
+@utility slide-chosen {
+    anchor-name: --chosen;
+}
+
+/* The same for a list that runs down (the command palette): the mark lies under what is picked and follows the keys. */
+@utility slide-list {
+    position: relative;
+    isolation: isolate;
+    anchor-scope: --picked;
+    &::after {
+        content: "";
+        position: absolute;
+        z-index: -1;
+        inset-inline: 0;
+        border-radius: 0.375rem;
+        background: var(--selection);
+        top: anchor(--picked top, 0px);
+        height: anchor-size(--picked height, 0px);
+        transition: top var(--duration-instant) var(--curve-enter);
+    }
+}
+@utility slide-picked {
+    background: var(--selection);
+    @supports (anchor-scope: --picked) {
+        anchor-name: --picked;
+        background: none;
+    }
 }
 
 @utility scrollbar-thin {

@@ -13,6 +13,7 @@ import { Segmented } from '@/components/ui/Tabs'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { EmptyState, InlineError, QueryState } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
+import { SaveButton } from '@/components/ui/SaveButton'
 import { FlaskIcon, FloppyDiskIcon, PaperPlaneIcon, PlusIcon, TrashIcon } from '@/components/ui/icons'
 import { DASH, formatDateTime, formatRelative, titleCase } from '@/lib/format'
 import { UnitInput, EMAIL_RE } from '@/features/settings/controls'
@@ -187,11 +188,14 @@ const ProviderPanel = ({ settings }: { settings: EmailSettings }) => {
       id="provider"
       title="Delivery"
       description="How operator email leaves this server."
-      actions={
-        <Button variant="primary" onClick={() => void save()} loading={busy} disabled={invalid || !dirty}>
-          <FloppyDiskIcon aria-hidden />
-          Save delivery
-        </Button>
+      footer={
+        <>
+          {dirty ? <span className="text-fg-subtle text-xs">Unsaved changes</span> : null}
+          <SaveButton variant="primary" onClick={() => void save()} loading={busy} dirty={dirty} disabled={invalid}>
+            <FloppyDiskIcon aria-hidden />
+            Save delivery
+          </SaveButton>
+        </>
       }>
       <div className="space-y-5">
         <div className="flex flex-wrap items-center gap-3">
@@ -414,11 +418,14 @@ const RecipientsPanel = ({ settings }: { settings: EmailSettings }) => {
       id="recipients"
       title="Recipients"
       description="Who receives each kind of operator email."
-      actions={
-        <Button variant="secondary" onClick={() => void save()} loading={busy} disabled={!dirty}>
-          <FloppyDiskIcon aria-hidden />
-          Save recipients
-        </Button>
+      footer={
+        <>
+          {dirty ? <span className="text-fg-subtle text-xs">Unsaved changes</span> : null}
+          <SaveButton variant="secondary" onClick={() => void save()} loading={busy} dirty={dirty}>
+            <FloppyDiskIcon aria-hidden />
+            Save recipients
+          </SaveButton>
+        </>
       }>
       <div className="space-y-4">
         {rows.length === 0 ?
@@ -552,11 +559,14 @@ const RulesPanel = ({ settings }: { settings: EmailSettings }) => {
     <Panel
       id="rules"
       title="What gets sent"
-      actions={
-        <Button variant="secondary" onClick={() => void save()} loading={busy} disabled={!dirty || invalid}>
-          <FloppyDiskIcon aria-hidden />
-          Save rules
-        </Button>
+      footer={
+        <>
+          {dirty ? <span className="text-fg-subtle text-xs">Unsaved changes</span> : null}
+          <SaveButton variant="secondary" onClick={() => void save()} loading={busy} dirty={dirty} disabled={invalid}>
+            <FloppyDiskIcon aria-hidden />
+            Save rules
+          </SaveButton>
+        </>
       }>
       <div className="grid gap-6 lg:grid-cols-3">
         <fieldset className="space-y-3">

@@ -136,7 +136,7 @@ One sidebar groups the console. It only shows the areas your role can use:
 | Storage & cost | **Provider credentials** (S3/R2 API keys), **Cost control**, **S3 gateway** |
 | System | **Health** (runtime, filesystem, storage, database and activity), **Notifications** (operator email), **Settings** |
 
-Press `⌘K` (`Ctrl+K`) anywhere to jump to a page, a vault, a user or an action. Your account menu (top right) opens **Your account**, where you change your own password. Older console addresses such as `/dashboard`, `/api-keys`, `/pricing-budget` and `/operator-email` redirect to their new pages.
+Press `⌘K` (`Ctrl+K`) anywhere to find a page, a setting, a vault, a user, a group or a share link, or to start something: a new vault, a gift, an invitation, a link to another server. A few letters are enough. `Enter` opens the choice, `⌘Enter` (`Ctrl+Enter`) opens it in a new tab. Before you type, the places you opened last come first. Your account menu (top right) opens **Your account**, where you change your own password. Older console addresses such as `/dashboard`, `/api-keys`, `/pricing-budget` and `/operator-email` redirect to their new pages.
 
 ## Files
 

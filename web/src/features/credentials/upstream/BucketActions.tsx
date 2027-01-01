@@ -14,6 +14,7 @@ import { Dialog, DialogContent, SheetContent } from '@/components/ui/Dialog'
 import { Field, Input, Textarea } from '@/components/ui/Field'
 import { DefinitionList } from '@/components/ui/Panel'
 import { InlineError, QueryState } from '@/components/ui/State'
+import { Notice, StatusLine } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import {
   bucketStateLabel,
@@ -121,12 +122,10 @@ const ProtectDialog = ({ apiKeyId, row, onClose }: ActionProps) => {
         }>
         <div className="space-y-4">
           {bound ?
-            <p
-              role="alert"
-              className="rounded-control border-warn-line bg-warn-soft text-warn border px-3 py-2 text-sm">
+            <Notice role="alert">
               Vault “{row.vault_name || row.vault_id}” uses this bucket. Its sync stops at the next request and stays
               stalled until the bucket is unprotected.
-            </p>
+            </Notice>
           : null}
           <Field label="Reason" htmlFor={`${ids}-reason`} required hint="Recorded with the lock and in the audit log.">
             <Textarea
@@ -288,11 +287,13 @@ const InspectionView = ({ inspection, provider }: { inspection: Inspection; prov
         ]}
       />
       {config.warnings.length ?
-        <ul className="rounded-control border-warn-line bg-warn-soft text-warn list-disc border py-2 pr-3 pl-7">
-          {config.warnings.map(w => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
+        <Notice>
+          <ul className="space-y-1">
+            {config.warnings.map(w => (
+              <li key={w}>{w}</li>
+            ))}
+          </ul>
+        </Notice>
       : null}
       <section>
         <h3 className="text-fg mb-2 text-[13px] font-semibold">Lifecycle rules</h3>
@@ -520,12 +521,10 @@ const LifecycleForm = ({
         </Field>
       </div>
       {destructive ?
-        <p
-          role="alert"
-          className="rounded-control border-danger-line bg-danger-soft text-danger border px-3 py-2 text-sm">
+        <Notice tone="danger" role="alert">
           This rule deletes data in the bucket automatically. The daemon asks for an explicit acceptance before saving
           it.
-        </p>
+        </Notice>
       : null}
       <InlineError error={error} />
       <div className="flex flex-wrap justify-end gap-2">
@@ -643,16 +642,14 @@ const CleanupDialog = ({ apiKeyId, row, onClose }: ActionProps) => {
               return (
                 <div className="space-y-4 text-sm">
                   {blocked ?
-                    <div
-                      role="alert"
-                      className="rounded-control border-danger-line bg-danger-soft text-danger border px-3 py-2">
+                    <Notice tone="danger" role="alert">
                       <p className="font-medium">Cleanup is refused:</p>
                       <ul className="mt-1 list-disc pl-5">
                         {p.blockers.map(b => (
                           <li key={b}>{b}</li>
                         ))}
                       </ul>
-                    </div>
+                    </Notice>
                   : null}
                   <DefinitionList
                     items={[
@@ -702,9 +699,7 @@ const CleanupDialog = ({ apiKeyId, row, onClose }: ActionProps) => {
                     ]}
                   />
                   {p.truncated ?
-                    <p className="text-warn text-xs">
-                      Counting stopped at the preflight limit: there is more than shown.
-                    </p>
+                    <StatusLine className="text-xs">Counting stopped at the preflight limit: there is more than shown.</StatusLine>
                   : null}
                   {p.sample_keys.length ?
                     <details className="rounded-card border-line border">
@@ -784,9 +779,9 @@ const CleanupResultView = ({ result, onClose }: { result: CleanupResult; onClose
   const ok = result.outcome === 'deleted' || result.outcome === 'emptied'
   return (
     <div className="space-y-4 text-sm">
-      <p role="status" className={ok ? 'text-ok' : 'text-warn'}>
+      <StatusLine role="status" tone={ok ? 'ok' : 'warn'}>
         {outcomeText[result.outcome] ?? `Outcome: ${result.outcome}`}
-      </p>
+      </StatusLine>
       <DefinitionList
         items={[
           [
@@ -805,11 +800,13 @@ const CleanupResultView = ({ result, onClose }: { result: CleanupResult; onClose
         ]}
       />
       {result.errors.length ?
-        <ul className="rounded-control border-danger-line bg-danger-soft text-danger max-h-48 list-disc overflow-y-auto border py-2 pr-3 pl-7 text-xs">
-          {result.errors.map((e, i) => (
-            <li key={i}>{e}</li>
-          ))}
-        </ul>
+        <Notice tone="danger" className="text-xs">
+          <ul className="max-h-48 space-y-1 overflow-y-auto">
+            {result.errors.map((e, i) => (
+              <li key={i}>{e}</li>
+            ))}
+          </ul>
+        </Notice>
       : null}
       <div className="flex justify-end">
         <Button onClick={onClose}>Close</Button>

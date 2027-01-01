@@ -3,6 +3,7 @@
 import React from 'react'
 import { DASH, formatBytes, formatInt } from '@/lib/format'
 import { Badge } from '@/components/ui/Badge'
+import { Notice } from '@/components/ui/Notice'
 import { DefinitionList } from '@/components/ui/Panel'
 import type { AdmissionReport } from '@/models/upstream'
 
@@ -17,23 +18,23 @@ const versioningLabel: Record<string, string> = {
 export const AdmissionReportView = ({ report }: { report: AdmissionReport }) => (
   <div className="space-y-4 text-sm">
     {report.blockers.length ?
-      <div role="alert" className="rounded-control border-danger-line bg-danger-soft text-danger border px-3 py-2">
+      <Notice tone="danger" role="alert">
         <p className="font-medium">This bucket can’t be adopted:</p>
         <ul className="mt-1 list-disc pl-5">
           {report.blockers.map(b => (
             <li key={b}>{b}</li>
           ))}
         </ul>
-      </div>
+      </Notice>
     : null}
     {report.warnings.length ?
-      <div className="rounded-control border-warn-line bg-warn-soft text-warn border px-3 py-2">
-        <ul className="list-disc pl-5">
+      <Notice>
+        <ul className="space-y-1">
           {report.warnings.map(w => (
             <li key={w}>{w}</li>
           ))}
         </ul>
-      </div>
+      </Notice>
     : null}
     <DefinitionList
       items={[

@@ -39,29 +39,45 @@ const down: PeerHealth = {
 }
 const live = (health: Partial<PeerHealth>) => ({ revoked: false, revoked_at: null, health: { ...down, ...health } })
 
-test('a connected link names since when, who dialled, the round trip and the version', () => {
+test('a connected link says since when in one line; who called and how fast are facts', () => {
   const h = healthText(live({ connected: true, since: 100, dialed_by: 'peer', rtt_ms: 12, peer_version: '1.27.0', protocol_compatible: true }), when)
-  assert.deepEqual(h, { label: 'Connected', tone: 'ok', facts: ['since t100', 'it dialled', '12 ms', 'Vaulthalla 1.27.0'] })
-  assert.deepEqual(healthText(live({ connected: true, dialed_by: 'this_server', rtt_ms: 0 }), when).facts, ['this server dialled', '0 ms'])
+  assert.deepEqual(h, {
+    label: 'Connected',
+    tone: 'ok',
+    line: 'Connected t100 and in touch since.',
+    facts: [['Who called', 'The other server called this one'], ['Answers in', '12 ms']],
+  })
+  assert.deepEqual(healthText(live({ connected: true, dialed_by: 'this_server', rtt_ms: 0 }), when).facts, [
+    ['Who called', 'This server called the other one'],
+    ['Answers in', '0 ms'],
+  ])
 })
 
-test('another major protocol is a warning, not health', () => {
+test('a start that never was isn’t told as a time', () => {
+  for (const since of [0, null]) assert.equal(healthText(live({ connected: true, since }), () => 'never').line, 'In touch with each other.')
+  assert.equal(healthText({ ...live({}), last_seen_at: 0 }, () => 'never').line, 'Not in touch yet. Waiting for the other server to call.')
+  assert.equal(healthText({ ...live({}), last_seen_at: 7 }, when).line, 'Last in touch t7.')
+})
+
+test('another major protocol is a warning, not health, and says what to do', () => {
   const h = healthText(live({ connected: true, protocol_compatible: false }), when)
   assert.equal(h.tone, 'warn')
-  assert.equal(h.label, 'Connected, other protocol')
-  assert.ok(h.facts.includes('upgrade one of them'))
+  assert.equal(h.label, 'Needs an update')
+  assert.match(h.facts[0][1], /^Update Vaulthalla on the older/)
 })
 
 test('a link that is down says why and when it tries again, and never reads as healthy', () => {
   assert.deepEqual(healthText(live({ last_error: 'connection refused', next_attempt_at: 9 }), when), {
     label: 'Not connected',
     tone: 'danger',
-    facts: ['connection refused', 'next try t9'],
+    line: 'Can’t reach it: connection refused. Tries again t9.',
+    facts: [['Last error', 'connection refused']],
   })
-  assert.deepEqual(healthText(live({ next_attempt_at: 9 }), when), { label: 'Not connected', tone: 'warn', facts: ['next try t9'] })
+  const waits = healthText(live({ next_attempt_at: 9 }), when)
+  assert.deepEqual([waits.tone, waits.line], ['warn', 'Not in touch at the moment. Tries again t9.'])
   // The accepting side before the first dial: nothing known yet, so unknown, not ok.
-  assert.deepEqual(healthText(live({}), when), { label: 'Not connected', tone: 'unknown', facts: ['waiting for a connection'] })
-  assert.deepEqual(healthText({ revoked: true, revoked_at: 50, health: down }, when), { label: 'Unlinked', tone: 'neutral', facts: ['t50'] })
+  assert.equal(healthText(live({}), when).tone, 'unknown')
+  assert.deepEqual(healthText({ revoked: true, revoked_at: 50, health: down }, when), { label: 'Unlinked', tone: 'neutral', line: 'Unlinked t50.', facts: [] })
 })
 
 test('the version is the live one when connected, else the last one told', () => {

@@ -6,6 +6,9 @@ import { useWs, useWsMutation } from '@/lib/query'
 import { useCan, isSuperAdminUser } from '@/lib/permissions'
 import { useSession } from '@/lib/session'
 import { formatDateTime } from '@/lib/format'
+import { SaveButton } from '@/components/ui/SaveButton'
+import { LoadingDetail } from '@/components/ui/LoadingDetail'
+import { BackLink } from '@/components/ui/BackLink'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
@@ -16,7 +19,7 @@ import { notify } from '@/components/ui/Toast'
 import { TrashIcon } from '@/components/ui/icons'
 import type { PermissionRecord } from '@/features/access/types'
 import { actorPermissions, isBuiltinRole, roleEditRules } from '@/features/access/rbac'
-import { BackLink, DeniedState, Notice, Reason, WithReason, roleHref, roleLabel } from '@/features/access/shared'
+import { DeniedState, Notice, Reason, WithReason, roleHref, roleLabel } from '@/features/access/shared'
 import { PermissionMatrix } from '@/features/access/roles/PermissionMatrix'
 import { parseRoleType, type RoleType } from '@/features/access/roles/RolesPage'
 
@@ -64,7 +67,7 @@ export function NewRolePage() {
   }
   if (!canView)
     return (
-      <QueryState query={catalog}>
+      <QueryState query={catalog} pending={<LoadingDetail aside={false} />}>
         {data =>
           render([
             // Not a real role: just the catalog, so the form knows every permission of this type.
@@ -74,9 +77,9 @@ export function NewRolePage() {
       </QueryState>
     )
   return type === 'admin' ? (
-    <QueryState query={admin}>{data => render(data.roles as RoleData[])}</QueryState>
+    <QueryState query={admin} pending={<LoadingDetail aside={false} />}>{data => render(data.roles as RoleData[])}</QueryState>
   ) : (
-    <QueryState query={vault}>{data => render(data.roles as RoleData[])}</QueryState>
+    <QueryState query={vault} pending={<LoadingDetail aside={false} />}>{data => render(data.roles as RoleData[])}</QueryState>
   )
 }
 
@@ -109,9 +112,9 @@ export function EditRolePage() {
     <RoleForm key={role.id} type={type!} role={role} permissions={role.permissions ?? []} header={back} />
   )
   return type === 'admin' ? (
-    <QueryState query={admin}>{data => render(data.role as RoleData)}</QueryState>
+    <QueryState query={admin} pending={<LoadingDetail aside={false} />}>{data => render(data.role as RoleData)}</QueryState>
   ) : (
-    <QueryState query={vault}>{data => render(data.role as RoleData)}</QueryState>
+    <QueryState query={vault} pending={<LoadingDetail aside={false} />}>{data => render(data.role as RoleData)}</QueryState>
   )
 }
 
@@ -196,10 +199,19 @@ const RoleForm = ({
       }
       const res = type === 'admin' ? await updateAdmin.mutateAsync(payload) : await updateVault.mutateAsync(payload)
       notify.success(`Saved ${roleLabel(res.role.name)}`)
+      setLately(true)
     } catch (err) {
       setError(err)
     }
   }
+
+  // The bar stays long enough to say so once everything is saved.
+  const [lately, setLately] = useState(false)
+  useEffect(() => {
+    if (!lately) return
+    const timer = setTimeout(() => setLately(false), 2600)
+    return () => clearTimeout(timer)
+  }, [lately])
 
   const discard = () => {
     setName(role?.name ?? '')
@@ -340,7 +352,7 @@ const RoleForm = ({
         ) : null}
       </div>
 
-      {editable && (creating || dirty || error) ? (
+      {editable && (creating || dirty || error || lately) ? (
         <div className="glass-strong sticky bottom-4 z-30 mt-6 flex flex-wrap items-center gap-3 rounded-card px-4 py-3">
           <span className="min-w-0 flex-1 text-sm text-fg-subtle">
             {creating ? (
@@ -353,7 +365,7 @@ const RoleForm = ({
                 {changed.size + (nameChanged ? 1 : 0) + (descriptionChanged ? 1 : 0) === 1 ? '' : 's'}
               </>
             ) : (
-              'No unsaved changes'
+              'Everything is saved'
             )}
           </span>
           {error ? <InlineError error={error} className="order-last w-full" /> : null}
@@ -362,9 +374,9 @@ const RoleForm = ({
               Discard
             </Button>
           ) : null}
-          <Button variant="primary" onClick={() => void save()} loading={saving} disabled={!creating && !dirty}>
+          <SaveButton variant="primary" onClick={() => void save()} loading={saving} dirty={creating || dirty}>
             {creating ? 'Create role' : 'Save changes'}
-          </Button>
+          </SaveButton>
         </div>
       ) : null}
     </div>

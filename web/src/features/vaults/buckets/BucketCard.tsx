@@ -9,6 +9,9 @@ import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
 import { Meter } from '@/components/ui/Stat'
 import { notify } from '@/components/ui/Toast'
+import { StatusLine } from '@/components/ui/Notice'
+import { StatusIcon } from '@/components/ui/StatusIcon'
+import { cn } from '@/util/cn'
 import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { Notice } from '@/features/recovery/shared'
 import { CommandCopy } from '@/features/vaults/CommandCopy'
@@ -208,7 +211,8 @@ const Filling = ({ vault, bucket }: { vault: VaultDetail; bucket: Bucket }) => {
     <div className="space-y-2" data-testid="bucket-filling">
       <div className="space-y-1.5">
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-          <span className="text-fg-muted">
+          <span className={cn('inline-flex items-center gap-1.5', paused ? 'text-warn' : 'text-fg-muted')}>
+            {paused ? <StatusIcon tone="warn" /> : null}
             {!lacks ? 'Every file is there. The next sync checks them.'
             : fill.pending_files ? `${filesText(fill.pending_files, fill.pending_bytes)} ${paused ? 'wait until you resume' : 'left to send'}`
             : 'Waiting for the files below'}
@@ -231,16 +235,20 @@ const Filling = ({ vault, bucket }: { vault: VaultDetail; bucket: Bucket }) => {
           <li>{filesLabel(fill.source_unavailable)} can’t be read from another bucket right now.</li>
         : null}
         {fill.missing ?
-          <li className="text-danger">
-            {filesLabel(fill.missing)} {fill.missing === 1 ? 'is' : 'are'} neither on this server nor in a bucket.
+          <li>
+            <StatusLine tone="danger">
+              {filesLabel(fill.missing)} {fill.missing === 1 ? 'is' : 'are'} neither on this server nor in a bucket.
+            </StatusLine>
           </li>
         : null}
         {syncOff && !paused ?
-          <li className="text-warn">
-            The vault’s sync is off, so nothing is sent on its own.{' '}
-            <Link href={`/vaults/${vault.id}/sync`} className="text-accent-text hover:underline">
-              Turn it on
-            </Link>
+          <li>
+            <StatusLine>
+              The vault’s sync is off, so nothing is sent on its own.{' '}
+              <Link href={`/vaults/${vault.id}/sync`} className="text-accent-text hover:underline">
+                Turn it on
+              </Link>
+            </StatusLine>
           </li>
         : null}
       </ul>

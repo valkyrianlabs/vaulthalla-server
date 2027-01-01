@@ -156,7 +156,7 @@ export const DeviceTable = ({
       header: 'Paired',
       sortValue: d => d.created_at,
       cell: d => (
-        <span className="tabular text-fg-muted" title={formatDateTime(d.created_at)}>
+        <span className="whitespace-nowrap tabular text-fg-muted" title={formatDateTime(d.created_at)}>
           {formatRelative(d.created_at)}
         </span>
       ),
@@ -167,7 +167,7 @@ export const DeviceTable = ({
       header: 'Last seen',
       sortValue: d => d.last_seen_at ?? 0,
       cell: d => (
-        <span className="tabular text-fg-muted" title={d.last_seen_at ? formatDateTime(d.last_seen_at) : undefined}>
+        <span className="whitespace-nowrap tabular text-fg-muted" title={d.last_seen_at ? formatDateTime(d.last_seen_at) : undefined}>
           {d.last_seen_at ? formatRelative(d.last_seen_at) : 'Never'}
         </span>
       ),

@@ -1,11 +1,10 @@
 'use client'
 
 import React from 'react'
-import Link from 'next/link'
 import { Badge } from '@/components/ui/Badge'
 import { EmptyState } from '@/components/ui/State'
 import { Tooltip } from '@/components/ui/Tooltip'
-import { ArrowLeftIcon, CircleInfoIcon, LockIcon } from '@/components/ui/icons'
+import { CircleInfoIcon, LockIcon } from '@/components/ui/icons'
 import { titleCase } from '@/lib/format'
 import { cn } from '@/util/cn'
 import type { UserRecord } from '@/features/access/types'
@@ -22,13 +21,6 @@ export const DeniedState = ({ what }: { what?: string }) => (
     title="You don't have access to this"
     description={`Your role doesn't include the permission ${what ? `to ${what}` : 'this page needs'}. Ask an administrator if you think it should.`}
   />
-)
-
-export const BackLink = ({ href, children }: { href: string; children: React.ReactNode }) => (
-  <Link href={href} className="mb-3 inline-flex items-center gap-1.5 text-sm text-fg-subtle transition-colors hover:text-fg">
-    <ArrowLeftIcon className="size-3.5" aria-hidden />
-    {children}
-  </Link>
 )
 
 export const AccountBadges = ({ user, selfId, className }: { user: UserRecord; selfId?: number; className?: string }) => (

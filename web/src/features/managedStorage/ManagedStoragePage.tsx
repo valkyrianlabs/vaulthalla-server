@@ -4,7 +4,7 @@ import React, { useState } from 'react'
 import dynamic from 'next/dynamic'
 import { api } from '@/lib/session'
 import { useCan } from '@/lib/permissions'
-import { formatBytes } from '@/lib/format'
+import { formatBytes, formatDateTime } from '@/lib/format'
 import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
 import { Badge } from '@/components/ui/Badge'
@@ -42,7 +42,7 @@ import {
 const RELAY_CAPABILITY = 'cloud.relay'
 const RelayPanel = dynamic(() => import('@/features/cloudRelay/RelayPanel'), { ssr: false })
 
-const when = (seconds: number | null | undefined) => (seconds ? new Date(seconds * 1000).toLocaleString() : '—')
+const when = (seconds: number | null | undefined) => (seconds ? formatDateTime(new Date(seconds * 1000).toISOString()) : '—')
 
 // A console request is only a request: say so and how to approve it.
 const askedFor = (answer: { request?: { state: string } | null } | null | undefined) => {

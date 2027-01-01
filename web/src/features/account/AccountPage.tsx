@@ -11,11 +11,13 @@ import { useCan } from '@/lib/permissions'
 import { useSession } from '@/lib/session'
 import type { IUser } from '@/models/user'
 import { formatDateTime } from '@/lib/format'
+import { LoadingDetail } from '@/components/ui/LoadingDetail'
 import { Button } from '@/components/ui/Button'
 import { Field, Input } from '@/components/ui/Field'
 import { DefinitionList, PageHeader, Panel } from '@/components/ui/Panel'
 import { QueryState } from '@/components/ui/State'
 import { errorMessage } from '@/lib/ws/errors'
+import { Notice as MessageBox } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { Avatar } from '@/components/shell/UserMenu'
 import type { UserRecord } from '@/features/access/types'
@@ -42,7 +44,7 @@ export function AccountPage() {
   return (
     <>
       <PageHeader title="Your account" description="Your profile, sign-in factors, password, sessions and what you have access to." />
-      <QueryState query={query}>{data => <Account user={data.user} />}</QueryState>
+      <QueryState query={query} pending={<LoadingDetail title={false} />}>{data => <Account user={data.user} />}</QueryState>
     </>
   )
 }
@@ -158,9 +160,9 @@ const PasswordPanel = ({ user }: { user: UserRecord }) => {
           </Field>
         </div>
         {failure ? (
-          <p role="alert" className="rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
+          <MessageBox tone="danger" role="alert">
             Password change failed: {failure}
-          </p>
+          </MessageBox>
         ) : null}
         <div className="flex justify-end">
           <Button type="submit" variant="secondary" loading={change.isPending}>

@@ -3,6 +3,7 @@
 import React, { useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useWs } from '@/lib/query'
+import { useCalled } from '@/components/shell/commandPaletteStore'
 import { PageHeader } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
 import { EmptyState, QueryState } from '@/components/ui/State'
@@ -32,6 +33,11 @@ const LinkedServers = () => {
   const [open, setOpen] = useState<Open>(null)
   // Health moves on its own (connections come and go): a light poll, paused in hidden tabs.
   const list = useWs('peer.list', { all: true }, { refetchInterval: 15_000 })
+  useCalled(what => {
+    const dialog = ({ 'link-server': 'link', 'accept-link': 'accept' } as const)[what]
+    if (dialog) setOpen(dialog)
+    return Boolean(dialog)
+  })
   const onOpenChange = (next: boolean) => !next && setOpen(null)
   return (
     <div className="w-full">

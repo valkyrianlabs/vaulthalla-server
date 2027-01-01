@@ -1,6 +1,7 @@
 'use client'
 
 import React, { useState } from 'react'
+import { formatDateTime } from '@/lib/format'
 import { api } from '@/lib/session'
 import { useCan } from '@/lib/permissions'
 import { queryClient, useWs, wsKey } from '@/lib/query'
@@ -11,12 +12,13 @@ import { Button } from '@/components/ui/Button'
 import { SwitchRow } from '@/components/ui/Choice'
 import { InlineError, QueryState } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
+import { Notice } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { RELAY_COPY, relayStateText, relaySwitchable, relaySwitchedBy } from '@/features/cloudRelay/copy'
 
 type RelayStatus = Response<'cloud.relay.status'>
 
-const when = (seconds: number) => new Date(seconds * 1000).toLocaleString()
+const when = (seconds: number) => formatDateTime(new Date(seconds * 1000).toISOString())
 
 // The cloud relay's local switch (design/cloud/relay.md, "The switch"), shown on the cloud page when the server announces
 // the cloud.relay capability, to super admins and the admin cloud View permission (the server's status rule). Only super
@@ -86,9 +88,9 @@ const Relay = ({ status }: { status: RelayStatus }) => {
         {words.detail}
       </p>
       {status.last_error && (status.state === 'backoff' || status.state === 'waiting' || status.state === 'stopped') ? (
-        <p role="alert" className="rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-sm text-warn" data-testid="cloud-relay-error">
+        <Notice role="alert" data-testid="cloud-relay-error">
           Last error: {status.last_error}
-        </p>
+        </Notice>
       ) : null}
       {superAdmin && status.enabled && status.state === 'stopped' ? (
         <div className="flex flex-wrap items-center gap-3">

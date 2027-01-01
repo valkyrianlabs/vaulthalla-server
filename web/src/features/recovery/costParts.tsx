@@ -4,7 +4,8 @@ import React from 'react'
 import { cn } from '@/util/cn'
 import { Badge } from '@/components/ui/Badge'
 import { DefinitionList } from '@/components/ui/Panel'
-import { Sparkline } from '@/components/ui/Stat'
+import { StatusLine } from '@/components/ui/Notice'
+import { Sparkline } from '@/components/ui/Sparkline'
 import { DASH, formatBytes, formatDuration, formatInt } from '@/lib/format'
 import type { Tone } from '@/lib/tone'
 import type { AccumulationPoint, CostFigure, RecoveryCostReport, RetentionScenario } from '@/models/recovery'
@@ -129,9 +130,9 @@ export const ObservationList = ({ report }: { report: RecoveryCostReport }) => {
         ]}
       />
       {!o.sufficient ?
-        <p className="text-warn mt-2 text-xs">
+        <StatusLine className="mt-2 text-xs">
           Fewer than 7 days measured: the estimate is a wide range with low confidence.
-        </p>
+        </StatusLine>
       : null}
     </>
   )
@@ -213,7 +214,15 @@ export const Accumulation = ({ points }: { points: AccumulationPoint[] }) => {
   const last = points[points.length - 1]
   return (
     <div className="space-y-2">
-      <Sparkline values={points.map(p => p.noncurrent_bytes)} height={40} />
+      {/* A month the server has no figure for stays a gap. */}
+      <Sparkline
+        points={points.map(p => ({ at: p.month, value: p.noncurrent_bytes }))}
+        gapAfter={1}
+        width={480}
+        height={48}
+        label={`Version history held, months ${points[0].month} to ${last.month}: from ${formatBytes(points[0].noncurrent_bytes)} to ${formatBytes(last.noncurrent_bytes)}`}
+        className="h-auto w-full max-w-xl"
+      />
       <div className="rounded-control border-line overflow-x-auto border">
         <table className="w-full text-sm" data-testid="recovery-accumulation">
           <thead className="text-fg-subtle bg-surface-1 text-left text-xs">

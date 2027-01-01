@@ -12,9 +12,10 @@ import { IconButton } from '@/components/ui/IconButton'
 import { BarsIcon, ChevronLeftIcon, MagnifyingGlassIcon } from '@/components/ui/icons'
 import { Kbd } from '@/components/ui/Badge'
 import dynamic from 'next/dynamic'
-import { useCommandPalette } from '@/components/shell/commandPaletteStore'
+import { loadPalette, rememberPlace, useCommandPalette } from '@/components/shell/commandPaletteStore'
 import { useHelloCapability } from '@/lib/hello'
 import { useCan } from '@/lib/permissions'
+import { MOD_KEY } from '@/lib/platform'
 import { useVisibleNav } from '@/components/shell/useVisibleNav'
 import { UserMenu } from '@/components/shell/UserMenu'
 import { ConnectionIndicator } from '@/components/shell/ConnectionIndicator'
@@ -26,8 +27,8 @@ import Logo from '@/public/vaulthalla-logo.png'
 // Its own chunk: every page would carry it, and most people never see it.
 const SetupGuideNotice = dynamic(() => import('@/components/shell/SetupGuideNotice').then(m => m.SetupGuideNotice), { ssr: false })
 
-// cmdk loads the first time the palette opens.
-const CommandPalette = dynamic(() => import('@/components/shell/CommandPalette').then(m => m.CommandPalette), { ssr: false })
+// Loaded once somebody reaches for it.
+const CommandPalette = dynamic(() => loadPalette().then(m => m.CommandPalette), { ssr: false })
 
 // Follows the syncs for the sidebar's Sync entry: loaded once the server says it reports them.
 const NavSync = dynamic(() => import('@/features/vaults/progress/NavSync').then(m => m.NavSync), { ssr: false })
@@ -108,6 +109,8 @@ const ActiveMarker = () => {
     if (marker.style.transform !== transform) {
       marker.style.transitionProperty = shownAt.current !== null && shownAt.current !== href ? 'transform' : 'none'
       marker.style.transform = transform
+      // A short window shows only part of the list: the current page is in the part that shows.
+      link.scrollIntoView({ block: 'nearest' })
     }
     shownAt.current = href
   })
@@ -162,7 +165,7 @@ const Rail = () => {
       <div className={cn('flex h-14 items-center px-3', collapsed && 'justify-center px-0')}>
         <Brand collapsed={collapsed} />
       </div>
-      <div className={cn('min-h-0 flex-1 px-3 py-3 scrollbar-thin', collapsed ? 'overflow-visible' : 'overflow-y-auto')}>
+      <div className={cn('min-h-0 flex-1 px-3 py-3 scrollbar-thin', collapsed ? 'overflow-visible' : 'scroll-edges-y scroll-py-10 overflow-y-auto')}>
         <NavSections sections={sections} collapsed={collapsed} />
       </div>
       <div className={cn('flex items-center justify-between border-t border-line px-3 py-2.5', collapsed && 'flex-col gap-2 px-0')}>
@@ -209,12 +212,16 @@ const SearchTrigger = () => {
   return (
     <button
       type="button"
+      onPointerEnter={() => void loadPalette()}
+      onFocus={() => void loadPalette()}
       onClick={() => open(true)}
-      className="flex h-9 w-full max-w-md items-center gap-2.5 rounded-control border border-line bg-surface-1 px-3 text-sm text-fg-faint transition-colors hover:border-line-strong hover:text-fg-subtle">
+      className="flex h-9 w-full max-w-md items-center gap-2.5 rounded-control border border-line bg-surface-1 px-3 text-sm text-fg-faint transition-colors hover:border-line-strong hover:text-fg-subtle max-sm:w-9 max-sm:justify-center max-sm:px-0 max-sm:text-fg-muted">
       <MagnifyingGlassIcon className="size-4" aria-hidden />
-      <span className="flex-1 truncate text-left">Search or jump to…</span>
+      <span className="flex-1 truncate text-left max-sm:sr-only">
+        Search or jump to…
+      </span>
       <span className="hidden items-center gap-1 sm:flex">
-        <Kbd>⌘</Kbd>
+        <Kbd>{MOD_KEY}</Kbd>
         <Kbd>K</Kbd>
       </span>
     </button>
@@ -236,6 +243,10 @@ const TopBar = () => (
 )
 
 const PaletteMount = () => {
+  const pathname = usePathname()
+  useEffect(() => {
+    if (pathname) rememberPlace(pathname)
+  }, [pathname])
   const open = useCommandPalette(state => state.open)
   const [mounted, setMounted] = useState(false)
   useEffect(() => {

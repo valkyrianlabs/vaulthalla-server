@@ -1,131 +1,164 @@
 'use client'
 
-import React from 'react'
+import React, { useMemo, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { Command } from 'cmdk'
 import * as RD from '@radix-ui/react-dialog'
-import { useVisibleNav } from '@/components/shell/useVisibleNav'
 import { useCommandPalette } from '@/components/shell/commandPaletteStore'
-import { useWs } from '@/lib/query'
-import { useCan } from '@/lib/permissions'
-import { logout } from '@/lib/session'
-import { FolderIcon, MagnifyingGlassIcon, PlusIcon, RightFromBracketIcon, UserIcon, VaultIcon } from '@/components/ui/icons'
+import { useEntries, type Item } from '@/components/shell/palette/entries'
+import { search, type Kind, type Mark } from '@/components/shell/palette/search'
+import { Kbd } from '@/components/ui/Badge'
+import { DialogOverlay, FromCaller, focusCaller } from '@/components/ui/Dialog'
+import { Leaves } from '@/components/ui/Leaves'
+import { MagnifyingGlassIcon } from '@/components/ui/icons'
+import { MOD_KEY } from '@/lib/platform'
 
-const itemClass =
-  'flex cursor-default items-center gap-3 rounded-md px-3 py-2 text-sm text-fg-muted data-[selected=true]:bg-surface-3 data-[selected=true]:text-fg [&_svg]:size-4 [&_svg]:text-fg-subtle data-[selected=true]:[&_svg]:text-accent-text'
-const groupClass = '[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-3 [&_[cmdk-group-heading]]:pb-1.5 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-fg-faint [&_[cmdk-group-heading]]:uppercase'
-
-const Vaults = ({ go }: { go: (href: string) => void }) => {
-  const canManage = useCan({ anyOf: ['admin.vaults.self.view', 'admin.vaults.user.view', 'admin.vaults.admin.view'] })
-  const vaults = useWs('storage.vault.list', null, { staleTime: 60_000 })
-  const list = vaults.data?.vaults ?? []
-  if (!list.length) return null
-  return (
-    <Command.Group heading="Vaults" className={groupClass}>
-      {list.map(vault => (
-        <React.Fragment key={vault.id}>
-          <Command.Item value={`files ${vault.name}`} onSelect={() => go(`/files/${vault.id}`)} className={itemClass}>
-            <FolderIcon aria-hidden />
-            Browse {vault.name}
-          </Command.Item>
-          {canManage ? (
-            <Command.Item value={`vault ${vault.name} settings`} onSelect={() => go(`/vaults/${vault.id}`)} className={itemClass}>
-              <VaultIcon aria-hidden />
-              {vault.name}
-              <span className="ml-auto text-xs text-fg-faint">vault</span>
-            </Command.Item>
-          ) : null}
-        </React.Fragment>
-      ))}
-    </Command.Group>
-  )
+const HEADING: Record<Kind, string> = {
+  recent: 'Where you were',
+  action: 'Do something',
+  page: 'Go to',
+  vault: 'Vaults',
+  user: 'Users',
+  group: 'Groups',
+  share: 'Share links',
+  setting: 'Settings',
 }
 
-const Users = ({ go }: { go: (href: string) => void }) => {
-  const users = useWs('auth.users.list', null, { staleTime: 60_000 })
-  const list = (users.data?.users ?? []).filter(u => !u.remote)
-  if (!list.length) return null
+// The letters that were found stand out.
+const Name = ({ text, marks }: { text: string; marks: Mark[] }) => {
+  const parts: React.ReactNode[] = []
+  let at = 0
+  for (const [from, to] of marks) {
+    parts.push(text.slice(at, from), <mark key={from} className="bg-transparent font-medium text-accent-text">{text.slice(from, to)}</mark>)
+    at = to
+  }
+  return <>{parts}{text.slice(at)}</>
+}
+
+const Row = ({ item, marks = [], onPick }: { item: Item; marks?: Mark[]; onPick: (item: Item) => void }) => (
+  <Command.Item
+    value={item.id}
+    onSelect={() => onPick(item)}
+    className="group flex h-10 cursor-default items-center gap-3 rounded-md px-3 text-sm text-fg-muted data-[selected=true]:slide-picked data-[selected=true]:text-fg [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:text-fg-subtle data-[selected=true]:[&_svg]:text-accent-text">
+    <item.icon aria-hidden />
+    <span className="min-w-0 truncate">
+      <Name text={item.label} marks={marks} />
+    </span>
+    {item.hint ? <span className="ml-auto min-w-0 shrink-[2] truncate pl-3 text-xs text-fg-faint">{item.hint}</span> : null}
+  </Command.Item>
+)
+
+const Group = ({ kind, children }: { kind: Kind; children: React.ReactNode }) => (
+  <Command.Group
+    heading={HEADING[kind]}
+    className="[&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:pt-2.5 [&_[cmdk-group-heading]]:pb-1 [&_[cmdk-group-heading]]:text-[11px] [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:tracking-wider [&_[cmdk-group-heading]]:text-fg-faint [&_[cmdk-group-heading]]:uppercase">
+    {children}
+  </Command.Group>
+)
+
+const Keys = ({ keys, children }: { keys: string[]; children: React.ReactNode }) => (
+  <span className="inline-flex items-center gap-1">
+    {keys.map(k => (
+      <Kbd key={k}>{k}</Kbd>
+    ))}
+    <span className="ml-0.5">{children}</span>
+  </span>
+)
+
+const Palette = () => {
+  const router = useRouter()
+  const setOpen = useCommandPalette(state => state.setOpen)
+  const { pages, actions, things, recent } = useEntries()
+  const [typed, setTyped] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
+  // Held with the press that chooses: open it in a new tab.
+  const apart = useRef(false)
+
+  const sections = useMemo(() => {
+    if (typed.trim()) return search([...pages, ...actions, ...things], typed)
+    const all = (kind: Kind, items: Item[]) => ({ kind, hits: items.map(entry => ({ entry, points: 0, marks: [] as Mark[] })) })
+    return [all('recent', recent.slice(0, 5)), all('action', actions.filter(a => a.href).slice(0, 5)), all('page', pages)].filter(s => s.hits.length)
+  }, [typed, pages, actions, things, recent])
+  const ids = sections.flatMap(s => s.hits.map(h => h.entry.id))
+  // What was pointed at, for as long as it is there; else the best hit.
+  const value = picked && ids.includes(picked) ? picked : (ids[0] ?? '')
+
+  const pick = (item: Item) => {
+    const tab = apart.current
+    apart.current = false
+    if (tab && item.href) {
+      window.open(item.href, '_blank', 'noopener')
+      return
+    }
+    setOpen(false)
+    if (item.run) return item.run()
+    if (!item.href) return
+    const [path, ask] = item.href.split('#')
+    // A setting's anchor is the page's own; the rest is asked of the page that opens.
+    if (ask && item.kind !== 'setting') {
+      useCommandPalette.setState({ called: ask })
+      router.push(path)
+    } else router.push(item.href)
+  }
+  const hold = (event: React.KeyboardEvent | React.PointerEvent) => {
+    apart.current = event.metaKey || event.ctrlKey
+  }
+
   return (
-    <Command.Group heading="Users" className={groupClass}>
-      {list.map(user => (
-        <Command.Item key={user.id} value={`user ${user.name} ${user.email ?? ''}`} onSelect={() => go(`/users/${encodeURIComponent(user.name)}`)} className={itemClass}>
-          <UserIcon aria-hidden />
-          {user.name}
-        </Command.Item>
-      ))}
-    </Command.Group>
+    <Command label="Search and commands" loop shouldFilter={false} vimBindings={false} value={value} onValueChange={setPicked} onKeyDownCapture={hold} onPointerDownCapture={hold} onClickCapture={event => (apart.current = event.metaKey || event.ctrlKey)}>
+      <div className="flex items-center gap-3 border-b border-line px-4">
+        <MagnifyingGlassIcon className="size-4 text-fg-subtle" aria-hidden />
+        <Command.Input
+          autoFocus
+          value={typed}
+          onValueChange={text => {
+            setTyped(text)
+            setPicked(null)
+          }}
+          placeholder="Search, jump or do something…"
+          className="h-12 min-w-0 flex-1 bg-transparent text-[15px] text-fg placeholder:text-fg-faint focus:outline-none"
+        />
+      </div>
+      <Command.List className="h-[min(60dvh,26rem,calc(var(--cmdk-list-height)+0.75rem))] overflow-y-auto overscroll-contain scroll-py-9 p-1.5 transition-[height] duration-instant scrollbar-thin [&>[cmdk-list-sizer]]:slide-list">
+        <Command.Empty className="px-3 py-9 text-center text-sm text-fg-subtle">
+          Nothing is called “{typed.trim()}” here. Files are searched inside their vault.
+        </Command.Empty>
+        {sections.map(section => (
+          <Group key={section.kind} kind={section.kind}>
+            {section.hits.map(hit => (
+              <Row key={hit.entry.id} item={hit.entry} marks={hit.marks} onPick={pick} />
+            ))}
+          </Group>
+        ))}
+      </Command.List>
+      <div aria-hidden className="hidden items-center gap-4 border-t border-line px-4 py-2 text-xs text-fg-faint sm:flex">
+        <Keys keys={['↑', '↓']}>choose</Keys>
+        <Keys keys={['↵']}>open</Keys>
+        <Keys keys={[MOD_KEY, '↵']}>in a new tab</Keys>
+        <span className="ml-auto">
+          <Keys keys={['esc']}>close</Keys>
+        </span>
+      </div>
+    </Command>
   )
 }
 
 export const CommandPalette = () => {
   const open = useCommandPalette(state => state.open)
   const setOpen = useCommandPalette(state => state.setOpen)
-  const router = useRouter()
-  const sections = useVisibleNav()
-  const canUsers = useCan({ permission: 'admin.identities.users.view' })
-  const canCreateVault = useCan({ anyOf: ['admin.vaults.self.create', 'admin.vaults.user.create', 'admin.vaults.admin.create'] })
-
-  const go = (href: string) => {
-    setOpen(false)
-    router.push(href)
-  }
-
+  const caller = useRef<HTMLElement>(null)
   return (
     <RD.Root open={open} onOpenChange={setOpen}>
       <RD.Portal>
-        <RD.Overlay className="fixed inset-0 z-[60] animate-fade-in bg-black/55 backdrop-blur-[2px]" />
+        <DialogOverlay className="bg-black/55 backdrop-blur-[2px]" />
         <RD.Content
           aria-describedby={undefined}
-          className="glass-strong fixed top-[12vh] left-1/2 z-[61] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 animate-pop-in overflow-hidden rounded-panel focus:outline-none">
+          onCloseAutoFocus={focusCaller(caller)}
+          className="glass-strong fixed top-[12vh] left-1/2 z-[61] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 animate-grow-in overflow-hidden rounded-panel [animation-duration:var(--duration-quick)] focus:outline-none data-leaving:animate-shrink-out max-sm:top-3">
+          <FromCaller callerRef={caller} />
           <RD.Title className="sr-only">Search and commands</RD.Title>
-          <Command label="Search and commands" loop>
-            <div className="flex items-center gap-3 border-b border-line px-4">
-              <MagnifyingGlassIcon className="size-4 text-fg-subtle" aria-hidden />
-              <Command.Input
-                autoFocus
-                placeholder="Search pages, vaults, users, actions…"
-                className="h-12 flex-1 bg-transparent text-[15px] text-fg placeholder:text-fg-faint focus:outline-none"
-              />
-            </div>
-            <Command.List className="max-h-[min(60vh,440px)] overflow-y-auto p-1.5 scrollbar-thin">
-              <Command.Empty className="px-3 py-8 text-center text-sm text-fg-subtle">No matches.</Command.Empty>
-              <Command.Group heading="Go to" className={groupClass}>
-                {sections.flatMap(section =>
-                  section.items.map(item => (
-                    <Command.Item key={item.href} value={`${item.label} ${item.keywords ?? ''}`} onSelect={() => go(item.href)} className={itemClass}>
-                      <item.icon aria-hidden />
-                      {item.label}
-                      {section.label ? <span className="ml-auto text-xs text-fg-faint">{section.label}</span> : null}
-                    </Command.Item>
-                  )),
-                )}
-              </Command.Group>
-              <Command.Group heading="Actions" className={groupClass}>
-                {canCreateVault ? (
-                  <Command.Item value="new vault create" onSelect={() => go('/vaults/new')} className={itemClass}>
-                    <PlusIcon aria-hidden />
-                    New vault
-                  </Command.Item>
-                ) : null}
-                {canUsers ? (
-                  <Command.Item value="new user add invite" onSelect={() => go('/users/new')} className={itemClass}>
-                    <PlusIcon aria-hidden />
-                    New user
-                  </Command.Item>
-                ) : null}
-                <Command.Item value="account profile password" onSelect={() => go('/account')} className={itemClass}>
-                  <UserIcon aria-hidden />
-                  Your account
-                </Command.Item>
-                <Command.Item value="log out sign out" onSelect={() => void logout()} className={itemClass}>
-                  <RightFromBracketIcon aria-hidden />
-                  Log out
-                </Command.Item>
-              </Command.Group>
-              {open ? <Vaults go={go} /> : null}
-              {open && canUsers ? <Users go={go} /> : null}
-            </Command.List>
-          </Command>
+          <Palette />
+          <Leaves />
         </RD.Content>
       </RD.Portal>
     </RD.Root>

@@ -10,6 +10,7 @@ export const Panel = ({
   bodyClassName,
   id,
   padded = true,
+  footer,
 }: {
   title?: React.ReactNode
   description?: React.ReactNode
@@ -19,6 +20,8 @@ export const Panel = ({
   bodyClassName?: string
   id?: string
   padded?: boolean
+  // What ends the panel's form: its save button, after the fields it saves.
+  footer?: React.ReactNode
 }) => (
   <section id={id} className={cn('panel min-w-0', className)} aria-labelledby={id && title ? `${id}-title` : undefined}>
     {title || actions ? (
@@ -36,6 +39,7 @@ export const Panel = ({
       </header>
     ) : null}
     <div className={cn(padded && 'px-5 pt-3 pb-5', !title && !actions && padded && 'pt-5', bodyClassName)}>{children}</div>
+    {footer ? <footer className="flex flex-wrap items-center justify-end gap-3 px-5 pb-5">{footer}</footer> : null}
   </section>
 )
 
@@ -53,7 +57,8 @@ export const PageHeader = ({
   className?: string
 }) => (
   <div className={cn('mb-6 flex flex-wrap items-end justify-between gap-4', className)}>
-    <div className="min-w-0">
+    {/* Takes the free width, so a long description wraps beside the actions instead of pushing them below. */}
+    <div className="min-w-0 flex-1 basis-72">
       {eyebrow ? <div className="mb-1.5 text-xs font-medium tracking-wide text-accent-text/80 uppercase">{eyebrow}</div> : null}
       <h1 className="truncate text-2xl font-semibold tracking-tight text-fg">{title}</h1>
       {description ? <p className="mt-1 max-w-3xl text-sm text-fg-subtle">{description}</p> : null}

@@ -7,6 +7,8 @@ import { Button } from '@/components/ui/Button'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Panel } from '@/components/ui/Panel'
 import { InlineError } from '@/components/ui/State'
+import { StatusLine } from '@/components/ui/Notice'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { notify } from '@/components/ui/Toast'
 import { formatBytes, formatDateTime, formatInt, formatRelative } from '@/lib/format'
 import { files } from '@/features/vaults/progress/model'
@@ -109,7 +111,8 @@ const NotTaken = ({ status, offset, onPage }: { status: Status; offset: number; 
 // What only the bucket had. It comes before the choice: nothing here can send it again.
 const Lost = ({ lost }: { lost: NonNullable<Status['lost']> }) => (
   <section className="rounded-control border border-danger-line bg-danger-soft p-3" data-testid="bucket-lost">
-    <h3 className="font-medium text-danger">
+    <h3 className="flex items-center gap-2 font-medium text-danger">
+      <StatusIcon tone="danger" className="size-4" />
       Lost: {files(lost.files)} <span className="font-normal">({formatBytes(lost.bytes)})</span>
     </h3>
     <p className="mt-0.5 text-fg">
@@ -118,7 +121,7 @@ const Lost = ({ lost }: { lost: NonNullable<Status['lost']> }) => (
       {lost.files === 1 ? 'it' : 'them'} back there first.
     </p>
     {lost.first.length ?
-      <ul className="mt-2 max-h-48 divide-y divide-line/60 overflow-y-auto rounded-control border border-line bg-surface">
+      <ul className="mt-2 max-h-48 divide-y divide-line/60 overflow-y-auto rounded-control border border-line bg-surface-1">
         {lost.first.map(file => (
           <li key={file.path} className="flex items-baseline justify-between gap-4 px-3 py-1.5">
             <span className="min-w-0 truncate text-fg" title={file.path}>
@@ -191,9 +194,9 @@ const Stopped = ({ vault, status }: { vault: { id: number; name: string }; statu
                 {status.readable ? ', and is taken over where this server has no file of that name' : '. Files of this vault that are still there aren’t sent again'}.
               </p>
               {status.lost?.files ?
-                <p className="text-danger">
+                <StatusLine tone="danger">
                   {files(status.lost.files)} {status.lost.files === 1 ? 'was' : 'were'} only in the bucket and {status.lost.files === 1 ? 'stays' : 'stay'} lost.
-                </p>
+                </StatusLine>
               : null}
               <InlineError error={resend.error} />
             </div>

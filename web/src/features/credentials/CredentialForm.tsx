@@ -10,12 +10,15 @@ import { z } from 'zod'
 import { api } from '@/lib/session'
 import { invalidate } from '@/lib/query'
 import { DASH, formatDateTime } from '@/lib/format'
+import { SaveButton } from '@/components/ui/SaveButton'
+import { LoadingDetail } from '@/components/ui/LoadingDetail'
+import { BackLink } from '@/components/ui/BackLink'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { DefinitionList, PageHeader, Panel } from '@/components/ui/Panel'
 import { InlineError, QueryState } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
-import { ArrowLeftIcon, EyeIcon, EyeSlashIcon, TrashIcon } from '@/components/ui/icons'
+import { EyeIcon, EyeSlashIcon, TrashIcon } from '@/components/ui/icons'
 import { PROVIDERS, PROVIDER_HINTS, type ProviderCredential, type ProviderName } from '@/features/credentials/types'
 import {
   updateCredential,
@@ -59,15 +62,6 @@ const schema = (roles: boolean, secret: boolean) =>
 
 type FormValues = z.infer<ReturnType<typeof schema>>
 
-const BackLink = () => (
-  <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2">
-    <Link href="/credentials">
-      <ArrowLeftIcon aria-hidden />
-      Provider credentials
-    </Link>
-  </Button>
-)
-
 const CredentialFields = ({
   initial,
   usedBy,
@@ -94,6 +88,7 @@ const CredentialFields = ({
     register,
     handleSubmit,
     control,
+    reset,
     formState: { errors, isSubmitting, isDirty },
   } = useForm<FormValues>({
     resolver: zodResolver(schema(roles, needsSecret)),
@@ -139,7 +134,9 @@ const CredentialFields = ({
         }
         await updateCredential(payload)
         await invalidate('storage.apiKey.list', 'storage.apiKey.get')
+        reset({ ...values, secret_access_key: '' })
         notify.success('Credential updated', values.name.trim())
+        return
       } else {
         const { api_key: added } = await api.send('storage.apiKey.add', {
           name: values.name.trim(),
@@ -308,13 +305,14 @@ const CredentialFields = ({
         <p className="text-fg-subtle text-sm">You can view this credential but not change it.</p>
       : <div className="flex flex-wrap items-center justify-end gap-2">
           <Button asChild variant="ghost">
-            <Link href="/credentials">Cancel</Link>
+            <Link href="/credentials">{editing && !isDirty && !signInChanged ? 'Close' : 'Cancel'}</Link>
           </Button>
-          <Button
+          <SaveButton
             type="submit"
             variant="primary"
             loading={isSubmitting}
-            disabled={(editing && !isDirty && !signInChanged) || (roles && Object.keys(arnProblems).length > 0)}>
+            dirty={!editing || isDirty || signInChanged}
+            disabled={roles && Object.keys(arnProblems).length > 0}>
             {isSubmitting ?
               editing ?
                 'Saving…'
@@ -322,7 +320,7 @@ const CredentialFields = ({
             : editing ?
               'Save changes'
             : 'Add credential'}
-          </Button>
+          </SaveButton>
         </div>
       }
 
@@ -403,8 +401,8 @@ export const NewCredentialPage = () => {
     return added && bucket ? `/vaults/new?type=s3&api_key_id=${added.id}${bucket}` : '/credentials'
   }
   return (
-    <div className="mx-auto max-w-3xl">
-      <BackLink />
+    <div className="max-w-3xl">
+      <BackLink href="/credentials">Provider credentials</BackLink>
       <PageHeader
         title="Add provider credential"
         description="How Vaulthalla signs in to your upstream S3-compatible storage account."
@@ -424,13 +422,12 @@ export const NewCredentialPage = () => {
 }
 
 export const EditCredentialPage = ({ id }: { id: number }) => {
-  const router = useRouter()
   const credential = useCredential(id)
   const { usage } = useCredentialUsage()
   return (
-    <div className="mx-auto max-w-3xl">
-      <BackLink />
-      <QueryState query={credential}>
+    <div className="max-w-3xl">
+      <BackLink href="/credentials">Provider credentials</BackLink>
+      <QueryState query={credential} pending={<LoadingDetail aside={false} />}>
         {data => (
           <>
             <PageHeader title={data.name || `Credential ${data.api_key_id}`} description={data.provider || undefined} />
@@ -438,7 +435,7 @@ export const EditCredentialPage = ({ id }: { id: number }) => {
               key={data.api_key_id}
               initial={data}
               usedBy={usage ? (usage.get(data.api_key_id) ?? []) : null}
-              onDone={() => router.push('/credentials')}
+              onDone={() => undefined}
             />
             <div className="mt-5">
               <AdminPanel credential={data} />

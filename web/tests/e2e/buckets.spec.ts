@@ -602,7 +602,7 @@ test.describe('buckets of a vault', () => {
     )
     await page.goto('/cost?tab=dry-run')
     await page.locator('#preflight-bucket').selectOption({ label: 'family-photos-b2 (b2)' })
-    await page.getByRole('button', { name: 'Run dry run' }).click()
+    await page.getByRole('button', { name: 'Estimate the next sync' }).click()
     await expect.poll(() => sent.find(f => f.command === 'pricing.budget.preflight')?.payload).toEqual({ vault_id: ID, remote_id: 2 })
   })
 

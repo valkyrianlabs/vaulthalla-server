@@ -10,6 +10,8 @@ import { DropdownMenu } from '@/components/ui/Menu'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
+import { StatusIcon } from '@/components/ui/StatusIcon'
+import { cn } from '@/util/cn'
 import { BanIcon, EllipsisIcon, KeyIcon, PlusIcon, SlidersIcon } from '@/components/ui/icons'
 import { DASH, formatDateTime, formatRelative, parseDate } from '@/lib/format'
 import { scopeModeLabel, upstreamLabel, type GatewayCredential } from '@/features/gateway/model'
@@ -93,7 +95,8 @@ export const CredentialsTab = ({
       header: 'New buckets',
       hideBelow: 'lg',
       cell: c => (
-        <span className={c.upstream.problem ? 'text-warn' : 'text-fg-subtle'} title={c.upstream.problem ?? undefined}>
+        <span className={cn('inline-flex items-center gap-1.5', c.upstream.problem ? 'text-warn' : 'text-fg-subtle')} title={c.upstream.problem ?? undefined}>
+          {c.upstream.problem ? <StatusIcon tone="warn" /> : null}
           {upstreamLabel(c.upstream)}
         </span>
       ),

@@ -5,7 +5,8 @@ import Link from 'next/link'
 import { Panel, DefinitionList } from '@/components/ui/Panel'
 import { Badge } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
-import { Spinner } from '@/components/ui/Spinner'
+import { StatusLine } from '@/components/ui/Notice'
+import { Loading } from '@/components/ui/State'
 import { GearIcon, TriangleExclamationIcon } from '@/components/ui/icons'
 import { useWs } from '@/lib/query'
 import { formatBytes, formatInt } from '@/lib/format'
@@ -47,9 +48,7 @@ const RecoveryCostPanel = ({ vaultId }: { vaultId: number }) => {
         </Button>
       }>
       {costs.isPending ?
-        <div className="flex justify-center py-6">
-          <Spinner className="size-5" label="Loading" />
-        </div>
+        <Loading rows={3} />
       : costs.error || !costs.data ?
         <p className="text-fg-subtle text-sm" data-testid="recovery-costs-unavailable">
           {isWsError(costs.error, 'denied') ?
@@ -111,10 +110,10 @@ const CostBody = ({ report }: { report: RecoveryCostReport }) => {
                 ]}
               />
               {report.history.unaccounted_history ?
-                <p className="text-warn mt-2 text-xs">
+                <StatusLine className="mt-2 text-xs">
                   The bucket holds versions from before Vaulthalla started measuring; their size and cost aren’t fully
                   accounted for here.
-                </p>
+                </StatusLine>
               : null}
             </div>
           </>

@@ -1,6 +1,7 @@
 'use client'
 
 import React from 'react'
+import { formatDateTime } from '@/lib/format'
 import { api } from '@/lib/session'
 import { SwitchRow } from '@/components/ui/Choice'
 import { notify } from '@/components/ui/Toast'
@@ -43,5 +44,5 @@ export const applyNewVaultChoice = async (vaultId: number, on: boolean, defaultO
   if (on === defaultOn) return
   const entry = await api.send('cloud.storage.switch', { vault_id: vaultId, enabled: on, confirm: null })
   const request = pendingRequest(entry.request)
-  if (request) notify.info(COPY.requested, approveHint(request, new Date(request.expires_at * 1000).toLocaleString()))
+  if (request) notify.info(COPY.requested, approveHint(request, formatDateTime(new Date(request.expires_at * 1000).toISOString())))
 }

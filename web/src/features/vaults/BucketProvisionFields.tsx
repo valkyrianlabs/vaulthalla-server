@@ -157,7 +157,6 @@ export const CreateBucketFields = ({ regionHint, provider }: { regionHint?: stri
         </p>
       : <details className="group rounded-card border-line border">
           <summary className="text-fg-muted hover:text-fg cursor-pointer list-none px-4 py-2.5 text-sm select-none">
-            <span className="mr-1.5 inline-block transition-transform group-open:rotate-90">›</span>
             Bucket options
           </summary>
           <div className="border-line space-y-4 border-t px-4 py-4">

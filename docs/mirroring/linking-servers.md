@@ -23,7 +23,7 @@ Linking takes a super admin on each server. Run `vh` as your own account, not wi
 ## Reduce Duplicate Price Scraping
 
 Suppose your server and a second price scraper both link to the same server. The second operator can
-let that mutual server introduce their scraper by choosing **Introductions** on its row in **Linked servers**.
+let that mutual server introduce their scraper by opening its row in **Linked servers** and choosing **Price introductions**.
 The operator enters the device address and port they want other operators to see. Introductions are off
 by default. To enable them through peer 3 from the command line, run the following on the second scraper.
 

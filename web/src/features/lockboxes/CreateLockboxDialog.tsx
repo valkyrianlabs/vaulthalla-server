@@ -10,6 +10,7 @@ import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Label, Select, Textarea } from '@/components/ui/Field'
 import { Checkbox, SwitchRow } from '@/components/ui/Choice'
+import { StatusLine } from '@/components/ui/Notice'
 import { InlineError } from '@/components/ui/State'
 import {
   ChevronDownIcon,
@@ -212,9 +213,9 @@ const Compose = ({
           ))}
         </div>
         {problems.fields ?
-          <p role="alert" className="text-danger text-xs">
+          <StatusLine tone="danger" role="alert" className="text-xs">
             {problems.fields}
-          </p>
+          </StatusLine>
         : null}
         <ol className="space-y-2.5">
           {draft.fields.map((field, index) => (

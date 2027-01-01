@@ -6,16 +6,36 @@ import { usePathname } from 'next/navigation'
 import * as RT from '@radix-ui/react-tabs'
 import { cn } from '@/util/cn'
 
-const listClass = 'flex max-w-full gap-1 overflow-x-auto border-b border-line scrollbar-thin'
+const listClass = 'flex max-w-full gap-1 slide-strip scroll-edges-x overflow-x-auto border-b border-line [scrollbar-width:none] after:bottom-0 after:h-0.5 after:bg-accent'
 const tabClass =
-  'relative -mb-px inline-flex h-10 shrink-0 items-center gap-2 border-b-2 border-transparent px-3 text-sm text-fg-subtle transition-colors hover:text-fg data-[state=active]:border-accent data-[state=active]:text-fg aria-[current=page]:border-accent aria-[current=page]:text-fg [&_svg]:size-4'
+  '-mb-px inline-flex h-10 shrink-0 items-center gap-2 border-b-2 border-transparent px-3 text-sm text-fg-subtle transition-colors hover:text-fg data-[state=active]:slide-chosen data-[state=active]:text-fg aria-[current=page]:slide-chosen aria-[current=page]:text-fg not-supports-[anchor-scope:--chosen]:data-[state=active]:border-accent not-supports-[anchor-scope:--chosen]:aria-[current=page]:border-accent [&_svg]:size-4'
+
+// On a phone the strip is wider than the window: the open tab is never the one that is cut off.
+const useOpenTabInView = (open: unknown) => {
+  const strip = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const row = strip.current
+    if (!row) return
+    const show = () => {
+      const tab = row.querySelector<HTMLElement>('[aria-current=page],[data-state=active]')
+      if (!tab) return
+      const [r, t] = [row.getBoundingClientRect(), tab.getBoundingClientRect()]
+      if (t.left < r.left || t.right > r.right) row.scrollLeft += t.left - r.left - (r.width - t.width) / 2
+    }
+    // Its first report comes at once, later ones when the window turns or shrinks.
+    const resized = new ResizeObserver(show)
+    resized.observe(row)
+    return () => resized.disconnect()
+  }, [open])
+  return strip
+}
 
 export const Tabs = RT.Root
 export const TabsContent = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RT.Content>) => (
   <RT.Content className={cn('pt-5 focus:outline-none', className)} {...props} />
 )
 export const TabsList = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RT.List>) => (
-  <RT.List className={cn(listClass, className)} {...props} />
+  <RT.List ref={useOpenTabInView(null)} className={cn(listClass, className)} {...props} />
 )
 export const TabsTrigger = ({ className, ...props }: React.ComponentPropsWithoutRef<typeof RT.Trigger>) => (
   <RT.Trigger className={cn(tabClass, className)} {...props} />
@@ -31,24 +51,9 @@ export interface LinkTab {
 // Route-backed tabs: each tab is a real URL (back/refresh/deep links work).
 export const LinkTabs = ({ tabs, className }: { tabs: LinkTab[]; className?: string }) => {
   const pathname = usePathname() ?? ''
-  const nav = useRef<HTMLElement>(null)
-  // On a phone the row is wider than the window: the page one is on is never the tab that is cut off.
-  useEffect(() => {
-    const row = nav.current
-    if (!row) return
-    const show = () => {
-      const tab = row.querySelector<HTMLElement>('[aria-current=page]')
-      if (!tab) return
-      const [r, t] = [row.getBoundingClientRect(), tab.getBoundingClientRect()]
-      if (t.left < r.left || t.right > r.right) row.scrollLeft += t.left - r.left - (r.width - t.width) / 2
-    }
-    // Its first report comes at once, later ones when the window turns or shrinks.
-    const resized = new ResizeObserver(show)
-    resized.observe(row)
-    return () => resized.disconnect()
-  }, [pathname])
+  const strip = useOpenTabInView(pathname)
   return (
-    <nav ref={nav} className={cn(listClass, className)} aria-label="Sections">
+    <nav ref={strip} className={cn(listClass, className)} aria-label="Sections">
       {tabs.map(tab => {
         const active = tab.exact ? pathname === tab.href : pathname === tab.href || pathname.startsWith(`${tab.href}/`)
         return (
@@ -74,7 +79,7 @@ export const Segmented = <T extends string>({
   options: { value: T; label: string }[]
   label: string
 }) => (
-  <div role="radiogroup" aria-label={label} className="inline-flex rounded-control border border-line bg-surface-1 p-0.5">
+  <div role="radiogroup" aria-label={label} className="slide-strip scroll-edges-x inline-flex max-w-full overflow-x-auto rounded-control border border-line bg-surface-1 p-0.5 [scrollbar-width:none] after:inset-y-0.5 after:-z-10 after:rounded-[6px] after:bg-surface-3 after:shadow-[inset_0_1px_0_rgb(255_255_255/0.06)] isolate">
     {options.map(option => (
       <button
         key={option.value}
@@ -83,8 +88,8 @@ export const Segmented = <T extends string>({
         aria-checked={value === option.value}
         onClick={() => onChange(option.value)}
         className={cn(
-          'h-7 rounded-[6px] px-3 text-[13px] text-fg-subtle transition-colors hover:text-fg',
-          value === option.value && 'bg-surface-3 text-fg shadow-[inset_0_1px_0_rgb(255_255_255/0.06)]',
+          'h-7 shrink-0 rounded-[6px] px-3 text-[13px] whitespace-nowrap text-fg-subtle transition-colors hover:text-fg',
+          value === option.value && 'slide-chosen text-fg not-supports-[anchor-scope:--chosen]:bg-surface-3',
         )}>
         {option.label}
       </button>

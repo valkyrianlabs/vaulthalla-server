@@ -4,8 +4,10 @@ import React, { useEffect, useState } from 'react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
 import { useWs } from '@/lib/query'
-import { DASH, formatRelative } from '@/lib/format'
+import { DASH, formatRelative, titleCase } from '@/lib/format'
+import { BackLink } from '@/components/ui/BackLink'
 import { Badge } from '@/components/ui/Badge'
+import { providerLabel } from '@/features/cost/model'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { Input } from '@/components/ui/Field'
@@ -15,7 +17,6 @@ import { PageHeader, Panel } from '@/components/ui/Panel'
 import { Segmented } from '@/components/ui/Tabs'
 import { EmptyState, QueryState } from '@/components/ui/State'
 import {
-  ArrowLeftIcon,
   BucketIcon,
   ChevronLeftIcon,
   ChevronRightIcon,
@@ -119,7 +120,7 @@ export const BucketsPage = ({ apiKeyId }: { apiKeyId: number }) => {
       header: 'Bucket',
       sortValue: row => row.name,
       cell: row => (
-        <span className="flex min-w-0 items-center gap-2">
+        <span className="flex min-w-0 items-center gap-x-2 gap-y-1 max-sm:flex-wrap">
           {row.is_protected ?
             <LockIcon className="text-warn size-3.5 shrink-0" aria-label="Protected" />
           : null}
@@ -173,7 +174,7 @@ export const BucketsPage = ({ apiKeyId }: { apiKeyId: number }) => {
       cell: row =>
         row.events_state ?
           <Badge tone={eventStateTone(row.events_state)} dot>
-            {row.events_state}
+            {titleCase(row.events_state)}
           </Badge>
         : <span className="text-fg-faint">{DASH}</span>,
     },
@@ -182,7 +183,7 @@ export const BucketsPage = ({ apiKeyId }: { apiKeyId: number }) => {
       header: 'Last seen',
       hideBelow: 'lg',
       sortValue: row => row.last_seen_at ?? null,
-      cell: row => <span className="tabular text-fg-subtle text-xs">{formatRelative(row.last_seen_at)}</span>,
+      cell: row => <span className="tabular text-fg-subtle text-xs whitespace-nowrap">{formatRelative(row.last_seen_at)}</span>,
     },
   ]
 
@@ -190,17 +191,12 @@ export const BucketsPage = ({ apiKeyId }: { apiKeyId: number }) => {
 
   return (
     <>
-      <Button asChild variant="ghost" size="sm" className="mb-3 -ml-2">
-        <Link href={`/credentials/${apiKeyId}`}>
-          <ArrowLeftIcon aria-hidden />
-          {name}
-        </Link>
-      </Button>
+      <BackLink href={`/credentials/${apiKeyId}`}>{name}</BackLink>
       <PageHeader
         title="Upstream buckets"
         description={
           inventory.data ?
-            `${inventory.data.provider || credential.data?.provider || ''} account ${inventory.data.account_ref || DASH}. Protected buckets are excluded from everything Vaulthalla does; their names still show here.`
+            `${providerLabel(inventory.data.provider || credential.data?.provider) ?? 'The'} account ${inventory.data.account_ref || DASH}. Protected buckets are excluded from everything Vaulthalla does; their names still show here.`
           : 'Buckets this credential can see, and which ones Vaulthalla manages.'
         }
       />
