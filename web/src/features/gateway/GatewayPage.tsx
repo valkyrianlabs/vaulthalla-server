@@ -73,7 +73,7 @@ export const GatewayPage = () => {
         <EmptyState
           className="panel"
           title="You don't have access to this"
-          description="The S3 gateway needs an admin.s3_gateway permission."
+          description="Your role doesn’t let you see the S3 gateway. Ask an administrator if you need it."
         />
       </>
     )

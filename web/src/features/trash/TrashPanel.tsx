@@ -9,8 +9,7 @@ import { Field, Select } from '@/components/ui/Field'
 import { formatBytes } from '@/lib/format'
 import { Panel } from '@/components/ui/Panel'
 import { SizeInput } from '@/components/ui/SizeInput'
-import { InlineError } from '@/components/ui/State'
-import { Spinner } from '@/components/ui/Spinner'
+import { InlineError, Loading } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { Notice } from '@/features/recovery/shared'
@@ -29,9 +28,7 @@ export default function TrashPanel({ vaultId }: { vaultId: number }) {
       title="Trash"
       description="Deleted and replaced files wait here before they are gone for good, on this server and in every bucket.">
       {keep.isPending ?
-        <div className="flex justify-center py-6">
-          <Spinner className="size-5" label="Loading" />
-        </div>
+        <Loading rows={3} />
       : keep.error ?
         <p className="text-fg-subtle text-sm">
           {isWsError(keep.error, 'denied') ?

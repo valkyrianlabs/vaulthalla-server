@@ -50,7 +50,7 @@ export const VaultGateway = () => {
   if (!canView)
     return (
       <div className="panel">
-        <EmptyState title="You don’t have access to the S3 gateway" description="Your role doesn’t include admin.s3_gateway.view." />
+        <EmptyState title="You don’t have access to the S3 gateway" description="Your role doesn’t let you see it. Ask an administrator if you need it." />
       </div>
     )
 

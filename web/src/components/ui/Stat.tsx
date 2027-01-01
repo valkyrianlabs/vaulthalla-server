@@ -73,36 +73,6 @@ export const Meter = ({
   )
 }
 
-// A stretched trend line that draws across gaps, still used by the recovery cost panel. New code uses components/ui/Sparkline.
-export const Sparkline = ({
-  values,
-  className,
-  tone = 'accent',
-  height = 32,
-}: {
-  values: (number | null)[]
-  className?: string
-  tone?: Tone
-  height?: number
-}) => {
-  const points = values.map((v, i) => [i, v] as const).filter((p): p is readonly [number, number] => typeof p[1] === 'number' && Number.isFinite(p[1]))
-  if (points.length < 2) return <div className={cn('h-8 rounded bg-surface-1', className)} style={{ height }} aria-hidden />
-  const width = 100
-  const min = Math.min(...points.map(p => p[1]))
-  const max = Math.max(...points.map(p => p[1]))
-  const span = max - min || 1
-  const n = values.length - 1 || 1
-  const xy = points.map(([i, v]) => [(i / n) * width, height - 2 - ((v - min) / span) * (height - 4)])
-  const line = xy.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(2)},${y.toFixed(2)}`).join(' ')
-  const area = `${line} L${xy[xy.length - 1][0].toFixed(2)},${height} L${xy[0][0].toFixed(2)},${height} Z`
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" className={cn('w-full', toneClasses[tone].text, className)} style={{ height }} aria-hidden>
-      <path d={area} fill="currentColor" opacity="0.12" />
-      <path d={line} fill="none" stroke="currentColor" strokeWidth="1.5" vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
-    </svg>
-  )
-}
-
 export interface BarDatum {
   label: string
   value: number | null

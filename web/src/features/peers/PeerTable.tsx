@@ -186,7 +186,7 @@ export const PeerTable = ({ peers, empty }: { peers: LinkedPeer[]; empty: React.
       header: 'Linked',
       sortValue: p => p.linked_at,
       cell: p => (
-        <span className="tabular text-fg-muted" title={formatDateTime(p.linked_at)} data-testid="peer-linked-at">
+        <span className="whitespace-nowrap tabular text-fg-muted" title={formatDateTime(p.linked_at)} data-testid="peer-linked-at">
           {formatRelative(p.linked_at)}
         </span>
       ),

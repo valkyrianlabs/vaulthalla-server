@@ -9,6 +9,7 @@ import { Dialog, DialogClose, DialogContent } from '@/components/ui/Dialog'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { Skeleton } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
+import { Notice } from '@/components/ui/Notice'
 import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { PeerError } from '@/features/peers/parts'
 import { MIRROR_READS, peerName, type MirroredVault } from '@/features/mirrors/model'
@@ -334,14 +335,14 @@ export default function RelinkDialog({ row, open, onOpenChange }: { row: Mirrore
 
               {step === 'confirm' ?
                 <div className="space-y-3" data-testid="mirror-relink-confirm-step">
-                  <div className="rounded-control border border-warn-line bg-warn-soft p-3" role="note">
-                    <p className="text-sm font-semibold text-warn">
+                  <Notice role="note">
+                    <p className="font-semibold">
                       {keep ? `${coreName(winner, peer)}’s data wins everywhere` : `${coreName(core, peer)} becomes the core; the plan decides each entry`}
                     </p>
-                    <p className="mt-1 text-sm text-fg-muted">
+                    <p className="mt-1 text-fg-muted">
                       {`${coreName(keep ?? core, peer)} becomes the vault’s core and the other server its mirror. What the other server held that differs is kept there as held changes, with its bytes. ${peer}’s admin approves this outcome before anything changes on either server.`}
                     </p>
-                  </div>
+                  </Notice>
                   <Field label={`Type “${row.vault_name}” to confirm`} htmlFor={`${ids}-typed`}>
                     <Input id={`${ids}-typed`} value={typed} autoComplete="off" onChange={e => setTyped(e.target.value)} data-testid="mirror-relink-typed" />
                   </Field>

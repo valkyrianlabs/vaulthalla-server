@@ -11,6 +11,7 @@ import { Meter } from '@/components/ui/Stat'
 import { InlineError, Skeleton } from '@/components/ui/State'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
+import { StatusLine } from '@/components/ui/Notice'
 import { BanIcon, FloppyDiskIcon, PlusIcon, TrashIcon } from '@/components/ui/icons'
 import { DASH, formatDateTime, formatPercent } from '@/lib/format'
 import { isDecimal } from '@/features/settings/controls'
@@ -771,9 +772,9 @@ const UpstreamEditor = ({ credential }: { credential: GatewayCredential }) => {
           </fieldset>
         : null}
         {current.problem ?
-          <p className="text-warn text-xs" role="status">
+          <StatusLine className="text-xs" role="status">
             New buckets can’t be created with this key: {current.problem}.
-          </p>
+          </StatusLine>
         : null}
         <div className="flex justify-end">
           <Button
@@ -988,9 +989,9 @@ const BudgetEditor = ({ credential }: { credential: GatewayCredential }) => {
         </div>
       </Block>
       {error ?
-        <p role="alert" className="text-danger text-sm">
+        <StatusLine tone="danger" role="alert" className="text-sm">
           {error}
-        </p>
+        </StatusLine>
       : null}
 
       <div>

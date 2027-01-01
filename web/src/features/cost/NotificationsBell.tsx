@@ -5,7 +5,8 @@ import Link from 'next/link'
 import { cn } from '@/util/cn'
 import { useCan } from '@/lib/permissions'
 import { formatRelative } from '@/lib/format'
-import { severityLabel, severityTone, toneClasses } from '@/lib/tone'
+import { severityLabel, severityTone } from '@/lib/tone'
+import { CountMark } from '@/components/ui/CountMark'
 import { StatusIcon } from '@/components/ui/StatusIcon'
 import { Button } from '@/components/ui/Button'
 import { Popover } from '@/components/ui/Popover'
@@ -40,16 +41,10 @@ export const NotificationsBell = () => {
       onOpenChange={setOpen}
       className="w-[min(24rem,calc(100vw-1rem))] focus:outline-none"
       trigger={
-        <Button variant="ghost" size="icon" aria-label={label} title={label} className="relative">
+        <Button variant="ghost" size="icon" aria-label={label} title={label} className={cn(count > 0 && 'w-auto gap-1.5 px-2')}>
           <BellIcon aria-hidden />
           {count > 0 ?
-            <span
-              className={cn(
-                'tabular text-bg absolute top-1 right-1 grid h-4 min-w-4 place-items-center rounded-full px-1 text-[10px] leading-none font-semibold',
-                toneClasses[tone].dot,
-              )}>
-              {count > 9 ? '9+' : count}
-            </span>
+            <CountMark tone={tone} count={count} />
           : null}
         </Button>
       }>

@@ -5,6 +5,7 @@ import { useWsMutation } from '@/lib/query'
 import { Button } from '@/components/ui/Button'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Label } from '@/components/ui/Field'
+import { StatusLine } from '@/components/ui/Notice'
 import { SizeInput } from '@/components/ui/SizeInput'
 import { PROXY, ProxySwitches, useOwnAddresses, type Choice } from './proxyMirror'
 import { directionText, peerLabel, type LinkedPeer } from './model'
@@ -58,7 +59,7 @@ export default function ProxyMirrorDialog({ peer, close }: { peer: LinkedPeer; c
               <p className="mt-1.5 text-xs text-fg-subtle">How fast this server sends through {name}, for all downloads together. Empty: as fast as it goes.</p>
             </div>
           ) : null}
-          {stops ? <p className="text-xs text-warn">Links that go this way stop opening as soon as you save, and downloads that are running end.</p> : null}
+          {stops ? <StatusLine className="text-xs">Links that go this way stop opening as soon as you save, and downloads that are running end.</StatusLine> : null}
           <PeerError error={save.error} fallback="Could not change it" />
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={close}>

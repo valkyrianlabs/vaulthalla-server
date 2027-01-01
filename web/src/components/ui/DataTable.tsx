@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/util/cn'
 import { Input } from '@/components/ui/Field'
+import { useRowMotion } from '@/components/ui/rowMotion'
 
 export interface Column<T> {
   key: string
@@ -19,6 +20,9 @@ export interface Column<T> {
 }
 
 const hide = { sm: 'hidden sm:table-cell', md: 'hidden md:table-cell', lg: 'hidden lg:table-cell', xl: 'hidden xl:table-cell' }
+
+const pinned =
+  'sticky right-0 bg-surface-solid before:pointer-events-none before:absolute before:inset-y-0 before:-left-4 before:w-4 before:bg-linear-to-l before:from-surface-solid before:to-transparent'
 
 // A compact, sortable, filterable list. Big lists (thousands of rows) belong in a virtualized view instead.
 export function DataTable<T>({
@@ -49,6 +53,7 @@ export function DataTable<T>({
   rowActions?: (row: T) => React.ReactNode
 }) {
   const router = useRouter()
+  const body = useRowMotion()
   const [query, setQuery] = useState('')
   const [sort, setSort] = useState(initialSort)
 
@@ -87,7 +92,8 @@ export function DataTable<T>({
           <div className="ml-auto flex flex-wrap items-center gap-2">{toolbar}</div>
         </div>
       ) : null}
-      <div className="overflow-x-auto">
+      {/* The actions stay at the edge while the rest scrolls under them; without actions the edge fades. */}
+      <div className={cn('relative overflow-x-auto', !rowActions && 'scroll-edges-x')}>
         <table className="w-full border-collapse text-sm">
           <thead>
             <tr className="border-b border-line text-left text-xs text-fg-subtle">
@@ -109,16 +115,17 @@ export function DataTable<T>({
                   )}
                 </th>
               ))}
-              {rowActions ? <th className="w-12" aria-label="Actions" /> : null}
+              {rowActions ? <th className={cn('w-12', pinned)} aria-label="Actions" /> : null}
             </tr>
           </thead>
-          <tbody>
+          <tbody ref={body}>
             {visible.map(row => {
               const href = rowHref?.(row)
               const clickable = Boolean(onRowClick || href)
               return (
                 <tr
                   key={rowKey(row)}
+                  data-row={rowKey(row)}
                   onClick={
                     clickable
                       ? event => {
@@ -133,7 +140,7 @@ export function DataTable<T>({
                     clickable && 'cursor-pointer',
                   )}>
                   {columns.map((column, index) => (
-                    <td key={column.key} className={cn('h-11 px-4 align-middle', column.hideBelow && hide[column.hideBelow], column.className)}>
+                    <td key={column.key} className={cn('h-11 px-4 py-1.5 align-middle', column.hideBelow && hide[column.hideBelow], column.className)}>
                       {index === 0 && href ? (
                         <Link href={href} className="font-medium text-fg hover:text-accent-text focus-visible:text-accent-text">
                           {column.cell(row)}
@@ -143,7 +150,7 @@ export function DataTable<T>({
                       )}
                     </td>
                   ))}
-                  {rowActions ? <td className="w-12 px-2 text-right">{rowActions(row)}</td> : null}
+                  {rowActions ? <td className={cn('w-12 px-2 text-right group-hover:bg-[image:linear-gradient(var(--surface-2),var(--surface-2))]', pinned)}>{rowActions(row)}</td> : null}
                 </tr>
               )
             })}

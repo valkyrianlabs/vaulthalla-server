@@ -11,7 +11,7 @@ import { useUnsavedSettings } from '@/features/settings/draftStore'
 
 export const useVisibleNav = (): NavSection[] => {
   const user = useSession(state => state.user)
-  // "Sync Conflicts" only appears while there are open conflicts this account can resolve (core filters the count).
+  // "Sync conflicts" only appears while there are open conflicts this account can resolve (core filters the count).
   const conflicts = useSyncConflictCount()
   const cloudStorage = useManagedStorageSignal()
   const lockbox = useLockboxSignal()

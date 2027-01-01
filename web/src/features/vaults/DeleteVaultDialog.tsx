@@ -8,6 +8,8 @@ import { Checkbox } from '@/components/ui/Choice'
 import { Field, Input } from '@/components/ui/Field'
 import { InlineError, Skeleton } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
+import { Notice } from '@/components/ui/Notice'
+import { StatusLine } from '@/components/ui/Notice'
 import { TriangleExclamationIcon } from '@/components/ui/icons'
 import { api } from '@/lib/session'
 import { invalidate, useWs } from '@/lib/query'
@@ -265,10 +267,10 @@ export const DeleteVaultDialog = ({
 
         : step === 'now' ?
           <div className="space-y-4">
-            <p className="text-danger text-sm">
+            <StatusLine tone="danger" className="text-sm">
               Delete “{vault.name}” now? Its data is removed within moments{deleteUpstream && !several ? ', including the objects in the bucket,' : ''} and it can’t be
               restored. Its encryption key is still kept for {p.key_retention_window}.
-            </p>
+            </StatusLine>
             <Field label={`Type “${vault.name}” to confirm`} htmlFor={`${ids}-typed`}>
               <Input id={`${ids}-typed`} value={typed} autoComplete="off" onChange={e => setTyped(e.target.value)} autoFocus />
             </Field>
@@ -294,14 +296,14 @@ export const DeleteVaultDialog = ({
             : null}
 
             {heldCopy ?
-              <div className="border-warn-line bg-warn-soft mt-4 rounded-control border p-3 text-sm" role="alert" data-testid="vault-delete-mirror-held">
+              <Notice className="mt-4" role="alert" data-testid="vault-delete-mirror-held">
                 <p className="text-fg-muted">
                   {role === 'orphaned' ? MIRROR_COPY.deleteOrphan : MIRROR_COPY.deleteHeldCopy(mirrorPeer ?? MIRROR_COPY.unnamedServer)}
                 </p>
                 <Link href={`/linked-servers/mirrors/${vault.id}`} className="text-accent-text mt-1.5 inline-block text-sm hover:underline">
                   {MIRROR_COPY.deleteOpenMirror}
                 </Link>
-              </div>
+              </Notice>
             : needsMirrorChoice ?
               <MirrorCopyChoice peer={mirrorPeer} value={mirrorCopy} onChange={setMirrorCopy} />
             : null}
@@ -326,13 +328,13 @@ export const DeleteVaultDialog = ({
                 </label>
               </div>
             : !p.key_exported ?
-              <div className="border-warn-line bg-warn-soft mt-4 rounded-control border p-3" data-testid="vault-delete-key-note">
+              <Notice className="mt-4" data-testid="vault-delete-key-note">
                 <p className="text-fg-muted text-sm">
                   <span className="text-warn font-medium">No export of this vault’s key has been recorded.</span> Encrypted backups of
                   its contents can’t be read without it. Export it from a terminal on the server first:
                 </p>
                 <CommandCopy command={p.export_command} label="Copy key export command" />
-              </div>
+              </Notice>
             : null}
 
             <InlineError error={error} className="mt-4" />

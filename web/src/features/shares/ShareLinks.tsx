@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import React, { useState } from 'react'
 import dynamic from 'next/dynamic'
 import { useWs, invalidate } from '@/lib/query'
@@ -11,13 +12,14 @@ import { DropdownMenu } from '@/components/ui/Menu'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
 import { QueryState, EmptyState } from '@/components/ui/State'
+import { Notice } from '@/components/ui/Notice'
+import { Button } from '@/components/ui/Button'
 import { EllipsisIcon, ArrowsRotateIcon, BanIcon, LinkIcon, PenIcon } from '@/components/ui/icons'
-import { formatDate, formatInt, formatRelative } from '@/lib/format'
+import { formatDate, formatInt, formatRelative, titleCase } from '@/lib/format'
 import { describeAudience, describeLink, presetOf, shareState, shareStateTone, whatTheySee } from '@/features/shares/shareMeta'
 import type { NewUrl } from '@/features/shares/OneTimeUrl'
 import { addressOf, hostOf } from '@/features/shares/linkAddress'
 import { sharingNotice, useSharingPolicy } from '@/features/shares/policy'
-import { cn } from '@/util/cn'
 import { IdentityWarnings } from '@/features/vaults/identity/IdentityWarnings'
 import { RefusedLine, TransferLine } from '@/features/transfers/TransferLine'
 import { anyRunning } from '@/features/transfers/model'
@@ -86,11 +88,11 @@ export const ShareLinkRow = ({ share, vaultName, onUrl, onChange }: { share: Sha
       <div className="min-w-0 flex-1">
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <span className="min-w-0 truncate font-medium text-fg">{share.public_label || share.name || share.root_path}</span>
-          <Badge tone={shareStateTone[state]}>{state}</Badge>
+          <Badge tone={shareStateTone[state]}>{titleCase(state)}</Badge>
           <Badge tone="neutral">{describeLink(share)}</Badge>
           {state === 'active' && share.through?.problem ? (
             <Badge tone="warn" title={share.through.message ?? undefined}>
-              {share.through.problem === 'away' ? 'not connected' : share.through.problem === 'address_gone' ? 'old address' : share.through.problem === 'stopped' ? `stopped by ${share.through.name}` : 'doesn’t open'}
+              {share.through.problem === 'away' ? 'Not connected' : share.through.problem === 'address_gone' ? 'Old address' : share.through.problem === 'stopped' ? `Stopped by ${share.through.name}` : 'Doesn’t open'}
             </Badge>
           ) : null}
         </div>
@@ -132,12 +134,9 @@ export const SharingNotice = ({ className }: { className?: string }) => {
   const notice = sharingNotice(useSharingPolicy())
   if (!notice) return null
   return (
-    <p
-      role="status"
-      data-testid="sharing-disabled-notice"
-      className={cn('rounded-control border border-warn-line bg-warn-soft px-3 py-2 text-sm text-warn', className)}>
+    <Notice role="status" data-testid="sharing-disabled-notice" className={className}>
       {notice}
-    </p>
+    </Notice>
   )
 }
 
@@ -188,7 +187,21 @@ export const ShareLinkList = ({
       <QueryState query={query}>
         {data => {
           const shares = (data.shares ?? []).filter(s => rootEntryId === undefined || s.root_entry_id === rootEntryId)
-          if (!shares.length) return <EmptyState icon={LinkIcon} title={emptyText} />
+          if (!shares.length)
+            return (
+              <EmptyState
+                icon={LinkIcon}
+                title={emptyText}
+                description={rootEntryId === undefined ? 'Share a file or folder from Files and its link is listed here.' : undefined}
+                action={
+                  rootEntryId === undefined ?
+                    <Button asChild>
+                      <Link href="/files">Open Files</Link>
+                    </Button>
+                  : undefined
+                }
+              />
+            )
           return (
             <div className="panel overflow-hidden">
               {shares.map(share => (

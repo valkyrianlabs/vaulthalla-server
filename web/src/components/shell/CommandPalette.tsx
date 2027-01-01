@@ -73,10 +73,10 @@ export const CommandPalette = () => {
   return (
     <RD.Root open={open} onOpenChange={setOpen}>
       <RD.Portal>
-        <RD.Overlay className="fixed inset-0 z-[60] animate-fade-in bg-black/55 backdrop-blur-[2px]" />
+        <RD.Overlay className="fixed inset-0 z-[60] animate-fade-in bg-black/55 backdrop-blur-[2px] data-[state=closed]:animate-fade-out data-[state=closed]:pointer-events-none" />
         <RD.Content
           aria-describedby={undefined}
-          className="glass-strong fixed top-[12vh] left-1/2 z-[61] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 animate-pop-in overflow-hidden rounded-panel focus:outline-none">
+          className="glass-strong fixed top-[12vh] left-1/2 z-[61] w-[calc(100vw-2rem)] max-w-xl -translate-x-1/2 origin-top animate-grow-in overflow-hidden rounded-panel focus:outline-none data-[state=closed]:animate-shrink-out data-[state=closed]:pointer-events-none">
           <RD.Title className="sr-only">Search and commands</RD.Title>
           <Command label="Search and commands" loop>
             <div className="flex items-center gap-3 border-b border-line px-4">

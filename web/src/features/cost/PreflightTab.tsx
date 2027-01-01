@@ -10,6 +10,7 @@ import { DataTable, type Column } from '@/components/ui/DataTable'
 import { EmptyState, InlineError } from '@/components/ui/State'
 import { StatGrid, StatTile } from '@/components/ui/Stat'
 import { notify } from '@/components/ui/Toast'
+import { Notice } from '@/components/ui/Notice'
 import { ArrowsRotateIcon, FlaskIcon, HandIcon } from '@/components/ui/icons'
 import { DASH, formatDuration, formatInt, titleCase } from '@/lib/format'
 import { toPreflight, windowLabel, scopeLabel, type PreflightResult, type WindowCheck } from '@/features/cost/model'
@@ -280,11 +281,13 @@ export const PreflightTab = ({ s3Vaults, vaultsPending }: { s3Vaults: VaultLite[
               ))}
             </StatGrid>
             {current.decision.warnings.length ?
-              <ul className="rounded-control border-warn-line bg-warn-soft text-warn mt-4 space-y-1 border px-3 py-2 text-sm">
-                {current.decision.warnings.map(w => (
-                  <li key={w}>{w}</li>
-                ))}
-              </ul>
+              <Notice className="mt-4">
+                <ul className="space-y-1">
+                  {current.decision.warnings.map(w => (
+                    <li key={w}>{w}</li>
+                  ))}
+                </ul>
+              </Notice>
             : null}
             <DefinitionList
               className="mt-5"

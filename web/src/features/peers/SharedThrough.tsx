@@ -11,6 +11,8 @@ import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
 import { DataTable } from '@/components/ui/DataTable'
 import { Meter } from '@/components/ui/Stat'
+import { StatusLine } from '@/components/ui/Notice'
+import { StatusIcon } from '@/components/ui/StatusIcon'
 import { notify } from '@/components/ui/Toast'
 import { NAME } from '@/features/packages/name'
 import { perPeriod } from '@/features/share/quota'
@@ -121,6 +123,7 @@ const Quota = ({ quota, period }: { quota: NonNullable<Overview['quota']>; perio
     <div className="panel mb-5 px-4 py-3" data-testid="share-quota">
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 text-sm">
         <span className="font-medium text-fg">
+          {taken >= 0.8 ? <StatusIcon tone={quota.left === 0 ? 'danger' : 'warn'} label={quota.left === 0 ? 'Used up' : 'Almost used up'} className="mr-1.5 inline size-4 align-[-3px]" /> : null}
           {formatBytes(quota.left)} left <span className="font-normal text-fg-muted">of {formatBytes(quota.volume)} {perPeriod(period)}</span>
         </span>
         <Link href="/settings/security#sharing" className="text-xs text-accent-text hover:underline">
@@ -169,7 +172,7 @@ const ServerSection = ({ server, links, period, whole }: { server: Server; links
         : null}
       </div>
       {server.serving ? null : <p className="mb-2 text-xs text-fg-subtle">Nothing is handed out for it now. These links stay stopped if that changes.</p>}
-      {server.serving && !server.answered ? <p className="mb-2 text-xs text-warn">{server.name} doesn’t answer, so these are the links somebody has opened here, without their names. They open again as soon as it is back.</p> : null}
+      {server.serving && !server.answered ? <StatusLine className="mb-2 text-xs">{server.name} doesn’t answer, so these are the links somebody has opened here, without their names. They open again as soon as it is back.</StatusLine> : null}
       {links.length ? <Links server={server} links={links} period={period} /> : <p className="panel px-4 py-3 text-sm text-fg-subtle">Nothing has been given to this server yet.</p>}
     </section>
   )

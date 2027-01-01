@@ -14,7 +14,10 @@ import { confirm } from '@/components/ui/Confirm'
 import { Label } from '@/components/ui/Field'
 import { DefinitionList, Panel } from '@/components/ui/Panel'
 import { Meter } from '@/components/ui/Stat'
-import { Spinner } from '@/components/ui/Spinner'
+import { Notice } from '@/components/ui/Notice'
+import { StatusIcon } from '@/components/ui/StatusIcon'
+import { cn } from '@/util/cn'
+import { Loading } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { useCredentials } from '@/features/vaults/hooks'
 import type { VaultDetail } from '@/features/vaults/model'
@@ -92,9 +95,7 @@ const RemoteStoragePanel = ({ vault }: { vault: VaultDetail }) => {
       }
       actions={status.data ? <OperationBadge status={status.data} /> : null}>
       {status.isPending || (s3 && list.isPending && !buckets.length) ?
-        <div className="flex justify-center py-6">
-          <Spinner className="size-5" label="Loading" />
-        </div>
+        <Loading rows={3} />
       : status.error && !buckets.length ?
         <p className="text-sm text-fg-subtle">The server can’t say where this vault is kept right now.</p>
       : <div className="space-y-4">
@@ -289,7 +290,9 @@ const Progress = ({ vault, status, op }: { vault: VaultDetail; status: VaultRemo
     <div className="space-y-4" data-testid="remote-progress">
       <div className="space-y-2">
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-          <span className="text-fg">{failed ?
+          <span className={cn('inline-flex items-center gap-1.5', failed ? 'text-danger' : 'text-fg')}>
+            {failed ? <StatusIcon tone="danger" /> : null}
+            {failed ?
               removal ? 'Removing the bucket stopped' : 'Stopped before the switch'
             : phaseLabel(p?.phase ?? state)}</span>
           <span className="tabular text-fg-subtle">{ratio === null ? DASH : `${Math.round(ratio * 100)} %`}</span>
@@ -334,9 +337,9 @@ const Progress = ({ vault, status, op }: { vault: VaultDetail; status: VaultRemo
         ]}
       />
       {error_ ?
-        <div role="alert" className="rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
+        <Notice tone="danger" role="alert">
           {error_}
-        </div>
+        </Notice>
       : null}
       <p className="text-xs text-fg-subtle">
         {failed ?

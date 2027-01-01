@@ -20,10 +20,10 @@ export const MobileNavSheet = ({ open, onOpenChange }: { open: boolean; onOpenCh
   return (
     <RD.Root open={open} onOpenChange={onOpenChange}>
       <RD.Portal>
-        <RD.Overlay className="fixed inset-0 z-[60] animate-fade-in bg-black/60" />
+        <RD.Overlay className="fixed inset-0 z-[60] animate-fade-in bg-black/60 data-[state=closed]:animate-fade-out data-[state=closed]:pointer-events-none" />
         <RD.Content
           aria-describedby={undefined}
-          className="glass-strong fixed inset-y-0 left-0 z-[61] flex w-72 max-w-[85vw] animate-pop-in flex-col rounded-r-panel focus:outline-none">
+          className="glass-strong !bg-surface-solid fixed inset-y-0 left-0 z-[61] flex w-72 max-w-[85vw] animate-slide-in flex-col rounded-r-panel [--from:-4rem] focus:outline-none data-[state=closed]:animate-slide-out data-[state=closed]:pointer-events-none">
           <RD.Title className="sr-only">Navigation</RD.Title>
           <div className="flex h-14 items-center px-4">
             <Brand collapsed={false} />

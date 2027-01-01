@@ -9,7 +9,7 @@ import type { MenuAction, MenuEntry } from '@/components/ui/Menu'
 
 const itemClass =
   'flex cursor-default select-none items-center gap-2.5 rounded-md px-2.5 py-1.5 text-sm text-fg-muted outline-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40 data-[highlighted]:bg-surface-3 data-[highlighted]:text-fg [&_svg]:size-4 [&_svg]:text-fg-subtle data-[highlighted]:[&_svg]:text-accent-text'
-export const contentClass = 'glass-strong z-[65] min-w-48 animate-pop-in rounded-card p-1.5'
+export const contentClass = 'glass-strong z-[65] min-w-48 origin-(--radix-dropdown-menu-content-transform-origin) animate-grow-in rounded-card p-1.5'
 
 // Choices that stand next to each other are one radio group.
 const grouped = (entries: MenuEntry[]) => {

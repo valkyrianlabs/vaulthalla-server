@@ -23,7 +23,7 @@ export default function PopoverImpl({
     <RP.Root open={open} onOpenChange={onOpenChange}>
       <RP.Trigger asChild>{trigger}</RP.Trigger>
       <RP.Portal>
-        <RP.Content align={align} sideOffset={8} collisionPadding={8} className={cn('glass-strong z-[65] animate-pop-in rounded-panel', className)}>
+        <RP.Content align={align} sideOffset={8} collisionPadding={8} className={cn('glass-strong z-[65] origin-(--radix-popover-content-transform-origin) animate-grow-in rounded-panel', className)}>
           {children}
         </RP.Content>
       </RP.Portal>

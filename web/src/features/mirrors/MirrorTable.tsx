@@ -3,6 +3,8 @@
 import React from 'react'
 import { DataTable, type Column } from '@/components/ui/DataTable'
 import { IconButton } from '@/components/ui/IconButton'
+import { StatusIcon } from '@/components/ui/StatusIcon'
+import { cn } from '@/util/cn'
 import { BanIcon } from '@/components/ui/icons'
 import type { LinkedPeer } from '@/features/peers/model'
 import { MIRROR_COPY as C } from '@/features/mirrors/copy'
@@ -96,7 +98,8 @@ export const MirrorTable = ({
       cell: r => {
         const n = held.get(r.vault_id) ?? 0
         return (
-          <span className={n ? 'font-medium whitespace-nowrap text-warn tabular' : 'text-fg-faint'} data-testid="mirror-held-count">
+          <span className={cn('inline-flex items-center gap-1.5 whitespace-nowrap', n ? 'font-medium text-warn tabular' : 'text-fg-faint')} data-testid="mirror-held-count">
+            {n ? <StatusIcon tone="warn" /> : null}
             {n ? C.heldCount(n) : C.heldNone}
           </span>
         )

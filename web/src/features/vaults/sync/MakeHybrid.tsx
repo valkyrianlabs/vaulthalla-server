@@ -9,6 +9,7 @@ import { Dialog, DialogContent } from '@/components/ui/Dialog'
 import { Select } from '@/components/ui/Field'
 import { Panel } from '@/components/ui/Panel'
 import { InlineError } from '@/components/ui/State'
+import { Notice, StatusLine } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { STORE_NAME, type Store } from '@/models/storedWhere'
 import type { HybridReview } from '@/models/localSpace'
@@ -83,14 +84,14 @@ const Convert = ({ vault, onClose }: { vault: { id: number; name: string }; onCl
               <Choices entries={data.entries} storeOf={storeOf} choose={(path, store) => setChosen(now => ({ ...now, [path]: store }))} currency={data.currency} />
             : null}
             {archives ?
-              <div className="rounded-card border-warn/40 bg-warn-soft space-y-1.5 border p-3.5" data-testid="archived">
+              <Notice className="[&_p+p]:mt-1.5" data-testid="archived">
                 <p className="text-fg text-sm font-medium">Some of these files are archived in the bucket</p>
                 <p className="text-fg-muted text-sm">Opening one takes a restore first, which lasts hours and is billed.</p>
                 {data.archived_conditions.map(c => <p key={c} className="text-fg-subtle text-xs">{c}</p>)}
-              </div>
+              </Notice>
             : null}
             <Ends review={data} />
-            {changed ? <p className="text-warn text-sm">The vault has changed meanwhile. Look at it again.</p> : <InlineError error={convert.error} />}
+            {changed ? <StatusLine className="text-sm">The vault has changed meanwhile. Look at it again.</StatusLine> : <InlineError error={convert.error} />}
           </div>}
       </DialogContent>
     </Dialog>

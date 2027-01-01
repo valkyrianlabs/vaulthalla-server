@@ -108,6 +108,8 @@ const ActiveMarker = () => {
     if (marker.style.transform !== transform) {
       marker.style.transitionProperty = shownAt.current !== null && shownAt.current !== href ? 'transform' : 'none'
       marker.style.transform = transform
+      // A short window shows only part of the list: the current page is in the part that shows.
+      link.scrollIntoView({ block: 'nearest' })
     }
     shownAt.current = href
   })
@@ -162,7 +164,7 @@ const Rail = () => {
       <div className={cn('flex h-14 items-center px-3', collapsed && 'justify-center px-0')}>
         <Brand collapsed={collapsed} />
       </div>
-      <div className={cn('min-h-0 flex-1 px-3 py-3 scrollbar-thin', collapsed ? 'overflow-visible' : 'overflow-y-auto')}>
+      <div className={cn('min-h-0 flex-1 px-3 py-3 scrollbar-thin', collapsed ? 'overflow-visible' : 'scroll-edges-y scroll-py-10 overflow-y-auto')}>
         <NavSections sections={sections} collapsed={collapsed} />
       </div>
       <div className={cn('flex items-center justify-between border-t border-line px-3 py-2.5', collapsed && 'flex-col gap-2 px-0')}>

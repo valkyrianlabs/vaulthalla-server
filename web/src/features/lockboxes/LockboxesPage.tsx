@@ -14,8 +14,7 @@ import { DataTable, type Column } from '@/components/ui/DataTable'
 import { DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
 import { confirm } from '@/components/ui/Confirm'
 import { notify } from '@/components/ui/Toast'
-import { EmptyState, ErrorState, QueryState } from '@/components/ui/State'
-import { Spinner } from '@/components/ui/Spinner'
+import { EmptyState, ErrorState, QueryState, Loading } from '@/components/ui/State'
 import { BanIcon, EllipsisIcon, LockIcon, PaperPlaneIcon, PlusIcon, TrashIcon } from '@/components/ui/icons'
 import { LOCKBOX_CAPABILITY, useLockboxAccess } from '@/features/lockboxes/access'
 import { draftFromTemplate, type Draft } from '@/features/lockboxes/draft'
@@ -67,9 +66,7 @@ export const LockboxesPage = () => {
   if (!allowed) return <ErrorState error={new WsError('denied', 'Lockbox needs a role that allows it')} />
   if (hello.isPending)
     return (
-      <div className="flex justify-center py-14">
-        <Spinner className="size-6" label="Loading" />
-      </div>
+      <Loading />
     )
   if (!hello.data?.capabilities.includes(LOCKBOX_CAPABILITY))
     return (
@@ -196,7 +193,7 @@ const Lockboxes = () => {
       sortValue: row => row.expires_at,
       cell: row =>
         row.state === 'open' ?
-          <span className="text-fg-muted tabular" title={formatDateTime(row.expires_at)}>
+          <span className="whitespace-nowrap text-fg-muted tabular" title={formatDateTime(row.expires_at)}>
             {formatRelative(row.expires_at)}
           </span>
         : row.state === 'sealed' && row.sealed_until ?

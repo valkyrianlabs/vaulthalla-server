@@ -1,0 +1,4 @@
+- Make every file action, row action and filter in the web console reachable on a phone.
+- Give every warning and error message in the web console an icon.
+- Add motion to the web console that shows where dialogs, menus, lists and changed values come from and go to.
+- Keep page layouts in place while data loads, and replace broken thumbnails with file icons.

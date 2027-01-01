@@ -53,7 +53,8 @@ export const PageHeader = ({
   className?: string
 }) => (
   <div className={cn('mb-6 flex flex-wrap items-end justify-between gap-4', className)}>
-    <div className="min-w-0">
+    {/* Takes the free width, so a long description wraps beside the actions instead of pushing them below. */}
+    <div className="min-w-0 flex-1 basis-72">
       {eyebrow ? <div className="mb-1.5 text-xs font-medium tracking-wide text-accent-text/80 uppercase">{eyebrow}</div> : null}
       <h1 className="truncate text-2xl font-semibold tracking-tight text-fg">{title}</h1>
       {description ? <p className="mt-1 max-w-3xl text-sm text-fg-subtle">{description}</p> : null}

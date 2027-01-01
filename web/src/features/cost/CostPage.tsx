@@ -90,7 +90,7 @@ export const CostPage = () => {
         </StatGrid>
       : <StatGrid className="mb-6 xl:grid-cols-6">
           <StatTile label="Active budgets" value={s ? formatInt(s.active_policies, '') || null : undefined} />
-          <StatTile label="Blocked syncs (24 h)" value={s ? formatInt(s.blocked_syncs_24h, '') || null : undefined} />
+          <StatTile label="Blocked syncs" hint="Last 24 hours" value={s ? formatInt(s.blocked_syncs_24h, '') || null : undefined} />
           <StatTile label="Open alerts" value={s ? formatInt(s.unacknowledged_notifications, '') || null : undefined} />
           <StatTile label="Pending overrides" value={s ? formatInt(s.pending_overrides, '') || null : undefined} />
           <StatTile

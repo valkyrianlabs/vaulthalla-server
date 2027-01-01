@@ -10,9 +10,9 @@ import { Button } from '@/components/ui/Button'
 import { confirm } from '@/components/ui/Confirm'
 import { Field, Input, Select } from '@/components/ui/Field'
 import { DefinitionList, Panel } from '@/components/ui/Panel'
-import { InlineError } from '@/components/ui/State'
-import { Spinner } from '@/components/ui/Spinner'
+import { InlineError, Loading } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
+import { Notice } from '@/components/ui/Notice'
 import { ArrowsRotateIcon } from '@/components/ui/icons'
 import { eventStateTone, useEventStatus, useUpstreamPerms } from '@/features/credentials/upstream/hooks'
 import type { VaultDetail } from '@/features/vaults/model'
@@ -42,9 +42,7 @@ const EventSyncPanel = ({ vault }: { vault: VaultDetail }) => {
       description="Changes made directly in the bucket sync within seconds, without listing it. A scheduled full sync still runs as the safety net."
       actions={status.data ? <StateBadge state={status.data.state} /> : null}>
       {status.isPending ?
-        <div className="flex justify-center py-6">
-          <Spinner className="size-5" label="Loading" />
-        </div>
+        <Loading rows={3} />
       : status.error ?
         <p className="text-fg-subtle text-sm">
           {isWsError(status.error, 'denied') ?
@@ -164,9 +162,7 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
             ]}
           />
           {status.last_error || ch?.last_error ?
-            <div
-              role="alert"
-              className="rounded-control border-danger-line bg-danger-soft text-danger border px-3 py-2 text-sm">
+            <Notice tone="danger" role="alert">
               {status.last_error ?
                 <p>{status.last_error}</p>
               : null}
@@ -177,7 +173,7 @@ const EventBody = ({ vault, status }: { vault: VaultDetail; status: EventStatus 
                   {ch.last_error_at ? ` · ${formatRelative(ch.last_error_at)}` : ''}
                 </p>
               : null}
-            </div>
+            </Notice>
           : null}
         </>
       : <p className="text-fg-subtle text-sm">Off. The vault syncs on its schedule only.</p>}

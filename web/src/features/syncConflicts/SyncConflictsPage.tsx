@@ -214,7 +214,7 @@ export const SyncConflictsPage = () => {
         </span>
       ),
     },
-    { key: 'actions', header: <span className="sr-only">Resolve</span>, headerClassName: 'text-right', cell: row => actionButtons(row) },
+    { key: 'actions', header: <span className="sr-only">Resolve</span>, headerClassName: 'text-right', hideBelow: 'sm', cell: row => actionButtons(row) },
   ]
 
   const toolbar = (
@@ -249,7 +249,7 @@ export const SyncConflictsPage = () => {
     <>
       <PageHeader
         eyebrow="System"
-        title="Sync Conflicts"
+        title="Sync conflicts"
         description="Files that changed both in the vault and in its S3 bucket since they were last in sync, in vaults where the conflict policy is Ask. Each one waits for a decision; everything else keeps syncing."
       />
 

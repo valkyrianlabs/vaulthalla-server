@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useWindowVirtualizer } from '@tanstack/react-virtual'
 import { cn } from '@/util/cn'
 import { queryClient } from '@/lib/query'
-import { formatBytes, formatDateTime, formatRelative } from '@/lib/format'
+import { formatBytes, formatDateTime, formatRelative, formatInt } from '@/lib/format'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
 import { Input } from '@/components/ui/Field'
@@ -14,6 +14,7 @@ import { ContextMenu, DropdownMenu, type MenuEntry } from '@/components/ui/Menu'
 import { EmptyState, ErrorState } from '@/components/ui/State'
 import { Spinner } from '@/components/ui/Spinner'
 import { confirm } from '@/components/ui/Confirm'
+import { Changing } from '@/components/ui/Changing'
 import { notify } from '@/components/ui/Toast'
 import {
   ArrowsRotateIcon,
@@ -95,7 +96,7 @@ export const listingKey = (source: FsSource, path: string) => ['fs', source.key,
 
 const ROW_HEIGHT = 52
 
-const countLabel = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`
+const countLabel = (n: number, noun: string) => `${formatInt(n)} ${noun}${n === 1 ? '' : 's'}`
 
 export function FileBrowser({ source, path, onNavigate, leading, status, onShare, onPack, onRecoveryHistory, onTrash, serverActions, ServerMark, FolderNote, className }: FileBrowserProps) {
   const current = normalizePath(path)
@@ -516,7 +517,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
             : null}
           </nav>
           {status}
-          <div className="flex items-center gap-1.5">
+          <div className="ml-auto flex items-center gap-1.5">
             <div className="relative hidden sm:block">
               <MagnifyingGlassIcon
                 className="text-fg-faint pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2"
@@ -596,16 +597,20 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
         </div>
         {/* selection bar */}
         {selectedEntries.length > 0 ?
-          <div className="animate-fade-in rounded-card border-accent-line bg-bg-raised absolute inset-0 z-20 flex border shadow-[var(--shadow-pop)] flex-wrap items-center gap-2 overflow-hidden px-3 text-sm">
-            <span className="text-fg tabular mr-1 font-medium">{selectedEntries.length} selected</span>
+          <div className="animate-pop-in rounded-card border-accent-line bg-bg-raised absolute inset-x-0 top-0 z-20 flex min-h-full flex-wrap items-center gap-1 border px-3 text-sm shadow-[var(--shadow-pop)] max-md:py-1.5 md:gap-2">
+            <span className="text-fg tabular mr-1 font-medium whitespace-nowrap">
+              <Changing>{formatInt(selectedEntries.length)}</Changing> selected
+            </span>
+            {/* On a phone: how many and the way out on the first line, what to do with them on the second. */}
+            <div className="flex flex-wrap items-center gap-1 max-md:order-last max-md:w-full max-md:justify-between md:gap-2">
             {source.caps.download ?
               <Button size="sm" variant="ghost" onClick={() => selectedEntries.forEach(download)}>
-                <DownloadIcon aria-hidden /> Download
+                <DownloadIcon aria-hidden /> <span className="max-md:sr-only">Download</span>
               </Button>
             : null}
             {source.caps.share && onPack ?
               <Button size="sm" variant="ghost" onClick={() => onPack.start(selectedEntries)}>
-                <GiftIcon aria-hidden /> {onPack.label}
+                <GiftIcon aria-hidden /> <span className="max-md:sr-only">{onPack.label}</span>
               </Button>
             : null}
             {serverMenu.length ?
@@ -614,7 +619,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                 entries={serverMenu}
                 trigger={
                   <Button size="sm" variant="ghost">
-                    <HardDriveIcon aria-hidden /> {selectedEntries[0].store ? 'Store' : 'On server'}
+                    <HardDriveIcon aria-hidden /> <span className="max-md:sr-only">{selectedEntries[0].store ? 'Store' : 'On server'}</span>
                   </Button>
                 }
               />
@@ -626,33 +631,30 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                     size="sm"
                     variant="ghost"
                     onClick={() => setNaming({ mode: 'rename', entry: selectedEntries[0] })}>
-                    <PenIcon aria-hidden /> Rename
+                    <PenIcon aria-hidden /> <span className="max-md:sr-only">Rename</span>
                   </Button>
                 : null}
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => setDestination({ mode: 'move', entries: selectedEntries })}>
-                  <ArrowsUpDownLeftRightIcon aria-hidden /> Move
+                  <ArrowsUpDownLeftRightIcon aria-hidden /> <span className="max-md:sr-only">Move</span>
                 </Button>
                 <Button
                   size="sm"
                   variant="ghost"
                   onClick={() => setDestination({ mode: 'copy', entries: selectedEntries })}>
-                  <CopyIcon aria-hidden /> Copy
+                  <CopyIcon aria-hidden /> <span className="max-md:sr-only">Copy</span>
                 </Button>
                 <Button size="sm" variant="danger" onClick={() => void remove(selectedEntries)}>
-                  <TrashIcon aria-hidden /> Delete
+                  <TrashIcon aria-hidden /> <span className="max-md:sr-only">Delete</span>
                 </Button>
               </>
             : null}
-            <IconButton
-              label="Clear selection"
-              icon={XmarkIcon}
-              size="icon-sm"
-              className="ml-auto"
-              onClick={() => setSelected(new Set())}
-            />
+            </div>
+            <div className="ml-auto">
+              <IconButton label="Clear selection" icon={XmarkIcon} size="icon-sm" onClick={() => setSelected(new Set())} />
+            </div>
           </div>
         : null}
       </div>
@@ -688,7 +690,8 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
                 className={cn(
                   'hover:text-fg flex items-center gap-1 text-left font-medium capitalize',
                   key !== 'name' && 'max-md:hidden',
-                  key === 'size' && 'justify-end',
+                  key === 'size' && 'flex-row-reverse',
+                  key === 'modified' && 'pl-3',
                 )}>
                 {key}
                 <span aria-hidden className={cn('text-[9px]', sort.key !== key && 'opacity-0')}>
@@ -714,7 +717,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               'relative min-h-64 outline-none focus-visible:shadow-[inset_0_0_0_1px_var(--accent-line)]',
               stale && 'pointer-events-none opacity-60 transition-opacity',
             )}
-            style={{ height: entries.length ? virtualizer.getTotalSize() : undefined }}>
+            style={{ height: entries.length ? virtualizer.getTotalSize() + (view === 'grid' ? 12 : 0) : undefined }}>
             {listing.isPending ?
               <div className="space-y-2 p-4">
                 {Array.from({ length: 6 }, (_, i) => (
@@ -725,7 +728,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               <ErrorState error={listing.error} onRetry={() => void listing.refetch()} />
             : !entries.length ?
               filter ?
-                <EmptyState title={`Nothing matches “${filter}”`} />
+                <EmptyState icon={MagnifyingGlassIcon} title={`Nothing matches “${filter}”`} action={<Button onClick={() => setFilter('')}>Clear the filter</Button>} />
               : <EmptyState
                   icon={FolderOpenIcon}
                   title={source.caps.list ? 'This folder is empty' : 'Nothing to show'}
@@ -803,7 +806,7 @@ export function FileBrowser({ source, path, onNavigate, leading, status, onShare
               {countLabel(entries.filter(e => e.kind === 'dir').length, 'folder')} ·{' '}
               {countLabel(entries.filter(e => e.kind === 'file').length, 'file')}
             </span>
-            <span>{formatBytes(entries.reduce((sum, e) => sum + (e.kind === 'file' ? (e.size ?? 0) : 0), 0))}</span>
+            <Changing>{formatBytes(entries.reduce((sum, e) => sum + (e.kind === 'file' ? (e.size ?? 0) : 0), 0))}</Changing>
           </div>
         : null}
       </div>
@@ -896,19 +899,23 @@ interface ItemProps {
   menu: React.ReactNode
 }
 
-const Thumb = ({ entry, thumb, large }: { entry: Entry; thumb: string | null; large?: boolean }) =>
-  thumb ?
+const Thumb = ({ entry, thumb, large }: { entry: Entry; thumb: string | null; large?: boolean }) => {
+  // A picture that can't be fetched falls back to the file's own icon, not to the browser's broken-picture box.
+  const [failed, setFailed] = useState<string | null>(null)
+  return thumb && failed !== thumb ?
     // eslint-disable-next-line @next/next/no-img-element -- authenticated thumbnail route
     <img
       src={thumb}
       alt=""
       loading="lazy"
       decoding="async"
+      onError={() => setFailed(thumb)}
       className={cn('shrink-0 rounded object-cover', large ? 'h-28 w-full' : 'size-8')}
     />
   : <span className={cn('bg-surface-2 grid shrink-0 place-items-center rounded', large ? 'h-28 w-full' : 'size-8')}>
       <FileIcon entry={entry} className={large ? 'size-9' : undefined} />
     </span>
+}
 
 const Row = React.memo(function Row({
   id,
@@ -933,7 +940,7 @@ const Row = React.memo(function Row({
       onDoubleClick={onOpen}
       onContextMenu={onContext}
       className={cn(
-        'group border-line/50 hover:bg-surface-2 absolute inset-x-0 grid cursor-default select-none grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 text-sm transition-colors max-md:grid-cols-[2rem_minmax(0,1fr)_2.5rem]',
+        'group border-line/50 hover:bg-surface-2 absolute inset-x-0 grid cursor-default select-none grid-cols-[2rem_minmax(0,1fr)_6rem_10rem_2.5rem] items-center gap-3 border-b px-3 text-sm transition-[background-color,box-shadow,transform] max-md:grid-cols-[2rem_minmax(0,1fr)_2.5rem]',
         selected && 'bg-accent-soft hover:bg-accent-soft',
         focused && 'shadow-[inset_2px_0_0_var(--accent)]',
       )}
@@ -982,7 +989,7 @@ const Row = React.memo(function Row({
         : formatBytes(entry.size)}
       </span>
       <span
-        className="text-fg-subtle truncate max-md:hidden"
+        className="text-fg-subtle truncate pl-3 max-md:hidden"
         title={entry.modified ? formatDateTime(entry.modified) : undefined}>
         {entry.modified ? formatRelative(entry.modified) : '—'}
       </span>

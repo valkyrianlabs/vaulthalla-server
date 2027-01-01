@@ -90,7 +90,7 @@
   to `surface-3`; status `ok|info|warn|danger|unknown`; `series-1/2/3` for charts, never status; utilities `glass`,
   `glass-strong`, `panel`, `tabular`, `skeleton`, `wordmark`). Primitives in `src/components/ui/*` (Button, IconButton, Field/Input/Select/Textarea,
   Choice (native Checkbox/Switch), Dialog/Sheet, `confirm()`, Menu (Dropdown + pointer-anchored context menu, Radix
-  lazy-loaded on first interaction), Popover (lazy), CSS-only Tooltip, Tabs/LinkTabs/Segmented, Badge, StatusIcon, StatusChip, Panel/
+  lazy-loaded on first interaction), Popover (lazy), CSS-only Tooltip, Tabs/LinkTabs/Segmented, Badge, StatusIcon, StatusChip, Notice/StatusLine, Panel/
   PageHeader, Empty/Error/QueryState, Stat tiles/Meter/SegmentBar, Sparkline, DataTable, `notify`, `icons.ts`).
   `bin/check-colors.mjs` fails on raw palette/arbitrary colors outside `components/ui`. `/dev/ui` (development
   builds only) renders every primitive. The name beside the logo is `wordmark` (Helvetica Neue); no serif type anywhere.
@@ -98,13 +98,24 @@
   warning, crossed circle for error) before the word for every status tone; `dot` only shows for accent and neutral, `icon`
   replaces the tone's own. `StatusChip` is the one-word health state (Healthy, Idle, Warning, Critical, Unknown;
   `healthState.ts` reads the backend's word, unknown when it doesn't know it). `Sparkline` (`sparklineShape.ts` has the
-  geometry) leaves gaps open, draws itself once and only takes series colours. `StatusChip` and `Sparkline` are not used by a page yet;
-  the recovery cost panel still has the older `Sparkline` in `Stat.tsx`, which bridges gaps.
+  geometry) leaves gaps open, draws itself once and only takes series colours. `StatusChip` isn't used by a page yet.
+  A message box is `Notice`, a single line of that kind `StatusLine` (both `components/ui/Notice.tsx`): never a tinted box or
+  tinted text without its icon. A count in the top bar is `CountMark` (icon and figure beside the glyph, not over it).
 - **Motion:** durations `duration-instant|quick|base|slow|long` (80, 140, 220, 320, 620 ms) and `ease-enter|exit|snap`, from the
   custom properties in `globals.css`; a bare `transition-*` is quick and enters. Reduced motion stops every loop and all travel there and
   leaves 80 ms fades; a new looping animation needs its `--animate-*: none` in that block. `tests/e2e/shell-motion.spec.ts`.
+  What opens grows out of the control that called it (`animate-grow-in`), and a dialog goes back there (`shrink-out`; it reads the
+  focused element while it mounts). Menus and popovers use Radix's origin and close at once: while one fades out, Radix takes the
+  next press on its trigger as a press outside. Sheets slide from their edge (`animate-slide-in|out`,
+  `--from`). An exit only plays where the root stays mounted: `<Dialog open={x}>`, not `{x ? <Dialog open/> : null}`.
+  `DataTable` rows glide to a new place and fade in (`rowMotion.ts`, up to 80 rows). `Changing` rolls a figure in when it changed,
+  never when a poll brings the same one. `SaveButton` (`dirty`, `loading`) says "Saved" once a save leaves nothing unsaved.
+- **Strips and edges, without listeners:** `slide-strip` + `slide-chosen` move one mark by CSS anchors (tabs, `Segmented`; without
+  anchors each item has its own), `scroll-edges-x|y` fade the edge with more behind it by a scroll timeline. `DataTable` pins its
+  row actions at the right edge. `QueryState` holds the layout with `Loading` rows (framed outside a panel), not a spinner.
+  `tests/e2e/console-polish.spec.ts`.
 - **Shell:** `src/components/shell/*` — permission-filtered rail (collapsible; one `nav-marker` slides to the current entry), top bar (⌘K command palette, health
-  dot from `stats.dashboard.severity` for `admin.stats.view`, Sync Conflicts button, transfers, cost-alerts bell, user
+  dot from `stats.dashboard.severity` for `admin.stats.view`, Sync conflicts button, transfers, cost-alerts bell, user
   menu), session gate (reconnecting state, never
   an endless spinner), initial-password warning (`data-testid="initial-password-warning"`).
 - **Setup guide** (`/setup`, own route group `(setup)`: session gate and Step-up dialog, no sidebar; `features/setup`):
@@ -269,7 +280,7 @@ vaults where the account holds `vault.sync.action.resolve_conflicts` (core filte
 Overwrite, reported per row as `can_overwrite`).
 - **One poller:** `summary.ts` `useSyncConflictSummary()` reads `sync.conflicts.summary` every 60 s (paused in hidden
   tabs; stops on denied/"Unknown command"). The top-bar `SyncConflictsButton` (count badge capped "9+",
-  `data-testid="sync-conflicts-button"`) and the System → "Sync Conflicts" nav item (`NavItem.shownWhen:
+  `data-testid="sync-conflicts-button"`) and the System → "Sync conflicts" nav item (`NavItem.shownWhen:
   'syncConflicts'`, filtered in `useVisibleNav`, so rail, mobile nav and ⌘K agree) both hide while the total is 0 or
   the query fails.
 - **Page:** `sync.conflicts.list {vault_id?}` in a DataTable with checkboxes + select-all (rows without Overwrite

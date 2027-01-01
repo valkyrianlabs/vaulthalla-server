@@ -16,6 +16,7 @@ import { Field, Input } from '@/components/ui/Field'
 import { DefinitionList, PageHeader, Panel } from '@/components/ui/Panel'
 import { QueryState } from '@/components/ui/State'
 import { errorMessage } from '@/lib/ws/errors'
+import { Notice as MessageBox } from '@/components/ui/Notice'
 import { notify } from '@/components/ui/Toast'
 import { Avatar } from '@/components/shell/UserMenu'
 import type { UserRecord } from '@/features/access/types'
@@ -158,9 +159,9 @@ const PasswordPanel = ({ user }: { user: UserRecord }) => {
           </Field>
         </div>
         {failure ? (
-          <p role="alert" className="rounded-control border border-danger-line bg-danger-soft px-3 py-2 text-sm text-danger">
+          <MessageBox tone="danger" role="alert">
             Password change failed: {failure}
-          </p>
+          </MessageBox>
         ) : null}
         <div className="flex justify-end">
           <Button type="submit" variant="secondary" loading={change.isPending}>
