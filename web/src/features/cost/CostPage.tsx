@@ -6,7 +6,7 @@ import dynamic from 'next/dynamic'
 import { useSearchParams } from 'next/navigation'
 import { PageHeader } from '@/components/ui/Panel'
 import { Button } from '@/components/ui/Button'
-import { EmptyState, QueryState, Skeleton } from '@/components/ui/State'
+import { EmptyState, Loading, QueryState, Skeleton } from '@/components/ui/State'
 import { StatGrid, StatTile } from '@/components/ui/Stat'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/PanelTabs'
 import { ArrowsRotateIcon } from '@/components/ui/icons'
@@ -22,6 +22,8 @@ import {
   useBudgetStats,
   useBudgetStatus,
   useIsSuperAdmin,
+  useNotifications,
+  useOverrides,
   useVaultLookup,
 } from '@/features/cost/queries'
 
@@ -43,8 +45,12 @@ export const CostPage = () => {
 
   const stats = useBudgetStats(allowed)
   const status = useBudgetStatus(allowed)
+  // The overview's own reads, asked here too: its sections take their places together.
+  const alerts = useNotifications(allowed && tab === 'overview')
+  const overrides = useOverrides(allowed && tab === 'overview')
   const ledger = useBudgetLedger(allowed && tab === 'ledger')
   const lookup = useVaultLookup(allowed)
+  const settled = !status.isPending && !alerts.isPending && !overrides.isPending && !lookup.pending
   const fetching = useIsFetching({
     predicate: q => String(q.queryKey[0]).startsWith('pricing.') || q.queryKey[0] === 'stats.pricing.budget',
   })
@@ -85,7 +91,7 @@ export const CostPage = () => {
       {stats.isPending ?
         <StatGrid className="mb-6 xl:grid-cols-6">
           {Array.from({ length: 6 }, (_, i) => (
-            <Skeleton key={i} className="rounded-card h-[74px]" />
+            <Skeleton key={i} className="rounded-card h-[93px]" />
           ))}
         </StatGrid>
       : <StatGrid className="mb-6 xl:grid-cols-6">
@@ -121,7 +127,9 @@ export const CostPage = () => {
           <TabsTrigger value="ledger">Ledger</TabsTrigger>
         </TabsList>
 
+        {/* One after the other they pushed each other down. */}
         <TabsContent value="overview" className="space-y-8">
+          {settled ? <>
           <Section
             id="spend"
             title="Budget windows"
@@ -133,6 +141,7 @@ export const CostPage = () => {
           <AlertsSection enabled={allowed} vaultName={lookup.name} />
           <OverridesSection enabled={allowed} vaultName={lookup.name} />
           <ProviderVersioningCard vaults={lookup.s3} pending={lookup.pending} />
+          </> : <Loading rows={8} />}
         </TabsContent>
 
         <TabsContent value="budgets">

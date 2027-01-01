@@ -29,8 +29,8 @@ export const GROUPS: SettingsGroup[] = [
   {
     id: 'storage',
     label: 'Storage',
-    description: 'Defaults for new vaults, the cache, thumbnails, the trash and sync history.',
-    sections: ['vaults', 'caching', 'trash', 'sync'],
+    description: 'Defaults for new vaults, the cache, thumbnails, previews, the trash and sync history.',
+    sections: ['vaults', 'caching', 'preview', 'trash', 'sync'],
   },
   {
     id: 'connections',

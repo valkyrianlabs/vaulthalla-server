@@ -7,6 +7,7 @@ import { formatDateTime } from '@/lib/format'
 import { ceremonyMessage } from '@/lib/webauthn'
 import { cn } from '@/util/cn'
 import { Dialog, DialogContent } from '@/components/ui/Dialog'
+import { CopyButton } from '@/components/ui/Copy'
 import { Button } from '@/components/ui/Button'
 import { Field, Input, Label, Select, Textarea } from '@/components/ui/Field'
 import { Checkbox, SwitchRow } from '@/components/ui/Choice'
@@ -48,7 +49,7 @@ import {
   type WrapMethod,
 } from '@/features/lockboxes/wrap'
 import { evaluatePrf, prfSupport } from '@/features/lockboxes/prf'
-import { CopyButton, SecretInput } from '@/features/lockboxes/parts'
+import { SecretInput } from '@/features/lockboxes/parts'
 import type { FieldKind } from '@/features/lockbox/template'
 
 type Step = 'compose' | 'protect' | 'done'
@@ -572,7 +573,7 @@ const ProtectStep = ({
             </p>
             {generated && passphrase ?
               <div className="flex justify-end">
-                <CopyButton text={passphrase} label="passphrase" variant="ghost">
+                <CopyButton text={passphrase} variant="ghost">
                   Copy passphrase
                 </CopyButton>
               </div>
@@ -686,9 +687,7 @@ const Done = ({ created, onClose }: { created: Created; onClose: () => void }) =
             title={created.link}>
             {created.link}
           </code>
-          <CopyButton text={created.link} label="link" variant="primary">
-            Copy
-          </CopyButton>
+          <CopyButton text={created.link} variant="primary" />
         </div>
         <p className="text-fg-subtle mt-2 text-xs">
           This is the only time the link is shown. It works once, until {formatDateTime(created.expiresAt)}. If you lose
@@ -698,7 +697,7 @@ const Done = ({ created, onClose }: { created: Created; onClose: () => void }) =
       <div className="space-y-1.5">
         <div className="flex items-end justify-between gap-2">
           <Label htmlFor={`${id}-message`}>A message you can send with it</Label>
-          <CopyButton text={created.message} label="message" variant="ghost">
+          <CopyButton text={created.message} variant="ghost">
             Copy message
           </CopyButton>
         </div>

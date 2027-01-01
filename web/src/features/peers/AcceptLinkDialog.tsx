@@ -25,7 +25,8 @@ import {
   type PeerWindow,
   type PendingLink,
 } from '@/features/peers/model'
-import { CopyButton, PeerError } from '@/features/peers/parts'
+import { CopyIconButton } from '@/components/ui/Copy'
+import { PeerError } from '@/features/peers/parts'
 import { ProxyWhileLinking, chosenOf, useOwnAddresses, type Choice } from '@/features/peers/proxyMirror'
 
 // Accept a link (design/peers/link.md, "Pairing", B's side): opening the dialog opens a 10-minute window
@@ -312,7 +313,7 @@ const ThisServer = ({ opened }: { opened: PeerWindow }) => {
           <code className="min-w-0 flex-1 font-mono text-xs break-all text-fg-muted" data-testid="peer-accept-key">
             {groupHex(opened.spki_sha256)}
           </code>
-          <CopyButton text={opened.spki_sha256} label="Copy this server’s key" className="-mt-1" />
+          <CopyIconButton text={opened.spki_sha256} label="Copy this server’s key" className="size-7 -mt-1" />
         </div>
       </div>
       <div>
@@ -328,7 +329,7 @@ const ThisServer = ({ opened }: { opened: PeerWindow }) => {
                 </li>
               ))}
             </ul>
-            <CopyButton text={candidates.map(hostPort).join('\n')} label="Copy addresses" className="-mt-1" />
+            <CopyIconButton text={candidates.map(hostPort).join('\n')} label="Copy addresses" className="size-7 -mt-1" />
           </div>
         ) : (
           <p className="text-xs text-fg-subtle">{PEERS_COPY.noAddresses}</p>

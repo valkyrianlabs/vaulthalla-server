@@ -15,7 +15,8 @@ import { Skeleton } from '@/components/ui/State'
 import { notify } from '@/components/ui/Toast'
 import { TriangleExclamationIcon, VaultIcon } from '@/components/ui/icons'
 import { useUserNames } from '@/features/vaults/hooks'
-import { CopyButton, PeerError } from '@/features/peers/parts'
+import { CopyIconButton } from '@/components/ui/Copy'
+import { PeerError } from '@/features/peers/parts'
 import { MIRROR_COPY as C } from '@/features/mirrors/copy'
 import { MIRROR_READS, SKIP_TEXT, copyProgress, peerName, type CopyJob, type MirroredVault } from '@/features/mirrors/model'
 
@@ -208,7 +209,7 @@ const CopyOutcome = ({ job }: { job: CopyJob }) => {
                 <TriangleExclamationIcon className="size-4 shrink-0" aria-hidden />
                 {C.copySkippedTitle(job.skipped_count)}
               </p>
-              {job.skipped.length ? <CopyButton text={skippedList} label={C.copySkippedList} /> : null}
+              {job.skipped.length ? <CopyIconButton text={skippedList} label={C.copySkippedList} className="size-7" /> : null}
             </div>
             {job.skipped.length ?
               <ul className="mt-2 max-h-40 overflow-y-auto rounded-control border border-line bg-surface-1 px-3 py-2 text-xs text-fg-muted">

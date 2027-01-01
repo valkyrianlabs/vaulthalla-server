@@ -31,7 +31,8 @@ import {
   trustLabel,
   type LinkedPeer,
 } from '@/features/peers/model'
-import { CopyButton, PeerError } from '@/features/peers/parts'
+import { CopyIconButton } from '@/components/ui/Copy'
+import { PeerError } from '@/features/peers/parts'
 
 // Mounted only while renaming (Radix Dialog stays out of the route's first load).
 const LinkDialog = dynamic(() => import('@/features/peers/LinkServerDialog'), { ssr: false })
@@ -118,7 +119,7 @@ const Detail = ({ peer, children }: { peer: LinkedPeer; children: React.ReactNod
               <code className="truncate font-mono text-xs" title={groupHex(peer.spki_sha256)} data-testid="peer-key">
                 {groupHex(shortKey(peer.spki_sha256))}
               </code>
-              <CopyButton text={peer.spki_sha256} label={`Copy ${peerLabel(peer)}’s key`} className="-my-1.5" />
+              <CopyIconButton text={peer.spki_sha256} label={`Copy ${peerLabel(peer)}’s key`} className="size-7 -my-1.5" />
             </span>
           </Fact>
         </dl>

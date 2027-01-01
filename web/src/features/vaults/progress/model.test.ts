@@ -269,7 +269,7 @@ test('a round that ran and got everything through is told once, and no other end
   assert.deepEqual(after({}).map(r => r.pass.status), ['success'])
   assert.equal(after(null).length, 0)
   assert.equal(after({ run: 'b' }).length, 0)
-  assert.equal(after({ status: 'cancelled' }).length, 0)
+  assert.deepEqual(after({ status: 'cancelled' }).map(r => r.pass.status), ['cancelled'])
   assert.equal(after({ failed: { files: 1, bytes: 1 } }).length, 0)
   assert.equal(after({}, pass({ run: 'c' })).length, 0)
   assert.equal(finishedRounds(ran, []).length, 0)
