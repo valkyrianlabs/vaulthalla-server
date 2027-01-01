@@ -14,6 +14,7 @@ std::string toString(const StopReason reason) {
     case StopReason::BucketRemoved: return "The bucket was removed from the vault.";
     case StopReason::BucketPaused: return "The bucket was paused.";
     case StopReason::BucketRemoving: return "The bucket is being removed from the vault.";
+    case StopReason::Restarted: return "The run stood still and was started again.";
     }
     return "The run was stopped.";
 }

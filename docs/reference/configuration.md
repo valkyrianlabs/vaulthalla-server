@@ -627,6 +627,22 @@ them. `vh vault opaque info` shows both numbers.
 (`--retention`); the host may keep fewer, never more. Both keys are read from `config.yaml` at startup; not changed from
 the web console.
 
+## Fixes
+
+What the server does about causes of failed syncs it knows ([Automatic Fixes](/admin/automatic-fixes)):
+
+::docs-table[fixes]{kind="fields" from="config:"}
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `fixes.automatic` | `true` | Apply what is safe by itself. Off: nothing is done by itself, and the same fixes are offered. |
+| `fixes.rules.outage_cleared` | `true` | Sync again as soon as the provider answers again after an outage. |
+| `fixes.rules.sign_in_again` | `true` | Sign in to AWS again with this server's certificate when AWS refuses the sign-in it has. |
+| `fixes.rules.plan_again` | `true` | Sync again when another server wrote to the bucket during the sync. |
+| `fixes.rules.use_region` | `true` | Offer the region AWS names for a bucket. Never applied by itself. |
+| `fixes.rules.restart_sync` | `true` | Offer to restart a sync that has moved nothing for an hour. Never applied by itself. |
+
+A rule that is off is neither done nor offered. Changes made in the web console (**Settings › Monitoring › Fixes**) apply at once.
+
 ## Stats Snapshots
 
 Stats snapshot settings control dashboard trend collection and how long its history is kept:

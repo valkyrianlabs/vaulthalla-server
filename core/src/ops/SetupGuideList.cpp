@@ -322,6 +322,7 @@ const std::vector<Fact>& facts() {
         {"Other programs can use your vaults like an S3 bucket. That is off.", {"s3_gateway.enabled"}},
         {"On a Linux server, vaults also appear as folders under /mnt/vaulthalla.", {"mount.mode"}},
         {"One file can be " + units::sizeText(vh::config::TransferConfig{}.maxFileBytes()) + " at most.", {"transfer.max_file_bytes"}},
+        {"When a sync fails for a passing reason, such as an outage, the server tries again by itself as soon as it is over.", {"fixes.automatic"}},
         {"An interrupted upload can go on for 24 hours.", {"transfer.session_idle_ttl_hours"}},
         {"Behind Cloudflare, uploads travel in pieces of " + units::sizeText(vh::config::TransferConfig{}.http.max_part_bytes) +
              ". Keep them under 95 MB there.", {"transfer.http.max_part_bytes"}},

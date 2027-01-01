@@ -115,7 +115,12 @@ diag::Reason ofAnswer(const long status, const std::string_view body, const std:
     if (request.empty() && !headers.empty()) request = curl::lastHeaderValue(headers, "x-amz-request-id").value_or("");
     auto code = ofProviderCode(named);
     if (code == Code::Unknown) code = ofStatus(status);
-    diag::Reason reason{.code = code, .upstream = diag::upstream(status, named, request)};
+    std::string region;
+    if (code == Code::S3WrongRegion) {
+        region = element(body, "<Region>", "</Region>");   // AuthorizationHeaderMalformed names it, a redirect has the header
+        if (region.empty() && !headers.empty()) region = curl::lastHeaderValue(headers, "x-amz-bucket-region").value_or("");
+    }
+    diag::Reason reason{.code = code, .upstream = diag::upstream(status, named, request, region)};
     if (code == Code::IntegrityMismatch) reason.retryable = true;   // what arrived there isn't what was sent
     return reason;
 }
@@ -153,8 +158,10 @@ diag::Reason ofFailed(const curl::http::Response& response) {
     if (!response.transport_ok)
         return response.curl_code == CURLE_OK ? diag::Reason{.code = Code::NetFailed} : ofTransport(static_cast<CURLcode>(response.curl_code));
     auto reason = ofAnswer(response.status, response.body);
-    if (reason.upstream && reason.upstream->request_id.empty())
-        if (const auto id = response.header("x-amz-request-id")) reason.upstream = diag::upstream(response.status, reason.upstream->code, *id);
+    if (!reason.upstream) return reason;
+    const auto orHeader = [&](const std::string& said, const char* name) { return said.empty() ? response.header(name).value_or("") : said; };
+    reason.upstream = diag::upstream(response.status, reason.upstream->code, orHeader(reason.upstream->request_id, "x-amz-request-id"),
+                                     reason.code == Code::S3WrongRegion ? orHeader(reason.upstream->region, "x-amz-bucket-region") : std::string{});
     return reason;
 }
 

@@ -21,6 +21,7 @@ The Vaulthalla CLI is installed as `vh` and `vaulthalla`. Both invoke the same l
 ::docs-table[Common tasks]{kind="generic"}
 | Task | Command | Reference |
 | --- | --- | --- |
+| What does the server fix by itself, and what does it offer? | `vh diag rules`, `vh diag fix` | [vh diag](/cli/diag) |
 | Is the server healthy? | `vh status`, `vh health` | [vh health](/cli/health) |
 | What is wrong, and why? | `vh diag`, `vh diag explain <finding>` | [vh diag](/cli/diag) |
 | Add a person | `vh user create <name> --role <role>` | [vh user](/cli/user) |

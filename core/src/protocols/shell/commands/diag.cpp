@@ -1,7 +1,8 @@
 // `vh diag [summary] | explain | run | operation | around | logs | config`: ops::diagnose in words, or with --json as it is. Everything
-// here only reads. In the text, what comes from names, logs or a provider stands after a label of ours and never looks like one.
+// here only reads; `vh diag rules | fix` are in diag_fixes.cpp. In the text, what comes from names, logs or a provider stands after a label of ours and never looks like one.
 
 #include "protocols/shell/commands/all.hpp"
+#include "protocols/shell/commands/diag_fixes.hpp"
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/Table.hpp"
@@ -90,7 +91,8 @@ std::string likelyText(const Json& likely) {
 
 std::string summaryText(const Json& j) {
     const auto& findings = j.at("findings");
-    if (findings.empty()) return "Nothing is wrong that this server knows of.\n";
+    const auto fixed = diag_fixes::recentText(j.at("fixed_recently"));
+    if (findings.empty()) return "Nothing is wrong that this server knows of.\n" + (fixed.empty() ? "" : "\n" + fixed);
     std::string out;
     for (const auto& f : findings) {
         out += f.at("severity").get<std::string>() + "  " + f.at("class").get<std::string>() + (f.at("state") == "active" ? "" : "  (" + f.at("state").get<std::string>() + ")") +
@@ -104,8 +106,9 @@ std::string summaryText(const Json& j) {
                        placeToLook(c.at("look")) + "\n";
             }
         }
-        out += "\n";
+        out += diag_fixes::lines(f.at("fixes"), f.at("class").get<std::string>(), "  ") + "\n";
     }
+    if (!fixed.empty()) out += fixed + "\n";
     return out + "One of them in full: vh diag explain <finding>\n";
 }
 
@@ -123,6 +126,7 @@ std::string explainText(const Json& f) {
         out += "\n";
     }
     out += "\n" + likelyText(f.at("likely"));
+    if (const auto fixes = diag_fixes::lines(f.at("fixes"), f.at("class").get<std::string>(), "  "); !fixes.empty()) out += "\nFix\n" + fixes;
     if (!f.at("evidence").empty()) {
         out += "\nMeasured\n";
         for (const auto& e : f.at("evidence")) out += "  " + e.at("text").get<std::string>() + "\n";
@@ -299,6 +303,8 @@ CommandResult handle(const CommandCall& call) {
     if (isCommandMatch({"diag", "around"}, sub)) return diagAround(subcall);
     if (isCommandMatch({"diag", "logs"}, sub)) return diagLogs(subcall);
     if (isCommandMatch({"diag", "config"}, sub)) return diagConfig(subcall);
+    if (isCommandMatch({"diag", "rules"}, sub)) return diag_fixes::rules(subcall);
+    if (isCommandMatch({"diag", "fix"}, sub)) return diag_fixes::fix(subcall);
     return unknownSubcommand(call, sub);
 }
 

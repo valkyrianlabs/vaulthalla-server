@@ -88,8 +88,8 @@ There is no switch to turn this off. Whoever needs the whole log reads it on the
 
 ## For AI Agents
 
-Every `vh diag` command is declared as reading, so an agent connected through `vh mcp` or Vaulthalla Desktop runs it with its
-`vh_read` tool, without asking you first. It acts as your account and sees what your account may see.
+Every `vh diag` command but `vh diag fix` is declared as reading, so an agent connected through `vh mcp` or Vaulthalla Desktop runs it
+with its `vh_read` tool, without asking you first. [Applying a fix](/admin/automatic-fixes) needs your approval. It acts as your account and sees what your account may see.
 
 1. **Begin with the summary.** Run `diag summary --json`, then `diag explain <class> --json` for each finding.
 2. **Check the guess.** `likely.causes` are guesses. Compare their `evidence` with `diag run`, `diag around` and, if the account may, `diag logs`.

@@ -27,6 +27,12 @@
   },
   {
    "keys": [
+    "fixes.automatic"
+   ],
+   "text": "When a sync fails for a passing reason, such as an outage, the server tries again by itself as soon as it is over."
+  },
+  {
+   "keys": [
     "transfer.session_idle_ttl_hours"
    ],
    "text": "An interrupted upload can go on for 24 hours."

@@ -1,5 +1,7 @@
 #include "db/query/sync/Event.hpp"
+#include "runtime/Deps.hpp"
 #include "storage/Engine.hpp"
+#include "storage/Manager.hpp"
 #include "sync/Controller.hpp"
 #include "sync/Local.hpp"
 #include "sync/model/Event.hpp"
@@ -10,10 +12,12 @@
 #include <chrono>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace vh::sync {
 
 struct ControllerTestAccess {
+    static void dispatched(Controller& controller, const std::shared_ptr<Local>& task) { controller.dispatched_.push_back(task); }
     static std::shared_ptr<Local> take(Controller& controller, const Controller::Clock::time_point now) {
         std::scoped_lock lock(controller.scheduleMutex_);
         auto wakeAt = Controller::Clock::time_point::max();
@@ -152,6 +156,35 @@ TEST_F(SyncWriteScheduling, WritesRespectFailureBackoffAndManualRequestsStillRun
     controller.requeue(task);
     EXPECT_EQ(take(), task);
     EXPECT_FALSE(take());
+}
+
+TEST_F(SyncWriteScheduling, ARestartEndsThePassThatRunsAndNoOther) {
+    // No engines but these: another suite's would take the place of the tasks.
+    struct NoEngines {
+        std::shared_ptr<storage::Manager> held = std::exchange(runtime::Deps::get().storageManager, nullptr);
+        ~NoEngines() { runtime::Deps::get().storageManager = held; }
+    } const none;
+    const auto stuck = addVault(1);
+    const auto other = addVault(2);
+    EXPECT_EQ(controller.restart({.vault_id = 1}), Controller::RunNowResult::NoTask) << "none runs";
+    EXPECT_FALSE(stuck->isInterrupted());
+
+    for (const auto& task : {stuck, other}) {
+        (void)controller.runNow(task->vaultId());
+        ASSERT_EQ(take(), task);
+        ControllerTestAccess::dispatched(controller, task);
+        task->runningFlag = true;
+    }
+    EXPECT_TRUE(controller.tellsProgress({.vault_id = 1}));
+    stuck->quietWork_ = true;
+    EXPECT_FALSE(controller.tellsProgress({.vault_id = 1})) << "a key rotation may take hours without a word";
+    stuck->quietWork_ = false;
+
+    (void)controller.restart({.vault_id = 1});   // no engine is loaded here, so there is no next task to make
+    EXPECT_TRUE(stuck->isInterrupted());
+    ASSERT_TRUE(stuck->stopped());
+    EXPECT_EQ(stuck->stopped()->reason, StopReason::Restarted);
+    EXPECT_FALSE(other->isInterrupted());
 }
 
 TEST(SyncEventIdentity, AnUnassignedUuidIsRejectedBeforeWriting) {

@@ -29,11 +29,6 @@ constexpr std::chrono::seconds kRenewalFloor{5 * 60};
 constexpr std::chrono::seconds kFirstRetry{30};
 constexpr std::chrono::seconds kLongestRetry{5 * 60};
 
-std::string createSessionHost(const RolesAnywhere& config) {
-    const bool china = config.trust_anchor_arn.starts_with("arn:aws-cn:");
-    return "rolesanywhere." + config.sessionRegion() + (china ? ".amazonaws.com.cn" : ".amazonaws.com");
-}
-
 // The error code and message of a CreateSession refusal: x-amzn-ErrorType ("AccessDeniedException:http://..."), or the
 // body's __type, and the body's message.
 std::pair<std::string, std::string> createSessionError(const storage::s3::curl::http::Response& response) {
@@ -68,6 +63,11 @@ std::string isoTime(const TimePoint t) {
     return buf;
 }
 
+}
+
+std::string createSessionHost(const RolesAnywhere& config) {
+    const bool china = config.trust_anchor_arn.starts_with("arn:aws-cn:");
+    return "rolesanywhere." + config.sessionRegion() + (china ? ".amazonaws.com.cn" : ".amazonaws.com");
 }
 
 SigningCredentials::~SigningCredentials() {

@@ -2,6 +2,7 @@
 // health.* (admin.stats.view to read, admin.stats.manage to change).
 
 #include "protocols/shell/commands/all.hpp"
+#include "protocols/shell/commands/diag_fixes.hpp"
 #include "protocols/shell/commands/helpers.hpp"
 #include "protocols/shell/Router.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
@@ -103,6 +104,7 @@ std::string format(const nlohmann::json& health) {
                 out += ", " + timesText(f.at("opened_count_7d").get<std::uint64_t>()) + " in 7 days";
             out += "\n";
         }
+        out += diag_fixes::lines(f.at("fixes"), f.at("class").get<std::string>(), "    ");
         if (f.at("state") != "active") continue;
         if (const auto& likely = f.at("likely"); !likely.is_null() && !likely.at("causes").empty()) {
             const auto& cause = likely.at("causes").front();
@@ -118,6 +120,7 @@ std::string format(const nlohmann::json& health) {
         out += "Silenced, not active now:\n";
         for (const auto& s : silences) out += "  " + s.at("class").get<std::string>() + "  " + markLine(s) + "\n";
     }
+    out += diag_fixes::recentText(health.at("fixed_recently"));
     const auto errors = health.at("unattended_error_count").get<std::uint64_t>();
     const auto warnings = health.at("unattended_warning_count").get<std::uint64_t>();
     if (!findings.empty())

@@ -89,6 +89,11 @@ std::vector<Capability> capabilities() {
          .description = "Why something failed, as data (Failure: step, code, cause, whether a retry can help, the provider's answer): on "
                         "sync runs with their failed_operations, on recent_operation_errors, on sync_state and on the subjects of health "
                         "findings."},
+        {.name = "diag.fixes",
+         .since = "1.46.0",
+         .description = "The server fixes known causes of sync trouble by itself, once per incident, or offers the fix: fixes on each health "
+                        "finding, fixed_recently, events of kind fix in health.events.list, diag.rules.list, diag.fix.apply and the settings "
+                        "fixes.*."},
         {.name = "diag.likely",
          .since = "1.46.0",
          .description = "Each health finding carries its likely causes (HealthLikely): at most three, with a confidence of \"likely\" or "

@@ -26,7 +26,8 @@ void addLikely(const Actor& actor, vh::health::Snapshot& snapshot) noexcept;
 // The same for one finding, from facts already gathered: which of `changes` is about a credential, and which vault's it is.
 [[nodiscard]] std::optional<diag::guess::Happened> happened(const std::string& action, const std::string& message, std::uint64_t at);
 
-// What is wrong now, the worst first, each with its likely causes. admin.stats.view.
+// What is wrong now, the worst first, each with its likely causes and what was or can be done about it, and what was fixed in
+// the last day. admin.stats.view.
 [[nodiscard]] nlohmann::json summary(const Actor& actor);
 
 // One finding as health.findings.list has it, by its class; NotFound when it isn't there now. admin.stats.view.

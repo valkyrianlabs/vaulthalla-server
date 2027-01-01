@@ -40,7 +40,7 @@ nlohmann::json unsilence(const Actor& actor, const std::string& cls, const std::
 
 // One of them (ws model HealthEvent). What doesn't apply to its kind is unset.
 struct TimelineEvent {
-    std::string kind{};   // server_started | version_changed | finding_opened | finding_severity_changed | finding_cleared | sync_failed | config_changed
+    std::string kind{};   // server_started | version_changed | finding_opened | finding_severity_changed | finding_cleared | sync_failed | config_changed | fix
     std::uint64_t at = 0;
     std::string message{};
     std::optional<std::string> severity{}, previousSeverity{};

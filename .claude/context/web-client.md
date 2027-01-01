@@ -192,6 +192,10 @@
 - **Why something failed** (capability `diag.failures`): `features/health/failure.ts` + `FailureSaid.tsx` show a `Failure` in the server's words with the
   cause and the message under "Details"; used by a run's details, the failed operations and a vault's "What failed". No code or word is
   copied into the client. null and `unknown` fall back to the message. `typed-failures.spec.ts`.
+- **Fixes** (capability `diag.fixes`): `features/health/remedies/` is the block in a finding's details (loaded by `next/dynamic`, so no first
+  load carries it): `HealthFinding.fixes`, and for one that is over the answer's `fixed_recently`. The words are core's, the time is the
+  browser's (`model.ts`); the button sends `diag.fix.apply`. An event of kind `fix` is a plus in "What happened". Tests:
+  `remedies/model.test.ts`, `tests/e2e/diag-rules.spec.ts` (scripted, offline).
 - **Drill-down** (capability `health.drilldown`): a point with `min`/`max` gets a band (`trends/band.ts`; only between points that have
   one); `operations_failed` is a count (`Trend.counts`, `COUNTS` in `series.ts`): `parseTrends` adds it up in steps (`binned`), every chart
   draws bars and its number is the sum (`readingOf`). What only the explorer draws is in

@@ -186,6 +186,8 @@ APIKeyPtr create(const Actor& actor, const Create& req) {
     return requireKey(key->id);
 }
 
+bool mayEdit(const Actor& actor, const unsigned int keyId) { return actor && canOnKey(actor, KeyPerm::Edit, keyId); }
+
 APIKeyPtr update(const Actor& actor, const Ref& ref, const Update& req) {
     requireActor(actor);
     auto key = requireKey(ref);

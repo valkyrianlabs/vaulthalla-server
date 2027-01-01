@@ -38,6 +38,7 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     std::atomic<bool> runningFlag{false};
     bool runNowFlag{false};
     std::atomic<bool> interruptFlag{false};
+    std::atomic<bool> quietWork_{false};
     std::shared_ptr<model::Event> event;
     uint8_t trigger{1};
     mutable std::mutex runNowMutex_;
@@ -72,6 +73,8 @@ struct Local : concurrency::Task, std::enable_shared_from_this<Local> {
     [[nodiscard]] vault::model::RemoteRef remoteRef() const;
 
     [[nodiscard]] bool isRunning() const;
+    // At work that may take hours without a word (re-encrypting for a key rotation, emptying the trash): its silence means nothing.
+    [[nodiscard]] bool quietWork() const { return quietWork_.load(); }
 
     // The task has no further run. Replaced: one under way ends at its next stage. Anything else ends it now: what waits is left, and
     // the requests that run are broken off.

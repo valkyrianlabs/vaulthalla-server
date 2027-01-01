@@ -136,11 +136,13 @@ struct Upstream {
     std::optional<int> http_status{};
     std::string code{};         // "AccessDenied"; "" when it named none
     std::string request_id{};   // the provider's own, to quote to its support; ""
+    std::string region{};       // where it says the bucket is, when it was asked in another region; ""
 
-    [[nodiscard]] bool empty() const noexcept { return !http_status && code.empty() && request_id.empty(); }
+    [[nodiscard]] bool empty() const noexcept { return !http_status && code.empty() && request_id.empty() && region.empty(); }
     bool operator==(const Upstream&) const = default;
 };
-[[nodiscard]] Upstream upstream(long httpStatus, std::string_view code, std::string_view requestId = {});
+[[nodiscard]] Upstream upstream(long httpStatus, std::string_view code, std::string_view requestId = {},
+                                std::string_view region = {});
 
 struct Reason {
     Code code{Code::Unknown};

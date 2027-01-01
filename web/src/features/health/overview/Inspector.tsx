@@ -23,6 +23,7 @@ import { SideHeading, SidePanel } from '@/features/health/overview/SidePanel'
 import { CHECKS, checkIdOf } from '@/features/health/overview/checks'
 import { RollingText } from '@/components/ui/RollingText'
 import { useVaultLinks } from '@/features/health/vaultLinks'
+import { Remedies } from '@/features/health/remedies'
 import { BEFORE_SECONDS, beforeOpening } from '@/features/health/trends/moments'
 import { Happened, useEvents } from '@/features/health/trends/Happened'
 import { trendFor } from '@/features/health/trends/find'
@@ -106,6 +107,7 @@ const Body = ({
       ) : null}
 
       {(finding as { likely?: unknown }).likely ? <Likely finding={finding} /> : null}
+      <Remedies finding={finding} cls={finding.class} health={health} />
 
       {trend ? (
         <figure className="rounded-card border border-line px-3 pt-3 pb-1.5" data-testid="inspector-chart">
@@ -264,7 +266,7 @@ export default function Inspector({
           </>
         ) : null
       }>
-      {finding ? <Body finding={finding} health={health} overview={overview} trends={trends} trendsPending={trendsPending} explore={explore} /> : null}
+      {finding ? <Body finding={finding} health={health} overview={overview} trends={trends} trendsPending={trendsPending} explore={explore} /> : <Remedies finding={undefined} cls={cls} health={health} />}
     </SidePanel>
   )
 }

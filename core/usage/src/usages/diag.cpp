@@ -3,7 +3,7 @@
 
 // `vh diag summary | explain | run | operation | around | logs | config`: finding out what is wrong, for a person or an agent. Handler:
 // core/src/protocols/shell/commands/diag.cpp (ops::diagnose). Every one of them only reads (CommandEffect::Read), so agents run them
-// through vh_read without a confirmation.
+// through vh_read without a confirmation. `rules | fix` are in diag_fixes.cpp, and `fix` is no read.
 namespace vh::protocols::shell::diag_book {
 
 namespace {
@@ -95,14 +95,15 @@ std::shared_ptr<CommandUsage> base(const std::weak_ptr<CommandUsage>& parent) {
     const auto cmd = std::make_shared<CommandUsage>();
     cmd->parent = parent;
     cmd->aliases = {"diag"};
-    cmd->description = "Find out what is wrong: the findings with their likely causes, single runs and operations, what happened around a time, the log and "
-                       "the changed settings. `vh diag` alone is `vh diag summary`.";
+    cmd->description = "Find out what is wrong: the findings with their likely causes, single runs and operations, what happened around a time, the log, the "
+                       "changed settings, and the fixes this server knows. `vh diag` alone is `vh diag summary`.";
     cmd->optional_flags = {jsonOut};
     cmd->examples = {{"vh diag", "What is wrong, and what is most likely behind it."},
                      {"vh diag explain system.storage.sync_failing", "One of them in full."},
-                     {"vh diag logs --since 1h", "The log of the last hour, redacted."}};
+                     {"vh diag logs --since 1h", "The log of the last hour, redacted."},
+                     {"vh diag fix system.storage.sync_failing", "Apply the fix that is offered for a finding."}};
     const auto self = cmd->weak_from_this();
-    cmd->subcommands = {summary(self), explain(self), run(self), operation(self), around(self), logs(self), config(self)};
+    cmd->subcommands = {summary(self), explain(self), run(self), operation(self), around(self), logs(self), config(self), rules(self), fix(self)};
     return cmd;
 }
 

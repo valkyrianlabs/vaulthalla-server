@@ -620,6 +620,10 @@ export interface WebSocketCommandMap {
   'health.subscribe': WsContract['health.subscribe']
   'health.unsubscribe': WsContract['health.unsubscribe']
 
+  // What the server fixes by itself or offers (docs/admin/automatic-fixes.md).
+  'diag.rules.list': WsContract['diag.rules.list']
+  'diag.fix.apply': WsContract['diag.fix.apply']
+
   // Settings
   'settings.get': { payload: null; response: { settings: Settings } }
 

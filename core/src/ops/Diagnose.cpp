@@ -9,6 +9,7 @@
 #include "log/Registry.hpp"
 #include "ops/Audit.hpp"
 #include "ops/Config.hpp"
+#include "ops/Fixes.hpp"
 #include "ops/Health.hpp"
 #include "ops/Stats.hpp"
 #include "rbac/identities/User.hpp"
@@ -70,6 +71,7 @@ std::set<std::uint64_t> diagVaults(const std::vector<vh::health::Subject>& subje
 vh::health::Snapshot diagSnapshot(const Actor& actor) {
     auto snapshot = vh::health::snapshot();
     addLikely(actor, snapshot);
+    fixes::markApplicable(actor, snapshot);
     std::ranges::stable_sort(snapshot.findings, std::ranges::greater{}, [](const auto& f) { return vh::health::severityRank(f.raised.severity); });
     return snapshot;
 }
@@ -167,7 +169,7 @@ nlohmann::json summary(const Actor& actor) {
     auto findings = nlohmann::json::array();
     for (const auto& f : whole.at("findings")) {
         nlohmann::json told;
-        for (const auto* key : {"class", "class_title", "severity", "state", "message", "opened_at", "opened_count_7d", "likely"}) told[key] = f.at(key);
+        for (const auto* key : {"class", "class_title", "severity", "state", "message", "opened_at", "opened_count_7d", "likely", "fixes"}) told[key] = f.at(key);
         findings.push_back(std::move(told));
     }
     whole["findings"] = std::move(findings);

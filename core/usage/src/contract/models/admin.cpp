@@ -162,6 +162,7 @@ std::vector<WsModel> adminSettingsModels() {
          object("sync", "SyncConfig"), object("discovery", "DiscoveryConfig"),
          object("pricing", "PricingConfig"), object("services", "ServicesConfig"),
          object("stats_snapshots", "StatsSnapshotsConfig"), object("sharing", "SharingConfig"),
+         object("fixes", "FixesConfig").opt().desc("Absent from an older server's or client's settings: unchanged."),
          object("vaults", "VaultsConfig"), object("email", "EmailConfig"),
          object("operator_emails", "OperatorEmailsConfig"), object("auditing", "AuditConfig"),
          object("logging", "LoggingConfig"), object("dev", "DevConfig"),
@@ -349,6 +350,12 @@ std::vector<WsModel> adminSettingsModels() {
         {boolean("enabled"), uinteger("runtime_interval_seconds"), uinteger("gauge_observation_interval_seconds"),
          uinteger("vault_interval_seconds"), uinteger("retention_days"), uinteger("rollup_5m_retention_days"),
          uinteger("rollup_1h_retention_days")}));
+
+    out.push_back(model("FixesConfig",
+        "fixes.*: what the server does about causes it knows (Config.cpp to_json(FixesConfig); diag.rules.list has each rule in words).",
+        {boolean("automatic").desc("Off: nothing is done by itself, and the same fixes are offered."),
+         object("rules", "", {boolean("outage_cleared"), boolean("sign_in_again"), boolean("plan_again"), boolean("use_region"),
+                              boolean("restart_sync")}).desc("One switch per rule: off, it neither does nor offers anything.")}));
 
     out.push_back(model("SharingConfig",
         "sharing.*: the share-link switches (Config.cpp to_json(SharingConfig)). enabled gates every link; "

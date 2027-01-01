@@ -7,6 +7,7 @@
 #include "db/query/sync/BucketRule.hpp"
 #include "db/query/sync/Event.hpp"
 #include "db/query/sync/OutsideChange.hpp"
+#include "diag/rules/Rule.hpp"
 #include "health/Evidence.hpp"
 #include "stats/model/StorageBackendStats.hpp"
 #include "storage/BucketAhead.hpp"
@@ -223,6 +224,9 @@ void addSyncFailingFinding(DashboardCardSummary& card, const std::vector<db::que
 // system.storage.sync_stalling, a warning: the vaults with a bucket whose every recent sync stalled, each with the reason of the last
 // one (stats/model/SyncTroubles.hpp, which leaves out what another finding tells).
 void addSyncStallingFinding(DashboardCardSummary& card, const std::vector<db::query::sync::Event::Stalling>& buckets, const VaultNames& names = {});
+
+// system.storage.sync_stands_still, a warning: running syncs that moved nothing for an hour (diag/rules/Service.hpp).
+void addSyncStandsStillFinding(DashboardCardSummary& card, const std::vector<diag::rules::Trouble>& buckets, const VaultNames& names = {});
 
 // system.storage.bucket_ahead (storage/BucketAhead.hpp): the vaults whose bucket holds a newer state than this server
 // remembers, so that nothing is written to it until a person decides.

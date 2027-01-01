@@ -154,6 +154,7 @@ TEST_F(ConfigSaveTest, EverySectionTakesAChangeAndNothingElseMoves) {
         {"lockbox", [](Config& c) { c.lockbox.max_active_per_user = 5; }},
         {"disk", [](Config& c) { c.disk.keep_free = config::parseDiskShare("20GB"); }},
         {"trash", [](Config& c) { c.trash.max_size = config::parseDiskShare("200GB"); }},
+        {"fixes", [](Config& c) { c.fixes.rules.plan_again = false; }},
         {"vaults", [](Config& c) { c.vaults.retention_window = std::chrono::hours(48); }},
         {"caching", [](Config& c) { c.caching.thumbnails.sizes = {128, 256, 1024}; }},
         {"logging", [](Config& c) { c.logging.file_paths = config::LogFilePaths::Full; }},

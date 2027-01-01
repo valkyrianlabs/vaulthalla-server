@@ -41,6 +41,7 @@ In the web console it is **System › Audit trail**. [Review And Verify](#review
 | Files | Folder creation, deletes, renames, moves and copies from the console; downloads, previews and uploads over HTTP; `vh fs get` and `vh fs put` |
 | S3 gateway | Credential creation, revocation, scope, vault, role and override changes |
 | Keys and vaults | Key export, import and rotation, vault deletion and restore, recovery actions |
+| Fixes | Each [fix](/admin/automatic-fixes) the server applied by itself (`system:fixes`) or a person applied (`diag.fix.apply`), and what became of it (`diag.fix.outcome`), with the rule and the vault |
 | Settings | Every change of a server setting, whether it was made in the console, with `vh` or in Vaulthalla Desktop, and every refused one. [Settings Changes](#settings-changes) has the details |
 | Vault settings | Every change of a vault's settings and every refused one, with the vault. [Vault Settings](#vault-settings) has the details |
 | The trail itself | Viewing, verifying and exporting the trail, retention purges, and gaps |

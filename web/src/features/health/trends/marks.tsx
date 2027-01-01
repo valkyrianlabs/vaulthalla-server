@@ -41,11 +41,11 @@ export const OpenSpans = ({ open, geometry: g }: { open: OpenSpan[]; geometry: G
   </>
 )
 
-const TONE = (m: Moment) => (m.kind === 'started' ? 'text-fg-subtle' : m.kind === 'configured' ? 'text-info' : m.kind === 'cleared' ? 'text-ok' : m.severity === 'error' ? 'text-danger' : 'text-warn')
+const TONE = (m: Moment) => (m.kind === 'started' ? 'text-fg-subtle' : m.kind === 'configured' || m.kind === 'fix' ? 'text-info' : m.kind === 'cleared' ? 'text-ok' : m.severity === 'error' ? 'text-danger' : 'text-warn')
 
 // One shape per kind, so they are told apart without their colours: a full disc for a finding that opened (or got worse or
 // better), a ring for one that cleared, a small upright triangle for the server that started, a
-// diamond for a configuration that was changed, a cross for a sync that failed.
+// diamond for a configuration that was changed, a cross for a sync that failed, a plus for a fix.
 export const MomentMark = ({ moment, x, y }: { moment: Moment; x: number; y: number }) =>
   moment.kind === 'started' ? (
     <path d={`M${x - 5},${y} h10 l-5,-8 z`} fill="currentColor" className={cn(TONE(moment), 'stroke-bg')} strokeWidth={1.5} strokeLinejoin="round" />
@@ -53,6 +53,8 @@ export const MomentMark = ({ moment, x, y }: { moment: Moment; x: number; y: num
     <path d={`M${x},${y - 5.5} l5.5,5.5 l-5.5,5.5 l-5.5,-5.5 z`} fill="currentColor" className={cn(TONE(moment), 'stroke-bg')} strokeWidth={1.5} strokeLinejoin="round" />
   ) : moment.kind === 'sync_failed' ? (
     <path d={`M${x - 3.5},${y - 3.5} l7,7 m0,-7 l-7,7`} fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" className={TONE(moment)} />
+  ) : moment.kind === 'fix' ? (
+    <path d={`M${x},${y - 4.5} v9 m-4.5,-4.5 h9`} fill="none" stroke="currentColor" strokeWidth={2.25} strokeLinecap="round" className={TONE(moment)} />
   ) : moment.kind === 'cleared' ? (
     <circle cx={x} cy={y} r={4.5} className={cn(TONE(moment), 'fill-bg')} stroke="currentColor" strokeWidth={2.5} />
   ) : (

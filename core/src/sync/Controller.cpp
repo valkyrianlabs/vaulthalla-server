@@ -178,6 +178,31 @@ Controller::RunNowResult Controller::runNow(const unsigned int vaultId, const st
     return request();
 }
 
+bool Controller::tellsProgress(const vault::model::RemoteRef remote) const {
+    std::scoped_lock lock(scheduleMutex_);
+    return std::ranges::any_of(dispatched_, [&](const auto& pass) {
+        const auto task = pass.lock();
+        return task && task->isRunning() && !task->quietWork() && task->remoteRef() == remote;
+    });
+}
+
+Controller::RunNowResult Controller::restart(const vault::model::RemoteRef remote, const uint8_t trigger) {
+    {
+        std::scoped_lock lock(scheduleMutex_);
+        bool any = false;
+        for (const auto& pass : dispatched_)
+            if (const auto task = pass.lock(); task && task->isRunning() && task->remoteRef() == remote) {
+                task->interrupt(StopReason::Restarted);
+                any = true;
+            }
+        if (!any) return RunNowResult::NoTask;
+        // An interrupted task never runs again: the engines' refresh makes a new one.
+        if (const auto it = tasks_.find(remote); it != tasks_.end() && it->second.task->isInterrupted()) tasks_.erase(it);
+    }
+    refreshEngines();
+    return runNow(remote, trigger);
+}
+
 void Controller::requestSync(const unsigned int vaultId, const Write write) {
     std::unique_lock lock(scheduleMutex_);
     auto entries = tasksOf(vaultId);

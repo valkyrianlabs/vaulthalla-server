@@ -196,6 +196,12 @@ void Local::processSharedOps() {
         {"The key rotation", [this]{ handleVaultKeyRotation(); }, vh::diag::Stage::KeyRotation},
       };
 
+    struct Quiet {
+        std::atomic<bool>& on;
+        explicit Quiet(std::atomic<bool>& flag) : on(flag) { on = true; }
+        ~Quiet() { on = false; }
+    } quiet(quietWork_);
+
     for (const auto& [name, op, step] : ops) {
         if (passEnded()) break;
 

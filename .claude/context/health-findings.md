@@ -20,14 +20,25 @@ vaulthalla/desktop#75; server issues #482, #483).
   `diag::reasonOf`. Rethrowing in other words: pass `diag::reasonOf(e)` on, or `std::throw_with_nested`. A new `SyncStalled` takes a
   reason. Runs: `Event::failure` (of what most of its operations failed of) and `failed_operations` (kinds with counts, at most 16);
   a cancelled run has none. Told only where the reason is (`VaultSyncState`). Tests: `test_diag_failure.cpp`, `HealthSignalsDbTest`.
+- **Fixes** (`diag/rules/`, migration 230 `diag_fix`, capability `diag.fixes`, `docs/admin/automatic-fixes.md`): `Rule.cpp` is the compiled-in
+  table: detector over the typed failure of a bucket's newest run (`rules::Trouble`, never text), words, mode, one of the closed
+  `Action`s, its switch (`fixes.rules.<id>`). A `static_assert` keeps an automatic rule to actions whose `traitsOf` change no setting,
+  end no work and cost no more than a retry. `rules::Watch` (service `FixService`, every 30 s, `Hands` injected) acts; `db::query::fixes::Fix`
+  decides **once per incident** (until the bucket had a success since; at least an hour apart) and settles each by the first run that
+  ended since. A person applies an offer through `ops::fixes::apply` (ws `diag.fix.apply`, effect destructive; `vh diag fix`): Trigger on
+  the vault, and `use_region` is an ordinary `ops::api_keys::update`. Told by `HealthFinding.fixes`, `fixed_recently`, events of kind
+  `fix`, audit `diag.fix.apply` / `.outcome`. Not rules, on purpose: clock skew (signing with an offset lets syncs go on with wrong file
+  times, and the newest version wins), a stale index (relisting spends what the vault's settings ruled out), the database pool
+  (reconnects itself) and the mount (the watchdog remounts). New rule: table, switch in all config places, docs, `FixRules.*`. Tests:
+  `test_fix_rules.cpp`, `test_fix_rules_db.cpp`.
 - **Likely causes** (`diag/guess/`, capability `diag.likely`, `docs/troubleshooting/finding-out-what-is-wrong.md`): a compiled table of hints,
   pure (`causesOf(Facts)`), at most three, only "likely" or "possible". Of one `topic` the first hint that fits is told. **A hint's words are
   constants; whatever comes from outside is a `Fact::value`** (agents read both). A new hint needs a case with and one without its evidence in
   `DiagGuess.EachHintNeedsItsEvidence`, and a place to look that only looks. Facts are gathered per account in `ops::diagnose::addLikely`, for
   `health.findings.list` and `vh diag`, never in `health::snapshot()` (the notifier runs it every 15 s). `api_key.update` in the trail is
   what lets a changed key count.
-- **`vh diag`** (`ops/Diagnose`, `shell/commands/diag.cpp`): every leaf is `CommandEffect::Read`, asks for the permission its data has elsewhere,
-  and records nothing. The log and the settings are for super admins.
+- **`vh diag`** (`ops/Diagnose`, `shell/commands/diag.cpp`): every leaf but `fix` (destructive, so an agent needs a person's yes) is `CommandEffect::Read`,
+  asks for the permission its data has elsewhere, and records nothing. The log and the settings are for super admins.
 - **Redaction** (`diag/redact/Redactor`): anything that lets log text leave the server goes through it, with `ops::diagnose`'s names; it fails
   closed when they can't be read. No raw switch. A rule changes only with a planted value in `test_diag_redact.cpp`. Known limit: a name the
   server doesn't know, in an ordinary sentence. New kinds of names (a table with a `name`) belong in `db/query/health/Diagnosis.cpp names()`.
@@ -115,6 +126,9 @@ vaulthalla/desktop#75; server issues #482, #483).
   (`files_unsent`, `bucket_stopped`, `bucket_ahead`, `low_disk`, `pricing.blocked`, `remote_read_only`, `remote_unavailable`,
   `manifest_unpublishable`), and a vault in `sync_failing` isn't told here. A new `SyncStalled` whose state has a finding goes into
   that list. Tests: `SyncFindingsDbTest.*`.
+- **`system.storage.sync_stands_still`** (card `system.storage`, warning, notifies): a run without a sign of life for an hour
+  (`rules::standingStill`, `addSyncStandsStillFinding`), only while it runs in this process at work that beats: `Local::quietWork` (key
+  rotation, trash, at-rest repair) may be silent for hours. Offers `restart_sync` (`sync::Controller::restart`, `StopReason::Restarted`).
 - **`system.storage.bucket_ahead`** (card `system.storage`, error, notifies, remedy Health › Storage): one per node, naming the
   vaults whose bucket holds a newer state than this server remembers, and apart those whose bucket changed while it only
   watched (`db::query::vault::RemoteAhead::waiting`, `addBucketAheadFinding`; `design/sync/restored-server.md`). Cleared by

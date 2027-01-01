@@ -2,6 +2,7 @@
 #include "connector/Grants.hpp"
 #include "auth/mfa/Factors.hpp"
 #include "config/Registry.hpp"
+#include "db/query/fixes/Fix.hpp"
 #include "db/query/fs/ChangeLog.hpp"
 #include "db/query/fs/ContentFacts.hpp"
 #include "db/query/mirror/Log.hpp"
@@ -172,6 +173,7 @@ void vh::db::Janitor::runLoop() {
         if (std::chrono::steady_clock::now() >= nextDbSweep) {
             try {
                 query::sync::Event::purgeOld();
+                query::fixes::Fix::purge();
                 query::auth::RefreshToken::purgeOldRevoked();
                 const auto swept = vh::share::Manager{}.sweepStaleUploads();
                 if (swept.failed > 0)

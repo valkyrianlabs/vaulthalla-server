@@ -118,7 +118,7 @@ Snapshots, local versions and provider versions, and how to restore from them.
 
 ## Administration And Reference
 
-- [Administration](/admin): [Users, Groups And Roles](/admin/users-groups-roles), [Multi-Factor Sign-In](/admin/mfa), [Paired Devices](/admin/devices), [Server Health](/admin/health), [Audit Trail](/admin/audit-trail), [Operator Emails](/admin/operator-emails), [AI Agents And MCP](/admin/mcp-and-agents), [Linked Servers And Mirrored Vaults](/mirroring).
+- [Administration](/admin): [Users, Groups And Roles](/admin/users-groups-roles), [Multi-Factor Sign-In](/admin/mfa), [Paired Devices](/admin/devices), [Server Health](/admin/health), [Automatic Fixes](/admin/automatic-fixes), [Audit Trail](/admin/audit-trail), [Operator Emails](/admin/operator-emails), [AI Agents And MCP](/admin/mcp-and-agents), [Linked Servers And Mirrored Vaults](/mirroring).
 - Reference: [Command Reference](/cli/command-reference), [Configuration](/reference/configuration), [Runtime Paths](/reference/runtime-paths), [Platform Comparison](/reference/platforms).
 - For client implementers: [WebSocket Protocol](/reference/ws-protocol), [Transfer Protocol](/reference/transfer-protocol), [Device Approvals](/reference/device-approvals).
 - When something breaks: [Linux Troubleshooting](/linux/troubleshooting), [macOS Troubleshooting](/macos/troubleshooting), then [General Troubleshooting](/troubleshooting/general-troubleshooting) for vaults, sync, previews, shares and costs.
