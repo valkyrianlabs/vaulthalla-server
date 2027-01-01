@@ -32,7 +32,7 @@ static std::shared_ptr<CommandUsage> adminEnable(const std::weak_ptr<CommandUsag
     cmd->positionals = {apiKeyPos};
     cmd->optional_flags = {
         Flag::Alias("provider_token", "Cloudflare R2: ask for the account API token (Queues Edit + Workers R2 Storage "
-                                      "Edit) at a hidden prompt and store it sealed", "provider-token"),
+                                      "Edit), typed without an echo or read from standard input, and store it sealed", "provider-token"),
         Flag::Alias("clear_provider_token", "Remove the stored Cloudflare API token", "clear-provider-token")};
     cmd->examples = {
         {"vh upstream admin enable aws-admin", "Let Vaulthalla administer the AWS account of key 'aws-admin'."},

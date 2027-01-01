@@ -93,8 +93,17 @@ std::optional<RemoteRef> Remote::add(const uint32_t vaultId, const ::vh::vault::
     });
 }
 
+// The runs so far ran against the bucket the remote has now: those of older servers don't say so themselves yet.
+static void nameBucketOfRuns(pqxx::work& txn, const uint32_t remoteId) {
+    txn.exec("UPDATE sync_event e SET bucket = r.bucket FROM vault_remote r "
+             "WHERE r.id = $1 AND e.vault_id = r.vault_id AND e.remote_id = r.id AND e.bucket IS NULL", pqxx::params{remoteId});
+}
+
 void Remote::update(pqxx::work& txn, const RemoteRef remote, const uint32_t apiKeyId, const std::string& bucket,
                     const std::optional<std::string>& storageTierId) {
+    if (!txn.exec("SELECT 1 FROM vault_remote WHERE vault_id = $1 AND id = $2 AND bucket <> $3",
+                  pqxx::params{remote.vault_id, remote.id, bucket}).empty())
+        nameBucketOfRuns(txn, remote.id);
     const auto res = txn.exec(pqxx::prepped{"update_vault_remote"},
                               pqxx::params{remote.vault_id, remote.id, apiKeyId, bucket, storageTierId});
     if (res.affected_rows() == 0)
@@ -154,6 +163,7 @@ void Remote::remove(pqxx::work& txn, const RemoteRef remote) {
     if (txn.exec("SELECT 1 FROM vault_remote WHERE id = $1 FOR UPDATE", id).empty()) return;
     recovery::Usage::keepWithoutRemote(txn, remote);
     txn.exec("UPDATE upstream_object_version SET remote_id = NULL WHERE remote_id = $1", id);
+    nameBucketOfRuns(txn, remote.id);
     txn.exec("UPDATE sync_event SET remote_id = NULL WHERE remote_id = $1", id);
     txn.exec("DELETE FROM vault_remote WHERE id = $1", id);
 }

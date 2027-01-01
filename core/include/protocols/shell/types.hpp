@@ -31,20 +31,29 @@ struct TransferPeer {
     std::optional<uint64_t> putSize;  // put: the byte count the client declared
 };
 
+// A connection whose client answers questions for a secret, and whether it reads them from a pipe or file.
+struct SecretSource {
+    SocketIO* io = nullptr;
+    bool piped = false;
+};
+
 struct CommandCall {
     std::string name;
-    std::vector<FlagKV> options;
-    std::vector<std::string> positionals, original_positionals;
+    std::vector<FlagKV> options{};
+    std::vector<std::string> positionals{}, original_positionals{};
     bool rewrote = false;
-    std::shared_ptr<rbac::identities::User> user;
+    std::shared_ptr<rbac::identities::User> user{};
     SocketIO* io = nullptr; // if set, command was run interactively
-    std::optional<TransferPeer> transfer;
+    // Where a secret is read, also when `io` is not set as questions are off (--yes) or nobody is at a terminal. Without one it
+    // is `io`. Commands ask through util/secretInput.hpp.
+    SecretSource secrets{};
+    std::optional<TransferPeer> transfer{};
     // A document the vh client read on the caller's side and attached (protocols/shell/ClientInput.hpp); the daemon
     // never opens the path the caller named.
-    std::optional<std::string> input;
+    std::optional<std::string> input{};
 
     // owns any strings you create at runtime (JSON, rewrites, etc.)
-    std::vector<std::string> arena;
+    std::vector<std::string> arena{};
 
     [[nodiscard]] inline std::vector<std::string> constructFullArgs() const {
         if (name == "vh" && original_positionals.empty()) return {};

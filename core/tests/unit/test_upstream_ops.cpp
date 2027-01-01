@@ -31,6 +31,7 @@
 #include <nlohmann/json.hpp>
 
 #include <functional>
+#include <map>
 #include <set>
 #include <thread>
 
@@ -550,6 +551,7 @@ TEST_F(UpstreamOpsTest, AProtectedBucketRefusesEveryOperation) {
     const auto name = bucketName();
     seedBucket(name, {{"keep.txt", 1}});
     (void)up::protect(superUser, keyId, name, "production backups");
+    EXPECT_EQ(up::protect(superUser, keyId, name, "production backups").state, up::BucketState::Protected);
     const auto before = callsOn(name);
 
     EXPECT_THROW((void)up::inspect(superUser, keyId, name), ops::Denied);
@@ -592,6 +594,7 @@ TEST_F(UpstreamOpsTest, AProtectedBucketRefusesEveryOperation) {
     const auto entries = up::audit(superUser, {.bucket = name});
     std::set<std::string> actions;
     for (const auto& e : entries) actions.insert(e.action + ":" + e.outcome);
+    EXPECT_EQ(std::ranges::count(entries, std::string("protect"), &up::AuditEntry::action), 1) << "the same again is no change";
     EXPECT_TRUE(actions.contains("protect:ok"));
     EXPECT_TRUE(actions.contains("unprotect:ok"));
     EXPECT_TRUE(actions.contains("inspect:refused"));
@@ -865,6 +868,16 @@ TEST_F(UpstreamOpsTest, AdminEnableResolvesTheAccountAndKeysInUseByEventsCannotB
     EXPECT_THROW((void)ops::api_keys::remove(superUser, keyId), ops::Invalid) << "bound to a vault, too";
     db::query::upstream::Subscription::setState(sub->id, storage::upstream::model::SubscriptionState::Removed, std::nullopt);
     EXPECT_NO_THROW((void)up::disableAdmin(superUser, keyId));
+    EXPECT_FALSE(up::disableAdmin(superUser, keyId).enabled);
+
+    // Checked or switched to what it is: no event of its own.
+    const auto again = awsKey(superUser);
+    EXPECT_TRUE(up::enableAdmin(superUser, again, {}).enabled);
+    std::map<std::string, int> events;
+    for (const auto& e : up::audit(superUser, {.limit = 1000}))
+        if (e.api_key_id == keyId || e.api_key_id == again) ++events[e.action];
+    EXPECT_EQ(events["admin.enable"], 2) << "once for each key";
+    EXPECT_EQ(events["admin.disable"], 1);
 }
 
 TEST_F(UpstreamOpsTest, ChangingAKeysEndpointForgetsItsAccount) {

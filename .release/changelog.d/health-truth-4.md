@@ -1,0 +1,4 @@
+- Fix: --yes answers confirmations only; a command that needs a secret asks for it at a terminal and else reads standard input
+- Fix: vh vault sync runs shows each run's bucket instead of the remote's name; stats.vault.sync.runs: new bucket (migration 227)
+- Fix: switches set to what they are already leave no audit event (s3-gateway enable and the others)
+- Fix: health findings name the owner of a vault whose name another vault has too

@@ -11,6 +11,8 @@
 #include "db/query/stats/MetricSamples.hpp"
 #include "db/query/stats/OperationStats.hpp"
 #include "db/query/stats/Snapshot.hpp"
+#include "db/query/vault/Remote.hpp"
+#include "db/query/vault/Vault.hpp"
 #include "ops/Error.hpp"
 #include "ops/Stats.hpp"
 #include "ops/Vaults.hpp"
@@ -24,12 +26,15 @@
 #include "stats/model/DashboardOverview.hpp"
 #include "stats/model/OperationStats.hpp"
 #include "stats/model/StatsTrends.hpp"
+#include "sync/model/Event.hpp"
+#include "vault/model/S3Vault.hpp"
 #include "vault/model/Vault.hpp"
 
 #include <nlohmann/json.hpp>
 #include <pqxx/pqxx>
 
 #include <ctime>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -211,7 +216,7 @@ TEST_F(HealthDrilldownDb, TheCommandLineReadsTheSame) {
     EXPECT_EQ(ids(json::parse(out)), (std::vector<std::uint64_t>{last, old}));
     EXPECT_NE(test::parity::cli(*router, line, stranger).first, 0);
 
-    // Killed right after its start: nobody saw it end, so it has no length. And a bucket is told by its name.
+    // Killed right after its start: nobody saw it end, so it has no length. And the bucket is told.
     exec("TRUNCATE sync_event CASCADE");
     exec("WITH k AS (INSERT INTO api_keys (user_id, name, provider, region, endpoint, access_key, encrypted_secret_access_key, iv) "
          "VALUES (" + std::to_string(superUser->id) + ", 'hd', 'AWS', 'us-east-1', '', 'hd', '\\x00', '\\x00') RETURNING id) "
@@ -221,7 +226,8 @@ TEST_F(HealthDrilldownDb, TheCommandLineReadsTheSame) {
         ", '" + std::string(db::query::sync::Event::kServerStopped) + "', (SELECT id FROM vault_remote WHERE name = 'nearby')");
     const auto cut = test::parity::cli(*router, line, owner).second;
     EXPECT_EQ(cut.find("0s"), std::string::npos) << cut;
-    EXPECT_NE(cut.find("nearby"), std::string::npos) << cut;
+    EXPECT_NE(cut.find("hd-bucket"), std::string::npos) << cut;
+    EXPECT_EQ(cut.find("nearby"), std::string::npos) << "the bucket, not what the vault calls it: " << cut;
     EXPECT_TRUE(page({}).at("runs").at(0).at("duration_seconds").is_null());
     exec("TRUNCATE sync_event CASCADE");
     exec("DELETE FROM vault_remote WHERE name = 'nearby'");
@@ -257,6 +263,66 @@ TEST_F(HealthDrilldownDb, TheFindingNamesFailuresOnlyNewestFirst) {
     std::vector<std::string> named;
     for (const auto& s : card.warnings.front().why.subjects) named.push_back(s.recordId.value_or(""));
     EXPECT_EQ(named, newestFirst);
+}
+
+// A run says which bucket it worked with, also after the remote got another one or went.
+TEST_F(HealthDrilldownDb, ARunKeepsTheBucketItWorkedWith) {
+    using db::query::vault::Remote;
+    const auto key = db::Transactions::exec("test key", [&](pqxx::work& txn) {
+        return txn.exec("INSERT INTO api_keys (user_id, name, provider, region, endpoint, access_key, encrypted_secret_access_key, iv) "
+                        "VALUES ($1, 'hd-move', 'AWS', 'us-east-1', '', 'hd-move', '\\x00', '\\x00') RETURNING id",
+                        pqxx::params{superUser->id}).one_field_ref().as<std::uint32_t>();
+    });
+    const auto remote = db::Transactions::exec("test remote", [&](pqxx::work& txn) {
+        return Remote::insert(txn, vaultId, {.id = 0, .api_key_id = key, .bucket = "first", .storage_tier_id = {}, .name = "s3"});
+    });
+    const auto buckets = [&] {
+        std::vector<json> out;
+        for (const auto& r : page({}).at("runs")) out.push_back(r.at("bucket"));
+        return out;
+    };
+    const auto recorded = [&](const std::uint64_t after) {
+        const auto event = std::make_shared<sync::model::Event>();
+        event->vault_id = vaultId;
+        event->remote_id = remote.id;
+        event->run_uuid = db::Transactions::exec("uuid", [](pqxx::work& txn) { return txn.exec("SELECT gen_random_uuid()").one_field_ref().as<std::string>(); });
+        event->timestamp_begin = static_cast<std::time_t>(kStart + after);
+        db::query::sync::Event::create(event);
+    };
+    run(vaultId, 0, 1, "success", ", remote_id", ", " + std::to_string(remote.id));   // as an older server left it
+    recorded(100);
+    EXPECT_EQ(buckets(), (std::vector<json>{"first", "first"}));
+    EXPECT_EQ(page({}).at("runs").at(0).at("remote_name"), "s3");
+
+    db::Transactions::exec("another bucket", [&](pqxx::work& txn) { Remote::update(txn, remote, key, "second", std::nullopt); });
+    recorded(200);
+    EXPECT_EQ(buckets(), (std::vector<json>{"second", "first", "first"}));
+    db::Transactions::exec("remote goes", [&](pqxx::work& txn) { Remote::remove(txn, remote); });
+    run(vaultId, 300, 1);
+    EXPECT_EQ(buckets(), (std::vector<json>{nullptr, "second", "first", "first"})) << "nobody guesses one";
+    EXPECT_TRUE(page({}).at("runs").at(1).at("remote_name").is_null());
+}
+
+// Vault names are unique per owner only.
+TEST_F(HealthDrilldownDb, TwoVaultsOfOneNameAreToldApartByTheirOwners) {
+    const auto create = [](const std::shared_ptr<rbac::identities::User>& whose) {
+        return ops::vaults::create(superUser, {.name = "hd_same", .type = vault::model::VaultType::Local, .owner_id = whose->id})->id;
+    };
+    const auto theirs = create(owner);
+    EXPECT_EQ(db::query::vault::Vault::names().at(theirs), "hd_same");
+    const auto others = create(stranger);
+    const auto names = db::query::vault::Vault::names();
+    EXPECT_EQ(names.at(theirs), "hd_same (hd_owner's)");
+    EXPECT_EQ(names.at(others), "hd_same (hd_stranger's)");
+    EXPECT_EQ(names.at(vaultId), "hd_one");
+
+    exec("INSERT INTO operations (operation, target, fs_entry_id, source_path, destination_path, status, created_at) "
+         "SELECT 'move', 'file', MIN(id), '/a', '/b', 'pending', CURRENT_TIMESTAMP - INTERVAL '20 minutes' FROM fs_entry WHERE vault_id = " +
+         std::to_string(others));
+    stats::model::DashboardCardSummary card;
+    stats::model::fillOperationsCard(card, *db::query::stats::OperationStats::snapshot(), names);
+    ASSERT_EQ(card.errors.size(), 1u);
+    EXPECT_EQ(card.errors.front().why.subjects.at(0).detail, "in vault \"hd_same (hd_stranger's)\"");
 }
 
 // "1 upload stalled" helps nobody: which one, since when, and how far it came.

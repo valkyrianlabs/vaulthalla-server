@@ -162,6 +162,8 @@ struct LocalVersioningPolicy {
     std::optional<unsigned int> keep_last;       // per file
     std::optional<unsigned int> max_age_days;
     std::optional<uint64_t> quota_bytes;         // physical bytes of local versions
+
+    bool operator==(const LocalVersioningPolicy&) const = default;
 };
 
 // A change to the local versioning policy: absent = unchanged; for the limits 0 = no limit.

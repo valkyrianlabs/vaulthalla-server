@@ -266,6 +266,7 @@ protected:
         previous = config::Registry::get();
         start();
         notifications::account::setSinkForTesting([](const auto&) {});
+        ops_config::setGatewayRestartForTesting([this] { ++gatewayRestarts; });
         sink = std::make_shared<spdlog::sinks::ostream_sink_mt>(lines);
         sink->set_pattern("%v");
         log::Registry::audit()->sinks().push_back(sink);
@@ -273,6 +274,7 @@ protected:
     void TearDown() override {
         std::erase(log::Registry::audit()->sinks(), sink);
         notifications::account::setSinkForTesting(nullptr);
+        ops_config::setGatewayRestartForTesting(nullptr);
         paths::configPath = previousPath;
         paths::backingPath = previousBacking;
         config::Registry::set(previous);
@@ -301,6 +303,7 @@ protected:
     ops::Actor admin = test::identities::detachedUser(9301, "settings_admin", std::make_shared<rbac::role::Admin>(rbac::role::Admin::SuperAdmin()));
     fs::path root, previousPath, previousBacking;
     Config previous;
+    int gatewayRestarts = 0;
     std::ostringstream lines;
     spdlog::sink_ptr sink;
 };
@@ -312,7 +315,6 @@ TEST_F(SettingsAuditWrites, EverySectionLeavesItsEventWhenItIsSaved) {
     const auto untold = untoldSettings();
     std::set<std::string> groups, sections;
     for (const auto& change : eachChanged()) {
-        if (change.name == "s3_gateway.enabled") continue;   // would start the gateway in this process
         const bool first = groups.insert(change.path.front() + "." + (change.path.size() > 2 ? change.path[1] : "")).second;
         if (!first && !whole.contains(change.path.front())) continue;
         sections.insert(change.path.front());
@@ -338,6 +340,17 @@ TEST_F(SettingsAuditWrites, ASaveThatChangesNothingLeavesNone) {
     (void)ops_config::commitForTesting(admin, config::Registry::get());
     (void)ops_config::saveSettings(admin, json(config::Registry::get()));
     EXPECT_EQ(recorded(), std::vector<std::string>{});
+}
+
+// `vh s3-gateway enable` starts a gateway again that is on already, which changes no setting.
+TEST_F(SettingsAuditWrites, SwitchingTheGatewayToWhatItIsLeavesNoEvent) {
+    (void)ops_config::setGatewayEnabled(admin, false);
+    EXPECT_EQ(recorded(), std::vector<std::string>{});
+    (void)ops_config::setGatewayEnabled(admin, true);
+    EXPECT_EQ(recorded(), std::vector<std::string>{"[ops::config] settings_admin changed s3_gateway.enabled from off to on"});
+    (void)ops_config::setGatewayEnabled(admin, true);
+    EXPECT_EQ(recorded(), std::vector<std::string>{});
+    EXPECT_EQ(gatewayRestarts, 3);
 }
 
 TEST_F(SettingsAuditWrites, WhatWaitsForARestartSaysSo) {

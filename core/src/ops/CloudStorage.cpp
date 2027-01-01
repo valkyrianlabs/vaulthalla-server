@@ -1407,10 +1407,12 @@ NewVaultsResult setNewVaultsDefault(const Actor& actor, const bool on, const Cha
     if (!on) {
         if (channel != Channel::Cli && d::hasPendingRequest("new_vaults", std::nullopt))
             d::requireNativeRequestDecision();
+        const auto account = d::DB::account();
         d::DB::setNewVaults(false);
         if (channel == Channel::Cli) d::cancelPending(actor, "new_vaults", std::nullopt, "turned off");
-        d::auditActor(actor, "cloud.storage.new_vaults", std::nullopt, {{"on", false}, {"channel", d::channelName(channel)}},
-                      "turned off managed storage for new vaults");
+        if (!account || account->new_vaults)   // off already leaves no event
+            d::auditActor(actor, "cloud.storage.new_vaults", std::nullopt, {{"on", false}, {"channel", d::channelName(channel)}},
+                          "turned off managed storage for new vaults");
         return {.new_vaults = false, .state = "off", .request = std::nullopt};
     }
     const auto pin = d::pinned();
@@ -1426,6 +1428,12 @@ NewVaultsResult setNewVaultsDefault(const Actor& actor, const bool on, const Cha
         return {.new_vaults = account && account->new_vaults, .state = state, .request = std::move(req)};
     }
     auth::stepup::requireDeviceKeys("cloud.storage.new_vaults:" + pin->fingerprint);
+    // On already, and consented to against the key that is pinned now: the consent there is stays.
+    if (const auto account = d::DB::account(); account && account->new_vaults && account->new_vaults_consent &&
+                                               account->new_vaults_consent->fingerprint == pin->fingerprint) {
+        d::cancelPending(actor, "new_vaults", std::nullopt, "set directly");
+        return {.new_vaults = true, .state = "on", .request = std::nullopt};
+    }
     const d::Consent consent{.by = d::who(actor), .at = d::now(), .channel = d::channelName(channel),
                              .generation = pin->generation, .fingerprint = pin->fingerprint};
     d::DB::setNewVaults(true, consent);

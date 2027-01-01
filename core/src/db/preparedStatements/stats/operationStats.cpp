@@ -180,13 +180,14 @@ void vh::db::Connection::initPreparedOperationStats() const {
             SELECT *
             FROM (
                 SELECT 'operation' AS source, o.id::text AS id, o.operation, v.name AS vault_name,
-                       0::bigint AS bytes_expected, 0::bigint AS bytes_received, o.created_at::timestamptz AS started_at
+                       0::bigint AS bytes_expected, 0::bigint AS bytes_received, o.created_at::timestamptz AS started_at,
+                       COALESCE(v.id, 0)::bigint AS vault_id
                 FROM operations o
                 LEFT JOIN fs_entry fs ON fs.id = o.fs_entry_id
                 LEFT JOIN vault v ON v.id = fs.vault_id
                 WHERE o.status IN ('pending', 'in_progress') AND o.created_at < CURRENT_TIMESTAMP - INTERVAL '15 minutes'
                 UNION ALL
-                SELECT 'share_upload', su.id::text, 'upload', v.name, su.expected_size_bytes, su.received_size_bytes, su.started_at
+                SELECT 'share_upload', su.id::text, 'upload', v.name, su.expected_size_bytes, su.received_size_bytes, su.started_at, v.id::bigint
                 FROM share_upload su
                 JOIN share_link sl ON sl.id = su.share_id
                 JOIN vault v ON v.id = sl.vault_id

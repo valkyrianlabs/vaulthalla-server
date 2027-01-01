@@ -657,7 +657,9 @@ TEST_F(MfaPolicyDb, WhoMayResetWhomOnTheWeb) {
     EXPECT_TRUE(policy::requirement(*plain).required);
     EXPECT_EQ(policy::requirement(*plain).reason, policy::Reason::UserRequired);
 
+    EXPECT_NO_THROW(ops::mfa::require(boss, plain->id, true, ops::mfa::Channel::Web));   // as it is
     const auto events = trail(since, {"auth.mfa.admin."});
+    EXPECT_EQ(std::ranges::count_if(events, [](const auto& e) { return e.action == "auth.mfa.admin.require" && e.outcome == "success"; }), 1);
     const auto denied = std::ranges::count_if(events, [](const auto& e) { return e.outcome == "denied"; });
     EXPECT_GE(denied, 5) << "every refusal is audited";
 }

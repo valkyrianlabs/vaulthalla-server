@@ -147,12 +147,14 @@ void setStopped(const Actor& actor, const std::string& server, const std::string
     if (!vh::peer::proxy_lane::isLinkId(linkId)) throw Invalid("link_id is the id of a link, as in the list");
     auto row = db::query::peer::Peers::latestByNodeId(server);
     if (!row) row = peers::resolveRef(server);
+    const bool was = vh::peer::proxy_links::stopped(row->node_id, linkId);
     if (!vh::peer::proxy_links::setStopped(row->node_id, linkId, stopped ? std::make_optional(actor->name()) : std::nullopt))
         throw NotFound("No such link of " + row->name + " has been here");
     if (!row->revoked()) {
         if (stopped) mirror_detail::front::cancelLink(row->id, linkId);
         if (const auto links = vh::peer::linkService()) links->offerProxy(row->id);
     }
+    if (was == stopped) return;
     audit::record({.action = stopped ? "proxy.link.stop" : "proxy.link.allow", .actor_id = actor->id, .actor = actor->name(),
                    .details = {{"peer", row->id}, {"node_id", row->node_id}, {"link", linkId}}},
                   "[Proxy Mirror] " + actor->name() + (stopped ? " ended link " : " allowed link ") + linkId + " of linked server " +

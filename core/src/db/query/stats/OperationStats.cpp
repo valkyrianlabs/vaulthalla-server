@@ -126,7 +126,8 @@ std::shared_ptr<Model> snapshotWithQueries(
                                          .operation = operationStatsString(row, "operation"), .vaultName = operationStatsString(row, "vault_name"),
                                          .bytesExpected = operationStatsUInt64(row, "bytes_expected"),
                                          .bytesReceived = operationStatsUInt64(row, "bytes_received"),
-                                         .startedAt = optionalOperationStatsTimestamp(row, "started_at")});
+                                         .startedAt = optionalOperationStatsTimestamp(row, "started_at"),
+                                         .vaultId = static_cast<std::uint32_t>(operationStatsUInt64(row, "vault_id"))});
     }
 
     stats->finalize();

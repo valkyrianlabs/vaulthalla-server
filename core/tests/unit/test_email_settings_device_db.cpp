@@ -6,17 +6,29 @@
 // accounts that aren't super admins are refused; the console steps up as before; the recovery cooldown still holds.
 #include "../helpers/aws_sessions.hpp"
 #include "../helpers/db_suite.hpp"
+#include "../helpers/parity.hpp"
+#include "../helpers/terminal.hpp"
 #include "../helpers/web_session.hpp"
 
 #include "audit/Trail.hpp"
 #include "auth/mfa/Recovery.hpp"
 #include "config/Registry.hpp"
 #include "db/Transactions.hpp"
+#include "device/ServerIdentity.hpp"
+#include "email/providers/ResendProvider.hpp"
+#include "email/providers/SesProvider.hpp"
 #include "ops/Config.hpp"
 #include "ops/Error.hpp"
+#include "protocols/device/Service.hpp"
+#include "protocols/shell/Router.hpp"
+#include "protocols/shell/commands/all.hpp"
 #include "protocols/ws/handler/Email.hpp"
 #include "protocols/ws/handler/Settings.hpp"
+#include "runtime/Deps.hpp"
+#include "runtime/Manager.hpp"
 
+#include <boost/asio/io_context.hpp>
+#include <boost/asio/ip/tcp.hpp>
 #include <gtest/gtest.h>
 #include <nlohmann/json.hpp>
 #include <paths.h>
@@ -186,6 +198,131 @@ TEST_F(EmailSettingsDeviceDb, WhatChangedWhileAwsWasAskedStays) {
     EXPECT_EQ(current().at("email").at("ses").at("auth"), "roles_anywhere");
     EXPECT_EQ(current().at("websocket_server").at("max_connections"), 77);
     mac.session->close();
+}
+
+// Roles Anywhere replaces the stored access key: the trail says it was cleared, and nothing of it.
+TEST_F(EmailSettingsDeviceDb, AClearedSecretIsToldAsClearedWithoutItsValue) {
+    const auto admin = newUser("super_admin");
+    const auto mac = pairedDevice(admin);
+    const vh::test::aws_sessions::Fake aws;
+    auto keys = vh::config::Registry::get();
+    keys.email.ses.auth = vh::aws::AuthMode::AccessKey;
+    keys.email.ses.roles_anywhere.reset();
+    vh::config::Registry::set(keys);
+    setEmailSecrets(admin, {.ses_access_key_id = "AKIAWASHERE", .ses_secret_access_key = "hunter2-hunter2"});
+    EXPECT_EQ(lastAudit(admin, "email.settings.change").value("changed", ""), "email.ses.access_key_id,email.ses.secret_access_key");
+
+    const auto roles = vh::test::aws_sessions::config("email");
+    const auto saved = update(mac.session, {{"email", {{"ses", {{"auth", "roles_anywhere"},
+                                                                {"roles_anywhere", {{"trust_anchor_arn", roles.trust_anchor_arn},
+                                                                                    {"profile_arn", roles.profile_arn},
+                                                                                    {"role_arn", roles.role_arn}}}}}}}});
+    ASSERT_TRUE(saved.ok) << saved.code << " " << saved.message;
+    using Ses = email::providers::SesProvider;
+    EXPECT_FALSE(runtime::Deps::get().secretsManager->hasSecret(Ses::kAccessKeySecret));
+    EXPECT_FALSE(runtime::Deps::get().secretsManager->hasSecret(Ses::kSecretKeySecret));
+    EXPECT_TRUE(vh::audit::Trail::instance()->flushNow());
+    const auto told = db::Transactions::exec("cleared secret", [&](pqxx::work& txn) {
+        std::vector<std::string> out;
+        for (const auto& row : txn.exec("SELECT message, details FROM audit_event WHERE actor_id = $1 ORDER BY seq", pqxx::params{admin->id}))
+            out.push_back(row[0].as<std::string>() + row[1].as<std::string>());
+        return out;
+    });
+    int cleared = 0;
+    for (const auto& event : told) {
+        EXPECT_EQ(event.find("AKIAWASHERE"), std::string::npos) << event;
+        EXPECT_EQ(event.find("hunter2"), std::string::npos) << event;
+        if (event.find("email.ses.access_key_id (cleared), email.ses.secret_access_key (cleared)") != std::string::npos) ++cleared;
+    }
+    EXPECT_EQ(cleared, 1);
+    mac.session->close();
+}
+
+// `vh email provider resend set` and `ses set`: with --yes the key is still asked for, and without a terminal read.
+TEST_F(EmailSettingsDeviceDb, AProviderKeyIsTypedOrReadAlsoWithYes) {
+    using test::terminal::At;
+    const auto admin = newUser("super_admin");
+    const auto router = vh::test::parity::shellRouter();
+    protocols::shell::commands::registerEmailCommands(router);
+    const auto& secrets = runtime::Deps::get().secretsManager;
+    const auto vh = [&](const std::string& line, const std::vector<std::string>& answers, const At at) {
+        const auto seen = test::terminal::run([&](const protocols::shell::CommandCall& call) {
+            return router->executeLine(line, admin, call.io, std::nullopt, std::nullopt, call.secrets);
+        }, {}, answers, at);
+        EXPECT_TRUE(seen.result);
+        for (const auto& secret : answers) {
+            const auto all = seen.text + (seen.result ? seen.result->stdout_text + seen.result->stderr_text : "");
+            if (secret.size() > 3) EXPECT_EQ(all.find(secret), std::string::npos) << line;
+        }
+        return seen;
+    };
+    constexpr auto* kResend = email::providers::ResendProvider::kApiKeySecret;
+    EXPECT_EQ(vh("email provider resend set", {"re_first"}, At::Terminal).result->exit_code, 0);
+    EXPECT_EQ(secrets->getSecret(kResend), "re_first");
+    EXPECT_EQ(vh("email provider resend set --yes", {"re_second"}, At::TerminalWithoutQuestions).result->exit_code, 0);
+    EXPECT_EQ(secrets->getSecret(kResend), "re_second");
+    EXPECT_EQ(vh("email provider resend set --yes", {"re_third"}, At::Pipe).result->exit_code, 0);
+    EXPECT_EQ(secrets->getSecret(kResend), "re_third");
+
+    // A stored one isn't replaced without a yes, and nobody is there to ask.
+    const auto stored = vh("email provider resend set", {"re_fourth"}, At::Pipe);
+    EXPECT_NE(stored.result->exit_code, 0);
+    EXPECT_EQ(stored.asked, 0u);
+    EXPECT_NE(stored.result->stderr_text.find("already stored; add --yes to replace it"), std::string::npos) << stored.result->stderr_text;
+    EXPECT_EQ(secrets->getSecret(kResend), "re_third");
+    // No client to read from, such as one that turned questions off.
+    const auto none = router->executeLine("email provider resend set --yes", admin);
+    EXPECT_NE(none.stderr_text.find("on standard input: vh email provider resend set"), std::string::npos) << none.stderr_text;
+
+    const auto ses = vh("email provider ses set --access --secret --yes", {"AKIAEXAMPLE", "a-secret-access-key"}, At::Pipe);
+    EXPECT_EQ(ses.result->exit_code, 0) << ses.result->stderr_text;
+    using Ses = email::providers::SesProvider;
+    EXPECT_EQ(secrets->getSecret(Ses::kAccessKeySecret), "AKIAEXAMPLE");
+    EXPECT_EQ(secrets->getSecret(Ses::kSecretKeySecret), "a-secret-access-key");
+    const auto which = vh("email provider ses set --yes", {"AKIAOTHER"}, At::Pipe);
+    EXPECT_EQ(which.asked, 0u);
+    EXPECT_NE(which.result->stderr_text.find("--access --secret"), std::string::npos) << which.result->stderr_text;
+}
+
+// Saved, and the port is somebody else's: the change is told, and that it doesn't work yet.
+TEST_F(EmailSettingsDeviceDb, AListenerThatCantTakeItsNewPortIsTold) {
+    const auto admin = newUser("super_admin");
+    boost::asio::io_context io;
+    const boost::asio::ip::tcp::acceptor taken(io, {boost::asio::ip::address_v4::loopback(), 0});
+    const auto before = vh::config::Registry::get();
+    auto cfg = before;
+    cfg.device_server.enabled = false;
+    vh::config::Registry::set(cfg);
+    const auto listener = runtime::Manager::instance().getDeviceServer();
+    const auto identity = vh::device::currentServerIdentity();
+    listener->setIdentityForTesting(vh::device::ServerIdentity::generate());
+    listener->start();
+
+    cfg.device_server.enabled = true;
+    cfg.device_server.port = taken.local_endpoint().port();
+    cfg.device_server.remote = false;
+    (void)commitForTesting(admin, cfg);
+    EXPECT_TRUE(listener->listenerStatus().error);
+    listener->stop();
+    listener->setIdentityForTesting(identity);
+    vh::config::Registry::set(before);
+
+    EXPECT_TRUE(vh::audit::Trail::instance()->flushNow());
+    const auto told = db::Transactions::exec("listener event", [&](pqxx::work& txn) {
+        std::vector<std::vector<std::string>> out;
+        for (const auto& row : txn.exec("SELECT outcome, message, details FROM audit_event WHERE actor_id = $1 AND action = 'ops.config' "
+                                        "ORDER BY seq", pqxx::params{admin->id}))
+            out.push_back({row[0].as<std::string>(), row[1].as<std::string>(), row[2].as<std::string>()});
+        return out;
+    });
+    ASSERT_EQ(told.size(), 2u);
+    EXPECT_EQ(told[0][0], "success");
+    EXPECT_NE(told[0][1].find("device_server.enabled from off to on"), std::string::npos) << told[0][1];
+    EXPECT_EQ(told[1][0], "failure");
+    EXPECT_NE(told[1][1].find("changed in device_server is saved but doesn't work yet: "), std::string::npos) << told[1][1];
+    const auto details = json::parse(told[1][2]);
+    EXPECT_EQ(details.at("section"), "device_server");
+    EXPECT_EQ(details.at("effect"), "failed");
 }
 
 TEST_F(EmailSettingsDeviceDb, EveryOtherCallerIsHeldToWhatItWas) {

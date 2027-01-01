@@ -160,11 +160,13 @@ void clear() noexcept {
 State set(const vault::model::RemoteRef remote, const Mode newMode, const std::optional<std::string>& reason,
           const std::string& setBy) {
     const auto vaultId = remote.vault_id;
-    const auto before = state(remote).mode;
+    const auto was = state(remote);
+    const auto before = was.mode;
     const auto stored = remote.id != 0 ? db::query::vault::RemoteAccess::set(remote, newMode, reason, setBy)
         : std::nullopt;
     if (!stored) throw std::invalid_argument("vault " + std::to_string(vaultId) + " is not a live S3 vault");
     remote_access_detail::remember(remote, *stored);
+    if (newMode == before && reason == was.reason) return *stored;   // nothing was changed
     vh::audit::record({.action = "vault.remote.access", .outcome = vh::audit::Outcome::Success, .actor_id = std::nullopt,
                        .actor = setBy, .vault_id = vaultId, .entry_id = std::nullopt,
                        .details = {{"remote_id", static_cast<int64_t>(remote.id)},

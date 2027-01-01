@@ -17,6 +17,7 @@
 #include "protocols/shell/SocketIO.hpp"
 #include "protocols/shell/util/argsHelpers.hpp"
 #include "protocols/shell/util/rolesAnywhere.hpp"
+#include "protocols/shell/util/secretInput.hpp"
 #include "aws/Sessions.hpp"
 #include "runtime/Deps.hpp"
 #include "usage/include/UsageManager.hpp"
@@ -189,33 +190,35 @@ std::optional<CommandResult> confirmOverwrite(const CommandCall& call, const std
     if (!deps.secretsManager)
         return invalid("email provider set: secrets manager is unavailable");
 
-    if (deps.secretsManager->hasSecret(secretKey) && !hasKey(call, "yes")) {
-        if (!call.io->confirm(label + " is already stored. Overwrite it? [no]", true))
-            return invalid("email provider set: overwrite cancelled");
+    if (!deps.secretsManager->hasSecret(secretKey) || hasKey(call, "yes")) return std::nullopt;
+    if (!call.io) {
+        noteConfirmationNeeded("", {"--yes"});
+        return invalid("email provider set: " + label + " is already stored; add --yes to replace it");
     }
-
+    if (!call.io->confirm(label + " is already stored. Overwrite it? [no]", true))
+        return invalid("email provider set: overwrite cancelled");
     return std::nullopt;
 }
+
+constexpr auto* kResendSet = "email provider resend set";
+constexpr auto* kResendKey = "the Resend API key";
 
 CommandResult handleProviderResendSet(const CommandCall& call) {
     if (auto denied = requireSuperAdmin(call, "email.resend.api_key"); denied.exit_code != 0) return denied;
     const auto usage = resolveUsage({"email", "provider", "resend", "set"});
     validatePositionals(call, usage);
 
-    if (!call.io)
-        return invalid("email provider resend set: hidden prompt requires an interactive CLI session");
-
-    const auto secretKey = ::vh::email::providers::ResendProvider::kApiKeySecret;
-    if (auto err = confirmOverwrite(call, secretKey, "A Resend API key"))
-        return *err;
-
-    const auto apiKey = call.io->promptSecret("Resend API key:");
-    if (apiKey.empty())
-        return invalid("email provider resend set: API key cannot be empty");
-
-    ops::config::setEmailSecrets(call.user, {.resend_api_key = apiKey});
+    try {
+        secret_input::require(call, kResendKey, kResendSet);
+        if (auto err = confirmOverwrite(call, ::vh::email::providers::ResendProvider::kApiKeySecret, "A Resend API key")) return *err;
+        ops::config::setEmailSecrets(call.user, {.resend_api_key = secret_input::ask(call, kResendKey, "Resend API key:", kResendSet)});
+    } catch (const ops::Error& e) {
+        return invalid(std::string(kResendSet) + ": " + e.what());
+    }
     return ok("Stored Resend API key secret for operator email delivery.");
 }
+
+constexpr auto* kSesSet = "email provider ses set";
 
 CommandResult handleProviderSesSet(const CommandCall& call) {
     if (auto denied = requireSuperAdmin(call, "email.ses"); denied.exit_code != 0) return denied;
@@ -234,10 +237,11 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
     const bool accessKeyFlags = hasKey(call, "access") || hasKey(call, "secret");
     if (rolesAnywhere && accessKeyFlags)
         return invalid("email provider ses set: SES uses either IAM Roles Anywhere or an access key, not both");
-    if (!rolesAnywhere && !call.io)
-        return invalid("email provider ses set: pass --setup-code (`vh aws setup --email` prints the link that makes one); "
-                       "an access key needs an interactive CLI session");
     if (!rolesAnywhere && !accessKeyFlags) {
+        // Which of the two is a question of its own, and not one that --yes answers.
+        if (!call.io)
+            return invalid("email provider ses set: pass --setup-code (`vh aws setup --email` prints the link that makes one), or "
+                           "--access --secret for an access key, whose ID and secret are then asked for");
         if (call.io->confirm("Sign in with IAM Roles Anywhere? Recommended: no long-lived access key. [yes]", false)) {
             try {
                 rolesAnywhere = setUpRolesAnywhere(call, {.email = true, .region = cfg.email.ses.region});
@@ -251,8 +255,6 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
         cfg.email.ses.roles_anywhere = std::move(*rolesAnywhere);
         return saveEmailConfig(call, cfg, "SES email signs in with IAM Roles Anywhere.\n");
     }
-    call.io->print(std::string(kAccessKeyWarning) + "\n");
-
     auto& deps = runtime::Deps::get();
     if (!deps.secretsManager)
         return invalid("email provider ses set: secrets manager is unavailable");
@@ -261,6 +263,16 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
     const auto secretOnly = hasKey(call, "secret");
     const auto setAccess = (!accessOnly && !secretOnly) || accessOnly;
     const auto setSecret = (!accessOnly && !secretOnly) || secretOnly;
+
+    const auto command = std::string(kSesSet) + (setAccess ? " --access" : "") + (setSecret ? " --secret" : "");
+    try {
+        secret_input::require(call, setAccess && setSecret ? "the SES access key ID and then, on a line of its own, its secret"
+                                    : setAccess            ? "the SES access key ID"
+                                                           : "the SES secret access key", command);
+    } catch (const ops::Error& e) {
+        return invalid(std::string(kSesSet) + ": " + e.what());
+    }
+    secret_input::tell(call, std::string(kAccessKeyWarning));
 
     if (setAccess) {
         if (auto err = confirmOverwrite(call, ::vh::email::providers::SesProvider::kAccessKeySecret, "An SES access key ID"))
@@ -273,17 +285,13 @@ CommandResult handleProviderSesSet(const CommandCall& call) {
 
     std::optional<std::string> accessKey;
     std::optional<std::string> secretKey;
-
-    if (setAccess) {
-        accessKey = call.io->promptSecret("SES access key ID:");
-        if (accessKey->empty()) return invalid("email provider ses set: access key ID cannot be empty");
+    try {
+        if (setAccess) accessKey = secret_input::ask(call, "the SES access key ID", "SES access key ID:", command);
+        if (setSecret) secretKey = secret_input::ask(call, "the SES secret access key", "SES secret access key:", command);
+        ops::config::setEmailSecrets(call.user, {.ses_access_key_id = accessKey, .ses_secret_access_key = secretKey});
+    } catch (const ops::Error& e) {
+        return invalid(std::string(kSesSet) + ": " + e.what());
     }
-    if (setSecret) {
-        secretKey = call.io->promptSecret("SES secret access key:");
-        if (secretKey->empty()) return invalid("email provider ses set: secret access key cannot be empty");
-    }
-
-    ops::config::setEmailSecrets(call.user, {.ses_access_key_id = accessKey, .ses_secret_access_key = secretKey});
     if (cfg.email.ses.auth != aws::AuthMode::AccessKey || region) {
         cfg.email.ses.auth = aws::AuthMode::AccessKey;
         cfg.email.ses.roles_anywhere.reset();

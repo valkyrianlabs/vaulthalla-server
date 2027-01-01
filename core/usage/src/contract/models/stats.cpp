@@ -120,6 +120,8 @@ std::vector<WsModel> statsVaultModels() {
          statsNullable(statsUint("remote_id")).desc("The bucket it synced with (the vault's remote); null for a local vault, or "
                                                     "when the remote is gone."),
          statsNullable(str("remote_name")).opt().desc("That remote's name in the vault, such as b2."),
+         statsNullable(str("bucket")).opt().desc("The bucket it ran against, also when that remote has another one now or is gone; null for "
+                                                 "a local vault, and where an older server didn't record it."),
          str("status").oneOf({"pending", "running", "success", "stalled", "error", "cancelled"}),
          str("trigger").oneOf({"schedule", "manual", "startup", "webhook", "retry"}).desc(
              "What started it: manual, a person; webhook, the bucket's own notifications; schedule, the server by itself, "

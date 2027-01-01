@@ -503,9 +503,11 @@ AdminStatus enableAdmin(const Actor& actor, const KeyRef& ref, const AdminEnable
     if (account.empty()) throw Invalid("the provider did not report an account for this credential");
 
     manager->setAdmin(key->id, true, account, nlohmann::json(caps).dump(), caps.checked_at);
-    auditRecord(actor, "admin.enable", {.provider = padmin::providerIdentity(key->provider), .account_ref = account, .bucket = ""},
-                key->id, std::nullopt, bmodel::AuditOutcome::Ok,
-                {{"provider_token", newToken ? "stored" : (req.clear_provider_token ? "cleared" : "unchanged")}});
+    // On already: this was a check of the credential and changed nothing.
+    if (!key->admin_enabled || newToken || req.clear_provider_token)
+        auditRecord(actor, "admin.enable", {.provider = padmin::providerIdentity(key->provider), .account_ref = account, .bucket = ""},
+                    key->id, std::nullopt, bmodel::AuditOutcome::Ok,
+                    {{"provider_token", newToken ? "stored" : (req.clear_provider_token ? "cleared" : "unchanged")}});
     return statusOf(findKey(key->id), caps);
 }
 
@@ -514,6 +516,7 @@ AdminStatus disableAdmin(const Actor& actor, const KeyRef& ref) {
     if (const auto n = db::query::upstream::Subscription::countActiveUsingKey(key->id); n > 0)
         throw Conflict("API key '" + key->name + "' operates " + std::to_string(n) +
                        " event subscription(s); turn event-driven sync off for those vaults first");
+    if (!key->admin_enabled) return statusOf(key);
     runtime::Deps::get().apiKeyManager->setAdmin(key->id, false, std::nullopt, std::nullopt, std::nullopt);
     auditRecord(actor, "admin.disable",
                 {.provider = padmin::providerIdentity(key->provider), .account_ref = padmin::staticAccountRef(*key), .bucket = ""},
@@ -589,6 +592,10 @@ BucketRow protect(const Actor& actor, const KeyRef& ref, const std::string& buck
     auto key = authorize(actor, ref, UpPerm::Protect, KeyPerm::View);
     if (reason.empty()) throw Invalid("give a reason for the protection (it is shown to everyone who sees the bucket)");
     const auto id = identityOf(key, bucket, /*strict=*/false);
+    if (id.account_ref)
+        if (const auto current = BucketQuery::getByIdentity(id.provider, *id.account_ref, id.bucket);
+            current && current->is_protected && current->protection_reason == reason)
+            return rowFor(id);
     (void)BucketQuery::protect(id, std::nullopt, actor->id, actor->name(), reason);
     storage::upstream::guard::reload();
     sync::events::subscriptions::onBucketProtected(id);

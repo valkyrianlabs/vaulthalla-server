@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <optional>
 #include <ctime>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -227,6 +228,8 @@ struct SystemHealth {
     HealthSummary summary;
     // The finding classes whose check could not run now: whether they hold is unknown, not that they don't. Not in to_json.
     std::vector<std::string> unchecked;
+    // What a finding calls a vault (db::query::vault::Vault::names); one that isn't in here has its name from above. Not in to_json.
+    std::map<std::uint32_t, std::string> vaultNames;
 
     [[nodiscard]] bool healthy() const noexcept;
     [[nodiscard]] std::string overallStatusString() const;

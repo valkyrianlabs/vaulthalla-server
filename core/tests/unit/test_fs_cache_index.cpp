@@ -122,7 +122,9 @@ TEST_F(FsCacheIndexDbTest, EveryLookupFindsWhatWasFiledLastWhateverHappenedBefor
                 }
             }
             }
-            if (step % 50 == 0) ASSERT_TRUE(cache.consistent()) << "step " << step;
+            if (step % 50 == 0) {
+                ASSERT_TRUE(cache.consistent()) << "step " << step;
+            }
         }
 
         ASSERT_TRUE(cache.consistent());

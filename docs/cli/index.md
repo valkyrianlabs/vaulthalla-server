@@ -131,6 +131,17 @@ VAULTHALLA_NONINTERACTIVE=1 sudo -E vh setup db
 
 or lifecycle options such as `--non-interactive` or `--yes` where available.
 
+### Secrets
+
+An API key or a password is never an option's value where a command asks for it, and never shown. `--yes` answers confirmations only, so:
+
+- at a terminal the command asks for the secret, without an echo, also with `--yes`;
+- without a terminal it reads the secret from standard input, one line each: `vh email provider resend set --yes < resend.key`;
+- with `--non-interactive` or `VAULTHALLA_NONINTERACTIVE=1` at a terminal it asks nothing and says how to give the secret.
+
+This holds for `vh email provider resend set`, `vh email provider ses set --access --secret`, `vh setup set-super-admin-password` and
+`vh upstream admin enable --provider-token`.
+
 ## Command Conventions
 
 Vaulthalla accepts both long option forms and normalized `--key=value` forms:

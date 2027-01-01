@@ -922,7 +922,7 @@ static std::string syncRunsText(const nlohmann::json& page) {
         const auto& took = run.at("duration_seconds");
         table.add_row({count(run, "id"), timestampToString(run.at("started_at").get<std::time_t>()),
                        took.is_null() ? "-" : std::to_string(took.get<std::uint64_t>()) + "s", run.at("status").get<std::string>(),
-                       run.at("trigger").get<std::string>(), run.at("remote_name").is_null() ? "-" : run.at("remote_name").get<std::string>(),
+                       run.at("trigger").get<std::string>(), run.at("bucket").is_null() ? "-" : run.at("bucket").get<std::string>(),
                        count(run, "num_ops_total"), count(run, "num_failed_ops"), count(run, "num_conflicts"),
                        units::sizeText(run.at("bytes_up").get<std::uint64_t>()),
                        units::sizeText(run.at("bytes_down").get<std::uint64_t>())});
