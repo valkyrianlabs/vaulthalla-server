@@ -20,6 +20,7 @@
 #include "protocols/ws/handler/Stats.hpp"
 #include "rbac/role/Admin.hpp"
 #include "stats/SnapshotService.hpp"
+#include "stats/model/DashboardOverview.hpp"
 #include "stats/model/OperationStats.hpp"
 #include "stats/model/StatsTrends.hpp"
 #include "vault/model/Vault.hpp"
@@ -220,6 +221,26 @@ TEST_F(HealthDrilldownDb, AFailedOperationHasItsRowsId) {
         EXPECT_EQ(stats->recentOperationErrors.front().source, "operation");
         EXPECT_EQ(stats->recentOperationErrors.front().id, id);
     }
+}
+
+// However many were cancelled since, the finding names the failures it counts: the newest eight of the last day.
+TEST_F(HealthDrilldownDb, TheFindingNamesFailuresOnlyNewestFirst) {
+    const auto now = static_cast<std::uint64_t>(std::time(nullptr));
+    operation(vaultId, now - 2 * 86400);
+    std::vector<std::string> newestFirst;
+    for (std::uint64_t i = 0; i < 9; ++i) newestFirst.insert(newestFirst.begin(), std::to_string(operation(vaultId, now - 3600 + i)));
+    for (std::uint64_t i = 0; i < 9; ++i) operation(vaultId, now - 60 + i, "cancelled");
+    newestFirst.resize(8);
+
+    const auto stats = db::query::stats::OperationStats::snapshot();
+    EXPECT_EQ(stats->failedOperations24h, 9u);
+    for (const auto& e : stats->recentOperationErrors) EXPECT_EQ(e.status, "cancelled") << "the list itself stays as it was";
+    stats::model::DashboardCardSummary card;
+    stats::model::addOperationFindings(card, *stats);
+    ASSERT_EQ(card.warnings.size(), 1u);
+    std::vector<std::string> named;
+    for (const auto& s : card.warnings.front().why.subjects) named.push_back(s.recordId.value_or(""));
+    EXPECT_EQ(named, newestFirst);
 }
 
 // Every failure is in exactly one sample, whatever the distance of the samples, and a point has the sum of its time.

@@ -75,6 +75,7 @@ public:
 
     // Passes that ended in error, since <= end < until, newest first (health::events).
     struct FailedRun {
+        std::uint64_t id{};
         std::uint64_t at{};
         unsigned int vault_id{};
         std::string vault_name{};

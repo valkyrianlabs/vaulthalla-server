@@ -121,7 +121,7 @@ Names are stable dotted lower-case identifiers (`fs.entry.metadata_version`). A 
 | `fs.entry.content_version` | 1.17.0 | Entries carry `content_version`, equal to the download ETag. |
 | `fs.entry.metadata_version` | 1.17.0 | Entries carry `metadata_version`, which changes on rename and move. |
 | `fs.entry.stable_id` | 1.17.0 | An entry keeps its id across rename and move. |
-| `health.drilldown` | 1.46.0 | `stats.vault.sync.runs`; `id` on `recent_operation_errors` and `record_id` on health subjects; the trend `operations_failed`; `min`, `avg` and `max` on trend points. |
+| `health.drilldown` | 1.46.0 | `stats.vault.sync.runs`; `id` on `recent_operation_errors` and `record_id` on health subjects; `run_id` on the `sync_failed` events of `health.events.list`; the trend `operations_failed`; `min`, `avg` and `max` on trend points. |
 | `http.upload.content` | 1.17.0 | `PUT /upload/content`: a streaming conditional create or replace. |
 | `http.upload.resumable` | 1.20.0 | `/upload/sessions`: resumable uploads with idempotent parts ([transfer protocol](/reference/transfer-protocol), section 3). |
 | `ws.envelope.optional_payload` | 1.16.0 | A request without `payload` reads as `{}`. |

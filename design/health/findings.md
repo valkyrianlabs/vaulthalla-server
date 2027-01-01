@@ -87,7 +87,9 @@ From a finding to its records (capability `health.drilldown`):
 - `stats.vault.sync.runs {vault_id, since?, until?, limit?, before_id?}` pages through a vault's `sync_event` rows, newest first, for
   whoever may read `stats.vault.sync`: the errors name the bucket, so browsing the vault isn't enough.
 - `recent_operation_errors[]` carry `id`, the row's id in the table `source` names. A subject of `system.operations.failed_recent` keeps that
-  table in `id` and has the row in `record_id`. Still no path.
+  table in `id` and has the row in `record_id`. Still no path. The subjects are the newest eight of the failures the finding counts,
+  never cancelled ones, so they need not all be in `recent_operation_errors`.
+- A `sync_failed` event of `health.events.list` has `run_id`, the `id` of its run in `stats.vault.sync.runs`.
 - The trend `operations_failed` (system and vault) is what failed in each point's time: the line that shows when, which the rolling
   `operations_failed_24h` can't.
 - Trend points have `min`, `avg` and `max` beside `value` where the rollups keep them; a total has none.

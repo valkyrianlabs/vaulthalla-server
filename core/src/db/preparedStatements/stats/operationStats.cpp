@@ -138,6 +138,42 @@ void vh::db::Connection::initPreparedOperationStats() const {
         )SQL"
     );
 
+    // The newest of those failed_operations_24h and failed_share_uploads_24h count, by the same rule.
+    conn_->prepare("operation_stats.system_recent_failures",
+        R"SQL(
+            SELECT *
+            FROM (
+                SELECT
+                    'operation' AS source,
+                    id::text AS id,
+                    operation,
+                    status,
+                    target,
+                    destination_path AS path,
+                    error,
+                    COALESCE(completed_at, created_at)::timestamptz AS occurred_at
+                FROM operations
+                WHERE status = 'error'
+                  AND COALESCE(completed_at, created_at) >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
+                UNION ALL
+                SELECT
+                    'share_upload' AS source,
+                    id::text AS id,
+                    'upload' AS operation,
+                    status,
+                    'file' AS target,
+                    target_path AS path,
+                    error,
+                    COALESCE(completed_at, started_at) AS occurred_at
+                FROM share_upload
+                WHERE status = 'failed'
+                  AND COALESCE(completed_at, started_at) >= CURRENT_TIMESTAMP - INTERVAL '24 hours'
+            ) recent
+            ORDER BY occurred_at DESC, source, id DESC
+            LIMIT 8;
+        )SQL"
+    );
+
     conn_->prepare("operation_stats.vault_recent_errors",
         R"SQL(
             SELECT *

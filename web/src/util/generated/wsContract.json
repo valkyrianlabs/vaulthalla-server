@@ -106,7 +106,7 @@
       "since": "1.17.0"
     },
     {
-      "description": "From a finding to its records: stats.vault.sync.runs pages through a vault's recorded sync runs; recent_operation_errors carry id, and a health subject about one of them record_id; the trends have the series operations_failed, and min, avg and max on each point (design/health/findings.md §2e).",
+      "description": "From a finding to its records: stats.vault.sync.runs pages through a vault's recorded sync runs; recent_operation_errors carry id, and a health subject about a failed operation record_id; a sync_failed event of health.events.list has its run's id, run_id; the trends have the series operations_failed, and min, avg and max on each point (design/health/findings.md §2e).",
       "name": "health.drilldown",
       "since": "1.46.0"
     },
@@ -7890,6 +7890,16 @@
           ]
         },
         {
+          "description": "sync_failed: the run's id in stats.vault.sync.runs (capability health.drilldown).",
+          "minimum": 0,
+          "name": "run_id",
+          "required": true,
+          "types": [
+            "integer",
+            "null"
+          ]
+        },
+        {
           "description": "config_changed: the audit trail's action.",
           "name": "action",
           "required": true,
@@ -8591,7 +8601,7 @@
           ]
         },
         {
-          "description": "The one record it is about (capability health.drilldown). kind operation: the id of the recent_operation_errors entry whose source is this subject's id.",
+          "description": "The one record it is about (capability health.drilldown). kind operation: the row's id, in the table this subject's id names (the source of recent_operation_errors).",
           "name": "record_id",
           "required": false,
           "types": [
@@ -11150,7 +11160,7 @@
               ]
             },
             {
-              "description": "The row's id, unique within its source (capability health.drilldown). The record_id of a health finding's subject is one of these.",
+              "description": "The row's id, unique within its source (capability health.drilldown). A health finding's subject names the same row in record_id.",
               "name": "id",
               "required": false,
               "types": [
@@ -37026,7 +37036,7 @@
       "name": "WebsocketServerConfig"
     }
   ],
-  "models_hash": "fb19194866d570c95238f4a443f0acaf5e660074a947378c40a9a1fb5692f248",
+  "models_hash": "b46fbb8129e2818d58619e6583f438a3386fd2cbb306cfeff2108c6db9462a35",
   "protocol": {
     "min": 1,
     "version": 1
@@ -103337,7 +103347,7 @@
       "client_timeout_ms": 15000,
       "command": "stats.vault.sync.runs",
       "confirmations": [],
-      "description": "A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how each ended, its counts and its error. At most `limit` of them; for older ones ask again with before_id = next_before. Runs are kept as long as sync.event_audit_retention_days says (30 days unless changed). Needs vault ownership or the admin vault View/ViewStats permission on the vault.",
+      "description": "A vault's recorded sync runs, the newest first (in the order they were recorded): when, how long, how each ended, its counts and its error. At most `limit` of them; for older ones ask again with before_id = next_before. Runs are kept up to 30 days (sync.event_audit_retention_days), and a busy server keeps fewer because of sync.event_audit_max_entries. Needs vault ownership or the admin vault View/ViewStats permission on the vault.",
       "effect": "read",
       "input": "payload",
       "operation": null,
@@ -116071,5 +116081,5 @@
       "variants": []
     }
   ],
-  "ws_hash": "6e649f3837680fc18cedfdbd9b082ed03ed02e1da574953774f75f82f3323d85"
+  "ws_hash": "a76c19a77e1e793feff42b6af71f1d59039eb61a83685c828a4e4740d1d25f47"
 }

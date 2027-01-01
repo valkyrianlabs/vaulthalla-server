@@ -261,8 +261,8 @@ std::vector<WsModel> statsSystemModels() {
          statsNullable(statsUint("oldest_active_upload_age_seconds")),
          objectArray("recent_operation_errors", "",
                      {str("source").desc("operation or share_upload."),
-                      str("id").opt().desc("The row's id, unique within its source (capability health.drilldown). The record_id "
-                                           "of a health finding's subject is one of these."),
+                      str("id").opt().desc("The row's id, unique within its source (capability health.drilldown). A health "
+                                           "finding's subject names the same row in record_id."),
                       str("operation"), str("status"), str("target"), str("path"),
                       statsNullable(str("error")), statsNullable(statsUint("occurred_at"))}),
          statsCheckedAt()}));

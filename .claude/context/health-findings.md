@@ -27,7 +27,8 @@ vaulthalla/desktop#75; server issues #482, #483).
   that is no command. Capability `health.evidence`.
 - **Drill-down** (design §2e, capability `health.drilldown`): ws `stats.vault.sync.runs` and `vh vault sync runs` (`ops::stats::syncRuns`,
   `requireVault` like `stats.vault.sync`, keyset paging by id); `RecentOperationError::id` and `health::Subject::recordId` (in the digest, so
-  a new failure is pushed); trend `operations_failed` (`SnapshotService::addFailedOperations`: each sample counts from the end of the
+  a new failure is pushed; from `OperationStats::recentFailures`, the newest eight of what the finding counts); `run_id` on a `sync_failed`
+  event; trend `operations_failed` (`SnapshotService::addFailedOperations`: each sample counts from the end of the
   last stored one, stored as `delta_value` only, which the rollups add up and the trend reads when there is no value); `min`/`avg`/`max` on
   trend points from `stats_metric_rollup`. Tests: `HealthDrilldownDb.*`.
 - **`health::Catalog`** (`core/src/health/Catalog.cpp`) lists every class: card, title, worst severity, whether it is

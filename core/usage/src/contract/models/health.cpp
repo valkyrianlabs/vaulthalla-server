@@ -41,7 +41,8 @@ std::vector<WsModel> healthModels() {
          str("reason").nullable().desc("A stable word: \"low_space\"."), str("detail").nullable().desc("For people."),
          uinteger("at").nullable().desc("When it happened (epoch seconds)."),
          str("record_id").opt().nullable().desc("The one record it is about (capability health.drilldown). kind operation: the "
-                                                "id of the recent_operation_errors entry whose source is this subject's id.")}));
+                                                "row's id, in the table this subject's id names (the source of "
+                                                "recent_operation_errors).")}));
 
     out.push_back(model("HealthExplanation",
         "What a class of finding means, for whoever runs the server (core/src/health/Catalog.cpp).",
@@ -62,6 +63,7 @@ std::vector<WsModel> healthModels() {
          objectArray("evidence", "HealthEvidence").desc("finding_*: at that moment."), objectArray("subjects", "HealthSubject"),
          str("version").nullable().desc("server_started, version_changed."), str("previous_version").nullable(),
          uinteger("vault_id").nullable(), str("vault_name").nullable(), str("error").nullable().desc("sync_failed."),
+         uinteger("run_id").nullable().desc("sync_failed: the run's id in stats.vault.sync.runs (capability health.drilldown)."),
          str("action").nullable().desc("config_changed: the audit trail's action."), str("actor").nullable()}));
 
     out.push_back(model("HealthFindingMark",
