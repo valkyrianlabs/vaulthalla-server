@@ -46,6 +46,10 @@ publish (`bucket_ahead`: restored from a backup, or a copy of its database). A p
   Otherwise the pass stalls or leaves it, and the next one decides.
 - **Uploads never go over something unseen**: `storage::Over{etag}` (`storage/Over.hpp`): If-Match, or a HEAD first where the provider
   has no conditional writes. A lost race is `Later`, not a failure.
+- **A server that died in the middle of a pass**: the baselines are written per upload, the index at the end of the pass, so a baseline may be
+  newer than the index (`Baseline::after_index`). `Cloud::learnUnindexed` asks the bucket for those (HEAD, up to half the budget) before anything
+  is planned. Without it they read as deleted there by somebody. An index the bucket's own copy is behind of (object counts differ) is
+  published again.
 - **Another bucket**: known objects are gone and the vault's own index too (`remote_manifest::INDEX_V1_KEY`, or an encrypted
   bucket's manifest root). `Cloud::stopSyncing` sets `stopped_at`, throws `SyncStalled`, removes nothing, and records what only that
   bucket had as lost (`file_lost`), so that it is named before anybody decides. No path may write the index into such a bucket: it would

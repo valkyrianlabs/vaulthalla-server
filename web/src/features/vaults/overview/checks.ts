@@ -280,6 +280,8 @@ const protection = (vault: VaultFacts, r: Readings): VaultCheckRow | null | unde
     const sorted = [...found].sort((x, y) => RANK[y[0]] - RANK[x[0]])
     return { id: 'protection', state: sorted[0][0], fact: sorted[0][1].text, figure, reasons: sorted.map(([, reason]) => reason) }
   }
+  // Its security isn't for this account to read: the row is about the rest, and doesn't call the files protected.
+  if (r.security.state === 'hidden') return { id: 'protection', state: m && m.mode !== 'off' ? 'healthy' : 'idle', fact: figure ?? 'Nothing is wrong with its backups', figure: null, reasons: [] }
   const empty = s?.file_count === 0
   const known = s ? stateOf(s.overall_status) !== 'unknown' || empty : r.security.state !== 'failed'
   const fact =

@@ -53,7 +53,10 @@ const Entries = ({ entries }: { entries: MenuEntry[] }) => (
           onSelect={entry.onSelect}
           className={cn(itemClass, entry.danger && 'text-danger data-[highlighted]:bg-danger-soft data-[highlighted]:text-danger [&_svg]:text-danger/80')}>
           {entry.icon ? <entry.icon aria-hidden /> : null}
-          <span className="flex-1">{entry.label}</span>
+          <span className="flex-1">
+            {entry.label}
+            {entry.note ? <span className="mt-1 block [&_svg]:size-3.5">{entry.note}</span> : null}
+          </span>
           {entry.shortcut ? <span className="font-mono text-[11px] text-fg-faint">{entry.shortcut}</span> : null}
         </DM.Item>
       ),

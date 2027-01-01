@@ -9,6 +9,7 @@ import { toneClasses, type Tone } from '@/lib/tone'
 import { formatCompact, formatDateTime, formatPercent } from '@/lib/format'
 import { formatExact, formatUnit } from '@/features/health/units'
 import { sparkRuns } from '@/components/ui/sparklineShape'
+import { niceMax } from '@/features/health/trends/axis'
 import { readingAt, timeTicks, type Sample } from '@/features/health/trends/time'
 
 const SERIES_COLORS = { 1: 'text-series-1', 2: 'text-series-2' } as const
@@ -32,21 +33,6 @@ const useWidth = <T extends HTMLElement>() => {
     return () => observer.disconnect()
   }, [])
   return [ref, width] as const
-}
-
-// Nice-ish y ticks: 0 (or the min when negative), mid, max rounded up.
-const niceMax = (max: number, unit: string) => {
-  if (unit === 'ratio') return max <= 0 ? 1 : max > 1 ? niceMaxRaw(max) : Math.min(1, Math.max(max * 1.15, 0.0001))
-  // Counts get integer ticks (0, 1, 2 at least), the one in the middle too.
-  if (unit === 'count') return Math.max(2, 2 * Math.ceil(niceMaxRaw(max) / 2))
-  return niceMaxRaw(max)
-}
-
-const niceMaxRaw = (max: number) => {
-  if (max <= 0) return 1
-  const mag = 10 ** Math.floor(Math.log10(max))
-  const steps = [1, 1.2, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]
-  return (steps.find(s => s * mag >= max * 1.05) ?? 10) * mag
 }
 
 // A limit the server compared the series with: it is always drawn inside the chart, with its words.

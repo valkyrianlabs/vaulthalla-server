@@ -2,7 +2,7 @@
 import type { WsModels } from '@/util/generated/wsContract'
 import type { Tone } from '../../../../lib/tone.ts'
 import { formatBytes, formatDateTime, formatDuration, formatInt, formatTime } from '../../../../lib/format.ts'
-import { plainError } from '../../../../lib/plainError.ts'
+import { stopText } from './stopText.ts'
 
 export type SyncRun = WsModels['SyncRun']
 export type RunState = SyncRun['status'] | 'silent'
@@ -69,13 +69,6 @@ export const amountText = (run: SyncRun): string =>
   ]
     .filter(Boolean)
     .join(', ')
-
-// The limit of requests per run that a run reached (Request guardrails on the same page), which isn't a price budget.
-const overLimit = (said: string) => /^S3 (?:multipart upload )?request budget exceeded for (\w+)$/.exec(said)?.[1]
-export const stopText = (said: string) => {
-  const kind = overLimit(said)
-  return kind ? `It reached this vault’s limit of ${kind} requests in one run. The limits are under Request guardrails.` : plainError(said)
-}
 
 // Why it ended as it did, in the server's words.
 export const reasonOf = (run: SyncRun): string | null => {
